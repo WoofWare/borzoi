@@ -1,25 +1,12 @@
-//! F# pickle-stream unpickler.
+//! Read the signature that the F# compiler embeds in an assembly.
 //!
-//! F# signature data (the body of a `FSharpSignatureData.<asm>` managed
-//! resource, after the gzip/deflate framing stripped by phase 5) is laid
-//! out as **two streams in one buffer**:
+//! The compiler serialises the signature into a resource called a *pickle*.
+//! It records details that CLR metadata alone cannot tell you. For example,
+//! a type abbreviation such as `type UserId = int` appears in the signature
+//! even though the compiler emits no separate CLR type for `UserId`.
 //!
-//! - **phase 2** — metadata tables: a list of CCU refs, the four count
-//!   fields (`ntycons`/`ntypars`/`nvals`/`nanoninfos`) that pre-allocate
-//!   stamp slots in phase 1, and five interning tables (strings,
-//!   pubpaths, nlerefs, simpletys, and the phase-1 byte blob itself).
-//! - **phase 1** — entity / typar / val bodies. Cross-references inside
-//!   phase 1 are encoded as compressed-int indices into the stamp tables
-//!   from phase 2.
-//!
-//! Phase 6b4 walks the phase-1 body inline: `unpickle_signature` decodes
-//! the phase-2 header, attaches its interning tables to a fresh phase-1
-//! reader sourced from `PickledHeader.phase1_bytes`, and then runs
-//! `walk_ccu_info` over the entity / val / typar OSGN tables. The
-//! result is a fully-populated `PickledCcu` with no unresolved stubs.
-//!
-//! Reference: `dotnet/fsharp/src/Compiler/TypedTree/TypedTreePickle.fs:929`
-//! (`pickleObjWithDanglingCcus`) and `:1037` (`unpickleObjWithDanglingCcus`).
+//! Use [`unpickle_signature`] to decode the resources for one compilation
+//! unit. Start at [`PickledCcu::root_entity`] to explore its declarations.
 
 #[allow(dead_code)]
 mod access;
@@ -61,58 +48,38 @@ use crate::error::ImportError;
 use osgn::PhaseOneState;
 use reader::PickleReader;
 
-/// Stack reservation for the dedicated phase-1 walk thread.
-///
-/// The walk's recursion depth is bounded at 1024 levels
-/// (`reader::MAX_RECURSION_DEPTH`), but the per-level native-stack cost
-/// is decided by the compiler, not by us — an unoptimised
-/// `read_entity_spec` level measures upward of 16 KiB, so even 128
-/// levels of the heaviest chain can exceed a default 2 MiB thread stack
-/// despite the depth bound. Rather than inherit whatever stack the
-/// caller's thread happens to have, the walk runs on its own thread
-/// with this reservation, making "depth bound × worst frame fits the
-/// stack" a guarantee this crate owns. The value is sized empirically
-/// (1024 entity levels measure under 32 MiB unoptimised):
-/// `tests/all/fsharp_pickle_fail_loud.rs` drives the heaviest chain to
-/// exactly the depth bound, so CI re-validates the envelope on every
-/// toolchain bump. Reservation is virtual — pages commit only when
-/// touched — so the size costs nothing on the (shallow) real-assembly
-/// path.
+// A debug build can use over 16 KiB per nested entity. The default
+// 2 MiB thread stack could overflow before the recursion limit of 1024.
+// In measurements, 1024 levels used less than 32 MiB. The test in
+// tests/all/fsharp_pickle_fail_loud.rs exercises that depth on each
+// toolchain. The OS only commits the pages we touch.
 const PICKLE_WALK_STACK_BYTES: usize = 64 * 1024 * 1024;
 
-/// Unpickle an F# signature-data resource payload.
+/// Decode the F# signature of one compilation unit.
 ///
-/// `primary` is the inflated bytes from the matching `FSharpSignatureData`
-/// / `FSharpSignatureCompressedData` resource (phase 5 has already
-/// stripped any deflate framing). `stream_b` is the sibling
-/// `FSharpSignatureDataB` / `FSharpSignatureCompressedDataB` payload when
-/// present — F# ≥ 9 splits nullness and some typar-constraint annotations
-/// across that second stream, and FCS feeds it to
-/// `unpickleObjWithDanglingCcus` as `phase1bytesB`. Pass `None` for older
-/// or B-less assemblies; the unpickler then behaves as if the B stream
-/// were empty (matching `u_byteB`'s "implicitly 0 if not present"
-/// fallback at `TypedTreePickle.fs:370-371`).
+/// Pass the uncompressed bytes of the primary signature resource as
+/// `primary`. For example, for an assembly called `MyLib`, use the
+/// payload of `FSharpSignatureData.MyLib` or the decompressed payload
+/// of `FSharpSignatureCompressedData.MyLib`.
 ///
-/// Phase 6b4 returns a fully-walked `PickledCcu`: the phase-2 header is
-/// decoded, the phase-1 body is then walked depth-first against four
-/// OSGN tables (`tycons` / `typars` / `vals` / `anoninfos`), and every reserved
-/// typar and anon-info slot must end up linked (a tycon or val slot need not:
-/// [`model::PickledTycons`], [`model::PickledVals`]). The caller receives the
-/// `PickledOsgnTables` plus
-/// the root entity index, the CCU's mangled name, and the `usesQuotations`
-/// flag.
+/// Pass the uncompressed bytes of the corresponding `…DataB` resource
+/// as `stream_b`, or `None` when it is absent. F# 9 and later use this
+/// second resource for nullness annotations and some type parameter
+/// constraints.
+///
+/// The result owns its data. A signature can reference certain values and
+/// types without declaring them. See [`model::PickledVals`] and
+/// [`model::PickledTycons`] for the cases where a lookup can still fail.
+///
+/// Returns an [`ImportError`] if the reader encounters malformed or
+/// unsupported data, exceeds a decoding limit or cannot start its thread.
 pub fn unpickle_signature(
     primary: &[u8],
     stream_b: Option<&[u8]>,
 ) -> Result<PickledCcu, ImportError> {
-    // The walk itself is pure; the thread exists only to pin the stack
-    // envelope (see `PICKLE_WALK_STACK_BYTES`). A scoped thread lets the
-    // closure borrow `primary` / `stream_b` directly. A spawn refusal
-    // (thread / address-space exhaustion) is an environmental failure
-    // surfaced as a loud per-assembly error — not a panic — so the
-    // caller degrades this one assembly rather than the process. A
-    // panic on the walk thread is re-raised on the caller's thread
-    // unchanged.
+    // Use a separate stack even if the caller's thread has very little
+    // space left. Report failure to start the thread as an import error
+    // and propagate any panic on the caller's thread.
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("fsharp-pickle-walk".to_string())
@@ -132,22 +99,15 @@ fn unpickle_signature_inner(
     primary: &[u8],
     stream_b: Option<&[u8]>,
 ) -> Result<PickledCcu, ImportError> {
-    // Phase 2 (header) — consume from the primary stream up to the end
-    // of the metadata block. The phase-1 bytes are a length-prefixed
-    // blob *inside* the header, so we re-wrap them as a fresh reader
-    // below.
+    // TypedTreePickle.fs calls the header phase 2 because the compiler
+    // writes it after serialising the declarations (phase 1). We read it
+    // first to get the tables that the declarations refer to.
     let mut header_reader = PickleReader::new_dual(primary, stream_b);
     let header = header::read_header(&mut header_reader)?;
     header_reader.expect_eof("phase 2: trailing bytes after header")?;
 
-    // Phase 1 (body) — run the walker over the inner byte stream. The
-    // B-stream survives the phase-2 boundary verbatim: FCS shares the
-    // same `phase1bytesB` across both phases.
-    //
-    // The walker is scoped so that `state` (which borrows
-    // `header.strings` / `header.pubpaths` via the reader) drops
-    // before we assemble the final `PickledCcu` — otherwise the
-    // borrow checker rejects moving `header` into the struct.
+    // The header contains a length-prefixed copy of the primary body.
+    // The optional B stream already starts at its first annotation.
     let phase1_bytes = header.phase1_bytes.clone();
     let result = {
         let mut phase1_reader = PickleReader::new_dual(&phase1_bytes, stream_b);

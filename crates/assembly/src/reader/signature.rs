@@ -1,22 +1,16 @@
-//! The signature decoder — the orthogonal core.
+//! Decodes types and member signatures in ECMA-335 metadata.
 //!
-//! A single recursive function, [`decode_type`], turns an ECMA-335 `Type`
-//! production (II.23.2.12) into the owned [`TypeSig`] DU. Everything that can be
-//! a `TypeDefOrRef` or `TypeSpec` — a field type, a parameter, a generic
-//! argument, `extends`/`implements`, a generic constraint — funnels through it.
-//!
-//! It is pure: given the blob bytes and a table context for resolving coded
-//! tokens into handles, it returns a `TypeSig` or a typed [`SigError`]. No IO,
-//! no callbacks. Anything outside the supported subset is refused loudly rather
-//! than fabricated.
+//! [`decode_type`] reads one type and any modifiers that precede it.
+//! The same rules apply inside a signature. For example, a method's
+//! return type, its parameter types and their generic arguments can each
+//! have their own modifiers. An unreadable type produces a [`SigError`]
+//! for the signature that contains it.
 
 use super::cursor::Cursor;
 use super::ids::{TypeDefId, TypeRefId};
 
-/// A primitive (built-in) type. `Void` and `TypedByRef` are deliberately absent:
-/// `Void` lives only at the return-type boundary (a later stage's `RetType`),
-/// and `ELEMENT_TYPE_TYPEDBYREF` decodes to the dedicated [`TypeSig::TypedByRef`]
-/// (FCS's `ILType.Value(System.TypedReference)`), not a primitive.
+/// A built-in type. See [`RetType::Void`] for a void return and
+/// [`TypeSig::TypedByRef`] for `System.TypedReference`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Primitive {
     Boolean,
@@ -54,38 +48,21 @@ pub(crate) enum TypeScope {
     Reference(TypeRefId),
 }
 
-/// One ECMA-335 `CustomMod` (II.23.2.7): the `CMOD_REQD`/`CMOD_OPT` byte plus
-/// the modifier type's `TypeDefOrRef`.
-///
-/// `required` is the whole difference between the two, and it is a *policy*
-/// difference, not a structural one (II.7.1.1): an optional modifier may be
-/// ignored by a tool that does not understand it, a required one may not. The
-/// decoder keeps both faithfully and lets the projector act on that rule.
+/// A custom modifier in a signature (ECMA-335 II.23.2.7).
+/// If a tool cannot interpret the modifier, it may ignore it only
+/// when `required` is false (II.7.1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CustomMod {
     pub required: bool,
     pub modifier: TypeScope,
 }
 
-/// A `Type` *in a position* — ECMA-335's own shape for every place a type can
-/// appear in a signature: `CustomMod* Type` (II.23.2.7 and the `Param` /
-/// `RetType` / `FieldSig` / `PTR` / `SZARRAY` productions).
+/// A type and the custom modifiers that precede it in a signature.
 ///
-/// The modifiers are a **prefix run on the position**, not a type former, and
-/// this type says so. That is the whole point of it. The obvious alternative —
-/// a `TypeSig::Modified { modifier, inner }` wrapper variant — makes a modifier
-/// a *node*, and a node in front of a type hides that type's head: every guard
-/// written as `matches!(sig, TypeSig::ByRef(_))` silently stops firing when a
-/// modifier is present, while remaining perfectly well-typed. That is not a
-/// hypothetical: it shipped five times (four found in review, one by the
-/// metamorphic probe). With the run beside the type instead of in front of it,
-/// `mt.ty` *is* the head — a modifier cannot get between a guard and the thing
-/// it guards, because there is nowhere for it to sit.
-///
-/// The policy on the run (II.7.1.1 — drop an unrecognised `modopt`, refuse an
-/// unrecognised `modreq`) needs type *names*, so it lives in the projector; see
-/// `Ecma335Assembly::classify_mods`. `mods` is in signature order, outermost
-/// first, and is empty for the overwhelming majority of positions.
+/// For example, to check whether a parameter is passed by reference,
+/// match `ty` against [`TypeSig::ByRef`]. This works even when there are
+/// modifiers on the parameter. Inspect `mods` separately to decide how
+/// to handle them. They appear in signature order, outermost first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModifiedType {
     pub mods: Vec<CustomMod>,
@@ -93,8 +70,7 @@ pub(crate) struct ModifiedType {
 }
 
 impl ModifiedType {
-    /// A position with no modifiers — the common case, and what every
-    /// hand-constructed test signature wants.
+    /// Use `ty` with no custom modifiers.
     pub(crate) fn plain(ty: TypeSig) -> Self {
         Self {
             mods: Vec::new(),
@@ -195,9 +171,7 @@ pub(crate) enum SigError {
 /// compiler emits, far below stack exhaustion) keeps the decoder total.
 const MAX_DEPTH: u32 = 128;
 
-/// The table context the decoder needs to resolve a `TypeDefOrRef` coded token
-/// into a [`TypeScope`] handle: the row counts of the `TypeDef`/`TypeRef`
-/// tables. Later stages pass the real counts from the parsed metadata.
+/// Row counts used to check that a `TypeDefOrRef` token names an existing row.
 pub(crate) struct ImageTables {
     pub type_def_rows: u32,
     pub type_ref_rows: u32,
@@ -280,25 +254,18 @@ pub(crate) fn resolve_token(token: u32, tables: &ImageTables) -> Result<TypeScop
     }
 }
 
-/// Decode a single position (`CustomMod* Type`) from the front of `blob`.
-/// Trailing bytes are ignored; callers that need to decode a sequence use the
-/// multi-type machinery in a later stage.
+/// Read one type and its leading custom modifiers. Ignore any bytes
+/// after that type.
 pub(crate) fn decode_type(blob: &[u8], tables: &ImageTables) -> Result<ModifiedType, SigError> {
     let mut c = Cursor::new(blob);
     decode(&mut c, tables, 0)
 }
 
-/// Decode `CustomMod* Type` — a type together with the modifier run in front of
-/// it. Every recursive child slot goes through here, so a modifier is accepted
-/// wherever a `Type` may start (II.23.2.12 spells that out for `PTR`/`SZARRAY`;
-/// C++/CLI puts them in generic arguments too) and always lands *beside* the
-/// type it modifies rather than in front of its head.
+/// Read a type and its modifiers, advancing the cursor past both.
 fn decode(c: &mut Cursor, tables: &ImageTables, depth: u32) -> Result<ModifiedType, SigError> {
     let mods = read_mods(c, tables, depth)?;
-    // A modifier costs one nesting level, exactly as it did when each one was a
-    // wrapper node: the bound that stops a hostile run of `SZARRAY`/`BYREF`
-    // bytes must equally stop a hostile run of `CMOD_REQD`/`CMOD_OPT`, refusing
-    // before scanning or allocating across a huge blob.
+    // Count each modifier towards the depth limit so a long sequence of
+    // modifiers cannot force us to allocate space for the whole blob.
     let ty = decode_element(c, tables, depth + mods.len() as u32)?;
     Ok(ModifiedType { mods, ty })
 }
@@ -493,10 +460,9 @@ pub(crate) enum RetType {
     Type(ModifiedType),
 }
 
-/// The signature-blob half of a method: everything a `MethodDefSig` (II.23.2.1)
-/// carries on its own. The `Param`-table metadata (names, `in`/`out`, defaults,
-/// per-position attributes) is paired in by the member stage; this struct holds
-/// only what the blob determines.
+/// The calling convention, return type and parameter types from a
+/// `MethodDefSig` (II.23.2.1). Parameter names, attributes and defaults
+/// come separately from the `Param` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DecodedMethodSig {
     pub has_this: bool,
@@ -509,11 +475,8 @@ pub(crate) struct DecodedMethodSig {
     pub param_types: Vec<ModifiedType>,
 }
 
-/// Decode a `MethodDefSig` (II.23.2.1): the calling-convention byte, an optional
-/// generic-arity, the parameter count, the return type, and that many parameter
-/// types. Pure; a refused element anywhere surfaces as the matching
-/// [`SigError`] for the whole signature (members store it as a `Result`, so one
-/// bad method never sinks the type).
+/// Read a method signature (II.23.2.1). If any parameter or the return
+/// type fails to decode, return a [`SigError`] for the whole signature.
 pub(crate) fn decode_method_sig(
     blob: &[u8],
     tables: &ImageTables,
@@ -586,11 +549,8 @@ pub(crate) fn decode_field_sig(
     decode(&mut c, tables, 0)
 }
 
-/// Decode the *type* of a `PropertySig` (II.23.2.5): the `PROPERTY` sentinel
-/// (with optional `HASTHIS`), the index-parameter count, then the property's
-/// own type. The index parameters that follow are not projected — the property
-/// model carries only the type. A blob that does not begin with the `PROPERTY`
-/// sentinel is refused with [`SigError::BadToken`].
+/// Read the property's type from a `PropertySig` (II.23.2.5).
+/// For the index parameters, call [`decode_property_index_params`].
 pub(crate) fn decode_property_sig(
     blob: &[u8],
     tables: &ImageTables,
@@ -604,16 +564,15 @@ pub(crate) fn decode_property_sig(
     decode(&mut c, tables, 0)
 }
 
-/// Decode the index parameters of a `PropertySig` (II.23.2.5): the `Param`s
-/// after the property's type, each with its custom modifiers. A property's
-/// accessors carry the parameters the model projects, but need not repeat a
-/// modifier the `PropertySig` carries.
-/// Whether a `PropertySig` (II.23.2.5) says its property is an instance
-/// one (`HASTHIS`); `None` for an empty blob.
+/// Does the property signature set `HASTHIS` to indicate an instance
+/// property? Return `None` for an empty blob.
 pub(crate) fn property_sig_has_this(blob: &[u8]) -> Option<bool> {
     blob.first().map(|first| first & conv::HASTHIS != 0)
 }
 
+/// Read the index parameters from the property signature. Check their
+/// modifiers even if you have read the accessors' signatures. An accessor
+/// can omit a modifier present on the property.
 pub(crate) fn decode_property_index_params(
     blob: &[u8],
     tables: &ImageTables,

@@ -1,14 +1,9 @@
-//! `Property::accessor_slots`, `Event::accessor_slots` and
-//! `MethodLike::has_other_method_impl`, asserted against the real
-//! `MemberShapes.dll` (source `AccessorSlots.cs`).
+//! Check how `MemberShapes.dll` records overrides. A property can override
+//! a base property even if only one accessor reuses a base slot. A method
+//! with a more specific return type can override a base method even when
+//! it has its own slot. In that case a `MethodImpl` row links the two.
 //!
-//! These are what a consumer needs to decide whether a property, event or
-//! method *overrides* a base member the way C# reads it from metadata: a
-//! property is an override when any accessor reuses a base slot, and a
-//! covariant-return override reuses none — it is `newslot` plus a `MethodImpl`
-//! row to the base class method, which the model would otherwise drop.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     AccessorSlot, Ecma335Assembly, EcmaView, Entity, Event, Member, MethodLike, Property,

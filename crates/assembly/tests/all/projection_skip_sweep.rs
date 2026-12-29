@@ -1,34 +1,19 @@
-//! The whole-DLL projection skip gate.
+//! Check which DLLs in a local package cache the language server would
+//! skip entirely. If a whole assembly is missing, it could contain a type
+//! or an implicit open that changes how a name resolves elsewhere.
 //!
-//! The LSP's per-DLL degradation (`enumerate_dll_type_defs`) skips an assembly
-//! entirely when the file cannot be read, the PE/metadata cannot be parsed, the
-//! type-def walk errors, or the reader panics. A skipped assembly is the *worst*
-//! grade of uncertainty the resolver has to model: with a whole assembly's types
-//! missing, no reading into any *other* assembly is provably unshadowed, because
-//! the missing one could declare a colliding type or an assembly-level
-//! `[<AutoOpen>]`. Every finer degradation — a dropped type, an unreadable
-//! `AutoOpen` list — is namespace- or feature-scoped by comparison.
+//! The test reads each file, parses it and enumerates its types. Every
+//! assembly skipped at one of those steps needs a named exemption. Check
+//! the contents of each file regardless of its path. For example, a DLL
+//! directly under `lib/` can be a valid reference even without a target
+//! framework directory.
 //!
-//! So this sweep gates the rate: run the LSP's exact pipeline
-//! (read → [`Ecma335Assembly::parse`] →
-//! [`EcmaView::enumerate_type_defs_with_skips`], each panic-safe) over a real
-//! population and fail on any whole-assembly loss whose cause is not on the
-//! short, named [`EXEMPT`] list.
+//! These tests are ignored by default. To run them locally, point
+//! `BORZOI_DLL_SWEEP_ROOT` at a populated package cache.
 //!
-//! **The population is not filtered by path.** The tempting filter — "only gate
-//! the files NuGet could select as compile assets" — means reimplementing the
-//! content model (`borzoi_nuget::assets`) here, and a hand-rolled approximation
-//! is wrong in *both* directions: it admits `tools/…/lib/win32/Foo.dll` and
-//! rejects the valid pre-TFM flat `lib/Foo.dll`. Since a misclassification in
-//! the rejecting direction silently hides exactly the regression this exists to
-//! catch, the sweep looks at every assembly it can find and justifies each loss
-//! individually instead. An [`Exemption`] identifies what it excuses by the
-//! file's **bytes** — no path is consulted anywhere in a verdict, so no cache
-//! layout, sweep root, symlink or basename collision can perturb one.
-//!
-//! `#[ignore]`d and env-driven: it needs a populated package cache, not a
-//! fixture, so it is a local ratchet in the mould of `resolve_real_project_diff`
-//! rather than a CI job.
+//! ```text
+//! BORZOI_DLL_SWEEP_ROOT="$HOME/.nuget/packages" cargo test -p borzoi-assembly --test all projection_skip_sweep:: -- --ignored
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

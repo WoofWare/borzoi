@@ -1,29 +1,15 @@
-//! Observably-shared graph-node (OSGN) tables and the phase-1 walker state.
+//! Track declarations and references that share the same index in an
+//! F# signature. FCS calls these observably shared graph nodes (OSGN).
 //!
-//! FCS's `NodeInTable.Create` (`TypedTreePickle.fs:520-570`) pre-allocates `n`
-//! blank stub nodes per stamp table; `u_osgn_decl` then fires `LinkNode`
-//! during the depth-first body walk (`:604-609`), and `u_osgn_ref` is a pure
-//! index read (`:596-602`) — the resulting `_ref` value points into the same
-//! stub the future `_decl` will link, which is how FCS breaks the
-//! entity/typar/val mutual-reference cycle. `LinkNode` overwrites the stub
-//! *unconditionally*, so a stamp may be linked more than once (the same
-//! generalised node pickled inline in several `TType_forall`s); post-walk,
-//! FCS's `check` (`:1026-1031`) only *warns* about a stub left unlinked
-//! (`pickleMissingDefinition`), and never asks that each was linked once.
+//! A declaration can refer to another one that appears later in the
+//! signature. The header tells us how many slots to reserve for entities,
+//! values, type parameters and anonymous records. A reference records
+//! an index. A declaration fills the corresponding slot.
 //!
-//! Rust port:
-//!
-//! - `OsgnTable<T>` stores `Vec<Option<T>>` of pre-sized capacity. `link`
-//!   writes a decoded body into a slot, tolerating an identical re-link as a
-//!   no-op (matching FCS) and hard-erroring only on a *conflicting* re-link.
-//!   `read_ref` is the pure-index variant — callers store the index and
-//!   either dereference post-walk via `finalize` or chase via `get`.
-//! - `PhaseOneState` wraps `PickleReader` plus the four tables
-//!   (`itycons`, `itypars`, `ivals`, `ianoninfos`). Walker entry points
-//!   (`read_entity_spec`, `read_val`, `read_tyar_spec`) thread
-//!   `&mut PhaseOneState`; everything reachable from `read_ty` is also
-//!   state-aware because `u_ty` tag 5 (`Forall`) recurses through
-//!   `u_tyar_specs`, which writes to the typar OSGN table.
+//! The compiler can repeat a declaration. For example, a generic method's
+//! type parameter can appear in several `Forall` types. See [`OsgnTable::link`]
+//! for how we check repeated declarations and [`PhaseOneState::finalize`]
+//! for how we handle empty slots.
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{
@@ -61,26 +47,9 @@ impl<T> OsgnTable<T> {
         }
     }
 
-    /// FCS `LinkNode` (`TypedTreePickle.fs:604-609`): publish a decoded
-    /// body into the slot at `idx`. Returns the index so the caller can
-    /// record a stable handle (the entity-tree walker stores root + child
-    /// indices rather than re-traversing the table).
-    ///
-    /// FCS's per-node `Link` (`TypedTree.fs:1080`/`2456`/`3382`) overwrites
-    /// the stub's fields *unconditionally*, and `check` (`:1026-1031`) only
-    /// asserts every stub ends up linked — never that it is linked exactly
-    /// once. A stamp is therefore legitimately re-declared whenever the
-    /// same generalised node is pickled inline in more than one place: e.g.
-    /// an interface method's `'T` is re-emitted as a fresh `TType_forall`
-    /// typar binder in both the abstract slot's `vref` partial-type *and*
-    /// the same member's `tcaug.adhoc` `vref` partial-type, reusing the one
-    /// typar stamp. Both decode to identical data (it is the same source
-    /// node), so an idempotent re-link is accepted as a no-op.
-    ///
-    /// A re-link whose body *differs* cannot arise from a valid pickle (FCS
-    /// only re-pickles the same node), so it is failed loud as
-    /// [`ImportError::OsgnConflictingRelink`] — stricter than FCS's silent
-    /// overwrite, yet provably never rejecting input FCS accepts.
+    /// Record a declaration at `idx` and return that index. A second
+    /// declaration at the same index must agree with the first or we
+    /// return [`ImportError::OsgnConflictingRelink`].
     pub(crate) fn link(&mut self, idx: u32, body: T) -> Result<u32, ImportError>
     where
         T: PartialEq,
@@ -88,10 +57,9 @@ impl<T> OsgnTable<T> {
         self.link_overwriting(idx, body, |existing, body| existing == body)
     }
 
-    /// [`Self::link`] for a node whose re-declarations may differ in detail
-    /// FCS's stamp does not cover: a re-link `same` accepts **overwrites** the
-    /// slot, as FCS's `LinkNode` does, so the last declaration's data wins;
-    /// one it rejects is [`ImportError::OsgnConflictingRelink`].
+    /// Record a declaration when repeated declarations can differ in some
+    /// fields. If `same` accepts the pair, keep the latest declaration as
+    /// FCS does. Otherwise return [`ImportError::OsgnConflictingRelink`].
     pub(crate) fn link_overwriting(
         &mut self,
         idx: u32,
@@ -112,9 +80,8 @@ impl<T> OsgnTable<T> {
         Ok(idx)
     }
 
-    /// FCS `u_osgn_ref` (`:596-602`): read a compressed-int index and
-    /// return it. The body may or may not have been linked yet — the
-    /// resolution defers to `get` (post-walk) or to `finalize`.
+    /// Read a reference and check the index against the table size.
+    /// The corresponding declaration can appear later in the signature.
     pub(crate) fn read_ref(
         &self,
         reader: &mut PickleReader<'_>,

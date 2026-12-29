@@ -1,42 +1,22 @@
-//! The **existence index**: everything one assembly declares, at every
-//! accessibility, read straight from its `TypeDef` table and its host F#
-//! signature pickle, with no projection in between.
+//! Check whether an assembly could declare a particular name.
 //!
-//! The [`Entity`](crate::Entity) projection is name resolution's view of an
-//! assembly, and it filters: it drops what the reader cannot decode, hides
-//! what fsc synthesises, and leaves out pickle-only declarations a
-//! referencing assembly cannot name (a non-public abbreviation). A question
-//! of *existence* ("may anything, of any accessibility, sit at this path?")
-//! cannot be answered from a filtered view, because a friend assembly
-//! (`InternalsVisibleTo`) sees what the filter took away. This index is the
-//! positive domain such questions read instead: two flat layers, each held
-//! to an independent reader of the same metadata.
+//! For example, an F# library might declare an internal type abbreviation
+//! `type OrderId = int`. A friend assembly can use `OrderId`, even though the
+//! abbreviation has no .NET type definition and may be absent from the list of
+//! [`entities`](crate::Entity) used for name resolution.
 //!
-//! - [`IlTypeRow`]: one per `TypeDef` row, `<Module>` and nested types
-//!   included. `assembly_entities_diff` holds the layer to
-//!   `System.Reflection.Metadata`'s walk of the same table.
-//! - [`PickledEntityRow`]: one per entity of the host pickle, namespace
-//!   fragments, modules, types, abbreviations, exceptions and measures, at
-//!   every accessibility. Abbreviations exist only here. The same
-//!   differential holds the layer to FCS's view of the assembly
-//!   (`FSharpAssembly.Contents`), which reads the same pickle.
+//! [`crate::EcmaView::existence_index`] lets you check both places a type can
+//! appear. [`ExistenceIndex::il`] lists every .NET type definition, including
+//! nested types and compiler-generated types. [`ExistenceIndex::pickle`] records
+//! the declarations in the assembly's F# signature, including abbreviations.
+//! Both include private declarations. Finding a name doesn't tell you whether
+//! the caller can use it.
 //!
-//! A pickle that exists but cannot be read gives [`PickleLayer::Unreadable`],
-//! never an empty layer.
+//! If the F# signature is [unreadable](PickleLayer::Unreadable), you can still
+//! check the .NET declarations. A missing name may still occur in the signature.
 //!
-//! Beside the entities, [`ExistenceIndex::extensions`] lists every member
-//! that may be an extension, by every name a call may spell it: the
-//! *universe* the extension gate's name query reads. FCS takes a member as an
-//! extension by the member's own marker, not by its container's, so neither
-//! layer asks the container:
-//!
-//! - the `TypeDef` layer: every method carrying `ExtensionAttribute` (an
-//!   attribute whose owner the reader cannot name counts as one), and every
-//!   accessor of a property or event carrying it;
-//! - the pickle layer: every val flagged `IsExtensionMember` or carrying the
-//!   attribute (a polyfill the assembly declares itself included), by its
-//!   logical and compiled names, and for a property accessor its
-//!   `get_`/`set_` spelling too.
+//! For extension members, check [`ExistenceIndex::extensions`]. A member can
+//! be an extension even when its enclosing type has no `ExtensionAttribute`.
 
 use std::collections::HashMap;
 
@@ -48,17 +28,16 @@ use crate::fsharp_pickle::model::{
 };
 use crate::reader::{Accessibility, Image, TypeDefId};
 
-/// What one assembly declares, at every accessibility.
+/// Declarations from one assembly, including those hidden from callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ExistenceIndex {
     /// Every `TypeDef` row.
     pub il: Vec<IlTypeRow>,
-    /// Every entity of the host F# signature pickle.
+    /// The assembly's F# declarations, or why they aren't available.
     pub pickle: PickleLayer,
-    /// Every member either layer marks as a possible extension. A pickle
-    /// that is not [`PickleLayer::Read`] contributes none, and is itself the
-    /// unknown.
+    /// Possible extension members from both sources. If [`Self::pickle`] is
+    /// [`PickleLayer::Unreadable`], this list covers only .NET metadata.
     pub extensions: Vec<ExtensionRow>,
 }
 
@@ -70,43 +49,48 @@ pub enum IndexLayer {
     Pickle,
 }
 
-/// One member that may be an extension.
+/// One possible extension member and the names callers can use for it.
+/// Includes methods whose attributes the reader could not identify, and
+/// the accessors of a property or event marked as an extension.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExtensionRow {
     pub layer: IndexLayer,
     /// The namespace of the declaring entity, or of its outermost encloser.
     pub namespace: Vec<String>,
-    /// The declaring entity and its enclosers, outermost first: metadata
-    /// names in the `TypeDef` layer, logical names in the pickle's. Empty for
-    /// a val directly in a namespace fragment.
+    /// The path from the outermost type or module to the one declaring
+    /// the member, including both. The .NET table uses metadata names and
+    /// the F# signature uses logical names. Empty for a value declared
+    /// directly in a namespace.
     pub enclosing: Vec<String>,
-    /// Every name a call may spell the member by, sorted and deduplicated.
+    /// Possible spellings, sorted with duplicates removed. F# names can
+    /// include a logical name, a compiled name and a property accessor
+    /// such as `get_Size`.
     pub names: Vec<String>,
-    /// `Some(true)` for an instance F# extension, `Some(false)` for a static
-    /// one, `None` for a C#-style one (a static method a call reaches as an
-    /// instance one) and for every `TypeDef` row.
+    /// `Some(true)` for an F# instance extension and `Some(false)` for a
+    /// static one. C#-style extensions and all rows from the .NET table
+    /// have `None`. A static .NET method can be called as an instance method.
     pub instance: Option<bool>,
 }
 
-/// The pickle layer of an [`ExistenceIndex`].
+/// What the index could read from the assembly's F# signature, also
+/// called its *pickle*.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PickleLayer {
-    /// The assembly is not F# (it carries no
-    /// `FSharpInterfaceDataVersionAttribute`): it declares nothing beyond its
-    /// `TypeDef` rows.
+    /// The assembly has no `FSharpInterfaceDataVersionAttribute`.
+    /// The index uses only the .NET type definitions.
     NotFSharp,
-    /// The assembly is F#, and its host pickle is missing, failed to decode,
-    /// or sits beside foreign CCUs' pickles (`fsc --standalone`): what it
-    /// declares beyond its `TypeDef` rows is unknown, and the reason says why.
+    /// The reader cannot account for all F# declarations. The message
+    /// explains why. For example, an assembly built with `fsc --standalone`
+    /// can include signatures from other assemblies.
     Unreadable(String),
-    /// Every entity the host pickle declares.
+    /// All declarations in this assembly's own F# signature.
     Read(Vec<PickledEntityRow>),
 }
 
-/// The visibility of a `TypeDef` row, by its `TypeAttributes.VisibilityMask`
-/// name.
+/// How .NET restricts access to a type. The names match the values
+/// of `TypeAttributes.VisibilityMask`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum IlVisibility {
@@ -120,7 +104,7 @@ pub enum IlVisibility {
     NestedFamOrAssem,
 }
 
-/// One `TypeDef` row.
+/// One entry in the assembly's .NET type definition table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct IlTypeRow {
@@ -135,14 +119,12 @@ pub struct IlTypeRow {
     pub auto_open: bool,
     /// The row carries `System.Runtime.CompilerServices.ExtensionAttribute`.
     pub extension: bool,
-    /// Some attribute of the row names an owner the reader cannot read, so
-    /// neither flag above is known false.
+    /// The reader couldn't identify at least one attribute on this type.
+    /// If so, a false `auto_open` or `extension` flag is inconclusive.
     pub unreadable_attribute: bool,
 }
 
-/// What kind of entity a pickled entity is, in the order FCS's
-/// `FSharpEntity` tests them (`IsFSharpModule`, `IsFSharpAbbreviation`,
-/// `IsFSharpExceptionDeclaration`, `IsMeasure`).
+/// The kind of declaration the F# compiler reports for an entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PickledEntityKind {
@@ -154,7 +136,7 @@ pub enum PickledEntityKind {
     Type,
 }
 
-/// One entity of the host pickle.
+/// One declaration from the assembly's F# signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PickledEntityRow {
@@ -162,11 +144,13 @@ pub struct PickledEntityRow {
     pub namespace: Vec<String>,
     /// The logical names of the enclosing modules and types, outermost first.
     pub enclosing: Vec<String>,
+    /// The name the F# compiler uses for this declaration.
     pub logical_name: String,
-    /// The `[<CompiledName>]`, else the logical name.
+    /// The name specified by `[<CompiledName>]`, or the logical name by default.
     pub compiled_name: String,
     pub kind: PickledEntityKind,
-    /// The entity's own accessibility is public (an empty `TAccess`).
+    /// Whether the declaration itself is public. Its enclosing module
+    /// or type can still restrict access.
     pub public: bool,
     pub auto_open: bool,
     pub extension: bool,
@@ -182,7 +166,7 @@ const EXTENSION: [&str; 4] = [
 
 /// Whether `attributes` carries `ExtensionAttribute`, or an attribute whose
 /// owner the reader cannot name (which may be it).
-fn marked_extension(image: &Image, attributes: &[crate::reader::RawAttribute]) -> bool {
+fn may_mark_extension(image: &Image, attributes: &[crate::reader::RawAttribute]) -> bool {
     attributes
         .iter()
         .any(|raw| match image.attribute_owning_type(raw) {
@@ -202,7 +186,7 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
         enclosing.push(row.name.clone());
         let mut names: Vec<String> = Vec::new();
         for method in &td.methods {
-            if marked_extension(image, &method.attributes) {
+            if may_mark_extension(image, &method.attributes) {
                 names.push(method.name.clone());
             }
         }
@@ -211,7 +195,7 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
                 .map(|m| m.name.clone())
         };
         for property in &td.properties {
-            if marked_extension(image, &property.attributes) {
+            if may_mark_extension(image, &property.attributes) {
                 names.extend(
                     [&property.getter, &property.setter]
                         .into_iter()
@@ -221,7 +205,7 @@ pub(crate) fn il_extension_rows(image: &Image, rows: &[IlTypeRow]) -> Vec<Extens
             }
         }
         for event in &td.events {
-            if marked_extension(image, &event.attributes) {
+            if may_mark_extension(image, &event.attributes) {
                 names.extend(
                     [&event.add, &event.remove, &event.raise]
                         .into_iter()
@@ -399,7 +383,7 @@ pub fn pickled_rows(
             full.push(entity.logical_name.clone());
             paths[stamp as usize] = Some(full);
             order.push((entity, namespace.clone(), enclosing.clone()));
-            if kind_of(entity) == PickledEntityKind::Namespace {
+            if pickled_entity_kind(entity) == PickledEntityKind::Namespace {
                 let mut ns = namespace.clone();
                 ns.push(entity.logical_name.clone());
                 (ns, enclosing.clone())
@@ -444,7 +428,7 @@ pub fn pickled_rows(
     // logical path: its namespace, and its enclosers with itself.
     let mut declaring: HashMap<Vec<String>, (Vec<String>, Vec<String>)> = HashMap::new();
     for (entity, namespace, enclosing) in &order {
-        if kind_of(entity) != PickledEntityKind::Namespace {
+        if pickled_entity_kind(entity) != PickledEntityKind::Namespace {
             let mut chain = enclosing.clone();
             chain.push(entity.logical_name.clone());
             let mut full = namespace.clone();
@@ -485,7 +469,7 @@ pub fn pickled_rows(
         // inside the entity.
         let (namespace, enclosing) = if is_root {
             (Vec::new(), Vec::new())
-        } else if kind_of(entity) == PickledEntityKind::Namespace {
+        } else if pickled_entity_kind(entity) == PickledEntityKind::Namespace {
             let mut ns = namespace.clone();
             ns.push(entity.logical_name.clone());
             (ns, Vec::new())
@@ -561,7 +545,7 @@ pub fn pickled_rows(
                 .compiled_name
                 .clone()
                 .unwrap_or_else(|| entity.logical_name.clone()),
-            kind: kind_of(entity),
+            kind: pickled_entity_kind(entity),
             public: entity.access.is_empty(),
             auto_open: carries(&entity.attribs, &AUTO_OPEN),
             extension: carries(&entity.attribs, &EXTENSION),
@@ -573,7 +557,7 @@ pub fn pickled_rows(
 /// FCS's `EntityFlags.IsModuleOrNamespace` bit.
 const MODULE_OR_NAMESPACE: i64 = 0b1;
 
-fn kind_of(entity: &PickledEntity) -> PickledEntityKind {
+fn pickled_entity_kind(entity: &PickledEntity) -> PickledEntityKind {
     if entity.flags & MODULE_OR_NAMESPACE != 0 {
         if entity.module_type.is_type == IsType::Namespace {
             PickledEntityKind::Namespace

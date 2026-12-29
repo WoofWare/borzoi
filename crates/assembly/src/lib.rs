@@ -1,26 +1,47 @@
-//! Reads symbol information out of a managed assembly (`.dll`/`.exe`).
+//! Read the types and members that a .NET assembly declares, with their F# names
+//! and signatures. The reader works directly on the bytes of a DLL or EXE.
 //!
-//! An F#-flavoured view of "what's in a referenced DLL": types and their
-//! members, presented through an owned data model rather than the raw
-//! ECMA-335 tables that back it.
+//! For example, suppose you want to list the methods declared on `System.String`.
+//! Read the `System.Runtime.dll` that the project references. A reference assembly
+//! and the copy installed with the runtime can expose different overloads.
 //!
-//! The crate is intentionally standalone — its only runtime dependency is
-//! `sha1` (for PublicKeyToken derivation); ECMA-335 parsing is done by an
-//! in-crate reader. Consumers (the LSP, other tooling) take this crate as a
-//! dependency rather than pulling in a Roslyn or FCS-shaped reader.
+//! ```no_run
+//! use borzoi_assembly::{Ecma335Assembly, EcmaView, Member};
 //!
-//! ## Custom modifiers are checked as a property, not by inspection
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let bytes = std::fs::read("System.Runtime.dll")?;
+//! let assembly = Ecma335Assembly::parse(&bytes)?;
+//! let (types, skips) = assembly.enumerate_type_defs_with_skips()?;
+//! for skipped in &skips.dropped_types {
+//!     eprintln!("Skipped {} because {}", skipped.name, skipped.reason);
+//! }
+//! for ty in &types {
+//!     if ty.namespace == ["System"] && ty.name == "String" {
+//!         for member in &ty.members {
+//!             if let Member::Method(method) = member {
+//!                 println!("{}", method.name);
+//!             }
+//!         }
+//!         for skipped in &ty.skipped_members {
+//!             eprintln!("Skipped member {skipped:?}");
+//!         }
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
 //!
-//! ECMA-335 II.7.1.1's `modopt`/`modreq` rule is a statement about two
-//! projections of the same program, so `modifier_metamorphic` (test-support
-//! feature) checks it as
-//! one: decorate every signature node in a real assembly with an unrecognised
-//! modifier and re-project. An ignorable `modopt` must move nothing; an
-//! unrecognised `modreq` must leave no member standing. Anything in the
-//! projector that inspects the *head* of a signature (`matches!(sig,
-//! TypeSig::ByRef(_))`, …) stops firing when a modifier sits in front of it,
-//! and that class of bug is invisible to the compiler — a new wrapper variant
-//! leaves every such guard well-typed. Read that module before adding one.
+//! Each overload has its own entry. An inherited method such as `Object.GetType`
+//! appears on the type that declares it, so you won't find it on `String`.
+//!
+//! Use [`EcmaView::existence_index`] to check whether a name could occur in the
+//! assembly, including declarations the reader omits from the list above. Use
+//! [`display`] to render F# signatures, [`doc_id`] to look up XML documentation
+//! and [`pdb`] to find the source files for a build.
+//!
+//! The `serde` feature lets you save and reload the type information. The
+//! `test-support` feature adds helpers for comparing results with the F# compiler
+//! and for testing how the reader handles modified assemblies.
 
 pub mod display;
 pub mod doc_id;
@@ -48,7 +69,6 @@ pub use display::{
     SignatureUnknown, TyparScope, format_entity_header, format_fsharp_name, format_member,
     format_member_untyped, format_nullable_type, format_type, fsharp_alias, join_quoted,
 };
-// The public ECMA-335 assembly view, backed by the in-crate reader.
 pub use ecma335_assembly::Ecma335Assembly;
 pub use error::ImportError;
 pub use existence::{

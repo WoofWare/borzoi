@@ -1,18 +1,9 @@
-//! Module-open fold, Slice B: the **pattern surface** an `open` imports, as
-//! projected from real fixture DLLs.
+//! Check which names an F# program can use after opening a module.
 //!
-//! FCS folds a module's complete contents on `open` — union cases (value and
-//! pattern scope), exception constructors, active-pattern tags, nested type
-//! names — where the owned model historically carried only members. These
-//! tests pin the two projection channels that make those names enumerable:
-//!
-//! - `Entity::union_cases`, lifted from the host signature pickle by
-//!   `apply_union_cases` (the ECMA image cannot recover case names:
-//!   the `NewCase` constructors are `[CompilerGenerated]`, the nullary-case
-//!   getters are dropped properties, and per-case carrier types exist only
-//!   for one representation);
-//! - active-pattern methods surviving with their verbatim banana name
-//!   (`|Even|Odd|`), from which the sema layer derives the tags.
+//! For example, a module can declare an active pattern `|Even|Odd|`.
+//! We need the full name to recover the two tags `Even` and `Odd`. We
+//! also read union cases from the F# signature, since the compiler can
+//! represent a case as a method, a property or a nested type.
 
 use std::path::Path;
 

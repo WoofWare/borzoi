@@ -1,12 +1,7 @@
-//! IL-side pickle decoders.
+//! Read IL references and signatures embedded in the F# signature.
 //!
-//! Phase 6b2 implemented `u_ILScopeRef` and its `u_ILModuleRef` /
-//! `u_ILAssemblyRef` / `u_ILVersion` / `u_ILPublicKey` dependencies —
-//! everything `u_cpath` needs. Phase 6b3 extends this with the wider
-//! IL chain that `u_attribs` transitively requires through its
-//! `ILAttrib` branch: `u_ILTypeRef`, `u_ILHasThis`, `u_ILBasicCallConv`,
-//! `u_ILCallConv`, `u_ILArrayShape`, `u_ILTypeSpec`, `u_ILCallSig`,
-//! `u_ILType` (all 9 tags), `u_ILTypes`, `u_ILMethodRef`.
+//! A compilation path needs the scope that contains it. An attribute
+//! can also refer to its constructor by its full IL method signature.
 //!
 //! ### FCS source map
 //!

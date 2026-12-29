@@ -1,24 +1,12 @@
-//! The **pickled definition range** on module members: the host CCU's
-//! signature pickle records each val's `DefinitionRange` (FCS's
-//! `TypedTreePickle.fs` `p_ValData` pickles `(val_range, DefinitionRange)`
-//! via `p_ranges`), and the member-list cutover carries it onto the claimed
-//! [`MethodLike`] as [`MethodLike::definition_range`].
+//! Check the definition ranges of F# module bindings and types against the
+//! source that produced each assembly. Lines start at one, columns start
+//! at zero and a range should cover just the declared identifier.
 //!
-//! Why it exists: an F# module **value** (`let createNull = …`) compiles to a
-//! static property whose getter merely reads a backing field — the getter
-//! MethodDef carries *no* PDB sequence point (the initialiser lives in the
-//! module's `.cctor`), so token-based go-to-definition finds nothing. The
-//! pickled range is the only source location for such a member, and it is
-//! exactly the one FCS itself navigates to (`Val.DefinitionRange`, "used by
-//! Visual Studio"). Verified empirically: all 747 of FSharp.Core's module
-//! values lack sequence points.
+//! For example, `let answer = 42` compiles to a property whose getter reads
+//! a backing field. That getter has no PDB sequence point, so go-to-definition
+//! needs the location recorded in the F# signature.
 //!
-//! Conventions (pinned by the self-referential fixture oracle below):
-//! **1-based lines, 0-based columns**, spanning exactly the binder
-//! identifier. The file is the compile-time path — for a deterministic
-//! (SourceLink) build it matches the PDB's document names byte-for-byte.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! The Nix development shell provides the .NET 10 SDK for these tests.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member, MethodLike};
 
@@ -47,18 +35,17 @@ fn hello_method(entities: &[Entity], il_name: &str) -> MethodLike {
         .unwrap_or_else(|| panic!("method {il_name:?} not found on Hello"))
 }
 
-/// The repo copy of the fixture source — identical content to the tempdir
-/// copy the fixture actually builds from, so it can serve as the oracle for
-/// the pickled line/column values without hardcoding them.
+/// Read the source used to build MiniLibFs so the expected positions
+/// follow edits to the fixture.
 fn fixture_source() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/assembly/MiniLibFs/Library.fs");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"))
 }
 
-/// `(1-based line, 0-based column)` of the first occurrence of `ident`
-/// immediately preceded by `let ` (possibly with `mutable`/attribute text in
-/// between handled by the caller passing the right `prefix`).
+/// Find the first declaration of `ident` immediately after `prefix`.
+/// For example, use `"let mutable "` for a mutable module binding.
+/// Return the one-based line and zero-based column of the identifier.
 fn binder_position(src: &str, prefix: &str, ident: &str) -> (u32, u32) {
     for (i, line) in src.lines().enumerate() {
         if let Some(p) = line.find(prefix) {
@@ -173,8 +160,7 @@ fn csharp_assembly_methods_have_no_definition_range() {
 // above, from the EntityRanges fixture (non-differential).
 // ---------------------------------------------------------------------------
 
-/// The repo copy of the EntityRanges fixture source, the oracle for the pickled
-/// entity ranges (same role as [`fixture_source`] for MiniLibFs).
+/// Read the source used to build the EntityRanges fixture.
 fn entity_ranges_source() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/assembly/EntityRanges/Library.fs");
@@ -189,9 +175,8 @@ fn load_entity_ranges() -> Vec<Entity> {
         .expect("enumerate EntityRanges types")
 }
 
-/// The single top-level entity in `EntityRangesNs` whose IL `name` is `name`;
-/// panics if there is not exactly one (the arity-twin case has two and must be
-/// queried differently).
+/// Find the unique top-level type or module with this IL name in
+/// `EntityRangesNs`. Panics if the name is absent or ambiguous.
 fn er_entity(entities: &[Entity], name: &str) -> Entity {
     let mut matches = entities.iter().filter(|e| {
         e.name == name

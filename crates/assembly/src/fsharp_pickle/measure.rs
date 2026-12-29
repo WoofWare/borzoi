@@ -1,11 +1,8 @@
-//! Phase-1 measure-expression decoder.
+//! Read units of measure in F# types. For example, `float<m/s>`
+//! contains a product of `m` and the reciprocal of `s`.
 //!
-//! Mirrors `u_measure_expr` (`TypedTreePickle.fs:2257-2278`) and the
-//! `u_rational` helper (`:2253-2255`). Both `range0` arguments at each
-//! `Measure` constructor are dropped — F# source locations are not part
-//! of the cross-CCU view.
-//!
-//! ### Tag-value pin (re-verified against FCS source)
+//! The tags follow `u_measure_expr` and `u_rational` in
+//! `TypedTreePickle.fs:2253-2278`.
 //!
 //! | Tag | FCS variant            | Reads in order                             |
 //! |-----|------------------------|--------------------------------------------|

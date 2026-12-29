@@ -1,42 +1,20 @@
-//! Defensive "fails-loud" projector tests asserted against a real PE whose
-//! metadata is fabricated by the in-box `System.Reflection.Metadata` emitter
-//! (`tests/fixtures/assembly/MetadataEmitter`). Each shape is one no C#/F#
-//! compiler emits — producing it needs an assembler that writes the raw
-//! signature / table bytes — so the assertion is that parsing and enumerating
-//! the assembly (`Ecma335Assembly::parse` then enumeration) *refuses* it rather
-//! than silently mismodelling it.
+//! Check how the reader reports metadata that a C# or F# compiler would
+//! never emit. `MetadataEmitter` writes the problematic tables and
+//! signatures into an executable so that each test starts with file bytes.
 //!
-//! The refusal is now *localized*: per the reader plan's "bound uncertainty", a
-//! single undecodable member or type is dropped and **recorded** (on
-//! [`Entity::skipped_members`] or the dropped-type list of
-//! `enumerate_type_defs_with_skips`) rather than aborting the whole enumeration.
-//! So [`refusal_reasons`] gathers the refusal from wherever it surfaces — a
-//! propagated error *or* a recorded drop — and the `expect_*` helpers assert it
-//! appears there. What still propagates as a hard error is genuine structural
-//! corruption (a cyclic nesting chain) or a parse-time refusal; those flow
-//! through [`refusal_reasons`] all the same.
+//! A bad member signature should appear in [`Entity::skipped_members`].
+//! An unreadable type can appear in the list of dropped types. Some
+//! structural problems prevent us from reading the assembly at all.
+//! [`refusal_reasons`] collects the reasons from all three places.
 //!
-//! These pin the projector's refusal against the *byte* path (parse + project):
-//! they drive `Ecma335Assembly::parse` over a real PE, exercising the in-crate
-//! ECMA-335 reader end to end rather than a fabricated in-memory model.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use crate::common;
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member, Primitive, TypeRef};
 
-/// Every "refusal reason" a `shape` produces, each rendered as the `Display` of
-/// the underlying `ImportError`: a parse-time error, a whole-image enumeration
-/// error, a dropped whole-type ([`Ecma335Assembly::enumerate_type_defs_with_skips`]'s
-/// `dropped_types` list), or a per-type dropped member
-/// ([`Entity::skipped_members`]).
-///
-/// Per-member "bound uncertainty" (the reader plan) means a single undecodable
-/// member or type no longer *sinks* the whole assembly: it is dropped and
-/// **recorded** rather than propagated. So these tests assert the projector
-/// refuses a bad shape *somewhere* — as an error, or as a recorded drop — not
-/// that the refusal aborts the entire enumeration.
+/// Collect errors from parsing the file or listing its types, including
+/// the reasons the reader gave for skipping individual types or members.
 fn refusal_reasons(bytes: &[u8]) -> Vec<String> {
     let view = match Ecma335Assembly::parse(bytes) {
         Ok(v) => v,
@@ -59,12 +37,8 @@ fn refusal_reasons(bytes: &[u8]) -> Vec<String> {
     reasons
 }
 
-/// Assert `shape` is refused by a reason whose `Display` begins with `prefix`
-/// (the `ImportError` variant's rendering — `"unsupported signature element"`
-/// for `UnsupportedSignature`, `"unsupported ECMA-335 layout"` for
-/// `UnsupportedEcmaLayout`) and contains every string in `needles`. The reason
-/// may come from a propagated error *or* a recorded drop — both are the same
-/// fail-loud outcome, merely at different granularities.
+/// Check that one reason starts with `prefix` and contains every string
+/// in `needles`. All the strings must appear in the same message.
 fn expect_refusal(shape: &str, prefix: &str, needles: &[&str]) {
     let bytes = common::emit_metadata_fixture(shape);
     let reasons = refusal_reasons(&bytes);
@@ -91,8 +65,8 @@ fn expect_unsupported_layout(shape: &str, needles: &[&str]) {
     expect_refusal(shape, "unsupported ECMA-335 layout", needles);
 }
 
-/// Assert `shape` projects with **no** refusal at all — no error, no dropped
-/// member or type — for the shapes the reader now models end to end.
+/// Check that the reader can list the types in this fixture without
+/// skipping a type or member.
 fn assert_projects_cleanly(shape: &str) {
     let bytes = common::emit_metadata_fixture(shape);
     let reasons = refusal_reasons(&bytes);

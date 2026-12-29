@@ -1,26 +1,32 @@
-//! The **debug** side of a managed PE: the embedded portable PDB.
+//! Find source files and method locations in a portable PDB, the debug
+//! information a .NET compiler writes alongside a build.
 //!
-//! ECMA-335 metadata (the `reader` module) describes an assembly's *types and
-//! members*; a *portable PDB* describes its *source* — which file each method
-//! came from, the line/column of each IL offset, and (optionally) the source
-//! text itself, embedded. A deterministic .NET build can carry that PDB
-//! **inside** the DLL, as an `IMAGE_DEBUG_TYPE_EMBEDDEDPORTABLEPDB` entry in the
-//! PE debug directory (a `DeflateStream`-compressed metadata image behind an
-//! `MPDB` magic). The shipped `FSharp.Core.dll` does exactly this, with no
-//! sidecar `.pdb` anywhere — so reading the embedded image is what makes
-//! offline go-to-definition into FSharp.Core source possible.
+//! Some assemblies, including FSharp.Core, carry their debug information
+//! inside the DLL. This example lists the source files in an embedded PDB.
 //!
-//! This module locates and inflates that embedded image, returning the raw
-//! portable-PDB *metadata image* (a `BSJB`-rooted ECMA-335 container with
-//! PDB-specific streams/tables); parsing its tables — `Document`,
-//! `MethodDebugInformation` sequence points, embedded source — is built on top
-//! ([`PortablePdb`]).
+//! ```no_run
+//! use borzoi_assembly::pdb::{PortablePdb, embedded_portable_pdb};
 //!
-//! Most assemblies (NuGet packages like FsUnit) instead ship a *sidecar*
-//! `.pdb`: the DLL's debug directory carries only a CodeView (`RSDS`) pointer to
-//! it. [`codeview_pdb_reference`] parses that pointer — the sidecar's file name
-//! and the 20-byte id it must match ([`PortablePdb::id`]) — so a caller can find
-//! the separate `.pdb` on disk and confirm it belongs to the DLL.
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let dll = std::fs::read("FSharp.Core.dll")?;
+//! if let Some(bytes) = embedded_portable_pdb(&dll)? {
+//!     let pdb = PortablePdb::read(&bytes)?;
+//!     for row in 1..=pdb.document_count() {
+//!         println!("{}", pdb.document_name(row)?);
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! If the PDB is a separate file, use [`codeview_pdb_reference`] to find its
+//! name and expected ID. Read the file with [`PortablePdb::read`] and compare
+//! [`PortablePdb::id`] with [`PdbReference::id`] before using it. An old PDB
+//! can have the right name even after you rebuild the DLL.
+//!
+//! A PDB can list a source file without including its text. Check
+//! [`PortablePdb::document_embedded_source`] for the text and
+//! [`PortablePdb::sourcelink_json`] for information about where to find it.
 
 mod metadata;
 pub use metadata::{ChecksumsOf, PortablePdb, SequencePoint, SourceChecksum};
@@ -28,10 +34,9 @@ pub use metadata::{ChecksumsOf, PortablePdb, SequencePoint, SourceChecksum};
 use crate::fsharp_resource::{MAX_DEFLATE_OUTPUT_BYTES, decompress_deflate_limited};
 use crate::reader::{Cursor, Section, rva_to_slice};
 
-/// A structural failure reading the PE debug directory or the embedded PDB it
-/// points at. Absence of an embedded PDB is **not** an error — a perfectly
-/// valid PE simply has no such entry — so the locating API returns
-/// `Ok(None)` for that case and reserves these variants for malformed input.
+/// Why the reader couldn't interpret a DLL's debug information or a portable
+/// PDB. The functions that look for a PDB return `Ok(None)` when a valid DLL
+/// has no matching entry.
 #[derive(Debug)]
 pub enum PdbError {
     /// The bytes are not a PE image (no `MZ`/`PE` header, or an optional-header
@@ -206,18 +211,12 @@ fn parse_pe_debug(image: &[u8]) -> Result<PeDebug, PdbError> {
     })
 }
 
-/// Locate and inflate the embedded portable PDB in a managed PE.
+/// Extract and decompress the portable PDB embedded in a DLL or EXE.
+/// Pass the returned bytes to [`PortablePdb::read`].
 ///
-/// - `Ok(Some(image))` — the inflated portable-PDB *metadata image* (a
-///   `BSJB`-rooted ECMA-335 container). This is the raw image; later slices
-///   parse its tables.
-/// - `Ok(None)` — the PE is well-formed but carries no `EmbeddedPortablePdb`
-///   debug entry (e.g. a build with a *sidecar* `.pdb`, or none).
-/// - `Err(PdbError)` — the input isn't a PE, or the debug directory / embedded
-///   blob is malformed.
-///
-/// Reads only the file bytes already in hand: no sidecar `.pdb`, no symbol
-/// server, no network.
+/// Returns `Ok(None)` when the file has no embedded PDB. A separate `.pdb`
+/// file may still exist. Invalid headers, truncated data and decompression
+/// failures return an error.
 pub fn embedded_portable_pdb(image: &[u8]) -> Result<Option<Vec<u8>>, PdbError> {
     let pe = parse_pe_debug(image)?;
     match find_embedded_pdb_payload(image, &pe.sections, pe.debug_rva, pe.debug_size)? {
@@ -340,29 +339,27 @@ fn inflate_embedded_pdb(data: &[u8]) -> Result<Vec<u8>, PdbError> {
     Ok(out)
 }
 
-/// A managed PE's pointer to its *sidecar* portable PDB, parsed from the
-/// CodeView (`RSDS`) debug-directory entry. Present on any build that emits a
-/// separate `.pdb` (most NuGet packages); a build that *embeds* its PDB also
-/// carries one, pointing at the would-be sidecar name.
+/// The PDB path and ID recorded in a DLL's CodeView entry. A build can
+/// record a path even when it embeds the PDB in the DLL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdbReference {
-    /// The PDB path the compiler recorded — typically an absolute build-machine
-    /// path with the build OS's separators (e.g. `D:\repo\obj\Foo.pdb`). Only
-    /// its file name ([`PdbReference::file_name`]) is meaningful for locating a
-    /// sidecar next to the DLL.
+    /// The path on the build machine, for example `D:\repo\obj\Foo.pdb`.
+    /// Use [`Self::file_name`] to look for a copy alongside the DLL.
     pub path: String,
-    /// The 20-byte PDB id this DLL expects: the CodeView GUID (16 bytes)
-    /// followed by the debug entry's 4-byte stamp. A sidecar `.pdb` belongs to
-    /// this DLL exactly when its [`PortablePdb::id`] equals this — comparing
-    /// them rejects a stale sidecar left next to a rebuilt assembly.
+    /// The expected [`PortablePdb::id`] for this build.
     pub id: [u8; 20],
 }
 
 impl PdbReference {
-    /// The final component of the recorded [`path`](PdbReference::path),
-    /// splitting on both `/` and `\` (the path is usually a *Windows* absolute
-    /// path, so `std::path` on a Unix host would not split it). `None` for an
-    /// empty path or one ending in a separator.
+    /// Return the last part of the recorded path. Both `/` and `\` work on
+    /// every platform. An empty path or a trailing separator gives `None`.
+    ///
+    /// ```
+    /// use borzoi_assembly::pdb::PdbReference;
+    ///
+    /// let pdb = PdbReference { path: r"D:\repo\obj\Foo.pdb".into(), id: [0; 20] };
+    /// assert_eq!(pdb.file_name(), Some("Foo.pdb"));
+    /// ```
     pub fn file_name(&self) -> Option<&str> {
         self.path
             .rsplit(['/', '\\'])
@@ -371,18 +368,11 @@ impl PdbReference {
     }
 }
 
-/// Locate the sidecar-PDB pointer in a managed PE's CodeView debug entry.
+/// Read the expected PDB name and ID from a DLL or EXE. The caller opens
+/// the file and checks its [`PortablePdb::id`].
 ///
-/// - `Ok(Some(reference))` — the PE carries an `RSDS` CodeView entry (its path +
-///   the 20-byte id a matching sidecar must have).
-/// - `Ok(None)` — a well-formed PE with no CodeView entry, or a CodeView entry
-///   that isn't the portable-PDB `RSDS` form (an old NB10 record). Nothing to
-///   follow.
-/// - `Err(PdbError)` — the input isn't a PE, or the debug directory / entry is
-///   malformed.
-///
-/// Reads only the bytes in hand: it does *not* open the sidecar `.pdb` (that
-/// IO, and the id match against [`PortablePdb::id`], are the caller's).
+/// Returns `Ok(None)` when the file has no CodeView entry or uses an older
+/// format such as NB10. A malformed header or debug entry returns an error.
 pub fn codeview_pdb_reference(image: &[u8]) -> Result<Option<PdbReference>, PdbError> {
     let pe = parse_pe_debug(image)?;
     find_codeview_reference(image, &pe.sections, pe.debug_rva, pe.debug_size)

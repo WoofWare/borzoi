@@ -1,7 +1,6 @@
-//! Val-side decoders: `u_ValData`, `u_Val`, `u_member_info`,
-//! `u_MemberFlags`, `u_member_kind`, `u_ValReprInfo`, `u_TyparReprInfo`,
-//! `u_ArgReprInfo`, `u_slotsig`, `u_slotparam`, `u_ranges`,
-//! `u_parentref`.
+//! Read F# values, functions and members. Their declarations include
+//! the F# argument groups and, for members, the signatures of any
+//! abstract or virtual methods they implement.
 //!
 //! ### FCS source map
 //!

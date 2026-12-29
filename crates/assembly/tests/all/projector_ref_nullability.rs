@@ -1,19 +1,12 @@
-//! Reference-type nullability decoding: a tighter per-position
-//! `NullableAttribute` beats the enclosing `#nullable enable` context default,
-//! and the pre-order DFS byte-walk assigns `Nullability` left-to-right over
-//! composite types (`List<string?>`, `Dictionary<string, string?>`, nested
-//! generics, and arrays in both `string?[]` and `string[]?` forms). Asserted
-//! against the real `MemberShapes.dll` read through the public byte entry point
-//! `Ecma335Assembly::parse`.
+//! Check that nullability annotations apply to the right part of a type.
+//! For example, in `string?[]` the elements can be null. In `string[]?`
+//! the array itself can be null.
 //!
-//! MiniLib's `minilib_nullable_index_parameter_projects_from_getter` pins a
-//! single reference position; this file is the byte-walk complement it never
-//! reaches. These are observable-outcome pins — whether a not-null context
-//! lands on the method or the type is Roslyn's encoding choice, so the
-//! `*_inherits_*` cases assert the resulting `Nullability`, not the rung it
-//! resolved through.
+//! The compiler can put a shared default on the method or its declaring
+//! type. We check the resulting nullability in `MemberShapes.dll`, including
+//! cases where an explicit annotation overrides that default.
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Field, Member, MethodLike, Nullability, NullableType,

@@ -1,44 +1,20 @@
-//! Differential oracle for the type-abbreviation *target*.
+//! Compare the targets of F# type abbreviations with the names reported by
+//! `tools/fcs-dump`. The comparison of whole assemblies checks the names of
+//! the abbreviations themselves and omits their targets.
 //!
-//! `tools/fcs-dump` renders each `IsFSharpAbbreviation` entity's **immediate,
-//! unchased, logical** target (`type IntId = int` ⇒ `Microsoft.FSharp.Core.int`,
-//! never chased to `System.Int32`), which is exactly the shape the host
-//! signature pickle's `type_abbrev` stores and the Rust decoder will mirror. See
-//! `docs/abbreviation-target-projection-plan.md` §3.3.
+//! For example, in `type IntId = int` the immediate target is
+//! `Microsoft.FSharp.Core.int`. Expanding that alias to `System.Int32` would
+//! go one step further than the signature does.
 //!
-//! This slice (plan Stage 1) lands the oracle infrastructure and pins FCS's
-//! rendering directly. The Rust decoder does not exist yet, so the
-//! *certain-implies-exact* two-sided comparison — for every target **we** decode
-//! `Some`, assert FCS agrees exactly; where we decline, assert nothing — arrives
-//! with the decoder in Stage 2. Here the FCS side is pinned on its own, so the
-//! canonical strings the decoder must reproduce are fixed before it is written.
-//!
-//! The abbreviation entities themselves are already covered by the whole-tree
-//! `diff_assembly_minilib_fs` diff (both sides synthesise the identical name-only
-//! entity), which the `IntId`/`S` fixtures now exercise; the target is elided
-//! there and read through [`fcs_abbreviation_targets`] instead.
+//! The Nix development shell provides the .NET 10 SDK for these tests.
 
 use borzoi_assembly::test_support::{fcs_abbreviation_targets, our_abbreviation_targets};
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 
 use crate::common::{ensure_minilib_fs_built, invoke_fcs_dump};
 
-/// `fcs-dump entities` must render MiniLibFs's two nullary abbreviations by their
-/// immediate logical target — the exact canonical strings the Stage 2 decoder is
-/// built to reproduce.
-///
-/// - `type IntId = int` targets the FSharp.Core primitive alias, so the
-///   immediate logical target is `Microsoft.FSharp.Core.int` — **not** chased to
-///   `System.Int32` (the single-assembly reader cannot chase cross-assembly, and
-///   the pickle stores the immediate form).
-/// - `type S = System.String` targets a BCL type directly, which FCS surfaces by
-///   its `AccessPath`+`LogicalName` FQN `System.String` (no alias to chase).
-///
-/// A green assertion also proves abbreviation entities no longer crash the
-/// `entities` dump (the minimal-projection branch added in Stage 1's fcs-dump
-/// half): the dump parses and both targets are present.
-///
-/// Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+/// Check the exact names FCS reports for an F# alias, a CLR type and an
+/// application of a generic type.
 #[test]
 fn fcs_dump_renders_immediate_logical_targets_for_minilib_fs() {
     let dll_path = ensure_minilib_fs_built();
@@ -72,14 +48,8 @@ fn fcs_dump_renders_immediate_logical_targets_for_minilib_fs() {
     );
 }
 
-/// The two-sided differential: certain-implies-exact. For every abbreviation
-/// target the **Rust decoder** commits (`Some`), `fcs-dump`'s rendering must
-/// match it exactly; where the decoder declines (`None`), we assert nothing (a
-/// declined target keeps every consumer deferring, so it can never be wrong).
-/// This is the load-bearing oracle for the decoder — it is run over the same
-/// `MiniLibFs` dump the whole-tree diff proves loads cleanly.
-///
-/// Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+/// Every target the reader identifies must match FCS exactly. Require at
+/// least ten matches so a reader that skips all targets cannot pass.
 #[test]
 fn rust_decoded_targets_agree_with_fcs_over_minilib_fs() {
     let dll_path = ensure_minilib_fs_built();

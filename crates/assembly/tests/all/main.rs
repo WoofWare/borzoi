@@ -1,9 +1,9 @@
-//! The `borzoi-assembly` test binary.
+//! Integration tests for `borzoi-assembly`. Add each group as a module here
+//! so Cargo can link the tests once and the groups can share fixtures.
 //!
-//! Every case group is a submodule here rather than its own `tests/*.rs`
-//! target: Cargo compiles and links each integration-test file as a separate
-//! crate, so one binary pays that once. Filter with
-//! `cargo test -p borzoi-assembly --test all <module>::`.
+//! To run one group, use its module name. For example,
+//! `cargo test -p borzoi-assembly --test all assembly_diff::` runs the
+//! comparisons with F# Compiler Service.
 
 // `attribute_blob_memory` counts the bytes a parse holds through the
 // counting allocator, which must be this binary's.

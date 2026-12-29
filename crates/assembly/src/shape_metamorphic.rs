@@ -1,38 +1,20 @@
-//! [`compiler_shape`]'s accessor and name rules, checked as metamorphic
-//! properties over real assemblies.
+//! Test which metadata [`compiler_shape`] recognises as C# compiler output.
 //!
-//! **Accessors.**
-//! C# writes a property's getter as `(index…) → T`, its setter as
-//! `(index…, T) → void`, and an event's adder and remover as
-//! `(D) → void`, for the property's type `T` and the event's delegate `D`.
-//! A consumer certifying only compiler-shaped metadata must therefore reject
-//! a type whose accessor disagrees in any one position. That is a statement
-//! about two projections of one program, so it needs no hand-written case:
-//! retype one accessor position in every property or event of a real
-//! assembly ([`Position`]) and re-project. Each bindable property or event
-//! that was compiler-shaped must now be dropped or unshaped.
+//! Each test changes one aspect of a real assembly and checks the affected
+//! declarations again. For example, a C# property of type `int` has a getter
+//! that returns `int`. If we change only the getter's return type, the reader
+//! should either skip the property or recognise the mismatch.
 //!
-//! It is judged member by member (the type cut down to that member), so one
-//! member's rejection cannot hide another's acceptance, and each position is
-//! retyped in a pass of its own, so a check on one position cannot stand in
-//! for a missing check on another.
+//! * [`retyped_accessors_are_unshaped`] changes one part of a property or
+//!   event accessor at a time.
+//! * [`renamed_names_are_unshaped`] introduces names that would be ambiguous
+//!   in a documentation ID. For example, a dot can look like a separator.
+//! * [`reencoded_signatures_are_unshaped`] uses encodings the C# compiler
+//!   wouldn't emit, such as a generic type with an extra type argument.
 //!
-//! **Names.** A documentation ID reads a dot in a type's name as nesting, a
-//! backtick suffix as an arity, and a `#` or backtick in a member's name as
-//! syntax. Rename every type, or every ordinary method, one such way
-//! ([`Rename`]) and re-project: each type that was compiler-shaped must now be
-//! rejected, and for exactly the renamed part. The projection is where this
-//! can fail unseen — a name it normalises (an arity suffix it strips) never
-//! reaches the predicate's character rules.
-//!
-//! **Encodings.** C# spells a special type by its element type (`string`,
-//! never `class System.String`), constructs a generic type with exactly its
-//! arity's arguments, writes an array as the vector or as a zero-based
-//! unsized shape of rank two or more, and gives an instance property instance
-//! accessors.
-//! Re-encode every ordinary method's signature, or every instance property's
-//! getter, one other way ([`Encoding`]) and re-project: each member that was
-//! compiler-shaped must now be rejected for that reason, judged alone.
+//! Check [`AccessorOutcome::retyped`] as well as [`AccessorOutcome::findings`].
+//! An assembly without events can't tell you whether the reader checks an
+//! event accessor.
 
 use crate::reader::{
     Image, Method, ModifiedType, NamedKind, Param, Primitive, RetType, TypeName, TypeRefId,
@@ -41,7 +23,7 @@ use crate::reader::{
 use crate::shape::{Unshaped, bindable, compiler_shape};
 use crate::{Ecma335Assembly, EcmaView, Entity, ImportError, Member, TypeRef as ModelTypeRef};
 
-/// One accessor position, retyped.
+/// Which part of a property or event accessor to change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
     /// A getter's return type.
@@ -62,6 +44,7 @@ pub enum Position {
     AdderReturn,
 }
 
+/// All accessor positions you can test, one per call.
 pub const POSITIONS: [Position; 8] = [
     Position::GetterReturn,
     Position::GetterIndex,
@@ -73,20 +56,20 @@ pub const POSITIONS: [Position; 8] = [
     Position::AdderReturn,
 ];
 
-/// What one probe saw.
+/// The coverage and failures of one test on one assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessorOutcome {
-    /// Bindable, compiler-shaped properties and events whose accessor at the
-    /// position was retyped: the members the property is about. A probe
-    /// that retyped none proves nothing.
+    /// How many eligible declarations the test checked after the change.
+    /// The rename test counts types. The other tests count members.
     pub retyped: usize,
-    /// Each retyped member that stayed compiler-shaped. Empty iff the
-    /// property held.
+    /// Unexpected results, including declarations the reader still accepts
+    /// or rejects for the wrong reason. Empty if the test found none.
     pub findings: Vec<String>,
 }
 
-/// Retype `position` in every property or event of the assembly in `bytes`
-/// and report the members [`compiler_shape`] still accepts.
+/// Change the type at `position` in every applicable accessor. Report
+/// properties or events that [`compiler_shape`] still accepts. Each member
+/// is checked on its own so a failure elsewhere can't hide a mismatch.
 pub fn retyped_accessors_are_unshaped(
     bytes: &[u8],
     position: Position,
@@ -120,14 +103,14 @@ pub fn retyped_accessors_are_unshaped(
             in_scope(m)
                 && bindable(m)
                 && touched(m)
-                && compiler_shape(&alone(before, m), enclosing).is_ok()
+                && compiler_shape(&type_with_one_member(before, m), enclosing).is_ok()
         }) {
             outcome.retyped += 1;
             // Dropped by the projector: never certified.
             let Some(now) = now else {
                 continue;
             };
-            if compiler_shape(&alone(after, now), enclosing).is_ok() {
+            if compiler_shape(&type_with_one_member(after, now), enclosing).is_ok() {
                 outcome.findings.push(format!(
                     "{}.{}: still compiler-shaped with its {position:?} retyped",
                     qualified(before),
@@ -318,7 +301,7 @@ fn flatten(entities: &[Entity]) -> Vec<(Entity, Option<Entity>)> {
         }
         let key = qualified(&named);
         named.nested_types = Vec::new();
-        out.push((named, enclosing.map(alone_shell)));
+        out.push((named, enclosing.map(enclosing_type_without_members)));
         for n in &e.nested_types {
             walk(n, Some(key.trim_start_matches('.')), Some(e), out);
         }
@@ -332,7 +315,7 @@ fn flatten(entities: &[Entity]) -> Vec<(Entity, Option<Entity>)> {
 
 /// `e` without members or nested types: all an enclosing type contributes
 /// to its nested type's verdict is its type parameters.
-fn alone_shell(e: &Entity) -> Entity {
+fn enclosing_type_without_members(e: &Entity) -> Entity {
     let mut shell = e.clone();
     shell.members = Vec::new();
     shell.nested_types = Vec::new();
@@ -348,8 +331,9 @@ fn same_type(a: &Entity, b: &Entity) -> bool {
         && a.generic_parameters.len() == b.generic_parameters.len()
 }
 
-/// `e` cut down to `member`, which [`compiler_shape`] then judges alone.
-fn alone(e: &Entity, member: &Member) -> Entity {
+/// Keep just this member so another member can't cause [`compiler_shape`]
+/// to reject the type first.
+fn type_with_one_member(e: &Entity, member: &Member) -> Entity {
     let mut one = e.clone();
     one.members = vec![member.clone()];
     one.nested_types = Vec::new();
@@ -369,8 +353,8 @@ fn same_kind(a: &Member, b: &Member) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
-/// One way to rename types or methods so that a documentation ID reads the
-/// name otherwise.
+/// A change that makes a type or method name ambiguous or misleading
+/// when used in an XML documentation ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rename {
     /// A dot inside every type's name (`Foo` → `F.oo`).
@@ -388,6 +372,7 @@ pub enum Rename {
     BacktickInMethodName,
 }
 
+/// All the name changes you can test, one per call.
 pub const RENAMES: [Rename; 4] = [
     Rename::DotInTypeName,
     Rename::WrongAritySuffix,
@@ -395,10 +380,12 @@ pub const RENAMES: [Rename; 4] = [
     Rename::BacktickInMethodName,
 ];
 
-/// Apply `rename` to the assembly in `bytes` and report each type that was
-/// compiler-shaped and is not now rejected for the renamed part. A type
-/// rename must make every such type [`Unshaped::TypeName`]; a method rename
-/// every such type with a bindable ordinary method [`Unshaped::MemberName`].
+/// Rename types or methods and check why [`compiler_shape`] rejects them.
+/// Type names should give [`Unshaped::TypeName`] and ordinary method names
+/// should give [`Unshaped::MemberName`].
+///
+/// Type renames skip assemblies that define `System.Object`. Renaming that
+/// type can affect how the reader interprets other declarations.
 pub fn renamed_names_are_unshaped(
     bytes: &[u8],
     rename: Rename,
@@ -417,7 +404,7 @@ pub fn renamed_names_are_unshaped(
         });
     }
     let mut renamed_asm = baseline_asm.clone();
-    apply(renamed_asm.image_mut(), rename);
+    rename_types_or_methods(renamed_asm.image_mut(), rename);
     let renamed = flatten(&renamed_asm.enumerate_type_defs()?);
     let mut outcome = AccessorOutcome {
         retyped: 0,
@@ -462,7 +449,7 @@ pub fn renamed_names_are_unshaped(
     Ok(outcome)
 }
 
-fn apply(image: &mut Image, rename: Rename) {
+fn rename_types_or_methods(image: &mut Image, rename: Rename) {
     // Row 0 is `<Module>`, which no consumer reads as a type.
     let arities: Vec<usize> = (0..image.type_defs.len())
         .map(|i| {
@@ -510,7 +497,7 @@ fn apply(image: &mut Image, rename: Rename) {
     }
 }
 
-/// One way to encode a signature that C# does not write.
+/// A way to write a .NET signature that the C# compiler wouldn't use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
     /// Every `string` in an ordinary method's signature spelled
@@ -533,6 +520,7 @@ pub enum Encoding {
     DeclaredSize,
 }
 
+/// All signature changes you can test, one per call.
 pub const ENCODINGS: [Encoding; 6] = [
     Encoding::SpecialByReference,
     Encoding::ExtraTypeArgument,
@@ -542,10 +530,9 @@ pub const ENCODINGS: [Encoding; 6] = [
     Encoding::DeclaredSize,
 ];
 
-/// Re-encode the assembly in `bytes` by `encoding` and report each member
-/// that was compiler-shaped and touched, and is not now rejected for the
-/// encoding ([`Unshaped::SignatureEncoding`], or for a getter
-/// [`Unshaped::PropertySignature`]), judged alone.
+/// Change how the assembly encodes signatures and check each affected
+/// member separately. Expect [`Unshaped::PropertySignature`] for a changed
+/// getter and [`Unshaped::SignatureEncoding`] for the other changes.
 pub fn reencoded_signatures_are_unshaped(
     bytes: &[u8],
     encoding: Encoding,
@@ -557,7 +544,7 @@ pub fn reencoded_signatures_are_unshaped(
         findings: Vec::new(),
     };
     let mut encoded_asm = baseline_asm.clone();
-    if !encode(encoded_asm.image_mut(), encoding) {
+    if !change_signature_encodings(encoded_asm.image_mut(), encoding) {
         return Ok(outcome);
     }
     let encoded = flatten(&encoded_asm.enumerate_type_defs()?);
@@ -588,14 +575,14 @@ pub fn reencoded_signatures_are_unshaped(
             in_scope(m)
                 && bindable(m)
                 && touched(m)
-                && compiler_shape(&alone(before, m), enclosing).is_ok()
+                && compiler_shape(&type_with_one_member(before, m), enclosing).is_ok()
         }) {
             outcome.retyped += 1;
             // Dropped by the projector: never certified.
             let Some(now) = now else {
                 continue;
             };
-            let verdict = compiler_shape(&alone(after, now), enclosing);
+            let verdict = compiler_shape(&type_with_one_member(after, now), enclosing);
             if verdict != Err(want) {
                 outcome.findings.push(format!(
                     "{}.{}: {verdict:?} after {encoding:?}, want {want:?}",
@@ -608,7 +595,7 @@ pub fn reencoded_signatures_are_unshaped(
     Ok(outcome)
 }
 
-/// Whether [`encode`] re-encoded the projected `member`.
+/// Whether [`change_signature_encodings`] affects this member.
 fn touched_by(member: &Member, encoding: Encoding) -> bool {
     fn mentions(ty: &ModelTypeRef, hit: &dyn Fn(&ModelTypeRef) -> bool) -> bool {
         hit(ty)
@@ -649,7 +636,7 @@ fn touched_by(member: &Member, encoding: Encoding) -> bool {
 /// Re-encode by `encoding`; whether the image allowed it (a core library
 /// has no `TypeRef` to `System.Object` whose scope a `System.String`
 /// reference could share).
-fn encode(image: &mut Image, encoding: Encoding) -> bool {
+fn change_signature_encodings(image: &mut Image, encoding: Encoding) -> bool {
     let string_ref = match encoding {
         Encoding::SpecialByReference => {
             let Some(scope) = image

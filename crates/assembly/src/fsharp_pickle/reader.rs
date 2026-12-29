@@ -1,43 +1,17 @@
-//! Byte-cursor primitives for reading F# pickle streams.
+//! Read compressed integers, length-prefixed strings and byte arrays
+//! from an F# signature. The corresponding F# functions are in
+//! `TypedTreePickle.fs:366-465`.
 //!
-//! Mirrors the `u_*` primitives in
-//! `dotnet/fsharp/src/Compiler/TypedTree/TypedTreePickle.fs:366-465`. The
-//! encoding is a CLR-style compressed integer with three size tiers, plus
-//! length-prefixed UTF-8 strings and length-prefixed byte blobs. All other
-//! sub-decoders compose these primitives.
+//! The primary stream holds the declarations. Reading beyond its end
+//! returns [`ImportError::UnexpectedEndOfStream`] with the context
+//! supplied by the caller. After reading the header, call
+//! [`PickleReader::attach_tables`] before looking up strings or public
+//! paths in the body.
 //!
-//! The reader owns a borrow into the caller's payload and threads a single
-//! `pos` cursor. Over-reads return `ImportError::UnexpectedEndOfStream`
-//! with a static context string; the call site supplies the string so the
-//! error message names the failing decoder rather than a byte offset.
-//!
-//! ### The B-stream cursor
-//!
-//! From F# 9 onwards, the signature pickle carries a sibling byte buffer
-//! (the `FSharpSignatureDataB` / `…CompressedDataB` resource) that holds
-//! interleaved nullness annotations and the F# 9+ typar-constraint tail
-//! (`NotSupportsNull`, `AllowsRefStruct`). FCS reads it through the
-//! `u_byteB` / `u_intB` / `u_listB` family at
-//! `TypedTreePickle.fs:370-371,388-393,408-421,759-762`; the defining
-//! property is that the B reads **never fail on EOF** — they implicitly
-//! return `0` (or an empty list) so that legacy assemblies without a
-//! B stream decode identically. We mirror that here: the B cursor is
-//! optional, and the `*_b` primitives never produce an
-//! `UnexpectedEndOfStream` error.
-//!
-//! ### Phase-2 interning tables
-//!
-//! FCS's `ReaderState` carries `istrings` / `ipubpaths` / `inlerefs`
-//! globally (`TypedTreePickle.fs:194-208`); every `u_string`, `u_pubpath`,
-//! and `u_nleref` is a compressed-int index + lookup. We mirror that
-//! design: optional table borrows live on the reader and are attached
-//! by `attach_tables` between the phase-2 header decode and the phase-1
-//! body decode. Calling a table-consuming primitive (`read_string`,
-//! `read_pubpath`) before the tables are attached returns
-//! `MalformedPickleHeader` — that's a programmer error in the unpickle
-//! driver, not a corrupt-input case, but we surface it as a hard error
-//! anyway because silent-fallback to "string 0" is exactly what D5
-//! forbids.
+//! F# 9 and later can store nullness and extra type parameter constraints
+//! in a second stream. Reads past the end of this stream supply zeros,
+//! just as if the compiler had omitted the stream altogether. This lets
+//! the same decoder read signatures from older compilers.
 
 use crate::error::ImportError;
 

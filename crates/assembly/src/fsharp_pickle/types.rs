@@ -1,37 +1,27 @@
-//! Phase-1 type decoder.
+//! Read F# types and references to the declarations they use.
 //!
-//! Mirrors `u_ty` (`TypedTreePickle.fs:2497-2579`) and the per-`TType`
-//! helpers it composes: `u_tys` (`:2007`), `u_tcref` (`:1942`),
-//! `u_ucref` (`:1950`), `u_tpref` (`:1958`), `u_simpletyp` (`:915`).
+//! A type can introduce declarations of its own. For example, `Forall`
+//! declares type parameters before its body can refer to them. Anonymous
+//! records also supply entries for the shared table of field names.
 //!
-//! From 6b4 onward, `read_ty` threads `&mut PhaseOneState` because
-//! `TType_forall` (tag 5) writes into the typar OSGN table via
-//! `u_tyar_specs`. The non-Forall variants still need only the reader,
-//! but expose a state-shaped signature so callers don't have to pick
-//! between two near-identical entry points.
+//! The table follows `u_ty` in `TypedTreePickle.fs:2497-2579`.
 //!
-//! ### Tag-value pin (re-verified against FCS source)
+//! | Tag | FCS variant |
+//! |-----|-------------|
+//! | 0 | `TType_tuple(tupInfoRef, _)` |
+//! | 1 | `TType_app` from the simple type table |
+//! | 2 | `TType_app(tcref, args, _)` |
+//! | 3 | `TType_fun(d, r, _)` |
+//! | 4 | `TType_var(tpref, _)` |
+//! | 5 | `TType_forall(tps, ty)` |
+//! | 6 | `TType_measure m` |
+//! | 7 | `TType_ucase(uc, args)` |
+//! | 8 | `TType_tuple(tupInfoStruct, _)` |
+//! | 9 | `TType_anon(anonInfo, args)` |
 //!
-//! `u_ty` dispatches on a 10-tag set; this module's `read_ty` follows
-//! the order at `:2500-2579`:
-//!
-//! | Tag | FCS variant                          | Status in 6b4  |
-//! |-----|--------------------------------------|----------------|
-//! | 0   | `TType_tuple(tupInfoRef, _)`         | supported      |
-//! | 1   | `TType_app` from simpletyp table     | supported      |
-//! | 2   | `TType_app(tcref, args, _)`          | supported      |
-//! | 3   | `TType_fun(d, r, _)`                 | supported      |
-//! | 4   | `TType_var(tpref, _)`                | supported      |
-//! | 5   | `TType_forall(tps, ty)`              | supported      |
-//! | 6   | `TType_measure m`                    | supported      |
-//! | 7   | `TType_ucase(uc, args)`              | supported      |
-//! | 8   | `TType_tuple(tupInfoStruct, _)`      | supported      |
-//! | 9   | `TType_anon(anonInfo, args)`         | supported      |
-//!
-//! The four B-stream tags per nullness-bearing variant project as the
-//! plan describes: tagB 0 (B-absent fallback) and the canonical
-//! "ambivalent" tag (11 / 14 / 17 / 20) both yield `Nullness::Ambivalent`;
-//! the other two values yield `WithNull` / `WithoutNull`.
+//! The secondary resource supplies a nullness annotation for tags 1–4.
+//! A missing annotation and an explicit ambivalent annotation both yield
+//! [`Nullness::Ambivalent`].
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::measure::read_measure_expr;

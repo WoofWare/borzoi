@@ -1,32 +1,12 @@
-//! Struct- and parameter-marker attribute decoding against the real
-//! `MiniLib.dll`, read through the public byte entry point
-//! `Ecma335Assembly::parse`. Covers the BCL marker attributes a modern C#
-//! compiler emits (referenced from `System.Runtime` on net10.0, the
-//! cross-assembly `Reference` arm):
+//! Check the attributes Roslyn uses to mark `params` parameters,
+//! `readonly struct` and `ref struct` in `MiniLib.dll`. In particular,
+//! a `readonly ref struct` should have both flags, and the reader should
+//! report the `RefStructs` compiler requirement.
 //!
-//!   - `[ParamArrayAttribute]` on the final `params T[]` parameter of
-//!     `Counter.Sum` → `Parameter::is_param_array`;
-//!   - `[IsReadOnlyAttribute]` on a `readonly struct` → `Entity::is_readonly`;
-//!   - `[IsByRefLikeAttribute]` on a `ref struct` → `Entity::is_byref_like`,
-//!     paired with the type-level `[CompilerFeatureRequired("RefStructs")]`
-//!     gate Roslyn stamps on every ref struct → `Entity::compiler_feature_required`;
-//!   - `readonly ref struct` carries both struct markers at once.
+//! The .NET 10 fixtures reference these attributes in `System.Runtime`.
+//! They do not exercise attributes defined in the same assembly.
 //!
-//! These are absolute value pins. The `assembly_diff` differential test
-//! enumerates the same MiniLib fixture and proves both projectors *agree*, but
-//! it would stay green even if both sides dropped a marker (every marker
-//! assertion there is `false`), so this file pins the concrete Rust-side `true`
-//! values (the diff pins agreement with FCS).
-//!
-//! These pins exercise the cross-assembly `Reference` arm of
-//! `attribute_owning_type` — on net10.0 Roslyn references the marker attributes
-//! from `System.Runtime`. The complementary same-assembly `Definition` arm
-//! (an assembly that *defines* the marker attribute itself, e.g. mscorlib /
-//! netstandard2.0 / the BCL) has no net10.0 fixture that reaches it, so it is
-//! not covered here. The corpus differential test compares only
-//! structural type-def shape (`NormType`), not these projected marker flags.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     CompilerFeatureRequired, Ecma335Assembly, EcmaView, Entity, Member, MethodLike, Parameter,

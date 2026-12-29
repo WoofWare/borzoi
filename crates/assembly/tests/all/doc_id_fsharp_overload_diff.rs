@@ -1,34 +1,21 @@
-//! Generative differential for the documentation-comment keys of F# **overload
-//! groups**, against the keys fsc itself writes into the doc XML.
+//! Checks that each F# overload gets its own XML documentation.
 //!
-//! `doc_id_fsharp_diff.rs` grades whole real libraries, so it sees an overload
-//! group only where one happens to exist. This harness searches the shape
-//! instead: each case generates members that share a name — instance and static
-//! methods, instance and static extension members, and conversion operators —
-//! whose overloads take different parameter types, some of the same arity and
-//! some not. Every member carries a `///` comment naming it (`doc-g3-o1.`:
-//! group 3, overload 1), and the case is compiled by the real fsc with its
-//! documentation file on, so the XML says which key fsc wrote for which
-//! declaration.
+//! Each generated overload has a distinctive doc comment. For example,
+//! `doc-g3-o1.` identifies overload 1 in group 3. We compile the declarations
+//! with the F# compiler and read each ID from its XML entry. We then find the
+//! corresponding method by IL name and parameter types. That method must
+//! generate the ID, and no other member may generate it.
 //!
-//! The property, for every generated overload: the projected method that
-//! compiles it (found by its IL name and parameter types) is keyed by exactly
-//! the key fsc wrote for it, and no other member of the assembly generates that
-//! key. The first half is coverage; the second is attribution — a key handed to
-//! a sibling overload would show the sibling's documentation on hover.
+//! The cases cover ordinary methods, extensions and conversions. They include
+//! both instance and static members, generic parameters, measures and arrays. A
+//! two-dimensional array is particularly useful because F# writes `[0:]` while
+//! Roslyn writes `[0:,0:]`. Using an ID reconstructed from IL can therefore
+//! lose the documentation.
 //!
-//! The parameter types are chosen where fsc's key and the computed (Roslyn)
-//! form differ, so a member left without its pickled key misses: a 2-D array
-//! (`[0:]` against `[0:,0:]`), an extension member's dotted name, a conversion
-//! operator's return-type suffix. Plain types and a measure-annotated `float`
-//! sit beside them, and generic overloads, whose keys count the method's type
-//! parameters.
-//!
-//! Each case is one `dotnet build`, so the default case count is small:
+//! Each case runs `dotnet build`. To run more cases than the default, use
 //!
 //! ```sh
-//! BORZOI_GENERATIVE_CASES=50 nix develop -c cargo test -p borzoi-assembly \
-//!     --test all doc_id_fsharp_overload_diff::
+//! BORZOI_GENERATIVE_CASES=50 nix develop -c cargo test -p borzoi-assembly --test all doc_id_fsharp_overload_diff::
 //! ```
 
 use std::collections::BTreeMap;

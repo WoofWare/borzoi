@@ -1,16 +1,10 @@
-//! Slice 1 of offline go-to-definition: pull the **embedded** portable PDB out
-//! of a managed DLL's PE debug directory and inflate it to a portable-PDB
-//! metadata image.
+//! Read the portable PDB embedded in `FSharp.Core.dll`. Check that method
+//! locations lead to source documents and that we can read embedded text
+//! and the SourceLink map. Also distinguish a DLL with no embedded PDB
+//! from a file that isn't a valid executable.
 //!
-//! The shipped `FSharp.Core.dll` carries its PDB *embedded* (an
-//! `IMAGE_DEBUG_TYPE_EMBEDDEDPORTABLEPDB` entry, magic `MPDB`), not as a
-//! sidecar `.pdb` or in the nuget package — so this is what makes go-to-FSharp.Core
-//! source possible with zero network and no separate symbol file. Later slices
-//! parse the inflated image's tables (documents, sequence points, embedded
-//! source); this one only pins that we recover a well-formed metadata image.
-//!
-//! Requires the .NET 10 SDK on PATH (to build `tools/fcs-dump` once, which drops
-//! the `FSharp.Core.dll` this reads); the Nix devShell provides it.
+//! The .NET 10 SDK in the Nix development shell builds `tools/fcs-dump`.
+//! We use the copy of `FSharp.Core.dll` in its output directory.
 
 use borzoi_assembly::pdb::{PdbError, PortablePdb, embedded_portable_pdb};
 

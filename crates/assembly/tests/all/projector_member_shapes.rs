@@ -1,15 +1,8 @@
-//! Happy-path method/ctor/parameter projection, asserted against a real
-//! csc-compiled DLL (`MemberShapes.dll`, built by
-//! `common::ensure_member_shapes_built`) read through the public byte entry
-//! point `Ecma335Assembly::parse`. Driving the projector from real PE bytes
-//! validates the owned `Entity` output and keeps the reader behind
-//! `Ecma335Assembly::parse` swappable.
+//! Check the methods, constructors and parameters read from `MemberShapes.dll`.
+//! We look up overloaded constructors by their signatures so that a
+//! compiler-generated constructor cannot change which one a test inspects.
 //!
-//! A real class carries an implicit/declared ctor set alongside its declared
-//! members, so these tests look members up by name (or by signature shape for
-//! the overloaded ctors) rather than by position.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Access, ConstantValue, Ecma335Assembly, EcmaView, Entity, Field, Member, MethodLike,

@@ -1,15 +1,10 @@
-//! `Ecma335Assembly::informational_version`, held to the Win32 version
-//! resource over every managed assembly of every installed SDK.
+//! Check the version string returned by `Ecma335Assembly::informational_version`
+//! on managed assemblies in each SDK under `DOTNET_ROOT`. The Nix development
+//! shell sets this variable.
 //!
-//! The .NET build stamps the `ProductVersion` entry of an assembly's version
-//! resource with the same string as its `AssemblyInformationalVersion`
-//! attribute, so the two are independent readings of one fact: the resource
-//! is read here by a byte scan, without the metadata reader. The LSP keys its
-//! trust in the restoring NuGet on this string (`borzoi::restore::
-//! restoring_nuget`), where the reflection reading of the attribute is the
-//! oracle; this sweep covers the reader on the rest of the SDK.
-//!
-//! Requires `DOTNET_ROOT` (the Nix devShell sets it).
+//! The .NET build writes the same value to `AssemblyInformationalVersion` and
+//! to the Win32 `ProductVersion` resource. Read the resource independently
+//! so a mistake in the metadata reader shows up in the comparison.
 
 use std::path::{Path, PathBuf};
 

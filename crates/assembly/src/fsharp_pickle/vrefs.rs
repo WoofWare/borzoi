@@ -1,23 +1,12 @@
-//! `u_vref` and `u_nonlocal_val_ref` — pickled value references.
+//! Read references to values, functions and members.
 //!
-//! ### FCS source map
+//! A local reference (`u_vref` tag 0 in `TypedTreePickle.fs:2032-2038`)
+//! can precede its declaration. We check the index against the number of
+//! slots and leave the lookup to the caller.
 //!
-//! - `u_vref`             — `TypedTreePickle.fs:2032-2038`. Tag byte
-//!   dispatches `VRefLocal` (tag 0, osgn lookup) vs `VRefNonLocal`
-//!   (tag 1).
-//! - `u_nonlocal_val_ref` — `:2010-2030`. Six wire reads in order:
-//!   `u_tcref`, `u_option u_string`, `u_bool`, `u_string`, `u_int`,
-//!   `u_option u_ty`.
-//!
-//! Phase 6b4 supports both branches. Tag 0 (`VRefLocal`) reads a
-//! compressed-int stamp index into the val OSGN table; we validate the
-//! index against the pre-sized table and stash the raw stamp on
-//! `PickledVRef::Local`. Resolution defers until projection time —
-//! matching FCS's lazy `ValRef` cell semantics.
-//!
-//! Note we do not eagerly clone the linked `PickledVal` body into the
-//! `Local` variant. The body sits in `PhaseOneState.ivals[stamp]`, and
-//! callers either look it up post-walk or chase the index themselves.
+//! A non-local reference (tag 1, `u_nonlocal_val_ref` at lines 2010–2030)
+//! includes the enclosing entity, the optional parent name, the override
+//! flag, the logical name, the argument count and an optional type.
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{PickledNonLocalValRef, PickledVRef};

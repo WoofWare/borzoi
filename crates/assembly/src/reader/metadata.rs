@@ -1,11 +1,9 @@
-//! The structural ECMA-335 container: PE/COFF → CLI header → metadata root →
-//! streams → the `#~` table directory.
+//! Locates the metadata in a .NET executable.
 //!
-//! [`MetadataFile::read`] is total over arbitrary input: every read is
-//! bounds-checked and maps shortfall to a structural [`Error`]. It produces a
-//! borrowed view (heap slices + per-table row counts + heap-index widths) that
-//! later stages walk to build the owned `Image`. No table rows are decoded
-//! here.
+//! [`MetadataFile::read`] follows the CLI header to the metadata streams.
+//! It borrows the heaps and table bytes from the file and records how many
+//! rows each table contains. [`super::tables`] uses those counts to locate
+//! individual rows.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -44,13 +42,12 @@ pub(crate) struct MetadataFile<'a> {
     /// read it back (via [`Self::guid_at`]).
     #[cfg_attr(not(test), allow(dead_code))]
     pub guids: &'a [u8],
-    /// The `#~` stream region following its header — the raw table rows that
-    /// later stages decode.
+    /// Raw table rows after the header of the `#~` stream.
     pub tables: &'a [u8],
     /// Row count per ECMA-335 table index (0 for tables absent from `Valid`).
     pub rows: [u32; 64],
     pub heap_sizes: HeapSizes,
-    /// PE sections, for resolving RVAs (CLI resource blobs) in later stages.
+    /// PE sections used to locate embedded resources by address.
     sections: Vec<Section>,
     /// CLI-header `Resources` data-directory RVA and size (II.25.3.3).
     pub resources_rva: u32,
@@ -60,15 +57,12 @@ pub(crate) struct MetadataFile<'a> {
     budget: CopyBudget,
 }
 
-/// How many bytes a parse may copy or decode out of the `#Strings` and `#Blob`
-/// heaps and the embedded resources, counted over every row, for an image of
-/// `file_len` bytes: [`COPY_BUDGET_FILE_MULTIPLE`] times the file, and
-/// [`COPY_BUDGET_SLACK`] more.
+/// How many bytes the reader may copy or decode from the `#Strings` and
+/// `#Blob` heaps and embedded resources in a file of `file_len` bytes.
 ///
-/// Many rows may name one heap entry (II.24.2.4) or one resource, so a reader
-/// that copies per row could hold row count × entry size from a small file.
-/// Past the budget the parse refuses the image
-/// ([`Error::CopyBudgetExceeded`]) rather than hold that.
+/// For example, a thousand rows can all refer to one string. If we copy
+/// that string for each row, we count its length a thousand times. The
+/// reader returns [`Error::CopyBudgetExceeded`] if it would exceed this limit.
 pub(crate) fn copy_budget(file_len: usize) -> usize {
     file_len
         .saturating_mul(COPY_BUDGET_FILE_MULTIPLE)
@@ -359,8 +353,8 @@ impl<'a> MetadataFile<'a> {
         })
     }
 
-    /// Count `bytes` against the parse's [`copy_budget`], refusing the image
-    /// once it is spent.
+    /// Count `bytes` towards the file's [`copy_budget`]. Return an error if
+    /// the new total would exceed that budget.
     pub(crate) fn charge(&self, bytes: usize) -> Result<(), Error> {
         let used = self
             .budget
@@ -378,17 +372,16 @@ impl<'a> MetadataFile<'a> {
         self.budget.used.get()
     }
 
-    /// The `#Strings` entry at `offset`, copied, and charged to the budget.
-    /// [`Self::string_at`] borrows it uncharged, for a comparison.
+    /// Copy the string at `offset` and count it towards the budget.
+    /// For comparisons, borrow it with [`Self::string_at`].
     pub(crate) fn owned_string(&self, offset: u32) -> Result<String, Error> {
         let s = self.string_at(offset)?;
         self.charge(s.len())?;
         Ok(s.to_owned())
     }
 
-    /// The `#Blob` entry at `offset`, charged to the budget, for a caller that
-    /// copies or decodes it. [`Self::blob_at`] borrows it uncharged, for a
-    /// comparison.
+    /// Read a blob and count it towards the budget. Use this if you will
+    /// copy or decode the bytes. For comparisons, use [`Self::blob_at`].
     pub(crate) fn charged_blob(&self, offset: u32) -> Result<&'a [u8], Error> {
         let b = self.blob_at(offset)?;
         self.charge(b.len())?;

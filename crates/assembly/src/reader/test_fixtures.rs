@@ -1,10 +1,6 @@
-//! Shared fixture builder for the reader's unit tests.
-//!
-//! Both [`super::tests`] (stage 1) and [`super::typedefs_tests`] (stage 4) need
-//! the compiled `MiniLib*` fixtures, and the projector's tests additionally need
-//! `LiteralConsts`. Building them from a single `OnceLock` keeps the
-//! `dotnet build`s serialized through one initializer — two separate builders
-//! racing on the same `obj/`/`bin/` outputs is the failure mode this avoids.
+//! Builds the test assemblies once for the reader and projector tests.
+//! Sharing the build prevents concurrent runs of `dotnet build` from
+//! writing to the same `obj/` and `bin/` directories.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,21 +10,12 @@ use std::time::Duration;
 
 use borzoi_spawn::BoundedCommand;
 
-/// The fixture projects, in a fixed order (callers index into [`project_dlls`]
-/// by position, so append rather than insert).
+/// Append new fixtures at the end. Tests select projects by position.
 ///
-/// `LiteralConsts` is here for the projector's unit tests alone — the reader's
-/// stage-1/stage-4 tests index only the `MiniLib*` prefix. It carries the
-/// `[<CompiledName>]`-renamed `[<Literal>]` whose IL-heuristic projection is
-/// pinned in `ecma335_assembly`'s tests, and is deliberately never diffed whole
-/// against fcs-dump, so the skip it provokes stays local to that test.
-///
-/// `MiniLibFsTypars` is here for the same reason and is likewise never diffed
-/// whole: it declares F#-authored *generic* types, which `fcs-dump entities`
-/// refuses (FCS reads them out of signature data, so `IsILTycon` is false and
-/// the raw IL typar row the differential compares against is unreachable). It
-/// is the only fixture carrying an F# type parameter, which is what makes the
-/// F#-constraint blanking observable at all.
+/// `LiteralConsts` tests a literal renamed with `[<CompiledName>]`.
+/// `MiniLibFsTypars` tests constraints on F# type parameters. Both have
+/// focused projector tests because `fcs-dump entities` cannot read all
+/// the declarations we would need to compare the entire assemblies.
 const FIXTURES: [&str; 5] = [
     "MiniLib",
     "MiniLibFs",

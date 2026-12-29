@@ -1,9 +1,5 @@
-//! Correctness oracles for assembly identity, references, and resources.
-//!
-//! Two families:
-//! - refusal: a `ManifestResource` with a non-`CurrentFile` implementation
-//!   yields [`Error::UnsupportedResourceImplementation`] (fabricated fixture);
-//! - fuzz: the three readers never panic on mutated or arbitrary input.
+//! Check that the reader rejects a resource stored in a different file
+//! and can handle arbitrary or altered input without panicking.
 
 use super::Error;
 use super::manifest::{read_assembly, read_assembly_refs, read_resources};
@@ -89,7 +85,7 @@ proptest! {
     }
 }
 
-/// Run the full Stage 3 read path, swallowing every error: it must never panic.
+/// Exercise all three manifest readers. Errors are fine, panics fail the test.
 fn drive(bytes: &[u8]) {
     if let Ok(md) = MetadataFile::read(bytes)
         && let Ok(tables) = Tables::new(&md)

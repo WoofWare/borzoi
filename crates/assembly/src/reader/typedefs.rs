@@ -1,19 +1,12 @@
-//! Stage 4–5: the type-definition table walk.
+//! Reads type definitions, nested types and references to other types.
 //!
-//! [`read_types`] walks the `TypeDef`/`TypeRef`/`NestedClass`/`InterfaceImpl`/
-//! `GenericParam`/`GenericParamConstraint`/`CustomAttribute` tables plus the
-//! member tables (via [`super::members`]) and produces the owned [`TypeDef`]
-//! arena (now including members), the `TypeRef` arena, and the top-level handle
-//! list — the type slice of the eventual `Image`.
+//! [`read_types`] attaches each type's base type, interfaces, generic
+//! parameters, attributes and members to its [`TypeDef`] row. For example,
+//! if the reader cannot decode a base type, it records the error on
+//! [`TypeDef::extends`]. The other types are still available.
 //!
-//! It is total over structurally-valid metadata within the parse's copy
-//! budget: it fails only on a structural defect (a table index or heap offset
-//! out of range, a `CompilerControlled` member) or on a spent budget
-//! ([`Error::CopyBudgetExceeded`]). Per-item failures are stored on the item
-//! instead — signature failures in `extends`/`implements`/constraints/members as
-//! `Result<_, SigError>`, an unmodellable `TypeRef` resolution scope as
-//! `Result<_, UnsupportedScope>` — so one unreadable base type, member, or
-//! reference row never aborts the whole assembly.
+//! Invalid table indices, missing heap data and exceeding the file's copy
+//! budget can prevent us from reading the assembly at all.
 
 use super::Error;
 use super::ids::{AssemblyRefId, MethodId, TypeDefId, TypeRefId};
@@ -26,19 +19,16 @@ use super::model::{
 use super::signature::{ImageTables, ModifiedType, SigError, TypeSig, decode_type, resolve_token};
 use super::tables::{Coded, Tables, table};
 
-/// The type slice of an `Image`: the flat `TypeDef` arena (including nested and
-/// the `<Module>` pseudo-type, in `TypeDef`-table order so a `TypeDefId`
-/// equals RID − 1), the `TypeRef` arena, and the top-level handle list. Later
-/// stages embed these into the public `Image` alongside the assembly identity,
-/// references, members, and resources.
+/// The types, their members and the attributes read by [`read_types`].
+/// `type_defs` includes nested types and the `<Module>` pseudo-type.
+/// Definitions and references appear in metadata table order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Types {
     pub(crate) type_defs: Vec<TypeDef>,
     pub(crate) top_level: Vec<TypeDefId>,
     pub(crate) type_refs: Vec<TypeRef>,
-    /// The `MemberRef` arena, in table order (so a [`super::ids::MemberRefId`]
-    /// indexes it directly). Built for stage 6's custom-attribute decoder, which
-    /// reads a referenced constructor's signature from here.
+    /// Look up a referenced constructor's signature here when decoding
+    /// a custom attribute.
     pub(crate) member_refs: Vec<MemberRef>,
     /// Raw custom attributes on the `Assembly` row — assembly-scoped markers
     /// (e.g. F#'s `FSharpInterfaceDataVersion`, the assembly-level
@@ -49,9 +39,8 @@ pub(crate) struct Types {
 
 /// TypeAttributes visibility mask (§II.23.1.15).
 const VISIBILITY_MASK: u32 = 0x0000_0007;
-/// TypeAttributes `ClassSemanticsMask`; the `Interface` value is the same bit.
-/// Shared with the member stage's `MethodImpl` post-pass, which classifies a
-/// declaration parent by the flag when it is an in-module `TypeDef`.
+/// This bit in `TypeAttributes` identifies an interface. Use it to
+/// classify a `MethodImpl` declaration on a type defined in this module.
 pub(super) const INTERFACE_FLAG: u32 = 0x0000_0020;
 const SEALED_FLAG: u32 = 0x0000_0100;
 
@@ -257,11 +246,9 @@ fn read_nesting(
     Ok((enclosing, nested))
 }
 
-/// The raw `Interface` coded tokens (`TypeDefOrRef`-or-`TypeSpec`) grouped by
-/// implementing `TypeDef`, in `InterfaceImpl`-table order. Also used by the
-/// member stage's `MethodImpl` post-pass: a declaration parent that appears in
-/// the implementing type's list is proven to be an interface (only interfaces
-/// may appear in `InterfaceImpl`).
+/// Group the raw `Interface` tokens by the type that implements them,
+/// preserving `InterfaceImpl` table order. If a `MethodImpl` declaration
+/// belongs to a type on this list, we know it belongs to an interface.
 pub(super) fn read_interface_impls(tables: &Tables, count: usize) -> Result<Vec<Vec<u32>>, Error> {
     let mut per_type = vec![Vec::new(); count];
     for i in 0..tables.row_count(table::INTERFACE_IMPL) {
@@ -291,15 +278,13 @@ pub(super) fn method_owner(
     Ok((TypeDefId(owner as u32), MethodId(local)))
 }
 
-/// Decode a `TypeDefOrRef`-or-`TypeSpec` coded token (as it appears in the
-/// `Extends`/`Interface`/`Constraint`/`EventType` columns) into a [`TypeSig`].
+/// Decode a type from a base type, interface, constraint or event token.
+/// A bare `TypeDef` or `TypeRef` leaves [`TypeSig::Named`]'s `kind` unknown.
+/// A `TypeSpec` gives the full signature.
 ///
-/// A bare `TypeDef`/`TypeRef` token carries no class-vs-valuetype bit, so it
-/// yields `Named { kind: None, .. }`; a `TypeSpec` is a signature blob and goes
-/// through the stage-2 [`decode_type`] core. Bad tokens and unreadable
-/// `TypeSpec` blobs surface as a stored [`SigError`], never a parse abort; the
-/// one parse abort is a `TypeSpec` blob past the parse's copy budget
-/// ([`MetadataFile::charge`]), since every decode of it is charged.
+/// Store the inner [`SigError`] on the item if the token or signature
+/// is unreadable. Propagate the outer [`Error`] if reading a `TypeSpec`
+/// would exceed the file's copy budget.
 pub(super) fn decode_type_def_or_ref(
     md: &MetadataFile,
     tables: &Tables,
@@ -308,7 +293,7 @@ pub(super) fn decode_type_def_or_ref(
 ) -> Result<Result<ModifiedType, SigError>, Error> {
     // TypeDefOrRef coded index: 2 tag bits, tags 0=TypeDef, 1=TypeRef,
     // 2=TypeSpec (3 reserved). Same encoding as the signature form, so the
-    // TypeDef/TypeRef arms reuse the stage-2 resolver.
+    // TypeDef/TypeRef arms share the signature decoder's token resolver.
     const TYPE_SPEC_TAG: u32 = 2;
     if coded & 0b11 == TYPE_SPEC_TAG {
         let rid = coded >> 2;

@@ -1,10 +1,7 @@
-//! Stage 4 correctness oracles for the type-definition table walk.
-//!
-//! - **Property**: `enclosing`/`nested` are mutually consistent; `top_level` is
-//!   exactly the no-encloser defs; every resolved handle indexes a live arena
-//!   slot.
-//! - **Fuzz**: arbitrary, truncated, and mutated inputs yield `Ok`/`Err`, never
-//!   a panic.
+//! Check that each nested type points back to its enclosing type,
+//! that the top-level list contains exactly the types with no enclosing
+//! type and that all indices refer to existing rows. Also check that
+//! arbitrary bytes and damaged assemblies never cause a panic.
 
 use proptest::prelude::*;
 

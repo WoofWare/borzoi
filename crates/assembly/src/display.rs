@@ -1,42 +1,13 @@
-//! Human-facing F# pretty-printer for the entity model.
+//! Format .NET types and members for an F# reader, for example in a hover.
 //!
-//! Renders a [`TypeRef`] (and, in later slices, members and entity headers)
-//! as an F#-flavoured type expression suitable for LSP hover. This is a
-//! *separate* renderer from the differential normaliser in the
-//! `test_support` module: that one emits CLR-shaped, fully-qualified strings
-//! for byte-faithful comparison against fcs-dump, whereas this one emits
-//! short, sugared F# (`int list`, `string -> bool`, `byref<'T>`) for a human
-//! to read. The two deliberately do not share a code path.
+//! Use [`format_type`] for a type expression such as `int list`, `string ->
+//! bool` or `Dictionary<int, string>.Enumerator`. Use [`format_member`] for a
+//! signature and [`format_entity_header`] for the start of a declaration.
 //!
-//! The conventions mirror G-Research's `ApiSurface/Type.fs` pretty-printer:
-//! short names (namespace stripped), F# primitive aliases, postfix generics
-//! for a single type argument (`int list`), angle brackets for two or more
-//! (`Map<int, string>`), `FSharpFunc` rendered as arrows, and `System.Tuple`
-//! / `System.ValueTuple` rendered as `(a * b)` / `struct (a * b)` (flattening
-//! the CLR `TRest` chain so an 8+ element tuple stays one flat tuple).
-//!
-//! A nested generic type places each argument on its declaring segment using
-//! the model's per-segment arity (`Dictionary<int, string>.Enumerator`, not
-//! `Dictionary.Enumerator<int, string>`); see [`TypeRef::Named`]'s
-//! `segment_arities`.
-//!
-//! # Deliberate approximations
-//!
-//! This is a readable pretty-printer, not a faithful round-trip of the model.
-//! One place drops detail *on purpose* (documented here so the omission is
-//! explicit, never silent):
-//!
-//! - **Bounded arrays.** `TypeRef::Array` `sizes` / `lower_bounds` (hand-authored
-//!   IL such as `T[2..5, *]`, which no F#/C# compiler emits) are not surfaced;
-//!   such an array renders by rank alone (`T[,]`), like an ordinary array.
-//!
-//! Nullable-reference annotations *are* surfaced: an `Annotated` position
-//! ([`NullableType`] inner positions, or a `Parameter`/`Field`/… outer position
-//! threaded in via [`format_nullable_type`]) renders the C#-style postfix `?`
-//! (`string?`, `(int list)?`). `NotAnnotated`/`Oblivious` render plain — the `!`
-//! the differential normaliser uses for `NotAnnotated` would be hover noise. The
-//! root [`format_type`] entry has no outer annotation (it is not on the
-//! [`TypeRef`]), so it renders inner `?`s only.
+//! The output uses short names and F# aliases. It omits some metadata, so two
+//! different types can look alike. For example, an array with explicit bounds
+//! such as `T[2..5, *]` displays as `T[,]`. For comparison with F# Compiler
+//! Service output, use the normaliser in `test_support`.
 
 use crate::model::{
     ArgGroups, Augmentation, ConstantValue, Entity, EntityKind, Event, Field, IndexParameter,
@@ -44,17 +15,16 @@ use crate::model::{
     TypeParameter, TypeRef,
 };
 
-/// The generic parameters in scope when rendering a type, so that
-/// [`TypeRef::Var`] resolves to a name (`'T`) rather than a positional
-/// placeholder. `type_typars` are the enclosing entity's; `method_typars`
-/// the enclosing method's (empty outside a method).
+/// The type and method parameters available when printing a type. These give
+/// [`TypeRef::Var`] a name such as `'T`.
 pub struct TyparScope<'a> {
     pub type_typars: &'a [TypeParameter],
     pub method_typars: &'a [TypeParameter],
 }
 
 impl<'a> TyparScope<'a> {
-    /// Build a scope from the type- and method-level typar lists.
+    /// Pass the enclosing type's parameters first and the method's parameters
+    /// second. Outside a method, pass an empty second slice.
     pub fn new(type_typars: &'a [TypeParameter], method_typars: &'a [TypeParameter]) -> Self {
         Self {
             type_typars,
@@ -62,8 +32,8 @@ impl<'a> TyparScope<'a> {
         }
     }
 
-    /// A scope with no typars in scope. A [`TypeRef::Var`] under this scope
-    /// renders as a visible placeholder.
+    /// Returns an empty scope. Variables then appear as placeholders, such as
+    /// `'?0` for a type parameter or `'?M0` for a method parameter.
     pub fn empty() -> TyparScope<'static> {
         TyparScope {
             type_typars: &[],
@@ -71,10 +41,8 @@ impl<'a> TyparScope<'a> {
         }
     }
 
-    /// Name of the typar at `index` in the relevant list, prefixed with `'`.
-    /// An out-of-range index (a projector bug, not a legal program) renders
-    /// as a visible `'?<n>` placeholder rather than panicking or guessing —
-    /// the renderer never aborts and never invents a wrong name.
+    /// Returns the F# name of the parameter at `index`, or a placeholder if the
+    /// index is out of range.
     fn var_name(&self, index: u16, is_method: bool) -> String {
         let list = if is_method {
             self.method_typars
@@ -88,21 +56,11 @@ impl<'a> TyparScope<'a> {
     }
 }
 
-/// Every word the F# lexer tokenizes as something other than an identifier, so
-/// none may be written bare where a name is expected.
-///
-/// This is the compiler's own `keywordList` (`LexHelpers.fs`) — the lexer's
-/// table, not the smaller `keywordsWithDescription` used for tooltips, which
-/// omits `fixed`, `mod`, the wildcard `_`, and the ml-compatibility reserved
-/// words (`tailcall`, `constraint`, `sealed`, …). Those are all legal CLR names,
-/// and `type _` / `val fixed: int` parse no better than `type match` does. The
-/// bang forms (`let!`, `yield!`) are lexed separately but need no entry: `!` is
-/// not an identifier character, so the shape check already rejects them.
-///
-/// The three `__…__` entries are the compiler's source-location literals, which
-/// the lexer substitutes rather than binding, and the `__token_…` entries are
-/// its synthetic offside/parser tokens — all legal CLR names, none of which lex
-/// as an identifier.
+/// Words the F# lexer treats specially. Use `keywordList` in `LexHelpers.fs` as
+/// the reference. The shorter tooltip list omits reserved words such as
+/// `fixed`, `mod` and `tailcall`, as well as `_`. The lexer also recognises
+/// source-location literals and synthetic tokens. Names containing `!` already
+/// fail the identifier check.
 const FSHARP_LEXER_WORDS: &[&str] = &[
     "_",
     "__LINE__",
@@ -201,47 +159,16 @@ const FSHARP_LEXER_WORDS: &[&str] = &[
     "with",
     "yield",
 ];
-/// Render `name` as an F# identifier: wrapped in double backticks when it cannot
-/// be written bare, unchanged when it can.
+/// Formats one identifier for display in F# source. Pass the name as stored in
+/// metadata, without any surrounding quotes. For example, `Count` stays
+/// unchanged and `Circle Case` gets double backticks at each end.
 ///
-/// A name reaching the renderer is a *metadata* name, and metadata admits names
-/// F# source cannot spell unquoted — an F# quoted identifier
-/// (`` | ``Circle Case`` of int ``) keeps its spaces in metadata, and a
-/// compiler-generated name carries `@`. Emitting those bare produces a signature
-/// that is not F# and silently loses the identifier's boundaries
-/// (`union case Circle Case`).
+/// Keywords, active patterns and non-ASCII names also get quotes. A name
+/// containing two consecutive backticks has no faithful F# spelling. The result
+/// still shows the original text inside quotes.
 ///
-/// Follows the compiler's `AddBackticksToIdentifierIfNeeded` (`PrettyNaming.fs`)
-/// on which names need quoting, but *not* its two exemptions. The compiler
-/// exempts an operator name (`mod`) and an active-pattern name (`|Even|Odd|`)
-/// because it renders those through a different path, which wraps them in
-/// parentheses (`(mod)`, `(|Even|Odd|)`); exempting them without that wrapping
-/// emits a declaration F# cannot parse — `val mod: int` — which is worse than
-/// quoting. This renderer has no operator syntax, so it spells every name as the
-/// identifier metadata says it is. Rendering the parenthesised forms is a
-/// separate feature; when it lands, it belongs at the call sites that know the
-/// name is in operator position, not in a context-free helper.
-///
-/// A name containing a double-backtick run has **no** faithful F# spelling —
-/// bare, it lexes as a different (shorter) name; quoted, its delimiters close
-/// early. Such a name is quoted anyway, so the backticks are at least visible as
-/// part of it. Metadata does not carry one in practice: an F# quoted identifier
-/// stores its *decoded* text (`Circle Case`), verified by projecting a union
-/// declared with one, so this is a degenerate input rather than a rendering
-/// borzoi must get right. It is not special-cased for the same reason the `mod`
-/// and active-pattern exemptions were removed — a guard that fires for no real
-/// input is a guard whose behaviour nothing checks.
-///
-/// The bare spelling is allowed only for ASCII identifiers — `[A-Za-z_]` then
-/// `[A-Za-z0-9_']` — which is a strict *subset* of what F# accepts, so the error
-/// can only ever be an unnecessary pair of backticks (still valid F#, and it
-/// reads correctly) and never a missing one. Matching the compiler's Unicode
-/// categories exactly is what would break that guarantee without a general-
-/// category table: Rust's `char::is_alphanumeric` admits `OtherNumber`, which F#
-/// rejects (`A²` would have gone out bare and unparseable), and `is_alphabetic`
-/// admits combining marks F# rejects as a first character. A non-ASCII
-/// identifier F# would have taken bare is therefore quoted here; that is the
-/// price of the guarantee, and it is only cosmetic.
+/// For a value or member that might be an operator, use
+/// [`format_fsharp_value_name`]. For a qualified name, use [`join_quoted`].
 pub fn format_fsharp_name(name: &str) -> std::borrow::Cow<'_, str> {
     if is_writable_bare(name) {
         std::borrow::Cow::Borrowed(name)
@@ -250,11 +177,10 @@ pub fn format_fsharp_name(name: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Render a **value or member** name: an operator's compiled name in the
-/// parenthesised form F# writes it in (`op_Addition` is `(+)`, see
-/// [`operator_display_name`](crate::op_name::operator_display_name)), anything
-/// else as an identifier ([`format_fsharp_name`]). FCS's
-/// `ConvertValLogicalNameToDisplayName`, for the operator arm only.
+/// Formats a value or member name for display. For example, `op_Addition`
+/// becomes `(+)`. Other names follow [`format_fsharp_name`] when
+/// [`operator_display_name`](crate::op_name::operator_display_name) finds no
+/// operator.
 pub fn format_fsharp_value_name(name: &str) -> std::borrow::Cow<'_, str> {
     match crate::op_name::operator_display_name(name) {
         Some(shown) => std::borrow::Cow::Owned(shown),
@@ -262,16 +188,14 @@ pub fn format_fsharp_value_name(name: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Join dotted-name segments, each rendered as an F# identifier
-/// ([`format_fsharp_name`]): `["Ns", "Odd Type"]` → `` Ns.``Odd Type`` ``.
+/// Join the parts of a qualified name with dots. Only the parts that
+/// need quoting get double backticks.
 ///
-/// A dotted name is a sequence of identifiers, so quoting the *joined* string
-/// would be wrong (the dots are syntax, not name characters) and quoting no
-/// segment loses the boundary of any that needs it. Every caller that builds one
-/// goes through here: the sites are far apart — a type reference in a signature,
-/// a namespace on a context line, the enclosing chain of a nested entity — and
-/// each one that grew its own copy of this loop is a defect this crate has
-/// already shipped once.
+/// ```
+/// use borzoi_assembly::join_quoted;
+///
+/// assert_eq!(join_quoted(["Ns", "Odd Type"]), "Ns.``Odd Type``");
+/// ```
 pub fn join_quoted<'a>(segments: impl IntoIterator<Item = &'a str>) -> String {
     segments
         .into_iter()
@@ -289,23 +213,24 @@ fn is_writable_bare(name: &str) -> bool {
     let Some(first) = chars.next() else {
         return false;
     };
+    // Rust considers ² in A² alphanumeric. F# doesn't accept it there.
+    // Quote non-ASCII names so we don't need to reproduce the F# lexer.
     (first == '_' || first.is_ascii_alphabetic())
         && chars.all(|c| c == '_' || c == '\'' || c.is_ascii_alphanumeric())
 }
 
-/// Render a type as an F# type expression. The outermost position's
-/// nullable-reference annotation lives on the enclosing structural field
-/// (`Parameter`/`Field`/…), not the [`TypeRef`], so this entry renders the type
-/// *without* an outer `?`; inner positions ([`NullableType`] in generic args /
-/// array elements) still surface their own `?`. Use [`format_nullable_type`]
-/// when the outer annotation is available.
+/// Formats a type as an F# expression. Type arguments and array elements keep
+/// their nullable annotations. For example, an array of nullable strings
+/// displays as `string?[]`. A [`TypeRef`] has no annotation for the outermost
+/// type. If you have that annotation, use [`format_nullable_type`].
 pub fn format_type(ty: &TypeRef, scope: &TyparScope) -> String {
     render(ty, scope).0
 }
 
-/// Render a type together with its outermost nullable-reference annotation: an
-/// `Annotated` reference gets the C#-style postfix `?` (`string?`,
-/// `(int list)?`); `NotAnnotated`/`Oblivious` render exactly as [`format_type`].
+/// Formats a type with its nullable reference annotation.
+/// [`Nullability::Annotated`] adds a question mark, as in `string?` or `(int
+/// list)?`. For a managed reference the annotation applies to the value, as in
+/// `byref<string?>`. Other annotations give the same output as [`format_type`].
 pub fn format_nullable_type(nt: &NullableType, scope: &TyparScope) -> String {
     render_nullable(nt, scope).0
 }
@@ -313,47 +238,30 @@ pub fn format_nullable_type(nt: &NullableType, scope: &TyparScope) -> String {
 /// Why [`format_member`] cannot render a member's signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureUnknown {
-    /// An F# method of two or more parameters whose argument groups were not
-    /// read ([`ArgGroups::Unknowable`]): the IL parameter list could be one
-    /// tupled group or several curried ones, and the two are different types.
+    /// The reader couldn't match the F# argument groups to the IL parameters.
+    /// For example, two parameters could be one tuple or two curried arguments.
     ArgGroupsUnknown,
-    /// An F# augmentation whose target type's arity was not read
-    /// ([`Augmentation::Certain`]'s `target_typars`): its method's generic
-    /// parameters begin with the target's, and which of them are the member's
-    /// own is unknown.
+    /// The reader couldn't tell which type parameters belong to the extension
+    /// and which belong to the type it extends.
     TargetTyparsUnknown,
 }
 
-/// Render a member as a one-line F# signature, e.g.
-/// `static member WriteLine: value: string -> unit`, `member Count: int with
-/// get`, `val mutable x: int`, `new: value: string -> Container`. `owner`
-/// supplies the type-parameter scope (so `'T` resolves) and selects the keyword
-/// family: a [`EntityKind::Module`] owner renders `val …` (F# functions/values)
-/// — except an F# augmentation, which F# shows as the `member` it declares —
-/// and any other renders `member` / `static member` / `abstract member` /
-/// `new`.
+/// Formats a one-line F# signature, such as `static member WriteLine: value:
+/// string -> unit`. Pass the declaring type or module as `owner` so the
+/// formatter can name its type parameters and choose between `member`, `val`
+/// and `new`.
 ///
-/// A method's parameters are shown in its F# argument groups
-/// ([`MethodLike::arg_groups`]): curried groups joined by `->`, each group's
-/// arguments tupled with `*` (`val f: a: int -> b: int * c: int -> int`), and
-/// named as the F# signature names them. A function-typed result is
-/// parenthesised, as the F# compiler shows it, so it does not read as further
-/// groups (`val f: a: int -> (int -> int)`); so is a function-typed module
-/// value (`val v: (int -> int)`). An F# method whose groups are unknown and
-/// which has two or more parameters has no faithful rendering, and is
-/// [`SignatureUnknown::ArgGroupsUnknown`]. An augmentation's type-parameter
-/// list is its own, without its target type's
-/// ([`SignatureUnknown::TargetTyparsUnknown`] when they cannot be told apart).
+/// For example, `let f a (b, c) = …` can display as `val f: a: int -> b: int *
+/// c: int -> int`. Parentheses distinguish a function result from another
+/// argument group, as in `val f: a: int -> (int -> int)`.
 ///
-/// This is the F# *signature* view. Optional parameters are distinguished by
-/// dialect — F# `?name: T` vs a .NET `[<Optional>] name: T` (C# default), whose
-/// value renders inline (`name: T = 5`) — indexer index-parameters render as the
-/// index dimension (`member Item: i: int -> 'T`), and nullable-reference
-/// annotations render the C#-style `?` (`string?`), and a `params T[]`
-/// parameter carries the `[<ParamArray>]` attribute prefix. Detail with no
-/// faithful F# signature syntax is still not surfaced: the member-level
-/// `required` (C# 11) and `extension` flags, which the hover handler puts on the
-/// context line instead. See `docs/hover-signature-plan.md` for the follow-ups.
+/// An optional F# parameter appears as `?name: T`. A .NET optional parameter
+/// shows its default (`name: int = 5`) or `[<Optional>]`. Display the
+/// `required` and `extension` flags separately if needed.
+///
+/// Returns [`SignatureUnknown`] when the argument groups or an extension's own
+/// type parameters are ambiguous. Use [`format_member_untyped`] when you can't
+/// rely on the types.
 pub fn format_member(member: &Member, owner: &Entity) -> Result<String, SignatureUnknown> {
     match member {
         Member::Method(m) => format_method(m, owner),
@@ -363,16 +271,12 @@ pub fn format_member(member: &Member, owner: &Entity) -> Result<String, Signatur
     }
 }
 
-/// [`format_member`] with **every type withheld**: the keyword, modifiers and
-/// name alone — `member Count with get`, `val mutable x`, `static member Parse`,
-/// `new`, `[<CLIEvent>] member Changed`.
+/// Shows a member's name and modifiers without any types, as in `member Count
+/// with get`, `val mutable x` or `new`.
 ///
-/// For a member whose IL signature is not known to be its F# type. IL erases
-/// units of measure, so an F# member declared `float<m>` has a `float64`
-/// signature, and a measure type parameter (`member G<[<Measure>] 'u>`) has no
-/// generic parameter at all: the parameter types, the result type and the
-/// type-parameter list are all suspect, so none is rendered. What remains is
-/// read off the member's shape rather than its signature, and holds either way.
+/// Use this when the IL signature may have lost information. For example,
+/// `float<m>` looks like an ordinary `float64` in IL and a measure parameter
+/// can disappear altogether.
 pub fn format_member_untyped(member: &Member, owner: &Entity) -> String {
     let module = owner.kind == EntityKind::Module;
     match member {
@@ -409,15 +313,14 @@ pub fn format_member_untyped(member: &Member, owner: &Entity) -> String {
     }
 }
 
-/// Render an entity's F# declaration head: `type List<'T>`, `module Operators`,
-/// `exception MyError`, `[<Measure>] type kg`, with F# attribute prefixes for
-/// the model's marker flags (`[<Struct>]`, `[<IsReadOnly>]`, `[<IsByRefLike>]`,
-/// `[<AutoOpen>]`, `[<RequireQualifiedAccess>]`). The short (source) name is
-/// used; the namespace is the caller's context.
+/// Formats the start of an F# declaration, such as `type List<'T>`, `module
+/// Operators`, `exception MyError` or `[<Measure>] type kg`. The result uses
+/// the short source name and includes attributes such as `[<Struct>]` and
+/// `[<AutoOpen>]`.
 ///
-/// The keyword is `type` for the whole class/struct/union/record/enum/delegate/
-/// abbreviation family (F# has no per-kind keyword), so a consumer wanting to
-/// distinguish e.g. a record from a union must surface that separately.
+/// Supply the namespace separately. Check [`Entity::kind`] if you need to
+/// distinguish declarations that all start with `type`, such as records and
+/// unions.
 pub fn format_entity_header(entity: &Entity) -> String {
     let mut attrs: Vec<&str> = Vec::new();
     if entity.kind == EntityKind::Measure {
@@ -510,10 +413,8 @@ fn format_method(m: &MethodLike, owner: &Entity) -> Result<String, SignatureUnkn
     Ok(format!("{keyword} {name}{typars}: {params} -> {ret}"))
 }
 
-/// The type parameters a method declares itself. An augmentation's module
-/// method is generic over its target type's parameters first, and those are
-/// the type's, not the member's (`type G<'t> with member x.M<'u>` is
-/// `member M<'u>`).
+/// The type parameters the method itself declares. For example, `type G<'t>
+/// with member x.M<'u>` contributes only `'u` to `member M<'u>`.
 fn own_typars(m: &MethodLike) -> Result<&[TypeParameter], SignatureUnknown> {
     match m.augmentation {
         Augmentation::Certain { target_typars } => target_typars
@@ -523,23 +424,20 @@ fn own_typars(m: &MethodLike) -> Result<&[TypeParameter], SignatureUnknown> {
     }
 }
 
-/// One argument as a signature shows it: its IL parameter (type, optional and
-/// `[<ParamArray>]` markers) under the name the F# signature gives it.
+/// One IL parameter with the name F# shows for that argument.
 struct ShownArg<'a> {
     param: &'a Parameter,
     name: Option<&'a str>,
 }
 
-/// A method's parameters in its F# argument groups ([`MethodLike::arg_groups`]).
+/// Groups a method's parameters as F# callers supply them, excluding any
+/// extension receiver. For a non-F# method the IL parameters form a single
+/// group.
 ///
-/// A non-F# method's parameters are one group, named as IL names them. A read
-/// F# method's are split as its pickle groups them and named as the pickle
-/// does; an instance augmentation's receiver, the first IL parameter, is not
-/// an argument and is left out. An F# method whose groups are unknown is one
-/// group only when that is the one possible reading: it has at most one
-/// parameter (a curried function of more groups compiles to at least as many
-/// parameters, since a `()` group compiles to none only when it is the sole
-/// group), or it is a constructor (F# refuses a curried `new`).
+/// If the F# signature is missing, a constructor or a method with at most one
+/// parameter still has an unambiguous grouping. F# forbids curried
+/// constructors, and only a lone `()` group can disappear from the IL
+/// parameters.
 fn method_arg_groups(m: &MethodLike) -> Result<Vec<Vec<ShownArg<'_>>>, SignatureUnknown> {
     let params = &m.signature.parameters;
     let il_named = || {
@@ -580,8 +478,8 @@ fn method_arg_groups(m: &MethodLike) -> Result<Vec<Vec<ShownArg<'_>>>, Signature
     }
 }
 
-/// The argument groups as an F# domain: `a: int -> b: string * c: float`, an
-/// empty group as `unit`.
+/// Formats an argument list such as `a: int -> b: string * c: float`. An empty
+/// group displays as `unit`.
 fn format_arg_groups(groups: &[Vec<ShownArg<'_>>], scope: &TyparScope) -> String {
     groups
         .iter()
@@ -600,13 +498,10 @@ fn format_arg_groups(groups: &[Vec<ShownArg<'_>>], scope: &TyparScope) -> String
         .join(" -> ")
 }
 
-/// `val` for a module-level binding, otherwise the `member` family with its
-/// modifiers — `static` and `abstract` combine (a static-abstract interface
-/// member, IWSAM, is `static abstract member`, not just `static member`).
-///
-/// An F# augmentation (`type T with member …`) compiles to a static of its
-/// module but is declared, called and shown by F# as a member of `T`: an
-/// instance one as `member`, a static one as `static member`.
+/// Chooses `val` for an ordinary module binding and `member` with the
+/// applicable modifiers for a method. Extensions use the keyword a caller would
+/// see on the target type, even though the compiled method is static and
+/// belongs to a module.
 fn method_keyword(m: &MethodLike, owner: &Entity) -> String {
     if matches!(m.augmentation, Augmentation::Certain { .. }) {
         return if m.is_extension_method {
@@ -630,14 +525,10 @@ fn method_keyword(m: &MethodLike, owner: &Entity) -> String {
     parts.join(" ")
 }
 
-/// One parameter with its optional/default form folded in: F# `?name: T` for an
-/// `[<OptionalArgument>]` parameter (unwrapping the `FSharpOption<T>` it is typed
-/// as), `name: T = <value>` for a C# default, `[<Optional>] name: T` for a
-/// value-less .NET / COM optional, else `name: T`. A `params T[]` parameter
-/// additionally gets a leading `[<ParamArray>]` — an *orthogonal* marker that
-/// composes with any of the above (`[<ParamArray>] ?name: T[]`). A nameless
-/// parameter drops the `name:`. `name` is the parameter's name as the
-/// signature shows it, which for an F# method is the pickle's rather than IL's.
+/// Formats a parameter with its F# name, if known. F# optional parameters show
+/// the type inside `FSharpOption<T>` as `?name: T`. A .NET optional parameter
+/// shows either the default value or `[<Optional>]`. Any form can carry
+/// `[<ParamArray>]`.
 fn format_param(p: &Parameter, name: Option<&str>, scope: &TyparScope) -> String {
     // `[<ParamArray>]` (C#'s `params`) is *orthogonal* to the optional/default
     // forms, not exclusive with them: F# lets a params array also be `[<Optional>]`
@@ -684,7 +575,7 @@ fn format_param(p: &Parameter, name: Option<&str>, scope: &TyparScope) -> String
     format!("{param_array}{rendered}")
 }
 
-/// Render a [`ConstantValue`] as an F#-ish literal for a default value.
+/// Formats a default value for an F# signature.
 fn render_constant(value: &ConstantValue) -> String {
     match value {
         ConstantValue::Bool(b) => b.to_string(),
@@ -707,10 +598,8 @@ fn render_constant(value: &ConstantValue) -> String {
     }
 }
 
-/// Render a `System.Decimal` as its F# literal (`1.5M`): the integer `mantissa`
-/// with a decimal point `scale` digits from the right, an optional sign, and the
-/// `M` suffix. The declared `scale` is honoured, so `1.50m` (scale 2) renders
-/// `1.50M`, distinct from `1.5m`. No floating point — the value is exact.
+/// Formats a decimal literal with its original scale. For example, `1.50m`
+/// displays as `1.50M`.
 fn render_decimal(negative: bool, scale: u8, mantissa: u128) -> String {
     let digits = mantissa.to_string();
     let scale = scale as usize;
@@ -759,14 +648,9 @@ fn fsharp_option_inner(ty: &TypeRef) -> Option<&NullableType> {
     }
 }
 
-/// A parameter's type as it appears in a signature's domain. An `out` parameter
-/// (byref + `[Out]`) reads `outref<T>`, a read-only one (byref +
-/// `modreq(InAttribute)` — C#'s `in` / `ref readonly`) `inref<T>`, and a plain
-/// byref `byref<T>` — the projector strips the byref into
-/// [`Parameter::is_byref`]/`is_out`/`is_readonly_ref`, leaving the referent in
-/// `ty`, so it is folded back here. Otherwise the type renders at postfix
-/// precedence so a function-typed parameter is parenthesised (`(int -> string)`)
-/// rather than collapsing into the method's own `->`.
+/// Formats a parameter's type with `outref`, `inref` or `byref` as indicated by
+/// its flags. Parentheses around a function type keep its arrows separate from
+/// the method's own argument groups.
 fn format_param_type(p: &Parameter, scope: &TyparScope) -> String {
     // The parameter's `[Nullable]` annotation describes the type (the referent,
     // for a byref/out), so it rides inside the `outref<>`/`byref<>` wrapper.
@@ -787,16 +671,9 @@ fn format_param_type(p: &Parameter, scope: &TyparScope) -> String {
     }
 }
 
-/// A return type, mapping the IL `void` to F#'s `unit`, and surfacing the
-/// return position's nullable annotation (`string?`). A byref return keeps its
-/// `ByRef` (unlike a byref *parameter*, which the projector strips); the
-/// annotation lands on the referent (`byref<string?>`), which
-/// [`render_nullable`] handles.
-///
-/// A function type is parenthesised, as the F# compiler lays out a result
-/// (`NicePrint.layoutReturnType`): after a method's argument groups, a bare
-/// `int -> int` would read as one group more than the method has; and a
-/// module value of function type reads `val v: (int -> int)`.
+/// Formats a result type. IL `void` becomes `unit`. A managed reference retains
+/// its nullable annotation on the value, as in `byref<string?>`. Parentheses
+/// around a function result distinguish it from additional arguments.
 fn format_return(ret: &TypeRef, nullability: Nullability, scope: &TyparScope) -> String {
     match ret {
         TypeRef::Primitive(Primitive::Void) => "unit".to_string(),
@@ -929,9 +806,8 @@ fn format_property(p: &Property, owner: &Entity) -> String {
     }
 }
 
-/// The index dimension of an indexer: each parameter as `name: T` (bare `T`
-/// when the accessor carried no name), `*`-tupled like a method's parameter
-/// list. Never empty — the caller guards on `parameters.is_empty()`.
+/// Formats an indexer's nonempty list of parameters, separating them with `*`
+/// and including names where available.
 fn format_index_params(params: &[IndexParameter], scope: &TyparScope) -> String {
     params
         .iter()
@@ -996,19 +872,9 @@ fn wrap(min: Prec, ty: &TypeRef, scope: &TyparScope) -> String {
     if prec < min { format!("({s})") } else { s }
 }
 
-/// Render a type with its nullable-reference annotation. An `Annotated`
-/// reference renders the C#-style postfix `?` (the operand parenthesised at
-/// [`Prec::Atom`] so `(int list)?` reads correctly, while an atom stays bare —
-/// `string?`); the result is itself an [`Prec::Atom`], so `string?[]` and
-/// `List<string?>` need no further parens. `NotAnnotated`/`Oblivious` render
-/// exactly as the bare [`render`], so output is unchanged wherever a type is not
-/// annotated. (Value types are always oblivious, so they are never marked.)
-///
-/// A byref (`ref`) carries no annotation of its own — the model records the
-/// *referent's* nullability on the byref position — so an annotated byref puts
-/// the `?` inside the wrapper (`byref<string?>`, never `byref<string>?`). This
-/// keeps the public [`format_nullable_type`] correct for a byref return, not
-/// just the member-formatter path.
+/// Adds `?` to nullable references and reports the result's precedence. A
+/// compound type needs parentheses, as in `(int list)?`. A managed reference
+/// carries the annotation on the enclosed value, as in `byref<string?>`.
 fn render_nullable(nt: &NullableType, scope: &TyparScope) -> (String, Prec) {
     match nt.nullability {
         Nullability::Annotated => match &nt.ty {
@@ -1039,11 +905,9 @@ fn wrap_nullable(min: Prec, nt: &NullableType, scope: &TyparScope) -> String {
     if prec < min { format!("({s})") } else { s }
 }
 
-/// The F# type constructor for a byref: a read-only one (`modreq(InAttribute)`
-/// over the byref — C#'s `in` / `ref readonly`) is F#'s `inref<'T>`; a writable
-/// one is `byref<'T>`. F# also has `outref<'T>`, but out-ness is a *parameter*
-/// flag rather than part of the type, so it is the member formatter's to render,
-/// not this function's.
+/// Returns `inref` for a read-only reference and `byref` for a writable one.
+/// The parameter formatter handles `outref` because only parameters have an
+/// `out` flag.
 fn byref_tycon(readonly: bool) -> &'static str {
     if readonly { "inref" } else { "byref" }
 }
@@ -1168,13 +1032,9 @@ fn tuple_kind(ns: &str, name: &str) -> Option<bool> {
     }
 }
 
-/// Recover the logical element list of a CLR tuple, flattening its `TRest`
-/// chain. An arity-8 tuple stores its overflow elements in a nested tuple in
-/// the final generic slot (`(Value)Tuple<T1..T7, TRest>`), so an 8+ element F#
-/// tuple round-trips through eight-wide CLR groups. Shorter tuples — and a
-/// genuine nested tuple anywhere but that arity-8 `TRest` slot — are returned
-/// unchanged (the CLR reserves the 8th slot for `TRest`, so the flatten is
-/// unambiguous).
+/// Returns the elements of a tuple, including those stored in nested `TRest`
+/// arguments. A CLR tuple with more than seven elements stores the remaining
+/// elements as a tuple in slot eight. Tuples in other slots remain nested.
 fn flatten_tuple(args: &[NullableType]) -> Vec<&NullableType> {
     if args.len() == 8
         && let TypeRef::Named {
@@ -1192,18 +1052,12 @@ fn flatten_tuple(args: &[NullableType]) -> Vec<&NullableType> {
     args.iter().collect()
 }
 
-/// Render a nested type (`name` contains `/`), placing each generic argument on
-/// the segment that declares it via the per-segment `segment_arities`:
-/// `Dictionary`2/Enumerator` + `[2, 0]` + `[int, string]` → `Dictionary<int,
-/// string>.Enumerator`; `Outer`1/Inner`1` + `[1, 1]` → `Outer<…>.Inner<…>`. Each
-/// segment with arity ≥ 1 is angle-bracketed (postfix would read badly inside a
-/// dotted chain); segments join with `.`.
+/// Places each type argument on the part of the name that declares it. For
+/// example, `Dictionary/Enumerator` with arities `[2, 0]` becomes
+/// `Dictionary<int, string>.Enumerator`.
 ///
-/// Returns `None` — so the caller falls back to a naive whole-name rendering —
-/// when the model is inconsistent (one arity per segment is required, and the
-/// arities must sum to `type_args.len()`). That only happens for corrupt
-/// metadata; the projector records arities faithfully without enforcing the
-/// relationship, so the renderer degrades rather than panicking.
+/// Returns `None` if the number of arities differs from the number of name
+/// components or if the counts don't account for all the arguments.
 fn render_nested(
     name: &str,
     type_args: &[NullableType],
@@ -1239,16 +1093,12 @@ fn render_nested(
     Some(out.join("."))
 }
 
-/// The F# keyword/alias for a well-known **BCL** type, keyed on its dotted
-/// namespace and simple name (`("System", "Int32") -> "int"`). The single source
-/// of truth for the .NET-primitive ↔ F#-alias mapping in this crate: both
-/// `primitive_name` (the `TypeRef::Primitive` path, via `primitive_fqn`) and the
-/// `abbreviation` System arms route through it, and `borzoi-sema`'s
-/// `Ty::render_fsharp` consults it so a hovered literal and a hovered member
-/// render the same alias (`uint`, not `uint32`). `None` for anything without a
-/// distinguished F# spelling. Excludes the F#-specific abbreviations
-/// (`list`/`option`/`seq`/…), which are not BCL types and live in
-/// `abbreviation`.
+/// Returns the F# alias for a .NET type. Pass the dotted namespace and simple
+/// type name separately. For example, `fsharp_alias("System", "Int32")` returns
+/// `Some("int")`.
+///
+/// Returns `None` for types without a known alias and for F# types such as
+/// `list` and `option`.
 pub fn fsharp_alias(namespace: &str, name: &str) -> Option<&'static str> {
     Some(match (namespace, name) {
         ("System", "Void") => "unit",
@@ -1273,9 +1123,8 @@ pub fn fsharp_alias(namespace: &str, name: &str) -> Option<&'static str> {
     })
 }
 
-/// The BCL `(namespace, name)` an ECMA-335 [`Primitive`] denotes — the bridge
-/// from the IL element-type code to [`fsharp_alias`]'s FQN key, so the alias
-/// table is stated once.
+/// Returns the namespace and type name that [`fsharp_alias`] expects for a
+/// primitive.
 fn primitive_fqn(p: Primitive) -> (&'static str, &'static str) {
     match p {
         Primitive::Void => ("System", "Void"),
@@ -1305,12 +1154,9 @@ fn primitive_name(p: Primitive) -> &'static str {
     fsharp_alias(ns, name).expect("every primitive has an F# alias")
 }
 
-/// The F# source name for a well-known nominal type, keyed on its
-/// dotted namespace and IL name (arity backtick already stripped by the
-/// model). `None` falls back to the short IL name. The BCL System arms defer to
-/// [`fsharp_alias`]; the entries here are the F#-specific abbreviations and the
-/// `System.Decimal` value type (which has no `ELEMENT_TYPE_*` code, so it
-/// arrives as a named type rather than via [`primitive_name`]).
+/// Looks up an F# abbreviation or .NET alias by namespace and simple name,
+/// without the arity suffix. A missing match leaves the short IL name for
+/// display.
 fn abbreviation(ns: &str, name: &str) -> Option<&'static str> {
     Some(match (ns, name) {
         ("Microsoft.FSharp.Collections", "FSharpList") => "list",

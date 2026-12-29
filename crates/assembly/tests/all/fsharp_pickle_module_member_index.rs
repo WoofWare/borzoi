@@ -1,20 +1,13 @@
-//! Always-on integration test: the module member-val index
-//! (`collect_module_member_targets`, pickle member-projection Slice B) built
-//! from the *real, shipped* `FSharp.Core.dll`.
+//! Check [`collect_module_member_targets`] against the declarations in
+//! `FSharp.Core.dll`. The expected names, parameter counts and flags come
+//! from inspecting the decoded signature directly.
 //!
-//! Pins the index facts the Slice C member-list cutover will consume, on the
-//! two modules the plan names (`docs/completed/fsharp-pickle-member-projection-plan.md`
-//! §3 Slice B): `Microsoft.FSharp.Core.Operators` (generic operator vals with
-//! no explicit compiled name) and `…Core.PrintfModule` (a suffix module whose
-//! vals are all `[<CompiledName>]`-renamed, including the `sprintf`/`ksprintf`
-//! compiled-name collision that only arity can break).
+//! For example, the F# module `Printf` compiles to `PrintfModule` and
+//! `printfn` compiles to `PrintFormatLine`. Both names must be available
+//! when matching a function to its IL method.
 //!
-//! Expected values were pinned by probing the decoded pickle directly (not by
-//! running the index), so this test is an independent oracle for the walk's
-//! namespace/type-chain split and the per-val projection.
-//!
-//! Requires the .NET 10 SDK on PATH (to build `tools/fcs-dump` once); the Nix
-//! devShell provides it.
+//! The Nix development shell provides the .NET 10 SDK needed to build
+//! `tools/fcs-dump` and obtain its copy of `FSharp.Core.dll`.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, FSharpResource, Member, ModuleMemberTarget, ResourceKind,
@@ -155,15 +148,9 @@ fn indexes_real_fsharp_core_operators_and_printf() {
     );
 }
 
-/// The two IL-shape facts a naive val read gets wrong, pinned on real
-/// FSharp.Core: a *value* binding pickles zero argument groups (fsc emits a
-/// The pickle's argument-group count reaches the **projected member**.
-///
-/// The IL projector blanks every method of an F# assembly to "unknown": a
-/// flattened parameter list cannot tell a curried `f a b` from a tupled
-/// `f (a, b)`. The pickle can, and the merge carries its answer — without which
-/// a consumer that must split curried arguments (a parameterized active
-/// pattern's parameters from its result) has nothing to split on.
+/// Check that each projected method retains the number of F# argument
+/// groups. An IL method with two parameters could come from `f x y` or
+/// `f (x, y)`. The signature distinguishes the two.
 #[test]
 fn a_projected_fsharp_method_carries_the_pickles_argument_group_count() {
     let dll = ensure_fsharp_core_dll();
@@ -201,8 +188,9 @@ fn a_projected_fsharp_method_carries_the_pickles_argument_group_count() {
     assert_eq!(group_count("ArrayModule", "blit"), Some(5));
 }
 
-/// static property, not a MethodDef of the val's name), and measure-only
-/// genericity is erased from IL.
+/// Check how the index distinguishes properties, literals and methods.
+/// A function whose only type parameter is a unit of measure compiles to
+/// a method with no generic parameters.
 #[test]
 fn indexes_real_fsharp_core_value_shapes() {
     let targets = fsharp_core_targets();
@@ -252,11 +240,9 @@ fn indexes_real_fsharp_core_value_shapes() {
     assert_eq!(with_measure.il_arity, Some(1));
 }
 
-/// FCS stores the intrinsic members of module-nested types in the module's
-/// own val list; the index must not surface them as module members. Pinned on
-/// `CompilerServices.RuntimeHelpers`, whose pickled vals carry the nested
-/// `StructBox`'s `.ctor`/`get_Value`/`get_Comparer` next to the module's real
-/// functions.
+/// The signature lists the constructor and getters for `StructBox` alongside
+/// functions in the enclosing `RuntimeHelpers` module. Only the module's
+/// own functions belong in its list of members.
 #[test]
 fn indexes_real_fsharp_core_excludes_nested_type_members() {
     let targets = fsharp_core_targets();
@@ -282,12 +268,8 @@ fn indexes_real_fsharp_core_excludes_nested_type_members() {
     }
 }
 
-/// A same-`(il_name, il_arity)` overload set is real: the
-/// `TaskBuilderExtensions.MediumPriority` module (`TaskBuilderExtensions`
-/// pickles as a namespace fragment) holds five `TaskBuilder.MergeSources`
-/// instance-extension vals at arity 3. The index keeps them all, and their
-/// `val_index` handles stay distinct — the hook a consumer needs for the
-/// signature-level matching that arity cannot do.
+/// All five `TaskBuilder.MergeSources` overloads take three IL parameters.
+/// Each must have a distinct `val_index` so callers can look up its type.
 #[test]
 fn indexes_real_fsharp_core_same_arity_overloads() {
     let targets = fsharp_core_targets();

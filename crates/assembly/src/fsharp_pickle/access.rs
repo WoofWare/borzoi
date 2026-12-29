@@ -1,10 +1,7 @@
-//! Access-path leaves: ranges, public paths, composition paths, access
-//! lists.
-//!
-//! All of these are tiny FCS helpers that string `u_int` / `u_string` /
-//! `u_byte` together with a fixed shape. Grouping them here keeps the
-//! per-decoder modules small and gives the test file a single home for
-//! the table-attachment fixtures.
+//! Read source locations, names and access restrictions from an F#
+//! signature. A public path identifies a declaration by name. A
+//! compilation path also identifies the enclosing scope and the kind
+//! of each name.
 //!
 //! ### FCS source map
 //!
@@ -24,9 +21,7 @@ use crate::fsharp_pickle::il::read_il_scope_ref;
 use crate::fsharp_pickle::model::{IsType, PickledAccess, PickledCPath, PickledPos, PickledRange};
 use crate::fsharp_pickle::reader::PickleReader;
 
-/// `u_pos` (`TypedTreePickle.fs:1899-1902`): two compressed ints =
-/// (line, column). FCS uses 1-based positions; we pass them through
-/// untouched.
+/// Read the compiler's one-based line and zero-based column (`u_pos`).
 pub(crate) fn read_pos(reader: &mut PickleReader<'_>) -> Result<PickledPos, ImportError> {
     let line = reader.read_uint32("u_pos line")?;
     let column = reader.read_uint32("u_pos column")?;

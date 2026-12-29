@@ -1,15 +1,10 @@
-//! The member properties of F# records, exceptions and unions: candidates the
-//! projection keeps and the host pickle's published member list settles
-//! (`settle_record_properties`, `apply_union_cases`).
+//! Check which properties F# exposes on records, exceptions and unions.
 //!
-//! A user-defined member property is a member FCS surfaces — the fcs-dump
-//! differential over MiniLibFs pins that (`Point.Sum`, `Detailed.Doubled`). This
-//! file pins the case the differential cannot carry: a `[<CompiledName>]`-renamed
-//! property. fsc renames the IL property but not its accessors, so two renamed
-//! properties can trade IL names, and the pickle — which publishes accessor
-//! names — would vouch for each under the other's name and type. The projection
-//! refuses such a property, whichever of its accessors names it otherwise, and
-//! records the refusal.
+//! For example, two properties can swap their compiled names using
+//! `[<CompiledName>]`. The compiler keeps the original accessor names.
+//! Matching by accessor name alone could then give a property the other
+//! property's type. We expect the reader to skip the ambiguous property
+//! and report why.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member};
 

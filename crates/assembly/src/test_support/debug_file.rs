@@ -1,18 +1,37 @@
-//! Writes a build's debug information as a compiler would leave it: a
-//! portable debug file whose `Document` table records chosen documents, each
-//! with a chosen checksum or none ([`portable_pdb`]), and a minimal PE whose
-//! CodeView entry names that file and carries its id ([`pe_naming_pdb`]).
+//! Build a portable PDB and a matching debug directory in memory for a test.
+//! Give [`portable_pdb`] and [`pe_naming_pdb`] the same ID to simulate a match.
+//! Use different IDs to simulate a stale `.pdb` file left over from another build.
 //!
-//! The PE is no assembly: it has a debug directory and nothing else, so
-//! [`crate::pdb::codeview_pdb_reference`] reads it and an assembly reader
-//! refuses it. Both round-trip through this crate's own readers
-//! ([`crate::pdb::PortablePdb`], [`crate::pdb::codeview_pdb_reference`]),
-//! which the tests below hold them to.
+//! ```
+//! use borzoi_assembly::pdb::{PortablePdb, codeview_pdb_reference};
+//! use borzoi_assembly::test_support::debug_file::{
+//!     WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+//! };
+//!
+//! # fn main() -> Result<(), borzoi_assembly::pdb::PdbError> {
+//! let id = [1; 20];
+//! let source = b"module Orders";
+//! let file = WrittenDocument {
+//!     name: "src/Orders.fs".into(),
+//!     checksum: Some(sha256_of(source)),
+//! };
+//! let bytes = portable_pdb(id, &[file]);
+//! let pdb = PortablePdb::read(&bytes)?;
+//! let image = pe_naming_pdb("Orders.pdb", id);
+//! let reference = codeview_pdb_reference(&image)?.unwrap();
+//! assert_eq!(reference.id, pdb.id());
+//! assert_eq!(pdb.document_name(1)?, "src/Orders.fs");
+//! assert!(pdb.document_checksum(1)?.unwrap().is_checksum_of(source));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The image has just enough information to read the debug directory.
+//! An assembly reader will reject it because it has no managed metadata.
 
 use crate::pdb::SourceChecksum;
 
-/// One `Document` row to write: the document's name as the compiler records
-/// it, and its checksum, if it has one.
+/// One source file to list in a test PDB, with an optional checksum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenDocument {
     pub name: String,
@@ -80,9 +99,8 @@ fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// A portable debug file whose id is `id` and whose `Document` table holds
-/// `documents`, in order (row ids from 1). A name is written as the compiler
-/// writes it: `/`-separated parts, each its own blob.
+/// Write the documents to a portable PDB in the order supplied.
+/// Document 1 is the first entry. Separate path components with `/`.
 pub fn portable_pdb(id: [u8; 20], documents: &[WrittenDocument]) -> Vec<u8> {
     let mut blobs = Blobs(vec![0]);
     let rows: Vec<(u32, u32, u32)> = documents

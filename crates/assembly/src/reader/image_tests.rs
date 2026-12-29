@@ -1,10 +1,6 @@
-//! Stage 7.0 correctness oracles for [`parse`] and the owned [`Image`].
-//!
-//! - **Equivalence**: `parse` is just the assembly of parts already tested
-//!   individually (the stage-3 manifest reads and the stage-4–6 type walk), so
-//!   its fields must equal those piecewise reads over the corpus.
-//! - **Fuzz**: `parse` on arbitrary, truncated, and mutated bytes never panics
-//!   (it inherits the per-component fuzz oracles).
+//! Compare the manifest, references, resources and types returned by
+//! [`parse`] with the results of reading them separately. Also check that
+//! parsing arbitrary bytes or damaged assemblies never causes a panic.
 
 use super::image::parse;
 use super::manifest::{read_assembly, read_assembly_refs, read_resources};
@@ -77,7 +73,7 @@ proptest! {
     }
 }
 
-/// Every prefix of a real assembly drives `parse` without panic.
+/// Truncate real assemblies at a range of offsets and check for panics.
 #[test]
 fn parse_never_panics_on_truncated() {
     for dll in all_dlls() {

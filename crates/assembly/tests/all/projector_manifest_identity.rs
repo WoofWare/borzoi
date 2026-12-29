@@ -1,8 +1,8 @@
-//! The manifest identities a binder matches beyond simple name: which names a
-//! manifest qualifies by culture or flags, and the whole `AssemblyRef` identity a type
-//! forwarder points at. Asserted against a PE the in-box metadata emitter
-//! writes (`tests/fixtures/assembly/MetadataEmitter`, shape
-//! `manifest_cultures_and_forwarder`).
+//! Check when an assembly's name alone is ambiguous. For example, a
+//! reference can have the same name, version and public key token as
+//! the current assembly but name a satellite with a different culture.
+//! We also check flags that affect binding and the identity of the
+//! assembly a type forwarder points to.
 
 use crate::common;
 
@@ -48,10 +48,8 @@ fn a_forwarder_carries_its_assembly_refs_whole_identity() {
     );
 }
 
-/// An `AssemblyRef` spelling the assembly's own name, version and token is
-/// a reference to the assembly itself only when its culture is the
-/// assembly's too: a culture-qualified one names a satellite, which a binder
-/// keeps apart, so the reference keeps its assembly.
+/// The `fr` reference names a satellite assembly. Keep its identity even
+/// though its name, version and public key token match the main assembly.
 #[test]
 fn a_self_reference_in_another_culture_keeps_its_assembly() {
     let bytes = common::emit_metadata_fixture("self_reference_cultures");
@@ -78,10 +76,9 @@ fn a_self_reference_in_another_culture_keeps_its_assembly() {
     );
 }
 
-/// A binder matches an `AssemblyRef`'s flags too (its content type, whether
-/// it is retargetable), which the model does not carry: a name some row of
-/// the manifest so flags is qualified, as a cultured one is. `PublicKey`,
-/// the processor architecture and the JIT hints qualify nothing.
+/// A reference's content type and `Retargetable` flag can affect which
+/// assembly it binds to. Flag those names as qualified. Ignore `PublicKey`,
+/// processor architecture and JIT hints for this check.
 #[test]
 fn a_name_a_row_flags_beyond_its_key_is_qualified() {
     let bytes = common::emit_metadata_fixture("manifest_flagged_identities");

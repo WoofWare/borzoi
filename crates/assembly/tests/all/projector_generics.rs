@@ -1,9 +1,8 @@
-//! Generic-parameter projection: method typars and their special/type
-//! constraints, byref returns, and type-level typars with variance, asserted
-//! against the real `MemberShapes.dll` read through the public byte entry point
-//! `Ecma335Assembly::parse`.
+//! Check generic parameters on methods and types in `MemberShapes.dll`.
+//! The examples cover constraints, variance and methods that return a
+//! value by reference.
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Member, MethodLike, Primitive, TypeRef, Variance,

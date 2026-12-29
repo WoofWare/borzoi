@@ -1,17 +1,9 @@
-//! `EcmaView::assembly_auto_opens` — the assembly-level `[<AutoOpen("path")>]`
-//! list read from the manifest's custom attributes (plan
-//! `docs/fsharp-core-autoopen-resolution-plan.md`, Stage A3; the analogue of
-//! FCS's `GetAutoOpenAttributes`, `CompilerImports.fs`).
+//! Check the implicit opens that FSharp.Core brings into scope in every file.
+//! The test compares the paths and their order, because a later open can hide
+//! a name introduced by an earlier one.
 //!
-//! The real `FSharp.Core.dll` is the load-bearing target: its assembly-level
-//! AutoOpen list is what drives the compiler's implicit opens (there is no
-//! hardcoded list in FCS), so the exact paths *and their manifest order* are
-//! pinned — order is the order FCS applies the opens in, which decides
-//! shadowing among them. These are stable F# API facts, like the rest of
-//! `projector_fsharp_core.rs`.
-//!
-//! Requires the .NET 10 SDK on PATH (to build `tools/fcs-dump` once, which
-//! drops the `FSharp.Core.dll` this reads); the Nix devShell provides it.
+//! The .NET 10 SDK in the Nix development shell builds `tools/fcs-dump`.
+//! We read the copy of `FSharp.Core.dll` in its output directory.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 
