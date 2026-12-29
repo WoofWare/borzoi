@@ -725,11 +725,21 @@ fn check_planned_links(
     before: &[(PathBuf, String)],
     planned: &[Perturbation],
 ) -> Result<(), String> {
-    let edits: Vec<&Edit> = planned
-        .iter()
-        .filter(|p| p.why == Why::Relink)
-        .flat_map(|p| &p.edits)
-        .collect();
+    // The sweep applies each perturbation as a unit. Splitting one
+    // into separate edits would test states the sweep never sees.
+    let mut edits = Vec::new();
+    for p in planned.iter().filter(|p| p.why == Why::Relink) {
+        let [edit] = p.edits.as_slice() else {
+            return Err(format!("expected one edit per relink, got {p:?}"));
+        };
+        if !links
+            .iter()
+            .any(|link| link.as_os_str() == edit.path().as_os_str())
+        {
+            return Err(format!("relink outside the fixture links: {edit:?}"));
+        }
+        edits.push(edit);
+    }
     for link in links {
         let original = host_fs::read_link(link).unwrap();
         let mut deleted = false;
@@ -750,7 +760,12 @@ fn check_planned_links(
                     let target = target.as_os_str();
                     if host_fs::read_link(link).is_ok_and(|actual| actual.as_os_str() == target) {
                         let resolved = host_fs::canonicalize(link);
+                        // A redirect to a dangling alias also fails to
+                        // resolve, but its immediate target exists.
+                        let immediate = link.parent().unwrap().join(target);
                         if target != original.as_os_str()
+                            && host_fs::symlink_metadata(immediate)
+                                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                             && resolved
                                 .as_ref()
                                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -819,6 +834,56 @@ fn check_planned_links(
         }
     }
     Ok(())
+}
+
+/// Every redirect in this tree is distinct. The dangling link has a
+/// writable target, so its target creation is also required.
+#[cfg(unix)]
+#[test]
+fn each_relink_is_required_in_isolation() {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let specs = [LinkTarget::Missing(0), LinkTarget::File(0)].map(|target| LinkSpec {
+        dir: 0,
+        target,
+        absolute: false,
+    });
+    let links = lay_link_tree(&root, &specs);
+    let before = link_tree_snapshot(&root);
+    let mut planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    planned.retain(|p| p.why == Why::Relink);
+    check_planned_links(&root, &links, &before, &planned).unwrap();
+    for i in 0..planned.len() {
+        let mut incomplete = planned.clone();
+        let omitted = incomplete.remove(i);
+        assert!(
+            check_planned_links(&root, &links, &before, &incomplete).is_err(),
+            "accepted a plan missing {omitted:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn malformed_relinks_cannot_hide_in_a_complete_plan() {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let links = lay_link_tree(&root, &[]);
+    let before = link_tree_snapshot(&root);
+    let mut planned = crate::observed::soundness::perturbations(&root, &ReadSet::default());
+    planned.retain(|p| p.why == Why::Relink);
+    check_planned_links(&root, &links, &before, &planned).unwrap();
+
+    let mut merged = planned.clone();
+    let other = merged.pop().unwrap();
+    merged[0].edits.extend(other.edits);
+    assert!(check_planned_links(&root, &links, &before, &merged).is_err());
+
+    planned.push(Perturbation {
+        why: Why::Relink,
+        edits: vec![Edit::Delete(links[0].join(""))],
+    });
+    assert!(check_planned_links(&root, &links, &before, &planned).is_err());
 }
 
 /// A trailing separator on a regular file makes the alias unusable,
