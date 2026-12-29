@@ -753,8 +753,7 @@ struct TokenTup {
     end: Pos,
 }
 
-// Every rule takes and returns one by value, so its size is what each step of
-// `hw_token_fetch` moves.
+// The filter stores and replays whole tokens in its delayed stack.
 const _: () = assert!(std::mem::size_of::<TokenTup>() == 32);
 
 /// Control-flow outcome of a single `hw_token_fetch` dispatch rule. A rule
@@ -762,7 +761,7 @@ const _: () = assert!(std::mem::size_of::<TokenTup>() == 32);
 /// dispatch loop, or yields a token to emit.
 enum Step {
     /// Rule did not apply; the untouched token flows to the next rule.
-    Pass(TokenTup),
+    Pass,
     /// Rule consumed or delayed the token; restart the dispatch loop.
     Restart,
     /// Rule produced a token to emit from `hw_token_fetch`.
@@ -3187,35 +3186,35 @@ impl<'a> Filter<'a> {
             macro_rules! step {
                 ($call:expr) => {
                     match $call {
-                        Step::Pass(t) => t,
+                        Step::Pass => {}
                         Step::Restart => continue,
                         Step::Emit(t) => return Some(t),
                     }
                 };
             }
 
-            let tt = step!(self.predispatch(tt));
+            step!(self.predispatch(&tt));
             // IN → JOIN_IN must run *before* the offside pops in `block_offside`
             // (FCS LexFilter.fs:1674 precedes the Vanilla/SeqBlock pops at
             // L1868): a query-join `in` on its own line would otherwise have its
             // `Vanilla` popped / an `OBLOCKSEP` inserted before the rewrite is
             // reached. The `predispatch` force-closure runs first, but the join
             // `in` balances its head so it is not closed there.
-            let tt = step!(self.join_in_rewrite(tt));
-            let tt = step!(self.head_transitions(tt, &mut use_block_rule));
-            let tt = step!(self.block_offside(tt, &mut use_block_rule));
-            let tt = step!(self.in_done_balances(tt));
-            let tt = step!(self.keyword_offside_pops(tt));
-            let tt = step!(self.clause_offside_pops(tt));
-            let tt = step!(self.end_balances_augment(tt));
-            let tt = step!(self.decl_offside_pops(tt));
-            let tt = step!(self.module_type_pushes(tt));
-            let tt = step!(self.binding_member_pushes(tt));
-            let tt = step!(self.equals_pushes(tt));
-            let tt = step!(self.expr_keyword_pushes(tt));
-            let tt = step!(self.with_dispatch(tt));
-            let tt = step!(self.try_finally_when_pushes(tt));
-            let tt = step!(self.struct_interface_pushes(tt));
+            step!(self.join_in_rewrite(&tt));
+            step!(self.head_transitions(&tt, &mut use_block_rule));
+            step!(self.block_offside(&tt, &mut use_block_rule));
+            step!(self.in_done_balances(&tt));
+            step!(self.keyword_offside_pops(&tt));
+            step!(self.clause_offside_pops(&tt));
+            step!(self.end_balances_augment(&tt));
+            step!(self.decl_offside_pops(&tt));
+            step!(self.module_type_pushes(&tt));
+            step!(self.binding_member_pushes(&tt));
+            step!(self.equals_pushes(&tt));
+            step!(self.expr_keyword_pushes(&tt));
+            step!(self.with_dispatch(&tt));
+            step!(self.try_finally_when_pushes(&tt));
+            step!(self.struct_interface_pushes(&tt));
             // `infix_rhs_pushes` must precede the `CtxtVanilla` catch-all inside
             // `interp_and_paren`: FCS dispatches the "r.h.s. of an infix token
             // begins a new block" arm (LexFilter.fs:2330) *before* the ordinary-
@@ -3226,8 +3225,8 @@ impl<'a> Filter<'a> {
             // starts a new statement. The two act on disjoint token sets (an
             // infix op is never a paren / interp opener), so ordering
             // `infix_rhs_pushes` first is otherwise inert.
-            let tt = step!(self.infix_rhs_pushes(tt));
-            let tt = step!(self.interp_and_paren(tt));
+            step!(self.infix_rhs_pushes(&tt));
+            step!(self.interp_and_paren(&tt));
 
             // Default: pass token through.
             return Some(tt);

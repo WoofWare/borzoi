@@ -10,7 +10,7 @@ impl<'a> Filter<'a> {
     /// Pre-dispatch token rewriting: the no-processing passthrough, compound
     /// quote-close splitting, high-precedence app injection, head-context
     /// force-closure, and the empty-stack `;;` reset.
-    pub(super) fn predispatch(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn predispatch(&mut self, &tt: &TokenTup) -> Step {
         // FCS's `tokensThatNeedNoProcessingCount > 0` guard
         // (LexFilter.fs:1644-1646). Tokens queued via
         // `delay_token_no_processing` (synthetic ENDs from the
@@ -351,6 +351,6 @@ impl<'a> Filter<'a> {
             self.last_real_end = tt.span.end;
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }

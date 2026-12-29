@@ -10,7 +10,7 @@ use crate::lexer::TokenKind;
 impl<'a> Filter<'a> {
     /// Interpolated-string fill scopes, paren openers/closers, the dummy drop,
     /// the OBLOCKBEGIN passthrough, and the catch-all CtxtVanilla push.
-    pub(super) fn interp_and_paren(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn interp_and_paren(&mut self, &tt: &TokenTup) -> Step {
         // INTERP_STRING_BEGIN_PART (FCS LexFilter.fs:2280-2287, folded
         // into the same arm as TokenLExprParen/SIG). The fill body is a
         // fresh expression scope: push CtxtParen(InterpFill) *anchored at
@@ -281,6 +281,6 @@ impl<'a> Filter<'a> {
             );
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }

@@ -41,7 +41,7 @@ impl<'a> Filter<'a> {
 
     /// CtxtVanilla and CtxtSeqBlock offside machinery: the Vanilla/SeqBlock
     /// offside-pops, the first-in-block repull, and the OBLOCKSEP separator.
-    pub(super) fn block_offside(&mut self, tt: TokenTup, use_block_rule: &mut bool) -> Step {
+    pub(super) fn block_offside(&mut self, &tt: &TokenTup, use_block_rule: &mut bool) -> Step {
         // CtxtVanilla offside-pop: silent pop + reprocess when the
         // current token starts at or left of the Vanilla anchor.
         // (LexFilter.fs:1868) Vanilla is the catch-all ordinary-token
@@ -249,7 +249,7 @@ impl<'a> Filter<'a> {
                 return Step::Emit(self.insert_token_from_prev_to_current(Virtual::BlockSep, tt));
             }
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// FCS's `detectJoinInCtxt` (LexFilter.fs:747) — `true` when an `in`
@@ -301,7 +301,7 @@ impl<'a> Filter<'a> {
     /// emitting a raw `In`. The force-closure in `predispatch` runs earlier
     /// still, but the join `in` *balances* its head (`token_balances_head_context`)
     /// so it is never force-closed. (LexFilter.fs:1674.)
-    pub(super) fn join_in_rewrite(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn join_in_rewrite(&mut self, &tt: &TokenTup) -> Step {
         if let TokenContent::Real(TokenKind::In) = &tt.token
             && Self::detect_join_in_ctxt(&self.offside_stack)
         {
@@ -313,11 +313,11 @@ impl<'a> Filter<'a> {
                 end: tt.end,
             });
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// IN-balances-CtxtLetDecl and DONE-balances-CtxtDo arms.
-    pub(super) fn in_done_balances(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn in_done_balances(&mut self, &tt: &TokenTup) -> Step {
         // IN balances with CtxtLetDecl: pop the LetDecl, queue an ODUMMY
         // at IN's position so further pop rules can fire, and replace IN
         // with ODECLEND (block-let) or pass IN through (non-block-let).
@@ -382,12 +382,12 @@ impl<'a> Filter<'a> {
             self.delay_token(decl_end);
             return Step::Restart;
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// Offside-pops for the keyword-introduced expression contexts
     /// (match/try/for/do/while/when/fun/function/exception/interface/if/then/else).
-    pub(super) fn keyword_offside_pops(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn keyword_offside_pops(&mut self, &tt: &TokenTup) -> Step {
         // CtxtMatch offside-pop: token at column ≤ `match`'s column
         // closes the match-scrutinee scope silently
         // (`endTokenForACtxt` = None) and reprocesses. `WITH` is the
@@ -605,11 +605,11 @@ impl<'a> Filter<'a> {
                 return Step::Restart;
             }
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// Offside-pops for CtxtMatchClauses, CtxtLetDecl, CtxtWithAsLet, CtxtWithAsAugment.
-    pub(super) fn clause_offside_pops(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn clause_offside_pops(&mut self, &tt: &TokenTup) -> Step {
         // CtxtMatchClauses offside-pop. Three sub-cases, all keyed on
         // strict `<` (not `<=`!): the guard column is shifted by ±1
         // depending on `leadingBar` and the incoming token (LexFilter.fs:
@@ -736,11 +736,11 @@ impl<'a> Filter<'a> {
                 return Step::Emit(self.insert_token(Virtual::DeclEnd, tt));
             }
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// END-balances-CtxtWithAsAugment arm.
-    pub(super) fn end_balances_augment(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn end_balances_augment(&mut self, &tt: &TokenTup) -> Step {
         // END + CtxtWithAsAugment balance arm (LexFilter.fs:1717-1722).
         // Fires when END is *not* offside (tokenStartCol >= pos.col) so
         // the offside-pop arm above has refused. Per FCS L1262 END
@@ -775,11 +775,11 @@ impl<'a> Filter<'a> {
                 end: tt.end,
             });
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// Offside-pops for the declaration-body contexts (type/module/namespace/member).
-    pub(super) fn decl_offside_pops(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn decl_offside_pops(&mut self, &tt: &TokenTup) -> Step {
         // CtxtTypeDefns offside-pop (LexFilter.fs:1966-1970). Guard
         // mirrors `if isTypeContinuator token then col+1 else col` —
         // `AND` / `BAR` / `WITH` / `END` / `}` aligned with `type`
@@ -886,6 +886,6 @@ impl<'a> Filter<'a> {
                 return Step::Restart;
             }
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }
