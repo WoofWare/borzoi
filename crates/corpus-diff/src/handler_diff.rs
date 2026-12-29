@@ -37,10 +37,11 @@
 //!   referenced-assembly symbol is never located in a project source, and a
 //!   project symbol never outside one.
 //! - **hover**: its range contains the cursor. A hover describing a symbol
-//!   names FCS's symbol: its name and kind, and for a referenced-assembly
-//!   symbol its qualified name; a project symbol's hover range ends where FCS's
-//!   use ends. A type it shows for a project value is FCS's type for it
-//!   ([`hover_type`]) — and so is the one shown at the declaration of an
+//!   names FCS's symbol by name and kind. An assembly member must give its
+//!   parent in the paragraph after the head. For any assembly symbol a parent
+//!   there must agree with FCS's full name when available. A project hover
+//!   range ends where FCS's use ends. A type it shows for a project value is
+//!   FCS's type for it ([`hover_type`]) and so is the one at the declaration of an
 //!   earlier file's value whose use shows none. A comparable project is never
 //!   served the degraded single-file note.
 //! - **references**: every location is a use of the same symbol according to
@@ -53,7 +54,8 @@
 //! - **the comparator's word**: where the comparator matched a record in the
 //!   project, go-to-definition at its last character serves that match. If it
 //!   did not, the comparator would be grading an answer no user is shown.
-//! - Every returned position names a byte of the file it is in.
+//! - Every location has a URI and an ordered range. In a source the client
+//!   opened, each endpoint also names a byte of that source.
 //!
 //! Recorded — in the exact manifest, so every movement is visible: per file
 //! and copy, how many records were chosen to be asked everything
@@ -512,6 +514,27 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
             let uri = loc["uri"]
                 .as_str()
                 .ok_or_else(|| format!("a location without a URI: {loc}"))?;
+            // Check the wire spelling itself. UriExt::parse can repair malformed escapes.
+            let parsed = uri
+                .parse::<lsp_types::Uri>()
+                .map_err(|e| format!("invalid location URI {uri:?}: {e}"))?;
+            if parsed.scheme().is_none() {
+                return Err(format!("location URI without a scheme: {uri:?}"));
+            }
+            // Serde also decodes structs from positional arrays.
+            let range = &loc["range"];
+            if !range.is_object() || !range["start"].is_object() || !range["end"].is_object() {
+                return Err(format!("invalid location range for {uri}: {range}"));
+            }
+            let range: lsp_types::Range = serde_json::from_value(range.clone())
+                .map_err(|e| format!("invalid location range for {uri}: {e}"))?;
+            if range.start > range.end
+                || [range.start, range.end]
+                    .iter()
+                    .any(|p| p.line > i32::MAX as u32 || p.character > i32::MAX as u32)
+            {
+                return Err(format!("invalid location range for {uri}: {range:?}"));
+            }
             match copy.file_of_uri(uri) {
                 Some(file) => match copy.byte_range(file, &loc["range"]) {
                     Some((start, end)) if start <= end => Ok(Located::Source { file, start, end }),
@@ -520,7 +543,7 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
                         loc["range"]
                     )),
                 },
-                None if names_an_open_source(copy, uri) => Err(format!(
+                None if names_an_open_source(copy, &parsed) => Err(format!(
                     "{uri} names an open source by a URI the client did not open it under"
                 )),
                 None => Ok(Located::Elsewhere(uri.to_string())),
@@ -531,14 +554,11 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
 
 /// Whether `uri` names one of the project's sources under another spelling —
 /// an answer that would make the client open a second buffer for the file.
-fn names_an_open_source(copy: &Copy<'_>, uri: &str) -> bool {
-    lsp_types::Uri::parse(uri)
-        .ok()
-        .and_then(|u| u.to_file_path().ok())
-        .is_some_and(|path| {
-            let key = path_key(&path);
-            copy.paths.iter().any(|p| path_key(p) == key)
-        })
+fn names_an_open_source(copy: &Copy<'_>, uri: &lsp_types::Uri) -> bool {
+    uri.to_file_path().ok().is_some_and(|path| {
+        let key = path_key(&path);
+        copy.paths.iter().any(|p| path_key(p) == key)
+    })
 }
 
 /// The start of the use's first, middle or last character.
@@ -1139,6 +1159,48 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
+/// Only the paragraph immediately after the head can supply the declaring
+/// context. We do not grade additional or misplaced parents in later paragraphs.
+fn assembly_parent(paragraph: Option<&str>, member: bool) -> Result<Option<&str>, String> {
+    let Some(context) = paragraph else {
+        return Ok(None);
+    };
+    // Provenance can occupy this slot for a parentless entity. Assembly
+    // names escape backslashes and backticks, so a code span cannot be part
+    // of one. Leave the rest of the provenance ungraded.
+    if !member && context.starts_with("from ") {
+        let mut chars = context.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '`' => return Err(format!("unexpected code span in {context:?}")),
+                _ => {}
+            }
+        }
+        return Ok(None);
+    }
+    let (qualifier, rest) = context.split_once(", ").unwrap_or((context, ""));
+    let location = match (member, qualifier) {
+        (true, "extension member" | "required member") => rest,
+        (
+            false,
+            "class" | "interface" | "enum" | "delegate" | "union" | "record" | "type abbreviation",
+        ) => {
+            if qualifier == context {
+                return Ok(None);
+            }
+            rest
+        }
+        _ => context,
+    };
+    match location.strip_prefix("in ").and_then(code_span) {
+        Some((parent, "")) if !parent.trim().is_empty() => Ok(Some(parent)),
+        _ => Err(format!("invalid assembly hover context {context:?}")),
+    }
+}
+
 /// Grade a hover: whether it names FCS's symbol ([`Outcome`]) and what it shows
 /// of the symbol's type ([`TypeGrade`]).
 fn grade_hover(
@@ -1174,8 +1236,7 @@ fn grade_hover(
         }
         return final_(Outcome::Explained, TypeVerdict::ResolverDeclined);
     }
-    let mut paragraphs = body.split("\n\n");
-    let first = paragraphs.next().unwrap_or_default();
+    let first = body.split("\n\n").next().unwrap_or_default();
     let (content, after) =
         code_span(first).ok_or_else(|| format!("a hover with no code span: {body:?}"))?;
     let check = |name: &str, kinds: &[&str]| -> Result<(), String> {
@@ -1237,19 +1298,20 @@ fn grade_hover(
     check(name, kinds)?;
     // The signature is everything before the documentation's thematic break.
     let signature = body.split("\n\n---\n\n").next().unwrap_or(body);
-    let verdict = if !kinds.iter().any(|k| matches!(*k, "member" | "field")) {
+    let member = kinds.iter().any(|k| matches!(*k, "member" | "field"));
+    let verdict = if !member {
         TypeVerdict::NotAValue
     } else if let Some(why) = hover_type::assembly_withheld(signature) {
         TypeVerdict::Withheld(why)
     } else {
         TypeVerdict::ShownSignature
     };
-    // The context line names where the symbol is declared: `in X.Y`, possibly
-    // after a kind (`class, in X.Y`).
-    let context = paragraphs
-        .next()
-        .and_then(|p| p.split_once("in ").map(|(_, rest)| rest))
-        .and_then(|rest| code_span(rest).map(|(c, _)| c));
+    let context = assembly_parent(signature.split("\n\n").nth(1), member)?;
+    if member && context.is_none() {
+        return Err(format!(
+            "the assembly member {first:?} has no declaring type"
+        ));
+    }
     if let (Some(context), Some(full_name)) = (context, u.full_name.as_deref()) {
         let ours = bare_qualified(&format!("{context}.{name}"));
         let theirs = bare_qualified(full_name);
@@ -2101,28 +2163,107 @@ mod tests {
         }
     }
 
-    /// Grade `body` as the hover over all of `text`'s one-line source, for a
-    /// record of the whole line named `name`, of FCS kind `kind`, declared in
-    /// a referenced assembly.
-    fn grade_assembly_hover(text: &str, name: &str, kind: &str, body: &str) -> TypeVerdict {
-        let path = PathBuf::from("/p/A.fs");
-        let u = ProjectUse {
+    #[test]
+    fn an_external_location_needs_an_absolute_uri_as_sent() {
+        let paths = [PathBuf::from("/p/A.fs")];
+        let copy = Copy::new(Variant::Plain, &paths, vec![Arc::from("let x = 1")], &[]);
+        let location = |uri: &str| {
+            let point = json!({"line":0, "character":0});
+            read_locations(
+                &copy,
+                &json!({"uri":uri, "range":{"start":point, "end":point}}),
+            )
+        };
+        assert_eq!(
+            location("file:///p/A.fs"),
+            Ok(vec![Located::Source {
+                file: 0,
+                start: 0,
+                end: 0
+            }])
+        );
+        // The escaped spelling names the same open source under a different URI.
+        assert!(location("file:///p/%41.fs").is_err());
+        for uri in ["file:///external/a%20b.fs", "untitled:Buffer.fsx"] {
+            assert_eq!(location(uri), Ok(vec![Located::Elsewhere(uri.into())]));
+        }
+        for uri in [
+            "file:///external/a b.fs",
+            "file:///external/%ZZ.fs",
+            "/external/a.fs",
+        ] {
+            assert!(location(uri).is_err(), "{uri}");
+        }
+    }
+
+    #[test]
+    fn external_locations_require_a_uri_and_an_ordered_range() {
+        let copy = Copy::new(Variant::Plain, &[], vec![], &[]);
+        let uri = "file:///external/B.fs";
+        let start = json!({"line": 3, "character": 9});
+        let end = json!({"line": 4, "character": 0});
+        let valid = json!({"uri":uri, "range":{"start":start, "end":end}});
+        assert_eq!(
+            read_locations(&copy, &valid),
+            Ok(vec![Located::Elsewhere(uri.into())])
+        );
+        let u = assembly_use("X", "member", Some("N.X"));
+        assert_eq!(
+            grade_definition(&copy, &u, &valid),
+            Ok(Outcome::LocatedElsewhere)
+        );
+        let other = Copy::new(Variant::Perturbed, &[], vec![], &[]);
+        let perturbed = PerturbedProject {
+            files: vec![],
+            fcs: Ok(vec![]),
+        };
+        for bad in [
+            json!({"uri":uri}),
+            json!({"uri":"bad uri","range":valid["range"]}),
+            json!({"uri":uri,"range":[start, end]}),
+            json!({"uri":uri,"range":[[3,9],[4,0]]}),
+            json!({"uri":uri,"range":{"start":[3,9], "end":[4,0]}}),
+            json!({"uri":uri,"range":{"start":[3,9], "end":end}}),
+            json!({"uri":uri,"range":{"start":start, "end":[4,0]}}),
+            json!({"uri":uri,"range":{"start":end, "end":start}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":3,"character":8}}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":4}}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":3,"character":"9"}}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":4,"character":2147483648_u32}}}),
+        ] {
+            // Identical answers survive the invariance comparison. Both copies
+            // must still report the malformed definition as a divergence.
+            let before = normalise(Handler::Definition, bad.clone());
+            let after = without_appended(&other, &perturbed, &bad);
+            assert_eq!(before, after);
+            assert!(grade_definition(&copy, &u, &before).is_err(), "{bad}");
+            assert!(grade_definition(&other, &u, &after).is_err(), "{bad}");
+        }
+    }
+
+    fn assembly_use(name: &str, kind: &str, full_name: Option<&str>) -> ProjectUse {
+        ProjectUse {
             name: name.to_string(),
             logical_name: None,
             xml_doc_sig: None,
             value: None,
             start: 0,
-            end: text.len(),
+            end: name.len(),
             is_from_definition: false,
             is_compiler_generated: false,
             decl: UseDecl::Unlocated,
             symbol_kind: Some(kind.to_string()),
             assembly: Some("System.Runtime".to_string()),
-            full_name: None,
+            full_name: full_name.map(str::to_string),
             declaring: None,
             generic_arity: None,
             is_constructor: false,
-        };
+        }
+    }
+
+    fn try_assembly_hover(u: &ProjectUse, body: &str) -> Result<TypeVerdict, String> {
+        let path = PathBuf::from("/p/A.fs");
+        let text = u.name.as_str();
         let fcs = [FileUses {
             in_no_file: std::sync::Arc::default(),
             path: path.clone(),
@@ -2138,43 +2279,122 @@ mod tests {
                 "end": { "line": 0, "character": text.len() },
             },
         });
-        match grade_hover(&copy, 0, &u, 0, &hover) {
-            Ok((Outcome::Described, TypeGrade::Final(verdict))) => verdict,
+        match grade_hover(&copy, 0, u, 0, &hover)? {
+            (Outcome::Described, TypeGrade::Final(verdict)) => Ok(verdict),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn assembly_parent_is_graded_only_in_the_paragraph_after_the_head() {
+        for (head, kind, required) in [
+            ("member", "member", true),
+            ("static member", "member", true),
+            ("abstract member", "member", true),
+            ("val", "member", true),
+            ("val", "field", true),
+            ("val mutable", "field", true),
+            ("[<Literal>] val", "field", true),
+            ("type", "type", false),
+            ("module", "module", false),
+            ("exception", "type", false),
+            ("union case", "unioncase", false),
+        ] {
+            let u = assembly_use("X", kind, Some("N.X"));
+            for suffix in [
+                "",
+                "\n\nfrom M v1.0.0.0",
+                "\n\nfrom M\n\nin `N`",
+                "\n\nfrom M\n\nin `Wrong`",
+                "\n\nfrom M\n\n⚠ Obsolete\n\nin Wrong",
+                "\n\nfrom M\n\n⚠ Experimental: text\n\n\nDefined in `T.fs`, line 42\n\nin `Wrong`",
+                "\n\n---\n\nin `N`",
+            ] {
+                for (context, expected) in [
+                    ("", !required),
+                    ("\n\nin `N`", true),
+                    ("\n\nin `Wrong`", false),
+                    ("\n\nin N", false),
+                    ("\n\nin ` `", false),
+                    ("\n\nin `N", false),
+                    ("\n\nin `N` extra", false),
+                    ("\n\nin `Wrong` extra", false),
+                    ("\n\nextension member, in `N`", required),
+                    ("\n\nrequired member, in `N`", required),
+                    ("\n\nrequired member, in `Wrong`", false),
+                    ("\n\nextension member, in N", false),
+                    ("\n\nrequired member", false),
+                    ("\n\nunknown, in `N`", false),
+                    ("\n\nfrom M v1.0.0.0, in `Wrong`", false),
+                ] {
+                    let body = format!("`{head} X`{context}{suffix}");
+                    assert_eq!(try_assembly_hover(&u, &body).is_ok(), expected, "{body:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_requires_readable_context_even_without_an_fcs_full_name() {
+        let u = assembly_use("X", "member", None);
+        assert!(try_assembly_hover(&u, "`member X`\n\nin `N`").is_ok());
+        for context in ["from M", "in ` `", "in `N` extra", "class, in `N`"] {
+            assert!(try_assembly_hover(&u, &format!("`member X`\n\n{context}")).is_err());
+        }
+    }
+
+    #[test]
+    fn a_constructor_hover_describes_its_type_with_optional_context() {
+        let mut u = assembly_use("T", "member", Some("N.T..ctor"));
+        u.is_constructor = true;
+        let grade = |context: &str| try_assembly_hover(&u, &format!("`type T`\n\n{context}"));
+        assert!(grade(r"from Odd\`Name").is_ok());
+        assert!(grade(r"from M\\`Wrong`").is_err());
+        for kind in [
+            "class",
+            "interface",
+            "enum",
+            "delegate",
+            "union",
+            "record",
+            "type abbreviation",
+        ] {
+            assert!(grade(kind).is_ok());
+            assert!(grade(&format!("{kind}, in `N`")).is_ok());
+            for bad in ["in `Wrong`", "in N", "in `N` trailing"] {
+                assert!(grade(&format!("{kind}, {bad}")).is_err());
+            }
         }
     }
 
     #[test]
     fn an_assembly_hover_shows_a_signature_withholds_it_or_has_none() {
         assert_eq!(
-            grade_assembly_hover(
-                "WriteLine",
-                "WriteLine",
-                "member",
+            try_assembly_hover(
+                &assembly_use("WriteLine", "member", Some("System.Console.WriteLine")),
                 "`static member WriteLine: value: string -> unit`\n\nin `System.Console`\n\n\
                  from System.Console v9.0.0.0\n\n---\n\nTypes not shown: a doc's own prose"
-            ),
+            )
+            .unwrap(),
             TypeVerdict::ShownSignature
         );
         assert_eq!(
-            grade_assembly_hover(
-                "Distance",
-                "Distance",
-                "member",
+            try_assembly_hover(
+                &assembly_use("Distance", "member", Some("M.T.Distance")),
                 &format!(
                     "`member Distance with get`\n\nin `M.T`\n\n{}\n\nfrom M v1.0.0.0",
                     borzoi::handlers::hover::TypesWithheld::Measures.paragraph()
                 )
-            ),
+            )
+            .unwrap(),
             TypeVerdict::Withheld(Withheld::Measures)
         );
         assert_eq!(
-            grade_assembly_hover(
-                "Console",
-                "Console",
-                "type",
+            try_assembly_hover(
+                &assembly_use("Console", "type", Some("System.Console")),
                 "`type Console`\n\nclass, in `System`\n\nfrom System.Console v9.0.0.0"
-            ),
+            )
+            .unwrap(),
             TypeVerdict::NotAValue
         );
     }
