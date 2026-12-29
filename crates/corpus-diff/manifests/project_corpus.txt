@@ -6966,8 +6966,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj S
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1721:76-81 "Int32" handlers plain definition middle	declined expected served-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1721:76-90 "MaxValue" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1721:76-90 "MaxValue" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1721:76-90 "MaxValue" handlers plain hover last	described-unread expected served-assembly
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1721:76-90 "MaxValue" handlers plain hover middle	described-unread expected served-assembly
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1730:37-41 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1732:13-31 "UnorderedArrayFold"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj State.fs:1732:87-91 "main" hover-type plain	local withheld-in-file-value at first,middle,last
@@ -8934,15 +8932,11 @@ Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphe
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:52-68 "StringComparison" handlers perturbed definition middle	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:52-86 "OrdinalIgnoreCase" handlers perturbed definition last	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:52-86 "OrdinalIgnoreCase" handlers perturbed definition middle	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:52-86 "OrdinalIgnoreCase" handlers perturbed hover last	described-unread expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:52-86 "OrdinalIgnoreCase" handlers perturbed hover middle	described-unread expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-69 "StringComparison" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-69 "StringComparison" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-69 "StringComparison" handlers plain definition middle	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-87 "OrdinalIgnoreCase" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-87 "OrdinalIgnoreCase" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-87 "OrdinalIgnoreCase" handlers plain hover last	described-unread expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:53-87 "OrdinalIgnoreCase" handlers plain hover middle	described-unread expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:17:12-24 "debugEnabled" hover-type plain	in-file-value withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:18:13-20 "Console" handlers plain definition first	declined expected served-assembly
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:18:13-20 "Console" handlers plain definition last	declined expected served-assembly
@@ -9681,8 +9675,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:634:24-26 "(||)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:634:42-56 "MaxValue" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:634:42-56 "MaxValue" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:634:42-56 "MaxValue" handlers plain hover last	described-unread expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:634:42-56 "MaxValue" handlers plain hover middle	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:646:21-23 "(||)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:660:15-25 "TableIndex"	assembly-deferral unrecorded qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj Assembly.fs:660:15-30 "File"	assembly-deferral unrecorded case_pattern_head_occupied@explicit_open
@@ -10177,7 +10169,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:418:53-63 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:12-25 "EndsWith"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:35-59 "Ordinal" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:35-59 "Ordinal" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:61-63 "(&&)"	assembly-deferral unbound-name operator
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:64-75 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AttributeFormatting.fs:42:78-91 "Length"	assembly-deferral qualified-access member_access_on_value
@@ -11263,7 +11254,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:133:22-46 "HasFlag"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:133:28-38 "Attributes"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:133:47-97 "ReferenceTypeConstraint" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:133:47-97 "ReferenceTypeConstraint" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:139:20-44 "HasFlag"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:139:26-36 "Attributes"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj GenericParameter.fs:141:22-46 "HasFlag"	assembly-deferral qualified-access member_access_on_value
@@ -11638,7 +11628,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1065:67-97 "GetGenericParameters"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1068:16-35 "HasFlag"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1068:36-64 "PinvokeImpl" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1068:36-64 "PinvokeImpl" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1069:30-39 "methodDef" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1069:30-49 "GetImport"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1070:33-66 "GetModuleReference"	assembly-deferral qualified-access member_access_on_value
@@ -13172,7 +13161,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:998:17-40 "InternalCall"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:999:18-37 "HasFlag"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:999:38-66 "PinvokeImpl" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:999:38-66 "PinvokeImpl" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:9:13-23 "Reflection"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:9:24-32 "Metadata"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:9:6-12 "System"	assembly-deferral unrecorded declaration_path
@@ -13985,7 +13973,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:51-69 "Namespace"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:70-83 "Name"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:84-104 "Empty" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:580:84-104 "Empty" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:583:38-46 "corelib"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:586:54-62 "corelib"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeConcretisation.fs:591:38-46 "corelib"	project-deferral unrecorded type_parameter
@@ -14547,8 +14534,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:125:13-27 "TypeAttributes" handlers plain definition middle	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:129:13-44 "NestedFamORAssem" handlers plain definition last	declined expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:129:13-44 "NestedFamORAssem" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:129:13-44 "NestedFamORAssem" handlers plain hover last	described-unread expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:129:13-44 "NestedFamORAssem" handlers plain hover middle	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:12:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:131:24-51 "HasFlag"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:131:29-43 "TypeAttributes"	project-deferral qualified-access member_access_on_value
@@ -14593,7 +14578,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:22:11-25 "TypeAttributes"	assembly-deferral unrecorded qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:22:11-38 "UnicodeClass"	assembly-deferral unrecorded case_pattern_head_occupied@explicit_open
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:22:42-57 "Unicode" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:22:42-57 "Unicode" handlers plain hover last	described-unread expected served-assembly
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:23:11-25 "TypeAttributes"	assembly-deferral unrecorded qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:23:11-35 "AutoClass"	assembly-deferral unrecorded case_pattern_head_occupied@explicit_open
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj TypeInfo.fs:24:16-23 "CharSet" handlers plain definition first	declined expected served-assembly

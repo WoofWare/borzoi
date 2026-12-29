@@ -1138,8 +1138,11 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
         ("module ", &["module"]),
         ("exception ", &["type"]),
         ("union case ", &["unioncase"]),
+        ("static val mutable ", &["field", "member"]),
+        ("static val ", &["field", "member"]),
         ("val mutable ", &["field", "member"]),
         ("val ", &["field", "member"]),
+        ("static abstract member ", &["member"]),
         ("static member ", &["member"]),
         ("abstract member ", &["member"]),
         ("member ", &["member"]),
@@ -2291,6 +2294,13 @@ mod tests {
             ("member", "member", true),
             ("static member", "member", true),
             ("abstract member", "member", true),
+            ("static abstract member", "member", true),
+            ("[<CLIEvent>] member", "member", true),
+            ("[<CLIEvent>] static member", "member", true),
+            ("static val", "field", true),
+            ("static val mutable", "field", true),
+            ("[<Literal>] static val", "field", true),
+            ("[<VolatileField>] static val mutable", "field", true),
             ("val", "member", true),
             ("val", "field", true),
             ("val mutable", "field", true),
@@ -2456,6 +2466,20 @@ mod tests {
         assert_eq!(
             assembly_head("val (=)<'T>: x: 'T * y: 'T -> bool"),
             Some((&["field", "member"][..], "(=)"))
+        );
+        for head in [
+            "[<Literal>] static val MaxValue: int",
+            "static val MaxValue: int",
+            "static val mutable MaxValue: int",
+        ] {
+            assert_eq!(
+                assembly_head(head),
+                Some((["field", "member"].as_slice(), "MaxValue"))
+            );
+        }
+        assert_eq!(
+            assembly_head("static abstract member Create: unit -> T"),
+            Some((["member"].as_slice(), "Create"))
         );
         assert_eq!(assembly_head("new: unit -> Foo"), None);
     }
