@@ -877,6 +877,10 @@ struct Restored {
     framework_assemblies: BTreeMap<String, BTreeMap<(String, String), Vec<String>>>,
     /// Every log code, sorted.
     codes: Vec<String>,
+    /// Warnings assigned to specific targets in the assets log.
+    attributed: BTreeMap<String, BTreeSet<String>>,
+    /// Codes reported without a target list.
+    unattributed: BTreeSet<String>,
 }
 
 /// A target library's `id/version` key as [`PackageSet`] spells it.
@@ -905,6 +909,8 @@ fn restore(oracle: &mut Oracle, text: &str) -> Restored {
             version: 0,
             targets: BTreeMap::new(),
             framework_assemblies: BTreeMap::new(),
+            attributed: BTreeMap::new(),
+            unattributed: BTreeSet::new(),
             codes: vec![format!(
                 "threw {}",
                 response["exceptionType"]
@@ -946,14 +952,27 @@ fn restore(oracle: &mut Oracle, text: &str) -> Restored {
         targets.insert(framework_key(&framework), packages);
         framework_assemblies.insert(framework_key(&framework), assemblies);
     }
-    let mut codes: Vec<String> = assets["logs"]
-        .as_array()
-        .map(|logs| {
-            logs.iter()
-                .map(|log| log["code"].as_str().unwrap_or("?").to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut codes = Vec::new();
+    let mut attributed = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut unattributed = BTreeSet::new();
+    if let Some(logs) = assets.get("logs") {
+        for log in logs.as_array().expect("assets logs") {
+            let code = log["code"].as_str().expect("log code").to_owned();
+            codes.push(code.clone());
+            let graphs = log
+                .get("targetGraphs")
+                .map(|v| v.as_array().expect("targetGraphs"));
+            if let Some(graphs) = graphs.filter(|graphs| !graphs.is_empty()) {
+                for target in graphs {
+                    let name = target.as_str().expect("log target");
+                    let key = framework_key(&NuGetFramework::parse(name).expect("log framework"));
+                    attributed.entry(key).or_default().insert(code.clone());
+                }
+            } else {
+                unattributed.insert(code);
+            }
+        }
+    }
     codes.sort();
     codes.dedup();
     Restored {
@@ -962,6 +981,8 @@ fn restore(oracle: &mut Oracle, text: &str) -> Restored {
         version: assets["version"].as_u64().expect("an assets version"),
         targets,
         framework_assemblies,
+        attributed,
+        unattributed,
         codes,
     }
 }
@@ -1074,24 +1095,38 @@ fn grade_spec_in(
             "B₁'s closures are not B₀'s:\n{}",
             context()
         );
-        // Each framework's prediction, where B₁ makes one, is exactly what
-        // restore logs (B₀'s log codes are the project's, all frameworks
-        // together).
-        if let Some(predicted) = frameworks
-            .iter()
-            .map(|framework| framework.warnings.clone())
-            .collect::<Option<Vec<_>>>()
-        {
-            let predicted: BTreeSet<String> = predicted
-                .into_iter()
-                .flatten()
+        let mut predicted = BTreeSet::new();
+        let mut complete = true;
+        for framework in frameworks {
+            let Some(warnings) = &framework.warnings else {
+                complete = false;
+                continue;
+            };
+            let key = framework_key(&framework.framework);
+            let expected: BTreeSet<_> = warnings
+                .iter()
                 .map(|code| code.as_str().to_owned())
                 .collect();
-            let logged: BTreeSet<String> = theirs.codes.iter().cloned().collect();
-            assert_eq!(
-                predicted,
-                logged,
-                "B₁'s warnings are not B₀'s:\n{}",
+            let logged = theirs.attributed.get(&key).cloned().unwrap_or_default();
+            // A log with no target can satisfy a prediction, but a code
+            // explicitly attributed to this target must be predicted here.
+            assert!(
+                logged.is_subset(&expected)
+                    && expected
+                        .difference(&logged)
+                        .all(|code| theirs.unattributed.contains(code)),
+                "warnings for {key}, predicted {expected:?}, attributed {logged:?}\n{}",
+                context()
+            );
+            predicted.extend(expected);
+        }
+        let logged = theirs.codes.iter().cloned().collect();
+        if complete {
+            assert_eq!(predicted, logged, "warning codes\n{}", context());
+        } else {
+            assert!(
+                predicted.is_subset(&logged),
+                "missing predicted warnings {predicted:?}\n{}",
                 context()
             );
         }
@@ -2161,6 +2196,22 @@ fn a_symlinked_asset_folder_is_followed() {
     }
 }
 
+/// Check NuGet's refusal directly on the wire input even when our
+/// reader declines before resolution.
+fn assert_restore_refused(oracle: &mut Oracle, text: &str, label: &str) {
+    let theirs = restore(oracle, text);
+    assert!(!theirs.success, "{label}: {theirs:?}");
+    if let Ok(spec) = parse_dgspec(text) {
+        let ours = resolve_dgspec(
+            &theirs.identity,
+            &spec,
+            &project_of(&spec),
+            &DEFAULT_ENVIRONMENT,
+        );
+        assert!(ours.is_err(), "{label}: {ours:?}");
+    }
+}
+
 /// Restore throws on an empty project unique name; B₁ declines it.
 #[test]
 fn an_empty_project_unique_name_declines() {
@@ -2178,12 +2229,7 @@ fn an_empty_project_unique_name_declines() {
     spec["projects"] = json!({"": project});
     spec["restore"] = json!({"": {}});
     let text = spec.to_string();
-    let Ok(parsed) = parse_dgspec(&text) else {
-        return;
-    };
-    let graded = grade_spec(&mut oracle, &text, &parsed, "an empty unique name");
-    assert!(!graded.theirs.success, "{:?}", graded.theirs);
-    assert!(graded.ours.is_err(), "{:?}", graded.ours);
+    assert_restore_refused(&mut oracle, &text, "an empty unique name");
 }
 
 /// Restore refuses aliases that differ only by case, aliases outside the
@@ -2251,14 +2297,7 @@ fn restore_rejects_what_the_sdk_never_writes() {
         let dir = tempfile::tempdir().expect("temp dir");
         install(&dir.path().join("gp"), &packages);
         let text = mutate(&shape.render(dir.path()));
-        // The reader may decline first (it refuses names equal ignoring case),
-        // which is as sound as B₁ declining.
-        let Ok(spec) = parse_dgspec(&text) else {
-            continue;
-        };
-        let graded = grade_spec(&mut oracle, &text, &spec, label);
-        assert!(!graded.theirs.success, "{label}: {:?}", graded.theirs);
-        assert!(graded.ours.is_err(), "{label}: {:?}", graded.ours);
+        assert_restore_refused(&mut oracle, &text, label);
     }
 
     let mut package = Pkg::new("A", "1.0.0-0", vec![]);
@@ -7019,4 +7058,42 @@ fn transitive_pinning_is_graded() {
             }
         }
     }
+}
+
+#[test]
+fn known_warning_predictions_are_graded_alongside_an_unknown_target() {
+    let packages = [
+        Pkg::new("A", "1.0.0", vec![group(None, &[("B", "[1.0.0, 2.0.0)")])]),
+        Pkg::new("B", "1.0.0", vec![]),
+        Pkg::new("B", "2.0.0", vec![]),
+        Pkg::new("C", "1.0.0", vec![]),
+    ];
+    let mut unknown = Dep::new("B", "[1.0.0, )");
+    unknown.no_warn = vec!["NU1608"];
+    let shape = Shape::new(vec![
+        Framework::new(
+            "net8.0",
+            vec![Dep::new("A", "[1.0.0, )"), Dep::new("B", "[2.0.0, )")],
+        ),
+        Framework::new("net9.0", vec![Dep::new("C", "[0.9.0, )")]),
+        Framework::new("net10.0", vec![unknown]),
+    ]);
+    let graded = grade(&mut spawn_oracle(), &packages, &shape);
+    let frameworks = graded.ours.unwrap();
+    for (target, code) in [("net8.0", "NU1608"), ("net9.0", "NU1603")] {
+        let framework = frameworks
+            .iter()
+            .find(|f| framework_key(&f.framework) == target)
+            .unwrap();
+        assert!(framework.warnings.is_some());
+        assert_eq!(
+            graded.theirs.attributed[target],
+            BTreeSet::from([code.to_owned()])
+        );
+    }
+    assert!(
+        frameworks
+            .iter()
+            .any(|f| framework_key(&f.framework) == "net10.0" && f.warnings.is_none())
+    );
 }
