@@ -107,16 +107,102 @@ mod tests {
         }
     }
 
-    /// Expand use groups before matching paths. Collect module aliases
-    /// first because a use can follow the path it brings into scope.
+    #[test]
+    fn the_scan_reads_paths_inside_macro_groups() {
+        for text in [
+            "fn f() { let sets = vec![std::collections::HashSet::<u8>::new()]; }",
+            "thread_local! { static X: std::collections::HashMap<u8, u8> = Default::default(); }",
+            "macro_rules! set { () => { (std::collections::HashSet::<u8>::new()) } }",
+            "macro_rules! set { () => {{ use std::{collections::HashSet}; }} }",
+            "use std::collections as maps; foo!([bar!(maps::HashSet<u8>)]);",
+        ] {
+            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+        }
+        for text in [
+            r#"foo!(["std::collections::HashSet", b"std::collections::HashMap"]);"#,
+            "foo!(other::std::collections::HashSet, std::collections::HashMapEntry);",
+            "foo!({ use crate::hash as maps; maps::HashSet::default() });",
+        ] {
+            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn aliases_belong_to_the_module_or_block_that_imports_them() {
+        for text in [
+            "mod a { use std::collections as maps; use maps::BTreeSet; }
+             mod b { use crate::hash as maps; use maps::HashSet; }",
+            "use std::collections as maps;
+             fn f() { let _: maps::HashSet<u8>; use crate::hash as maps; }",
+            "fn f() { use std as lib; use lib::collections::BTreeSet; }
+             fn g() { use other as lib; use lib::collections::HashMap; }",
+            "use std::collections as maps;
+             fn f() { use crate::hash as maps; foo!(maps::HashSet<u8>); }",
+        ] {
+            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
+        }
+        for text in [
+            "use std::collections as maps;
+             fn f() { { use crate::hash as maps; use maps::HashSet; } use maps::HashMap; }",
+            "use crate::hash as maps;
+             fn f() { { let _: maps::HashSet<u8>; } use std::collections as maps; }",
+            "mod m { fn f() { use maps::HashMap; } use lib::collections as maps; use std as lib; }",
+            "use std::collections as maps; mod m { use super::maps; use maps::HashSet; }",
+            "use std as lib; mod m { use super::*; use lib::collections::HashSet; }",
+            "use crate::hash as std; use ::std::collections::HashMap;",
+            "use crate::hash as std; type Map = ::std::collections::HashMap<u8,u8>;",
+            "use crate::hash as std; foo!(::std::collections::HashSet<u8>);",
+        ] {
+            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+        }
+    }
+
+    /// Expand use groups and follow explicit aliases of std and collections
+    /// within this file. Each scope collects its uses before checking paths
+    /// because a use can follow the path it brings into scope. This spelling
+    /// check neither expands macros nor follows re-exports across files.
     fn std_hash_collection_sites(text: &str) -> Vec<String> {
+        use std::collections::BTreeMap;
         use syn::UseTree;
         use syn::visit::{self, Visit};
+
+        #[derive(Clone, Copy)]
+        enum Kind {
+            Std,
+            Collections,
+            Forbidden,
+        }
+        type Names = BTreeMap<String, Kind>;
+
+        fn roots() -> Names {
+            BTreeMap::from([("std".to_owned(), Kind::Std)])
+        }
+
+        fn classify(path: &str, names: &Names, parent: &Names) -> Option<Kind> {
+            let mut parts = path.split("::");
+            let mut kind = match parts.next()? {
+                "" if parts.next() == Some("std") => Kind::Std,
+                "super" => *parent.get(parts.next()?)?,
+                root => *names.get(root)?,
+            };
+            for part in parts {
+                match (kind, part) {
+                    (Kind::Std, "collections") => kind = Kind::Collections,
+                    (Kind::Collections, "HashMap" | "HashSet" | "*") => {
+                        return Some(Kind::Forbidden);
+                    }
+                    _ => return None,
+                }
+            }
+            Some(kind)
+        }
 
         #[derive(Default)]
         struct Paths {
             imports: Vec<(String, String)>,
             paths: Vec<String>,
+            blocks: Vec<Paths>,
+            modules: Vec<Paths>,
         }
 
         impl Paths {
@@ -124,6 +210,7 @@ mod tests {
                 let join = |name: &str| match (prefix, name) {
                     (_, "self") => prefix.to_owned(),
                     ("", _) => name.to_owned(),
+                    ("::", _) => format!("::{name}"),
                     _ => format!("{prefix}::{name}"),
                 };
                 match tree {
@@ -144,62 +231,149 @@ mod tests {
                     UseTree::Glob(_) => self.paths.push(join("*")),
                 }
             }
+
+            /// A macro body can mix Rust with arbitrary tokens. Read complete
+            /// use items where available and otherwise follow identifier paths
+            /// in each group. Literals stay opaque and no macro is expanded.
+            fn tokens(&mut self, stream: proc_macro2::TokenStream) {
+                use proc_macro2::TokenTree;
+                use syn::Token;
+                use syn::parse::{ParseStream, Parser, discouraged::Speculative};
+
+                let scan = |input: ParseStream<'_>| {
+                    while !input.is_empty() {
+                        if input.peek(Token![use]) {
+                            let fork = input.fork();
+                            if let Ok(item) = fork.parse::<syn::ItemUse>() {
+                                input.advance_to(&fork);
+                                self.visit_item_use(&item);
+                                continue;
+                            }
+                        }
+                        let absolute = input.peek(Token![::]) && input.peek3(syn::Ident);
+                        if absolute {
+                            input.parse::<Token![::]>()?;
+                        }
+                        match input.parse::<TokenTree>()? {
+                            TokenTree::Group(group) => {
+                                let mut child = Paths::default();
+                                child.tokens(group.stream());
+                                self.blocks.push(child);
+                            }
+                            TokenTree::Ident(root) => {
+                                let mut path = if absolute {
+                                    format!("::{root}")
+                                } else {
+                                    root.to_string()
+                                };
+                                while input.peek(Token![::]) && input.peek3(syn::Ident) {
+                                    input.parse::<Token![::]>()?;
+                                    path.push_str("::");
+                                    path.push_str(&input.parse::<syn::Ident>()?.to_string());
+                                }
+                                self.paths.push(path);
+                            }
+                            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+                        }
+                    }
+                    Ok(())
+                };
+                scan.parse2(stream).expect("scan macro tokens");
+            }
+
+            /// A block inherits imports. An inline module has its own scope.
+            /// Remove all local bindings before following aliases so even a
+            /// later import shadows a name throughout its block.
+            fn check(&self, mut names: Names, parent: &Names, out: &mut Vec<String>) {
+                if self.paths.iter().any(|p| p == "super::*") {
+                    names.extend(parent.clone());
+                }
+                for (path, local) in &self.imports {
+                    if path != local {
+                        names.remove(local);
+                    }
+                }
+                loop {
+                    let before = names.len();
+                    for (path, local) in &self.imports {
+                        if let Some(kind @ (Kind::Std | Kind::Collections)) =
+                            classify(path, &names, parent)
+                        {
+                            names.insert(local.clone(), kind);
+                        }
+                    }
+                    if names.len() == before {
+                        break;
+                    }
+                }
+                for path in self
+                    .paths
+                    .iter()
+                    .chain(self.imports.iter().map(|(path, _)| path))
+                {
+                    if matches!(classify(path, &names, parent), Some(Kind::Forbidden)) {
+                        out.push(path.clone());
+                    }
+                }
+                for block in &self.blocks {
+                    block.check(names.clone(), parent, out);
+                }
+                for module in &self.modules {
+                    module.check(roots(), &names, out);
+                }
+            }
         }
 
         impl<'ast> Visit<'ast> for Paths {
+            fn visit_block(&mut self, block: &'ast syn::Block) {
+                let mut child = Paths::default();
+                visit::visit_block(&mut child, block);
+                self.blocks.push(child);
+            }
+
+            fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+                let mut child = Paths::default();
+                visit::visit_item_mod(&mut child, module);
+                self.modules.push(child);
+            }
+
+            fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+                let mut child = Paths::default();
+                child.tokens(mac.tokens.clone());
+                self.blocks.push(child);
+            }
+
             fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-                self.import("", &item.tree);
+                self.import(
+                    if item.leading_colon.is_some() {
+                        "::"
+                    } else {
+                        ""
+                    },
+                    &item.tree,
+                );
             }
 
             fn visit_path(&mut self, path: &'ast syn::Path) {
-                self.paths.push(
-                    path.segments
-                        .iter()
-                        .map(|s| s.ident.to_string())
-                        .collect::<Vec<_>>()
-                        .join("::"),
-                );
+                let mut spelling = path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if path.leading_colon.is_some() {
+                    spelling.insert_str(0, "::");
+                }
+                self.paths.push(spelling);
                 visit::visit_path(self, path);
             }
         }
 
         let mut found = Paths::default();
         found.visit_file(&syn::parse_file(text).expect("parse Rust source"));
-        let mut std_names = vec!["std"];
-        for (path, local) in &found.imports {
-            if path == "std" {
-                std_names.push(local);
-            }
-        }
-        let collections = |path: &str| {
-            path.split_once("::")
-                .is_some_and(|(root, tail)| std_names.contains(&root) && tail == "collections")
-        };
-        let modules: Vec<_> = found
-            .imports
-            .iter()
-            .filter(|(path, _)| collections(path))
-            .map(|(_, local)| local.as_str())
-            .collect();
-        let forbidden = |path: &String| {
-            let mut parts = path.split("::");
-            let root = parts.next().unwrap();
-            if std_names.contains(&root) {
-                if parts.next() != Some("collections") {
-                    return false;
-                }
-            } else if !modules.contains(&root) {
-                return false;
-            }
-            matches!(parts.next(), Some("HashMap" | "HashSet" | "*"))
-        };
-        found
-            .paths
-            .iter()
-            .chain(found.imports.iter().map(|(path, _)| path))
-            .filter(|path| forbidden(path))
-            .cloned()
-            .collect()
+        let mut out = Vec::new();
+        found.check(roots(), &Names::new(), &mut out);
+        out
     }
 
     fn rust_files(dir: &Path) -> Vec<PathBuf> {
