@@ -57,7 +57,7 @@ impl Library {
         };
         // It says each time that it is run, and is the command.
         let command = format!(
-            "#!/bin/sh\necho run >> '{}'\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\necho \"$BORZOI_TEST_LAUNCH\" >> '{}'\nexec '{}' \"$@\"\n",
             library.path("runs").display(),
             library
                 .path(COMMAND_FILE)
@@ -140,8 +140,13 @@ impl Library {
 }
 
 fn dotnet(verb: &str, project: &Path, arguments: &[&str]) -> Output {
+    let launch = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "-f")
+        .map_or("run", |pair| pair[1]);
     let mut command = Command::new("dotnet");
     command
+        .env("BORZOI_TEST_LAUNCH", launch)
         .args([verb, "-nologo", "-v:m", "-nodeReuse:false"])
         .args(arguments)
         .arg(project);
@@ -257,7 +262,10 @@ fn two_builds_at_once_both_generate() {
             scope.spawn(move || succeeds("build", &project, &["--no-restore", "-f", framework]));
         }
     });
-    assert_eq!(library.runs(), 2);
+    let log = fs::read_to_string(library.path("runs")).expect("generator launch log");
+    let mut launches: Vec<_> = log.lines().collect();
+    launches.sort_unstable();
+    assert_eq!(launches, ["net10.0", "net6.0"]);
 }
 
 /// A build that asks what the compiler would be told, and does not run it, as an editor does,
