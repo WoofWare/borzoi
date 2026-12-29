@@ -37,7 +37,8 @@ const [, script] = html.match(/<script>([\s\S]*?)<\/script>/);
 await runInNewContext(script, { document, fetch });
 assert.ok(!get('error').textContent, get('error').textContent);
 
-const [original, , newer] = JSON.parse(read('data.json'));
+const observations = JSON.parse(read('data.json'));
+const original = observations[0], newer = observations.at(-1);
 const series = get('series');
 assert.deepEqual(series.children.map(option => option.value), [newer.series, original.series]);
 
@@ -54,28 +55,39 @@ function selectMetric(value) {
   metric.listeners.get('change')();
 }
 
-function assertReading(value, label, heading, latest) {
+function assertReading(value, { retired, count, latest }) {
   assert.equal(metric.value, value);
   const option = metric.children.find(option => option.value === value);
-  assert.equal(option?.textContent, label);
-  assert.equal(get('latest-label').textContent, heading);
-  assert.equal(get('latest').textContent, latest);
+  assert.equal(option?.textContent, retired ? `${value} (retired)` : value);
+  assert.equal(get('latest-label').textContent, retired ? 'Last measured — retired' : 'Latest', value);
+  assert.equal(get('latest').textContent, String(latest), value);
+  assert.equal(get('count').textContent, String(count), value);
 }
+
+const readings = {
+  'census.kept':        { retired: false, count: 3, latest: 11 },
+  'census.occupied':    { retired: true,  count: 2, latest: 7 },
+  'census.first_only':  { retired: true,  count: 1, latest: 41 },
+  'census.resumed':     { retired: false, count: 2, latest: 31 },
+  'census.recent':      { retired: false, count: 2, latest: 29 },
+  'census.introduced':  { retired: false, count: 1, latest: 13 },
+  // Finish on a retired metric so the return switch must update the heading.
+  'census.middle_only': { retired: true,  count: 1, latest: 43 },
+};
+const newerReading = { retired: false, count: 1, latest: 19 };
 
 // A series change must render the card before any metric change.
 assert.equal(series.value, newer.series);
-assertReading('census.occupied', 'census.occupied', 'Latest', '19');
+assertReading('census.occupied', newerReading);
 
 selectSeries(original.series);
-assertReading('census.occupied', 'census.occupied (retired)', 'Last measured — retired', '7');
-selectMetric('census.kept');
-assertReading('census.kept', 'census.kept', 'Latest', '11');
-selectMetric('census.occupied');
-assertReading('census.occupied', 'census.occupied (retired)', 'Last measured — retired', '7');
-selectMetric('census.introduced');
-assertReading('census.introduced', 'census.introduced', 'Latest', '13');
-assert.equal(get('count').textContent, '1');
+assertReading('census.occupied', readings['census.occupied']);
+assert.deepEqual(metric.children.map(option => option.value).sort(), Object.keys(readings).sort());
+for (const [value, expected] of Object.entries(readings)) {
+  selectMetric(value);
+  assertReading(value, expected);
+}
 
 selectSeries(newer.series);
-assertReading('census.occupied', 'census.occupied', 'Latest', '19');
+assertReading('census.occupied', newerReading);
 assert.deepEqual(metric.children.map(option => option.value), ['census.occupied']);

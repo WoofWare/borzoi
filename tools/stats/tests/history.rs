@@ -701,15 +701,30 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
 #[test]
 fn the_dashboard_reads_liveness_off_the_newest_observation() {
     let temp = tempfile::tempdir().unwrap();
-    let first = json!({"census": {"kept": 2, "occupied": 7}});
-    let last = json!({"census": {"kept": 11, "introduced": 13}});
+    // One metric for each nonempty subset of three observations.
+    // Repeated readings distinguish the latest point from earlier ones.
+    let first = json!({"census": {
+        "kept": 2, "occupied": 17, "first_only": 41, "resumed": 5
+    }});
+    let middle = json!({"census": {
+        "kept": 23, "occupied": 7, "middle_only": 43, "recent": 37
+    }});
+    let last = json!({"census": {
+        "kept": 11, "introduced": 13, "resumed": 31, "recent": 29
+    }});
     let other = json!({"census": {"occupied": 19}});
     for (run, commit, mode, statistics) in [
+        (
+            41,
+            "3123456789abcdef0123456789abcdef01234567",
+            "all",
+            &first,
+        ),
         (
             42,
             "1123456789abcdef0123456789abcdef01234567",
             "all",
-            &first,
+            &middle,
         ),
         (43, COMMIT, "all", &last),
         (
@@ -735,17 +750,18 @@ fn the_dashboard_reads_liveness_off_the_newest_observation() {
         .unwrap_or_else(|| temp.path().join("site"));
     assert_eq!(
         build_site(&temp.path().join("history"), &output).unwrap(),
-        3
+        4
     );
 
     let data: Vec<Value> =
         serde_json::from_slice(&fs::read(output.join("data.json")).unwrap()).unwrap();
-    assert_eq!(data.len(), 3);
+    assert_eq!(data.len(), 4);
     assert_eq!(data[0]["series"], data[1]["series"]);
-    assert_ne!(data[1]["series"], data[2]["series"]);
-    assert_eq!(data[0]["generator"]["statistics"], first);
-    assert_eq!(data[1]["generator"]["statistics"], last);
-    assert_eq!(data[2]["generator"]["statistics"], other);
+    assert_eq!(data[1]["series"], data[2]["series"]);
+    assert_ne!(data[2]["series"], data[3]["series"]);
+    for (item, expected) in data.iter().zip([first, middle, last, other]) {
+        assert_eq!(item["generator"]["statistics"], expected);
+    }
 }
 
 fn input(root: &Path, summary: PathBuf) -> RecordInput {
