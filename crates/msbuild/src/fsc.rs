@@ -1,78 +1,39 @@
-//! The name of the assembly a project compiles to, from one evaluation of it
-//! ([`compiled_assembly_name`]), certified over a **positive domain**.
+//! Find out which assembly name the F# compiler will use for a project.
 //!
-//! The name is what FCS names the assembly: the name of the file fsc's `-o:`
-//! argument names, up to its last dot (`TcConfigBuilder.DecideNames`). The
-//! SDK's `CoreCompile` passes `-o:$(IntermediateOutputPath)$(TargetName)$(TargetExt)`,
-//! but a project can move it by many routes: an output switch in
-//! `OtherFlags`, a line break in any argument fsc reads from its response
-//! file, a replaced `CoreCompile`, a source spelled as an option, another
-//! compiler. Listing those routes and declining each never converged: every
-//! review found one more. So the derivation commits only inside a domain it
-//! can state positively: every name a project sets from outside the .NET
-//! install, as a property, an item type, an item's metadata, a global or an
-//! environment variable, is one on an allow-list here, and each allowed
-//! property's value matches the grammar listed beside it. Anything else is
-//! [`CompiledAssemblyName::Unknown`]. The evaluation must be one made after
-//! the project's restore (the build evaluates it again after restoring), and
-//! no response file may hand the build switches the evaluation did not see.
+//! For example, if the compiler writes `obj/Debug/net10.0/Shop.Core.dll`,
+//! [`compiled_assembly_name`] returns the name `Shop.Core` when it can
+//! verify the build inputs. A project can change the compiler command line
+//! in ways that aren't visible in the final value of `AssemblyName`.
+//! When that might have happened, the result is
+//! [`CompiledAssemblyName::Unknown`] with the reason.
 //!
-//! Each allowed name is held to the real build by
-//! `tests/all/fsproj_assembly_name_perturbation_diff.rs`: it sets the name, at
-//! each place it can be set from, to line-break and option-shaped values,
-//! and asks of every name committed here that it be the one fsc's `-o:`
-//! names in a real build (`borzoi_oracle_harness::msbuild_oracle::fsc_args`).
-//! A name goes on a list only with that grading.
+//! Evaluate the project after restoring it. Supply [`NameInputs`] for that
+//! same evaluation, including all references and package content files.
+//! The caller must ensure the assets file still matches the project's
+//! current inputs. Use a separate evaluation for each target framework.
 //!
-//! **The environment** is a positive list. MSBuild reads every variable as a
-//! property, so a variable keeps the evaluation in the domain only when it is
-//! one of three kinds ([`classify_variable`]):
+//! ## When the answer is reliable
 //!
-//! - the toolchain's own, by exact name ([`TOOLCHAIN_VARIABLES`]), each value
-//!   held to its shape (an absolute path, a list of them, or an on-off
-//!   switch). The grading
-//!   holds these fixed rather than perturbs them: its builds run in its own
-//!   environment, so it cannot grade another value of one. That is sound
-//!   because what they choose reaches fsc only through what the derivation
-//!   reads and checks itself: the .NET install is the root it is handed
-//!   (`dotnet_root`), whose SDK must be a verified one, and NuGet's settings,
-//!   package folder and feeds act through the restore, whose result it reads
-//!   (`RestoreSuccess`, the assets file);
-//! - an allowed property, held to its grammar;
-//! - one of [`ALLOWED_ENVIRONMENT`], graded inert by name.
+//! The checks below restrict the result to builds whose compiler inputs
+//! we can account for. A project can build successfully and still fall
+//! outside these limits.
 //!
-//! Every other variable declines; so do two whose names differ only by case,
-//! which MSBuild reads as one property by an order the walk does not
-//! reproduce, and the loader's and launcher's ([`launcher_variable`]), which
-//! nothing admits.
+//! | Input | What the check requires |
+//! | --- | --- |
+//! | SDK and workloads | The SDK and the manifests it loaded must appear in [`verified_sdks`] and [`verified_manifests`]. The build must use the SDK's own targets in the expected arrangement. |
+//! | Project and imports | Files outside the installation must use literal, unconditional declarations. Only recognised NuGet restore files may use conditions and expansions. No custom build code, item wildcards or markup in property or metadata values. |
+//! | Build command | No automatic response files beside MSBuild, beside the project or above it. The project path must be free of control characters. |
+//! | Properties | Check [`ALLOWED_PROPERTIES`] and the required value format for each assignment outside the installation, including earlier values, globals and environment variables. Some properties can come only from NuGet's [restore file](restore_props). |
+//! | Items | Check [`ALLOWED_ITEM_TYPES`] and [`ALLOWED_METADATA`], with separate lists for the restore file. The compiler must read each `Compile` item as a source file. |
+//! | Default items | Paths listed by [`default_item_files`], relative to the project directory, must be free of control characters and `%`. |
+//! | References | Each path in [`ReferencePaths`] must be absolute and free of control characters. The compiler must read it as a path. |
+//! | Package content | Each build action must appear in [`ADMITTED_CONTENT_ACTIONS`]. |
+//! | Environment | Each variable must pass [`classify_variable`] and its value checks. Two names that differ only by case can't supply the same MSBuild property. |
 //!
-//! **The register is keyed by what fsc receives.** Everything fsc is handed
-//! arrives through a parameter of the SDK's `<Fsc>` invocation, a finite set
-//! fixed per SDK. [`FSC_PARAMETERS`] lists each one and what feeds it (item
-//! types, properties, or a literal), and [`BUILD_TIME_SITES`] every place the
-//! SDK's targets add to those at build time, each with the [`Gate`] that keeps
-//! it within the domain. `tests/all/fsc_parameter_register.rs` reads each verified
-//! SDK's targets and fails on a parameter, a feed or a build-time site the
-//! register does not hold, so a new SDK, or a source nobody accounted for,
-//! fails a test. The gates the derivation applies to what feeds them:
-//!
-//! | Feed | Gate |
-//! |---|---|
-//! | A property, and every value it held | a name set outside the install is on `ALLOWED_PROPERTIES` (from documents, globals or variables) or `RESTORE_PROPERTIES` (from NuGet's own file only); every value it held, each write outside the install, its final value, its global and its variable, is in its grammar; any other only the SDK writes |
-//! | An item type's declarations | item types on `ALLOWED_ITEM_TYPES` (`RESTORE_ITEM_TYPES` from NuGet's file only), metadata names on `ALLOWED_METADATA` (`RESTORE_METADATA` from NuGet's file only); Compile items read as source files (not as options, assemblies or resources) |
-//! | The default item globs | every file under the project's directory but `bin/`, `obj/` and hidden directories ([`default_item_files`]) has a name without control characters or `%` (which MSBuild decodes as an escape) |
-//! | The reference set | every path the caller builds its assembly env from ([`ReferencePaths`]) is absolute, without control characters, not option-shaped |
-//! | Package content files | every build action is on [`ADMITTED_CONTENT_ACTIONS`] ([`ContentFiles`]) |
-//! | Documents | no build code outside the install; no condition outside the install but in NuGet's restore files (#993: the walk cannot tell every value a condition compares, MSBuild respelling a backslash by its working directory); no item wildcard outside the install (a glob's match keeps the glob's spelling, which the walk's path does not); no expansion (`$(`, `@(`, `%(`) outside the install but in NuGet's restore files (the build process sets variables in its own environment, `_MSBUILDTLENABLED` among them, and the walk's list of them is read from source, not probed), nor a property or metadatum holding markup, which MSBuild reads as XML; no response file beside MSBuild, beside the project or above it ([`crate::AutoResponseFile::Absent`]); no `NotImported` site's file imported; no workload manifest from outside the install, and none a grading run of the SDK did not load ([`verified_manifests`]: manifests change apart from the SDK); the project's path without control characters |
-//! | The environment | each variable as [`classify_variable`] finds it: the toolchain's own ([`TOOLCHAIN_VARIABLES`], exact names) held fixed, its value of its shape ([`ToolchainValue`]: an absolute path, a list of them, or an on-off switch); `ALLOWED_PROPERTIES` held to their grammars; `ALLOWED_ENVIRONMENT` graded inert; no two variables naming one property ([`environment_decline`]) |
-//! | The SDK | fixed per install; only an SDK a whole sweep has graded commits ([`verified_sdks`]) |
-//!
-//! Assumed rather than checked: that the assets file is the restore of the
-//! project's current inputs, as the LSP's assembly env assumes it (#1044).
-//!
-//! A finding that names an input reaching fsc other than through a registered
-//! parameter and its sites means the coverage test is wrong: fix the test
-//! first, then the register.
+//! [`FSC_PARAMETERS`] records what the SDK passes to the compiler.
+//! [`BUILD_TIME_SITES`] lists the places where targets change those inputs
+//! after project evaluation. [`Gate`] explains how the checks cover each
+//! such change.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -80,44 +41,52 @@ use std::path::{Component, Path, PathBuf};
 use crate::observed::Observer;
 use crate::{AutoResponseFile, ParsedProject, PropertyRead};
 
-/// What a value must look like.
+/// The values a property can have for [`compiled_assembly_name`] to give
+/// a definite answer. Use [`Self::admits`] to check a single value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grammar {
     /// `true` or `false`, in any case.
     Bool,
-    /// One of these, in any case.
+    /// One of the listed values, ignoring ASCII case.
     OneOf(&'static [&'static str]),
     /// A target framework: an ASCII letter, then ASCII letters, digits, `.`
     /// and `-`.
     Framework,
     /// Target frameworks, separated by `;` (each trimmed).
     Frameworks,
-    /// A file name fsc reads as nothing else: an ASCII letter, digit or `_`,
-    /// then those, `.` and `-`, not ending in `.`.
+    /// A name starting with an ASCII letter, digit or underscore. The rest
+    /// can also contain dots and hyphens. A final dot isn't allowed.
     FileName,
     /// A dotted identifier: ASCII letters, digits, `_` and `.`, not starting
     /// with a digit or `.`.
     DottedIdentifier,
     /// Diagnostic codes: ASCII letters, digits, `;`, `,` and spaces.
     Codes,
-    /// A version: ASCII letters, digits, `.`, `+` and `-`.
+    /// A nonempty string of ASCII letters, digits, `.`, `+` or `-`.
     Version,
     /// Text with no control character (a line break among them).
     Text,
-    /// A path: no control character or `;`, and no start fsc reads as an
-    /// option, a response file or a comment (`-`, `@`, `#`).
+    /// A nonblank path without control characters or semicolons.
+    /// The first non-whitespace character can't be `-`, `@` or `#`.
     Path,
     /// Paths of [`Grammar::Path`], separated by `;` (each trimmed).
     Paths,
-    /// fsc options, separated by spaces: each `-` or `--`, a lower-case name
-    /// (ASCII letters and digits, starting with a letter), then nothing, `+`,
-    /// `-`, or `:` and ASCII letters, digits, `.`, `,`, `;`, `_` and `-`; and
-    /// no name `o` or `out`, which set the output.
+    /// Space-separated compiler options from [`FSC_OPTIONS`], each with
+    /// a suffix allowed by its [`OptionTail`].
     FscOptions,
 }
 
 impl Grammar {
-    /// Whether `value` is in the grammar.
+    /// Does `value` have the required format?
+    ///
+    /// ```
+    /// use borzoi_msbuild::fsc::Grammar;
+    ///
+    /// assert!(Grammar::FileName.admits("Shop.Core"));
+    /// assert!(!Grammar::FileName.admits("Shop.Core."));
+    /// assert!(Grammar::FscOptions.admits("--checked+ --define:DEBUG"));
+    /// assert!(!Grammar::FscOptions.admits("--out:Other.dll"));
+    /// ```
     pub fn admits(self, value: &str) -> bool {
         let ascii = |c: char, extra: &str| c.is_ascii_alphanumeric() || extra.contains(c);
         match self {
@@ -161,11 +130,10 @@ impl Grammar {
     }
 }
 
-/// What may follow an option of [`FSC_OPTIONS`].
+/// Which suffixes an option in [`FSC_OPTIONS`] accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionTail {
-    /// Nothing: a build handing fsc `-O+` or `-g-` fails, though `-O` and
-    /// `-g` compile (measured on the verified SDK).
+    /// The option must appear on its own, as in `-O` or `-g`.
     Bare,
     /// Nothing, `+` or `-`.
     Switch,
@@ -179,8 +147,7 @@ pub enum OptionTail {
 }
 
 impl OptionTail {
-    /// The tails `fsproj_assembly_name_perturbation_diff` builds an option
-    /// with, one of each form the tail admits.
+    /// Example suffixes used to check each supported option against a real build.
     pub fn samples(self) -> &'static [&'static str] {
         match self {
             OptionTail::Bare => &[""],
@@ -216,12 +183,8 @@ impl OptionTail {
     }
 }
 
-/// The options [`Grammar::FscOptions`] admits, each spelt as fsc reads it
-/// (`CompilerOptions.fs`: a long option behind `--`, the one-letter ones
-/// behind `-`), with what may follow. None names the output, a response file
-/// or a source. `fsproj_assembly_name_perturbation_diff` builds a project
-/// with each in every form [`OptionTail::samples`] gives and requires fsc to
-/// compile it to the name the derivation commits to.
+/// The supported compiler options and their suffixes. None of these
+/// specifies the output name, a response file or a source file.
 pub const FSC_OPTIONS: &[(&str, OptionTail)] = &[
     ("--checked", OptionTail::Switch),
     ("--crossoptimize", OptionTail::Switch),
@@ -248,9 +211,8 @@ fn fsc_option(token: &str) -> bool {
     })
 }
 
-/// The properties a project may set from outside the .NET install (in a
-/// document, as a global or as an environment variable) and stay in the
-/// domain, each with the grammar its evaluated value must match.
+/// Properties a project, command line or environment may set, and the
+/// required format of each value.
 pub const ALLOWED_PROPERTIES: &[(&str, Grammar)] = &[
     ("AssemblyName", Grammar::FileName),
     ("Authors", Grammar::Text),
@@ -293,16 +255,13 @@ pub const ALLOWED_PROPERTIES: &[(&str, Grammar)] = &[
     ("WarningsAsErrors", Grammar::Codes),
 ];
 
-/// The item types a document outside the .NET install may define and stay in
-/// the domain. Compile items are further held to read as source files.
+/// Item types permitted in files outside the .NET installation.
+/// A `Compile` item must also be recognisable as a source file.
 pub const ALLOWED_ITEM_TYPES: &[&str] = &["Compile", "Content", "None", "PackageReference"];
 
-/// The properties NuGet's restore writes into the project's
-/// `obj/<project file>.nuget.g.props` ([`restore_props`]), with their
-/// grammars. Each stays in the domain only when that file alone defines it,
-/// never set in another document, as a global or in the environment: a
-/// project cannot then supply the evidence that it was restored
-/// (`RestoreSuccess`) itself.
+/// Only the [NuGet restore file](restore_props) may supply these properties.
+/// For example, the project can't establish that restore succeeded by
+/// setting `RestoreSuccess` itself.
 pub const RESTORE_PROPERTIES: &[(&str, Grammar)] = &[
     ("NuGetPackageFolders", Grammar::Paths),
     ("NuGetPackageRoot", Grammar::Path),
@@ -313,18 +272,14 @@ pub const RESTORE_PROPERTIES: &[(&str, Grammar)] = &[
     ("RestoreTool", Grammar::OneOf(&["NuGet"])),
 ];
 
-/// The prefix of the properties NuGet's restore writes for a package's folder
-/// (`PkgFSharp_Core`), held as [`RESTORE_PROPERTIES`] are, with
-/// [`Grammar::Path`].
+/// Prefix for package directory properties such as `PkgFSharp_Core`.
+/// Only the restore file may set these and each must match [`Grammar::Path`].
 pub const RESTORE_PROPERTY_PREFIX: &str = "Pkg";
 
-/// The item types NuGet's restore writes into the same file, held as
-/// [`RESTORE_PROPERTIES`] are.
+/// Additional item types that only the restore file may declare.
 pub const RESTORE_ITEM_TYPES: &[&str] = &["SourceRoot"];
 
-/// The item metadata NuGet's restore writes into the same file on the items it
-/// declares for the packages' content files, held as [`RESTORE_PROPERTIES`]
-/// are.
+/// Additional item metadata that only the restore file may supply.
 pub const RESTORE_METADATA: &[&str] = &[
     "NuGetItemType",
     "NuGetPackageId",
@@ -333,9 +288,10 @@ pub const RESTORE_METADATA: &[&str] = &[
     "Private",
 ];
 
-/// The file NuGet's restore writes for the project at `project_path`:
-/// `obj/<project file>.nuget.g.props` beside it. `BaseIntermediateOutputPath`,
-/// which moves it, is on no list.
+/// Return the expected path of NuGet's generated props file. For example,
+/// `/repo/Shop.fsproj` gives `/repo/obj/Shop.fsproj.nuget.g.props`.
+/// Returns `None` if the project path lacks a parent or a UTF-8 file name.
+/// This calculation doesn't check whether the file exists.
 pub fn restore_props(project_path: &Path) -> Option<PathBuf> {
     let name = project_path.file_name()?.to_str()?;
     Some(
@@ -346,8 +302,7 @@ pub fn restore_props(project_path: &Path) -> Option<PathBuf> {
     )
 }
 
-/// The item metadata a document outside the .NET install may set and stay in
-/// the domain.
+/// Item metadata permitted in files outside the .NET installation.
 pub const ALLOWED_METADATA: &[&str] = &[
     "CopyToOutputDirectory",
     "ExcludeAssets",
@@ -358,25 +313,24 @@ pub const ALLOWED_METADATA: &[&str] = &[
     "Visible",
 ];
 
-/// Environment variables beyond the toolchain's own ([`TOOLCHAIN_VARIABLES`])
-/// and the [`ALLOWED_PROPERTIES`] that may be set and stay in the domain,
-/// each graded inert by `fsproj_assembly_name_perturbation_diff` (set to
-/// line-break and option-shaped values, held to fsc's `-o:` and to the plain
-/// project's whole command line).
+/// Additional environment variables that build tests found had no effect
+/// on the compiler command line. See also [`TOOLCHAIN_VARIABLES`] and
+/// [`ALLOWED_PROPERTIES`].
 pub const ALLOWED_ENVIRONMENT: &[&str] = &[
     "EDITOR", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "OLDPWD", "PAGER", "PWD", "SHELL", "SHLVL",
     "TERM", "TZ", "USER",
 ];
 
-/// The shape a toolchain variable's value must have.
+/// The required format of a toolchain variable. All formats exclude
+/// control characters and `%`, which MSBuild can interpret as an escape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolchainValue {
     /// One absolute path.
     Path,
     /// A list of absolute paths, as the platform separates `PATH`'s.
     SearchPath,
-    /// A `;`-separated list of package sources, each an absolute path (a
-    /// feed's URL declines: the grading's sources are folders).
+    /// A semicolon-separated list of absolute package source directories.
+    /// A feed URL doesn't qualify.
     Sources,
     /// One of the CLI's on-off switches: `1`, `0`, `true` or `false`, in any
     /// case.
@@ -384,10 +338,8 @@ pub enum ToolchainValue {
 }
 
 impl ToolchainValue {
-    /// Whether `value` has this shape: no control character anywhere, no `%`
-    /// (MSBuild reads the value as escaped text, so `%3B` would separate two
-    /// entries the shape never saw), and every path absolute, so it names one
-    /// place whatever directory reads it.
+    /// Does the variable have the required format? Paths must be absolute
+    /// so they have the same meaning in any working directory.
     pub fn admits(self, value: &str) -> bool {
         if value.chars().any(|c| c.is_control() || c == '%') {
             return false;
@@ -414,18 +366,10 @@ impl ToolchainValue {
     }
 }
 
-/// The toolchain's own variables, each by its exact name and with the shape
-/// its value must have, which the grading holds fixed rather than perturbs
-/// (see the module documentation for why that is sound): `PATH`,
-/// `DOTNET_ROOT` and `DOTNET_CLI_HOME` choose the .NET install and its CLI's
-/// state, `HOME`, `NUGET_PACKAGES` and `RestoreSources` NuGet's settings,
-/// package folder and feeds, `TMPDIR` the temporary directory, and
-/// `MSBuildUserExtensionsPath` is what MSBuild computes for itself and an
-/// evaluation is handed as a variable. The CLI's switches the grading's own
-/// builds run under are held fixed too, not graded: NuGet reads
-/// `DOTNET_NUGET_SIGNATURE_VERIFICATION` itself while it extracts packages,
-/// which no scan of the SDK's files sees, and what the restore does reaches
-/// fsc only through its result, which the derivation reads.
+/// The exact names and accepted values of the variables used to locate and
+/// configure .NET and NuGet. Build tests keep these settings fixed. The
+/// assembly name check relies on identifying the selected installation and
+/// reading the results of the corresponding restore.
 pub const TOOLCHAIN_VARIABLES: &[(&str, ToolchainValue)] = &[
     ("DOTNET_CLI_HOME", ToolchainValue::Path),
     ("DOTNET_CLI_TELEMETRY_OPTOUT", ToolchainValue::Switch),
@@ -448,9 +392,8 @@ pub const TOOLCHAIN_VARIABLES: &[(&str, ToolchainValue)] = &[
     ("TMPDIR", ToolchainValue::Path),
 ];
 
-/// Whether `name`, exactly, is one of [`TOOLCHAIN_VARIABLES`]. One differing
-/// from it only by case is not: a tool reading `HOME` does not read `home`,
-/// which MSBuild reads as the property `HOME`.
+/// Is this an exact match for a name in [`TOOLCHAIN_VARIABLES`]?
+/// For example, `HOME` qualifies but `home` doesn't.
 pub fn toolchain_variable(name: &str) -> bool {
     toolchain_value(name).is_some()
 }
@@ -463,21 +406,16 @@ fn toolchain_value(name: &str) -> Option<ToolchainValue> {
         .map(|(_, shape)| *shape)
 }
 
-/// The prefixes of the variables read before any code of the install runs,
-/// each compared without case: the dynamic loader's (`LD_`, ld.so(8);
-/// `DYLD_`, dyld(1)), which load other code into every process of the build,
-/// and the functions bash(1) imports from the environment (`BASH_FUNC_`), for
-/// a `dotnet` that is a script (the Nix wrapper is one).
+/// Prefixes of environment variables that can affect the loader or shell
+/// before the SDK starts. The comparison ignores ASCII case.
 pub const LAUNCHER_PREFIXES: &[&str] = &["BASH_FUNC_", "DYLD_", "LD_"];
 
-/// The variables read before any code of the install runs, beside
-/// [`LAUNCHER_PREFIXES`]: the files a shell running a script runs first
-/// (bash's `BASH_ENV`, a POSIX shell's `ENV`).
+/// Shell startup variables checked alongside [`LAUNCHER_PREFIXES`].
 pub const LAUNCHER_VARIABLES: &[&str] = &["BASH_ENV", "ENV"];
 
-/// Whether `name` is one of the launcher's ([`LAUNCHER_PREFIXES`],
-/// [`LAUNCHER_VARIABLES`]), compared without case. Such a variable declines
-/// before any list is consulted, so no list can come to admit one.
+/// Can the loader or shell use this name before the SDK starts?
+/// Such variables prevent a definite answer, even if another list allows
+/// a variable with the same name.
 pub fn launcher_variable(name: &str) -> bool {
     on_list(LAUNCHER_VARIABLES, name)
         || LAUNCHER_PREFIXES.iter().any(|prefix| {
@@ -486,36 +424,35 @@ pub fn launcher_variable(name: &str) -> bool {
         })
 }
 
-/// What an environment variable is to the derivation ([`classify_variable`]).
+/// How [`compiled_assembly_name`] handles one environment variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VariableClass {
-    /// One of the toolchain's own ([`TOOLCHAIN_VARIABLES`], exact name),
-    /// held fixed, whose value must have this shape.
+    /// An exact match for a [toolchain variable](TOOLCHAIN_VARIABLES).
+    /// The value must have the specified format.
     Toolchain(ToolchainValue),
-    /// Read by the loader or the launcher before the install's code runs
-    /// ([`launcher_variable`]): declined.
+    /// The build launcher or loader may use this variable before the SDK
+    /// starts. The assembly name is uncertain.
     Launcher,
     /// One of [`ALLOWED_PROPERTIES`] (in any case), whose value must match
     /// this grammar.
     AllowedProperty(Grammar),
-    /// One of [`ALLOWED_ENVIRONMENT`] (in any case).
+    /// A name from [`ALLOWED_ENVIRONMENT`], ignoring ASCII case.
     Graded,
-    /// On no list: declined.
+    /// An unrecognised name. The assembly name is uncertain.
     Unlisted,
 }
 
 impl VariableClass {
-    /// Whether a variable of this class keeps the evaluation in the domain
-    /// (an allowed property's value aside, which the derivation checks with
-    /// the rest).
+    /// Does the name alone pass the check? Toolchain variables and
+    /// properties still need their values checked.
     pub fn admitted(self) -> bool {
         !matches!(self, VariableClass::Launcher | VariableClass::Unlisted)
     }
 }
 
-/// What the variable `name` is to the derivation: the loader's or the
-/// launcher's, the toolchain's own (exact name), an allowed property, one of
-/// [`ALLOWED_ENVIRONMENT`], or on no list, in that order.
+/// Classify a variable by name alone. Check launcher variables first,
+/// then exact toolchain names, allowed properties and finally other
+/// permitted environment variables.
 pub fn classify_variable(name: &str) -> VariableClass {
     if launcher_variable(name) {
         VariableClass::Launcher
@@ -530,20 +467,18 @@ pub fn classify_variable(name: &str) -> VariableClass {
     }
 }
 
-/// Why the environment `environment` takes an evaluation out of the domain,
-/// or `None` when it does not (an allowed property's value aside, which the
-/// derivation checks with the rest): the first of [`environment_declines`].
+/// The first problem reported by [`environment_declines`], if any.
 pub fn environment_decline(environment: &HashMap<String, String>) -> Option<NameDecline> {
     environment_declines(environment).into_iter().next()
 }
 
-/// Every reason the environment `environment` takes an evaluation out of the
-/// domain, in variable name order (so the same however the map is ordered):
-/// a variable [`classify_variable`] does not admit; a toolchain variable whose
-/// value is not of its shape (named by its shape, never its value, which may
-/// hold a feed's credentials); and two variables whose names differ only by
-/// case, which MSBuild reads as one property by an order the walk does not
-/// reproduce.
+/// List problems with the environment in variable name order.
+/// This checks names, the format of toolchain values and whether two
+/// variables could supply the same MSBuild property. It reports the
+/// expected format of a toolchain value without revealing its contents.
+///
+/// [`compiled_assembly_name`] checks the values of allowed properties
+/// separately, along with assignments in the project.
 pub fn environment_declines(environment: &HashMap<String, String>) -> Vec<NameDecline> {
     let mut declines = Vec::new();
     let mut names: Vec<&String> = environment.keys().collect();
@@ -580,56 +515,44 @@ fn property_name(name: &str) -> bool {
         && !crate::evaluator::is_msbuild_reserved_name(name)
 }
 
-/// The name of the assembly a project compiles to, as FCS names it.
+/// What we know about the name the F# compiler will give an assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompiledAssemblyName {
-    /// The build's compiler compiles to exactly this name.
+    /// The output file name without its final extension.
     Known(String),
-    /// The project is outside the domain, for this reason.
+    /// Why the evaluation couldn't establish the name.
     Unknown(NameDecline),
 }
 
-/// Why [`compiled_assembly_name`] declines.
+/// Why [`compiled_assembly_name`] couldn't give a definite answer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NameDecline {
-    /// The walk did not see all of the build's content, or the SDK's own
-    /// files were imported in an arrangement it did not choose: which.
+    /// The evaluator missed some build inputs, couldn't resolve the SDK
+    /// or found an unexpected import of the SDK's files.
     HiddenContent(String),
-    /// The SDK the evaluation resolved is not one the derivation has been
-    /// graded against ([`verified_sdks`]): its version directory.
+    /// The selected SDK version isn't in [`verified_sdks`].
     UngradedSdk(String),
-    /// The evaluation is the outer build of a multi-targeted project, which
-    /// compiles nothing itself, or the walk cannot tell whether it is.
+    /// This may be the outer build of a multi-targeted project. Only the
+    /// individual framework builds compile assemblies.
     OuterBuild,
-    /// The evaluation was made before the project was restored (no trusted
-    /// `RestoreSuccess` from NuGet's `obj/*.nuget.g.props`). The build
-    /// evaluates the project again after its restore, which may see files
-    /// this evaluation did not.
+    /// The evaluator couldn't confirm that NuGet restored the project.
+    /// Evaluate it again after a successful restore.
     Unrestored,
-    /// A response file (one beside MSBuild, a project-local `MSBuild.rsp`, a
-    /// `Directory.Build.rsp`)
-    /// holds switches the build's command line reads and the evaluation did
-    /// not (a global, say), or the evaluation did not look for one.
+    /// A response file could add switches that aren't in the evaluation.
+    /// The evaluator either found such a file or couldn't rule one out.
     ResponseFile,
     /// A document outside the .NET install defines a target, registers a
     /// task, selects the targets a build runs, or writes a property from a
     /// target.
     BuildCode,
-    /// A document outside the .NET install, other than NuGet's restore files,
-    /// holds a condition: which. MSBuild may compare a value the walk holds
-    /// differently (a backslash MSBuild respells by its working directory,
-    /// #993), and so choose a write, an item or an import the walk does not.
+    /// A file outside the SDK uses a condition that could change the
+    /// build inputs. Only recognised NuGet restore files are exempt.
     Conditional(String),
-    /// A document outside the .NET install, other than NuGet's restore files,
-    /// expands a property, an item or metadata: which. The build process
-    /// sets variables in its own environment (`_MSBUILDTLENABLED` among
-    /// them), and the walk's list of them is read from source, not proved
-    /// complete, so an expansion may read a value the walk does not.
+    /// A file outside the SDK expands a property, item or metadata value.
+    /// Only recognised NuGet restore files are exempt.
     Expansion(String),
-    /// A document outside the .NET install has an item operation with a
-    /// wildcard: which. An item a glob matched keeps the glob's spelling of
-    /// its directory, which is what fsc reads (`@sub/../Args.fs`, a response
-    /// file), and the walk's resolved path does not.
+    /// A file outside the SDK uses an item wildcard. The compiler can
+    /// interpret a matching path differently from the normalised path.
     Glob(String),
     /// A property not on [`ALLOWED_PROPERTIES`] is set outside the .NET
     /// install, or as a global or an environment variable.
@@ -640,68 +563,63 @@ pub enum NameDecline {
     /// Item metadata not on [`ALLOWED_METADATA`] is set outside the .NET
     /// install.
     Metadata(String),
-    /// An environment variable is set that [`classify_variable`] declines:
-    /// which.
+    /// [`classify_variable`] doesn't recognise or permit this variable.
     Environment(String),
-    /// A toolchain variable's value is not of its shape: the variable, and
-    /// the shape (never the value, which may hold a feed's credentials).
+    /// A toolchain variable has the wrong format. The result gives its
+    /// name and expected format, keeping the value private.
     ToolchainValue(String, ToolchainValue),
-    /// Two environment variables whose names differ only by case, which
-    /// MSBuild reads as one property by an order the walk does not reproduce.
+    /// Two environment variables would set the same MSBuild property.
+    /// Their names differ only by case.
     OneProperty(String, String),
-    /// An allowed property held a value outside its grammar, or one the walk
-    /// is not certain of, at some point of the evaluation (its final value,
-    /// any write a document outside the install made, its global or its
-    /// environment variable): the property, and the value.
+    /// A property's value was uncertain or outside its permitted format
+    /// at some point, even if its final value looks valid.
     Value(String, String),
-    /// A file the SDK's default item globs can match has a name outside the
-    /// path grammar, or the files were not listed: which.
+    /// The evaluator couldn't list the default items or found an
+    /// unsupported file name.
     FileName(String),
-    /// A path fsc is handed as a reference is not absolute, holds a control
-    /// character or starts like an option, or the references were not read:
-    /// which.
+    /// The references were unavailable or a path was relative, contained
+    /// a control character or looked like an option to the compiler.
     ReferencePath(String),
-    /// A package content file has a build action that reaches fsc, or the
-    /// content files were not read: which.
+    /// Package content was unavailable or a file had a build action
+    /// outside [`ADMITTED_CONTENT_ACTIONS`].
     ContentFile(String),
-    /// The evaluation imported an SDK file whose build-time additions the
-    /// register holds unreached ([`Gate::NotImported`]): which.
+    /// The project imported an SDK file that [`Gate::NotImported`]
+    /// assumes won't be used.
     NotImported(String),
-    /// The evaluation loaded a workload manifest from outside the .NET install
-    /// (a user-local one), or one no grading run of the SDK loaded
-    /// ([`verified_manifests`]): which.
+    /// The build used a workload manifest outside the .NET installation
+    /// or one missing from [`verified_manifests`] for this SDK.
     WorkloadManifest(String),
-    /// The project's path holds a control character: the SDK spells its
-    /// directory into fsc's arguments (`--pathmap:`), and its name into the
-    /// generated sources'.
+    /// The project path contains a control character. The SDK can include
+    /// parts of that path in the compiler arguments.
     ProjectPath,
-    /// `TargetName` is not a trusted [`Grammar::FileName`], or `TargetExt` not
-    /// a trusted `.dll` or `.exe`.
+    /// The evaluator couldn't establish a valid [`Grammar::FileName`] for
+    /// `TargetName` and a `TargetExt` of `.dll` or `.exe`.
     Name,
-    /// The walk is not certain of the Compile items, or fsc may read one as
-    /// something other than a source file.
+    /// The source list is uncertain, or the compiler might interpret a
+    /// `Compile` item as something other than a source file.
     Sources,
 }
 
-/// The files under a project's directory that the SDK's default item globs
-/// can match ([`default_item_files`]).
+/// The result of listing the files that the SDK's default patterns can
+/// match. See [`default_item_files`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefaultItemFiles {
     /// Not listed.
     Unread,
-    /// The walk could not list them, for this reason.
+    /// The search couldn't list every file. The message explains why.
     Declined(String),
-    /// These, as absolute paths.
+    /// All matching files, as sorted absolute paths.
     Listed(Vec<PathBuf>),
 }
 
-/// The files the SDK's default item globs can match for the project at
-/// `project_path`: every file under its directory (`**/*`, the default `None`
-/// glob, a superset of the default `EmbeddedResource` glob `**/*.resx`, whose
-/// items reach fsc as `--resource:` arguments), but for the SDK's fixed
-/// excludes, which the walk does not enter: `bin/` and `obj/` beside the
-/// project and every hidden directory. Listed through `observer`. A link
-/// declines: the globs follow one, and it may lead anywhere.
+/// List files that the SDK's default item patterns could include.
+/// Pass a rooted path to the project file. The search skips `bin` and `obj`
+/// beside the project and directories whose names start with a dot at any
+/// depth.
+///
+/// A path without a root or parent returns [`DefaultItemFiles::Unread`].
+/// A symbolic link, special file or directory read error gives
+/// [`DefaultItemFiles::Declined`]. The search records its queries in `observer`.
 pub fn default_item_files(project_path: &Path, observer: &Observer) -> DefaultItemFiles {
     // MSBuild folds `..` in the project's path before it enumerates the
     // directory; reading through `link/..` would list the link's target's
@@ -749,38 +667,33 @@ pub fn default_item_files(project_path: &Path, observer: &Observer) -> DefaultIt
     DefaultItemFiles::Listed(files)
 }
 
-/// The paths fsc is handed as references (`-r:`) for the project: the set the
-/// caller builds its assembly env from, the assets file's package and
-/// framework compile assets. (Project references are outside the domain: the
-/// `ProjectReference` item type is on no list.)
+/// The paths passed to the compiler as `-r:` references. Use the package
+/// and framework compile assets from the restore result. Projects with
+/// `ProjectReference` items can't get a definite assembly name here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReferencePaths {
     /// Not read.
     Unread,
-    /// These.
+    /// The reference paths, as absolute paths.
     Listed(Vec<PathBuf>),
 }
 
-/// The content files the project's packages contribute, by the assets file's
-/// `contentFiles` entries: each one's path and build action. The SDK's
-/// `RunProduceContentAssets` adds each to the item type its build action
-/// names, so one whose action is `Compile` or `EmbeddedResource` reaches fsc.
+/// The package content files from the assets file's `contentFiles` entries.
+/// Each file's build action determines whether it can reach the compiler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentFiles {
     /// Not read.
     Unread,
-    /// These, as `(path, build action)`.
+    /// Each file's path and build action, in that order.
     Listed(Vec<(String, String)>),
 }
 
-/// The content-file build actions the domain admits: those naming an item
-/// type no `Fsc` parameter is fed from ([`FSC_PARAMETERS`]). A package content
-/// file with any other action declines.
+/// The package content actions that don't supply a compiler argument.
+/// A different action, such as `Compile`, prevents a definite answer.
 pub const ADMITTED_CONTENT_ACTIONS: &[&str] = &["None", "Content"];
 
-/// What the caller hands the derivation beside the evaluation: what the
-/// evaluation saw of the process, and what it reads from the file system and
-/// the assets file for the same project.
+/// The other inputs to [`compiled_assembly_name`]. Use the same environment,
+/// global properties, files and restore result as the project evaluation.
 #[derive(Debug, Clone, Copy)]
 pub struct NameInputs<'a> {
     /// The process environment the evaluation saw.
@@ -789,38 +702,33 @@ pub struct NameInputs<'a> {
     pub globals: &'a HashMap<String, String>,
     /// The files the SDK's default item globs can match.
     pub files: &'a DefaultItemFiles,
-    /// The reference set the caller builds its assembly env from.
+    /// The package and framework assemblies the project references.
     pub references: &'a ReferencePaths,
     /// The packages' content files.
     pub content: &'a ContentFiles,
 }
 
-/// What feeds one parameter of the SDK's `<Fsc>` invocation in
-/// `FSharp/Microsoft.FSharp.Targets`.
+/// Where a parameter of the SDK's `<Fsc>` task gets its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feed {
-    /// A literal the invocation spells out.
+    /// A literal value written in the task invocation.
     Literal,
-    /// These properties' values. A property the domain admits is held to its
-    /// grammar over every value it held; any other only the SDK writes. Each
-    /// write the SDK's targets make at build time is a [`BuildTimeSite`].
+    /// The named properties. Check their assignments as well as their final values.
     Properties(&'static [&'static str]),
-    /// These item types' items. An item type the domain admits is held to its
-    /// rules; any other only the SDK declares. Each addition the SDK's targets
-    /// make at build time is a [`BuildTimeSite`].
+    /// The items of the listed types, including those added by targets.
     Items(&'static [&'static str]),
 }
 
-/// One parameter of the SDK's `<Fsc>` invocation, and what feeds it.
+/// One parameter of the SDK's `<Fsc>` task and the inputs that determine it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FscParameter {
     /// The parameter's name, as the invocation spells it.
     pub name: &'static str,
-    /// Its value exactly as MSBuild decodes it: the whole
-    /// expression, so an input [`Self::feed`] does not name (item metadata, a
-    /// property function) is a difference.
+    /// The complete expression MSBuild reads. For example, changing a
+    /// property function can change the result without changing the list
+    /// of properties in [`Self::feed`].
     pub expression: &'static str,
-    /// What feeds it.
+    /// The inputs the expression reads.
     pub feed: Feed,
 }
 
@@ -833,50 +741,43 @@ pub enum SiteKind {
     Property,
 }
 
-/// Why a [`BuildTimeSite`] cannot move what fsc is handed past the domain's
-/// gates.
+/// Why a change made by an SDK target can't invalidate a known assembly
+/// name. Each [`BuildTimeSite`] records which check covers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
-    /// It re-adds, reorders or re-labels the type's own items.
+    /// The target repeats, reorders or relabels existing items.
     Restates,
-    /// It adds a file the SDK writes under `IntermediateOutputPath`, named from
-    /// properties the domain holds to grammars or only the SDK writes.
+    /// The SDK generates a file under `IntermediateOutputPath`. Only
+    /// SDK-controlled or checked properties contribute to its name.
     Generated,
-    /// It adds the packages' content files under the item types their build
-    /// actions name: [`ContentFiles`], of which the domain admits only
+    /// The package content files have build actions from
     /// [`ADMITTED_CONTENT_ACTIONS`].
     PackageContent,
-    /// It adds items made from `EmbeddedResource` items: the default `.resx`
-    /// glob's (held to the file-name grammar, [`default_item_files`]), and the
-    /// packages' content files' ([`Gate::PackageContent`]). A project's own are
-    /// on no list.
+    /// The SDK can use default `.resx` files checked by [`default_item_files`]
+    /// and package files checked under [`Self::PackageContent`]. Project-defined
+    /// `EmbeddedResource` items prevent a definite answer.
     EmbeddedResources,
-    /// It adds the reference set: [`ReferencePaths`].
+    /// The target uses the references supplied in [`ReferencePaths`].
     References,
-    /// It selects from the Compile items, which the item rule holds (SourceLink
-    /// embedding the sources source control does not track).
+    /// The target selects files from the checked `Compile` items. For example,
+    /// SourceLink can embed sources that aren't under version control.
     FromCompile,
-    /// It runs only for project references, whose item type is on no list.
+    /// The target needs project references, which prevent a definite answer.
     ProjectReferences,
-    /// It is in a file an F# project of the domain does not import: another
-    /// language's or another SDK's targets. The derivation declines an
-    /// evaluation that imported one, by the file's canonical place in the SDK
-    /// ([`crate::ParsedProject::imported_sdk_files`]).
+    /// The target is in a file the project mustn't import, such as another
+    /// language's SDK targets. Check [`crate::ParsedProject::imported_sdk_files`].
     NotImported,
-    /// It writes the property from properties alone, which the property rule
-    /// covers.
+    /// The assignment depends only on properties that have already been checked.
     Properties,
-    /// It writes `PathMap` from the `SourceRoot` items: the restore's package
-    /// folder (held to its grammar) and SourceLink's repository root (an
-    /// ancestor of the project's directory, held to the project-path rule).
+    /// The target builds `PathMap` from `SourceRoot` items. These name the
+    /// checked package directory and a repository root above the project.
     SourceRoots,
-    /// It runs only under this, which no project of the domain can set.
+    /// The assignment requires a condition that no supported project can satisfy.
     Unreachable(&'static str),
 }
 
-/// One write the SDK's targets make, at build time (inside a `<Target>`), to an
-/// item type or property an [`FscParameter`] is fed from: each write its own
-/// row, so a new one in a target the register already names is unregistered.
+/// One place where an SDK target changes a property or item that feeds the
+/// compiler. Two assignments in the same target have separate entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildTimeSite {
     /// What it writes.
@@ -888,23 +789,22 @@ pub struct BuildTimeSite {
     pub file: &'static str,
     /// The target it is in.
     pub target: &'static str,
-    /// The write itself, each value exactly as MSBuild decodes it: an item's operation and value,
-    /// its other attributes sorted and its metadata elements
-    /// (`Include=@(Embed) KeepDuplicates=false`); a property's value; or a
-    /// task output's task, its inputs sorted, and the output parameter
-    /// (`CreateItem(Include=@(_ProcessedContentItems)) Output=Include`).
+    /// The assignment as MSBuild reads it. A property contributes its value.
+    /// An item contributes its operation, value, sorted attributes and
+    /// metadata, for example `Include=@(Embed) KeepDuplicates=false`.
+    /// A task output records the task, sorted inputs and output parameter,
+    /// for example `CreateItem(Include=@(_ProcessedContentItems)) Output=Include`.
     pub write: &'static str,
     /// Every condition it runs under, outermost first, each exactly as
     /// written: its target's, its group's or its task's, and its own.
     pub conditions: &'static [&'static str],
-    /// Why it stays within the domain.
+    /// Which check accounts for this change.
     pub gate: Gate,
 }
 
-/// **The register.** Every parameter the verified SDKs' `<Fsc>` invocation
-/// passes, and what feeds it: everything fsc receives arrives through one of
-/// them. `tests/all/fsc_parameter_register.rs` reads each verified SDK's targets
-/// and fails if a parameter, its expression or its feed differs from this.
+/// The full list of parameters the verified SDKs pass to `<Fsc>`.
+/// The `fsc_parameter_register` test checks the expression and inputs of
+/// every parameter against the installed SDKs.
 pub const FSC_PARAMETERS: &[FscParameter] = &[
     FscParameter {
         name: "BaseAddress",
@@ -1233,10 +1133,9 @@ pub const FSC_PARAMETERS: &[FscParameter] = &[
     },
 ];
 
-/// Every build-time addition the verified SDKs' targets make to what
-/// [`FSC_PARAMETERS`] is fed from, with its gate. The same test scans every
-/// `.targets` and `.props` file of each verified SDK and fails on a site not
-/// here, or one here it does not find.
+/// The SDK targets that can change the inputs to [`FSC_PARAMETERS`].
+/// The `fsc_parameter_register` test checks for missing and extra assignments
+/// in the SDK's `.targets` and `.props` files.
 pub const BUILD_TIME_SITES: &[BuildTimeSite] = &[
     BuildTimeSite {
         kind: SiteKind::Item,
@@ -1946,22 +1845,16 @@ fn verified_lines() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// The SDKs (version directories, `10.0.401`) the derivation has been graded
-/// against: a grading run of `tests/all/fsproj_assembly_name_perturbation_diff.rs`
-/// writes the list, and a test there fails, printing how to regenerate it,
-/// when the devshell's SDK is not on it. The SDK's files are part of what
-/// the derivation's domain trusts, so an SDK nobody graded declines.
+/// The SDK versions for which the assembly name check has been tested
+/// against the compiler's actual output argument. Other versions give
+/// [`NameDecline::UngradedSdk`].
 pub fn verified_sdks() -> impl Iterator<Item = &'static str> {
     verified_lines().filter(|line| !line.contains(' '))
 }
 
-/// The workload manifest files the grading run of the SDK `sdk` loaded, each
-/// by its path under the install's `sdk-manifests`
-/// (`10.0.100/microsoft.net.workload.mono.toolchain.current/10.0.112/WorkloadManifest.targets`:
-/// feature band, manifest and its version). A manifest is installed apart
-/// from the SDK, by a workload update, into a directory of its own version,
-/// so the same SDK can load another; the derivation commits only for the
-/// manifests its SDK was graded with ([`crate::ParsedProject::workload_manifest_files`]).
+/// The workload manifest files used when checking this SDK, relative to
+/// the installation's `sdk-manifests` directory. A workload update can
+/// change these independently of the SDK version.
 pub fn verified_manifests(sdk: &str) -> impl Iterator<Item = &'static str> + '_ {
     verified_lines().filter_map(move |line| {
         let mut words = line.splitn(3, ' ');
@@ -1971,22 +1864,34 @@ pub fn verified_manifests(sdk: &str) -> impl Iterator<Item = &'static str> + '_ 
     })
 }
 
-/// The version directory of the SDK `parsed` resolved, when it is the
-/// canonical .NET layout (`<dotnet>/sdk/<version>/Sdks/Microsoft.NET.Sdk/Sdk`);
-/// another layout (a NuGet SDK, a custom resolver's) has no verified version.
+/// The SDK version from the directory containing the selected .NET SDK.
+/// Returns `None` for an unresolved SDK or a different directory layout,
+/// such as a NuGet package. Check [`verified_sdks`] separately.
 pub fn resolved_sdk_version(parsed: &ParsedProject) -> Option<String> {
     let root = parsed.resolved_sdk_root.as_deref()?;
     let version_dir = crate::evaluator::dotnet_sdk_version_dir(root)?;
     Some(version_dir.file_name()?.to_str()?.to_string())
 }
 
-/// [`CompiledAssemblyName`] of the project at `project_path`, from one
-/// evaluation of it (`parsed`) and the [`NameInputs`] beside it.
+/// Determine the output assembly name for a restored project. For example,
+/// if the compiler writes `Shop.Core.dll` the name is `Shop.Core`.
+///
+/// Pass the project file's path, its evaluation after restore and the
+/// [`NameInputs`] for the same build. The assets file must be current.
+/// A multi-targeted project needs an evaluation for each target framework.
+///
+/// If the name is [unknown](CompiledAssemblyName::Unknown), inspect the
+/// [`NameDecline`] to find out why. A project can still compile successfully
+/// when this function can't establish its assembly name.
 pub fn compiled_assembly_name(
     project_path: &Path,
     parsed: &ParsedProject,
     inputs: &NameInputs<'_>,
 ) -> CompiledAssemblyName {
+    // The test in fsproj_assembly_name_perturbation_diff.rs varies each
+    // allowed input and compares our answer with the actual -o: argument.
+    // Check every new allowed input there before relying on it here. If an
+    // input bypasses FSC_PARAMETERS, extend fsc_parameter_register first.
     let graded = |version: &str| verified_sdks().any(|sdk| sdk == version);
     let manifest_graded =
         |version: &str, manifest: &str| verified_manifests(version).any(|m| m == manifest);

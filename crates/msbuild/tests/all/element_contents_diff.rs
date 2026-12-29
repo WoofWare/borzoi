@@ -1,25 +1,19 @@
-//! Generated element contents, each held to the text MSBuild reads of the
-//! element (`Utilities.GetXmlNodeInnerContents`, behind
-//! `ProjectPropertyElement.Value`, `ProjectMetadataElement.Value` and
-//! `ProjectUsingTaskBodyElement.TaskBody`) through
-//! `tools/msbuild-condition-oracle`'s `elementContents` op.
+//! Before expanding a property or metadata value, Borzoi must read the
+//! same text from the XML as MSBuild. Whenever
+//! [`borzoi_msbuild::test_support::element_contents`] returns text, compare
+//! it byte for byte with the oracle's `elementContents` result. Borzoi can
+//! read text, CDATA and comments. It declines elements that contain child
+//! elements or processing instructions.
 //!
-//! The walk expands a property's body and a metadatum's as MSBuild does, so it
-//! must first read each as MSBuild does. It reads text, CDATA sections and
-//! comments, and declines an element or a processing instruction
-//! ([`borzoi_msbuild::test_support::element_contents`]).
-//!
-//! The generator writes contents over the shapes that reading turns on:
-//! default and prefixed namespaces, inherited from the project or
-//! redeclared, `xml:space` scopes, CDATA sections, comments, processing
-//! instructions and whitespace nodes at every position, entity and character
-//! references, attributes in either quote on nested elements, nesting to past
-//! the walk's depth bound, and Windows line ends; and puts them in each
-//! element MSBuild reads so ([`Site`]). Its texts and namespace names are
-//! drawn from the hostile name alphabet and spelled through the hostile XML
-//! alphabet (`borzoi_oracle_harness::hostile`). Each is graded
-//! certain-implies-exact: where the walk reads an element's text, it is
-//! MSBuild's, byte for byte; a decline makes no claim.
+//! The oracle calls MSBuild's `Utilities.GetXmlNodeInnerContents`, which
+//! supplies `ProjectPropertyElement.Value`, `ProjectMetadataElement.Value`
+//! and `ProjectUsingTaskBodyElement.TaskBody`. Try each [`Site`] with
+//! inherited and redeclared namespaces (default and prefixed), `xml:space`
+//! scopes, and CDATA, comments, processing instructions and whitespace at
+//! each position. Also vary references to entities and characters, quotes
+//! around attributes, nesting beyond Borzoi's depth limit and Windows line
+//! endings. `borzoi_oracle_harness::hostile` supplies the characters for
+//! text and namespace names and the ways to write them in XML.
 
 use crate::common;
 

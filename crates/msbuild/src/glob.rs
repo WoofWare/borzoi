@@ -1,80 +1,46 @@
-//! Pure MSBuild-style glob semantics for `.fsproj` item includes.
+//! Split MSBuild item lists and match paths against their wildcard patterns.
+//! The evaluator passes escaped [`SpecFragment`]s to the caller's resolver.
+//! [`crate::glob_resolver`] reads the directories and uses [`file_matcher`]
+//! to select paths from those listings.
 //!
-//! This is the policy half of the glob *seam* (`GlobResolver`): the
-//! evaluator never globs, it hands each globbing item element to a
-//! caller-supplied resolver. This module is the *pure* core of the
-//! resolver this crate ships ([`crate::glob_resolver`]): the port of
-//! MSBuild's file matcher ([`file_matcher`]), the split and escaped item
-//! fragments the seam carries ([`SpecFragment`]), the allow-list of shapes the
-//! resolver commits inside ([`unmodelled_shape`]), the file matcher's
-//! legality rules, and MSBuild's order within one fragment's expansion. The
-//! file-system listing the walk runs over is taken in `glob_resolver`.
-//!
-//! ## Order
-//!
-//! A fragment's expansion is ordered exactly as MSBuild orders it:
-//! `EngineFileUtilities.GetFileList` sorts each wildcard fragment's matches
-//! with `StringComparer.OrdinalIgnoreCase` before returning them, so the
-//! order is a function of the names, not of the file system. Where that sort
-//! cannot be reproduced exactly the resolver declines: two matches equal
-//! under it (only possible on a case-sensitive file system) leave the order
-//! to .NET's unstable `Array.Sort`, and a non-ASCII name would need .NET's
-//! per-UTF-16 simple case mapping, which this module does not model.
-//! Fragments keep document order, and nothing is deduplicated.
+//! Keep the fragments in document order, including duplicates. Within each
+//! wildcard fragment, sort the matches as MSBuild does and return a
+//! [`GlobDecline`] if that order is uncertain.
 
 pub(crate) mod file_matcher;
 
 use crate::properties::escaping::{self, Escaped};
 
-/// Why a fragment's expansion cannot be reproduced exactly, so the resolver
-/// declines rather than commit a list MSBuild may not produce.
+/// Why a glob resolver couldn't determine exactly which files MSBuild
+/// would select and in what order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlobDecline {
-    /// Two matches of one fragment compare equal under `OrdinalIgnoreCase`
-    /// (`A.fs` and `a.fs` on a case-sensitive filesystem). MSBuild orders
-    /// them with an unstable sort, so no order is *the* order.
+    /// Two matches, such as `A.fs` and `a.fs`, compare equal when case
+    /// is ignored. MSBuild can return them in either order.
     OrderTie { first: String, second: String },
-    /// A fragment matched several files and one name is not ASCII. Its
-    /// position under `OrdinalIgnoreCase` depends on .NET's per-UTF-16 simple
-    /// case mapping, which is not modelled.
+    /// Several files matched and the resolver couldn't place a non-ASCII
+    /// name in MSBuild's case-insensitive ordering.
     NonAsciiOrder { path: String },
-    /// Whether `path` is selected turns on whether `i` and `I` are one letter.
-    /// MSBuild matches some globs by a regular expression that ignores case by
-    /// the build's culture (the file matcher, one with a wildcard directory
-    /// part; `FileSpecMatcherTester`, an exclude outside its filename-only
-    /// branch), and under a Turkish or Azerbaijani culture `i` and `I` are two
-    /// letters (oracle-pinned). The build's culture is not observable here.
+    /// The result depends on the build's culture. For example, a
+    /// case-insensitive match between `i` and `I` can fail in Turkish.
     CultureDependentCase { path: String },
-    /// A recursive walk reached [`crate::glob_resolver`]'s depth bound with
-    /// directories still below it, so matches may be missing.
+    /// The recursive search reached its depth limit. Deeper directories
+    /// might contain more matches.
     DepthLimit { dir: String },
-    /// The walk met a symbolic link back to a directory already on its path.
-    /// What MSBuild does with a cycle is not modelled.
+    /// A symlink leads back to a directory on the current search path.
     SymlinkCycle { path: String },
-    /// The glob selects a file under `path`, a symbolic link to a directory:
-    /// the walk's root, or a directory the walk entered. MSBuild's file matcher
-    /// skips such a directory when the link's final target, resolved
-    /// lexically, contains the link's path as the build spells it, comparing
-    /// ordinally or ignoring case by whether the build's temp directory is
-    /// case-sensitive. None of the three is observed here (see
-    /// [`crate::glob_resolver`]'s correctness envelope).
+    /// The resolver found a match through a symlink to a directory
+    /// that MSBuild might skip. See [`crate::glob_resolver`].
     SymlinkedDirectory { path: String },
-    /// MSBuild's file matcher refuses the decoded filespec (see
-    /// `FileMatcher.IsLegalFileSpec`): `a**b.fs`, a `..` after a wildcard, a `...`.
-    /// It then falls back to a different reading per caller, which is not
-    /// modelled.
+    /// MSBuild's file matcher rejects the decoded pattern, for example
+    /// `a**b.fs`. The fallback behaviour depends on the caller.
     IllegalFilespec { pattern: String },
-    /// A glob include, or an exclude the file matcher is handed, enumerates a
-    /// drive from its root (`/**`: `FileMatcher.IsDriveEnumeratingWildcardPattern`).
-    /// `EngineFileUtilities.GetFileList` then lists nothing for the include,
-    /// or, for such an exclude, for every include of the element, and logs a
-    /// warning (or fails, under `MSBUILDFAILONDRIVEENUMERATINGWILDCARD`), which
-    /// is not modelled.
+    /// A pattern such as `/**` would search an entire drive. MSBuild can
+    /// warn and return no matches or fail the build, depending on
+    /// `MSBUILDFAILONDRIVEENUMERATINGWILDCARD`.
     DriveEnumeratingWildcard { spec: String },
-    /// A spec, or a name a glob would match, is outside the shapes the
-    /// resolver models ([`Unmodelled`] says which). The resolver commits only
-    /// inside an allow-list the MSBuild differentials verify, so a shape
-    /// nobody has checked declines here instead of matching the plain way.
+    /// The resolver can't reproduce MSBuild's matching rules for this
+    /// pattern or file name. [`Unmodelled`] gives the reason.
     OutsideModelledShape { spec: String, shape: Unmodelled },
 }
 
@@ -122,25 +88,24 @@ impl std::fmt::Display for GlobDecline {
     }
 }
 
-/// One `;`-separated fragment of an item `Include` or `Exclude`, still in
-/// MSBuild's **escaped** domain — the unit [`crate::GlobRequest`] carries
-/// across the resolver seam.
+/// One part of an `Include` or `Exclude` list, with MSBuild escapes intact.
+/// Split the list and check for wildcards before decoding any file names.
+/// For example, `%3b` is a semicolon in a name and `%2a` can be a literal star.
 ///
-/// MSBuild splits a spec on the `;`s of its escaped text, classifies each
-/// fragment as a glob or a literal on that escaped text, and only then
-/// decodes it. A fragment is therefore the product of the split: it never
-/// holds a live `;`, so nothing downstream has a reason to split it again,
-/// and its classification ([`Self::is_wildcard`]) is asked of the escaped
-/// text this type keeps. Decoding is the last step, at [`Self::unescape`].
-/// An escaped `%3b` decodes to a `;` that is part of a filename, and an
-/// escaped `%2a` to a star that is part of one.
+/// ```
+/// use borzoi_msbuild::SpecFragment;
+///
+/// let parts = SpecFragment::split_escaped("a%3bb.fs;src/*.fs");
+/// assert_eq!(parts.len(), 2);
+/// assert_eq!(parts[0].unescape(), "a;b.fs");
+/// assert!(!parts[0].is_wildcard());
+/// assert!(parts[1].is_wildcard());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecFragment(Escaped);
 
 impl SpecFragment {
-    /// Split an escaped item spec into its fragments as MSBuild does: on
-    /// every `;` of the escaped text, each fragment trimmed, empty ones
-    /// dropped. `a%3bb.fs;z.fs` is two fragments, the first naming `a;b.fs`.
+    /// Split at unescaped semicolons, trim each part and discard empty parts.
     pub fn split_escaped(spec: &str) -> Vec<SpecFragment> {
         Escaped::from_xml(spec)
             .split_list()
@@ -160,37 +125,33 @@ impl SpecFragment {
         self.0.as_escaped()
     }
 
-    /// The fragment at its point of use: decoded, exactly once.
+    /// Decode the fragment once. For example, `%252a` becomes `%2a`.
     pub fn unescape(&self) -> String {
         self.0.unescape()
     }
 
-    /// Whether MSBuild expands this fragment as a glob
-    /// (`EngineFileUtilities.FilespecHasWildcards`): a live `*`/`?` and no
-    /// escaped one. When true, every `*`/`?` in [`Self::unescape`] is a
-    /// wildcard; when false, the decoded text is a literal path, stars and all
-    /// (`a%2a*.fs` is the one item `a**.fs`).
+    /// Would MSBuild expand this `Include` as a glob? The fragment must
+    /// contain a literal `*` or `?` and no escaped wildcard. For example,
+    /// `a%2a*.fs` names one file, `a**.fs`.
     pub fn is_wildcard(&self) -> bool {
         self.0.is_filespec_wildcard()
     }
 
-    /// Whether this `Exclude` fragment takes part in excluding from a
-    /// **glob** include — MSBuild's `EngineFileUtilities.IsValidExclude`,
-    /// which drops an exclude carrying both a live and an escaped wildcard
-    /// before the file matcher sees any. The ones it keeps are decoded and
-    /// then parsed as patterns, so an escaped `%2a` in one *is* a wildcard
-    /// there: `Include="*.fs" Exclude="a%2ab.fs"` excludes `axb.fs`, while
-    /// against the literal include `axb.fs` the same exclude matches only a
-    /// file named `a*b.fs` (both pinned against `dotnet msbuild` 10.0.301).
+    /// Does this `Exclude` apply to wildcard includes? MSBuild ignores an
+    /// exclusion that mixes escaped and unescaped wildcards. It decodes
+    /// the others before using them as patterns.
+    ///
+    /// For example, `Exclude="a%2ab.fs"` removes `axb.fs` from
+    /// `Include="*.fs"`. Against a list of literal includes, that same
+    /// exclusion removes only the file named `a*b.fs`.
     pub fn excludes_from_globs(&self) -> bool {
         !(escaping::has_live_wildcard(self.0.as_escaped())
             && escaping::contains_escaped_wildcards(self.0.as_escaped()))
     }
 }
 
-/// Which allow-list rule a spec or name breaks
-/// ([`GlobDecline::OutsideModelledShape`]). Each names MSBuild behaviour the
-/// file matcher's port does not model, so all of it declines.
+/// Which part of a pattern or file name prevented a reliable match.
+/// See [`GlobDecline::OutsideModelledShape`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unmodelled {
     /// A character outside printable ASCII. MSBuild's `?` matches one UTF-16
@@ -210,9 +171,8 @@ pub enum Unmodelled {
     /// MSBuild's file matcher resolves as a Windows short name relative to the
     /// build's working directory (`glob::has_tilde_after_first_fixed_segment`).
     TildeInFixedDirectory,
-    /// A name a glob would match holds a `\`, legal in a Unix file name. The
-    /// file matcher's regular expressions read it as a separator, and the
-    /// item's full path turns it into one, which names another file.
+    /// A Unix file name contains a literal backslash. Treating it as a
+    /// separator could select a different file.
     BackslashInName,
 }
 

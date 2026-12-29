@@ -1,29 +1,11 @@
-//! The architecture of the build process, which the workload install state is
-//! keyed by (`metadata/workloads/{architecture}/{band}/InstallState`,
-//! `WorkloadInstallType.GetInstallStateFolder`, which names the folder with
-//! `RuntimeInformation.ProcessArchitecture.ToString()`).
-//!
-//! A build runs in the process of the `dotnet` muxer it was started with, so
-//! the architecture is the muxer executable's, which its header names: an ELF
-//! file's `e_machine`, a Mach-O file's `cputype`, a PE file's `Machine`. That
-//! is what the process runs as even under emulation (an x64 muxer on an arm64
-//! Mac runs under Rosetta, and reports `X64`), and it is why the host's own
-//! architecture is no substitute. [`ProcessArchitecture::of_executable`] reads
-//! it from the first [`EXECUTABLE_HEADER_BYTES`] bytes of the file, and says
-//! nothing where the header does not settle it:
-//!
-//! * a universal (fat) Mach-O file whose slices are of different
-//!   architectures: which one runs depends on the host and on the launching
-//!   process (a process under Rosetta can prefer the x86-64 slice), neither of
-//!   which the file says;
-//! * a 32-bit ARM ELF file: `Arm` and `Armv6` builds of .NET share
-//!   `EM_ARM`, and only the file's attributes section, past the header, tells
-//!   them apart;
-//! * anything else outside the table below: a script, a format or machine
-//!   .NET does not run on, a header cut short or past the bytes read.
+//! Read the architecture of the `dotnet` executable used by a build.
 
-/// `System.Runtime.InteropServices.Architecture`, whose member names
-/// [`Self::name`] spells as `ToString()` does.
+/// The architecture reported by the .NET process. The workload resolver
+/// uses its [name](Self::name) to find the installation state.
+///
+/// For example, an x64 `dotnet` process running under Rosetta on an Arm64
+/// Mac reports [`Self::X64`]. The machine's architecture alone can't tell
+/// you which one to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ProcessArchitecture {
     X86,
@@ -38,10 +20,8 @@ pub enum ProcessArchitecture {
     RiscV64,
 }
 
-/// How many leading bytes of an executable [`ProcessArchitecture::of_executable`]
-/// reads: a page, which holds the ELF and thin Mach-O headers many times over,
-/// a fat Mach-O header's architecture table, and the PE header wherever the
-/// linker put it in practice (it follows the DOS stub, a few hundred bytes in).
+/// The recommended number of bytes to read from the start of an executable
+/// for [`ProcessArchitecture::of_executable`].
 pub const EXECUTABLE_HEADER_BYTES: u64 = 4096;
 
 impl ProcessArchitecture {
@@ -59,8 +39,7 @@ impl ProcessArchitecture {
         Self::RiscV64,
     ];
 
-    /// The member's name, as `Architecture.ToString()` spells it: the
-    /// install-state folder's name.
+    /// The architecture's name as .NET spells it in a workload directory.
     pub fn name(self) -> &'static str {
         match self {
             Self::X86 => "X86",
@@ -76,15 +55,18 @@ impl ProcessArchitecture {
         }
     }
 
-    /// The member [`Self::name`] spells as `name`, exactly.
+    /// Look up a name returned by [`Self::name`]. The spelling is case-sensitive.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|arch| arch.name() == name)
     }
 
-    /// The architecture a process running the executable whose leading bytes
-    /// are `header` runs as, where the header settles it (see the module
-    /// docs). `header` may be the whole file or any prefix of it at least as
-    /// long as the header; bytes past the header are not looked at.
+    /// Identify the process architecture from an ELF, Mach-O or PE header.
+    /// Pass the file's first [`EXECUTABLE_HEADER_BYTES`] bytes, or the whole
+    /// file if it's shorter.
+    ///
+    /// Returns `None` if the header is incomplete, unsupported or ambiguous.
+    /// For example, a universal Mach-O file can contain both x64 and Arm64
+    /// code. A 32-bit ARM ELF header can't distinguish Arm from Armv6.
     pub fn of_executable(header: &[u8]) -> Option<Self> {
         match header.get(..4)? {
             b"\x7fELF" => elf(header),

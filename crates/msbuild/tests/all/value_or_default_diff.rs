@@ -1,18 +1,11 @@
-//! Differential: `[MSBuild]::ValueOrDefault(value, default)` against MSBuild's
-//! evaluator, through the `tools/msbuild-condition-oracle` `project` op,
-//! certain-implies-exact.
+//! Compare `[MSBuild]::ValueOrDefault(value, default)` with MSBuild on
+//! whole projects. An empty first argument selects the second. Otherwise
+//! the first argument wins. SDK 8 uses this in `NuGet.targets`.
 //!
-//! The function is its first argument unless that is empty, else its second.
-//! Each case is a whole project, which both sides evaluate. It writes `V` and
-//! `D`, then `R` from a call over them, then again whatever the case
-//! overwrites. A value the walk holds for `R` must be MSBuild's, and where
-//! MSBuild rejects the project the walk must hold none. Over plain values
-//! ([`PLAIN`]) the walk must hold one for every call in the domain
-//! ([`CALLS`]), and it must be what the rule gives, computed here.
-//!
-//! SDK 8's `NuGet.targets` calls it in a condition that every project
-//! evaluates ([`AUDIT_MODE`]), so a decline would leave each of them
-//! without an answer.
+//! Each project sets `V` and `D`, computes `R` using them and may overwrite
+//! values afterwards. Borzoi must give the expected result for all supported
+//! calls on plain inputs. Any other reported value must match MSBuild's.
+//! For this test, a project that MSBuild rejects must yield no value for `R`.
 
 use crate::common;
 

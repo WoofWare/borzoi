@@ -1,36 +1,18 @@
-//! A parser for the `$( … )` property-expression sub-language, with a narrow,
-//! individually-pinned evaluator.
+//! Parse and evaluate the expressions in `$(...)`.
 //!
-//! This is the general-parser half of `docs/completed/property-expression-plan.md`.
-//! Parsing is *total over the grammar* and commits to no value: it turns a
-//! `$(…)` interior into an [`Expr`] AST (a root — a property reference or a
-//! `[Type]::Member(...)` static call — followed by a chain of member accesses
-//! and array indexers), or returns `None` for anything that doesn't fit the
-//! shape. Evaluation is where the never-over-resolve invariant lives: only the
-//! members in the dispatch tables below reduce to a [`Value`]; a chain that
-//! reaches any member (or receiver type) we don't model aborts with
-//! [`Failure::Unsupported`], which the caller surfaces as
-//! [`Issue::Unsupported`] with the expression left literal. A chain MSBuild
-//! certainly throws on, on exactly the values it read, aborts with
-//! [`Failure::Throws`] instead, which the caller surfaces as [`Issue::Throws`]:
-//! a rejection of the project wherever MSBuild evaluates the expression.
-//! Undefined *property* references stay [`Issue::Undefined`] (substituted
-//! empty), not an abort.
+//! An expression starts with a property or a static call and may continue
+//! with member accesses or indexers. For example, `$(Name.Length)` reads
+//! a property and asks for its length.
 //!
-//! The scanners ([`scan_paren`]/[`scan_quote`]/[`split_args`]) are the one
-//! place the grammar's extents are decided, and they are MSBuild's own
-//! (`Expander.ScanForClosingParenthesis`, `ScanForClosingQuote`,
-//! `ExtractFunctionArguments`) rather than a cleaner nesting-aware grammar:
-//! string literals are skipped flat, so a `$(…)` inside one is not a group.
-//! Where the two models disagree, only MSBuild's is right.
+//! Recognising a member name doesn't tell us how to evaluate it. Check the
+//! receiver and arguments against the operations we support. For example,
+//! a call that requires a string argument needs a [`Value::Str`]. Report
+//! [`Issue::Unsupported`] when we don't know what the operation does and
+//! [`Issue::Throws`] when MSBuild would throw on these inputs.
 //!
-//! Which members actually evaluate is the *only* thing that grows across the
-//! plan's stages: Stage 2 migrated today's functions onto the dispatch tables
-//! unchanged; Stage 3 added `Split`/indexers/`Length`/`ToString`/
-//! `[System.Version]::Parse` + `.Major`/`.Minor`/`.Build`/`EnsureTrailingSlash`
-//! by extending the tables and the [`Value`] variants (the typed value model is
-//! what keeps these safe — a nested string argument is admitted only when it
-//! reduces to a [`Value::Str`]), with no parser change.
+//! [`scan_paren`], [`scan_quote`] and [`split_args`] follow MSBuild's
+//! `Expander`. When scanning for a closing parenthesis, a quoted string
+//! counts as a single unit even if it contains another `$(...)`.
 
 use super::escaping::Escaped;
 use super::{Issue, Reads};
@@ -662,19 +644,8 @@ pub(super) fn evaluate(
     Ok(Evaluated { value, issues })
 }
 
-/// How many `$(…)` expressions may nest inside one another's arguments before
-/// the evaluator declines the outermost.
-///
-/// Evaluation recurses once per nesting level (an argument's `$(…)` is
-/// evaluated by `eval` again), so an unbounded depth overflows the stack,
-/// which aborts the process: a project file on disk could take the LSP down.
-/// MSBuild's own `Expander` recurses the same way with no limit; it evaluates
-/// 1,000 nested `$([System.String]::Copy(…))` and dies of a stack overflow at
-/// 10,000 (`msbuild-condition-oracle`, SDK 10.0.401). A decline makes no claim,
-/// so any bound is sound. This one is far beyond what a project writes, and an
-/// eighth of the depth at which a debug build overflows a 2 MiB thread (about
-/// 250 levels, at some 8 KiB of frames each). `tests/all/deep_nesting.rs` holds the
-/// bound to MSBuild on both sides and drives far deeper input on that thread.
+/// Maximum number of nested `$(...)` expressions the evaluator can handle.
+/// Deeper nesting makes the outer expression unsupported.
 pub const MAX_EXPRESSION_NESTING: usize = 32;
 
 /// `depth` counts the `$(…)` arguments enclosing `expr`; an expression at
@@ -686,6 +657,9 @@ fn eval(
     issues: &mut Vec<Issue>,
     depth: usize,
 ) -> Result<Value, Failure> {
+    // A debug build can use about 8 KiB of stack per nested call. Stay
+    // well below a 2 MiB thread's limit. tests/all/deep_nesting.rs checks
+    // both sides of this boundary against MSBuild.
     if depth >= MAX_EXPRESSION_NESTING {
         return Err(Unsupported);
     }

@@ -1,26 +1,13 @@
-//! `$(Name)` property substitution.
+//! Expand property references as the project is evaluated.
 //!
-//! Phase 2 evaluates `<PropertyGroup>` children in document order, with a
-//! single forward pass. Each property's value has `$(...)` references
-//! expanded against the map built so far; the result is then assigned. A
-//! reference to a name that hasn't been defined yet emits
-//! [`Issue::Undefined`] and is substituted as empty (matching MSBuild's
-//! behaviour, which the [`is_partial`](super::ParsedProject::is_partial)
-//! flag lets callers detect). The evaluator supports a tiny allowlist of
-//! property functions needed by SDK target-framework inference; anything else
-//! more elaborate than a bare identifier inside `$(...)` — property functions,
-//! item-vector transforms, registry refs — emits [`Issue::Unsupported`] and is
-//! left literal in the output.
+//! For example, `<Bin>$(Root)/bin</Bin>` uses the value of `Root` at the
+//! point of the assignment. If `Root` is undefined at that point, its
+//! reference expands to an empty string. A later assignment to `Root`
+//! doesn't change `Bin`.
 //!
-//! Property names that map to *reserved* MSBuild properties (seeded by
-//! [`well_known`]) or to caller-supplied *global* properties cannot be
-//! overridden by the project file; project-side writes to those names are
-//! silently ignored, matching MSBuild semantics.
-//!
-//! The evaluator does not iterate to a fixed point. Forward references —
-//! `$(Foo)` appearing before `<Foo>...</Foo>` — are diagnosed; real
-//! MSBuild does a separate pre-pass that catches some of these, but phase
-//! 2 deliberately stays single-pass for predictability.
+//! [`PropertyMap`] stores each value with its MSBuild escapes intact.
+//! When expanding an expression, keep track of which inputs might differ
+//! in a real build. See [`crate::PropertyRead`] for how to use the results.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,35 +32,28 @@ pub(crate) use expr::{
 
 const MAX_TARGET_FRAMEWORK_VERSION_PARTS: usize = 4;
 
-/// A single issue encountered while substituting an attribute or property
-/// value. Callers attach a span to convert these into
-/// [`Diagnostic`](super::Diagnostic)s.
+/// A problem encountered while expanding an MSBuild property or attribute.
+/// An expansion can produce both text and issues, so check the issues
+/// before using the text as the answer a build would give.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issue {
-    /// `$(Name)` where `Name` is not in the property map. Substituted as
-    /// the empty string in the output.
+    /// A reference to an unset property. The result contains an empty
+    /// string in its place.
     Undefined { name: String },
-    /// `$(...)` containing anything other than a bare identifier — for
-    /// example `$([System.IO.Path]::Combine(...))`. Left literal in the
-    /// output.
+    /// Borzoi couldn't evaluate the expression and left it in the text.
     Unsupported { expression: String },
-    /// `$(...)` MSBuild throws evaluating (MSB4184), on exactly the values the
-    /// substitution read (`expr::Failure::Throws`). Left literal in the output,
-    /// as an unsupported one is. MSBuild rejects the project wherever it
-    /// evaluates the text.
+    /// MSBuild would throw an exception if it evaluated this expression
+    /// with these inputs. The expression stays in the text.
     Throws { expression: String },
-    /// `$(...)` MSBuild evaluates without throwing, to a boolean we do not
-    /// compute (`expr::Failure::ReturnsBoolean`). Left literal in the output,
-    /// as an unsupported one is.
+    /// MSBuild would return a boolean. Borzoi couldn't determine which
+    /// one and left the expression in the text.
     ReturnsBoolean { expression: String },
-    /// `$(...)` MSBuild evaluates without throwing, to a value we do not
-    /// compute (`expr::Failure::ReturnsValue`). Left literal in the output,
-    /// as an unsupported one is.
+    /// MSBuild would return a value. Borzoi couldn't compute it and left
+    /// the expression in the text.
     ReturnsValue { expression: String },
-    /// MSBuild's Unix path adjustment of `value` (escaped text: one piece of
-    /// the expansion, or the whole of it) turns on something the evaluation
-    /// does not know: a directory relative to MSBuild's working directory, or
-    /// a file system it does not ask. Left unadjusted in the output.
+    /// On Unix, MSBuild may adjust path separators depending on which
+    /// directories exist. Borzoi couldn't decide whether to adjust this
+    /// value and kept the original spelling, with escapes intact.
     PathAdjustmentUndecided { value: String },
 }
 
@@ -116,6 +96,21 @@ pub(crate) enum Origin {
     Expansion,
 }
 
+/// Properties to use when expanding text or evaluating a condition.
+/// ASCII case doesn't matter when looking up names.
+///
+/// Use [`Self::insert`] for text as written in a project and
+/// [`Self::insert_computed`] for literal values such as filenames.
+///
+/// ```
+/// use borzoi_msbuild::test_support::PropertyMap;
+///
+/// let mut props = PropertyMap::new();
+/// props.insert("Label", "A%20B");
+/// props.insert_computed("File", "A%20B.fs");
+/// assert_eq!(props.get_unescaped_ignoring_trust("label").as_deref(), Some("A B"));
+/// assert_eq!(props.get_unescaped_ignoring_trust("File").as_deref(), Some("A%20B.fs"));
+/// ```
 #[derive(Debug, Default, Clone)]
 pub struct PropertyMap {
     inner: HashMap<String, Entry>,
@@ -175,6 +170,7 @@ impl<T> Provenanced<T> {
 }
 
 impl PropertyMap {
+    /// Create an empty property map.
     pub fn new() -> Self {
         Self {
             inner: HashMap::new(),
@@ -182,40 +178,26 @@ impl PropertyMap {
         }
     }
 
-    /// Bind **project XML** text (a property body, an attribute, or a
-    /// caller-supplied global): already escaped-domain text, stored verbatim.
-    /// The canonical case is taken from the first insertion; later writes
-    /// update the value but leave the recorded casing alone (mirrors MSBuild,
-    /// which echoes back the original declaration's casing regardless of how
-    /// reassignments spelt it).
-    ///
-    /// A seed, not a write: the name's trust is whatever the walk already
-    /// recorded for it (certain for a fresh name), because the sources that
-    /// seed — the reserved names, the caller's globals and environment, the
-    /// toolset, the `MSBuildThisFile*` frame — are ones the walk computes or is
-    /// handed, and an overridable toolset seed goes only into a slot whose
-    /// trust is certain (see `seed_toolset_properties`). A write
-    /// the walk evaluated goes through `PropertyMap::write`, which names its
-    /// verdict.
+    /// Store a property body, attribute value or global property exactly
+    /// as written, including MSBuild escapes. Replacing a value preserves
+    /// the name's original case and any uncertainty about it.
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        // Initial values preserve existing trust. For assignments evaluated
+        // from project text, write() records how reliable the new value is.
         self.insert_escaped(key, Escaped::from_xml(value.into()));
     }
 
-    /// Bind text the evaluator **computed from the world**: a filesystem
-    /// path, a toolset/SDK seed. (Not the `MSBuildThisFile*` family, which
-    /// MSBuild splices raw: see `this_file_seeds`.) Escaped on the
-    /// way in, exactly as MSBuild escapes such values when it seeds them
-    /// (`Evaluator.cs:1186–1189`, `Toolset.cs:802`) — which is what makes a
-    /// `%`, `;` or `(` in a project's own path inert rather than an escape, a
-    /// list separator, or an expression delimiter. A seed: see [`Self::insert`].
+    /// Store a literal value. This escapes characters such as `%` and `;`
+    /// so MSBuild will treat them as text when the property is expanded.
     pub fn insert_computed(&mut self, key: impl Into<String>, value: impl AsRef<str>) {
+        // This matches how MSBuild seeds reserved paths and toolset paths.
+        // MSBuildThisFile* uses the raw spelling instead (this_file_seeds).
         self.insert_escaped(key, Escaped::from_computed(value.as_ref()));
     }
 
-    /// Bind an already-escaped value — the result of a substitution, which is
-    /// composed *in* the domain and never left it. A seed: see [`Self::insert`].
-    /// Its backslashes have not met the Unix path adjustment (`Origin::Seed`);
-    /// a property write binds through `insert_expanded` instead.
+    /// Store a value that already has MSBuild escapes. Use
+    /// `insert_expanded` for a property assignment that has already gone
+    /// through Unix path adjustment.
     pub fn insert_escaped(&mut self, key: impl Into<String>, value: Escaped) {
         self.bind(key, value, Origin::Seed);
     }
@@ -325,9 +307,9 @@ impl PropertyMap {
         self.get(key).map(Held::ignoring_trust)
     }
 
-    /// The stored value at its point of use, unescaped exactly once and
-    /// without its trust. This is what MSBuild's own
-    /// `ProjectProperty.EvaluatedValue` returns (`ProjectProperty.cs:89`).
+    /// Read the stored value with escapes decoded once. Returns `None`
+    /// if no value was stored. This ignores whether the value is reliable.
+    /// To query an evaluated project, use [`crate::ParsedProject::property`].
     pub fn get_unescaped_ignoring_trust(&self, key: &str) -> Option<String> {
         self.get_ignoring_trust(key).map(Escaped::unescape)
     }
@@ -404,8 +386,8 @@ impl PropertyMap {
         self.inner.keys().map(String::as_str)
     }
 
-    /// Canonical keys of the bound names (the casing the value was first
-    /// inserted with).
+    /// List the names that have values, preserving the spelling from when
+    /// each name was first assigned.
     pub fn canonical_keys(&self) -> impl Iterator<Item = &str> {
         self.inner
             .values()
@@ -498,9 +480,7 @@ pub fn well_known(project_path: &Path) -> PropertyMap {
     map
 }
 
-/// The names of the `MSBuildThisFile*` reserved properties, as
-/// `this_file_seeds` binds them: each is the current file's, so no value of
-/// one is the evaluation's.
+/// The six `MSBuildThisFile*` properties that depend on the current file.
 pub const THIS_FILE_NAMES: [&str; 6] = [
     "MSBuildThisFile",
     "MSBuildThisFileDirectory",

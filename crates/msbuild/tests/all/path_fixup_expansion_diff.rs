@@ -1,64 +1,25 @@
-//! Differential: MSBuild's Unix path fixup on expansion, generated over where a
-//! backslash comes from, where it sits, and where the expansion is read, with
-//! MSBuild started from several working directories.
+//! Check how backslashes in project text and initial property values affect
+//! Unix paths. MSBuild may change separators in each part of an expansion
+//! and then in the combined value. The answer can depend on where the
+//! build process started.
 //!
-//! On a non-Windows host MSBuild passes each piece of an expansion (a literal
-//! run, or what a `$(…)` reference returns) and then the whole expanded value
-//! through `FileUtilities.MaybeAdjustFilePath`, which rewrites a piece's `\` as
-//! `/` (collapsing runs of slashes) when the first segment of the rewrite is a
-//! directory. Every property expansion does this, wherever the value came
-//! from, so a value MSBuild stored without expanding it (a global, the
-//! environment, a toolset or reserved name) keeps its `\` until it is read.
-//! `MSBuildUserExtensionsPath` is one: `$(LocalAppData)` joined with
-//! `Microsoft\MSBuild`.
+//! Run MSBuild from the project's directory and from directories holding
+//! all, some or none of the relevant subdirectories. Check the results in
+//! properties, conditions, `Exists`, property functions and compile items.
 //!
-//! A segment named by an absolute path is probed under the root, so the
-//! answer is a fact of the file system. One named relatively is probed under
-//! MSBuild's startup directory (its working directory), for the entry project
-//! and every project it builds alike. No evaluation the LSP serves knows that
-//! directory; the restore cone's does. So each project is evaluated by MSBuild
-//! started from three directories: its own directory, an unrelated directory
-//! holding none of the generated relative segments (`cwd-empty`), one
-//! holding all of them (`cwd-full`), and one holding each alone (`cwd-seg`,
-//! `cwd-obj`), since each segment is its own question. There are two projects:
-//! `proj-full`,
-//! whose directory holds the segments (a restored project's `obj/`), and
-//! `proj-empty`, whose directory holds none. The contract, for each value we
-//! commit:
+//! * With a known startup directory, Borzoi should agree with a build
+//!   started there.
+//! * Without one, an exact answer should agree with every tested directory.
 //!
-//! - **Served** (no startup directory), with imports or without: it equals
-//!   MSBuild's value from **every** working directory. A value that moves with
-//!   the working directory must be declined, whatever text holds the
-//!   backslash.
-//! - **Supplied** (the startup directory given, as the restore cone gives it):
-//!   it equals MSBuild's value from that directory.
+//! The fixed-seed test records known exceptions to these rules in
+//! `tests/manifests/path_fixup_pins.txt` and rejects new ones. The test
+//! with a fresh seed checks the directories with none of the relevant
+//! subdirectories. It also checks that Borzoi withholds an answer when the
+//! result changes and only an initial value contains a backslash.
 //!
-//! The walk does not meet that contract yet (#993): it takes a relative probe
-//! of project text to miss, which is MSBuild's answer from a directory holding
-//! none of the segments, so it commits a value that moves with the working
-//! directory, the SDK's own `obj\` among them. Two gates therefore stand on
-//! it:
-//!
-//! - **The fixed-seed sweep**
-//!   ([`fixed_seed_sweep_regresses_nothing_main_answers`]) draws every site
-//!   and holds each claim to the whole contract. A wrong claim the baseline
-//!   walk (`main`'s, recorded by `tools/path-fixup-baseline.sh`) shares is
-//!   pinned, point by point, in `tests/manifests/path_fixup_pins.txt`; any
-//!   other wrong claim fails it.
-//! - **The fresh-seed soak** ([`expansions_hold_msbuilds_path_fixup`]) holds
-//!   each claim to the part of the contract the walk meets: MSBuild's value
-//!   from the starts that hold no segment ([`Start::all_absent`]), and no
-//!   commit where MSBuild's value moves while only a seed holds a backslash
-//!   ([`check_all_absent`]).
-//!
-//! The values are read in property bodies, conditions (on a value read
-//! inline, or through properties that copy it), `Exists`, property functions
-//! and `Compile` item includes. The census counts, per source and read site,
-//! how many points each side commits and how many move with the working
-//! directory, and floors the commits, so a walk that declined every backslash
-//! cannot pass. `sdk_output_paths_moved_by_the_startup_directory_are_pinned`
-//! holds the SDK's own `obj\` and `bin\` to the whole contract and pins what
-//! the walk gets wrong there.
+//! Minimum counts of exact answers prevent the tests from passing if
+//! Borzoi stops handling backslashes altogether. A separate test records
+//! how the SDK's own `obj\` and `bin\` paths change.
 
 #![cfg(unix)]
 

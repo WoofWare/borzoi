@@ -1,6 +1,5 @@
-//! The `#if` symbols a real build hands fsc, held to
-//! [`ParsedProject::define_constants`] over a closed table of projects
-//! (#1250).
+//! Compare [`ParsedProject::define_constants`] with the `#if` symbols that
+//! MSBuild passes to the F# compiler for a fixed set of projects (#1250).
 //!
 //! Each case is a small project, built for real. Its `--define:` arguments
 //! are compared, as a set (fsc reads them as one), with the verdict our

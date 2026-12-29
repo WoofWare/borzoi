@@ -1,62 +1,9 @@
-//! On-disk locator for the SDK files an MSBuild `<Project Sdk="…">`
-//! attribute (or `<Import Sdk="…">` element) refers to.
+//! Find the files MSBuild imports for a project SDK.
 //!
-//! Phase 7b-v0 added the [`SdkResolver`](crate::SdkResolver) seam to
-//! [`parse_fsproj_with_imports`](crate::parse_fsproj_with_imports). This
-//! module fills the seam for two well-known on-disk layouts:
-//!
-//! - The shared SDK store under `$DOTNET_ROOT` —
-//!   `{dotnet_root}/sdk/{version}/Sdks/{sdk_name}/Sdk/`. Ships with
-//!   `Microsoft.NET.Sdk` and its in-box variants
-//!   (`Microsoft.NET.Sdk.Web`, …).
-//! - The per-user NuGet package cache —
-//!   `{nuget_packages}/{name-lowercased}/{version}/{Sdk,sdk}/`. Where
-//!   third-party SDKs (`Microsoft.DotNet.Arcade.Sdk`,
-//!   `Microsoft.Build.NoTargets`, `MSBuild.Sdk.Extras`, …) actually
-//!   live once restored. The inner directory's casing is
-//!   package-defined (Microsoft's canonical convention is capital
-//!   `Sdk/`; some packages ship lowercase `sdk/`) so the resolver
-//!   probes both.
-//!
-//! ## Scope
-//!
-//! - Resolve as the resolvers MSBuild consults do, in the order it
-//!   consults them (`sdk_directory_probe_diff` grades both rules and the
-//!   order against `dotnet msbuild`):
-//!   1. MSBuild's default resolver serves `Sdks/{name}/Sdk` of the SDK
-//!      that runs wherever `Directory.Exists` finds it, whatever version
-//!      the reference names. The running SDK is the host SDK
-//!      [`VersionSpec`] selects (typically derived from `global.json` by
-//!      [`global_json`]); no other installed version is asked.
-//!   2. Otherwise NuGet's resolver serves the package at the version the
-//!      reference names: its restored `Sdk/`, else its `sdk/`.
-//!
-//!   Either directory is taken on `Directory.Exists`; one whose
-//!   `Sdk.props` or `Sdk.targets` is then no regular file declines, since
-//!   MSBuild fails to import it ([`SdkPaths`] names both).
-//! - The version NuGet looks for is a per-import pin `Sdk="Name/Version"`
-//!   when present, else the name's entry in `global.json`'s top-level
-//!   `msbuild-sdks` map. It selects the package version exactly, and
-//!   never the host SDK: a reference to an SDK the running SDK ships is
-//!   served from it at any version.
-//! - **NuGet is only consulted when a version source is present.**
-//!   Upstream's `Microsoft.Build.NuGetSdkResolver` refuses to scan
-//!   the cache for a "best version" without one (the resource string
-//!   is verbatim: "did not resolve this SDK because there was no
-//!   version specified in the project or global.json"). Silently
-//!   picking the highest restored copy would import a different
-//!   SDK than MSBuild itself would, parsing against the wrong
-//!   `Sdk.props`/`Sdk.targets`.
-//! - Pure filesystem walk. No `$DOTNET_ROOT` / `$NUGET_PACKAGES`
-//!   discovery here — the shell passes the paths in (dependency
-//!   rejection).
-//!
-//! Custom-SDK entry stems other than `Sdk.{props,targets}` (e.g.
-//! `Sdk.Web.props` referenced from
-//! `<Import Sdk="X" Project="Sdk.Web.props"/>`) are handled by the
-//! evaluator: it resolves them against [`SdkPaths::root`], which the
-//! resolver populates with the directory containing the well-known
-//! pair.
+//! [`running_sdk_dir`] locates the .NET SDK that runs the build.
+//! [`locate_dotnet_sdk`] finds a named SDK in that installation or in the
+//! NuGet cache. [`resolve_sdk`] also handles workload imports, which can
+//! have several roots or none at all.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -66,40 +13,23 @@ use crate::observed::{self, EntryKind, Observer};
 use crate::{SdkPaths, SdkResolution};
 use version_spec::{RollForward, VersionSpec, select_sdk_version};
 
-/// Why [`locate_dotnet_sdk`] (or any caller-supplied
-/// [`crate::SdkResolver`]) failed to produce paths. Distinguishes
-/// configuration-side failures so the evaluator can emit the right
-/// diagnostic — `SdkNotFound` if the SDK itself isn't installed,
-/// `SdkVersionNotSatisfied` if it is installed but no version matches
-/// the [`VersionSpec`] from `global.json` (or an MSBuild `Sdk=
-/// "Name/Version"` per-import pin).
-///
-/// The two variants are deliberately not collapsed into a single
-/// "could not resolve" — a user with one SDK installed and a pinned
-/// `global.json` they forgot to update gets a different remediation
-/// path (install `9.0.300`) than one whose `.fsproj` names a nonexistent
-/// `Microsoft.Build.MadeUp.Sdk` (check the spelling).
+/// Why [`crate::SdkResolver`] couldn't identify the files for an SDK import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SdkResolveError {
-    /// Neither root serves the named SDK: the host SDK the spec selects has
-    /// no `Sdks/{name}/Sdk` directory, and NuGet has no restored copy.
-    /// Also the catch-all for "dotnet_root doesn't exist" and "sdk_name
-    /// has shape we refuse to splice into a filesystem path".
+    /// No SDK was found. Check the installation, the spelling of the
+    /// name and whether the package has been restored. This also covers
+    /// a malformed `Name/Version` reference.
     NotFound,
-    /// An installed version of the requested SDK exists, but none
-    /// satisfies the [`VersionSpec`]. The caller can present
-    /// `available` (sorted ascending) and `spec` to the user. The
-    /// version strings are the raw directory names — preserving any
-    /// prerelease suffix so the user sees what the resolver actually
-    /// looked at.
+    /// The resolver found versions of the .NET SDK or NuGet package, but
+    /// none met the requirement in `spec`. The `available` versions are in
+    /// ascending order.
     VersionNotSatisfied {
         spec: VersionSpec,
         available: Vec<SdkVersion>,
     },
-    /// The resolver recognised the SDK but cannot say exactly what
-    /// MSBuild would load; `reason` says why. Resolving approximately
-    /// could import the wrong file set, so the resolver declines (the
-    /// "degrade, don't guess" rule).
+    /// The resolver couldn't determine which files the build would use.
+    /// For example, an SDK directory could be missing `Sdk.props`.
+    /// See `reason` for the problem with this installation.
     UnsupportedLayout { reason: String },
 }
 
@@ -144,81 +74,40 @@ impl std::fmt::Display for SdkResolveError {
 
 impl std::error::Error for SdkResolveError {}
 
-/// Locate the SDK named `sdk_name` as MSBuild's resolvers do: the running
-/// host SDK's own copy under `dotnet_root`, else a restored copy in the
-/// per-user NuGet package cache.
+/// Find the directory and entry files for a project SDK such as
+/// `Microsoft.NET.Sdk` or `Microsoft.Build.NoTargets/1.0.80`.
 ///
-/// The two layouts, in the order MSBuild consults them:
+/// Supply the installation directory as `dotnet_root`. The resolver uses
+/// `spec` to select the .NET SDK that runs the build. It searches only that
+/// SDK's `Sdks` directory. If the requested name is there, the build uses
+/// that copy even when the reference specifies a package version.
 ///
-/// - **`$DOTNET_ROOT`** —
-///   `{dotnet_root}/sdk/{version}/Sdks/{sdk_name}/Sdk/Sdk.{props,targets}`.
-///   Used by the in-box SDKs (`Microsoft.NET.Sdk`, `Microsoft.NET.Sdk.Web`,
-///   …). `spec` (from `global.json`'s `sdk` block) selects the host SDK
-///   version among all installed ones, and only that version is asked for
-///   `sdk_name`. MSBuild's default resolver serves its copy wherever
-///   `Directory.Exists` finds it, whatever version the reference names,
-///   and before NuGet's resolver is asked; it never tries another installed
-///   version.
-/// - **NuGet package cache** —
-///   `{nuget_packages_dir}/{sdk_name.to_ascii_lowercase()}/{version}/{Sdk,sdk}/Sdk.{props,targets}`.
-///   Used by every NuGet-distributed SDK (`Microsoft.DotNet.Arcade.Sdk`,
-///   `Microsoft.Build.NoTargets`, `MSBuild.Sdk.Extras`, …), and consulted
-///   only when the host SDK does not ship `sdk_name` and a version source
-///   names a version. NuGet's resolver serves the inner `Sdk/`
-///   (Microsoft canonical) where it exists, and `sdk/` (used by
-///   `Microsoft.DotNet.Arcade.Sdk` et al.) otherwise. A version counts only
-///   where NuGet's restore marker is. Pass `None` to skip the NuGet probe
-///   entirely; pass `Some(dir)` even if the directory doesn't yet exist.
+/// Otherwise the resolver can look in the NuGet cache. Pass the absolute
+/// package directory even if it doesn't exist yet, or `None` to skip this
+/// search. The resolver needs an exact package version, either in the
+/// reference itself or in the `msbuild-sdks` map from `global.json`.
+/// For example, `Microsoft.Build.NoTargets/1.0.80` takes precedence over a
+/// map entry for version `1.0.79`. Only restored packages count.
 ///
-/// **Version sources.** A per-import pin (`Sdk="Name/Version"`, e.g.
-/// `Microsoft.Build.NoTargets/1.0.80`), else the name's entry in the
-/// supplied `global.json` `msbuild-sdks` map, names the package version
-/// NuGet looks for, exactly. Neither constrains the host SDK, and neither
-/// keeps the host SDK's copy from being served. Without one, NuGet is not
-/// consulted: upstream's `Microsoft.Build.NuGetSdkResolver` refuses to scan
-/// the cache for a "best version", and `spec` is not a version source.
+/// A built-in SDK's path starts at the real directory returned by
+/// [`running_sdk_dir`]. A package path keeps the spelling of the supplied
+/// cache directory. In both cases, resolve custom imports such as
+/// `Sdk.Web.props` relative to [`SdkPaths::root`].
 ///
-/// Failure modes:
+/// See [`SdkResolveError`] for missing SDKs, version mismatches and layouts
+/// the resolver can't interpret. Use [`resolve_sdk`] for projects that can
+/// also import workload SDKs.
 ///
-/// - [`SdkResolveError::VersionNotSatisfied`] when host SDKs are installed
-///   but `spec` admits none of them (the .NET host then runs no build), or
-///   when the host SDK does not ship the name and NuGet has versions of it
-///   but not the one named. `spec` and `available` are the host's, or the
-///   pin and NuGet's versions respectively.
-/// - [`SdkResolveError::NotFound`] when neither serves the name: the
-///   selected host SDK has no `Sdks/{name}/Sdk`, and NuGet is not
-///   consulted or has no version of it.
-/// - [`SdkResolveError::UnsupportedLayout`] if the directory a resolver
-///   serves lacks a regular `Sdk.props` or `Sdk.targets` (MSBuild then
-///   fails the import), NuGet serves a directory that does not exist or one
-///   of the running SDK's own shape, `…/sdk/<x>/Sdks/<y>/Sdk`
-///   (`not_toolset_shaped`), the
-///   NuGet folder NuGet would consult is a relative path, the host's
-///   `sdk/` holds an SDK directory whose name is outside the version
-///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
-///   build reads another directory's files or does not start, an entry
-///   assembly (`dotnet.dll`, `MSBuild.dll`) being no regular file of its own,
-///   or that SDK really lies under another name or outside any `sdk` directory
-///   (`runs_its_own_files`), or its build runs on another root's runtime,
-///   `{dotnet_root}/sdk` leading out of `dotnet_root`
-///   (`runs_on_its_own_root`).
+/// ```
+/// use std::path::Path;
+/// use borzoi_msbuild::{SdkResolution, SdkResolver, locate_dotnet_sdk, observed::Observer};
 ///
-/// The running SDK's copy is returned under the SDK directory's real path,
-/// which is how a build spells it ([`running_sdk_dir`]): the caller tells it
-/// from NuGet's, returned as `nuget_packages_dir.join(lowercased_name)...`
-/// literally, by its shape, `…/sdk/{version}/Sdks/{name}/Sdk`, and not by
-/// `dotnet_root`, which it need not lie in.
-///
-/// ```no_run
-/// use std::path::PathBuf;
-/// use borzoi_msbuild::{locate_dotnet_sdk, parse_fsproj_with_imports};
-///
-/// let dotnet_root = PathBuf::from("/usr/local/share/dotnet");
-/// let nuget = PathBuf::from("/Users/me/.nuget/packages");
-/// let resolver = |name: &str, observer: &borzoi_msbuild::observed::Observer| {
-///     locate_dotnet_sdk(&dotnet_root, Some(&nuget), name, None, None, observer)
+/// let dotnet = Path::new("/usr/local/share/dotnet");
+/// let packages = Path::new("/Users/me/.nuget/packages");
+/// let resolver: &SdkResolver<'_> = &|name: &str, observer: &Observer| {
+///     locate_dotnet_sdk(dotnet, Some(packages), name, None, None, observer)
+///         .map(SdkResolution::from)
 /// };
-/// // pass `Some(&resolver)` to parse_fsproj_with_imports.
 /// # let _ = resolver;
 /// ```
 pub fn locate_dotnet_sdk(
@@ -623,20 +512,21 @@ fn is_safe_sdk_name(name: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
 }
 
-/// Parsed view of a .NET SDK version directory name. Lexicographic
-/// comparison would mis-order `9.0.100` before `10.0.100`; this type
-/// implements `Ord` so the highest-version pick is deterministic.
+/// A version of the .NET SDK or an SDK package.
 ///
-/// Comparison rule (matches the SemVer 2 "stable beats prerelease"
-/// convention, simplified):
+/// Versions compare numerically, so `10.0.100` is newer than `9.0.100`.
+/// For the same numeric version, the release sorts after any prerelease.
+/// The comparison considers each part of a prerelease suffix separately.
 ///
-/// 1. Compare the numeric components element-wise. Missing trailing
-///    components count as zero, so `8.0` < `8.0.1`.
-/// 2. If the numeric components tie, a version *without* a prerelease
-///    suffix is greater than one *with* a suffix. Within prereleases,
-///    fall back to lexicographic comparison of the suffix — good
-///    enough for the LSP's "pick the freshest" need, even though real
-///    SemVer 2 dot-segments the prerelease.
+/// ```
+/// use borzoi_msbuild::SdkVersion;
+///
+/// let early = SdkVersion::parse("9.0.100-preview.2").unwrap();
+/// let late = SdkVersion::parse("9.0.100-preview.10").unwrap();
+/// let release = SdkVersion::parse("9.0.100").unwrap();
+/// assert!(early < late && late < release);
+/// assert_eq!(release.feature_band(), 1);
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SdkVersion {
     numeric: Vec<u64>,
@@ -644,37 +534,32 @@ pub struct SdkVersion {
 }
 
 impl SdkVersion {
-    /// First numeric component, or `0` if the version has none (which
-    /// `parse` never produces but the type permits structurally).
+    /// The first number in the version, such as `9` in `9.0.100`.
     pub fn major(&self) -> u64 {
         self.numeric.first().copied().unwrap_or(0)
     }
 
-    /// Second numeric component, zero-padded if missing.
+    /// The second number in the version, or zero if omitted.
     pub fn minor(&self) -> u64 {
         self.numeric.get(1).copied().unwrap_or(0)
     }
 
-    /// "Feature band" of a .NET SDK version: the third numeric
-    /// component integer-divided by 100. `9.0.100` → band 1.
-    /// `9.0.401` → band 4. `8.0` → band 0 (third component zero-padded).
-    /// Patches within a band share the band but differ in the last
-    /// two digits.
+    /// The third number in the version divided by 100, rounded down.
+    /// For example, `9.0.400` and `9.0.401` both have band number 4.
+    /// A missing third number gives band number 0.
     pub fn feature_band(&self) -> u64 {
         self.numeric.get(2).copied().unwrap_or(0) / 100
     }
 
-    /// True iff the version carries a SemVer prerelease suffix.
+    /// Does the version have a prerelease suffix such as `-preview.1`?
     pub fn is_prerelease(&self) -> bool {
         self.prerelease.is_some()
     }
 
-    /// Parse a directory-name string into a version, or return `None`
-    /// if it doesn't look like a `\d+(\.\d+)*(-.*)?` form. Real .NET
-    /// SDK names always do (`8.0.401`, `9.0.100-preview.1.24101.2`,
-    /// `9.0.100-rc.2.24474.11`), so a stricter parse would be no
-    /// better. Non-matching directories — `NuGetFallbackFolder`,
-    /// hidden files — are filtered out by returning `None`.
+    /// Read a version such as `8.0.401` or `9.0.100-rc.2.24474.11`.
+    /// Returns `None` for an invalid numeric component or prerelease suffix.
+    /// Trailing zero components don't affect the version. For example, `8.0`
+    /// and `8.0.0` both display as `8`.
     pub fn parse(name: &str) -> Option<SdkVersion> {
         let (numeric_part, prerelease) = match name.split_once('-') {
             Some((head, tail)) => (head, Some(tail.to_owned())),
@@ -739,12 +624,7 @@ impl SdkVersion {
 }
 
 impl std::fmt::Display for SdkVersion {
-    /// Round-trips a `SdkVersion` to the directory-name form
-    /// `parse` accepts. Trailing-zero stripping in `parse` means
-    /// `parse("8.0.0")` produces the same `SdkVersion` as
-    /// `parse("8.0")` and `Display` prints `"8.0"` — by design,
-    /// since the two refer to the same on-disk SDK and we want
-    /// equality and printed form to agree.
+    /// Format a version without redundant trailing zero components.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut first = true;
         for n in &self.numeric {
@@ -838,14 +718,15 @@ pub mod version_spec;
 // module's scope.
 pub mod global_json;
 
-/// Workload locator SDK resolution (Stage B of
-/// `docs/completed/sdk-chain-exactness-plan.md`).
+/// Find the directories to import for workloads installed with the .NET SDK.
 pub mod workloads;
 
-/// Locator-aware resolution entry point: the workload locator names
-/// route to [`workloads::resolve_workload_locator`] against the SDK the
-/// spec selects ([`running_sdk_dir`]); every other name is
-/// [`locate_dotnet_sdk`]'s, wrapped as a single-root [`SdkResolution`].
+/// Resolve a project SDK or workload import. For an ordinary SDK this
+/// returns [`SdkResolution::Single`] with the result of [`locate_dotnet_sdk`].
+///
+/// For a workload locator, [`workloads::resolve_workload_locator`] looks
+/// up the import directories for the SDK selected by `spec`. An empty
+/// [`SdkResolution::Roots`] means there's nothing to import.
 pub fn resolve_sdk(
     dotnet_root: &Path,
     nuget_packages_dir: Option<&Path>,
@@ -870,16 +751,13 @@ pub fn resolve_sdk(
     .map(SdkResolution::from)
 }
 
-/// The version of `sdk_name` that [`resolve_sdk`] looks for in the NuGet
-/// package folder: its per-import `Name/Version` pin, else its
-/// `msbuild-sdks` entry (NuGet's MSBuild SDK resolver has no other version
-/// source). `None` when it has neither, when the per-import version does not
-/// parse (which [`locate_dotnet_sdk`] rejects outright), or when the name is
-/// a workload locator (which never reaches NuGet). Then the resolution reads
-/// no NuGet package folder at all: [`resolve_sdk`] answers the same whatever
-/// folder it is handed, `None` included, so a caller that cannot say which
-/// folder NuGet would use need decline only the names this returns `Some`
-/// for.
+/// Which package version would [`resolve_sdk`] look for if it needed NuGet?
+///
+/// A version in `sdk_name` takes precedence over the `msbuild-sdks` map.
+/// Returns `None` for a workload locator, a malformed version or a name
+/// without a version in either place. In those cases [`resolve_sdk`] won't
+/// read the package directory. `Some` means it might need that directory,
+/// since the installed SDK may already supply the requested files.
 pub fn nuget_package_version(
     sdk_name: &str,
     msbuild_sdks: Option<&std::collections::BTreeMap<String, SdkVersion>>,
@@ -893,25 +771,21 @@ pub fn nuget_package_version(
     }
 }
 
-/// The directory of the SDK a build started from `dotnet_root` under `spec`
-/// runs, by its real path. hostfxr selects the entry `{dotnet_root}/sdk/{version}`
-/// (the highest installed version when unconstrained): `host_sdk_versions`,
-/// selected by version alone, as [`locate_dotnet_sdk`] selects it. The build
-/// then goes by where that entry really lies: MSBuild spells each of the SDK's
-/// files by it, and the workload resolver takes from it the install whose
-/// workloads it reads. The two paths differ where a link is on the way, as in
-/// Nix's combined .NET, whose every `sdk/{version}` links to an install of its
-/// own. The directory is always an `sdk/{version}` too, under the name hostfxr
-/// selected it by, or this declines (`runs_its_own_files`).
+/// Find the real directory of the .NET SDK that would run the build.
+/// With no `spec` the resolver selects the highest installed version,
+/// including prereleases. For `sdk.paths` in `global.json`, check the
+/// roots in order.
 ///
-/// Across a `global.json`'s `sdk.paths`, hostfxr runs from the first root
-/// where this is `Ok` (`sdk_paths_root_choice_diff`). No installed version
-/// at all is `NotFound`; installed versions all rejected by the spec is
-/// `VersionNotSatisfied` with the sorted available list, matching ordinary
-/// SDK resolution's diagnostic split. A selected directory whose build reads
-/// another directory's files, or does not start, is `UnsupportedLayout`
-/// (`runs_its_own_files`), and so is any selection where `{dotnet_root}/sdk`
-/// leads out of `dotnet_root` (`runs_on_its_own_root`).
+/// For example, a Nix installation can link `sdk/10.0.100` to an SDK in a
+/// different installation. The returned directory is the link's target.
+/// Use this path to locate the SDK's own files and workloads.
+///
+/// Returns [`SdkResolveError::NotFound`] if the root has no SDKs and
+/// [`SdkResolveError::VersionNotSatisfied`] if none satisfies `spec`.
+/// [`SdkResolveError::UnsupportedLayout`] means the resolver can't confirm
+/// the selected SDK will run its own files. This includes a link from
+/// `dotnet_root/sdk` outside the root, a version directory that resolves to
+/// a different version, and missing or redirected entry assemblies.
 pub fn running_sdk_dir(
     dotnet_root: &Path,
     spec: Option<&VersionSpec>,

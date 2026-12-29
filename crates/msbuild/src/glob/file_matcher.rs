@@ -1,46 +1,19 @@
-//! A port of MSBuild's file matcher (`src/Framework/Utilities/FileMatcher.cs`
-//! of MSBuild 18.9, the `vs18.9` branch, which the installed SDK carries): the
-//! walk a glob include is expanded by, and the regular expressions it and
-//! `FileSpecMatcherTester` match paths with.
+//! Match MSBuild file patterns against a directory listing supplied by the
+//! caller. This module performs no filesystem queries. The caller checks
+//! the directory returned by [`FileSpec::probe`], passes the result to
+//! [`FileSpec::search`] and supplies the [`Listing`] for [`get_files`].
 //!
-//! Everything here is pure. The walk reads the file system only through a
-//! [`Listing`] the caller took beforehand, and the one existence question
-//! `GetFileSearchData` asks of a spec's fixed directory is answered by the
-//! caller too ([`FileSpec::probe`], then [`FileSpec::search`]).
+//! The function names follow MSBuild 18.9's `FileMatcher.cs` so you can
+//! compare the two implementations. [`is_match`] compares file names using
+//! ASCII case folding. [`FileSpecRegex`] handles the patterns that depend
+//! on the build's [`Culture`]. For example, a case-insensitive regular
+//! expression can distinguish `i` from `I` in Turkish.
 //!
-//! The port follows the source's structure function by function, keeping its
-//! names, so a reading of one can be checked against the other:
-//!
-//! - [`is_match`] is `FileMatcher.IsMatch`, the name matcher that folds ASCII
-//!   case on every culture, ported loop for loop, its tail check included.
-//! - [`FileSpecRegex`] is `RegularExpressionFromFileSpec` as a token list over
-//!   the few constructs it emits (`[^/\\]*`, `.`, `[/\\]+`, `LeftDirs`,
-//!   `MiddleDirs`, and the trailing-dot forms), matched with the case
-//!   equivalence of the build's culture as a parameter ([`Culture`]): a .NET
-//!   regular expression that ignores case keeps `i` and `I` apart under a
-//!   Turkish culture.
-//! - [`FileSpec`] is `GetFileSpecInfo` and `GetFileSearchData`.
-//! - [`get_files`] is `GetFilesImplementation`, which places each exclude
-//!   against the include's walk root (the three base-directory branches), and
-//!   `GetFilesRecursive` with `GetFilesRecursiveStep`, `excludeNextSteps` and
-//!   `searchesToExcludeInSubdirs`.
-//!
-//! Path strings are compared and built as .NET builds them on a Unix host:
-//! `Path.Combine`, `Path.Join`, `Path.GetFileName` (whose only separator is
-//! `/`), and the file matcher's own `Normalize`. Specs reach this module with
-//! their backslashes already turned to `/`, as `FileUtilities.FixFilePath`
-//! does.
-//!
-//! The walk filters each listing as the evaluation context's cache has the
-//! file matcher filter it: listed without a pattern, then by
-//! `IsFileNameMatch`, so neither the host's own pattern matching nor the
-//! Linux-only branch of `GetFilesForStep` decides anything, and the walk is
-//! the same on every host.
-//!
-//! What the port leaves to its caller: the symbolic-link skip at the head of
-//! `GetFilesRecursive` (every file carries the link it was found through, if
-//! any, and the caller declines where that could matter), and
-//! `GetLongPathName`'s short-name lookup of a `~` segment.
+//! The caller supplies Unix-style paths with separators converted to `/`.
+//! [`get_files`] applies exclusions relative to the start of the search.
+//! It reports which matches came through a symlink so the caller can decide
+//! whether MSBuild might skip those files. The caller also handles possible
+//! Windows short names containing `~`.
 
 use super::{is_legal_filespec, split_filespec};
 

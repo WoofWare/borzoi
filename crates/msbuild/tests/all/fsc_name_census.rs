@@ -1,5 +1,6 @@
-//! How much of a real corpus [`borzoi_msbuild::fsc::compiled_assembly_name`]
-//! commits for, and why it declines the rest: a report, not a gate.
+//! Report how often [`borzoi_msbuild::fsc::compiled_assembly_name`] can
+//! determine the assembly name for a real project and why it sometimes
+//! can't. These counts don't affect whether the tests pass.
 //!
 //! Every `.fsproj` under the directories `BORZOI_FSC_NAME_CENSUS_ROOTS`
 //! (colon-separated; `bin/`, `obj/` and hidden directories skipped) is

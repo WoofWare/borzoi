@@ -1,29 +1,9 @@
-//! `global.json` discovery and parsing.
+//! Find and read `global.json`.
 //!
-//! .NET's SDK resolver searches upward from the working directory for
-//! the nearest `global.json` and uses its `sdk` block to constrain
-//! which installed SDK is selected. The same file's `msbuild-sdks`
-//! map separately pins specific Project SDK package versions for
-//! `<Import Sdk="…"/>` resolution. This module covers all of:
-//!
-//! - [`find_global_json`] walks upward from a starting directory.
-//! - [`parse_global_json`] parses the (JSONC-flavoured) text into a
-//!   schema-shaped [`GlobalJson`] document carrying both the `sdk`
-//!   block (as [`GlobalJsonSettings`]) and the `msbuild-sdks` map.
-//! - [`GlobalJsonSettings::into_spec`] applies the per-host defaults and
-//!   produces a [`VersionSpec`] the SDK resolver can apply.
-//!
-//! `global.json` is officially JSONC: standard JSON plus `//` line
-//! comments and `/* … */` block comments. Real-world files routinely
-//! carry comments. The parser here strips comments first, then walks
-//! a minimal AST big enough to extract the keys we care about:
-//! `sdk.version`, `sdk.rollForward`, `sdk.allowPrerelease`, `sdk.paths`, and the
-//! `msbuild-sdks` object of `Name → Version` pins. `sdk.errorMessage` is
-//! read only for its kind, which the .NET host validates: a value that is
-//! neither a string nor `null` refuses the file, as the host discards it.
-//! The host reads those `sdk` fields by their exact case and ignores every
-//! other name, as does this (`tests/all/global_json_host_field_diff.rs`). Other
-//! fields (`tools`, `projects`, …) are tolerated and ignored.
+//! The `sdk` object controls which .NET SDK runs the build. The separate
+//! `msbuild-sdks` map can specify the versions of project SDKs restored
+//! from NuGet. The workload resolver also reads settings from this file,
+//! but uses different parsing rules.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,100 +12,56 @@ use super::SdkVersion;
 use super::version_spec::{RollForward, VersionSpec};
 use crate::observed::{self, Observer};
 
-/// Parsed view of a `global.json` document as a whole. `sdk` carries
-/// the `sdk` block (or `None` if absent / set to `null`).
-/// `msbuild_sdks` carries the top-level `msbuild-sdks` map of
-/// `Name → Version` pins — see [`parse_global_json`] for the schema.
-/// An empty map represents either an absent or empty `msbuild-sdks`
-/// key; the parser does not distinguish those (`msbuild-sdks: null` is
-/// also folded into "empty").
-///
-/// Ordering: `msbuild_sdks` is a `BTreeMap` so iteration is
-/// deterministic by SDK name. The SDK resolver only ever does point
-/// lookups, but the deterministic order makes round-trip serialisation
-/// and test failure output stable.
+/// The SDK settings read from a `global.json` file. See [`parse_global_json`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlobalJson {
+    /// Which .NET SDK to use. A missing or null `sdk` gives `None`. An empty
+    /// object gives `Some` with no explicit settings.
     pub sdk: Option<GlobalJsonSettings>,
+    /// Exact NuGet package versions by project SDK name, in name order.
+    /// Missing, null and empty maps all give an empty result.
     pub msbuild_sdks: BTreeMap<String, SdkVersion>,
-    /// What MSBuild's workload manifest provider reads of this document
-    /// through its own parser (`SdkDirectoryWorkloadManifestProvider.GlobalJsonReader`):
-    /// see [`GlobalJsonWorkloads`].
+    /// What the workload resolver can use from this file. Check this separately
+    /// even when the other settings parsed successfully.
     pub workloads: GlobalJsonWorkloads,
 }
 
-/// One entry of the `sdk.paths` array from a `global.json`.
-///
-/// `paths` was added in .NET 10 to point the host at extra SDK install
-/// roots (typically a repo-local build under `artifacts/`). The .NET
-/// host treats the literal token `"$host$"` as a request to also
-/// consult the regular host install at that ordinal position; any
-/// other entry is a path string (relative to the `global.json`
-/// directory, or absolute).
-///
-/// The parser keeps the [`Relative`] payload as the raw JSON string.
-/// Joining against the `global.json` directory is the consumer's job
-/// — this crate doesn't know where the document lives on disk, and
-/// resolving here would lose information the LSP layer needs (e.g.
-/// which entry was `$host$`-substituted, for diagnostics).
-///
-/// [`Relative`]: SdkPathEntry::Relative
+/// One .NET installation to search for an SDK, in the order given by
+/// `sdk.paths` in `global.json`. For example, `[".dotnet", "$host$"]`
+/// searches a local installation before the one containing the .NET host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SdkPathEntry {
-    /// The literal `"$host$"` token, exact case. Resolves at the
-    /// consumer's discretion to the host SDK install location.
+    /// The exact string `"$host$"`. Use the installation containing the host.
     Host,
-    /// Any other non-empty string. Treated opaquely at the parser
-    /// layer; the consumer joins it against the `global.json`
-    /// file's directory to produce a `PathBuf`.
+    /// Any other string, including an absolute path. Resolve relative
+    /// paths against the directory containing `global.json`. An empty
+    /// string names that directory itself.
     Relative(String),
 }
 
-/// Parsed view of the `sdk` block of a `global.json` file. All four
-/// fields are optional in the JSON; absent fields stay `None` here and
-/// the per-host default fills them in at [`Self::into_spec`].
-///
-/// We deliberately do *not* fold the host default into this struct.
-/// The parser is policy-free; the shell that picked the host
-/// (CLI vs VS) provides the default at conversion time.
-///
-/// `paths` is the .NET 10 multi-root extension — see [`SdkPathEntry`].
-/// `None` means the field was absent or `null` (use the host install
-/// only). `Some(vec)` carries the explicit list, including the empty
-/// list as an opt-out (no usable SDK roots).
+/// Settings from the `sdk` object in `global.json`. Missing and null fields
+/// give `None`. Use [`Self::into_spec`] to apply host defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GlobalJsonSettings {
+    /// The requested .NET SDK version.
     pub version: Option<SdkVersion>,
+    /// How to choose among eligible installed versions.
     pub roll_forward: Option<RollForward>,
+    /// Whether the file explicitly permits or excludes prerelease versions.
     pub allow_prerelease: Option<bool>,
+    /// The installation directories to search. `None` means to use the host
+    /// installation alone. An explicit empty list leaves nowhere to search.
     pub paths: Option<Vec<SdkPathEntry>>,
 }
 
 impl GlobalJsonSettings {
-    /// Apply per-host defaults and produce a [`VersionSpec`].
+    /// Build a version requirement using the host's prerelease setting
+    /// when `sdk.allowPrerelease` is absent. An explicit prerelease version
+    /// always allows prereleases.
     ///
-    /// `host_default_allow_prerelease` is the host policy fallback (the
-    /// CLI host passes `true`, the VS host passes `false`). The JSON's
-    /// own `allowPrerelease` overrides it; a prerelease pin further
-    /// overrides both inside [`VersionSpec::with_version`].
-    ///
-    /// When `version` is `Some` and `rollForward` was absent in the
-    /// JSON, .NET defaults to `Patch` — exact pin preferred, rolling
-    /// forward to a higher patch in the same feature band only when
-    /// the exact pin isn't installed. See
-    /// <https://learn.microsoft.com/dotnet/core/tools/global-json>.
-    /// Note: this is *not* `LatestPatch`, which would happily prefer
-    /// `9.0.105` over an installed `9.0.100` pin.
-    ///
-    /// When `version` is `None`, `rollForward` is meaningless to .NET
-    /// (it picks the latest installed); we honour that by returning a
-    /// pinless [`VersionSpec::any_version`] regardless of any
-    /// `rollForward` value the in-memory struct happens to carry.
-    /// Note that [`parse_global_json`] rejects JSON shapes where this
-    /// arises (rollForward without version) — the
-    /// `roll_forward = Some(_), version = None` shape is only
-    /// reachable by hand-constructing the struct, in which case we
-    /// remain forgiving rather than panic.
+    /// With a version, the default policy is [`RollForward::Patch`]. Without
+    /// one, this returns [`VersionSpec::any_version`]. Save [`Self::paths`]
+    /// before calling this method if you also need the search directories.
     pub fn into_spec(self, host_default_allow_prerelease: bool) -> VersionSpec {
         let allow_prerelease = self
             .allow_prerelease
@@ -141,65 +77,41 @@ impl GlobalJsonSettings {
     }
 }
 
-/// Reasons [`parse_global_json`] can refuse to produce settings. The
-/// caller is expected to surface this to the user (an
-/// `SdkVersionNotSatisfied`-adjacent diagnostic would be misleading —
-/// the failure is in the *config*, not in version selection).
+/// Why [`parse_global_json`] couldn't interpret a file. Some errors describe
+/// limits of this parser. The .NET host may accept the same input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlobalJsonError {
-    /// JSON syntax error: unterminated string, missing comma, etc.
-    /// `position` is a byte offset into the original text (before
-    /// comment stripping) only as a best-effort hint; exact position
-    /// tracking through the comment stripper is not worth the
-    /// complexity for the LSP's purposes.
+    /// The document couldn't be parsed. `position` is an approximate byte
+    /// offset and may differ from the original offset after removing comments.
     Syntax { message: String, position: usize },
-    /// `sdk.version` was present but is not a pin discovery models: a strict
-    /// three-component `major.minor.patch[-prerelease]`, each number ASCII
-    /// digits with no sign and no leading zero, at most `i32::MAX`, and a
-    /// patch of at least 100. A prerelease is dot-separated non-empty
-    /// identifiers of lower case ASCII letters, digits and hyphens, and an
-    /// identifier of digits alone is held to the same rules as the numbers.
-    /// `SdkVersion::parse` is looser, since it doubles as the directory-name
-    /// reader.
+    /// The resolver can't safely select an SDK for this `sdk.version`.
+    /// It supports `major.minor.patch` with an optional `-prerelease` suffix.
+    /// The patch must be at least 100. All numbers must be unsigned ASCII
+    /// decimal values at most `i32::MAX` without leading zeroes.
     ///
-    /// It makes no claim about the .NET host. The host refuses many of these
-    /// pins (a sign, a leading zero, `8.0.0.0`) and takes some (build
-    /// metadata, a part past 2³², which it wraps, or `8.0.99` rolled
-    /// forward); either way, the file declines rather than select an SDK the
-    /// host may not run.
+    /// Separate prerelease identifiers with dots. Each must contain at least
+    /// one lowercase ASCII letter, digit or hyphen and no other characters.
+    /// A digits-only identifier follows the same rules as the other numbers.
+    /// [`SdkVersion::parse`] accepts a wider range of version strings.
     UnmodelledVersion(String),
-    /// `sdk.rollForward` was present but didn't name a policy. .NET's
-    /// nine documented values are matched case-insensitively
-    /// (`latestPatch`, `latestMajor`, …); anything else lands here.
+    /// The value of `sdk.rollForward` didn't match any [`RollForward`]
+    /// policy, even ignoring case.
     InvalidRollForward(String),
-    /// `sdk.rollForward` was specified without `sdk.version`. The eight
-    /// policies that constrain selection around a requested version
-    /// (`disable`, `patch`, `feature`, `minor`, `major`, `latestPatch`,
-    /// `latestFeature`, `latestMinor`) all require a version to anchor
-    /// the comparison. .NET rejects this combination; the only
-    /// rollForward policy that is meaningful version-less is
-    /// `latestMajor` (it means "pick the freshest installed", which is
-    /// the no-version default anyway).
+    /// The file sets `sdk.rollForward` without specifying `sdk.version`.
+    /// Only `latestMajor` works without a version.
     RollForwardRequiresVersion(RollForward),
-    /// A typed field had the wrong JSON type — e.g. `sdk.version` was a
-    /// number instead of a string, `sdk.allowPrerelease` was a string
-    /// instead of a bool, or `sdk` itself wasn't an object.
+    /// A field had the wrong JSON type. For example, `sdk.allowPrerelease`
+    /// must be a boolean when specified.
     InvalidType {
         field: &'static str,
         expected: &'static str,
     },
-    /// An entry of the `msbuild-sdks` map was the wrong JSON type —
-    /// values must be strings naming an SDK version. The `name` is the
-    /// map key, carried so the diagnostic can point at the offending
-    /// entry rather than "somewhere in msbuild-sdks".
+    /// The `msbuild-sdks` entry for `name` must be a version string.
     InvalidMsBuildSdksEntryType {
         name: String,
         expected: &'static str,
     },
-    /// An entry of the `msbuild-sdks` map carried a version string
-    /// that `SdkVersion::parse` refused. Project SDK package versions
-    /// follow NuGet SemVer (e.g. `3.7.134`, `11.0.0-beta.25569.5`) and
-    /// must be parseable for the resolver to use the entry as a pin.
+    /// [`SdkVersion::parse`] couldn't read the package version for `name`.
     InvalidMsBuildSdkVersion { name: String, value: String },
 }
 
@@ -244,28 +156,31 @@ impl std::fmt::Display for GlobalJsonError {
 
 impl std::error::Error for GlobalJsonError {}
 
-/// Parse a `global.json` text into a [`GlobalJson`] document.
+/// Read SDK selection, package versions and workload settings from
+/// `global.json`. A file can specify any combination of these.
 ///
-/// Both top-level keys we care about are optional: a file with neither
-/// `sdk` nor `msbuild-sdks` parses to [`GlobalJson::default`] (no
-/// error). A file with only `msbuild-sdks` populates that field and
-/// leaves `sdk` as `None`; a file with only `sdk` does the inverse.
-/// An empty `sdk` block (`"sdk": {}`) yields
-/// `sdk = Some(GlobalJsonSettings::default())` — the key was present,
-/// even if its body had nothing for us. `sdk: null` is folded into
-/// "absent" to match .NET's tolerance for serialiser-emitted nulls.
+/// ```
+/// use borzoi_msbuild::{parse_global_json, RollForward};
 ///
-/// Strips C-style line/block comments before parsing, matching the
-/// JSONC behaviour of .NET's `System.Text.Json` consumer. UTF-8 BOM
-/// at the start of input is tolerated.
+/// let file = parse_global_json(r#"{
+///     "sdk": { "version": "9.0.100" },
+///     "msbuild-sdks": { "Microsoft.Build.NoTargets": "1.0.80" }
+/// }"#).unwrap();
+/// let spec = file.sdk.unwrap().into_spec(true);
+/// assert_eq!(spec.version().unwrap().to_string(), "9.0.100");
+/// assert_eq!(spec.roll_forward(), RollForward::Patch);
+/// assert_eq!(file.msbuild_sdks["Microsoft.Build.NoTargets"].to_string(), "1.0.80");
+/// ```
 ///
-/// The host reads the file with rapidjson, and discards the whole file
-/// where rapidjson refuses it, so the document is held to a domain
-/// rapidjson accepts: no form feed (which rapidjson does not skip as
-/// whitespace) and no NUL anywhere, comments included, and each number's
-/// integer digits and positive exponent adding up to at most 300. Any
-/// other document is a [`GlobalJsonError::Syntax`], some of which the host
-/// would take.
+/// The parser accepts a leading UTF-8 byte order mark and JSON with line
+/// or block comments. Field names for host SDK selection are case-sensitive.
+/// Unknown fields are ignored. The result can contain
+/// [`GlobalJsonWorkloads::Unmodelled`] if the workload reader might
+/// interpret the file differently.
+///
+/// This parser rejects form feeds and NULs even inside comments. It also
+/// rejects numbers for which the integer digit count plus any positive
+/// exponent exceeds 300. See [`GlobalJsonError`] for other restrictions.
 pub fn parse_global_json(text: &str) -> Result<GlobalJson, GlobalJsonError> {
     if let Some(position) = text.find(['\u{c}', '\0']) {
         return Err(GlobalJsonError::Syntax {
@@ -376,29 +291,22 @@ pub(super) fn parse_strict_json(text: &str, comments: Comments) -> Option<JsonVa
     Some(value)
 }
 
-/// What MSBuild's workload manifest provider reads of a `global.json`
-/// (`SdkDirectoryWorkloadManifestProvider.GlobalJsonReader`, dotnet/sdk): a
-/// workload set version to pin (`sdk.workloadVersion`), and whether to prefer
-/// workload sets to loose manifests (`sdk.workloads-update-mode`).
+/// How MSBuild's workload resolver interprets `global.json`. It checks all
+/// `sdk` objects in order and ignores ASCII case in property names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum GlobalJsonWorkloads {
-    /// What the reader reads: the last `workloadVersion` string under any
-    /// `sdk` key, and the update mode the last `workload-set` or
-    /// `manifests` string chose (`None` when neither appears, as another
-    /// string leaves it).
+    /// The last `workloadVersion` string and the last recognised update
+    /// mode. `use_workload_sets` is `Some(true)` for `workload-set`,
+    /// `Some(false)` for `manifests` and `None` if neither appears.
     Reads {
         workload_version: Option<String>,
         use_workload_sets: Option<bool>,
     },
-    /// No `global.json` governs the evaluation, or none says anything to the
-    /// workload reader.
+    /// No file applies, or the file has no workload settings.
     #[default]
     Silent,
-    /// A document the reader throws on (a non-object `sdk`, a non-string
-    /// `workloadVersion` or `workloads-update-mode`, a comment between a
-    /// property's name and its colon), or one it may not read as we do (a
-    /// comment or a long token in a document over 4096 bytes, or a key outside
-    /// ASCII, which its ordinal-case-insensitive match may fold differently).
+    /// The workload reader could reject the file or interpret it differently.
+    /// For example, a non-string `workloadVersion` prevents reliable selection.
     Unmodelled,
 }
 
@@ -520,12 +428,9 @@ fn parse_sdk_block(
             if super::uppercase_prerelease(s) {
                 return Err(unmodelled());
             }
-            // .NET SDK feature bands start at `x.y.100`. Versions like
-            // `8.0`, `8.0.0`, or `8.0.99` are syntactically parseable but
-            // can't refer to any real installed SDK, so the .NET host
-            // rejects them at `global.json` parse time and we mirror that
-            // — surfacing the error here is much friendlier than a later
-            // `SdkVersionNotSatisfied` against an unreachable spec.
+            // The first SDK feature band starts at x.y.100. The host can
+            // roll a request for x.y.99 forward, but that case falls outside
+            // the range of pins this resolver supports.
             if parsed.feature_band() == 0 {
                 return Err(unmodelled());
             }
@@ -704,43 +609,28 @@ fn parse_msbuild_sdks(
     Ok(out)
 }
 
-/// A `global.json` entry that is no regular file, met before any regular one
-/// on the walk up from a project: the readers of `global.json` part over it,
-/// so [`find_global_json`] cannot say which file governs.
-///
-/// hostfxr, which picks the SDK, takes any entry `stat` succeeds on: a
-/// directory or a socket ends its walk, and then it ignores the file and runs
-/// the newest SDK, while a dangling link or a link loop it passes over to the
-/// next ancestor. The .NET CLI's own reader then fails on a dangling link or a
-/// socket (CLR `File.Exists` finds them), and a FIFO stops both for good.
-/// `global_json_lookup_diff` measures hostfxr's walk; the managed readers
-/// inside MSBuild (NuGet's `msbuild-sdks`, the workload resolver) are not
-/// measured.
-///
-/// It is also undecided where the walk from the project's directory as
-/// written and the walk from its physical directory reach different files:
-/// the host walks up from its working directory, which the kernel reports
-/// with every symlink resolved, so a project reached through a link may be
-/// governed by a `global.json` the written walk never meets
-/// (`global_json_lookup_diff`'s symlink dimension).
+/// The resolver couldn't tell which `global.json` the build would use.
+/// For example, a symbolic link can lead to a directory with different
+/// ancestors and therefore a different `global.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndecidedGlobalJson {
-    /// The entry named `global.json`: the one the written walk found, or
-    /// else the one the physical walk found.
+    /// The entry found using the path as supplied, or the entry found
+    /// after following links if the first search found nothing.
     pub path: PathBuf,
-    /// Why no file can be named.
+    /// Why the search couldn't give a definite answer.
     pub reason: Undecided,
 }
 
-/// Why [`find_global_json`] names no file.
+/// Why [`find_global_json`] couldn't identify a configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Undecided {
-    /// The entry is no regular file.
+    /// An entry named `global.json` exists but isn't a regular file or a
+    /// link to one. The .NET host and SDK can disagree on how to treat it.
     NotRegular,
-    /// The walks from the written and the physical directory reach
-    /// different `global.json` entries, or the same file from different
-    /// directories (against which `sdk.paths` resolve): each walk's entry,
-    /// `None` where it found none.
+    /// The searches from the supplied and resolved directories found
+    /// different entries. `None` means that search found nothing.
+    /// Even two links to one file can disagree if they're in different
+    /// directories because relative `sdk.paths` entries use that directory.
     WalksDisagree {
         written: Option<PathBuf>,
         physical: Option<PathBuf>,
@@ -776,20 +666,14 @@ impl std::fmt::Display for UndecidedGlobalJson {
 
 impl std::error::Error for UndecidedGlobalJson {}
 
-/// Search upward from `start_dir` for a `global.json` file. Returns
-/// the on-disk path of the nearest one (closest ancestor wins), or
-/// `None` if no ancestor contains the file.
+/// Look for `global.json` in `start_dir` and then each parent directory.
+/// Pass a rooted directory. The project directory itself is a good starting
+/// point when that's where the build runs.
 ///
-/// `start_dir` is treated as the first candidate (matching .NET's
-/// behaviour where a `global.json` next to the project applies). The
-/// path is not canonicalised; callers that need stable identity should
-/// canonicalise the input first. It must be rooted, as
-/// [`find_global_json_from`] says.
-///
-/// A regular file, or a link to one, is found; an ancestor where nothing is
-/// named `global.json` (where `lstat` fails) is passed over, as hostfxr's
-/// `stat` and CLR `File.Exists` both pass over it. Anything else there is
-/// [`UndecidedGlobalJson`]. Every probe goes through `observer`.
+/// Returns the nearest regular file or link to one, using the path as
+/// supplied. Returns `Ok(None)` when no entry was found. An entry of another
+/// kind, or a different result after resolving links in `start_dir`, gives
+/// [`UndecidedGlobalJson`]. The search records its queries in `observer`.
 pub fn find_global_json(
     start_dir: &Path,
     observer: &Observer,
@@ -797,19 +681,15 @@ pub fn find_global_json(
     find_global_json_from(start_dir, start_dir, observer)
 }
 
-/// [`find_global_json`] for a caller that walks a lexically normalised
-/// directory (`..` collapsed by spelling): the written walk starts at
-/// `start_dir`, and the physical walk at `physical_from`, the same directory
-/// as the build is handed it, canonicalised. Collapsing `..` by spelling
-/// drops a symlink the `..` climbs out of (`view/link/../b` is `real/b` where
-/// `view/link` links to `real/app`), so the physical start must come from
-/// the original spelling.
+/// Use [`find_global_json`] with separate paths for the two searches.
+/// Pass a rooted, lexically normalised path as `start_dir` and the original
+/// build directory as `physical_from`. This function resolves symbolic links
+/// in the original path. If that fails, only the first search is used.
 ///
-/// `start_dir` must be rooted. A relative one's written walk follows only the
-/// directories its spelling names, so the two walks may disagree, and the
-/// lookup decline ([`Undecided::WalksDisagree`]), where a rooted spelling
-/// would answer. With no `global.json` on either walk it answers `None`, as a
-/// rooted spelling does.
+/// For example, suppose `/view/link` points to `/real/app`. Simplifying
+/// `/view/link/../b` on paper gives `/view/b`. Following the link first
+/// gives `/real/b`. Pass `/view/b` and `/view/link/../b` so this function
+/// can detect a disagreement about which `global.json` governs the build.
 pub fn find_global_json_from(
     start_dir: &Path,
     physical_from: &Path,

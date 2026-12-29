@@ -1,26 +1,10 @@
-//! Differential tests: our `$(…)` property-value expansion
-//! ([`substitute`](borzoi_msbuild::test_support::substitute)) vs the real
-//! MSBuild evaluator via the `tools/msbuild-condition-oracle` `expand` op.
+//! Check expansion of `$(...)` expressions against MSBuild's `expand`
+//! operation. If `substitute` reports no issues, MSBuild must evaluate
+//! the same body successfully and produce exactly the same string.
 //!
-//! The asserted property is *certain-implies-exact*, the expansion analogue of
-//! the condition differential: whenever our `substitute` reports **zero
-//! issues** it has committed to the expanded string, and MSBuild must produce
-//! that byte-identical string (and not error). Any
-//! [`Issue`](borzoi_msbuild::test_support::Issue) — an undefined reference
-//! or an unsupported expression — withdraws the claim; partiality is the
-//! fail-safe superset over both MSBuild errors and legal-but-unmodelled shapes.
-//! See [`check_expand_certain_implies_exact`](common::check_expand_certain_implies_exact).
-//!
-//! This is Stage 1 of `docs/completed/property-expression-plan.md`: the harness runs
-//! against *today's* string-prefix evaluator. Every D2 row from that plan gets
-//! a corner here, tagged with the verdict today's evaluator lands in —
-//! `Exact` for shapes it already reduces, `Partial` for the ones the general
-//! parser (Stages 2–3) will light up. Those `Partial` rows flip to `Exact` as
-//! their evaluators land; a reviewer sees exactly which corner each stage
-//! turns on.
-//!
-//! Inputs are deterministic (fixed-seed SplitMix64 plus the hand corner list),
-//! and the oracle evaluates in-process, so a failure reproduces exactly.
+//! Hand-written examples distinguish expressions the evaluator must handle
+//! from cases where it can report a partial result. The generated cases
+//! use a fixed seed so the same input can be reproduced.
 
 use crate::common;
 

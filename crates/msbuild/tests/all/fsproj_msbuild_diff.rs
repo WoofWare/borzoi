@@ -1,23 +1,13 @@
-//! Differential test: compare `src/fsproj`'s extracted Compile lists
-//! against `dotnet msbuild -getItem:…` for the same fsproj.
+//! Compare the order of F# source files with the order MSBuild reports.
 //!
-//! MSBuild is the reference implementation. Most fixture tests compare the
-//! raw static `Compile` / `CompileBefore` / `CompileAfter` item lists; the
-//! focused `CompileOrder` test invokes the F# SDK's
-//! `FSharpSourceCodeCompileOrder` target and compares the final effective
-//! `Compile` order.
+//! Most fixtures use `dotnet msbuild -getItem:Compile,CompileBefore,CompileAfter`
+//! to read the three lists separately. To check `CompileOrder` metadata, run
+//! the SDK's `FSharpSourceCodeCompileOrder` target first, then ask for
+//! `-getItem:Compile` to see the final order.
 //!
-//! ## How the test invokes MSBuild
-//!
-//! `dotnet msbuild -getItem:Compile,CompileBefore,CompileAfter <fsproj>`
-//! prints a JSON document with one array per item type; `dotnet msbuild
-//! -target:FSharpSourceCodeCompileOrder -getItem:Compile <fsproj>` prints the
-//! final F# source order. We deliberately run `dotnet` from this crate's
-//! `CARGO_MANIFEST_DIR` (the repo root) rather than from the corpus root.
-//! `global.json` discovery walks upward from the *current working directory*,
-//! and the corpus's `global.json` pins an SDK version that may not be installed
-//! — running from the repo root means MSBuild picks up whichever SDK the
-//! devShell provides.
+//! Run `dotnet` from this crate's directory (`CARGO_MANIFEST_DIR`). It looks
+//! for `global.json` starting in its working directory. Starting inside the
+//! F# corpus could select an SDK outside the development shell.
 //!
 //! We also pass `-p:DISABLE_ARCADE=true`. The F# repo's
 //! `Directory.Build.props` chain imports `Microsoft.DotNet.Arcade.Sdk`

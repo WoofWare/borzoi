@@ -1,16 +1,8 @@
-//! A limit of a test's own on how many links one path may lead through
-//! ([`limit_links_below`]).
+//! Test how a filesystem query behaves when a path follows too many symlinks.
 //!
-//! The kernel's limit cannot be tested near on Linux: a walk it restarts, as
-//! any mount on the machine can make it do, goes on counting from where it had
-//! got to, so a path of more than half as many links as it follows (20 of 40)
-//! can fail at any time. So a test of a path too long by its links has a limit
-//! of its own, well below that half: what is within it always resolves, and
-//! what is not is refused here, with the kernel's error, before the kernel is
-//! asked.
-//!
-//! To count a path's links is to look at each name of it from `/` down, the
-//! directories above the test's own among them, and at nothing beside them.
+//! Use [`limit_links_below`] with a small limit so a test can reproduce the
+//! failure reliably. On Linux a restarted lookup can count the same links
+//! twice, making tests near the kernel limit unreliable.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -19,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, RwLock};
 
-/// The error of a path that leads through too many links.
+/// The OS error code for following too many symbolic links.
 pub const ELOOP: i32 = if cfg!(target_os = "macos") { 62 } else { 40 };
 
 static LIMITS: LazyLock<RwLock<HashMap<PathBuf, usize>>> = LazyLock::new(RwLock::default);
@@ -27,10 +19,16 @@ static LIMITS: LazyLock<RwLock<HashMap<PathBuf, usize>>> = LazyLock::new(RwLock:
 /// no lock.
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
-/// Have every look of [`crate::observed`] at a path spelt below `root` fail with
-/// [`ELOOP`], on any thread, where it leads through more than `limit` links,
-/// until the guard is dropped. A look that begins at a directory held open is
-/// not one of them. `root` is absolute, as every path below it then is.
+/// Until the returned guard is dropped, filesystem queries through
+/// [`crate::observed`] under `root` fail with [`ELOOP`] if they follow more
+/// than `limit` symlinks. The count includes links above `root`.
+///
+/// This applies on every thread. It doesn't affect queries made relative
+/// to an already open directory handle.
+///
+/// # Panics
+///
+/// Panics if `root` isn't absolute or a limit is already in effect there.
 pub fn limit_links_below(root: &Path, limit: usize) -> LinkLimit {
     assert!(root.is_absolute(), "{} is absolute", root.display());
     let other = LIMITS.write().unwrap().insert(root.to_path_buf(), limit);
@@ -54,15 +52,15 @@ impl Drop for LinkLimit {
     }
 }
 
-/// `Err` where a test's limit refuses `path`, its last name followed, as
-/// `stat` and `open` follow it.
+/// Check the limit for a lookup that follows the final symlink, as `open`
+/// and `stat` do.
 pub fn check(path: &Path) -> io::Result<()> {
     check_links(path, true)
 }
 
-/// `Err` where a test's limit refuses the entry at `path`, its last name not
-/// followed, as `lstat` and `readlink` do not: unless a separator or a `.` comes
-/// after it, for which they do.
+/// Check the limit for a lookup of the entry itself, as with `lstat`
+/// or `readlink`. A trailing separator or `/.` forces the lookup to follow
+/// the preceding link.
 pub fn check_entry(path: &Path) -> io::Result<()> {
     let path_bytes = path.as_os_str().as_encoded_bytes();
     let last = path_bytes.rsplit(|&byte| byte == b'/').next();

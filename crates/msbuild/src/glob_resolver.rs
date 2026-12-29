@@ -1,124 +1,35 @@
-//! Filesystem-backed MSBuild glob resolver — the imperative shell around
-//! the pure `crate::glob` matcher.
+//! Expand `Include` and `Exclude` against the filesystem. Pass [`resolve`]
+//! as the [`crate::GlobResolver`] when evaluating a project.
 //!
-//! The evaluator never touches the filesystem to glob (gospel "dependency
-//! rejection"): it routes any globbing/excluding item element through a
-//! caller-supplied [`crate::GlobResolver`]. This module is the resolver
-//! every caller in the workspace passes — the LSP, and the MSBuild
-//! differentials that must test exactly what the LSP runs, the same way
-//! [`crate::resolve_sdk`] is the shipped `SdkResolver`. For each wildcard
-//! fragment it lists the file system below the fragment's walk root, runs
-//! the port of MSBuild's file matcher (`crate::glob::file_matcher`) over that
-//! listing, passes literal fragments through unchanged, and joins everything
-//! in MSBuild's document order.
+//! A literal include contributes its path even if the file doesn't exist.
+//! A wildcard include such as `src/*.fs` contributes the files that match,
+//! sorted without regard to case. Exclusions can remove entries from
+//! either kind of include. See [`SpecFragment::excludes_from_globs`] for
+//! the difference when a wildcard is escaped.
 //!
-//! ## Semantics (pinned against real `dotnet msbuild`)
+//! Results keep the order of the include fragments and preserve duplicates.
+//! For example, if a directory contains `a.fs` and `b.fs`, the list
+//! `a.fs;*.fs` gives `a.fs`, `a.fs` and `b.fs` in that order.
 //!
-//! For each `Include` fragment, in document order:
+//! # When the result is uncertain
 //!
-//! - Fragments arrive split and still escaped ([`SpecFragment`]). Whether
-//!   one is a glob is MSBuild's classification of its escaped text
-//!   ([`SpecFragment::is_wildcard`]), so an escaped `%2a` is a star in a
-//!   filename and `a%2a*.fs` is the literal `a**.fs`; each is decoded here,
-//!   after that, and never split again, so an escaped `%3b` is a `;` in a
-//!   filename.
-//! - A **literal** fragment is emitted regardless of whether the file
-//!   exists (MSBuild passes literal includes through unconditionally); an
-//!   `Exclude` that matches it still removes it, as `FileSpecMatcherTester`
-//!   decides.
-//! - A **wildcard** fragment is expanded as `FileMatcher.GetFiles` expands it:
-//!   the walk from its fixed directory, with the excludes the file matcher is
-//!   handed ([`SpecFragment::excludes_from_globs`]) placed against that walk's
-//!   root, in MSBuild's `OrdinalIgnoreCase` order within the fragment (see the
-//!   `crate::glob` module). The walk root may climb out of the project
-//!   (`../shared/*.fs`) or be absolute (`/opt/lib/*.fs`).
+//! [`GlobDecline`] explains why the resolver couldn't determine the exact
+//! list. For example, files that differ only in case can sort in either
+//! order, and some case-insensitive comparisons depend on the build's culture.
+//! The filesystem determines whether a fixed directory exists with the given
+//! spelling. A recursive `**` search descends at most 64 levels.
 //!
-//! Fragments are concatenated in document order and **not** deduplicated:
-//! MSBuild keeps duplicates from overlapping fragments (e.g. `a.fs;*.fs`
-//! lists `a.fs` twice), and so do we.
+//! Symlinks to files keep the link name. The resolver can visit a symlink
+//! to a directory, but declines if it finds a match through that link or
+//! detects a cycle. MSBuild may skip a linked directory depending on how the
+//! build spells the path, where the link leads and whether the build's
+//! temporary directory is case-sensitive. Supply the project directory as
+//! the build sees it in [`crate::GlobRequest::base_dir`].
 //!
-//! ## Correctness envelope
-//!
-//! The resolver commits a list only when it is MSBuild's list; otherwise it
-//! returns a [`GlobDecline`] and the evaluator marks the item set uncertain.
-//!
-//! - **An allow-list, not a deny-list.** MSBuild's matchers carry Windows
-//!   filename rules, UTF-16 widths and .NET case folding that the port does
-//!   not model in full. Rather than chase each, the resolver commits only
-//!   when every spec it matches against, and every name a glob would match, is
-//!   inside the shape the MSBuild differentials verify
-//!   (`glob::unmodelled_shape`); anything else declines
-//!   ([`GlobDecline::OutsideModelledShape`]), so a shape nobody has checked
-//!   cannot commit a wrong list. Within it, the file matcher's walk and
-//!   regular expressions are ported (`crate::glob::file_matcher`), and
-//!   legality ([`GlobDecline::IllegalFilespec`]) and a drive-enumerating `**`
-//!   ([`GlobDecline::DriveEnumeratingWildcard`]) decline.
-//! - **The file system decides what exists; everything past that ignores
-//!   ASCII case.** The include's fixed directory and each exclude's are looked
-//!   up as written (an exclude whose fixed directory does not exist takes
-//!   nothing), and the directories the walk enters are the ones listed. Names
-//!   are compared by `FileMatcher.IsMatch`, which folds ASCII case on every
-//!   culture, and base directories `OrdinalIgnoreCase`. The regular
-//!   expressions the file matcher and `FileSpecMatcherTester` compare paths by
-//!   ignore case by the build's culture, which is not observable: the
-//!   resolver expands each fragment under the invariant culture and under a
-//!   Turkish one, and declines where they differ
-//!   ([`GlobDecline::CultureDependentCase`]).
-//! - Recursive (`**`) globs descend at most `MAX_GLOB_DEPTH` components
-//!   to bound runaway enumeration; meeting a directory at that depth
-//!   declines ([`GlobDecline::DepthLimit`]).
-//! - Symlinked **files** and **directories** are followed, as MSBuild
-//!   follows them (probed), and listed under the link's name. A link back to
-//!   a directory already on the walk's path is a cycle, which declines
-//!   ([`GlobDecline::SymlinkCycle`]) rather than guess what MSBuild does.
-//! - A glob that selects a file found through a symbolic link to a
-//!   directory (a directory the walk entered through a link, or the walk's
-//!   root being one) declines ([`GlobDecline::SymlinkedDirectory`]). MSBuild's
-//!   `FileMatcher.GetFilesRecursive` lists nothing in a directory that is a
-//!   link whose final target contains it:
-//!   `IsSubdirectoryOf(dir, Directory.ResolveLinkTarget(dir, returnFinalTarget: true).FullName, FileUtilities.PathComparison)`
-//!   (probed on MSBuild 18.9: `src/*/*.fs` skips `src/link` linking to the
-//!   project directory, and `link/*.fs` with `link` linking to it is empty).
-//!   Three inputs decide that, and the walk observes none of them:
-//!   - the link's final target, which .NET resolves *lexically*: each hop's
-//!     text joined to the directory of the path so far, and `..` taking the
-//!     name written before it, link or not. The canonical target the walk
-//!     sees can name a different directory, so no comparison of canonical
-//!     paths decides the rule;
-//!   - the directory's path as the build spells it, every ancestor up to `/`
-//!     included, above the walk's root and above the project directory too,
-//!     where the build's own spelling of the project directory decides;
-//!   - the comparison, `Ordinal` or `OrdinalIgnoreCase` by whether MSBuild's
-//!     probe of `Path.GetTempPath()` finds the build's temp directory
-//!     case-sensitive, so a link to a case variant of an ancestor
-//!     (`/p/src/link -> /P`, or `é` for `É`) is walked by one build and
-//!     skipped by another on the same tree.
-//!
-//!   A glob that only walks through such a directory, selecting nothing
-//!   found there, commits: the rule moves nothing it lists. Whether the
-//!   walk's root is a link is asked of it as [`crate::GlobRequest::base_dir`]
-//!   spells it; a build that spells the project directory through a link
-//!   where `base_dir` has none is outside what the walk sees. Reading each
-//!   link's target (a query `observed` does not make) would let the resolver
-//!   follow the rule wherever the build's spelling of the project directory
-//!   is [`crate::GlobRequest::base_dir`]'s, declining only where the temp
-//!   directory decides.
-//! - **Known boundary: `MSBuildCacheFileEnumerations`.** With that environment
-//!   variable set (non-empty) in the build's process, the file matcher keeps
-//!   every expansion process-wide (`FileMatcher.s_cachedGlobExpansions`)
-//!   until the build manager clears its caches, keyed `OrdinalIgnoreCase` on
-//!   the project directory, the spec and its excludes, and asks the file
-//!   system nothing for a key it holds. Two specs that differ only in case
-//!   (`sub/*.fs`, then `SUB/*.fs`) then share whichever expansion the process
-//!   made first, its spelling included, on a case-sensitive file system as on
-//!   any other; and a file created after an expansion can be missing from
-//!   later ones. What a build process expanded before is state of the build
-//!   that no evaluation here can see, so this is not modelled: the resolver
-//!   answers as a build without the variable does, whose evaluation context
-//!   caches expansions keyed ordinally.
-//! - A literal include meets its excludes ignoring ASCII case on every host,
-//!   as MSBuild's `FileSpecMatcherTester` does, and declines where the
-//!   build's culture would decide a regular expression's verdict.
+//! This resolver assumes the build leaves `MSBuildCacheFileEnumerations`
+//! unset or empty. A build that enables this option can reuse results from
+//! an earlier search in the same process. For example, `sub/*.fs` and
+//! `SUB/*.fs` may then yield the same files even on a case-sensitive volume.
 
 use std::path::{Path, PathBuf};
 
@@ -138,9 +49,9 @@ use crate::glob::{
 /// Maximum number of path components a recursive (`**`) glob descends.
 const MAX_GLOB_DEPTH: usize = 64;
 
-/// Expand one [`GlobRequest`] into the ordered list of absolute paths to
-/// splice as items — exactly MSBuild's list, or a [`GlobDecline`] saying why
-/// it cannot be reproduced. Suitable as a [`crate::GlobResolver`].
+/// Expand one item's includes and exclusions into absolute paths in
+/// MSBuild order. An empty list means nothing matched. A [`GlobDecline`]
+/// means the evaluator can't rely on the list.
 pub fn resolve(req: &GlobRequest<'_>) -> Result<Vec<PathBuf>, GlobDecline> {
     // The project directory as MSBuild spells it, the directory of the
     // project's full path (`.`, `..` and runs of `/` resolved lexically): the
@@ -310,8 +221,12 @@ pub fn resolve(req: &GlobRequest<'_>) -> Result<Vec<PathBuf>, GlobDecline> {
             };
             return Err(GlobDecline::CultureDependentCase { path });
         }
-        // MSBuild may skip a directory these were found through, and would
-        // then list none of them.
+        // FileMatcher.GetFilesRecursive skips a linked directory if its
+        // final target contains the link's path. .NET resolves each hop
+        // lexically, so the canonical path can give the wrong answer
+        // when a symlink precedes "..". FileUtilities.PathComparison
+        // also depends on the build's temporary directory. We can ignore
+        // this uncertainty if no selected file came through such a link.
         if let Some(link) = invariant.iter().find_map(|f| f.link.clone()) {
             return Err(GlobDecline::SymlinkedDirectory { path: link });
         }

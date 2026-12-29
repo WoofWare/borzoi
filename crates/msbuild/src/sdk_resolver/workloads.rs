@@ -1,120 +1,25 @@
-//! Resolution of the two MSBuild **workload locator SDKs** —
-//! `Microsoft.NET.SDK.WorkloadManifestTargetsLocator` and
-//! `Microsoft.NET.SDK.WorkloadAutoImportPropsLocator` — against the
-//! canonical dotnet on-disk layout, under the "resolve identically or
-//! degrade" policy of `docs/completed/sdk-chain-exactness-plan.md` (D2).
+//! Find the directories MSBuild searches when importing workload files.
 //!
-//! In MSBuild these names are claimed by the workload MSBuild SDK
-//! resolver, which returns a *list* of directories; `<Import
-//! Project="P" Sdk="…Locator"/>` then imports `P` relative to each (an
-//! empty list means the import cleanly contributes nothing). The
-//! algorithm here transcribes the authoritative dotnet/sdk sources —
-//! `SdkDirectoryWorkloadManifestProvider.cs` and
-//! `CachingWorkloadResolver.cs` (fetched 2026-07-09) — and was
-//! additionally ground-truthed against `dotnet msbuild -preprocess` on
-//! the nix dotnet 10.0.300 layout (probe record in
-//! docs/completed/sdk-chain-exactness-plan.md):
+//! A workload locator is a special SDK name. For example, an import of
+//! `WorkloadManifest.targets` can bring in one file per installed workload
+//! manifest. `resolve_workload_locator` returns the directories in
+//! import order. Some installations have no matching files.
 //!
-//! * The **primary pass** enumerates every id directory in the *host
-//!   feature band*'s `sdk-manifests/{band}` directory — known-list
-//!   membership is not required there. When a `userlocal` marker
-//!   (`{dotnet}/metadata/workloads/{band}/userlocal`) is present and
-//!   the user-local root has an `sdk-manifests` directory, that root
-//!   participates too and *shadows* the dotnet root for same-named id
-//!   directories. Pack scanning is gated differently: the user root's
-//!   `packs` tree is consulted whenever the marker is present and the
-//!   directory exists, with or without manifests
-//!   (`WorkloadResolver.Create` vs the manifest provider).
-//! * The host band is the host SDK version's `SdkFeatureBand` (`feature_band.rs`): a
-//!   prerelease SDK has its own (`11.0.100-rc.1.26425.128` is band
-//!   `11.0.100-rc.1`, whose directory is `sdk-manifests/11.0.100-rc.1`).
-//! * Ids from `KnownWorkloadManifests.txt` (fallback filename
-//!   `IncludedWorkloadManifests.txt`) that the primary pass did not
-//!   find go through **band fallback**: the *dotnet* manifests root
-//!   only (never the user-local root). Each directory under it is read
-//!   as the feature band its name spells, and looked up under *that*
-//!   band's name (so `11.0.100-rc.1.5` stands for `11.0.100-rc.1`);
-//!   the candidates are the bands below the host band, and the host's
-//!   own release band (so a prerelease host falls back to the release
-//!   it precedes); highest band wins. An id found nowhere is silently
-//!   skipped (`samsung.net.sdk.tizen` on the probed layout).
-//! * Inside an id directory, versioned subdirectories containing
-//!   `WorkloadManifest.json` take precedence over a flat manifest, and
-//!   the **highest version wins** by the provider's own `VersionCompare`
-//!   (`manifest_version.rs`); a directory resolving to no manifest is
-//!   skipped. A hardcoded outdated-id set (and the
-//!   `workloadsets` folder name) is skipped everywhere.
-//! * Import order is known-list line order first, then the remaining
-//!   ids ordinal-case-insensitively alphabetical — this matches the
-//!   observed `-preprocess` import order. The known list is read as
-//!   `File.ReadAllLines` reads it (every non-empty line, untrimmed, split
-//!   at a lone `\r` too); a manifest takes the order of the line spelled
-//!   exactly as its id, while it counts as found against a line spelled in
-//!   any case.
-//! * The targets locator keeps only manifest directories that contain
-//!   `WorkloadManifest.targets`; the auto-import locator returns the
-//!   `{pack}/Sdk` folders of installed SDK-kind packs whose
-//!   `Sdk/AutoImport.props` exists (`GetInstalledWorkloadPacksOfKind`): the
-//!   packs of every resolved manifest in composition order (manifest order,
-//!   then each manifest's packs as its document lists them), an alias
-//!   resolved to the target its `alias-to` names for the first runtime
-//!   identifier of the host SDK's chain that it names, each installed where
-//!   `{root}/packs/{id}/{version}` is a directory under the first pack root
-//!   (the user-local one, then the dotnet root) that has it, and each folder
-//!   once.
+//! The targets locator searches manifests for the running SDK's feature
+//! band and can fall back to other bands for known manifests. A workload
+//! set selected in `global.json` or by the installation can change which
+//! versions apply. Known manifests come first, in the order the SDK lists
+//! them. The remaining IDs follow in alphabetical order, ignoring case.
 //!
-//! * A workload set, selected by `global.json`, by the install state or by
-//!   default from the host band's, overrides the manifests it names, and
-//!   so do the install state's own manifests (`workload_sets.rs`). Every set
-//!   of the host band and of the 8.0.100 baseline band must load, whether
-//!   or not it is selected.
+//! The props locator uses those manifests to find installed SDK packs.
+//! It visits the packs in manifest order and lists each matching `Sdk`
+//! directory once. A user-local installation can take precedence over
+//! a system-wide one.
 //!
-//! These are the rules of every provider from SDK 10.0.100 on. An older one
-//! selects workload sets and orders manifest versions by rules of its own
-//! (`predates_sdk_10`), so on an older host this answers only where neither
-//! difference can matter. SDK 8.0.1xx's differs in more (`is_sdk_8_0_1xx`),
-//! each modelled or declined on. An older SDK, one of the bands between it and
-//! 8.0.400, and .NET 9's first previews follow still other rules, and on such a
-//! host this declines (`host_feature_band`).
-//!
-//! What still degrades with [`SdkResolveError::UnsupportedLayout`]
-//! rather than resolving: a workload set, install state or `global.json`
-//! outside what `workload_sets.rs` certifies (or one that selects a set
-//! that is not installed, or names a manifest that is not; on a host older
-//! than SDK 10.0.100, any that could select anything), an install-state
-//! file when the caller cannot say the build process's architecture, a
-//! `userlocal` marker when the caller supplied no
-//! user-local root (we cannot see what a real build would) or one spelt with a
-//! `.`, a `..`, a doubled separator or bytes that are not UTF-8, a host
-//! SDK version or band directory name outside the spellings
-//! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata or of a band whose rules we do not model, workload
-//! environment overrides, manifest version directories beside each other
-//! whose names `ManifestVersion` does not certify or cannot tell apart (the
-//! reference may throw comparing them, or pick by an order we cannot see), any
-//! directory or known-list file that exists but cannot be enumerated/read (the
-//! real provider throws there; an empty answer would be wrongly
-//! certified as exact), and any file the resolver reads (a known list,
-//! the runtime identifier chain, a flat manifest, or for the auto-import
-//! locator any manifest) that CLR `File.Exists` finds but that is no
-//! regular file: a read of a dangling link or a socket throws, and one of a
-//! FIFO never returns. A targets file that is a special file declines too,
-//! since MSBuild's import of it (and the walk's) would read it, and so does a
-//! relative root, which the resolver takes against a working directory we
-//! cannot see.
-//! The auto-import locator also declines unless the workload resolver
-//! certainly loads every resolved manifest (`manifest::load_manifests`:
-//! the reader's grammar, the localization catalogs, and the composition's
-//! `depends-on` and conflict checks), where an installed SDK pack it would
-//! look up has a version that is no plain path component, where an
-//! `AutoImport.props` it would return is a special file, and where a pack
-//! folder it would return has the running SDK's own shape,
-//! `…/sdk/<x>/Sdks/<y>/Sdk` (`not_toolset_shaped`).
-//!
-//! Every existence probe asks what CLR `File.Exists` answers
-//! (`dotnet_io::file_exists`), which `tools/workload-oracle` grades with a
-//! dangling link, a link loop, a directory, a link to one, a socket and a FIFO
-//! at each probed path (`workload_locator_diff`).
+//! A reliable answer requires a supported SDK and workload layout. For
+//! example, a missing requested workload set, unreadable manifests or an
+//! unsupported SDK version can prevent resolution. In these cases expect
+//! [`SdkResolveError::UnsupportedLayout`], even if some files are available.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -135,8 +40,10 @@ use manifest_version::ManifestVersion;
 
 pub use architecture::{EXECUTABLE_HEADER_BYTES, ProcessArchitecture};
 
+/// The SDK name used to import `WorkloadManifest.targets` from workload manifests.
 pub const WORKLOAD_MANIFEST_TARGETS_LOCATOR: &str =
     "Microsoft.NET.SDK.WorkloadManifestTargetsLocator";
+/// The SDK name used to import `AutoImport.props` from installed SDK packs.
 pub const WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR: &str =
     "Microsoft.NET.SDK.WorkloadAutoImportPropsLocator";
 
@@ -152,41 +59,31 @@ const OUTDATED_MANIFEST_IDS: &[&str] = &[
     "microsoft.net.workload.mono.toolchain",
 ];
 
-/// Whether `sdk_name` is one of the workload locator SDKs (MSBuild SDK
-/// name comparisons are case-insensitive).
+/// Does this SDK name identify either workload locator? The check ignores ASCII case.
 pub fn is_workload_locator(sdk_name: &str) -> bool {
     sdk_name.eq_ignore_ascii_case(WORKLOAD_MANIFEST_TARGETS_LOCATOR)
         || sdk_name.eq_ignore_ascii_case(WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR)
 }
 
-/// Host-supplied workload context. The msbuild crate never reads the
-/// process environment itself (dependency rejection): the shell
-/// snapshots what the real resolver would consult and passes it in.
+/// The environment in which the build resolves workloads. Supply these
+/// values for the build you're modelling. The resolver doesn't read them
+/// from the current process.
 pub struct WorkloadEnvironment<'a> {
-    /// The user-local dotnet root (`{DOTNET_CLI_HOME ?? HOME}/.dotnet`),
-    /// consulted only when the dotnet root carries a `userlocal`
-    /// marker. `None` while the marker is present ⇒ degrade (a real
-    /// build would consult manifests we cannot see).
+    /// The user's `.dotnet` directory under `DOTNET_CLI_HOME` or, if unset,
+    /// `HOME`. Supply an absolute path. If the installation has a `userlocal`
+    /// marker, the resolver needs this directory to check for local workloads.
     pub user_dotnet_root: Option<&'a Path>,
-    /// True when any workload-resolution environment override is set
-    /// (`DOTNETSDK_WORKLOAD_MANIFEST_ROOTS`,
-    /// `DOTNETSDK_WORKLOAD_MANIFEST_IGNORE_DEFAULT_ROOTS`,
-    /// `DOTNETSDK_WORKLOAD_PACK_ROOTS`): those redirect resolution in ways
-    /// we do not model, so their presence degrades.
+    /// Set this if the build sets `DOTNETSDK_WORKLOAD_MANIFEST_ROOTS`,
+    /// `DOTNETSDK_WORKLOAD_MANIFEST_IGNORE_DEFAULT_ROOTS` or
+    /// `DOTNETSDK_WORKLOAD_PACK_ROOTS`. The resolver can't follow these
+    /// overrides and returns an error when this flag is set.
     pub overrides_present: bool,
-    /// What the workload reader reads of the `global.json` governing the
-    /// evaluation (`GlobalJson::workloads`): MSBuild passes the discovered
-    /// `global.json` path into its workload manifest provider, where an
-    /// `sdk.workloadVersion` selects a workload set (or fails the evaluation
-    /// when that set is not installed) and `sdk.workloads-update-mode` opts
-    /// in or out of the default selection.
+    /// Use [`crate::GlobalJson::workloads`] for the file governing this
+    /// build, or [`GlobalJsonWorkloads::Silent`] if there's no file.
     pub global_json: GlobalJsonWorkloads,
-    /// The architecture of the process a build resolves the locators in
-    /// (`RuntimeInformation.ProcessArchitecture`): the install state lives
-    /// under a directory of its name. A host reads it off the `dotnet` muxer
-    /// it builds with ([`ProcessArchitecture::of_executable`]). `None` when
-    /// the caller cannot say, which declines wherever an install-state file
-    /// exists for any architecture.
+    /// The architecture of the `dotnet` process that runs the build.
+    /// See [`ProcessArchitecture::of_executable`]. If this is unknown,
+    /// an architecture-specific install-state file can prevent resolution.
     pub process_architecture: Option<ProcessArchitecture>,
 }
 
@@ -196,26 +93,9 @@ fn unsupported(reason: impl Into<String>) -> SdkResolveError {
     }
 }
 
-/// Enumerate the **subdirectories** of a directory, distinguishing
-/// "absent" from "unreadable". Every upstream scan this mirrors uses
-/// `Directory.GetDirectories`, which returns only directory entries — so a
-/// regular file (`.DS_Store`, a stray manifest-shaped file) is *not* yielded
-/// here: otherwise it would be parsed as a feature band (spurious degrade) or
-/// treated as an id directory that shadows the real dotnet-root manifest.
-///
-/// A missing path (or a non-directory) yields an empty listing — the
-/// dotnet provider guards its enumerations with `Directory.Exists`,
-/// which reports false for those. Any other error (permissions, I/O)
-/// degrades: upstream the enumeration would throw and fail the
-/// evaluation, so treating the directory as empty could certify a
-/// wrong import set as exact. (In the corner cases where CLR
-/// `Directory.Exists` itself swallows the error and skips, degrading
-/// is merely conservative.) Entry-iteration and per-entry type-probe
-/// errors degrade for the same reason. The type probe follows symlinks
-/// (`metadata`, not `file_type`), matching `Directory.GetDirectories`,
-/// which includes a symlink to a directory and excludes one to a file, and
-/// one it cannot follow (dangling, or a loop): to it that is no directory
-/// (`workload_locator_diff` grades it).
+/// List the subdirectories, including links to directories. A missing
+/// directory or a file in its place gives an empty list. Report other
+/// errors so an unreadable directory can't look empty.
 fn read_dir_or_degrade(
     dir: &Path,
     observer: &Observer,
@@ -252,19 +132,22 @@ fn read_dir_or_degrade(
     Ok(dirs)
 }
 
-/// Resolve one locator SDK for a build that runs the SDK in `sdk_version_dir`,
-/// an `{install}/sdk/{version}` spelt by its real path, as
-/// [`super::running_sdk_dir`] answers.
+/// Find the directories for one workload import. Pass a name accepted
+/// by [`is_workload_locator`] and the real SDK directory returned by
+/// [`super::running_sdk_dir`].
 ///
-/// The build knows its SDK by that path alone. Its workload resolver takes the
-/// dotnet root from it, two levels up, and the SDK's version from its last
-/// component, so it reads the workloads of the install its SDK really lies in,
-/// whichever root it was started from, and MSBuild spells them by it, which a
-/// file of theirs sees (`$(MSBuildThisFileDirectory)`). So a path that goes
-/// through a link would read another install's workloads, or spell the right
-/// ones as no build does. `sdk_directory_probe_diff`'s
-/// `a_build_imports_the_workloads_of_the_install_its_sdk_lies_in` asks a real
-/// build.
+/// For example, a `dotnet` installation can link an SDK version to another
+/// installation. The build reads the workloads of the installation that
+/// contains the SDK files. Passing the link to this function would select
+/// the wrong installation.
+///
+/// On success, [`SdkResolution::Roots`] lists the directories in import
+/// order. Resolve the import's `Project` path against each one. An empty
+/// list means the import adds nothing.
+///
+/// # Panics
+///
+/// In debug builds, panics if `sdk_name` isn't a workload locator.
 pub fn resolve_workload_locator(
     sdk_name: &str,
     sdk_version_dir: &Path,
@@ -292,6 +175,9 @@ pub fn resolve_workload_locator(
             sdk_version_dir.display()
         )));
     };
+    // The manifest provider uses the real SDK directory's name as the
+    // version and its grandparent as the installation root. The directory
+    // spelling also affects MSBuildThisFileDirectory in imported files.
     let band = host_feature_band(sdk_version_dir)?;
     let runtime_identifiers = runtime_identifier_chain(sdk_version_dir, observer)?;
     let roots = workload_roots(dotnet_root, &band, env, observer)?;

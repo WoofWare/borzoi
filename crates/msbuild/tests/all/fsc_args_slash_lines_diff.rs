@@ -1,12 +1,12 @@
-//! The typed reading of fsc's arguments
-//! ([`borzoi_oracle_harness::fsc_args::FscArguments`]) held to fsc itself on
-//! the lines whose reading turns on fsc's option table: a `/`-led line that is
-//! no switch (another `/` in it, anywhere after the first), `/X:/path`, which
-//! fsc takes as an option only when one of its options named `X` accepts that
-//! argument, and as a positional argument otherwise; and, as the other side of
-//! that rule, a `/`-led switch (`/out:Other:Part.dll:`, `/nologo`, no other
-//! `/`), which fsc takes as an option whatever its name's length, its argument
-//! everything after the first `:`.
+//! Check that [our parser](borzoi_oracle_harness::fsc_args::FscArguments)
+//! can tell options from file names the same way the F# compiler does.
+//!
+//! For example, the compiler treats `/X:/path` as a positional argument
+//! unless it recognises an option named `X` that accepts `/path`. If the
+//! only slash is the first character, as in `/nologo` or
+//! `/out:Other:Part.dll:`, the compiler treats the line as an option
+//! regardless of the length of its name. Everything after the first
+//! colon is its argument.
 //!
 //! For every letter, and for a handful of lines at the edges of those rules
 //! (another `/` first or last, a source carrying a space and a quote it trims),

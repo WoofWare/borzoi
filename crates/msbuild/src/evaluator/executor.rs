@@ -1,26 +1,14 @@
-//! Running targets on the evaluation: stage A₁.3c of
-//! `docs/nuget-dgspec-boundary-plan.md`.
+//! Simulate MSBuild targets on a copy of the project's evaluated state.
 //!
-//! The restore targets run on the evaluation MSBuild finishes with, and what
-//! they leave is the restore graph. This module runs targets the walk retained
-//! ([`super::reads::TargetDefinition`]) over a copy of the walk's end state,
-//! and answers only when it reproduces MSBuild exactly. Anything it does not
-//! model declines the whole run, with the reason.
+//! For example, a test can run a target that copies items into a new list
+//! and then compare that list with the one produced by MSBuild. The original
+//! evaluation stays available for comparison.
 //!
-//! It models:
-//! - the schedule: `DependsOnTargets` (expanded when the target comes up),
-//!   `BeforeTargets` and `AfterTargets`, a target's `Condition` decided when
-//!   the target comes up, and each target run at most once;
-//! - intrinsic `PropertyGroup`s in a target body;
-//! - intrinsic `ItemGroup` `Include`s, batched where a condition reads an
-//!   identity's metadata ([`Engine::batch`]);
-//! - the `Message` task, which changes nothing;
-//! - the `RemoveDuplicates` task, and the `Output`s that gather a task's
-//!   results into item types and properties ([`Engine::gather`]).
-//!
-//! Every read must be one the walk vouches for: a property it holds a trusted
-//! value for or knows is unset, an item list it holds exactly. A read of
-//! anything else declines.
+//! The simulator follows dependencies, `BeforeTargets`, `AfterTargets` and
+//! target conditions. It supports property assignments, item includes,
+//! conditions on item metadata, `Message`, `RemoveDuplicates` and collecting
+//! task outputs. If a step needs a feature or input the simulator can't
+//! reproduce, [`ExecutionRead::Declined`] explains where it stopped.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -33,10 +21,12 @@ use crate::condition;
 use crate::document::{every_child, every_descendant};
 use crate::properties::{self, Issue, PropertyMap, escaping};
 
-/// Targets to run, and what to read once they have run.
+/// Which targets to run and what to inspect after the last one finishes.
+/// Pass this in [`crate::test_support::ReadProbe::execute`].
 #[derive(Debug, Clone, Default)]
 pub struct ExecutionProbe {
-    /// The targets the build is asked for, in order.
+    /// The requested targets, in order. Supply at least one name. The
+    /// simulator can't select default targets or run `InitialTargets`.
     pub targets: Vec<String>,
     /// Property names to read after the run.
     pub properties: Vec<String>,
@@ -44,31 +34,36 @@ pub struct ExecutionProbe {
     pub item_types: Vec<String>,
 }
 
-/// The outcome of a run.
+/// The result of simulating the requested targets. A run either reports
+/// all requested values or gives one reason it couldn't finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionRead {
-    /// The run, as MSBuild runs it.
+    /// The simulator completed the run. Look up the requested properties
+    /// and item types using the spelling from [`ExecutionProbe`].
     Ran {
-        /// Every target that executed (its condition held), in order, by its
-        /// declared name.
+        /// The targets that actually ran, in order, using their declared
+        /// names. Includes dependencies and omits targets skipped because
+        /// their conditions were false.
         targets: Vec<String>,
-        /// Each probed property's value, `None` when unset.
+        /// Each requested property's final value, or `None` if it was unset.
         properties: BTreeMap<String, Option<String>>,
-        /// Each probed item type's items, in order.
+        /// The final list of items of each requested type, in order.
         items: BTreeMap<String, Vec<ExecutedItem>>,
     },
-    /// The run reached something not modelled, or a value the walk does not
-    /// vouch for.
+    /// Why the simulator couldn't reproduce the build. For example, a
+    /// target may read a property whose value is uncertain.
     Declined(String),
 }
 
-/// One item after the run: its identity and every metadatum, names lowercase.
+/// An item after the targets have run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutedItem {
+    /// The item identity with MSBuild escapes decoded.
     pub identity: String,
-    /// The identity as MSBuild holds it, still escaped, or `None` where that
-    /// is not known ([`super::reads::ItemRow::escaped_identity`]).
+    /// The identity before decoding, if known. See
+    /// [`crate::test_support::ItemRow::escaped_identity`].
     pub escaped_identity: Option<String>,
+    /// The item's metadata, keyed by lowercase name.
     pub metadata: BTreeMap<String, String>,
 }
 

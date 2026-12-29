@@ -1,9 +1,18 @@
-//! An XML document parsed once and held with its text, so that evaluations
-//! can share it: [`crate::observed::ImportDocuments`] keeps one per imported
-//! file across evaluations, and the item pass replays deferred groups
-//! against the document the property pass walked. Every document the crate
-//! reads is parsed through [`parse`], and its attributes and text read through
-//! [`attribute`] and [`text`], as MSBuild reads them.
+//! Read XML from an MSBuild project or import.
+//!
+//! Use [`parse`] when you already have the text and [`ParsedDocument`] when
+//! you want to keep the text and the parsed document together. Read attributes
+//! with [`attribute`] and text nodes with [`text`] to preserve the whitespace
+//! MSBuild sees.
+//!
+//! ```
+//! use borzoi_msbuild::document::{attribute, msbuild_children, parse};
+//!
+//! let xml = "<Project><Import Project='A&amp;B.props'/></Project>";
+//! let doc = parse(xml).unwrap();
+//! let import = msbuild_children(doc.root_element()).next().unwrap();
+//! assert_eq!(attribute(import, "Project").as_deref(), Some("A&B.props"));
+//! ```
 
 use std::borrow::Cow;
 
@@ -11,20 +20,15 @@ use roxmltree::{Attribute, Document, Node};
 
 use crate::observed::TextDigest;
 
-/// Parse project text, refusing a document `roxmltree` reads apart from
-/// MSBuild in a way no reader here can recover.
+/// Parse the contents of a project or import.
 ///
-/// `roxmltree` reads a character reference to a code point that is not a
-/// Unicode scalar value (a surrogate, `&#xD800;`, or one past `U+10FFFF`) as
-/// `U+FFFD`, which no reading of MSBuild's can be, and which a Rust string
-/// cannot spell otherwise; a document holding one is refused here. The scan
-/// covers the whole text, comments and CDATA sections included, where such a
-/// reference is only text: refusing those too costs a decline, never a wrong
-/// value. Without a DTD (which `roxmltree` refuses by default) every other
-/// reference it accepts is one of XML's five entities or names a character.
-/// The crate's `clippy.toml` bans `Document::parse` in favour of this.
+/// This also rejects references to invalid Unicode characters, such as
+/// `&#xD800;`. The check covers the whole document, even comments and
+/// CDATA sections where that sequence is literal text.
 pub fn parse(text: &str) -> Result<Document<'_>, roxmltree::Error> {
     #[allow(clippy::disallowed_methods)] // the one parse, held to the rule above
+    // roxmltree replaces invalid character references with U+FFFD.
+    // Reject them before a caller can mistake that for the original text.
     let document = Document::parse(text)?;
     let mut rest = text;
     while let Some(at) = rest.find("&#") {
@@ -70,14 +74,9 @@ pub(crate) fn attribute_source<'input>(
     &full[open + 1..full.len() - 1]
 }
 
-/// An element's name as MSBuild matches it: the qualified name as written,
-/// prefix and all, which is what `XmlDocument` gives MSBuild to compare. So
-/// `<ext:PropertyGroup>` is not a `<PropertyGroup>`, nor is `<m:Import>` an
-/// `<Import>` where `m` is bound to MSBuild's own namespace: MSBuild refuses
-/// either as unrecognised, unless a parse configuration (SDK 11) lists it, and
-/// then skips it. `roxmltree`'s `tag_name().name()` and `has_tag_name` drop the
-/// prefix, so the crate's `clippy.toml` bans them in favour of this. A node
-/// that is not an element has the empty name, as `roxmltree` gives it.
+/// Return the element's name as written, including the namespace prefix.
+/// For example, `<m:Import>` gives `"m:Import"` even if `m` denotes the
+/// MSBuild namespace. A node other than an element gives an empty string.
 pub fn element_name<'a, 'input: 'a>(
     node: impl std::borrow::Borrow<Node<'a, 'input>>,
 ) -> &'input str {
@@ -93,18 +92,11 @@ pub fn element_name<'a, 'input: 'a>(
     &tag[..end]
 }
 
-/// The child elements of `node` that MSBuild reads as constructs of its own,
-/// in order: every child element whose name has no prefix ([`element_name`]).
-///
-/// MSBuild skips a prefixed element, and all it holds, where a parse
-/// configuration (SDK 11) lists it, and refuses the file otherwise. Where
-/// MSBuild loads the file, then, a prefixed child is not there. The walk goes
-/// over the children of `Project`, `ImportGroup`, `Choose`, `When` and
-/// `Otherwise` through this, so that no route walks what MSBuild skipped.
-///
-/// The crate's `clippy.toml` bans `roxmltree`'s own ways to a node's children
-/// and descendants, so that each loop says which it means: this, or
-/// [`every_child`] where a prefixed child is not skipped.
+/// Visit the child elements without namespace prefixes in document order.
+/// Use this for `Project`, `ImportGroup`, `Choose`, `When` and `Otherwise`.
+/// MSBuild either skips a prefixed child in these positions or rejects the
+/// file, depending on the parse configuration. Use [`every_child`] when you
+/// also need prefixed elements, text or comments.
 pub fn msbuild_children<'a, 'input: 'a>(
     node: Node<'a, 'input>,
 ) -> impl DoubleEndedIterator<Item = Node<'a, 'input>> + Clone {
@@ -135,26 +127,17 @@ pub(crate) fn next_msbuild_sibling<'a, 'input: 'a>(
     std::iter::successors(node.next_sibling(), Node::next_sibling).find(|n| is_msbuilds_own(*n))
 }
 
-/// Every child node of `node` as written: text, comments, and elements
-/// prefixed or not. For where MSBuild does not skip a prefixed child
-/// ([`msbuild_children`]):
-///
-/// - a `Target`'s tasks: a prefixed one is a task of that name;
-/// - a `PropertyGroup`'s properties, an `ItemGroup`'s items and an item's
-///   metadata: MSBuild refuses a prefixed one even where a configuration lists
-///   it (MSB5016), so where it loads the file there is none;
-/// - an `ItemDefinitionGroup`'s definitions: a prefixed one defines an item
-///   type no item can have, since a prefixed item is refused;
-/// - an element's text, and whatever must see the whole document as written:
-///   the loader's schema check, and the record of definitions, which may hold
-///   more than MSBuild's.
+/// Visit every child node in order, including prefixed elements, text and
+/// comments. Use this when checking the schema or reading tasks, properties,
+/// items, metadata and item definitions. For example, a prefixed task name
+/// inside a `Target` still identifies a task. See also [`msbuild_children`].
 #[allow(clippy::disallowed_methods)] // the one way to a node's children
 pub fn every_child<'a, 'input: 'a>(node: Node<'a, 'input>) -> roxmltree::Children<'a, 'input> {
     node.children()
 }
 
-/// `node` and every node beneath it, in document order, as written: for where
-/// [`every_child`] would serve at each level.
+/// Visit `node` itself and all nodes beneath it in document order.
+/// This includes the same kinds of nodes as [`every_child`].
 #[allow(clippy::disallowed_methods)] // the one way to a node's descendants
 pub fn every_descendant<'a, 'input: 'a>(
     node: Node<'a, 'input>,
@@ -162,20 +145,15 @@ pub fn every_descendant<'a, 'input: 'a>(
     node.descendants()
 }
 
-/// `node`'s attribute `name` (in no namespace) as MSBuild reads it: the source
-/// text with its entity and character references decoded, and nothing
-/// normalised.
+/// Read an attribute with the given name and no namespace. Returns `None`
+/// if the attribute is missing.
 ///
-/// MSBuild reads a project through an `XmlTextReader` whose `Normalization` is
-/// off (`XmlReaderExtension.GetXmlReader`), so a tab, line feed or carriage
-/// return in an attribute reaches it as written, and a CRLF as two characters.
-/// `roxmltree` applies XML's attribute-value normalisation (XML 1.0 §3.3.3,
-/// after §2.11's line-end folding), which reads each as a space; inside a
-/// quoted string of a condition, or in a file name, the two readings differ
-/// (#750). Every attribute the walk reads by name goes through here (the
-/// crate's `clippy.toml` bans `Node::attribute`). A metadatum written as an
-/// attribute is read by the item pass, which MSBuild reads differently again.
+/// Entity and character references are decoded. Tabs, carriage returns and
+/// line feeds are preserved, so a CRLF still counts as two characters.
 pub fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<Cow<'a, str>> {
+    // MSBuild turns off XmlTextReader normalisation. Recover literal
+    // whitespace from the original XML before using the value in paths
+    // or conditions.
     let attr = node
         .attributes()
         .find(|a| a.namespace().is_none() && a.name() == name)?;
@@ -218,22 +196,11 @@ fn read_attribute<'a>(raw: &'a str, normalised: &'a str) -> Cow<'a, str> {
     Cow::Owned(value)
 }
 
-/// The text node `node` as MSBuild reads it: its source text with entity and
-/// character references decoded, and line ends as written.
+/// Read a text node, decoding entity and character references and preserving
+/// the original line endings.
 ///
-/// MSBuild's `XmlTextReader` has `Normalization` off, so a carriage return in
-/// element content reaches it as written and a CRLF is two characters; the
-/// project's own reader then takes an element's text as `InnerText`, the
-/// concatenation of its text nodes (`Utilities.GetXmlNodeInnerContents`).
-/// `roxmltree` applies XML's line-end folding (XML 1.0 §2.11), mostly: it
-/// reads a CRLF, and a lone CR before anything but a reference, as a line
-/// feed, and keeps a lone CR before a reference or ending the text.
-///
-/// `None` for a node that is not text, and for one holding a CDATA section,
-/// which `roxmltree` merges into the adjacent text while keeping only the
-/// first piece's range (`element_content` reads such an element from its
-/// source). The reading is checked against `roxmltree`'s with every line
-/// end taken out of both, so anything else it reads apart declines too.
+/// Returns `None` for a non-text node, a node containing CDATA, or text whose
+/// decoded contents disagree with the XML parser after removing line endings.
 pub fn text<'a>(node: Node<'a, '_>) -> Option<Cow<'a, str>> {
     if !node.is_text() {
         return None;
@@ -598,27 +565,25 @@ self_cell::self_cell!(
     }
 );
 
-/// A text and the document `roxmltree` parsed from it.
-///
-/// `roxmltree` documents borrow the text they were parsed from; this type owns
-/// both. The self-reference is `self_cell`'s, whose macro checks at compile
-/// time that the document is covariant in the borrow and fixes the drop
-/// order, so this crate holds no `unsafe` of its own.
+/// A parsed XML document that owns its source text. You can share it across
+/// evaluations without keeping a separate copy of the file.
 pub struct ParsedDocument {
+    // self_cell keeps the text alive for as long as the tree borrows it.
     cell: Cell,
     digest: TextDigest,
 }
 
 impl ParsedDocument {
-    /// Parse `text`, whose digest is `digest`. A text that does not parse is
-    /// handed back with `roxmltree`'s error.
+    /// Parse `text` and store its digest. Pass [`TextDigest::of`] the same
+    /// text to compute `digest`. On failure you get the text back with the
+    /// XML error.
     pub fn parse(text: String, digest: TextDigest) -> Result<Self, (String, roxmltree::Error)> {
         debug_assert_eq!(digest, TextDigest::of(&text));
         let cell = Cell::try_new_or_recover(text, |text| parse(text))?;
         Ok(Self { cell, digest })
     }
 
-    /// The document, for as long as `self` is borrowed.
+    /// Borrow the XML tree.
     pub fn document(&self) -> &Document<'_> {
         self.cell.borrow_dependent()
     }
@@ -628,7 +593,7 @@ impl ParsedDocument {
         self.cell.borrow_owner()
     }
 
-    /// [`Self::text`]'s digest.
+    /// The digest of the original XML text.
     pub fn digest(&self) -> TextDigest {
         self.digest
     }

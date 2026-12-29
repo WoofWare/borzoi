@@ -1,17 +1,19 @@
-//! Test-only window onto the private `Condition` evaluator.
+//! Test individual parts of MSBuild evaluation without running a build.
+//! Enable the `test-support` feature to use this module.
 //!
-//! Gated behind the `test-support` feature (see `Cargo.toml`) so it never
-//! widens the crate's runtime public surface. It exists so the differential
-//! integration tests (`tests/all/condition_diff.rs`, `tests/all/condition_properties.rs`)
-//! can fuzz raw condition strings against the *real* MSBuild evaluator via
-//! `tools/msbuild-condition-oracle` and assert the "certain-implies-exact"
-//! property: whenever our evaluator commits to [`Outcome::True`] or
-//! [`Outcome::False`], MSBuild agrees with that exact boolean; when we return
-//! [`Outcome::Unsupported`] we make no claim (our conservative fail-safe).
+//! * Use [`evaluate`] or [`evaluate_with_exists`] to check a condition.
+//!   For example, if the condition tests whether a file exists, call
+//!   [`evaluate_with_exists`] with the directory to search.
+//! * Use [`substitute`] to expand a property value. To check how XML changes
+//!   the text before expansion, use [`element_contents`].
+//! * Use [`parse_fsproj_reads`] to inspect the properties, items and targets
+//!   of a project. A test can also ask which values a target would change.
+//! * Use [`install_host_sdk_dir`] and [`install_runtime`] to create test
+//!   directories that the SDK resolver recognises.
 //!
-//! Only the pieces the differential needs are re-exported. [`evaluate`] treats
-//! a reached `Exists` as [`Outcome::Unsupported`] (no file system);
-//! [`evaluate_with_exists`] answers it from the file system, as the walk does.
+//! When comparing with MSBuild, distinguish [`Outcome::Illegal`], where
+//! MSBuild rejects a condition, from [`Outcome::Unsupported`], where Borzoi
+//! can't predict the answer.
 
 pub use crate::condition::{Decision, Eval, MAX_CONDITION_NESTING, Outcome, evaluate};
 pub use crate::cost::WalkCosts;
@@ -21,13 +23,12 @@ std::thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Run `f` with the racy window this thread's stamps are judged by set to
-/// `window`, in place of [`crate::observed::STAMP_RACY_WINDOW`]: a test that
-/// asks for racy or settled stamps gets them by construction, whatever the
-/// clock or the load. `Duration::MAX` makes every stamp racy, and
-/// `Duration::ZERO` none that the clock has reached. A thread the product
-/// starts to read for this one takes the window on
-/// ([`crate::observed::ReaderContext`]); no other thread is touched.
+/// Run `f` with a different threshold for treating file timestamps as
+/// too recent to rely on. Use `Duration::MAX` to make every timestamp
+/// suspect, or `Duration::ZERO` to accept timestamps up to the current time.
+///
+/// The change applies to the current thread and any reader threads Borzoi
+/// starts for it. The previous threshold is restored when `f` finishes.
 pub fn with_racy_window<T>(window: std::time::Duration, f: impl FnOnce() -> T) -> T {
     struct Restore(Option<std::time::Duration>);
     impl Drop for Restore {
@@ -44,17 +45,27 @@ pub(crate) fn chosen_racy_window() -> Option<std::time::Duration> {
     RACY_WINDOW.get()
 }
 
-/// Run `walk` and count the work it did on this thread ([`WalkCosts`]), so
-/// that a test holds the walk's cost to a bound by counts, which no load on
-/// the machine moves.
+/// Run `walk` and return its result alongside the operations counted on
+/// this thread. Use the counts to test the cost of an evaluation without
+/// depending on how busy the machine is.
 pub fn count_walk_costs<T>(walk: impl FnOnce() -> T) -> (T, WalkCosts) {
     crate::cost::take();
     let value = walk();
     (value, crate::cost::take())
 }
 
-/// The condition module's `decide_without` with no file system: what MSBuild
-/// makes of `condition` whatever the properties `uncertain` names hold.
+/// Can you determine the result without knowing the values of the
+/// properties for which `uncertain` returns true? This check has no
+/// access to the file system.
+///
+/// ```
+/// use borzoi_msbuild::test_support::{Decision, PropertyMap, decide_without};
+///
+/// let props = PropertyMap::new();
+/// let condition = "false And '$(Mode)' == 'Test'";
+/// let decision = decide_without(condition, &props, &|name| name.eq_ignore_ascii_case("Mode"));
+/// assert_eq!(decision, Decision::Decided(false));
+/// ```
 pub fn decide_without(
     condition: &str,
     props: &PropertyMap,
@@ -69,13 +80,12 @@ pub fn decide_without(
     )
 }
 pub use crate::properties::MAX_EXPRESSION_NESTING;
-/// The `MSBuildThisFile*` names, each the current file's.
+/// MSBuild properties whose values depend on the current file.
 pub use crate::properties::THIS_FILE_NAMES;
 pub use crate::properties::escaping::{escape, unescape};
 
-/// Whether `atom` is one of the guards on the groups NuGet's restore writes
-/// (`NUGET_GUARDS`), for the allocation count of
-/// `tests/all/nuget_guard_allocations.rs`.
+/// Does `atom` match one of the individual conditions that NuGet writes
+/// on a group during restore?
 pub fn nuget_group_atom(atom: &str) -> bool {
     crate::nuget_group_atom(atom)
 }
@@ -83,128 +93,106 @@ pub use crate::properties::path_fixup::worlds as path_fixup_worlds;
 pub use crate::properties::{Issue, PropertyMap};
 pub use crate::sdk_resolver::global_json::GLOBAL_JSON_MAX_DEPTH;
 
-/// The walker's hand-rolled stand-in for an SDK `'$(Prop)' == 'true'` gate.
-///
-/// Exposed because a *reimplementation* of an MSBuild comparison is only as
-/// good as the comparison it reproduces, and nothing about its call sites makes
-/// that checkable: the walker reaches this predicate exactly when the SDK chain
-/// is unavailable, which is exactly when there is no whole-project oracle to
-/// diff against. Diffing the predicate itself against MSBuild's `==` is
-/// therefore the only route — see `fsproj_directory_build_import_diff.rs`'s
-/// `the_gate_predicate_matches_msbuild_equality`.
+/// Does `value` compare equal to `'true'` in an MSBuild condition?
+/// For example, `on` and `yes` both compare equal to `true`.
 pub fn is_msbuild_true(value: &str) -> bool {
     crate::evaluator::is_msbuild_true(value)
 }
 
-/// Expand a property body and take the result to its **point of use** — i.e.
-/// the string MSBuild's `Project.GetPropertyValue` hands back, which is
-/// `UnescapeAll` of the value it stored (`ProjectProperty.cs:89`). That is the
-/// quantity the `expand` oracle returns, so it is the one the differential
-/// compares.
+/// Expand a property body using `props`, then decode MSBuild escapes once.
+/// The result includes any problems encountered during expansion. A
+/// missing property contributes an empty string. An unsupported expression
+/// stays in the text.
 ///
-/// The escaped domain itself stays crate-private: a differential has no reason
-/// to hold a half-evaluated value, and keeping `Escaped` unexported means no
-/// consumer outside the evaluator can pick the wrong domain.
+/// ```
+/// use borzoi_msbuild::test_support::{PropertyMap, substitute};
+///
+/// let mut props = PropertyMap::new();
+/// props.insert("Name", "First%20Last");
+/// let (text, issues) = substitute("Hello $(Name)", &props);
+/// assert_eq!(text, "Hello First Last");
+/// assert!(issues.is_empty());
+/// ```
 pub fn substitute(input: &str, props: &PropertyMap) -> (String, Vec<Issue>) {
     let (value, issues) = crate::properties::substitute(input, props);
     (value.into_ignoring_trust().unescape(), issues)
 }
 
-/// [`substitute`] with the file system asked, as an evaluation that follows
-/// imports asks it.
+/// Like [`substitute`], but allow the evaluator to consult the file
+/// system, for example to search parent directories for a file.
 pub fn substitute_with_fs(input: &str, props: &PropertyMap) -> (String, Vec<Issue>) {
     let observer = crate::observed::Observer::new();
     let (value, issues) = crate::properties::substitute_with_fs(input, props, &observer);
     (value.into_ignoring_trust().unescape(), issues)
 }
 
-/// Names MSBuild computes for itself as initial properties — the predicate the
-/// walker uses to decide that an undefined read of such a name is *not* exact.
-///
-/// Exposed so the SDK-chain decline attribution can classify blocking names
-/// with the *same* rule production uses. A copy in the test would drift, and
-/// its first drift is already known: `MSBuildIsRestoring` looks reserved by
-/// prefix but is deliberately excluded, because build evaluation genuinely
-/// leaves it unset.
+/// Could the MSBuild toolset supply this property before evaluation starts?
+/// A missing value for such a name doesn't establish that MSBuild leaves
+/// it undefined. The `MSBuild` prefix alone isn't enough to tell.
 pub fn is_toolset_initial_property_name(name: &str) -> bool {
     crate::evaluator::is_toolset_initial_property_name(&name.to_ascii_lowercase())
 }
 
-/// Whether MSBuild reserves `name` (case-insensitive): no document or
-/// environment variable can set it. Exposed so the LSP's compiler-selector
-/// coverage test exempts exactly the names nothing outside the SDK can write.
+/// Is this property name reserved by MSBuild? Case doesn't matter.
+/// Project files and environment variables can't set a reserved property.
 pub fn is_msbuild_reserved_name(name: &str) -> bool {
     crate::evaluator::is_msbuild_reserved_name(name)
 }
 
-/// The names MSBuild reserves, as MSBuild spells them: the list
-/// [`is_msbuild_reserved_name`] and the rejection of a caller's reserved extra
-/// property both read. Exposed so `tests/all/reserved_global_diff.rs` can hold it
-/// to the installed MSBuild's own table in both directions.
+/// Reserved property names with MSBuild's spelling. Use
+/// [`is_msbuild_reserved_name`] for a case-insensitive check.
 pub const MSBUILD_RESERVED_NAMES: &[&str] = &crate::evaluator::MSBUILD_RESERVED_NAMES;
 
-/// The names the walker takes MSBuild's toolset to define before evaluation
-/// starts, lowercase. Exposed so `tests/all/toolset_predefined_names_diff.rs` can
-/// hold the list to MSBuild in both directions.
+/// Lowercase names of properties Borzoi expects the MSBuild toolset
+/// to define before evaluation starts.
 pub const TOOLSET_PREDEFINED_NAMES: &[&str] = crate::evaluator::TOOLSET_PREDEFINED_NAMES;
 
-/// Every property name `raw` references — the input to every trust scan in the
-/// crate, exposed so `tests/all/property_reference_scan.rs` can hold it to the one
-/// obligation that matters: it must never under-report relative to what
-/// expansion actually reads.
+/// List properties that expanding `raw` might read. The list can include
+/// extra names, but it must include every name the expansion actually reads.
 pub fn property_references(raw: &str) -> Vec<&str> {
     crate::properties::property_references(raw).collect()
 }
 
-/// The `VisualStudioVersion` the walk seeds for the SDK in `version_dir`, or
-/// `None` where it seeds none. Exposed so
-/// `tests/all/toolset_visual_studio_version_diff.rs` can hold it to each installed
-/// SDK's MSBuild.
+/// The initial `VisualStudioVersion` for the SDK in `version_dir`,
+/// or `None` if Borzoi leaves it unset.
 pub fn toolset_visual_studio_version(version_dir: &std::path::Path) -> Option<&'static str> {
     crate::evaluator::toolset_visual_studio_version(version_dir)
 }
 
-/// The `MSBuildAssemblyVersion` the walk seeds for the SDK in `version_dir`,
-/// or `None` where it seeds none. Exposed so
-/// `tests/all/toolset_visual_studio_version_diff.rs` can hold it to each installed
-/// SDK's MSBuild.
+/// The initial `MSBuildAssemblyVersion` for the SDK in `version_dir`,
+/// or `None` if Borzoi leaves it unset.
 pub fn toolset_assembly_version(version_dir: &std::path::Path) -> Option<&'static str> {
     crate::evaluator::toolset_assembly_version(version_dir)
 }
 
-/// The feature band the workload locators take `version` to be in
-/// (`SdkFeatureBand`) on a host SDK of version `host`, or `None` where they
-/// decline. Exposed so `tests/all/workload_locator_diff.rs` can hold it to the
-/// resolver's.
+/// Find the workload feature band of SDK `version` using the rules of
+/// host SDK `host`. Returns `None` if Borzoi can't determine the band.
 pub fn workload_feature_band(version: &str, host: &str) -> Option<String> {
     crate::sdk_resolver::workloads::feature_band_of(version, host)
 }
 
-/// Whether the workload locators take `version` as a host SDK version, or
-/// decline it. Exposed for the same differential.
+/// Does the workload resolver support `version` as the host SDK version?
 pub fn workload_accepts_host_version(version: &str) -> bool {
     crate::sdk_resolver::workloads::accepts_host_version(version)
 }
 
-/// The order the workload locators put the feature bands of `a` and `b` in,
-/// or `None` where either declines. Exposed for the same differential.
+/// Compare two SDK versions by their workload feature bands.
+/// Returns `None` if Borzoi can't determine either band.
 pub fn compare_workload_feature_bands(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     crate::sdk_resolver::workloads::compare_feature_bands(a, b)
 }
 
-/// Whether the workload locators pick among manifest version directories
-/// named `names` (more than one) on a host SDK of version `host` rather than
-/// decline: each a name whose comparison they certify there, and no two tied
-/// at the top. Exposed for the same differential.
+/// Can host SDK `host` select a unique highest version from these
+/// manifest directory names? Pass at least two names. An unsupported
+/// comparison or a tie for the highest version gives `false`.
 pub fn workload_manifest_versions_are_told_apart(names: &[&str], host: &str) -> bool {
     crate::sdk_resolver::workloads::manifest_versions_are_told_apart(names, host)
 }
 
-/// Evaluate `condition` with `Exists('…')` answered from the file system,
-/// relative paths resolved against `exists_dir`, as the walk answers it for
-/// an element whose condition resolves there. Exposed so
-/// `tests/all/condition_diff.rs` can hold `Exists()` to MSBuild over generated
-/// trees of files, directories and symlinks.
+/// Evaluate a condition using the file system. For example,
+/// `Exists('Common.props')` looks for `Common.props` in `exists_dir`.
+/// This returns only the outcome. Use [`evaluate`] for a condition that
+/// needs no files when you also want the names of missing properties.
 pub fn evaluate_with_exists(
     condition: &str,
     props: &PropertyMap,
@@ -225,15 +213,13 @@ pub use crate::evaluator::reads::{
     TargetRead,
 };
 
-/// [`crate::parse_fsproj_with_imports`], also reading `probe`'s properties and
-/// item types at the end of the walk, as a target that runs on the evaluation
-/// would read them. The restore-cone census reports these reads against
-/// MSBuild's (stage A₁.3a of `docs/nuget-dgspec-boundary-plan.md`).
+/// Evaluate a project as [`crate::parse_fsproj_with_imports`] does and
+/// also report the values requested by [`ReadProbe`]. A request to run
+/// targets leaves the returned project and its initial values unchanged.
 ///
-/// `startup_directory` is the working directory of the build process the
-/// evaluation models, which MSBuild exposes as `MSBuildStartupDirectory`: the
-/// directory the restore cone's `dotnet` starts in. `None` models a build
-/// nobody launched, as the public entry points do, and leaves the name unset.
+/// When comparing a build, pass the directory where the build process
+/// started as `startup_directory`. This sets `MSBuildStartupDirectory`.
+/// Pass `None` to leave it unset, as the ordinary parser does.
 #[allow(clippy::too_many_arguments)]
 pub fn parse_fsproj_reads(
     project: &crate::ProjectFile,
@@ -257,14 +243,15 @@ pub fn parse_fsproj_reads(
     Ok((walked.project, reads))
 }
 
-/// Make `version_dir` (`{dotnet_root}/sdk/{version}`) an SDK the .NET host
-/// counts as installed and a build starts from: the directory, the
-/// `dotnet.dll` hostfxr requires in it before it will run or select it (see
-/// the SDK resolver's `host_sdk_versions`), and the `MSBuild.dll` an
-/// out-of-process build starts from, each a regular file of the directory's
-/// own (`runs_its_own_files`). Every fake dotnet root in the test suites lays
-/// its SDK version directories out through this, so a test that builds one
-/// models an install hostfxr would see.
+/// Create a test SDK directory at `{dotnet_root}/sdk/{version}`.
+/// The resolver can find it, but the files can't run a build.
+///
+/// Use a temporary directory. This overwrites `dotnet.dll` and
+/// `MSBuild.dll` with empty files.
+///
+/// # Panics
+///
+/// Panics if the directory or either file can't be created.
 pub fn install_host_sdk_dir(version_dir: &std::path::Path) {
     std::fs::create_dir_all(version_dir).expect("create the SDK version directory");
     for entry_assembly in ["dotnet.dll", "MSBuild.dll"] {
@@ -273,8 +260,14 @@ pub fn install_host_sdk_dir(version_dir: &std::path::Path) {
     }
 }
 
-/// [`install_host_sdk_dir`] for the SDK version directory holding `sdk_root`,
-/// a `{dotnet_root}/sdk/{version}/Sdks/{name}/Sdk` directory.
+/// Call [`install_host_sdk_dir`] for the SDK containing `sdk_root`.
+/// Pass a path like `{dotnet_root}/sdk/{version}/Sdks/{name}/Sdk`
+/// inside a test directory. This overwrites the SDK's entry assemblies.
+///
+/// # Panics
+///
+/// Panics if the expected ancestor directory is missing or the test SDK
+/// can't be created.
 pub fn install_host_sdk_of(sdk_root: &std::path::Path) {
     let version_dir = sdk_root
         .ancestors()
@@ -289,8 +282,12 @@ pub fn install_host_sdk_of(sdk_root: &std::path::Path) {
     install_host_sdk_dir(version_dir);
 }
 
-/// Have the SDK at `version_dir` name `runtime` as the .NET runtime it runs
-/// on, as every SDK does in its `dotnet.runtimeconfig.json`.
+/// Set the runtime version that a test SDK requests by overwriting
+/// `dotnet.runtimeconfig.json` in `version_dir`.
+///
+/// # Panics
+///
+/// Panics if the configuration file can't be written.
 pub fn name_sdk_runtime(version_dir: &std::path::Path, runtime: &str) {
     std::fs::write(
         version_dir.join("dotnet.runtimeconfig.json"),
@@ -301,10 +298,13 @@ pub fn name_sdk_runtime(version_dir: &std::path::Path, runtime: &str) {
     .expect("write the SDK's runtime configuration");
 }
 
-/// Make `dotnet_root` hold the .NET runtime `runtime`, as far as the host's
-/// choice of one goes: the version directory, and the `.deps.json` without which
-/// the host passes it over, which says the runtime is for this platform. Nothing
-/// runs on it.
+/// Create the directory and `.deps.json` file that let the host recognise
+/// a runtime of version `runtime` for this platform. Use a temporary
+/// `dotnet_root`. The files only support tests of runtime selection.
+///
+/// # Panics
+///
+/// Panics if the directory or file can't be created.
 pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
     let dir = dotnet_root
         .join("shared/Microsoft.NETCore.App")
@@ -329,9 +329,13 @@ pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
     .expect("write the runtime's deps.json");
 }
 
-/// Have the SDK at `version_dir` (`{dotnet_root}/sdk/{version}`) name a
-/// runtime ([`name_sdk_runtime`]) that `dotnet_root` holds
-/// ([`install_runtime`]).
+/// Configure the test SDK in `{dotnet_root}/sdk/{version}` to request a
+/// runtime and create that runtime under the same test root. See
+/// [`name_sdk_runtime`] and [`install_runtime`] to choose versions separately.
+///
+/// # Panics
+///
+/// Panics if the path has no grandparent or the files can't be written.
 pub fn give_sdk_a_runtime(version_dir: &std::path::Path) {
     const RUNTIME: &str = "10.0.5";
     name_sdk_runtime(version_dir, RUNTIME);
@@ -342,11 +346,9 @@ pub fn give_sdk_a_runtime(version_dir: &std::path::Path) {
     install_runtime(dotnet_root, RUNTIME);
 }
 
-/// [`crate::fsc::compiled_assembly_name`] with the SDK whose version directory
-/// is `sdk`, and every workload manifest it loads, counted as graded, whether
-/// or not they are on [`crate::fsc::verified_sdks`] and
-/// [`crate::fsc::verified_manifests`]: the grading run grades them before it
-/// writes the list.
+/// Test [`crate::fsc::compiled_assembly_name`] on a candidate SDK version
+/// before adding it to the verified list. This treats `sdk` and every
+/// workload manifest it loads as already verified for this comparison.
 pub fn compiled_assembly_name_grading(
     sdk: &str,
     project_path: &std::path::Path,
@@ -362,12 +364,10 @@ pub fn compiled_assembly_name_grading(
     )
 }
 
-/// What the walk reads as the text of the first element in `xml` that
-/// MSBuild reads by its contents (a property, an item's or an item
-/// definition's metadatum written as an element, or a `<UsingTask>`'s
-/// `<Task>`), unexpanded, where it reproduces MSBuild's reading
-/// (`Utilities.GetXmlNodeInnerContents`); `None` where it declines, or where
-/// there is none. Held to MSBuild's by `tests/all/element_contents_diff.rs`.
+/// Read the text of the first property, metadata element or `<UsingTask>`
+/// task body in `xml`, before expanding properties. Returns `None` if the
+/// document doesn't parse, no such element exists or Borzoi can't tell
+/// what text MSBuild would read.
 pub fn element_contents(xml: &str) -> Option<String> {
     let document = crate::document::parse(xml).ok()?;
     let named = |node: &roxmltree::Node<'_, '_>, names: &[&str]| {
@@ -387,9 +387,8 @@ pub fn element_contents(xml: &str) -> Option<String> {
     crate::evaluator::collect_element_text(element)
 }
 
-/// What the document `xml` defines, as [`crate::ForeignDefinitions`] records a
-/// document outside the SDK; `None` where the document does not parse. Held to
-/// what MSBuild's own parse holds by `tests/all/definitions_diff.rs`.
+/// List what a document outside the SDK defines, as recorded in
+/// [`crate::ForeignDefinitions`]. Returns `None` if `xml` doesn't parse.
 pub fn document_definitions(xml: &str) -> Option<crate::ForeignDefinitions> {
     let document = crate::document::parse(xml).ok()?;
     let mut definitions = crate::ForeignDefinitions::default();

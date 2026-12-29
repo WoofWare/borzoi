@@ -1,43 +1,4 @@
-//! Detection of MSBuild's well-known implicit-import files
-//! (`Directory.Build.props`, `Directory.Build.targets`,
-//! `Directory.Packages.props`) in the project's ancestor directories.
-//!
-//! Distinct from the pure-parsing core: this helper touches the
-//! filesystem, while [`parse_fsproj`](super::parse_fsproj) does not.
-//! The split exists so callers can decide whether to incur the IO and
-//! so the snapshot tests for the parser stay reproducible (plan D8).
-//!
-//! ## What this is *not*
-//!
-//! - **Not an import follower.** We never open these files, never
-//!   evaluate their content, never merge their properties or items
-//!   into the result. Doing so is plan phase 7 and is far larger than
-//!   detection (conditional logic across files,
-//!   `$(MSBuildThisFileDirectory)`, `Sdk="…"` attribute resolution,
-//!   recursion limits).
-//! - **Not a property evaluator.** The fact that a
-//!   `Directory.Build.props` exists doesn't tell us *what* properties
-//!   it would set — we surface its existence, no more.
-//!
-//! ## MSBuild semantics we mirror
-//!
-//! MSBuild walks the project's directory and each ancestor, stopping
-//! at the **first** `Directory.Build.props` (resp. `.targets`,
-//! `Directory.Packages.props`) it finds. The discovered file is
-//! responsible for importing further up the chain if it wants to;
-//! MSBuild itself does not. We mirror this: at most one diagnostic
-//! per implicit-import kind, naming the nearest match. (See
-//! <https://learn.microsoft.com/visualstudio/msbuild/customize-by-directory>.)
-//!
-//! ## Order of returned diagnostics
-//!
-//! Diagnostics are appended as the walk discovers them, starting from
-//! the project's own directory and moving up. For multiple kinds
-//! found at the same depth, the order within that depth is
-//! `DirectoryBuildProps`, then `DirectoryBuildTargets`, then
-//! `DirectoryPackagesProps` — i.e., the declaration order of
-//! [`ImplicitImportKind`]. The order is deterministic and stable
-//! across runs on a given filesystem.
+//! Find MSBuild's implicit imports and response files above a project.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -45,14 +6,12 @@ use super::diagnostic::{Diagnostic, DiagnosticKind, DiagnosticOrigin, ImplicitIm
 use super::dotnet_io;
 use super::observed::Observer;
 
-/// The [`crate::AutoResponseFile`] for the project at `project_path`, built
-/// by the MSBuild in `msbuild_dir`: a `MSBuild.rsp` beside MSBuild
-/// (`GatherAllSwitches` reads it first), or else one beside the project, or
-/// else the first `Directory.Build.rsp` in its directory or an ancestor, each
-/// asked about through `observer` with .NET's `File.Exists`, as MSBuild's
-/// command line looks for them. [`crate::AutoResponseFile::Unread`] for a
-/// path without a root, which no probe should resolve against the working
-/// directory, or no MSBuild directory.
+/// Find the first response file MSBuild would read automatically.
+/// Check `MSBuild.rsp` beside MSBuild, then beside the project, then
+/// `Directory.Build.rsp` in the project directory and each parent.
+///
+/// Return [`crate::AutoResponseFile::Unread`] if either path lacks a root
+/// or you didn't supply the directory containing MSBuild.
 pub fn find_auto_response_file(
     project_path: &Path,
     msbuild_dir: Option<&Path>,
@@ -79,46 +38,27 @@ pub fn find_auto_response_file(
         )
 }
 
-/// Walk `project_path`'s ancestor directories and return one diagnostic
-/// per implicit-import file kind that exists somewhere on the chain.
+/// Report nearby files that MSBuild could import automatically.
+/// To evaluate the imports as well, use [`crate::parse_fsproj_with_imports`].
 ///
-/// `project_path` does **not** need to exist on disk — only its lexical
-/// ancestry is consulted (via [`Path::ancestors`], which is purely
-/// string-based). Each candidate is asked about through `observer` as
-/// the SDK's `GetDirectoryNameOfFileAbove` asks, with .NET's `File.Exists`
-/// (`dotnet_io::file_exists`): a directory of the same name is not
-/// found, and a dangling symlink is.
+/// Pass a rooted project path. The project itself needn't exist yet.
+/// An unrooted path gives an empty list without checking any files.
+/// The search simplifies `.` and `..` without resolving symbolic links
+/// in the project path. A dangling link at a candidate file counts as
+/// a match, but a directory with that name doesn't.
 ///
-/// **`project_path` must be rooted**: non-rooted paths return an
-/// empty vector unconditionally. With a relative path,
-/// `Path::parent()` returns `Some("")` for a bare filename or
-/// `Some(".")` for a `./`-prefixed name; joining a well-known
-/// filename onto either yields a relative path that a probe
-/// resolves against the *process working directory*, which is not
-/// what the caller asked us to probe. We refuse to guess. The
-/// pure-parsing entry point ([`parse_fsproj`](super::parse_fsproj))
-/// rejects non-rooted paths outright with a [`super::ParseError`];
-/// this helper is more lenient (callers may probe paths without
-/// satisfying `parse_fsproj`'s contract first), but it still won't
-/// stat anything cwd-relative.
+/// The search starts beside the project and works up to the root.
+/// It reports the nearest match for each of `Directory.Build.props`,
+/// `Directory.Build.targets` and `Directory.Packages.props`, in that order
+/// within each directory.
 ///
-/// `..` and `.` components in `project_path` are collapsed lexically
-/// before the walk so that we only probe directories that are *real*
-/// ancestors of the project. [`Path::ancestors`] is purely string-based
-/// and would otherwise walk through phantom parents — e.g. given
-/// `/repo/a/../b/Demo.fsproj` it would visit `/repo/a` even though the
-/// project actually lives in `/repo/b`. Collapse is lexical only: we
-/// do not call `canonicalize`, so we never read the filesystem to
-/// follow symlinks.
-///
-/// At most three diagnostics are returned (one per
-/// [`ImplicitImportKind`]). Returns an empty vector when none of the
-/// well-known files exist on the chain (the common case for projects
-/// outside a configured MSBuild repository).
+/// For example, suppose both `/repo` and `/repo/src` contain
+/// `Directory.Build.props`, and only `/repo` contains `Directory.Build.targets`.
+/// For `/repo/src/App.fsproj` you'll get two diagnostics, one for the props
+/// file in `src` and one for the targets file in `/repo`.
 pub fn detect_implicit_imports(project_path: &Path, observer: &Observer) -> Vec<Diagnostic> {
-    // Collapse `.` / `..` so the ancestor walk only visits real
-    // parents (see doc above). Done before the root check so a
-    // path like `/a/../foo.fsproj` is still recognised as rooted.
+    // Walking /repo/a/../b directly would also probe /repo/a, which
+    // isn't an ancestor of /repo/b.
     let normalised = normalise(project_path);
     let project_dir = match normalised.parent() {
         Some(p) => p,

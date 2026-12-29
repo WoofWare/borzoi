@@ -1,18 +1,11 @@
-//! The end of an evaluation as a target reads it: stage A₁.3a of
-//! `docs/nuget-dgspec-boundary-plan.md`.
+//! Inspect a project after evaluation, before any build targets run.
 //!
-//! The restore targets run on the evaluation MSBuild finishes with. A target
-//! reads a property by name and an item list by type, and whatever it writes
-//! is only as trustworthy as what it read. So the question this module answers
-//! is, for each name a caller asks about, what a read at the end of the walk
-//! sees, and whether that is the real build's answer.
+//! For example, to see which package versions a restore target could read,
+//! ask for the `PackageReference` items. Check whether the list is exact, then
+//! check each item's `Version` metadata separately.
 //!
-//! A [`ReadProbe`] names the properties and item types. The walk answers it
-//! from its final state, which [`super::State::into_project`] otherwise drops:
-//! the property table with its trust, and the item tables
-//! [`super::item_pass`] keeps for types this crate does not otherwise model,
-//! with their taint. The probe changes nothing about the walk, so the
-//! [`crate::ParsedProject`] beside it is the one the unprobed walk returns.
+//! Send a [`ReadProbe`] to [`crate::test_support::parse_fsproj_reads`] to
+//! collect these results alongside the usual [`crate::ParsedProject`].
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -27,98 +20,100 @@ use super::{EvaluatedItem, HelperMetadataUncertainty, HelperMetadataUncertaintyK
 use super::{State, item_key};
 use crate::PackageReferenceUncertaintyCauseKind;
 
-/// The names a [`ReadProbe`]'s caller wants read at the end of the walk.
+/// Choose which properties, item lists and target definitions to inspect
+/// at the end of evaluation. You can also run targets on a copy of that state.
 #[derive(Debug, Clone, Default)]
 pub struct ReadProbe {
-    /// Property names, in any case.
+    /// Property names such as `TargetFramework`. Case doesn't matter.
     pub properties: Vec<String>,
-    /// Item types, in any case.
+    /// Item types such as `PackageReference`. Case doesn't matter.
     pub item_types: Vec<String>,
-    /// Target names, in any case.
+    /// Names of targets to locate. To run a target, set [`Self::execute`].
     pub targets: Vec<String>,
-    /// Targets to run on the evaluation, and what to read after
-    /// (`evaluator::executor`).
+    /// Which targets to run and which values to read afterwards.
+    /// Leave this as `None` to inspect only the initial evaluation.
     pub execute: Option<super::executor::ExecutionProbe>,
 }
 
-/// What the walk's reads saw, keyed by the names as the probe spelt them.
+/// Results for a [`ReadProbe`]. Look up each name with the spelling you
+/// supplied. The three maps describe the project before any targets run.
 #[derive(Debug, Clone, Default)]
 pub struct EvaluationReads {
     pub properties: BTreeMap<String, PropertyRead>,
     pub items: BTreeMap<String, ItemRead>,
     pub targets: BTreeMap<String, TargetRead>,
-    /// The run [`ReadProbe::execute`] asked for, if it asked.
+    /// The outcome of the requested run, or `None` if you didn't request one.
     pub execution: Option<super::executor::ExecutionRead>,
 }
 
-/// The definition of one target a build would run: the last `<Target>` of
-/// that name, compared case-insensitively, in the order the walk reached the
-/// files of the import graph. MSBuild keeps that one and drops the rest.
+/// Which definition of a target would apply. If several files define
+/// the same target, MSBuild uses the last definition in import order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetRead {
-    /// The element, or `None` when the walk reached no target of that name.
+    /// The last matching definition Borzoi found, if any.
     pub definition: Option<TargetDefinition>,
-    /// Whether the walk saw every file MSBuild's evaluation imports, so that
-    /// no definition it did not reach can override `definition`. Only an
-    /// exact read makes a claim.
+    /// If true, you can rely on [`Self::definition`], including a result
+    /// of `None`. For example, an unresolved import makes this uncertain
+    /// because the missing file could redefine the target.
     pub exact: bool,
 }
 
-/// Where a `<Target>` element is.
+/// The source text and location of a `<Target>` element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetDefinition {
-    /// The file, spelt as the walk reached it.
+    /// The path Borzoi used to reach the file containing the target.
     pub file: PathBuf,
-    /// The element's byte range in that file's text.
+    /// The element's byte range in that file.
     pub range: Range<usize>,
-    /// The element's text, as the file spells it.
+    /// The original XML of the whole element.
     pub xml: String,
 }
 
-/// A read of one item type at the end of the walk.
+/// The items of one type at the end of evaluation. Check [`Self::exact`]
+/// before relying on the list. Each [`ItemRow`] reports its own metadata
+/// separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRead {
-    /// The list the walk captured, in order, or `None` when it captured no
-    /// list of that type (none was declared where it walked, or the type is
-    /// one this crate models elsewhere, as `PackageReference` is).
+    /// Items in evaluation order. An empty vector is an empty list.
+    /// `None` means Borzoi couldn't provide a list.
     pub items: Option<Vec<ItemRow>>,
-    /// Whether the walk itself would take `items` as MSBuild's list, by the
-    /// predicate an `@(…)` reference in the walk uses: no opacity, no taint,
-    /// nothing untracked. Only an exact list makes a claim.
+    /// Whether the item identities and their order agree with MSBuild.
+    /// A list can be inexact even with both flags below clear. For example,
+    /// an unreadable import might have added items.
     pub exact: bool,
-    /// Some declaration of the type could not be fully evaluated, so the list
-    /// may be missing entries.
+    /// Borzoi couldn't fully evaluate a change to this list.
     pub tainted: bool,
-    /// MSBuild's list may hold entries the walk never copied into its table.
+    /// Some items may never have made it into the recorded list.
     pub untracked: bool,
 }
 
-/// One captured item: its identity, decoded, and every metadatum its declaration
-/// gave it, keyed lowercase.
+/// An item and its metadata. Look up metadata names in lowercase. Before
+/// treating a missing name as absent, check [`Self::uncertain_metadata`]
+/// and [`Self::metadata_complete`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRow {
+    /// The item identity with MSBuild escapes decoded.
     pub identity: String,
-    /// The identity as MSBuild holds it, still escaped
-    /// (`EvaluatedIncludeEscaped`: `a%2Ex` where `identity` reads `a.x`), or
-    /// `None` where the walk does not know it.
+    /// The original spelling, if known. For example, `a%2Ex` and `a.x`
+    /// both give `a.x` in [`Self::identity`].
     pub escaped_identity: Option<String>,
+    /// Metadata values Borzoi could determine, keyed by lowercase name.
     pub metadata: BTreeMap<String, String>,
-    /// Metadata names whose value the walk does not know, lowercase: one it
-    /// could not evaluate, or one an item definition may give a default (which
-    /// the walk does not apply).
+    /// Lowercase names whose values Borzoi couldn't determine. For example,
+    /// an item definition may supply a default that Borzoi couldn't apply.
     pub uncertain_metadata: Vec<String>,
-    /// Whether `metadata` and `uncertain_metadata` name every metadatum the
-    /// item carries. When false, a name in neither is unknown, not absent.
+    /// If true, a name missing from both [`Self::metadata`] and
+    /// [`Self::uncertain_metadata`] is absent. Otherwise it may still
+    /// have a value.
     pub metadata_complete: bool,
 }
 
 impl State<'_> {
-    /// Answer `probe` from the walk's final state.
-    ///
-    /// Run after the walk's observations are taken: the undefined-read check
-    /// records a `TargetFramework` exemption as a side effect, which would
-    /// otherwise steer [`super::walk_with_imports`]'s choice of pass.
+    /// Read the requested values from the completed evaluation.
     pub(super) fn read_probe(&self, probe: &ReadProbe) -> EvaluationReads {
+        // The caller has already collected observations for this evaluation.
+        // Checking an undefined property can record a TargetFramework exemption,
+        // which could otherwise affect the choice of evaluation pass.
         let properties = probe
             .properties
             .iter()
@@ -156,17 +151,8 @@ impl State<'_> {
         }
     }
 
-    /// MSBuild keeps the last definition of a name, comparing names unescaped
-    /// and `OrdinalIgnoreCase`. Within [`plain_target_name`] that comparison
-    /// is ASCII case folding; a name outside it (a `%` escape, whitespace,
-    /// non-ASCII) is one this does not compare, so any such definition, or
-    /// such a query, declines.
-    ///
-    /// The target graph is the files the walk reached. It is MSBuild's when
-    /// the walk is not opaque and walked no `Directory.Build.*` file as a
-    /// fallback ([`super::directory_build`]), which MSBuild may not import,
-    /// and MSBuild may not reject the project. Otherwise whatever the file
-    /// defines or steers is the walk's alone.
+    /// Find the last definition and check whether we saw enough of the
+    /// project to rely on it.
     pub(super) fn read_target(&self, name: &str) -> TargetRead {
         let definition = self
             .target_definitions
@@ -174,11 +160,16 @@ impl State<'_> {
             .rev()
             .find(|(defined, _)| defined.eq_ignore_ascii_case(name))
             .map(|(_, definition)| definition.clone());
+        // MSBuild unescapes names and compares them with OrdinalIgnoreCase.
+        // ASCII case folding agrees for plain names. Check every declaration
+        // in case an escaped or non-ASCII name would also match.
         let comparable = plain_target_name(name)
             && self
                 .target_definitions
                 .iter()
                 .all(|(defined, _)| plain_target_name(defined));
+        // A fallback Directory.Build.* import may have added a definition
+        // that MSBuild never reached.
         let graph_is_msbuilds = self.walk_opaque.is_none()
             && !self.directory_build.contributed
             && self.rejection.is_none();

@@ -1,5 +1,5 @@
-//! Census: every property expression and `Condition` the *real* SDK spells,
-//! run through our evaluator against the MSBuild oracle.
+//! Compare our evaluator with MSBuild on every property expression and
+//! `Condition` in the pinned SDK's project files.
 //!
 //! The generative sweeps in `property_expr_diff.rs` draw from a grammar *we*
 //! wrote, so they can only find bugs in shapes we already imagined — three of

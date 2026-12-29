@@ -1,34 +1,23 @@
-//! MSBuild's condition *parser*, as a recogniser: whether MSBuild's own
-//! `Scanner` and `Parser` (`src/Build/Evaluation/Conditionals/` in
-//! dotnet/msbuild) throw on a condition's text.
+//! Check a condition's syntax without evaluating its operands.
 //!
-//! MSBuild parses a whole condition before it evaluates any of it, and the
-//! parse reads text, not values: a parse error makes the condition illegal
-//! whatever the properties hold and however `And`/`Or` would have
-//! short-circuited (`false And (tr ue)` and `true Or 'abc` are both rejected;
-//! `tests/all/condition_diff.rs` pins them). That is what makes this half of
-//! [`super::Outcome::Illegal`] independent of values.
+//! MSBuild parses the entire condition before it evaluates any part of it.
+//! For example, `false And (tr ue)` has a syntax error even though the left
+//! operand alone would decide the result. This check follows MSBuild's
+//! `Scanner` and `Parser` in `src/Build/Evaluation/Conditionals/`.
 //!
-//! This is a port of the syntax alone, token for token and production for
-//! production, with nothing evaluated. Its answer is [`Syntax::Unknown`] where
-//! the scan depends on more than the text, or on what this port cannot know
-//! for certain:
+//! [`Syntax::Unknown`] means the text alone isn't enough to determine the
+//! answer, or the text falls outside the supported cases. For example,
 //!
-//! - an item list (`@(`) or metadata (`%(`) reference, whose legality depends
-//!   on where the condition sits (`'@(I)' == ''` is legal on an item and
-//!   illegal on a property, even behind a false `And`);
-//! - a character outside ASCII where the scanner classifies characters
-//!   (`char.IsLetter`, `char.IsDigit` and `char.IsWhiteSpace` are Unicode
-//!   predicates); inside a quoted string the scanner looks only for ASCII
-//!   delimiters, so any character may sit there;
-//! - nesting past [`MAX_CONDITION_NESTING`](super::MAX_CONDITION_NESTING), or
-//!   more than [`MAX_TOKENS`] tokens. The port recurses per nesting level, and
-//!   MSBuild's parser recurses per `And`/`Or` operand as well, so a long
-//!   enough chain overflows MSBuild's stack rather than making it throw.
+//! * Item and metadata references depend on where the condition appears.
+//!   `'@(I)' == ''` is valid on an item and invalid on a property.
+//! * Classifying non-ASCII letters, digits and whitespace requires .NET's
+//!   Unicode rules. Quoted strings need only ASCII delimiters, so they can
+//!   contain non-ASCII characters.
+//! * Nesting beyond [`super::MAX_CONDITION_NESTING`] or scanning more than
+//!   [`MAX_TOKENS`] tokens exceeds the parser's limits.
 //!
-//! Like MSBuild, the scanner reads one token ahead of the parser, so a parse
-//! error stops the scan before it reaches whatever follows: `tr ue @(x)` is
-//! rejected without the item list being looked at.
+//! The scanner looks one token ahead. A syntax error can therefore stop the
+//! scan before a later token would have made the answer uncertain.
 
 /// MSBuild's verdict on a condition's syntax, where the port can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +36,7 @@ pub(super) enum Syntax {
 /// tokens is far fewer frames than that whatever their shape.
 const MAX_TOKENS: usize = 4096;
 
-/// Run MSBuild's parser over `source`.
+/// Would MSBuild's parser accept this condition?
 pub(super) fn msbuild_parse(source: &str) -> Syntax {
     let mut recogniser = Recogniser {
         s: source.as_bytes(),

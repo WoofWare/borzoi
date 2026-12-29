@@ -1,11 +1,9 @@
-//! Generative differential: glob and literal item specs against **names that
-//! differ from them only in case**, on disk trees that vary which case
-//! variants exist, held to certain-implies-exact against the real MSBuild
-//! evaluator (the oracle's `items` op) under two cultures.
+//! Check how MSBuild matches a pattern or a literal path when the spelling
+//! on disk differs only in case. Vary which spellings exist on disk and run
+//! under two cultures. Whenever Borzoi gives a definite answer it must match
+//! the MSBuild oracle's `items` result.
 //!
-//! ## Why this exists
-//!
-//! How MSBuild treats case in an item spec is not one rule (#607):
+//! MSBuild applies different rules to different parts of an item spec (#607).
 //!
 //! - A literal include meets its excludes through `FileSpecMatcherTester`,
 //!   which ignores ASCII case throughout.

@@ -1,62 +1,22 @@
-//! The read-set soundness oracle (`docs/incremental-lsp-plan.md`, D7).
+//! Check whether a project's read set captures all its filesystem dependencies.
+//! Run these tests in a disposable fixture directory. [`sweep`] changes files
+//! under the supplied root, repeats the evaluation, then restores the files
+//! between cases.
 //!
-//! [`sweep`] perturbs the files under a directory one at a time and, after
-//! each perturbation, asks two things of an evaluation's read set. It
-//! asserts the first and counts failures of the second:
+//! Suppose a project would import `Directory.Build.props` if it existed.
+//! Adding that file might change the project's properties. If the original
+//! read set still validates after the change, the evaluator must return
+//! exactly the same result. A different result means the evaluator missed
+//! a dependency. The test panics and reports the edit.
 //!
-//! - **Sound**: if every answer in the read set still stands
-//!   ([`ReadSet::first_stale`] is `None`), evaluating again gives the same
-//!   `ParsedProject`, read set and counts included. A file-system query the
-//!   evaluation made without recording it is how this fails: the
-//!   perturbation moves the answer, the evaluation moves with it, and the
-//!   read set does not notice.
-//! - **Precise**: a perturbation that touches no path the read set names
-//!   (nor an ancestor of one), and adds no entry to a directory it listed,
-//!   leaves every answer standing. Deciding what a change touches means
-//!   knowing which spellings the file system takes for one file (through a
-//!   symlink, a `..` after one, a case-insensitive volume), and the check
-//!   compares spellings lexically; so a failure here may be the check's,
-//!   not the read set's, and is counted ([`Tally::imprecise`]) for a caller
-//!   whose tree has one spelling per file to assert on. An imprecise read
-//!   set costs a needless re-evaluation, never a wrong one.
+//! A change that appears unrelated can also invalidate a read set. That
+//! costs an unnecessary evaluation. [`Tally::imprecise`] counts these cases
+//! without failing the test because two different paths can refer to the
+//! same file, for example through a symlink.
 //!
-//! The perturbations are: every regular file rewritten (an MSBuild file with
-//! one more property written, anything else with a byte appended), rewritten
-//! at the same size (one character of its first text changed), and deleted;
-//! a file created in every directory under `root` under every name in a
-//! vocabulary (the implicit-import names, `global.json`, a new `.fs` and
-//! `.props` name, and the name of every file in the tree and every path the
-//! read set names), chosen without regard to what the read set recorded so
-//! that a query it failed to record still meets a perturbation; every path
-//! the read set recorded absent created, as an MSBuild file that writes a
-//! property, and every directory it listed given a new `.fs` entry and a new
-//! `.props` entry (which reach paths whose parent does not yet exist); and
-//! every symlink under `root` deleted, retargeted to a path that does not
-//! exist, and retargeted to every other symlink (so that it names whatever
-//! that one names), with a dangling symlink's missing target created where it
-//! lies under `root`. What a link names is the file system's to say: the
-//! sweep resolves no target itself, and checks a target it creates against
-//! the file system's resolution of the link. A caller adds
-//! its own (installing a new SDK version, or retargeting a link to a tree of
-//! its own, say) through `extra`.
-//!
-//! Each file's modification time the read set recorded
-//! ([`Observation::ModifiedAt`]) is moved, and each comparison of one with
-//! an instant ([`Observation::ModifiedAfter`]) is turned over: the file
-//! given a time on the other side of the instant. Either keeps the file's
-//! bytes as they were. Restoring a file puts its modification time back with
-//! its bytes, so that a restore leaves such a read as it found it.
-//!
-//! One such rule the sweep cannot make by itself, since `std` cannot make a
-//! FIFO: every regular file replaced by a link to a FIFO the caller made
-//! outside `root` ([`fifo_perturbations`]). Opening a FIFO to read it blocks
-//! until a writer arrives, so a query that opened one would hang the sweep.
-//! While a perturbation links to a FIFO, a watchdog opens it to write once
-//! the computation has run a while, so such an open returns (reading nothing)
-//! and the sweep panics, naming the perturbation, rather than hanging. The
-//! open cannot return before the watchdog writes, so none goes unseen.
-//!
-//! This is test support: it writes into `root` and restores what it changed.
+//! Use [`perturbations`] to see the standard cases. Pass additional cases
+//! in `extra` to exercise changes such as installing a new SDK. On Unix
+//! [`fifo_perturbations`] checks that readers don't open named pipes.
 
 use std::path::{Path, PathBuf};
 
@@ -67,29 +27,23 @@ use super::host_fs;
 use super::{Observation, Read, ReadSet};
 use crate::ParsedProject;
 
-/// One change to the files under the swept root.
+/// A change to make in the test directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
     /// Write the file, creating any missing parent directory.
     Write(PathBuf, Vec<u8>),
-    /// Delete the file, the symlink (not what it leads to), or the directory
-    /// and everything in it.
+    /// Delete a file, a symlink itself or a directory and all its contents.
     Delete(PathBuf),
-    /// Make the path a symlink whose target is the second path (relative to
-    /// the link's directory, unless absolute), replacing what is there and
-    /// creating any missing parent directory. Unix only: elsewhere it cannot
-    /// be made, and the perturbation is skipped.
+    /// Create a symlink from the first path to the second, replacing any
+    /// existing entry and creating missing parents. A relative target is
+    /// relative to the link's directory. Skipped outside Unix.
     Link(PathBuf, PathBuf),
-    /// Create, as a file, what the dangling symlink `link` names, as the file
-    /// system resolves it: in the directory the file system resolves the
-    /// target's directory to, under the target's last component. Made only
-    /// where that directory exists and lies under `within`, and where the
-    /// file system then resolves the link to the file made; otherwise the
-    /// perturbation is skipped.
+    /// Create the missing file at the end of a dangling link. Skip the
+    /// case unless the target directory exists under `within` and the
+    /// filesystem confirms that the link resolves to the new file.
     CreateTarget { link: PathBuf, within: PathBuf },
-    /// Give the regular file this modification time, leaving its bytes as
-    /// they are. Made only where the path names a regular file itself (not a
-    /// symlink); otherwise the perturbation is skipped.
+    /// Change a regular file's modification time without changing its bytes.
+    /// Skip symlinks and other file types.
     Retime(PathBuf, std::time::SystemTime),
 }
 
@@ -106,14 +60,14 @@ impl Edit {
     }
 }
 
-/// A perturbation: some edits, applied together, and what made it.
+/// A group of edits to apply together and the reason for trying them.
 #[derive(Clone, Debug)]
 pub struct Perturbation {
     pub why: Why,
     pub edits: Vec<Edit>,
 }
 
-/// Which rule made a perturbation, so a caller can see each rule fire.
+/// Which kind of change the test is trying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Why {
     Rewrite,
@@ -133,25 +87,25 @@ pub enum Why {
     Extra,
 }
 
-/// What a sweep saw, by rule.
+/// How many changes the test tried and how often each affected the result.
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
-    /// Perturbations made.
+    /// Changes successfully applied, by kind.
     pub made: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations after which some answer moved.
+    /// Changes that invalidated a recorded read.
     pub stale: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations after which the evaluation itself moved (for
-    /// [`sweep_with`], its value, whatever its read set did).
+    /// Changes that altered the value returned by the computation.
     pub moved: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations that touched nothing the read set names.
+    /// Changes that appear unrelated to any recorded read.
     pub untouched: usize,
-    /// Of those, the ones after which some answer moved anyway.
+    /// How many of the apparently unrelated changes invalidated a read.
     pub imprecise: usize,
-    /// Perturbations that could not be made.
+    /// Cases skipped because an edit couldn't be applied.
     pub skipped: usize,
 }
 
 impl Tally {
+    /// Add another test run's counts to this one.
     pub fn absorb(&mut self, other: &Tally) {
         for (why, n) in &other.made {
             *self.made.entry(*why).or_default() += n;
@@ -167,16 +121,20 @@ impl Tally {
         self.skipped += other.skipped;
     }
 
+    /// How often this kind of change altered the result. Zero if it never did.
     pub fn moved(&self, why: Why) -> usize {
         self.moved.get(&why).copied().unwrap_or(0)
     }
 }
 
-/// The sweep. `evaluate` must evaluate the same source with the same
-/// arguments each time (in particular, it must not re-read the entry project
-/// from disk: that read is the caller's input, not the evaluation's).
+/// Try each standard change under `root` and each group of edits in `extra`.
+/// Supply the same project text and arguments every time `evaluate` runs.
+/// In particular, keep the entry project text in memory throughout the test.
 ///
-/// Panics, naming the perturbation, on a soundness failure.
+/// # Panics
+///
+/// Panics if evaluation is inconsistent, if the read set misses a change
+/// that affects the result or if restoring the fixture fails.
 pub fn sweep(root: &Path, evaluate: &dyn Fn() -> ParsedProject, extra: &[Perturbation]) -> Tally {
     sweep_with(
         root,
@@ -189,12 +147,9 @@ pub fn sweep(root: &Path, evaluate: &dyn Fn() -> ParsedProject, extra: &[Perturb
     )
 }
 
-/// [`sweep`] for any computation that records what it read: `compute`
-/// returns its value, compared whole, and its read set. The value must be
-/// the computation's whole output, read set and counts included where it
-/// carries them, so that "the same" means the same.
-///
-/// Panics, naming the perturbation, on a soundness failure.
+/// Run [`sweep`] for any computation that records its reads. Return the
+/// complete output to compare as well as the read set to validate. For
+/// example, if the output includes operation counts, include them in `T`.
 pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
     root: &Path,
     compute: &dyn Fn() -> (T, ReadSet),
@@ -203,12 +158,9 @@ pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
     sweep_confirming(root, compute, extra, &Read::still_holds)
 }
 
-/// [`sweep_with`], a read standing where `holds` says it does: for a read
-/// set holding reads [`Read::still_holds`] cannot ask again (a hostfxr
-/// answer, [`Observation::Hostfxr`]), which the caller that recorded them
-/// confirms.
-///
-/// Panics, naming the perturbation, on a soundness failure.
+/// Run [`sweep_with`] with a custom check for whether each recorded read
+/// still holds. Use this for [`Observation::Hostfxr`] so the caller can
+/// repeat the lookup that [`Read::still_holds`] can't perform.
 pub fn sweep_confirming<T: PartialEq + std::fmt::Debug>(
     root: &Path,
     compute: &dyn Fn() -> (T, ReadSet),
@@ -305,9 +257,9 @@ pub fn sweep_confirming<T: PartialEq + std::fmt::Debug>(
     tally
 }
 
-/// Make `edits` as a sweep makes a perturbation's, run `f` on the changed
-/// tree, and restore it: `None` when an edit could not be made (and nothing
-/// is left changed). For a test of the perturbations themselves.
+/// Apply `edits`, call `f` on the changed tree and restore the tree when
+/// `f` returns. If an edit fails, undo the earlier edits and return `None`
+/// without calling `f`.
 pub fn with_edits<T>(edits: &[Edit], f: impl FnOnce() -> T) -> Option<T> {
     match apply(edits) {
         Ok(undo) => {
@@ -414,7 +366,12 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The perturbations the module docs list, which [`sweep`] makes.
+/// Build the standard list of cases for [`sweep`]. These include rewriting
+/// files at the same or a different size, deleting files, creating missing
+/// files, adding directory entries, changing timestamps and retargeting links.
+///
+/// Some cases use the recorded reads. Others use only the directory tree
+/// so that even a dependency absent from the read set can be exercised.
 pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
     let mut out = Vec::new();
     let mut files = Vec::new();
@@ -605,11 +562,10 @@ fn retime(observation: &Observation) -> Option<std::time::SystemTime> {
     })
 }
 
-/// Every regular file under `root` replaced by a link to `fifo`, a FIFO the
-/// caller made outside `root` (`std` cannot make one): perturbations for a
-/// sweep's `extra`, under which the sweep holds every query to not opening
-/// the FIFO (see the module docs). Empty off Unix, where a FIFO is no entry
-/// of the file system.
+/// On Unix, build extra cases for [`sweep`] that replace each regular file
+/// in turn with a link to a named pipe. Pass the absolute path of a pipe
+/// you created outside `root`. A watchdog detects an attempt to open it
+/// for reading and lets the test fail without blocking indefinitely.
 pub fn fifo_perturbations(root: &Path, fifo: &Path) -> Vec<Perturbation> {
     assert!(
         is_fifo(fifo) && fifo.is_absolute() && !fifo.starts_with(root),

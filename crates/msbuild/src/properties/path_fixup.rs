@@ -1,20 +1,13 @@
-//! MSBuild's unix-only path fixup, `MaybeAdjustFilePath`.
+//! Decide whether MSBuild would replace backslashes in a Unix path.
 //!
-//! On a non-Windows host MSBuild passes each piece of an expansion, and then
-//! the whole expanded value, through `FileUtilities.MaybeAdjustFilePath`
-//! (`Expander.SpanBasedConcatenator`, `Expander.ExpandIntoStringLeaveEscaped`):
-//! a backslash-bearing piece is rewritten `\`→`/` (and its slash runs
-//! collapsed) **iff** the rewritten first segment exists as a directory. A
-//! segment named by an absolute path is probed under the root, a fact of the
-//! file system; one named relatively is probed under the MSBuild process's
-//! working directory, which no evaluation the LSP serves knows.
+//! For example, with `src\File.fs`, MSBuild checks for a directory called
+//! `src` relative to the build's working directory. When that directory
+//! exists, MSBuild can rewrite the value as `src/File.fs`. If the caller
+//! doesn't know where the build ran, either spelling may be possible.
 //!
-//! [`worlds`] says whether the fixup can fire and, if so, what the rewrite is;
-//! [`unix_path_probe`] names the question that decides it; [`adjust`] asks it.
-//!
-//! Everything here is a faithful port of the source, unit-pinned and
-//! differentially tested against `dotnet msbuild` run from several directories
-//! (`tests/all/path_fixup_diff.rs`, `tests/all/path_fixup_expansion_diff.rs`).
+//! MSBuild checks each part of an expansion and then the combined text.
+//! [`worlds`] gives the possible rewrite, [`unix_path_probe`] identifies
+//! the filesystem check and [`adjust`] applies it.
 
 use std::path::Path;
 
@@ -35,20 +28,13 @@ pub(crate) fn fix_file_path(raw: &str) -> String {
     }
 }
 
-/// The **rewrite** the fixup would apply if it fires, or `None` when the fixup
-/// cannot fire at all (so the value is unambiguous — MSBuild returns it raw).
+/// Return the alternative spelling MSBuild could choose for this value
+/// on Unix. For example, `src\File.fs` could become `src/File.fs`.
+/// This function doesn't inspect the file system.
 ///
-/// `Some(rewrite)` means the value MSBuild commits is one of `{value, rewrite}`,
-/// decided by a filesystem probe against the process cwd. `None` means MSBuild
-/// commits `value` regardless.
-///
-/// Ported from `MaybeAdjustFilePath`: the fixup is skipped for an empty value,
-/// a `$(`/`@(` reference, a `\\` network prefix, or a value with no backslash
-/// (its `ConvertToUnixSlashes` is then the identity, so both worlds coincide).
-/// Otherwise the rewrite is `convert_to_unix_slashes`. We do **not** here
-/// evaluate `LooksLikeUnixFilePath`'s probe — that is the cwd-dependent part we
-/// cannot decide, and bracketing `{value, rewrite}` is conservative whether the
-/// probe would hit or miss.
+/// `None` means MSBuild will leave the value alone. `Some(path)` means
+/// the file system can decide between `path` and the original value.
+/// On Windows the result is always `None`.
 pub fn worlds(value: &str) -> Option<String> {
     // `MaybeAdjustFilePath` returns early on Windows (`IsWindows`), where MSBuild
     // uses `\` separators and does not touch them — so on a Windows host every

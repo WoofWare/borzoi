@@ -1,5 +1,5 @@
-//! Which `global.json` `sdk.paths` root hostfxr runs an SDK from, held to
-//! hostfxr's own choice (#912).
+//! Check that we choose the same SDK installation as the .NET host when
+//! `global.json` lists several directories in `sdk.paths` (#912).
 //!
 //! hostfxr tries the roots in order and runs from the first whose `sdk`
 //! directory holds a version the `sdk` block admits (its best there), looking

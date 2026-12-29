@@ -1,67 +1,29 @@
-//! Stage 8 of `docs/nuget-dgspec-boundary-plan.md`: the restore-cone census.
+//! Record the targets and tasks MSBuild runs to produce a NuGet restore
+//! graph. Use the same global properties and startup directory as Borzoi's
+//! offline restore. The `restoreCone` operation in `tools/msbuild-condition-oracle`
+//! records target source files and the assemblies implementing each task.
 //!
-//! Half A of restore (project → dependency-graph spec) is MSBuild evaluation
-//! plus the targets and tasks `GenerateRestoreGraphFile` runs. A Rust model of
-//! it (A₁) would have to reproduce every one of those targets and tasks; a
-//! deterministic .NET runtime (A₂) would run them as they are. This census
-//! measures what actually runs, so the choice rests on data.
+//! On the SDK selected for the project, compare the in-process run with
+//! `dotnet msbuild -t:GenerateRestoreGraphFile`. Check the target and task
+//! sequence as well as the graph, since different sequences can produce the
+//! same file. Confirm which SDK was actually imported. Runs labelled `forced`
+//! show what another installed SDK would do.
 //!
-//! The `restoreCone` op of `tools/msbuild-condition-oracle` runs the target
-//! in-process under a logger and reports each target and task that executed,
-//! the content hash of every file defining one of those targets, and each task
-//! assembly's identity. It runs under exactly the global properties the LSP's
-//! offline restore uses (`borzoi_oracle_harness::restore_globals`, which
-//! `borzoi`'s `restore_cone_globals.rs` holds to `restore.rs`'s command line),
-//! and in a child whose environment is scrubbed as every oracle child here is,
-//! so the cone does not move with the host's environment. Two checks make the
-//! census a census of A₀ rather than of something nearby:
+//! For projects with only SDK targets, feed the `_RestoreGraphEntry` items
+//! to `borzoi_nuget::dgspec::write_restore_graph`. If it produces a spec,
+//! the bytes must match MSBuild's output. Also compare the properties and
+//! items visible to targets at the end of evaluation under the selected SDK.
 //!
-//! - **Same computation.** Under the SDK `dotnet` resolves for the project,
-//!   `dotnet msbuild -t:GenerateRestoreGraphFile` under the same globals, with
-//!   the oracle's logger attached, must execute exactly the targets and tasks
-//!   the in-process build does, and write the same spec up to the scratch
-//!   directory. The cone is compared, not only the spec, because a target that
-//!   runs in one and not the other can leave the spec unchanged. Each oracle
-//!   runs from its project's directory, as `restore.rs` runs `dotnet`, since
-//!   MSBuild exposes that directory to the build (`MSBuildStartupDirectory`).
-//! - **Same SDK.** The oracle is pinned to one installed SDK (`--msbuild-sdk`)
-//!   and reports the SDK version its evaluation imported, which must be that
-//!   one.
+//! The `restore_cone_projects.txt` and `restore_cone_fixtures.txt` manifests
+//! record what ran. The matching `restore_cone_reads_*.txt` files record the
+//! inputs to those targets. CI runs `pinned_projects` on the project corpus.
+//! The fixtures include multi-targeting, central package management, a project
+//! reference and a user-defined restore target.
 //!
-//! Every SDK installed beside `dotnet` is measured, not only the one each
-//! project resolves: a cone run under an SDK the project does not resolve is
-//! labelled `forced`, and is a measurement of how the cone moves across SDK
-//! releases rather than of what the project runs.
-//!
-//! [`pinned_projects`] (`#[ignore]`d; CI's `corpus-diff` job runs it over the
-//! pinned project corpus) pins each corpus project's cone in
-//! `tests/manifests/restore_cone_projects.txt`. [`fixtures`] does the same for
-//! generated projects that reach what the corpus does not (a `net10.0` target,
-//! multi-targeting with central package management and a project reference,
-//! a user target hooked into the restore targets), pinned in
-//! `tests/manifests/restore_cone_fixtures.txt`.
-//!
-//! Each cone also grades the item seam (stage A₁.2, [`seam`]): the
-//! `_RestoreGraphEntry` items the build hands `WriteRestoreGraphTask`, put
-//! through `borzoi_nuget`'s `write_restore_graph`, must give the cone's own
-//! spec byte for byte, or decline. The verdict is pinned as the cone's `seam`
-//! line. Only a cone of the SDK's targets alone is graded: a user target can
-//! run anything around the writer.
-//!
-//! Each cone under the SDK its project resolves also gets a read census
-//! (stage A₁.3a, [`reads`]). Every property and item type its targets
-//! reference is read at the end of our evaluation and at the end of MSBuild's.
-//! The verdicts are pinned in `tests/manifests/restore_cone_reads_projects.txt`
-//! and `restore_cone_reads_fixtures.txt`.
-//!
-//! File spellings are host-independent: `sdk:` relative to the SDK directory,
-//! `dotnet:` relative to the dotnet root, and `project:`/`fixture:` relative to
-//! the tree the project lives in. A file anywhere else fails the census, which
-//! has no spelling for it. Target files are identified by the leading
-//! [`HASH_DIGITS`] hex digits of their SHA-256, which agree between the macOS
-//! and Linux builds of one SDK. Task assemblies are identified by name, version
-//! and informational version (which names the commit the SDK was built from):
-//! their bytes and module MVIDs differ between those builds.
+//! Use paths relative to the SDK, .NET installation or project tree so the
+//! results are comparable across hosts. Identify target files by a prefix of
+//! their SHA-256 and task assemblies by name, version and informational
+//! version. The same SDK can ship different assembly bytes on macOS and Linux.
 
 use crate::common;
 

@@ -1,15 +1,14 @@
-//! Computed item metadata, held to MSBuild certain-implies-exact where the walk
-//! reads a metadatum by value: the `<PackageReference>` and
-//! `<ProjectReference>` metadata it publishes.
+//! Check the metadata Borzoi reports for `<PackageReference>` and
+//! `<ProjectReference>` against MSBuild. Even spaces at either end of a
+//! value count. MSBuild keeps them after it expands property references.
 //!
-//! MSBuild keeps a metadatum as its text expands, padding included, so every
-//! value the walk publishes must be the one MSBuild holds, exactly. The grid
-//! writes each metadatum the walk publishes with every text of [`TEXTS`], and
-//! reading a property that holds each hostile value
-//! (`borzoi_oracle_harness::hostile`), as an attribute, as an element, and as an
-//! element that overrides an attribute. `CompileOrder` and the generic item tables
-//! have graders of their own (`fsproj_compile_order_generative_diff`,
-//! `fsproj_generic_items_generative_diff`).
+//! For each metadata field, try each string in [`TEXTS`] and a reference
+//! to a property holding each value from `borzoi_oracle_harness::hostile`.
+//! Write each as an attribute, a child element, and a child element that
+//! overrides an attribute. Every value Borzoi reports must match exactly.
+//!
+//! `fsproj_compile_order_generative_diff` checks `CompileOrder`, and
+//! `fsproj_generic_items_generative_diff` checks the generic item tables.
 
 use crate::common;
 
