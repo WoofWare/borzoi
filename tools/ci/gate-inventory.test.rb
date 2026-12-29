@@ -117,11 +117,20 @@ def project_job(list)
   {"corpus-diff" => {"runs-on" => "ubuntu-latest", "timeout-minutes" => 75, "steps" => steps}}
 end
 
+# These settings are inherited by every consumer. In particular, setting
+# BORZOI_UPDATE_MANIFESTS would turn comparisons into writes.
+WORKFLOW_ENV = {
+  "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" => "${{ github.workspace }}/tools/ci/timed-test-runner.sh"
+}
+
 # Compare whole mappings except display names and action revisions. This
 # rejects extra keys (including mixed-case guard or shell overrides) and
 # preserves the boundary between a single multiline run and several runs.
 def mismatch(workflow, expected, script)
   return "unexpected workflow defaults" if workflow.keys.grep(/\Adefaults\z/i).any?
+  unless workflow.keys.grep(/\Aenv\z/i) == ["env"] && workflow["env"] == WORKFLOW_ENV
+    return "unexpected inherited environment"
+  end
   jobs = workflow.fetch("jobs")
   return "unexpected job list or order" unless (jobs.keys & expected.keys) == expected.keys
   jobs.each do |name, job|
@@ -129,7 +138,7 @@ def mismatch(workflow, expected, script)
     job.each do |key, steps|
       next unless key.casecmp?("steps")
       steps.each do |step|
-        return "#{script} outside its jobs in #{name}" if step.any? { |k, v| k.casecmp?("run") && v.include?(script) }
+        return "#{script} outside its jobs in #{name}" if step.any? { |k, v| k.casecmp?("run") && v.to_s.include?(script) }
       end
     end
   end
@@ -158,6 +167,15 @@ end
 # Mutate fresh copies of each consumer, with a positive control on the same
 # workflow. Each mutation must fail comparison, not merely fail YAML parsing.
 def controls(source, expected, script)
+  workflow = YAML.safe_load(source)
+  workflow.fetch("env")["BORZOI_UPDATE_MANIFESTS"] = "1"
+  abort "missed inherited manifest override" unless mismatch(workflow, expected, script)
+
+  workflow = YAML.safe_load(source)
+  workflow.fetch("jobs")["unrelated-control"] = YAML.safe_load("steps:\n  - run: true")
+  error = mismatch(workflow, expected, script)
+  abort error if error
+
   expected.each do |name, target|
     reject = lambda do |&change|
       workflow = YAML.safe_load(source)
@@ -175,7 +193,16 @@ def controls(source, expected, script)
     reject.call { |_, steps, step| steps << step }
     reject.call { |_, _, step| step["run"] += "\n" + step["run"] }
     reject.call { |_, _, step| step["shell"] = "sh" }
+    # Fold a continuation into one decoded scalar, independent of the
+    # workflow's comments, indentation and choice of step names.
+    reject.call do |_, _, step|
+      step["run"] = YAML.safe_load("run: #{step.fetch('run')}\n  || true").fetch("run")
+    end
     next unless target.key?("needs")
+
+    reject.call do |_, _, step|
+      step["if"] = YAML.safe_load("if: #{step.fetch('if')}\n  && false").fetch("if")
+    end
 
     target["needs"].each do |dependency|
       reject.call { |job, _, _| job["needs"] = target["needs"] - [dependency] }
@@ -183,14 +210,6 @@ def controls(source, expected, script)
     reject.call { |_, steps, _| steps.first["run"].sub!(/outputs\.\w+/, "outputs.stats") }
     reject.call { |_, steps, _| steps.first["run"].sub!("run=true", "run=false") }
   end
-
-  # Plain YAML scalars can continue below an apparently complete line.
-  if script == "corpus-sweeps.sh"
-    folded = source.gsub("if: #{GUARD}\n", "if: #{GUARD}\n          && false\n")
-  else
-    folded = source.sub("run: bash tools/ci/#{script} resolution\n") { |line| line + "          || true\n" }
-  end
-  abort "missed folded continuation" unless mismatch(YAML.safe_load(folded), expected, script)
 end
 
 script, file = ARGV
