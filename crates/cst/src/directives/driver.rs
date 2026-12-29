@@ -393,9 +393,9 @@ struct DriverCore<'a, 'b> {
     stack: Vec<Frame>,
     /// One-shot flag: have we emitted the EOF unclosed-if errors yet?
     eof_done: bool,
-    /// Where the last active token ended, when its text is an FCS `ident`
-    /// (keywords included). FCS lexes `ident '#'` as one token, so a `#`
-    /// starting here is that token's, and never begins a warn directive.
+    /// A `#` immediately following an FCS `ident` (keywords included).
+    /// FCS lexes `ident '#'` as one token, so this hash cannot start a
+    /// warn directive.
     ident_end: Option<usize>,
     /// Logos lexer over `source[lexer_state.base..]`, lazily (re)created.
     /// We invalidate it whenever `pos` jumps non-contiguously (e.g. after
@@ -687,7 +687,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     ));
                     return true;
                 }
-                self.ident_end = is_fcs_ident(&self.source[start..end]).then_some(end);
+                self.ident_end = (self.source.as_bytes().get(end) == Some(&b'#')
+                    && is_fcs_ident(&self.source[start..end]))
+                .then_some(end);
                 self.pos = end;
                 let item = (tok.map(TriviaToken::Lexed).map_err(PreprocError::Lex), span);
                 if self.trivia_mode {
@@ -1754,6 +1756,8 @@ mod tests {
             ("let x = (let#nowarn \"40\")\n", false),
             ("let x = (_#nowarn \"40\")\n", false),
             ("let x = (y'#nowarn \"40\")\n", false),
+            ("let x = (λ2#warnon \"40\")\r\n", false),
+            ("let x = (λ2 #warnon \"40\")\r\n", true),
             ("let x = (1#nowarn \"40\")\n", true),
             ("let x = (``y``#nowarn \"40\")\n", true),
             ("let!#nowarn \"40\"\n", true),
