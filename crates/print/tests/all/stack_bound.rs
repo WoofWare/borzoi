@@ -1,35 +1,22 @@
-//! The binding check needs no more stack than printing the pattern it
-//! checks.
+//! Check that validating a pattern needs no more stack than printing it.
 //!
-//! A pattern's holder ([`LinearPat`], [`Params`], [`MemberParams`],
-//! [`LetBang`]) checks, as it
-//! is built, what the pattern binds: no name twice, and the same names on an
-//! or-pattern's two sides. A [`Binding`] of a pattern counts the names that
-//! may bind, to refuse a `CompiledName` on several values. A program that
-//! builds a tree goes on to print it, and the printer recurses over a pattern,
-//! so the stack a tree needs is the printer's unless a constructor needs more.
-//! A holder that refuses hands its parts back, so the measured walk drops no
-//! nest.
+//! For each way to nest a pattern, find the first depth at which the printer
+//! overflows a small stack. Each constructor must finish its checks at that
+//! depth on the same size stack. Run each attempt in a child process because
+//! a stack overflow aborts the process.
 //!
-//! For every position of a pattern that holds a pattern ([`Shape`]), the case
-//! is that position nested in itself one level deeper than the printer
-//! survives on [`PROBE_STACK_BYTES`]. Each holder ([`Site`]) must take that
-//! pattern on the same stack. Each run is in a child copy of this binary
-//! ([`stack_probe`]), since an overflow aborts the process.
+//! How do we know the check reached the innermost pattern? We give the
+//! printer `(x, y)` and the constructor `(x, x)`. Wherever the pattern can
+//! bind names, the constructor must reject the duplicate `x`.
 //!
-//! How much stack a walk needs a level depends on how the binary was built,
-//! and the printer's frames shrink more under optimisation than a walk's
-//! that carries less. The claim is of both builds: run the group with
-//! `--release` as well after a change to a walk over a pattern.
+//! [`Binding::new`] takes a [`LinearPat`], which already rejects `(x, x)`.
+//! Use `(X, X)` instead. An uppercase name might refer to an existing value,
+//! so [`LinearPat`] accepts it. If both occurrences introduce bindings, the
+//! `CompiledName` attribute would rename two values. The binding constructor
+//! must reject that possibility.
 //!
-//! A check that stopped near the top would survive any stack, so the innermost
-//! pattern is `(x, x)` and the holder must refuse it, as binding a name twice,
-//! wherever the check reads that position. The printer prints the same nest
-//! around `(x, y)`. A binding's pattern is a [`LinearPat`], which takes no
-//! `(x, x)`, so a binding's nest binds nothing but `(X, X)` at its bottom
-//! ([`Beside::Bare`]). A [`LinearPat`] takes that, as an upper-case name binds
-//! only if nothing resolves it, but it may bind `X` twice, so a binding of it
-//! marked `CompiledName` must be refused.
+//! Optimisation affects the stack space each operation uses. After changing
+//! how we traverse patterns, run these tests with and without `--release`.
 
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
@@ -52,25 +39,24 @@ type LetBang = borzoi_print::tree::LetBang<DefaultVersion, InBuilder>;
 /// The stack each measured walk runs on.
 const PROBE_STACK_BYTES: usize = 1 << 20;
 
-/// The stack a child builds its case on: enough for any walk over a nest the
-/// printer nearly survives on [`PROBE_STACK_BYTES`], and for dropping it.
+/// Use a separate, larger stack to build and drop the test pattern.
 const SETUP_STACK_BYTES: usize = 256 << 20;
 
-/// The printer must survive a nest this deep on [`PROBE_STACK_BYTES`], or the
-/// depth the cases run at says nothing about a deep pattern.
+/// Require the printer to handle at least this many levels. Otherwise
+/// we may be testing only shallow patterns.
 const PRINTER_FLOOR: usize = 256;
 
-/// The printer must overflow [`PROBE_STACK_BYTES`] by a nest this deep, which
-/// bounds the size of a case.
+/// Stop the search here to keep each test case small.
 const PRINTER_CEILING: usize = 1 << 16;
 
 /// The child entry's full test path, for [`stack_probe::run_case`].
 const CHILD: &str = "stack_bound::probe_child";
 
-/// The variable that hands a child its case.
+/// Environment variable that tells the child which case to run.
 const CASE_VAR: &str = "BORZOI_PRINT_STACK_BOUND_CASE";
 
-/// A position of a pattern that holds a pattern.
+/// A place where a pattern can contain another pattern, such as the
+/// head or tail of `a :: b`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     CtorLastArg,
@@ -106,10 +92,9 @@ const SHAPES: &[Shape] = &[
     Shape::RecordField,
 ];
 
-/// The positions of `pat` that hold a pattern. The match names every
-/// variant, so a new one does not compile until its positions are here, and
-/// [`the_shapes_are_every_position_of_every_variant`] holds [`SHAPES`] to
-/// them.
+/// List the places where `pat` can contain a nested pattern. Matching
+/// every variant makes the compiler flag a missing case when we add one.
+/// [`shapes_cover_all_nested_pattern_positions`] checks [`SHAPES`] against this list.
 fn positions(pat: &Pat) -> &'static [Shape] {
     match pat {
         Pat::Wildcard | Pat::Name(_) | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => &[],
@@ -134,32 +119,30 @@ fn var(s: &str) -> Pat {
     Pat::Name(LongIdent::single(id(s)))
 }
 
-/// `(<first>, <second>)`: the innermost pattern of a nest.
+/// Build the pair `(first, second)` at the centre of the pattern.
 fn pair(first: &str, second: &str) -> Pat {
     Pat::Tuple(Vec2::new(var(first), var(second), Vec::new()))
 }
 
-/// `(x, <second>)`: the innermost pattern of a nest beside names.
+/// Build `(x, second)` for the tests that use lowercase names.
 fn leaf(second: &str) -> Pat {
     pair("x", second)
 }
 
-/// What a nest holds beside the pattern it nests.
+/// What to put next to the nested pattern at each level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Beside {
-    /// An alias of its own at each level, and at an or-pattern's other side
-    /// `(x, y)`, which the printed nest binds, so that the two sides bind the
-    /// same names. The side beside `(x, x)` binds no name twice, so a holder's
-    /// refusal of that nest is of its innermost pattern.
+    /// Use a fresh alias at each level. In an or-pattern, use `(x, y)`
+    /// on the other side so that both sides bind the same names when
+    /// we print the pattern. Only the innermost `(x, x)` binds a name twice.
     Named,
-    /// Nothing that binds: the alias and an or-pattern's other side are `_`.
+    /// Use `_` for aliases and for the other side of an or-pattern.
     Bare,
 }
 
 impl Shape {
-    /// `inner` at this position of a pattern that binds nothing else, but
-    /// for what `beside` puts beside it at `level`.
-    fn around(self, inner: Pat, level: usize, beside: Beside) -> Pat {
+    /// Wrap `inner` in one more level of this pattern.
+    fn wrap_once(self, inner: Pat, level: usize, beside: Beside) -> Pat {
         let boxed = |p: Pat| Box::new(p);
         let side = || match beside {
             Beside::Named => leaf("y"),
@@ -217,23 +200,23 @@ impl Shape {
         }
     }
 
-    /// `leaf` under `depth` levels of this position, with `beside` beside it.
+    /// Wrap `leaf` in `depth` copies of this pattern.
     fn nest(self, leaf: Pat, depth: usize, beside: Beside) -> Pat {
-        (0..depth).fold(leaf, |inner, level| self.around(inner, level, beside))
+        (0..depth).fold(leaf, |inner, level| self.wrap_once(inner, level, beside))
     }
 
-    /// Whether the binding check reads this position. An argument of a
-    /// constructor before its last is an active pattern's, an expression, which
-    /// binds nothing.
+    /// Does this position bind names? In an active pattern, all arguments
+    /// before the last are expressions and can't introduce bindings.
     fn is_checked(self) -> bool {
         self != Shape::CtorEarlierArg
     }
 }
 
-/// A pattern of the variant after `pat`'s, the first variant's after no
-/// pattern, and `None` after the last. The match names every variant, so a
-/// new one does not compile until it is in the chain. The chain is an
-/// inventory of the variants that [`SHAPES`] is not written from.
+/// Return a sample of the next variant of [`Pat`]. Pass `None` to get
+/// the first. The last variant has no successor.
+///
+/// The exhaustive match gives us a list of variants independent of
+/// [`SHAPES`].
 fn variant_after(pat: Option<&Pat>) -> Option<Pat> {
     let two = || Vec2::new(Pat::Wildcard, Pat::Wildcard, Vec::new());
     let boxed = || Box::new(Pat::Wildcard);
@@ -275,7 +258,7 @@ fn variant_after(pat: Option<&Pat>) -> Option<Pat> {
 }
 
 #[test]
-fn the_shapes_are_every_position_of_every_variant() {
+fn shapes_cover_all_nested_pattern_positions() {
     let mut inventory: Vec<Shape> = Vec::new();
     let mut variants = Vec::new();
     let mut pat = variant_after(None);
@@ -297,14 +280,14 @@ fn the_shapes_are_every_position_of_every_variant() {
     assert_eq!(by_name(SHAPES), by_name(&inventory));
     for &shape in SHAPES {
         for beside in [Beside::Named, Beside::Bare] {
-            let around = positions(&shape.around(Pat::Const(Const::Unit), 0, beside));
+            let around = positions(&shape.wrap_once(Pat::Const(Const::Unit), 0, beside));
             assert!(around.contains(&shape), "{shape:?} is not among {around:?}");
         }
     }
 }
 
-/// A holder whose constructor runs the binding check, and where in it the
-/// pattern goes.
+/// A constructor that checks bindings and the position of the pattern
+/// we pass to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Site {
     Linear,
@@ -316,7 +299,7 @@ enum Site {
     LaterMemberArg,
     LetBang,
     AndBang,
-    /// A module's `let` of the pattern, marked `CompiledName`.
+    /// A module-level `let` binding with a `CompiledName` attribute.
     Binding,
 }
 
@@ -332,8 +315,9 @@ const SITES: &[Site] = &[
 ];
 
 impl Site {
-    /// What this site's nest holds beside the pattern it nests.
-    fn beside(self) -> Beside {
+    /// Choose the surrounding pattern so that only the innermost pair
+    /// can cause a duplicate binding.
+    fn surrounding_pattern(self) -> Beside {
         match self {
             Site::Linear
             | Site::FirstParam
@@ -346,15 +330,15 @@ impl Site {
         }
     }
 
-    /// The innermost pattern of this site's nest.
+    /// The pair that this constructor must inspect.
     fn leaf(self) -> Pat {
-        match self.beside() {
+        match self.surrounding_pattern() {
             Beside::Named => leaf("x"),
             Beside::Bare => pair("X", "X"),
         }
     }
 
-    /// How this site must answer a nest of `shape`.
+    /// The result we expect from this constructor for the given shape.
     fn expected(self, shape: Shape) -> &'static str {
         match (self, shape.is_checked()) {
             (_, false) => ADMITTED,
@@ -364,16 +348,16 @@ impl Site {
     }
 }
 
-/// What a child runs on the probe stack.
+/// Operation to run on the small stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Walk {
-    /// Print a file whose one binding's head is the pattern.
+    /// Print a file with a single pattern binding.
     Print,
-    /// Build the site's holder of the pattern.
+    /// Pass the pattern to the constructor at this site.
     Build(Site),
 }
 
-/// How a holder answered.
+/// The constructor detected the duplicate binding.
 const REFUSED: &str = "refused: a name bound twice";
 const SIDES_DIFFER: &str = "refused: an or-pattern's sides bind different names";
 const RENAMES_SEVERAL: &str = "refused: `CompiledName` on several values";
@@ -381,9 +365,9 @@ const ADMITTED: &str = "admitted";
 /// What the printer reports.
 const PRINTED: &str = "printed";
 
-/// How `built` answered, and `built` itself, for the caller to drop on its own
-/// stack: dropping a nest recurses as deep as it is.
-fn held<T: Send + 'static, E: Send + 'static>(
+/// Return the verdict and keep the result alive. Dropping a nested
+/// pattern uses stack space, so the caller drops it on the larger stack.
+fn keep_result_for_drop<T: Send + 'static, E: Send + 'static>(
     built: Result<T, (PatRefusal, E)>,
 ) -> (&'static str, Box<dyn Send>) {
     let verdict = match &built {
@@ -411,13 +395,8 @@ fn compiled_name() -> Attribute<DefaultVersion> {
     }
 }
 
-/// Child entry: run one walk over one nest on [`PROBE_STACK_BYTES`], and
-/// report how it answered.
-///
-/// The case arrives as `<walk> <shape> <depth>`, the first two as indices
-/// (`0` for the printer, else one more than the site's in [`SITES`]). The nest
-/// is built, and what the walk returns dropped, on [`SETUP_STACK_BYTES`]: the
-/// measured thread runs the walk alone.
+/// Run one case on a small stack in a child process. Report the result
+/// to the parent.
 #[test]
 #[ignore = "child-process entry for stack_bound"]
 fn probe_child() {
@@ -428,6 +407,8 @@ fn probe_child() {
         .split(' ')
         .map(|field| field.parse().expect("a number"))
         .collect();
+    // A zero selects the printer. Positive numbers index SITES
+    // starting at one. The shape index starts at zero.
     let [walk, shape, depth] = fields[..] else {
         panic!("three fields: {spec:?}")
     };
@@ -453,9 +434,9 @@ fn probe_child() {
             PRINTED
         }
         Walk::Build(site) => {
-            let pat = shape.nest(site.leaf(), depth, site.beside());
-            // A binding's pattern is a `LinearPat`, built here, so that the
-            // walk measured is the binding's own.
+            let pat = shape.nest(site.leaf(), depth, site.surrounding_pattern());
+            // Build the LinearPat on the larger stack so that we
+            // measure only the binding constructor.
             let (pat, head) = match site {
                 Site::Binding => {
                     let linear = LinearPat::new(pat).expect("a pattern of no name counted twice");
@@ -464,21 +445,25 @@ fn probe_child() {
                 _ => (pat, None),
             };
             let (verdict, _built) = stack_probe::on_stack(PROBE_STACK_BYTES, move || match site {
-                Site::Linear => held(LinearPat::new(pat)),
-                Site::FirstParam => held(Params::new(Vec1::new(pat, Vec::new()))),
-                Site::LaterParam => held(Params::new(Vec1::new(Pat::Wildcard, vec![pat]))),
-                Site::MemberArg => held(MemberParams::new(vec![two_args(pat)])),
-                Site::LaterMemberArg => {
-                    held(MemberParams::new(vec![ParamGroup::Unit, two_args(pat)]))
+                Site::Linear => keep_result_for_drop(LinearPat::new(pat)),
+                Site::FirstParam => keep_result_for_drop(Params::new(Vec1::new(pat, Vec::new()))),
+                Site::LaterParam => {
+                    keep_result_for_drop(Params::new(Vec1::new(Pat::Wildcard, vec![pat])))
                 }
-                Site::LetBang => held(LetBang::new(Available, pat, y(), Vec::new())),
+                Site::MemberArg => keep_result_for_drop(MemberParams::new(vec![two_args(pat)])),
+                Site::LaterMemberArg => {
+                    keep_result_for_drop(MemberParams::new(vec![ParamGroup::Unit, two_args(pat)]))
+                }
+                Site::LetBang => {
+                    keep_result_for_drop(LetBang::new(Available, pat, y(), Vec::new()))
+                }
                 Site::AndBang => {
                     let and = AndBang {
                         gate: Available,
                         pat,
                         value: y(),
                     };
-                    held(LetBang::new(Available, Pat::Wildcard, y(), vec![and]))
+                    keep_result_for_drop(LetBang::new(Available, Pat::Wildcard, y(), vec![and]))
                 }
                 Site::Binding => {
                     let head = head.expect("the binding's head");
@@ -498,8 +483,7 @@ fn probe_child() {
     stack_probe::report(facts);
 }
 
-/// Run `walk` over `depth` levels of the shape at `shape` in [`SHAPES`], in a
-/// child.
+/// Run `walk` in a child process with `depth` layers of `SHAPES[shape]`.
 fn run(walk: Walk, shape: usize, depth: usize) -> Outcome {
     let walk = match walk {
         Walk::Print => 0,
@@ -513,9 +497,7 @@ fn run(walk: Walk, shape: usize, depth: usize) -> Outcome {
     stack_probe::run_case(CHILD, CASE_VAR, &format!("{walk} {shape} {depth}"))
 }
 
-/// The deepest nest of the shape at `shape` in [`SHAPES`] that the printer
-/// survives on [`PROBE_STACK_BYTES`]. The stack the printer needs grows with
-/// the depth, so the search gallops out to a depth it overflows at and bisects.
+/// Find the deepest pattern of this shape we can print on the probe stack.
 fn printer_limit(shape: usize) -> usize {
     let prints = |depth: usize| match run(Walk::Print, shape, depth) {
         Outcome::Survived(facts) => {
@@ -529,6 +511,7 @@ fn printer_limit(shape: usize) -> usize {
         "the printer overflowed {PROBE_STACK_BYTES} bytes on {:?} nested {PRINTER_FLOOR} deep",
         SHAPES[shape]
     );
+    // Double the depth until the printer overflows, then bisect.
     let (mut survived, mut overflowed) = (PRINTER_FLOOR, 2 * PRINTER_FLOOR);
     while prints(overflowed) {
         survived = overflowed;
@@ -552,7 +535,7 @@ fn printer_limit(shape: usize) -> usize {
 }
 
 #[test]
-fn a_holder_takes_a_pattern_too_deep_to_print() {
+fn binding_checks_finish_one_level_beyond_the_printers_limit() {
     let runs = par_map(SHAPES.len(), |shape| {
         let depth = printer_limit(shape) + 1;
         let outcomes: Vec<Outcome> = SITES

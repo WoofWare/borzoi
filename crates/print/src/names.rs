@@ -1,18 +1,26 @@
-//! Names, each a type whose every value the printer can spell.
+//! Choose a name that F# accepts where you plan to use it.
 //!
-//! The rules here are what makes the printer total: a name that cannot be
-//! written down is refused when it is made, not when it is printed.
+//! For example, `Order.Total` can name a member of `Order`. A dot cannot
+//! appear in the name of the type itself. Build the two identifiers
+//! separately if you want a qualified name.
+//!
+//! ```
+//! use borzoi_print::names::{EntityName, Ident, IdentError, LongIdent};
+//! use borzoi_print::vec::Vec1;
+//!
+//! let order = Ident::new("Order").unwrap();
+//! let total = Ident::new("Total").unwrap();
+//! let path = LongIdent(Vec1::new(order, vec![total]));
+//! assert_eq!(path.segments()[1].as_str(), "Total");
+//!
+//! let dotted = Ident::new("Order.Total").unwrap();
+//! assert_eq!(EntityName::new(dotted.clone()), Err(dotted));
+//! assert_eq!(Ident::new("_"), Err(IdentError::Wildcard));
+//! ```
 
 use crate::vec::Vec1;
 
-/// Words that are a keyword, or that F# reserves, so an identifier spelled with
-/// one must be quoted (``` ``type`` ```). The reserved words (`params`,
-/// `virtual`, …) lex as identifiers with warning FS0046, so they are quoted too.
-///
-/// FCS's keyword table also spells some of its internal tokens as words
-/// (`__token_OEND`), which lex as those tokens. `borzoi-cst`'s tests hold this
-/// list to that table, read from the pinned compiler source, and to our own
-/// lexer's keywords, by printing each in every position a name takes.
+/// F# keywords, reserved words and internal token names that need quoting.
 pub(crate) const QUOTED_WORDS: &[&str] = &[
     "__LINE__",
     "__SOURCE_DIRECTORY__",
@@ -117,54 +125,55 @@ pub(crate) const QUOTED_WORDS: &[&str] = &[
     "yield",
 ];
 
-/// The characters an operator name is built from, `:` aside (only `:=` uses it).
+/// Characters accepted in symbolic operators. The special case `:=` also uses a colon.
 const OPERATOR_CHARS: &str = "!$%&*+-./<=>@^|~";
 
-/// The operators F# spells with a character that is in no other operator.
+/// Operator spellings that include brackets, parentheses or a space.
 const IRREGULAR_OPERATORS: &[&str] = &[".[]", ".()", ".()<-", ".. .."];
 
-/// Whether `text` is made only of the characters of operators, or is one of
-/// [`IRREGULAR_OPERATORS`]. Every operator F#'s parser takes is, `?` and `.[]`
-/// among them, though [`Operator`] names neither. So is some text that is no
-/// operator (`//`, `->`, `??`): telling it apart takes F#'s own lexer rules.
+/// Returns true for names that could be mistaken for operators.
+/// This also covers punctuation such as `->` and the start of a comment, `//`.
 fn is_operator_spelling(text: &str) -> bool {
     text.chars()
         .all(|c| OPERATOR_CHARS.contains(c) || matches!(c, ':' | '?'))
         || IRREGULAR_OPERATORS.contains(&text)
 }
 
-/// An identifier: a value, type, module, field or case name.
+/// A single identifier, such as a variable or a field name.
 ///
-/// Any text F# can spell between double backticks, except:
+/// Pass the unquoted text to [`Ident::new`]. For example, `"type"` is valid.
+/// The printer adds double backticks because `type` is an F# keyword.
 ///
-/// * empty text, and `_`, which is a wildcard rather than a name;
-/// * a backtick, tab or line break, which double backticks cannot hold;
-/// * an `@`, which F# reserves for the names it generates (warning FS1104);
-/// * text made only of operator characters (`+`, `>>=`, `?`), and `.[]`, `.()`,
-///   `.()<-` and `.. ..`: F# spells operators so, and a reader could not tell
-///   ``` ``+`` ``` from `( + )` where both bind a pattern. Text that only looks
-///   like an operator (`//`, `??`) is refused with them. Name an operator with
-///   [`Operator`].
+/// Some positions have stricter rules. Use [`EntityName`] for a type or
+/// module declaration and [`VarName`] for a variable in a pattern.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ident(String);
 
-/// Why text is not an [`Ident`].
+/// Why [`Ident::new`] rejected a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdentError {
     /// The text is empty.
     Empty,
     /// The text is `_`.
     Wildcard,
-    /// The text holds a character double backticks cannot.
+    /// The name contains a backtick, a tab or a line break.
     Unspellable(char),
-    /// The text holds an `@`, which marks a compiler-generated name.
+    /// F# reserves names containing `@` for the compiler (FS1104).
     CompilerGenerated,
-    /// The text is spelled as an operator is.
+    /// The name looks like an operator, even if it isn't a valid one.
     OperatorLike,
 }
 
 impl Ident {
-    /// `text` as an identifier.
+    /// Checks one identifier. To build a path like `A.B`, pass the two
+    /// names separately to [`LongIdent`].
+    ///
+    /// # Errors
+    ///
+    /// Rejects the empty string, the wildcard `_`, and names containing
+    /// backticks, tabs, line breaks or `@`. Also rejects names made entirely
+    /// of operator characters and the special forms `.[]`, `.()`, `.()<-`
+    /// and `.. ..`. Use [`Operator`] for symbolic operators.
     pub fn new(text: &str) -> Result<Self, IdentError> {
         if text.is_empty() {
             return Err(IdentError::Empty);
@@ -178,6 +187,8 @@ impl Ident {
         if text.contains('@') {
             return Err(IdentError::CompilerGenerated);
         }
+        // In a binding, quoting an operator like ``+`` can produce
+        // the same name as ( + ). Reserve those names for Operator.
         if is_operator_spelling(text) {
             return Err(IdentError::OperatorLike);
         }
@@ -191,6 +202,10 @@ impl Ident {
 
     /// Whether the identifier can be written without double backticks.
     pub(crate) fn is_plain(&self) -> bool {
+        // F# warns about reserved words such as `params` and `virtual`
+        // (FS0046). It reads names such as `__token_OEND` as internal
+        // tokens. The round-trip tests in borzoi-cst check the list
+        // against the F# compiler's keyword table and our own lexer.
         is_plain_word(&self.0) && !QUOTED_WORDS.contains(&self.0.as_str())
     }
 }
@@ -205,20 +220,17 @@ fn is_plain_word(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
 }
 
-/// The characters F#'s checker refuses in the name of a type, module,
-/// namespace, union case or exception (FCS's
-/// `IllegalCharactersInTypeAndNamespaceNames`, FS0883). A backtick is one too,
-/// but no [`Ident`] holds one.
+/// Characters that the F# compiler rejects in an entity name (FS0883).
+/// [`Ident`] already excludes backticks.
 const ENTITY_NAME_REFUSED: &[char] = &['.', '+', '$', '&', '[', ']', '/', '\\', '*', '"'];
 
-/// The name of a type, nested module, union case or exception: an [`Ident`]
-/// without the characters F#'s checker refuses there (FS0883).
+/// The name of a type, module, namespace segment, union case or exception.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EntityName(Ident);
 
 impl EntityName {
-    /// `ident` as an entity's name, or `ident` back if it holds a character
-    /// F# refuses there.
+    /// Returns the original identifier if the name contains a character
+    /// F# disallows here, such as the dot in `A.B` (FS0883).
     pub fn new(ident: Ident) -> Result<Self, Ident> {
         if ident.as_str().contains(ENTITY_NAME_REFUSED) {
             Err(ident)
@@ -236,8 +248,7 @@ impl EntityName {
     }
 }
 
-/// A dotted path of entity names, `A.B`: what a file's `module` or
-/// `namespace` declares.
+/// A module or namespace path. For `namespace A.B`, supply two [`EntityName`]s.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EntityPath(pub Vec1<EntityName>);
 
@@ -248,18 +259,19 @@ impl EntityPath {
     }
 }
 
-/// The name of a union case: an [`EntityName`] that F# reads as starting with
-/// an upper-case letter, by `borzoi-cst`'s mirror of FCS's rule
-/// ([`borzoi_cst::parser::ident_leads_uppercase`]), or one of the names FCS
-/// gives `[]` and `::` (FS0053). F# 7 also admits a lower-case case in a type
-/// with the `RequireQualifiedAccess` attribute, which takes resolving the
-/// attribute's name to see, so the name refuses it.
+/// The name of a discriminated union case, such as `Some`.
+///
+/// A case name must start with a letter recognised by
+/// [`leads_stably_uppercase`]. The two exceptions are `op_Nil` and
+/// `op_ColonColon`, the names F# gives to `[]` and `::`.
+///
+/// Since F# 7, a type with `RequireQualifiedAccess` can declare lowercase
+/// cases. This constructor rejects them because it can't resolve attributes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UnionCaseName(EntityName);
 
 impl UnionCaseName {
-    /// `ident` as a union case's name, or `ident` back if F# refuses it as
-    /// one.
+    /// Returns the original identifier if it fails the checks for a case name.
     pub fn new(ident: Ident) -> Result<Self, Ident> {
         let name = EntityName::new(ident)?;
         if leads_uppercase(&name) || matches!(name.as_str(), "op_Nil" | "op_ColonColon") {
@@ -277,8 +289,9 @@ impl UnionCaseName {
         self.0.as_str()
     }
 
-    /// The name of the property F# 9 generates to test for the case:
-    /// `IsA` for `A`, and `IsEmpty` and `IsCons` for `[]` and `::`.
+    /// Returns the name of the property F# 9 generates to test for this
+    /// case. For example, `Some` gives `IsSome`. The two list cases `[]` and
+    /// `::` give `IsEmpty` and `IsCons`.
     pub fn tester(&self) -> String {
         match self.as_str() {
             "op_Nil" => "IsEmpty".to_owned(),
@@ -288,14 +301,14 @@ impl UnionCaseName {
     }
 }
 
-/// The name of an exception: an [`EntityName`] that F# reads as starting with
-/// an upper-case letter (FS0053), with no exception for `[]` and `::`.
+/// An exception name must be a valid [`EntityName`] that starts with a
+/// letter recognised by [`leads_stably_uppercase`]. The special list case
+/// names accepted by [`UnionCaseName`] don't apply to exceptions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExceptionName(EntityName);
 
 impl ExceptionName {
-    /// `ident` as an exception's name, or `ident` back if F# refuses it as
-    /// one.
+    /// Returns the original identifier if it fails the checks for an exception name.
     pub fn new(ident: Ident) -> Result<Self, Ident> {
         let name = EntityName::new(ident)?;
         if leads_uppercase(&name) {
@@ -314,39 +327,35 @@ impl ExceptionName {
     }
 }
 
-/// Whether F# reads `name` as starting with an upper-case letter, by FCS's
-/// rule, which asks the .NET runtime's Unicode tables. Rust's are a different
-/// version, and Unicode moves letters between categories (U+0295 is a
-/// letter of another case to FCS, U+A7CE no letter at all), so only a
-/// capital whose case every version agrees on is admitted: ASCII's,
-/// Latin-1's, and basic Greek's and Cyrillic's.
+/// Checks the initial letter of a validated entity name.
 fn leads_uppercase(name: &EntityName) -> bool {
     leads_stably_uppercase(name.as_str())
 }
 
-/// Whether `text` starts with a capital whose case every Unicode version
-/// agrees on: an ASCII, Latin-1, basic Greek or basic Cyrillic one, which
-/// FCS and `borzoi-cst`'s parser both read as upper case.
+/// Returns `true` if the F# compiler and Borzoi can both treat the first
+/// character as uppercase. The check accepts capitals from ASCII, Latin-1,
+/// basic Greek and basic Cyrillic. It returns `false` for other scripts.
 pub fn leads_stably_uppercase(text: &str) -> bool {
+    // Rust and .NET can use different Unicode tables. For instance,
+    // they can disagree on the category of U+0295 or U+A7CE.
     text.chars().next().is_some_and(|c| {
         matches!(c, 'A'..='Z' | 'À'..='Þ' | 'Α'..='Ω' | 'Ѐ'..='Я') && c.is_uppercase()
     }) && borzoi_cst::parser::ident_leads_uppercase(text)
 }
 
-/// A name F# reads as a variable where a pattern may also name a constructor:
-/// an [`Ident`] that does not start with an upper-case letter. FCS reads an
-/// upper-case name there as a constructor's, or as a variable only if none
-/// resolves. Its rule asks the .NET runtime's Unicode tables, whose version
-/// differs from Rust's, so only a first character every version agrees is
-/// not upper case is admitted: an ASCII character other than a capital, or a
-/// lower-case letter of Latin-1, basic Greek or basic Cyrillic. A name spelled
-/// as an active pattern's is refused too ([`is_active_pattern_spelling`]).
+/// A name that binds a variable in a pattern.
+///
+/// For example, `Some x` binds `x`. In the same position, `None` could
+/// match a union case already in scope. Use [`VarName::new`] when you need
+/// to rule out a constructor or active pattern.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VarName(Ident);
 
 impl VarName {
-    /// `ident` as a variable's name, or `ident` back if F# could read it as a
-    /// constructor's.
+    /// Returns the identifier on failure. Use an ASCII initial other than
+    /// an uppercase letter, or a lowercase letter from Latin-1, basic Greek
+    /// or basic Cyrillic. Active pattern names such as `|Even|Odd|` are
+    /// also rejected, even when quoted.
     pub fn new(ident: Ident) -> Result<Self, Ident> {
         let stable = ident.as_str().chars().next().is_some_and(|c| {
             (c.is_ascii() && !c.is_ascii_uppercase())
@@ -371,15 +380,15 @@ impl VarName {
     }
 }
 
-/// Whether FCS may read `text` as an active pattern's name, quoted or not, as
-/// it reads `|A|B|`: a superset of its `IsActivePatternName`, any text of
-/// three characters or more between `|`s, so a pattern bound to such a name
-/// matches by an active pattern rather than binding (FS1209).
+/// Could F# read this name as an active pattern, such as `|Even|Odd|`?
+///
+/// This checks only for an opening and closing `|` with text between them.
+/// It can return `true` for a name that F# would reject.
 pub fn is_active_pattern_spelling(text: &str) -> bool {
     text.len() >= 3 && text.starts_with('|') && text.ends_with('|')
 }
 
-/// A dotted path of identifiers, `A.B.c`.
+/// A path such as `A.B.c`, with one [`Ident`] per component.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LongIdent(pub Vec1<Ident>);
 
@@ -395,15 +404,15 @@ impl LongIdent {
     }
 }
 
-/// A type variable's name: `a` in `'a`.
+/// The name of a type parameter. Pass `"a"` to represent `'a`.
 ///
-/// Type variables have no quoted form, so the name is an ASCII letter followed
-/// by ASCII letters, digits and underscores, and is not a keyword. A `'` is
-/// refused because `'a'` would lex as a character literal.
+/// Use an ASCII letter followed by ASCII letters, digits or underscores.
+/// The name can't be a keyword. An apostrophe could turn `'a` into
+/// the character literal `'a'`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TyparName(String);
 
-/// Why text is not a [`TyparName`].
+/// Why [`TyparName::new`] rejected a type parameter name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TyparNameError {
     /// The text is not `[A-Za-z][A-Za-z0-9_]*`.
@@ -413,7 +422,7 @@ pub enum TyparNameError {
 }
 
 impl TyparName {
-    /// `text` as a type variable's name.
+    /// Checks a type parameter name without its leading apostrophe.
     pub fn new(text: &str) -> Result<Self, TyparNameError> {
         let mut chars = text.chars();
         let plain = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -433,20 +442,20 @@ impl TyparName {
     }
 }
 
-/// A symbolic operator's name: `+`, `>>=`, `~-`.
+/// A symbolic operator name such as `+`, `>>=` or `~-`.
 ///
-/// An infix operator (see [`Operator::is_infix`]) can sit between two operands.
-/// A name starting with `~`, or with `!` but not `!=`, is a prefix operator's; F# names the prefix forms of `-`, `+`, `-.` and `+.` `~-`, `~+`,
-/// `~-.` and `~+.`, so `(~-) x` negates and `(-) x` subtracts from `x`.
+/// For example, F# uses `-` for subtraction and `~-` for negation.
+/// To generate `-x`, use [`PrefixOperator::Minus`]. To refer to the
+/// negation function as a value, use `Operator::new("~-")`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Operator(String);
 
-/// Why text is not an [`Operator`].
+/// Why [`Operator::new`] rejected an operator name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperatorError {
     /// The text is empty.
     Empty,
-    /// The text holds a character no operator name holds.
+    /// The operator contains this unsupported character.
     NotOperatorChar(char),
     /// The text is a symbol F# reserves (`|`, `->`, `..`, …) or would lex as
     /// something else (a comment, a quotation bracket).
@@ -455,19 +464,24 @@ pub enum OperatorError {
     InvalidPrefix,
 }
 
-/// Symbols spelled with operator characters that are punctuation, not operators.
+/// Punctuation that F# reserves even though it looks like an operator.
 const RESERVED_SYMBOLS: &[&str] = &[".", "..", "|", "&", "->", "<-", "~"];
 
-/// The `~` names F# accepts besides runs of `~`: the prefix forms of the
-/// operators that are also infix (FCS's `IsValidPrefixOperatorDefinitionName`,
-/// less the `~?+`/`~?-` this type's `?`-free alphabet cannot spell).
+/// Prefix names for operators that can also appear between two operands.
+/// F# also accepts `~?+` and `~?-`, but [`Operator`] excludes `?`.
 const TILDE_OPERATORS: &[&str] = &["~+", "~-", "~+.", "~-.", "~%", "~%%", "~&", "~&&"];
 
 /// Substrings that lex as something other than part of an operator.
 const RESERVED_SUBSTRINGS: &[&str] = &["//", "<@", "@>"];
 
 impl Operator {
-    /// `text` as an operator name.
+    /// Checks the name without the surrounding parentheses. For example,
+    /// pass `"+"` to represent `( + )`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`OperatorError`] for an empty name, an unsupported
+    /// character, reserved punctuation or an invalid prefix operator name.
     pub fn new(text: &str) -> Result<Self, OperatorError> {
         if text.is_empty() {
             return Err(OperatorError::Empty);
@@ -482,7 +496,7 @@ impl Operator {
             {
                 return Err(OperatorError::Reserved);
             }
-            // FCS reserves `$` in operator names; `$` alone is the one operator.
+            // Only the operator `$` itself may contain a dollar sign.
             if text.contains('$') && text != "$" {
                 return Err(OperatorError::Reserved);
             }
@@ -507,13 +521,12 @@ impl Operator {
     }
 }
 
-/// An operator that can be applied infix: an [`Operator`] for which
-/// [`Operator::is_infix`] holds.
+/// An operator you can place between two operands, as in `a + b`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InfixOperator(Operator);
 
 impl InfixOperator {
-    /// `op`, or `None` if it is a prefix operator.
+    /// Returns `None` if [`Operator::is_infix`] is false.
     pub fn new(op: Operator) -> Option<Self> {
         op.is_infix().then_some(InfixOperator(op))
     }
@@ -524,16 +537,20 @@ impl InfixOperator {
     }
 }
 
-/// An operator written before its operand: `-x`, `!x`, `~~~x`
-/// ([`crate::tree::Expr::Prefix`]).
+/// An operator written before its operand, as in `-x`, `!x` or `~~~x`.
+/// Use this with [`crate::tree::Expr::Prefix`].
 ///
-/// These are the operators F# accepts before an operand (FCS's
-/// `IsValidPrefixOperatorUse` and its grammar's `mkSynPrefix`), less the ones
-/// the tree has no name for. F# refuses any other operator there (FS1208),
-/// the prefix names among them: `~-x` is an error, and `(~-) x` is how that
-/// name is applied as a function value. So this is not an [`Operator`]: the
-/// operator a prefix application applies is [`PrefixOperator::applies`],
-/// which for the first six is not the operator as it is written.
+/// The spelling in source can differ from the function name. For example,
+/// `-x` calls `(~-) x`. Writing `~-x` gives compiler error FS1208.
+///
+/// ```
+/// use borzoi_print::names::{PrefixOperator, PrefixOperatorError};
+///
+/// let minus = PrefixOperator::new("-").unwrap();
+/// assert_eq!(minus.as_str(), "-");
+/// assert_eq!(minus.applies().as_str(), "~-");
+/// assert_eq!(PrefixOperator::new("~-"), Err(PrefixOperatorError::NotPrefix));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PrefixOperator {
     /// `-x`, which applies `~-`.
@@ -544,23 +561,24 @@ pub enum PrefixOperator {
     MinusDot,
     /// `+.x`, which applies `~+.`.
     PlusDot,
-    /// `%x`, which applies `~%`; in a quotation, a splice.
+    /// `%x` applies `~%`. In a quotation it splices a typed expression.
     Percent,
-    /// `%%x`, which applies `~%%`; in a quotation, an untyped splice.
+    /// `%%x` applies `~%%`. In a quotation it splices an untyped expression.
     PercentPercent,
-    /// An operator that is only ever prefix, applied by its own name.
+    /// A prefix-only operator such as `!` that uses its own name.
     PrefixOnly(PrefixOnlyOperator),
 }
 
-/// An operator that is only ever prefix: one whose name is led by `!` and not
-/// by `!=` (which lexes as an infix comparison), or is a run of two or more
-/// `~` (`~` alone is reserved). It is applied by its own name: `!x` applies
-/// `!`.
+/// A prefix operator whose name is also its spelling before an operand.
+///
+/// For example, `!x` calls `(!) x`. The name can start with `!` unless
+/// it starts with `!=`. A sequence of two or more tildes also works.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PrefixOnlyOperator(Operator);
 
 impl PrefixOnlyOperator {
-    /// `op`, or `op` back if it is not only ever prefix.
+    /// Returns the original operator if it can't be used as a prefix
+    /// under its own name.
     pub fn new(op: Operator) -> Result<Self, Operator> {
         let text = op.as_str();
         let bang = text.starts_with('!') && !text.starts_with("!=");
@@ -568,7 +586,7 @@ impl PrefixOnlyOperator {
         if !(bang || tildes) {
             return Err(op);
         }
-        debug_assert!(text.len() >= 2 || bang, "`~` alone is no operator");
+        debug_assert!(text.len() >= 2 || bang, "a single `~` is reserved");
         Ok(PrefixOnlyOperator(op))
     }
 
@@ -578,26 +596,25 @@ impl PrefixOnlyOperator {
     }
 }
 
-/// Why text is not a [`PrefixOperator`].
+/// Why [`PrefixOperator::new`] rejected a prefix spelling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrefixOperatorError {
-    /// `?+` or `?-`, which F# accepts before an operand: they apply `~?+` and
-    /// `~?-`, and no [`Operator`] holds a `?` (#1562).
+    /// F# accepts `?+` and `?-`, but their names `~?+` and `~?-` contain
+    /// `?`, which [`Operator`] doesn't support (#1562).
     Unnamed,
-    /// `&` or `&&`, which before an operand take its address: not an
-    /// application of an operator.
+    /// Before an operand, `&` and `&&` take its address.
     AddressOf,
-    /// The text is no [`Operator`]. A name led by `!` that holds a `?` is
-    /// one F# accepts before an operand, and the tree has no name for (#1562).
+    /// [`Operator::new`] rejected this text. For example, F# accepts some
+    /// prefix names starting with `!` that contain `?`, which the tree
+    /// can't represent (#1562).
     NotAnOperator(OperatorError),
-    /// An operator F# refuses before an operand (FS1208): an infix one other
-    /// than the six F# renames there, or the name such an operator applies
-    /// there (`~-`).
+    /// The name is valid but can't appear before an operand (FS1208).
+    /// For example, write `-x` to call `~-`.
     NotPrefix,
 }
 
 impl PrefixOperator {
-    /// `text`, as it is written before an operand, as a prefix operator.
+    /// Checks the text as it appears before the operand. For `-x` pass `"-"`.
     pub fn new(text: &str) -> Result<Self, PrefixOperatorError> {
         Ok(match text {
             "-" => PrefixOperator::Minus,
@@ -617,7 +634,7 @@ impl PrefixOperator {
         })
     }
 
-    /// The operator as it is written before an operand: `-`.
+    /// Returns the source spelling, such as `-` in `-x`.
     pub fn as_str(&self) -> &str {
         match self {
             PrefixOperator::Minus => "-",
@@ -630,10 +647,12 @@ impl PrefixOperator {
         }
     }
 
-    /// The operator its application applies: `~-` for `-`, and a
-    /// [`PrefixOnlyOperator`] itself.
+    /// Returns the name of the function that F# calls. For example,
+    /// `-x` calls `~-` and `!x` calls `!`.
     pub fn applies(&self) -> Operator {
-        let renamed = |name: &str| Operator::new(name).expect("a prefix operator's name");
+        let renamed = |name: &str| {
+            Operator::new(name).expect("the prefix spelling must map to a valid operator name")
+        };
         match self {
             PrefixOperator::Minus => renamed("~-"),
             PrefixOperator::Plus => renamed("~+"),
@@ -675,12 +694,10 @@ mod tests {
         texts
     }
 
-    /// A prefix operator is written as the text it was made from, and is
-    /// exactly one of the table's rows: one of the six F# renames before an
-    /// operand, applying its `~` name, or an operator name led by `!` and
-    /// not `!=`, or a run of `~`, applying itself.
+    /// Check every short prefix spelling. F# adds `~` to six function names
+    /// and uses the spelling itself for all the others.
     #[test]
-    fn a_prefix_operator_is_a_row_of_the_table_and_spelled_as_made() {
+    fn prefix_operators_preserve_their_spelling_and_resolve_to_the_expected_name() {
         const RENAMED: &[&str] = &["-", "+", "-.", "+.", "%", "%%"];
         let mut made = 0;
         for text in short_operator_texts() {
