@@ -49,9 +49,8 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("read a source file");
-            for offset in std_hash_collection_sites(&text) {
-                let line = text[..offset].lines().count().max(1);
-                offenders.push(format!("{rel}:{line}"));
+            for spelling in std_hash_collection_sites(&text) {
+                offenders.push(format!("{rel}: {spelling}"));
             }
         }
         assert!(
@@ -78,8 +77,15 @@ mod tests {
     fn the_scan_sees_each_spelling() {
         for text in [
             "use std::collections::HashMap;",
+            "use std::{collections::HashMap};",
+            "use std::{fmt, collections::{HashSet as Set, BTreeSet}};",
+            "use std::collections as c; use c::HashMap;",
+            "use std::{collections::{self as maps}}; type T = maps::HashSet<u8>;",
+            "use std as lib; use lib::collections::HashSet;",
+            "use std::collections; type T = collections::HashMap<u8,u8>;",
+            "use ::std :: collections :: HashSet as Set;",
             "use std::collections::{BTreeSet, HashSet};",
-            "let m: std::collections::HashMap<u32, u32> = Default::default();",
+            "fn f() { let m: std::collections::HashMap<u32, u32> = Default::default(); }",
             "use std::collections::hash_map::Entry;\nuse std::collections::HashSet;",
             "use std::collections::{\n    BTreeMap,\n    HashSet,\n};",
             "use std::collections::{hash_map::{Entry, OccupiedEntry}, HashMap};",
@@ -91,45 +97,108 @@ mod tests {
             "use std::collections::hash_map::Entry;",
             "use std::collections::{hash_map::Entry, BTreeMap};",
             "use crate::hash::{HashMap, HashSet};",
+            "use std::{collections::{hash_map::Entry, BTreeSet}};",
+            "use std::collections as c; use c::BTreeMap;",
+            "use other::collections::HashSet;",
+            "use std::collections::HashMapEntry;",
+            "const S: &str = \"std::collections::HashSet\";",
         ] {
             assert!(std_hash_collection_sites(text).is_empty(), "{text}");
         }
     }
 
-    /// The byte offset of each `std::collections::` path in `text` that names
-    /// `HashMap` or `HashSet`, directly or as a top-level item of a brace
-    /// group (which may span lines and nest).
-    fn std_hash_collection_sites(text: &str) -> Vec<usize> {
-        const PREFIX: &str = "std::collections::";
-        let names = |item: &str| {
-            let item = item.trim();
-            item.starts_with("HashMap") || item.starts_with("HashSet")
-        };
-        text.match_indices(PREFIX)
-            .filter(|(i, _)| {
-                let rest = &text[i + PREFIX.len()..];
-                let Some(group) = rest.strip_prefix('{') else {
-                    return names(rest);
+    /// Expand use groups before matching paths. Collect module aliases
+    /// first because a use can follow the path it brings into scope.
+    fn std_hash_collection_sites(text: &str) -> Vec<String> {
+        use syn::UseTree;
+        use syn::visit::{self, Visit};
+
+        #[derive(Default)]
+        struct Paths {
+            imports: Vec<(String, String)>,
+            paths: Vec<String>,
+        }
+
+        impl Paths {
+            fn import(&mut self, prefix: &str, tree: &UseTree) {
+                let join = |name: &str| match (prefix, name) {
+                    (_, "self") => prefix.to_owned(),
+                    ("", _) => name.to_owned(),
+                    _ => format!("{prefix}::{name}"),
                 };
-                let mut depth = 0usize;
-                let mut item_start = 0;
-                for (j, c) in group.char_indices() {
-                    match c {
-                        '{' => depth += 1,
-                        '}' if depth == 0 => return names(&group[item_start..j]),
-                        '}' => depth -= 1,
-                        ',' if depth == 0 => {
-                            if names(&group[item_start..j]) {
-                                return true;
-                            }
-                            item_start = j + 1;
-                        }
-                        _ => {}
+                match tree {
+                    UseTree::Path(p) => self.import(&join(&p.ident.to_string()), &p.tree),
+                    UseTree::Name(n) => {
+                        let path = join(&n.ident.to_string());
+                        let local = path.rsplit("::").next().unwrap().to_owned();
+                        self.imports.push((path, local));
                     }
+                    UseTree::Rename(r) => self
+                        .imports
+                        .push((join(&r.ident.to_string()), r.rename.to_string())),
+                    UseTree::Group(g) => {
+                        for item in &g.items {
+                            self.import(prefix, item);
+                        }
+                    }
+                    UseTree::Glob(_) => self.paths.push(join("*")),
                 }
-                false
-            })
-            .map(|(i, _)| i)
+            }
+        }
+
+        impl<'ast> Visit<'ast> for Paths {
+            fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+                self.import("", &item.tree);
+            }
+
+            fn visit_path(&mut self, path: &'ast syn::Path) {
+                self.paths.push(
+                    path.segments
+                        .iter()
+                        .map(|s| s.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                );
+                visit::visit_path(self, path);
+            }
+        }
+
+        let mut found = Paths::default();
+        found.visit_file(&syn::parse_file(text).expect("parse Rust source"));
+        let mut std_names = vec!["std"];
+        for (path, local) in &found.imports {
+            if path == "std" {
+                std_names.push(local);
+            }
+        }
+        let collections = |path: &str| {
+            path.split_once("::")
+                .is_some_and(|(root, tail)| std_names.contains(&root) && tail == "collections")
+        };
+        let modules: Vec<_> = found
+            .imports
+            .iter()
+            .filter(|(path, _)| collections(path))
+            .map(|(_, local)| local.as_str())
+            .collect();
+        let forbidden = |path: &String| {
+            let mut parts = path.split("::");
+            let root = parts.next().unwrap();
+            if std_names.contains(&root) {
+                if parts.next() != Some("collections") {
+                    return false;
+                }
+            } else if !modules.contains(&root) {
+                return false;
+            }
+            matches!(parts.next(), Some("HashMap" | "HashSet" | "*"))
+        };
+        found
+            .paths
+            .iter()
+            .chain(found.imports.iter().map(|(path, _)| path))
+            .filter(|path| forbidden(path))
+            .cloned()
             .collect()
     }
 
