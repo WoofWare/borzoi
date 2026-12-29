@@ -12,7 +12,8 @@
 //! A check that stopped near the top would survive any stack, so the
 //! sections declare their types in the innermost namespace: two of one path
 //! that each declare `X` must be refused for it, and two that declare `X`
-//! and `Y` must be built, and print with every segment.
+//! and `Y` must be built, and print with every segment. A second path that
+//! differs only at the final segment can declare its own `X`.
 
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{EntityName, EntityPath, Ident, UnionCaseName};
@@ -44,8 +45,8 @@ fn entity(s: &str) -> EntityName {
     EntityName::new(Ident::new(s).expect("an identifier")).expect("an entity's name")
 }
 
-/// `namespace A.A.A` ([`DEPTH`] segments) declaring `type <name> = | C`.
-fn section(name: &str) -> Namespace<DefaultVersion> {
+/// A namespace of [`DEPTH`] segments declaring `type <name> = | C`.
+fn section(last: &str, name: &str) -> Namespace<DefaultVersion> {
     let case = UnionCaseName::new(Ident::new("C").expect("an identifier")).expect("a case's name");
     let cases = Vec1::new(
         UnionCase::new(case, Vec::new()).expect("a case"),
@@ -64,7 +65,9 @@ fn section(name: &str) -> Namespace<DefaultVersion> {
     .expect("a definition");
     let decls = vec![ModuleDecl::Types(Vec1::new(defn, Vec::new()))];
     let body = ModuleBody::NonRec(ModuleDecls::new(decls).expect("one declaration"));
-    let path = EntityPath(Vec1::from_vec(vec![entity("A"); DEPTH]).expect("a segment"));
+    let mut segments = vec![entity("A"); DEPTH - 1];
+    segments.push(entity(last));
+    let path = EntityPath(Vec1::from_vec(segments).expect("a segment"));
     Namespace::new(NamespaceName::Named(path), body).expect("a section of no value")
 }
 
@@ -74,8 +77,11 @@ fn probe_child() {
     if stack_probe::requested_case(CASE_VAR).is_none() {
         return;
     }
-    let clashing = Vec1::new(section("X"), vec![section("X")]);
-    let apart = Vec1::new(section("X"), vec![section("Y")]);
+    let clashing = Vec1::new(section("B", "X"), vec![section("B", "X")]);
+    let apart = Vec1::new(
+        section("B", "X"),
+        vec![section("B", "Y"), section("C", "X")],
+    );
     // Each check's scope is dropped where the check ran, on the probe's
     // stack; the sections, whose paths are lists, come back.
     let printed = stack_probe::on_stack(PROBE_STACK_BYTES, move || {
@@ -84,11 +90,15 @@ fn probe_child() {
         let built = Sections::new(apart).expect("sections that declare X and Y");
         print_impl_file(&ImplFile::Namespaces(built))
     });
-    assert_eq!(
-        printed.matches("A.").count(),
-        2 * (DEPTH - 1),
-        "every segment of both sections"
-    );
+    let prefix = "A.".repeat(DEPTH - 1);
+    let paths: Vec<_> = printed
+        .lines()
+        .filter_map(|line| line.strip_prefix("namespace "))
+        .collect();
+    assert_eq!(paths.len(), 3);
+    for (path, last) in paths.iter().zip(["B", "B", "C"]) {
+        assert_eq!(path.strip_prefix(&prefix), Some(last));
+    }
     stack_probe::report(TAKEN);
 }
 
