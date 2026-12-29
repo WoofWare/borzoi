@@ -702,7 +702,7 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
 fn the_dashboard_reads_liveness_off_the_newest_observation() {
     let temp = tempfile::tempdir().unwrap();
     let first = json!({"census": {"kept": 2, "occupied": 7}});
-    let last = json!({"census": {"kept": 11}});
+    let last = json!({"census": {"kept": 11, "introduced": 13}});
     let other = json!({"census": {"occupied": 19}});
     for (run, commit, mode, statistics) in [
         (

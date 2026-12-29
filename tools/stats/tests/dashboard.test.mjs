@@ -47,20 +47,35 @@ function selectSeries(value) {
   assert.equal(JSON.parse(get('identity').textContent).series, value);
 }
 
-function selectMetric(value, label, heading, latest) {
-  const metric = get('metric');
-  const option = metric.children.find(option => option.value === value);
-  assert.equal(option?.textContent, label);
+const metric = get('metric');
+
+function selectMetric(value) {
   metric.value = value;
   metric.listeners.get('change')();
+}
+
+function assertReading(value, label, heading, latest) {
+  assert.equal(metric.value, value);
+  const option = metric.children.find(option => option.value === value);
+  assert.equal(option?.textContent, label);
   assert.equal(get('latest-label').textContent, heading);
   assert.equal(get('latest').textContent, latest);
 }
 
+// A series change must render the card before any metric change.
+assert.equal(series.value, newer.series);
+assertReading('census.occupied', 'census.occupied', 'Latest', '19');
+
 selectSeries(original.series);
-selectMetric('census.occupied', 'census.occupied (retired)', 'Last measured — retired', '7');
-selectMetric('census.kept', 'census.kept', 'Latest', '11');
+assertReading('census.occupied', 'census.occupied (retired)', 'Last measured — retired', '7');
+selectMetric('census.kept');
+assertReading('census.kept', 'census.kept', 'Latest', '11');
+selectMetric('census.occupied');
+assertReading('census.occupied', 'census.occupied (retired)', 'Last measured — retired', '7');
+selectMetric('census.introduced');
+assertReading('census.introduced', 'census.introduced', 'Latest', '13');
+assert.equal(get('count').textContent, '1');
 
 selectSeries(newer.series);
-assert.deepEqual(get('metric').children.map(option => option.value), ['census.occupied']);
-selectMetric('census.occupied', 'census.occupied', 'Latest', '19');
+assertReading('census.occupied', 'census.occupied', 'Latest', '19');
+assert.deepEqual(metric.children.map(option => option.value), ['census.occupied']);
