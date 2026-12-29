@@ -30,6 +30,9 @@ fn probe(src: &str, stops: std::ops::RangeInclusive<usize>) -> Result<(), String
                 parse_inner_stopping_at(src, &symbols, kind, LanguageVersion::Preview, stop)
             })
             .map_err(|_| format!("{src:?} as {kind:?} panicked stopping at height {stop}"))?;
+            if parsed.depth_attempts.len() != 1 {
+                return Err(format!("{src:?} as {kind:?} retried at height {stop}"));
+            }
             if parsed.root.text() != src {
                 return Err(format!(
                     "{src:?} as {kind:?} lost bytes stopping at height {stop}"
@@ -97,6 +100,35 @@ fn height(root: &SyntaxNode) -> usize {
     height
 }
 
+/// Each low stop must actually drain input. Deeper stops on a chain of
+/// nested parentheses reach later tokens once past the outer declarations.
+#[test]
+fn low_stops_latch_at_distinct_safe_points() {
+    let symbols = HashSet::new();
+    for (kind, prefix) in [(FileKind::Impl, "let x = "), (FileKind::Sig, "val x : ")] {
+        let src = format!("{prefix}{}int{}\n", "(".repeat(32), ")".repeat(32));
+        let mut positions = Vec::new();
+        for stop in 0..=16 {
+            let parsed =
+                parse_inner_stopping_at(&src, &symbols, kind, LanguageVersion::Preview, stop);
+            let attempts = &parsed.depth_attempts;
+            let [Some(span)] = attempts.as_slice() else {
+                panic!("{kind:?} stop {stop} expected one latched attempt, got {attempts:?}");
+            };
+            assert_eq!(parsed.root.text(), src.as_str());
+            assert_eq!(parsed.errors.len(), 1);
+            assert_eq!(parsed.errors[0].span, *span);
+            positions.push(span.start);
+        }
+        assert!(positions.is_sorted(), "{kind:?} {positions:?}");
+        // Once inside the chain, every further level opens one parenthesis.
+        assert!(
+            positions[8..].windows(2).all(|p| p[1] == p[0] + 1),
+            "{kind:?} {positions:?}"
+        );
+    }
+}
+
 /// An or-pattern whose operands are all missing: no operand reaches its own
 /// safe point, so only the pattern-tail loop's check stops the run. It must
 /// stop near the bound in the first parse, not fall back to a lower stop or to
@@ -106,6 +138,8 @@ fn a_chain_of_missing_pattern_operands_stops_at_the_bound() {
     let src = format!("let f (a{}) = 0\n", " |".repeat(1018));
     let symbols = HashSet::new();
     let parsed = parse_inner(&src, &symbols, FileKind::Impl, LanguageVersion::Preview);
+    let attempts = &parsed.depth_attempts;
+    assert!(matches!(attempts.as_slice(), [Some(_)]), "{attempts:?}");
     let h = height(&parsed.root);
     assert!(h <= MAX_TREE_HEIGHT, "height {h}");
     assert!(
