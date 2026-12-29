@@ -435,6 +435,8 @@ dimensions! {
             "A byte order mark before the first token.",
         LineEnds = "line-ends":
             "Line ends other than a line feed, which move positions and line counts.",
+        QuotedIdentifier = "quoted-identifier":
+            "A quoted F# name whose characters can be mistaken for whitespace or generic arguments.",
         NotText = "not-text":
             "Bytes in the file that are not text: invalid UTF-8, a NUL.",
     }

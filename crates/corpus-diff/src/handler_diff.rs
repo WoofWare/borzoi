@@ -1165,7 +1165,8 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
 /// Keep dots and angle brackets inside quoted names as part of one segment.
 fn hover_segment(text: &str) -> Option<(&str, &str)> {
     let (name, rest) = if let Some(quoted) = text.strip_prefix("``") {
-        quoted.split_once("``")?
+        let (name, rest) = quoted.split_once("``")?;
+        return (!name.is_empty()).then_some((name, rest));
     } else if text.starts_with('(') {
         // An operator such as (<) at the end of an FCS full name.
         text.split_at(text.find(')')? + 1)
@@ -1396,16 +1397,17 @@ fn grade_hover(
     if let Some(parent) = context {
         let (mut path, arity) = displayed_parent(parent)
             .ok_or_else(|| format!("invalid declaring path {parent:?} for {first:?}"))?;
-        // The innermost entity already counts inherited parameters.
-        if member
-            && let Some((_, expected)) = u.declaring.as_ref().and_then(|d| d.path.last())
-            && arity != *expected
-        {
-            return Err(format!(
-                "the hover {first:?} in {parent:?} needs {expected} declaring type parameters"
-            ));
-        }
-        if let Some(full_name) = u.full_name.as_deref() {
+        if member {
+            let expected = u
+                .hover_parent
+                .as_ref()
+                .ok_or_else(|| format!("FCS did not report a declaring path for {first:?}"))?;
+            if path != expected.path || arity != expected.arity {
+                return Err(format!(
+                    "the hover {first:?} in {parent:?} disagrees with FCS's {expected:?}"
+                ));
+            }
+        } else if let Some(full_name) = u.full_name.as_deref() {
             path.push(
                 name.strip_prefix("``")
                     .and_then(|n| n.strip_suffix("``"))
@@ -2239,6 +2241,7 @@ mod tests {
             symbol_kind: None,
             assembly: None,
             full_name: None,
+            hover_parent: None,
             declaring: None,
             generic_arity: None,
             is_constructor: false,
@@ -2351,10 +2354,18 @@ mod tests {
             symbol_kind: Some(kind.to_string()),
             assembly: Some("System.Runtime".to_string()),
             full_name: full_name.map(str::to_string),
+            hover_parent: None,
             declaring: None,
             generic_arity: None,
             is_constructor: false,
         }
+    }
+
+    fn hover_parent(path: &[&str], arity: usize) -> Option<crate::HoverParent> {
+        Some(crate::HoverParent {
+            path: path.iter().map(|s| (*s).to_owned()).collect(),
+            arity,
+        })
     }
 
     fn try_assembly_hover(u: &ProjectUse, body: &str) -> Result<TypeVerdict, String> {
@@ -2382,6 +2393,50 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+    fn fcs_hover_parents_preserve_literals_and_erase_measures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Lib.fs");
+        let source = r"namespace Demo
+type ``A<B>`` =
+    static member LiteralName = 1
+type Measured<[<Measure>] 'u> =
+    static member Scale(x: float<'u>) = x
+module `` `` =
+    let spaced = 1
+";
+        std::fs::write(&path, source).unwrap();
+        let mut oracle = crate::spawn_uses_project_batch().unwrap();
+        let request = json!({"paths":[path], "refs":[], "defines":[], "exclusiveRefs":false, "inputsMayChange":true});
+        let dump = oracle.try_request(&request.to_string()).unwrap();
+        oracle.finish(crate::CHILD_EXIT_GRACE);
+        let records = crate::parse_project_uses(&dump, &[(path, Arc::from(source))]).unwrap();
+        let file = &records[0];
+        assert!(!file.has_error_diagnostics(), "{dump}");
+        for (name, head, correct, wrong) in [
+            ("LiteralName", "static member", "Demo.``A<B>``", "Demo.A"),
+            (
+                "Scale",
+                "static member",
+                "Demo.Measured",
+                "Demo.Measured<'u>",
+            ),
+            ("spaced", "val", "Demo.`` ``", "Demo. "),
+        ] {
+            let u = file
+                .uses
+                .iter()
+                .find(|u| u.name == name && u.is_from_definition)
+                .expect(&dump);
+            let grade = |parent: &str| {
+                try_assembly_hover(u, &format!("`{head} {name}`\n\nin ``` {parent} ```"))
+            };
+            assert!(grade(correct).is_ok(), "{u:?}");
+            assert!(grade(wrong).is_err(), "{u:?}");
+        }
+    }
+
+    #[test]
     fn assembly_member_parents_match_the_declaring_arity() {
         let parent = "System.Collections.Immutable.ImmutableArray";
         for (head, kind) in [
@@ -2395,6 +2450,10 @@ mod tests {
                 let full_name = format!("{parent}{arguments}.Empty");
                 for full in [Some(full_name.as_str()), None] {
                     let mut u = assembly_use("Empty", kind, full);
+                    u.hover_parent = hover_parent(
+                        &["System", "Collections", "Immutable", "ImmutableArray"],
+                        expected,
+                    );
                     u.declaring = Some(crate::DeclaringEntity {
                         namespace: vec!["System".into(), "Collections".into(), "Immutable".into()],
                         path: vec![("ImmutableArray".into(), expected)],
@@ -2415,24 +2474,23 @@ mod tests {
 
     #[test]
     fn quoted_parent_segments_preserve_literal_brackets_and_dots() {
-        let grade = |shown: &str, full: &str| {
-            let mut u = assembly_use("X", "field", Some(full));
-            u.declaring = Some(crate::DeclaringEntity {
-                namespace: vec!["N".into()],
-                path: vec![("Holder".into(), 0)],
-                is_constructor: false,
-            });
-            try_assembly_hover(&u, &format!("`static val X: int`\n\nin ``` {shown} ```"))
-        };
-        for (quoted, other) in [
-            ("N.``Holder<Wrong>``", "N.Holder"),
-            ("N.``Holder<Wrong>``", "N.``Holder<Right>``"),
-            ("``N.Holder``", "N.Holder"),
+        for (path, shown, other) in [
+            (
+                vec!["N", "Holder<Wrong>"],
+                "N.``Holder<Wrong>``",
+                "N.Holder",
+            ),
+            (vec!["N", "Holder"], "N.Holder", "N.``Holder<Wrong>``"),
+            (vec!["N.Holder"], "``N.Holder``", "N.Holder"),
+            (vec!["N", " "], "N.`` ``", "N. "),
         ] {
-            let full = format!("{quoted}.X");
-            assert!(grade(quoted, &full).is_ok());
-            assert!(grade(other, &full).is_err());
-            assert!(grade(quoted, &format!("{other}.X")).is_err());
+            let mut u = assembly_use("X", "field", Some(&format!("{}.X", path.join("."))));
+            u.hover_parent = hover_parent(&path, 0);
+            let grade = |parent: &str| {
+                try_assembly_hover(&u, &format!("`static val X: int`\n\nin ``` {parent} ```"))
+            };
+            assert!(grade(shown).is_ok());
+            assert!(grade(other).is_err());
         }
     }
 
@@ -2443,6 +2501,7 @@ mod tests {
             "field",
             Some("Outer<int>.``Inner<A,B>``<Map<int, string> -> ``T>``>.X"),
         );
+        u.hover_parent = hover_parent(&["Outer", "Inner<A,B>"], 2);
         u.declaring = Some(crate::DeclaringEntity {
             namespace: vec![],
             path: vec![("Outer`1".into(), 1), ("Inner<A,B>`1".into(), 2)],
@@ -2497,7 +2556,8 @@ mod tests {
             ("exception", "type", false),
             ("union case", "unioncase", false),
         ] {
-            let u = assembly_use("X", kind, Some("N.X"));
+            let mut u = assembly_use("X", kind, Some("N.X"));
+            u.hover_parent = hover_parent(&["N"], 0);
             for suffix in [
                 "",
                 "\n\nfrom M v1.0.0.0",
@@ -2533,7 +2593,9 @@ mod tests {
 
     #[test]
     fn a_member_requires_readable_context_even_without_an_fcs_full_name() {
-        let u = assembly_use("X", "member", None);
+        let mut u = assembly_use("X", "member", None);
+        assert!(try_assembly_hover(&u, "`member X`\n\nin `N`").is_err());
+        u.hover_parent = hover_parent(&["N"], 0);
         assert!(try_assembly_hover(&u, "`member X`\n\nin `N`").is_ok());
         for context in ["from M", "in ` `", "in `N` extra", "class, in `N`"] {
             assert!(try_assembly_hover(&u, &format!("`member X`\n\n{context}")).is_err());
@@ -2566,9 +2628,13 @@ mod tests {
 
     #[test]
     fn an_assembly_hover_shows_a_signature_withholds_it_or_has_none() {
+        let mut write = assembly_use("WriteLine", "member", Some("System.Console.WriteLine"));
+        write.hover_parent = hover_parent(&["System", "Console"], 0);
+        let mut distance = assembly_use("Distance", "member", Some("M.T.Distance"));
+        distance.hover_parent = hover_parent(&["M", "T"], 0);
         assert_eq!(
             try_assembly_hover(
-                &assembly_use("WriteLine", "member", Some("System.Console.WriteLine")),
+                &write,
                 "`static member WriteLine: value: string -> unit`\n\nin `System.Console`\n\n\
                  from System.Console v9.0.0.0\n\n---\n\nTypes not shown: a doc's own prose"
             )
@@ -2577,7 +2643,7 @@ mod tests {
         );
         assert_eq!(
             try_assembly_hover(
-                &assembly_use("Distance", "member", Some("M.T.Distance")),
+                &distance,
                 &format!(
                     "`member Distance with get`\n\nin `M.T`\n\n{}\n\nfrom M v1.0.0.0",
                     borzoi::handlers::hover::TypesWithheld::Measures.paragraph()

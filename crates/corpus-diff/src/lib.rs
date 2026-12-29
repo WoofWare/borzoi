@@ -1199,8 +1199,18 @@ fn errors(diagnostics: &[FcsDiagnostic]) -> impl Iterator<Item = &FcsDiagnostic>
         .filter(|d| d.severity.eq_ignore_ascii_case("Error"))
 }
 
+/// FCS source names from the namespace through the innermost declaring
+/// entity, and its cumulative generic arity after erasure of measures.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct HoverParent {
+    pub path: Vec<String>,
+    pub arity: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectUse {
+    pub hover_parent: Option<HoverParent>,
     pub name: String,
     /// For a value or member, the name FCS's name environment keys it by —
     /// an operator's compiled name, `op_Addition`, where [`Self::name`] and
@@ -1498,6 +1508,8 @@ impl RawDiagnostic {
 
 #[derive(Deserialize)]
 struct RawUse {
+    #[serde(rename = "HoverParent")]
+    hover_parent: Option<HoverParent>,
     #[serde(rename = "SymbolName")]
     symbol_name: String,
     #[serde(rename = "LogicalName", default)]
@@ -1597,6 +1609,7 @@ pub fn parse_project_uses(
                         },
                     };
                     Ok(ProjectUse {
+                        hover_parent: u.hover_parent,
                         name: u.symbol_name,
                         logical_name: u.logical_name,
                         xml_doc_sig: u.xml_doc_sig.filter(|s| !s.is_empty()),

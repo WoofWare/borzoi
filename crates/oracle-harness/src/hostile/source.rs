@@ -239,6 +239,16 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         Append(b"// \0 in a comment\n"),
         "a NUL",
     ),
+    (
+        Dimension::QuotedIdentifier,
+        Append(b"module `` `` =\n    let x = 1\n"),
+        "a module whose name is one space, which trimming turns into an empty name",
+    ),
+    (
+        Dimension::QuotedIdentifier,
+        Append(b"module ``A<B>`` =\n    let x = 1\n"),
+        "a module whose name holds literal angle brackets that look like generic arguments",
+    ),
 ];
 
 /// The alphabet of hostile source mutations.
@@ -687,7 +697,8 @@ mod tests {
     /// The rows of the dimensions named here say what their reasons say, read
     /// off what they do to a file: the line directives in each spelling, each
     /// with a declaration after it to be reported in the other place; the
-    /// long runs at their length; the line ends of each kind; the byte order
+    /// quoted module names with their contents intact; the long runs at
+    /// their length; the line ends of each kind; the byte order
     /// mark before the file; and each not-text row's bytes as its reason
     /// names them. The rows of the other dimensions (lookalikes, script
     /// directives, tool defines) are F# text whose point no check of bytes
@@ -701,6 +712,13 @@ mod tests {
                 .map(|e| e.value.apply(source)[source.len()..].to_vec())
                 .collect()
         };
+        assert_eq!(
+            appended(Dimension::QuotedIdentifier),
+            BTreeSet::from([
+                b"module `` `` =\n    let x = 1\n".to_vec(),
+                b"module ``A<B>`` =\n    let x = 1\n".to_vec(),
+            ])
+        );
         let directives: BTreeSet<_> = appended(Dimension::LineDirective)
             .into_iter()
             .map(|added| {

@@ -6160,6 +6160,24 @@ let private symbolIdentity (u: FSharpSymbolUse) =
                 | Some path -> box path
             with _ ->
                 null
+    // A hover names the source path, with just the parameters that
+    // survive in metadata. The innermost type includes inherited ones.
+    // Failure to read these facts leaves a member hover ungradeable.
+    let hoverParent () : objnull =
+        match declaringEntity with
+        | None -> null
+        | Some e ->
+            try
+                let segments = declaringSegments e
+                let ns =
+                    match (List.head segments).Namespace with
+                    | None -> [||]
+                    | Some name -> name.Split '.'
+                let names = segments |> List.map (fun segment -> segment.DisplayNameCore) |> List.toArray
+                let arity = e.GenericParameters |> Seq.filter (fun p -> not p.IsMeasure) |> Seq.length
+                box {| Path = Array.append ns names; Arity = arity |}
+            with _ ->
+                null
     // A constructor use names its *type*: FCS reports the display name of the
     // type for it, so composing "declaring entity plus symbol name" would name
     // `Dictionary.Enumerator.Enumerator` for `Dictionary<_,_>.Enumerator()`.
@@ -6190,7 +6208,7 @@ let private symbolIdentity (u: FSharpSymbolUse) =
        DeclaringPath = declaringPath
        DeclaringNamespace = declaringNamespace
        IsConstructor = isConstructor
-       LogicalName = logicalName |}
+       LogicalName = logicalName |}, hoverParent
 
 /// Normalise one symbol use to the JSON shape the sema differential consumes:
 /// the symbol's display name, the use range, whether it is the defining
@@ -6204,7 +6222,7 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
         match u.Symbol.DeclarationLocation with
         | Some r -> box r
         | None -> null
-    let identity = symbolIdentity u
+    let identity, hoverParent = symbolIdentity u
     // Whether the compiler *made* this value rather than the author writing it.
     // A destructuring parameter pattern (`let inline toUnit FakeUnit.FakeUnit =
     // ()`) gives the parameter a synthetic `_arg1`, whose use spans the pattern
@@ -6271,6 +6289,7 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
        FullName = identity.FullName
        SymbolKind = identity.SymbolKind
        GenericArity = identity.GenericArity
+       HoverParent = hoverParent ()
        DeclaringPath = identity.DeclaringPath
        DeclaringNamespace = identity.DeclaringNamespace
        IsConstructor = identity.IsConstructor
@@ -6383,7 +6402,7 @@ let private projectSymbolUseCensus (u: FSharpSymbolUse) =
        // Which declaration a use outside the checked file binds, so the
        // resolution sweep can grade an answer into a referenced assembly as it
        // grades one into the file.
-       Identity = symbolIdentity u |}
+       Identity = fst (symbolIdentity u) |}
 
 /// Dump every symbol use FCS records for a single file, as the oracle for
 /// the `sema` name resolver. Per use we emit `{ SymbolName, Range,

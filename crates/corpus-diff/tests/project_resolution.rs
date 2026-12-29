@@ -467,6 +467,7 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
                 full_name: None,
                 generic_arity: None,
                 is_constructor: false,
+                hover_parent: None,
                 declaring: None,
             }],
         }],
@@ -509,6 +510,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
         full_name: None,
         generic_arity: None,
         is_constructor: false,
+        hover_parent: None,
         declaring: None,
     };
     let generated = ProjectUse {
@@ -1013,6 +1015,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1034,6 +1037,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
             ],
@@ -1115,6 +1119,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1136,6 +1141,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1157,6 +1163,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
             ],
@@ -1206,6 +1213,7 @@ fn comparison_reports_skipped_oracle_categories() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1227,6 +1235,7 @@ fn comparison_reports_skipped_oracle_categories() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1244,6 +1253,7 @@ fn comparison_reports_skipped_oracle_categories() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -1261,6 +1271,7 @@ fn comparison_reports_skipped_oracle_categories() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
             ],
@@ -1317,6 +1328,7 @@ fn comparison_matches_assembly_oracle_declarations() {
                 full_name: Some("Demo.Widget.Value".to_string()),
                 generic_arity: None,
                 is_constructor: false,
+                hover_parent: None,
                 declaring: None,
             }],
         }],
@@ -1386,6 +1398,7 @@ let value = 1
                 full_name: None,
                 generic_arity: None,
                 is_constructor: false,
+                hover_parent: None,
                 declaring: None,
             }],
         }],
@@ -1436,6 +1449,7 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
         full_name: None,
         generic_arity: None,
         is_constructor: false,
+        hover_parent: None,
         declaring: None,
     };
     // Same range, a *different* declaration, and flagged as the constructor —
@@ -1502,6 +1516,7 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
         full_name: None,
         generic_arity: None,
         is_constructor: false,
+        hover_parent: None,
         declaring: None,
     };
     // Same range, but no declaration and no assembly identity: the forward pass
@@ -1565,6 +1580,7 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
         full_name: Some("System.String.Length".to_string()),
         generic_arity: None,
         is_constructor: false,
+        hover_parent: None,
         declaring: None,
     }
 }
@@ -1759,6 +1775,7 @@ fn comparison_reports_wrong_assembly_resolution() {
                 full_name: Some("Demo.Widget.Other".to_string()),
                 generic_arity: None,
                 is_constructor: false,
+                hover_parent: None,
                 declaring: None,
             }],
         }],
@@ -1792,6 +1809,7 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
         full_name: None,
         generic_arity: None,
         is_constructor: false,
+        hover_parent: None,
         declaring: None,
     }
 }
@@ -2330,6 +2348,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -2351,6 +2370,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
                 ProjectUse {
@@ -2372,6 +2392,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                     full_name: None,
                     generic_arity: None,
                     is_constructor: false,
+                    hover_parent: None,
                     declaring: None,
                 },
             ],

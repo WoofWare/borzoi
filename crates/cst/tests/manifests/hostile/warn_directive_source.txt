@@ -8,5 +8,6 @@ source.line-directive	owed
 source.line-ends	owed
 source.long-run	owed
 source.not-text	owed
+source.quoted-identifier	owed
 source.script-directive	owed
 source.tool-define	owed
