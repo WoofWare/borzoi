@@ -65,7 +65,7 @@ fn probe_both(label: &str, path: &std::path::Path) {
     );
 }
 
-/// The F# assemblies refuse *wholesale* under P2 — the decoration reaches the
+/// Whole-image P2 refuses both F# assemblies because the decoration reaches the
 /// `FSharpInterfaceDataVersionAttribute` constructor, and an assembly whose
 /// F#-ness marker will not decode is refused rather than mis-classified. Pin
 /// that, so the day it silently starts enumerating instead (which would mean a
@@ -118,17 +118,21 @@ fn fsharp_core_obeys_the_modifier_rule() {
 #[test]
 fn an_unknown_modreq_on_a_member_refuses_that_member() {
     let fsharp_core = ensure_sdk_fsharp_core().0;
-    for (label, path, fsharp) in [
+    for (label, path, defines_marker) in [
         ("MiniLib (C#)", ensure_minilib_built(), false),
-        ("MiniLib (F#)", ensure_minilib_fs_built(), true),
+        ("MiniLib (F#)", ensure_minilib_fs_built(), false),
         ("FSharp.Core", fsharp_core.as_path(), true),
     ] {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
         let outcome = unknown_modreq_on_members_refuses(&bytes)
             .unwrap_or_else(|e| panic!("{label}: probe: {e}"));
-        // An F#-kinded image still refuses wholesale here: its F#-ness marker's
-        // constructor is a *method*, so decorating member signatures reaches it.
-        if fsharp && outcome.refused_wholesale {
+        // Only FSharp.Core defines the marker constructor. MiniLibFs
+        // uses an external MemberRef, untouched by member-only decoration.
+        if defines_marker {
+            assert!(
+                outcome.refused_wholesale,
+                "{label}: decorating the F# marker constructor must refuse the assembly"
+            );
             expect_no_findings(label, outcome);
         } else {
             expect_clean(&format!("{label} (P2: modreq on a member)"), outcome);
