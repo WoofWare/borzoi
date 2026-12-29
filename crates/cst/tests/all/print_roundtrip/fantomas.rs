@@ -5,8 +5,8 @@
 //! round-trip property as the corpus files are ([`super::corpus`]).
 //!
 //! Fantomas is not a pinned input, so this reads a checkout named by
-//! `BORZOI_FANTOMAS_SRC`, asserts only that every tree round-trips, and pins
-//! nothing:
+//! `BORZOI_FANTOMAS_SRC`. Require broad coverage of sources and retained
+//! declarations without pinning a particular checkout.
 //!
 //! ```text
 //! BORZOI_FANTOMAS_SRC=~/src/fantomas nix develop -c cargo test -p borzoi-cst \
@@ -68,16 +68,24 @@ fn every_fantomas_test_source_round_trips() {
         .collect();
     let sources: Vec<String> = sources.into_iter().collect();
 
-    // `None` for a literal that is not clean F#, else what round-tripping its
-    // tree found.
+    enum Outcome {
+        ParseError,
+        NotNormalised,
+        NotLowered,
+        Checked(Result<usize, String>),
+    }
     let outcomes = par_map(sources.len(), |i| {
         let src = &sources[i];
         let parse = borzoi_cst::parser::parse(src);
         if !parse.errors.is_empty() {
-            return None;
+            return Outcome::ParseError;
         }
-        let root = catch_unwind_silent(|| normalise_parse(&parse)).ok()?;
-        let (tree, tally) = lower_file_lossy::<DefaultVersion>(&root).ok()?;
+        let Ok(root) = catch_unwind_silent(|| normalise_parse(&parse)) else {
+            return Outcome::NotNormalised;
+        };
+        let Ok((tree, tally)) = lower_file_lossy::<DefaultVersion>(&root) else {
+            return Outcome::NotLowered;
+        };
         let printed = print_impl_file(&tree);
         let verdict = match catch_unwind_silent(|| check_printed(&printed, &tree)) {
             Ok(Ok(())) => Ok(tally.kept),
@@ -89,23 +97,28 @@ fn every_fantomas_test_source_round_trips() {
                 super::panic_message(&*payload)
             )),
         };
-        Some(verdict)
+        Outcome::Checked(verdict)
     });
 
     let mut failures = Vec::new();
-    let (mut clean, mut kept) = (0, 0);
-    for outcome in outcomes.into_iter().flatten() {
-        clean += 1;
+    let (mut rejected, mut not_normalised, mut not_lowered, mut checked, mut kept) =
+        (0, 0, 0, 0, 0);
+    for outcome in outcomes {
         match outcome {
-            Ok(k) => kept += k,
-            Err(why) => failures.push(why),
+            Outcome::ParseError => rejected += 1,
+            Outcome::NotNormalised => not_normalised += 1,
+            Outcome::NotLowered => not_lowered += 1,
+            Outcome::Checked(Ok(n)) => {
+                checked += 1;
+                kept += n;
+            }
+            Outcome::Checked(Err(why)) => failures.push(why),
         }
     }
     eprintln!(
-        "{} string literals | {clean} parse as F# | {kept} declarations printed and round-tripped",
+        "{} literals | {rejected} parse errors | {not_normalised} not normalised | {not_lowered} not lowered | {checked} sources and {kept} declarations round-tripped",
         sources.len()
     );
-    assert!(clean > 1000, "too few sources parsed: {clean}");
     assert!(
         failures.is_empty(),
         "{} Fantomas sources did not round-trip:\n{}",
@@ -117,4 +130,6 @@ fn every_fantomas_test_source_round_trips() {
             .collect::<Vec<_>>()
             .join("\n\n")
     );
+    assert!(checked > 1000, "too few sources round-tripped: {checked}");
+    assert!(kept > 1000, "too few declarations round-tripped: {kept}");
 }
