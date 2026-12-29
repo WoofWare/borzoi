@@ -2050,7 +2050,7 @@ pub fn project_oracle_binders(file: &FileUses) -> Vec<OracleBinder> {
                 decl: u
                     .decl
                     .as_ref()
-                    .filter(|d| d.file.file_name() == file.path.file_name())
+                    .filter(|d| d.file == file.path)
                     .map(|d| text_range(d.start, d.end)),
             })
         })
@@ -2089,14 +2089,14 @@ pub fn unmodelled_project_binder_failures(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for (i, (path, src)) in written.iter().enumerate() {
-        if let Some(file) = fcs.iter().find(|f| f.path.file_name() == path.file_name()) {
-            out.extend(unmodelled_binder_failures(
-                label,
-                src,
-                proj.file(i),
-                &project_oracle_binders(file),
-            ));
-        }
+        let file = &fcs[i];
+        assert_eq!(file.path, *path, "{label}: FCS file at Compile index {i}");
+        out.extend(unmodelled_binder_failures(
+            label,
+            src,
+            proj.file(i),
+            &project_oracle_binders(file),
+        ));
     }
     out
 }
@@ -4197,8 +4197,7 @@ pub struct NormalisedProjectUse {
 /// All symbol uses FCS reported for one project file.
 #[derive(Debug, Clone)]
 pub struct FileUses {
-    /// The project file these uses belong to (matched by file name to a
-    /// supplied source).
+    /// The full path of the project file these uses belong to.
     pub path: PathBuf,
     pub uses: Vec<NormalisedProjectUse>,
     /// The message of every `Severity=Error` diagnostic FCS reported for the
@@ -4239,12 +4238,9 @@ struct RawProjectDiagnostic {
 /// Parse the `uses-project` subcommand's JSON into per-file, byte-offset-
 /// normalised uses with cross-file declaration sites.
 ///
-/// `sources` is `(path, text)` for every file handed to the harness; offsets
-/// are computed against the matching file's text. Files are matched to FCS's
-/// reported paths by **file name** — robust against path normalisation (FCS
-/// reports `Path.GetFullPath`, which does not resolve symlinks) and not
-/// requiring the files to still exist on disk at parse time. Callers must give
-/// the files distinct names (the [`fixture_file`] helper does).
+/// The oracle emits one record per source in Compile order. The file at
+/// each index must have the supplied full path. A declaration in another
+/// directory can share both the basename and the span of a local one.
 pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<FileUses> {
     let dump: ProjectUsesDump =
         serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");
@@ -4257,36 +4253,35 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
 
     // One line index per source: a use's declaration converts through its
     // file's, and a project of generated cells has thousands of uses.
-    let by_name: HashMap<&OsStr, (&Path, LineIndex)> = sources
+    let indices: HashMap<&Path, LineIndex> = sources
         .iter()
-        .map(|(p, src)| {
-            (
-                p.file_name().expect("source path has a file name"),
-                (p.as_path(), LineIndex::new(src)),
-            )
-        })
+        .map(|(path, src)| (path.as_path(), LineIndex::new(src)))
         .collect();
-    let lookup = |fcs_path: &str| -> Option<(&Path, &LineIndex)> {
-        by_name
-            .get(Path::new(fcs_path).file_name()?)
-            .map(|(p, idx)| (*p, idx))
-    };
+    assert_eq!(
+        indices.len(),
+        sources.len(),
+        "duplicate project source path"
+    );
+    assert_eq!(dump.files.len(), sources.len(), "FCS project file count");
 
     dump.files
         .into_iter()
-        .map(|f| {
-            let (path, idx) = lookup(&f.path)
-                .unwrap_or_else(|| panic!("fcs reported uses for unknown file {:?}", f.path));
+        .zip(sources)
+        .map(|(f, (path, _))| {
+            assert_eq!(Path::new(&f.path), path, "FCS project file order");
+            let idx = &indices[path.as_path()];
             let uses = f
                 .uses
                 .into_iter()
                 .map(|u| {
                     let decl = u.decl_range.and_then(|d| {
-                        lookup(&d.file).map(|(dpath, didx)| DeclSite {
-                            file: dpath.to_path_buf(),
-                            start: didx.offset(d.start.line, d.start.col),
-                            end: didx.offset(d.end.line, d.end.col),
-                        })
+                        indices
+                            .get_key_value(Path::new(&d.file))
+                            .map(|(dpath, didx)| DeclSite {
+                                file: dpath.to_path_buf(),
+                                start: didx.offset(d.start.line, d.start.col),
+                                end: didx.offset(d.end.line, d.end.col),
+                            })
                     });
                     NormalisedProjectUse {
                         name: u.symbol_name,

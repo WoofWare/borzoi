@@ -36,7 +36,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
     // file1.
     let f2 = files
         .iter()
-        .find(|f| f.path.file_name() == file2.file_name())
+        .find(|f| f.path == file2)
         .expect("uses reported for file2");
     let foo_use = f2
         .uses
@@ -48,11 +48,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
         .decl
         .as_ref()
         .expect("`foo`'s declaration is in-project (file1), not None");
-    assert_eq!(
-        decl.file.file_name(),
-        file1.file_name(),
-        "the declaration of `foo` is in file1"
-    );
+    assert_eq!(decl.file, file1, "the declaration of `foo` is in file1");
     let foo_binder = file1_src.find("foo").expect("foo binder in file1");
     assert_eq!(
         (decl.start, decl.end),
@@ -73,7 +69,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
     // oracle.
     let f1 = files
         .iter()
-        .find(|f| f.path.file_name() == file1.file_name())
+        .find(|f| f.path == file1)
         .expect("uses reported for file1");
     let foo_def = f1
         .uses
@@ -81,7 +77,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
         .find(|u| u.name == "foo" && u.is_from_definition)
         .expect("the defining occurrence of `foo` in file1");
     let def_decl = foo_def.decl.as_ref().expect("definition has a decl site");
-    assert_eq!(def_decl.file.file_name(), file1.file_name());
+    assert_eq!(def_decl.file, file1);
     assert_eq!((def_decl.start, def_decl.end), (foo_binder, foo_binder + 3));
 }
 
@@ -98,5 +94,35 @@ fn a_type_provider_reference_is_refused() {
     match answer {
         Err(why) if why.contains("type provider") => {}
         other => panic!("a type provider reference must be refused: {other:?}"),
+    }
+}
+
+/// Two declarations can have both the same basename and the same byte span.
+#[test]
+fn project_uses_keep_the_directory_of_each_declaration() {
+    let (_, sources) = crate::common::fixture_tree(
+        "uses_same_name",
+        &[
+            ("left/Pair.fs", "module Left\nlet x = 1\n"),
+            ("right/Pair.fs", "module Rght\nlet x = 2\n"),
+            ("Use.fs", "module Use\nlet both = Left.x, Rght.x\n"),
+        ],
+    );
+    let paths: Vec<_> = sources.iter().map(|(p, _)| p.as_path()).collect();
+    let files = parse_fcs_uses_project(&invoke_fcs_dump_project(&paths), &sources);
+    assert_eq!(
+        files.iter().map(|f| f.path.as_path()).collect::<Vec<_>>(),
+        paths
+    );
+    for (i, spelling) in ["Left.x", "Rght.x"].iter().enumerate() {
+        let start = sources[2].1.find(spelling).unwrap();
+        let u = files[2]
+            .uses
+            .iter()
+            .find(|u| u.start == start && u.end == start + spelling.len())
+            .unwrap();
+        let decl = u.decl.as_ref().expect("an in-project declaration");
+        assert_eq!(decl.file, sources[i].0);
+        assert_eq!(&sources[i].1[decl.start..decl.end], "x");
     }
 }

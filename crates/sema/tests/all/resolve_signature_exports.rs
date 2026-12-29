@@ -726,7 +726,7 @@ fn intervening_collision_agrees_with_fcs() {
     // The FCS premise: the intervening use resolves to the assembly.
     let between = fcs_files
         .iter()
-        .find(|f| f.path.file_name() == written[1].0.file_name())
+        .find(|f| f.path == written[1].0)
         .expect("FCS uses for Between.fs");
     let shown = between
         .uses
@@ -1311,7 +1311,7 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                 let site = span(start, start + needle.len());
                 let fcs_at_site = fcs_files
                     .iter()
-                    .find(|f| f.path.file_name() == use_path.file_name())
+                    .find(|f| f.path == *use_path)
                     .and_then(|f| {
                         f.uses.iter().find(|u| {
                             u.start == usize::from(site.start()) && u.end == usize::from(site.end())
@@ -1327,8 +1327,7 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                             Some(res @ Resolution::Item(_)) => {
                                 let (idx, def) = proj.item_def(res).expect("item def");
                                 assert_eq!(
-                                    written[idx].0.file_name(),
-                                    decl.file.file_name(),
+                                    written[idx].0, decl.file,
                                     "{what}: wrong declaring file"
                                 );
                                 assert_eq!(
@@ -2848,7 +2847,7 @@ fn site_verdict_vs_fcs(
     let site = span(start, start + needle.len());
     let fcs_at_site = fcs_files
         .iter()
-        .find(|f| f.path.file_name() == site_path.file_name())
+        .find(|f| f.path == *site_path)
         .and_then(|f| {
             f.uses
                 .iter()
@@ -2862,11 +2861,7 @@ fn site_verdict_vs_fcs(
                 None | Some(Resolution::Deferred(_)) => SiteVerdict::Defer,
                 Some(res @ Resolution::Item(_)) => {
                     let (idx, def) = proj.item_def(res).expect("item def");
-                    assert_eq!(
-                        written[idx].0.file_name(),
-                        decl.file.file_name(),
-                        "{what}: wrong declaring file"
-                    );
+                    assert_eq!(written[idx].0, decl.file, "{what}: wrong declaring file");
                     assert_eq!(
                         def.range,
                         span(decl.start, decl.end),

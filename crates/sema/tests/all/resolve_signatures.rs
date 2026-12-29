@@ -791,13 +791,7 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
 
     // FCS-side hiding really fired: no use whose text matches a
     // `fcs_must_not_declare` entry may carry an in-project decl.
-    for (path, src) in &written {
-        let Some(fu) = fcs_files
-            .iter()
-            .find(|f| f.path.file_name() == path.file_name())
-        else {
-            continue;
-        };
+    for ((_, src), fu) in written.iter().zip(&fcs_files) {
         for u in &fu.uses {
             let Some(decl) = &u.decl else { continue };
             let use_text = &src[u.start..u.end];
@@ -812,13 +806,8 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
     }
 
     let mut cross_file_agreed = 0usize;
-    for (i, (path, _)) in written.iter().enumerate() {
-        let Some(fu) = fcs_files
-            .iter()
-            .find(|f| f.path.file_name() == path.file_name())
-        else {
-            continue;
-        };
+    for (i, fu) in fcs_files.iter().enumerate() {
+        let path = &fu.path;
         let rf = proj.file(i);
         for u in &fu.uses {
             if u.start == u.end {
@@ -848,13 +837,10 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
                     };
                     let def_path = &written[def_idx].0;
                     assert_eq!(
-                        def_path.file_name(),
-                        decl.file.file_name(),
+                        def_path, &decl.file,
                         "{}: use {:?} at {use_range:?}: we point into {def_path:?}, \
                          FCS declares in {:?}",
-                        p.label,
-                        u.name,
-                        decl.file,
+                        p.label, u.name, decl.file,
                     );
                     assert_eq!(
                         def_range,
@@ -863,7 +849,7 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
                         p.label,
                         u.name,
                     );
-                    if decl.file.file_name() != path.file_name() {
+                    if decl.file != *path {
                         cross_file_agreed += 1;
                     }
                 }
@@ -1211,9 +1197,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                     // The Use.fs slot is always last.
                     let use_idx = written.len() - 1;
                     let (use_path, use_source) = &written[use_idx];
-                    let fcs_use_file = fcs_files
-                        .iter()
-                        .find(|f| f.path.file_name() == use_path.file_name());
+                    let fcs_use_file = fcs_files.iter().find(|f| f.path == *use_path);
 
                     for &name in probe_names {
                         // The written reference site: the whole dotted path
@@ -1261,8 +1245,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                                             ),
                                         };
                                         assert_eq!(
-                                            written[def_idx].0.file_name(),
-                                            decl.file.file_name(),
+                                            &written[def_idx].0, &decl.file,
                                             "{what}: wrong declaring file"
                                         );
                                         assert_eq!(
@@ -1398,7 +1381,7 @@ fn assembly_fall_through_agrees_with_fcs() {
     let fcs_files = parse_fcs_uses_project(&json, &written);
     let use_file = fcs_files
         .iter()
-        .find(|f| f.path.file_name() == written[2].0.file_name())
+        .find(|f| f.path == written[2].0)
         .expect("FCS uses for Use.fs");
     let shown = use_file
         .uses
@@ -1406,8 +1389,8 @@ fn assembly_fall_through_agrees_with_fcs() {
         .find(|u| u.name == "shown" && u.decl.is_some())
         .expect("FCS resolves shown in-project");
     assert_eq!(
-        shown.decl.as_ref().unwrap().file.file_name(),
-        written[0].0.file_name(),
+        shown.decl.as_ref().unwrap().file,
+        written[0].0,
         "FCS binds sig-exposed shown to the .fsi even with the RefLib collision"
     );
     let bar = use_file
@@ -1601,7 +1584,7 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
         let probe_range = span(start, start + probe.len());
         let uses = &fcs
             .iter()
-            .find(|f| f.path.file_name() == written[last].0.file_name())
+            .find(|f| f.path == written[last].0)
             .expect("FCS's uses of the graded file")
             .uses;
         assert!(
@@ -1624,16 +1607,16 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
                 Resolution::Deferred(_) => continue,
                 Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj
                     .item_def(*res)
-                    .map(|(idx, def)| (written[idx].0.file_name(), def.range)),
+                    .map(|(idx, def)| (&written[idx].0, def.range)),
                 _ => file
                     .resolved_def(*res)
-                    .map(|def| (written[last].0.file_name(), def.range)),
+                    .map(|def| (&written[last].0, def.range)),
             };
             let agrees = uses.iter().any(|u| {
                 span(u.start, u.end) == *range
                     && u.decl
                         .as_ref()
-                        .is_some_and(|d| def == Some((d.file.file_name(), span(d.start, d.end))))
+                        .is_some_and(|d| def == Some((&d.file, span(d.start, d.end))))
             });
             if !agrees {
                 failures.push(format!("{label}: {res:?} at {range:?} disagrees with FCS"));
