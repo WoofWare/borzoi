@@ -1,9 +1,18 @@
-//! What a project generates, and how it is generated (WoofWare/borzoi#1760).
+//! Doggerel generates F# source files for a project.
 //!
-//! A project says what it generates in a [`Manifest`], a file beside the project, whose
-//! format is `docs/generator-manifest.md`. [`generate()`] is every output of one, from the
-//! [`Contents`] of the files that it names, and writes nothing. `docs/source-generation-manifest-plan.md` is the
-//! design that this is a part of.
+//! The project's manifest lists each file to generate, the generator to run
+//! and the inputs it can use. For example, the manifest for `Foo.fsproj` is
+//! `Foo.fsproj.doggerel.toml`, in the same directory as the project.
+//!
+//! To update the files on disk, pass a [`Run`] to [`execute`]. Set [`Run::check`]
+//! to report differences without writing anything.
+//!
+//! To get the generated source code in memory, parse the manifest with
+//! [`Manifest::read`], supply the input files and generators via [`Contents::read`],
+//! then call [`generate()`]. You choose how to read the files.
+//!
+//! The repository documents the manifest format in `docs/generator-manifest.md`
+//! and the design in `docs/source-generation-manifest-plan.md` (WoofWare/borzoi#1760).
 
 mod command;
 mod disk;
