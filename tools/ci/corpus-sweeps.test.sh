@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Tests for corpus-sweeps.sh: `ci.yml` runs every ignored test through it,
-# each step exactly once and from its own crate's job, and each step is a
-# command the script knows.
+# Tests for corpus-sweeps.sh and its wiring in `ci.yml`. Each sweep must be
+# listed exactly once in its crate's job, behind the expected change gate,
+# and name a command the script knows.
 #
 # `nix` is replaced by a fake that prints what it was asked to run, so nothing
 # here builds or tests anything.
@@ -67,68 +67,118 @@ ci_steps() {
   ' "steps.gate.outputs.run == 'true'" || echo "cannot read sweep steps"
 }
 
-# detect-changes.test.sh checks which paths set which GITHUB_OUTPUT entries.
-# Trace each input through the changes job to that detector invocation.
-# Only direct dependencies supply needs outputs. Check the first step of
-# each sweep job against the complete shell program for a positive disjunction
-# of those outputs, ignoring only the literal progress messages.
+# Check the declared wiring in valid ci.yml, assuming prior steps succeed.
+# detect-changes.test.sh covers which paths set which GITHUB_OUTPUT entries.
+# The changes job must check out the event revision and run that detector.
+# A skipped prerequisite can suppress a job before its own gate is reached.
 gate_filters() {
-  # Match the literal Actions expressions and shell variables in ci.yml.
-  # shellcheck disable=SC2016
-  ruby -ryaml -e '
-    jobs = YAML.safe_load(STDIN.read).fetch("jobs")
-    changes = jobs.fetch("changes", {})
-    filters = changes.fetch("steps", []).select { |s| s["id"] == "filter" }
-    detector = {
-      "id" => "filter",
-      "run" => "bash tools/ci/detect-changes.sh",
-      "env" => {
-        "GITHUB_EVENT_NAME" => "${{ github.event_name }}",
-        "GITHUB_PR_BASE_SHA" => "${{ github.event.pull_request.base.sha }}",
-        "GITHUB_MERGE_GROUP_BASE_SHA" => "${{ github.event.merge_group.base_sha }}"
-      }
-    }
-    valid_detector = (changes.keys & %w[if continue-on-error defaults needs strategy]).empty? &&
-                     filters.length == 1 && filters.first.reject { |k, _| k == "name" } == detector
-    exports = changes.fetch("outputs", {})
-    jobs.each do |name, job|
-      next unless name.match?(/\Atest-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)\z/)
-      unless Array(job["needs"]).include?("changes")
-        puts "missing changes dependency on #{name}"
-        next
-      end
-      unless valid_detector
-        puts "unexpected change detector"
-        break
-      end
-      gate = job.fetch("steps").fetch(0)
-      unless gate["id"] == "gate" && (gate.keys - %w[name id run]).empty?
-        puts "unexpected gate on #{name}"
-        next
-      end
-      body = gate.fetch("run").lines.reject { |line| line.match?(/^  echo "[^"$`\\]*"$/) }.join.chomp
-      inputs = body.scan(/needs\.changes\.outputs\.([a-z0-9_-]+)/).flatten
-      inputs.each do |key|
-        unless exports[key] == %Q{${{ steps.filter.outputs.#{key} }}}
-          puts "unexpected change export for #{key}"
-          exit
-        end
-      end
-      tests = inputs.map { |key| %Q{"${{ needs.changes.outputs.#{key} }}" == "true"} }
-      expected = [
-        "if [[ #{tests.join(" || \\\n      ")} ]]; then",
-        %q{  echo "run=true" >> "$GITHUB_OUTPUT"},
-        "else",
-        %q{  echo "run=false" >> "$GITHUB_OUTPUT"},
-        "fi"
-      ]
-      if !inputs.empty? && body == expected.join("\n")
-        puts ([name] + inputs).join(" ")
-      else
-        puts "unexpected filter on #{name}"
-      end
+  ruby -ryaml - "$ci" <<'RUBY' || echo "cannot verify sweep filters"
+# Job => [complete direct dependencies, positive change filters]
+GATES = {
+  "fcs-dump"         => [%w[changes],          %w[cst msbuild assembly lsp sema fcs sidecar workspace]],
+  "test-cst"         => [%w[changes fcs-dump], %w[cst fcs workspace]],
+  "test-print"       => [%w[changes fcs-dump], %w[cst fcs workspace]],
+  "test-msbuild"     => [%w[changes],          %w[msbuild fcs workspace]],
+  "test-nuget"       => [%w[changes],          %w[nuget workspace]],
+  "test-sema-sweeps" => [%w[changes fcs-dump], %w[sema cst assembly fcs workspace]],
+  "test-lsp-sweeps"  => [%w[changes fcs-dump], %w[cst msbuild assembly lsp sema fcs sidecar workspace]]
+}
+DETECTOR = {
+  "id" => "filter",
+  "run" => "bash tools/ci/detect-changes.sh",
+  "env" => {
+    "GITHUB_EVENT_NAME" => "${{ github.event_name }}",
+    "GITHUB_PR_BASE_SHA" => "${{ github.event.pull_request.base.sha }}",
+    "GITHUB_MERGE_GROUP_BASE_SHA" => "${{ github.event.merge_group.base_sha }}"
+  }
+}
+
+def gate_program(inputs)
+  tests = inputs.map { |key| %Q{"${{ needs.changes.outputs.#{key} }}" == "true"} }
+  [
+    "if [[ #{tests.join(" || \\\n      ")} ]]; then",
+    '  echo "run=true" >> "$GITHUB_OUTPUT"',
+    "else",
+    '  echo "run=false" >> "$GITHUB_OUTPUT"',
+    "fi"
+  ].join("\n")
+end
+
+def wiring_error(jobs)
+  settings = %w[if continue-on-error defaults strategy]
+  changes = jobs.fetch("changes")
+  return "unexpected settings on changes" if (changes.keys & (settings + ["needs"])).any?
+  steps = changes.fetch("steps").map { |step| step.reject { |key, _| key == "name" } }
+  checkout, detector = steps
+  # The default ref is the event revision. No ref, repository or path overrides.
+  unless steps.size == 2 && checkout.keys.sort == %w[uses with] &&
+         checkout["uses"].match?(%r{\Aactions/checkout@[0-9a-f]{40}\z}) &&
+         checkout["with"] == {"fetch-depth" => 0}
+    return "unexpected detector checkout"
+  end
+  return "unexpected change detector" unless detector == DETECTOR
+  exports = changes.fetch("outputs", {})
+  GATES.each do |name, (needs, inputs)|
+    job = jobs.fetch(name)
+    return "unexpected settings on #{name}" if (job.keys & settings).any?
+    return "unexpected dependencies on #{name}" unless Array(job["needs"]).sort == needs
+    inputs.each do |key|
+      return "unexpected change export for #{key}" unless exports[key] == "${{ steps.filter.outputs.#{key} }}"
     end
-  ' || echo "cannot read sweep filters"
+    gate = job.fetch("steps").fetch(0)
+    return "unexpected gate on #{name}" unless gate["id"] == "gate" && (gate.keys - %w[name id run]).empty?
+    # Ignore only literal progress messages in the gate program.
+    body = gate.fetch("run").lines.reject { |line| line.match?(/^  echo "[^"$\\]*"$/) }.join.chomp
+    return "unexpected filter on #{name}" unless body == gate_program(inputs)
+  end
+  nil
+end
+
+source = File.read(ARGV.fetch(0))
+error = wiring_error(YAML.safe_load(source).fetch("jobs"))
+abort error if error
+
+# Change a fresh copy of the workflow for each control.
+def reject(source, expected)
+  jobs = YAML.safe_load(source).fetch("jobs")
+  yield jobs
+  actual = wiring_error(jobs)
+  abort "expected #{expected}, got #{actual.inspect}" unless actual == expected
+end
+
+reject(source, "unexpected detector checkout") do |jobs|
+  jobs["changes"]["steps"][0]["with"]["ref"] = "${{ github.event.pull_request.base.sha }}"
+end
+reject(source, "unexpected detector checkout") { |jobs| jobs["changes"]["steps"][0]["with"]["fetch-depth"] = 1 }
+reject(source, "unexpected detector checkout") { |jobs| jobs["changes"]["steps"].reverse! }
+reject(source, "unexpected detector checkout") do |jobs|
+  jobs["changes"]["steps"].insert(1, {"run" => "git checkout main"})
+end
+# The classify subcommand prints to stdout and leaves GITHUB_OUTPUT empty.
+reject(source, "unexpected change detector") { |jobs| jobs["changes"]["steps"][1]["run"] += " classify" }
+reject(source, "unexpected change detector") { |jobs| jobs["changes"]["steps"][1]["if"] = false }
+reject(source, "unexpected change detector") do |jobs|
+  jobs["changes"]["steps"][1]["env"]["GITHUB_PR_BASE_SHA"] = "${{ github.sha }}"
+end
+reject(source, "unexpected change export for cst") { |jobs| jobs["changes"]["outputs"].delete("cst") }
+reject(source, "unexpected change export for cst") do |jobs|
+  jobs["changes"]["outputs"]["cst"] = "${{ steps.filter.outputs.stats }}"
+end
+reject(source, "unexpected settings on changes") { |jobs| jobs["changes"]["if"] = false }
+GATES.each do |name, (needs, _)|
+  reject(source, "unexpected settings on #{name}") { |jobs| jobs[name]["if"] = "needs.changes.outputs.fcs == 'true'" }
+  reject(source, "unexpected settings on #{name}") { |jobs| jobs[name]["continue-on-error"] = true }
+  reject(source, "unexpected settings on #{name}") { |jobs| jobs[name]["strategy"] = {"matrix" => {"x" => [1, 2]}} }
+  needs.each do |prerequisite|
+    reject(source, "unexpected dependencies on #{name}") { |jobs| jobs[name]["needs"] = needs - [prerequisite] }
+  end
+  reject(source, "unexpected dependencies on #{name}") { |jobs| jobs[name]["needs"] = needs + ["lint"] }
+  reject(source, "unexpected filter on #{name}") do |jobs|
+    jobs[name]["steps"][0]["run"].sub!(/needs\.changes\.outputs\.\w+/, "needs.changes.outputs.stats")
+  end
+end
+puts "ok"
+RUBY
 }
 
 # `ci.yml`'s lines outside YAML comments, numbered.
@@ -151,27 +201,7 @@ expected="${expected%$'\n'}"
 assert_eq "ci.yml runs every step once, from its crate's job, in list order" \
   "$expected" "$(ci_steps < "$ci")"
 
-assert_eq "each job selects its change filters" \
-  'test-cst cst fcs workspace
-test-print cst fcs workspace
-test-msbuild msbuild fcs workspace
-test-nuget nuget workspace
-test-sema-sweeps sema cst assembly fcs workspace
-test-lsp-sweeps cst msbuild assembly lsp sema fcs sidecar workspace' \
-  "$(gate_filters < "$ci")"
-
-assert_eq "a missing change export is rejected" \
-  'unexpected change export for cst' \
-  "$(sed '/steps\.filter\.outputs\.cst/d' "$ci" | gate_filters)"
-
-assert_eq "a change export cannot substitute a different detector output" \
-  'unexpected change export for cst' \
-  "$(sed 's/steps\.filter\.outputs\.cst/steps.filter.outputs.stats/' "$ci" | gate_filters)"
-
-# The classify subcommand only prints its results to stdout.
-assert_eq "the filter step must write the detector results to GITHUB_OUTPUT" \
-  'unexpected change detector' \
-  "$(sed 's|run: bash tools/ci/detect-changes\.sh|& classify|' "$ci" | gate_filters)"
+assert_eq "sweep jobs have the expected prerequisites and change filters" ok "$(gate_filters)"
 
 assert_eq "a disabled sweep is rejected even with its condition after run" \
   'unexpected guard on test-cst' \
@@ -210,23 +240,6 @@ jobs:
       -   name: Repeat
           if: steps.gate.outputs.run == 'true'
           run: bash tools/ci/corpus-sweeps.sh recovery
-YAML
-)"
-
-assert_eq "a filter cannot read an undeclared dependency" \
-  'missing changes dependency on test-nuget' \
-  "$(gate_filters <<'YAML'
-jobs:
-  test-nuget:
-    steps:
-      - name: Check gate
-        id: gate
-        run: |
-          if [[ "${{ needs.changes.outputs.nuget }}" == "true" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
 YAML
 )"
 
