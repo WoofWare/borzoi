@@ -1,22 +1,22 @@
-//! What a facade's wire may hold, as data: one table for each, generated from
-//! its lock, which the one reader checks bytes against.
+//! Tables that tell the reader how to decode each version of the syntax tree.
+//! `tools/astgen` builds them from the locks in `crates/cst/facades`.
 
-/// A facade's schema.
+/// Describes the syntax tree shared by one or more F# versions.
 pub(crate) struct Facade {
-    /// The digest a wire of this schema starts with.
+    /// The identifier in the first eight bytes of an encoded file.
     pub(crate) schema: u64,
-    /// The node types, each at its tag.
+    /// Node types indexed by their numeric tags.
     pub(crate) nodes: &'static [NodeType],
-    /// The types a file's root may be of.
+    /// Allowed types for the root node.
     pub(crate) root: Types,
 }
 
-/// Node types by their tags, ascending.
+/// Node type tags in ascending order for binary search.
 pub(crate) type Types = &'static [u16];
 
 pub(crate) struct NodeType {
     pub(crate) name: &'static str,
-    /// Its accessors, in the order of the wire.
+    /// Fields in the order the writer encodes them.
     pub(crate) fields: &'static [Field],
 }
 
@@ -36,13 +36,13 @@ pub(crate) enum Elem {
     U32,
     I32,
     Text,
-    /// A node of one of these types.
+    /// A reference to a node with one of these tags.
     Node(Types),
-    /// A value enum of these variants, each at its tag.
+    /// An enum stored inline. Its tag indexes this list of variants.
     Value(&'static [Variant]),
 }
 
 pub(crate) struct Variant {
-    /// What it carries.
+    /// Fields that follow the variant tag.
     pub(crate) fields: &'static [Field],
 }

@@ -4,8 +4,8 @@
 //! Start with item lists from `dotnet msbuild -getTargetResult:_GenerateRestoreGraph`
 //! using SDK 10.0.401. Borzoi must handle each of these lists. Then change
 //! individual values, duplicate or rename metadata, and add, remove or
-//! reorder items. Each kind of change must produce at least one case that
-//! Borzoi accepts and gets right.
+//! reorder items. For each kind of edit, at least one case must change
+//! the request with that edit alone and produce the same output as NuGet.
 //!
 //! The tests also vary the process environment, including the locale
 //! that determines the order of downloads.
@@ -1055,6 +1055,8 @@ fn mutated_entry_lists_are_written_as_nuget_writes_them() {
     let bases = bases();
     let mut rng = SplitMix64(0x000a_15ea_0001);
     let mut census: BTreeMap<Mutation, BTreeMap<Outcome, usize>> = BTreeMap::new();
+    let mut combined: BTreeMap<Outcome, usize> = BTreeMap::new();
+    let mut unchanged = 0;
     let mut declines: BTreeMap<String, usize> = BTreeMap::new();
     let mut next_id = 0;
     for case in 0..cases() {
@@ -1073,12 +1075,18 @@ fn mutated_entry_lists_are_written_as_nuget_writes_them() {
                 "case {case} ({label}, {applied:?}, recursive: {recursive}): {violation}\nitems: {items:#?}"
             ),
         };
-        for mutation in applied {
+        // The oracle sees a JSON object for metadata. Compare the
+        // requests with the same recursion flag on both sides.
+        if request(&items, recursive) == request(base, recursive) {
+            unchanged += 1;
+        } else if let [mutation] = applied.as_slice() {
             *census
-                .entry(mutation)
+                .entry(*mutation)
                 .or_default()
                 .entry(outcome)
                 .or_default() += 1;
+        } else {
+            *combined.entry(outcome).or_default() += 1;
         }
         if let Some(decline) = decline {
             *declines
@@ -1086,7 +1094,7 @@ fn mutated_entry_lists_are_written_as_nuget_writes_them() {
                 .or_default() += 1;
         }
     }
-    eprintln!("census: {census:#?}");
+    eprintln!("single edits {census:#?}, combined {combined:?}, unchanged {unchanged}");
     eprintln!("decline shapes: {declines:#?}");
     for mutation in MUTATIONS {
         let agreed = census
@@ -1096,7 +1104,7 @@ fn mutated_entry_lists_are_written_as_nuget_writes_them() {
             .unwrap_or(0);
         assert!(
             agreed > 0,
-            "no case under {mutation:?} agreed, so it graded nothing"
+            "no single {mutation:?} edit changed the input and agreed"
         );
     }
 }

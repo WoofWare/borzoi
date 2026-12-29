@@ -1,12 +1,9 @@
-//! Every law the crate documents, checked exhaustively.
+//! Check each law for every combination of inputs in a small domain.
 //!
-//! The domain is finite: values are `0` and `1`, causes `'a'` and `'b'`. So a
-//! verdict takes 4 values and a lookup 5, and every function the laws
-//! quantify over is enumerated as a table over that domain. A value function
-//! is a `[u8; 2]`, a verdict-valued one a `[Verdict; 2]`, and so on. Each law
-//! is checked for every combination of its operands. The operations are
-//! parametric in the value and cause types, so a law that holds over a
-//! two-element domain with every function on it holds over any.
+//! A value can be `0` or `1`, and a cause can be `'a'` or `'b'`. That gives
+//! four possible verdicts and five possible lookup results. We can even
+//! try every function from a value to a verdict. Each is a table with
+//! two entries, one for the result at `0` and one for the result at `1`.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -32,7 +29,7 @@ fn lookups() -> Vec<L> {
     all
 }
 
-/// Every verdict on an optional value: what a lookup is the same answer as.
+/// Returns the five verdicts that correspond to the five lookup results.
 fn optional_verdicts() -> Vec<Verdict<Option<u8>, char>> {
     let mut all: Vec<Verdict<Option<u8>, char>> = vec![Verdict::Certain(None)];
     all.extend(VALUES.iter().map(|&x| Verdict::Certain(Some(x))));
@@ -60,7 +57,7 @@ fn at_cause<T: Copy>(table: [T; 2], c: char) -> T {
 }
 
 #[test]
-fn the_domain_is_what_the_laws_assume() {
+fn test_inputs_cover_every_value_cause_and_function() {
     // Anti-vacuity: each enumeration is exactly its domain, each element once.
     fn exactly<T: std::fmt::Debug>(items: Vec<T>, expected: &[&str]) {
         let shown: Vec<String> = items.iter().map(|x| format!("{x:?}")).collect();
@@ -285,8 +282,7 @@ fn verdict_collect_into_a_vec_is_a_fold_of_zip() {
     }
 }
 
-/// How a collection reads the values it is offered: the dimension along
-/// which a `FromIterator` target can differ from a `Vec`.
+/// Reads all values, as a `Vec` would.
 const EVERY: u8 = 0;
 /// Reads nothing.
 const NOTHING: u8 = 1;
@@ -322,7 +318,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// A collection reading by discipline `D`, holding what it read.
+/// Stores the values read using strategy `D`, such as [`FIRST`] or [`EVERY`].
 #[derive(Debug, PartialEq)]
 struct Collector<const D: u8>(Vec<u8>);
 
@@ -374,8 +370,7 @@ impl<const D: u8> FromIterator<u8> for Collector<D> {
     }
 }
 
-/// What a collection reading by `discipline` holds after being offered
-/// `values` and nothing after them.
+/// Predicts which of the available values the collector will keep.
 fn model(discipline: u8, values: &[u8]) -> Vec<u8> {
     match discipline {
         EVERY | ASKS_AFTER_END | RECORDS_HINTS => values.to_vec(),
@@ -391,8 +386,7 @@ fn model(discipline: u8, values: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The size hint a [`Source`] reports before its end, holding `left` more
-/// items: each is honest, and they differ in which bound carries the count.
+/// Three valid ways for a [`Source`] with `left` items to report its size.
 #[derive(Clone, Copy, Debug)]
 enum Hint {
     /// `(left, Some(left))`.
@@ -415,10 +409,8 @@ impl Hint {
     }
 }
 
-/// A source yielding `items`, then ending, then yielding `after_end`: an
-/// iterator that is not fused. Counts how many items it hands out, and how
-/// often it is polled (an end counts as a poll, an item handed out does not
-/// count twice).
+/// Yields `items`, then `None`, then `after_end` if the caller keeps reading.
+/// Counts calls to `next` separately from the number of items returned.
 struct Source {
     items: Vec<V>,
     after_end: Vec<V>,
@@ -463,9 +455,8 @@ impl Iterator for Source {
         item
     }
 
-    /// As [`Hint`] says before the end. After it, exactly what is left of
-    /// `after_end`: a source that resumes says so, with a lower bound that is
-    /// not zero, which the collection must still not be offered.
+    /// After the first `None`, reports exactly how many items remain.
+    /// The collector must never see those items or their size hint.
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.next < self.items.len() || !self.ended {
             let left = self.items.len().saturating_sub(self.next);
@@ -484,7 +475,7 @@ impl Iterator for Source {
     }
 }
 
-/// The documented answer for collecting `seq`, by discipline `D`.
+/// Predicts the verdict when a collector uses strategy `D` to read `seq`.
 fn expected_collect<const D: u8>(seq: &[V]) -> Verdict<Collector<D>, char> {
     let mut values = Vec::new();
     for v in seq {
@@ -496,24 +487,24 @@ fn expected_collect<const D: u8>(seq: &[V]) -> Verdict<Collector<D>, char> {
     Verdict::Certain(Collector(model(D, &values)))
 }
 
-/// The items the source must hand out: up to and including the first
-/// `Unknown`, or all of them.
+/// Counts the items up to and including the first `Unknown`, or all items
+/// if every verdict is certain.
 fn expected_reads(seq: &[V]) -> usize {
     seq.iter()
         .position(|v| matches!(v, Verdict::Unknown(_)))
         .map_or(seq.len(), |at| at + 1)
 }
 
-/// The times the source must be polled: through the first `Unknown`, or
-/// through its first end (one poll more than it has items), and never again.
+/// Counts calls to `next`, including the final call that returns `None` if
+/// every verdict is certain.
 fn expected_polls(seq: &[V]) -> usize {
     seq.iter()
         .position(|v| matches!(v, Verdict::Unknown(_)))
         .map_or(seq.len() + 1, |at| at + 1)
 }
 
-/// Checks collecting by discipline `D` over every sequence and size hint, and
-/// returns `D`, so the caller can see which disciplines it ran.
+/// Checks strategy `D` with every sequence and size hint in the test.
+/// Returns `D` so the caller can check which strategies ran.
 fn check_discipline<const D: u8>() -> u8 {
     // Hidden past the end of the source: never read, never decisive.
     let after_end = vec![Verdict::Unknown('b'), Verdict::Certain(1)];
@@ -561,7 +552,7 @@ fn check_discipline_on<const D: u8>(seq: &[V], after_end: &[V], hint: Hint) {
 }
 
 #[test]
-fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
+fn collect_returns_the_first_unknown_even_if_the_collector_stops_early() {
     // Anti-vacuity: each discipline reads differently on some sequence.
     let probe = [1, 0, 1];
     let models: std::collections::BTreeSet<_> =
@@ -584,8 +575,7 @@ fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
     assert_eq!(ran, DISCIPLINES);
 }
 
-/// Values `items`, then an end, then `after_end`, with the size hint `hint`
-/// names before the end; counts how often it is asked for a value.
+/// Yields plain values in the same order as [`Source`] and counts calls to `next`.
 struct Values {
     items: Vec<u8>,
     after_end: Vec<u8>,
@@ -608,8 +598,7 @@ impl Iterator for Values {
         }
     }
 
-    /// As [`Hint`] says, of the items, before the end. After it, exactly what
-    /// is left of `after_end`.
+    /// Uses [`Hint`] until the first `None`, then reports the exact count left.
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.next <= self.items.len() {
             let left = self.items.len() - self.next;
@@ -628,14 +617,13 @@ impl Iterator for Values {
     }
 }
 
-/// What a collection reading by `D` holds after `items`, an end and
-/// `after_end` are offered under an exact size hint, and how often it asked
-/// for a value.
+/// Runs a collector with an exact size hint. Returns the values it kept
+/// and the number of times it called `next`.
 fn drive<const D: u8>(items: &[u8], after_end: &[u8]) -> (Vec<u8>, usize) {
     drive_hinted::<D>(items, after_end, Hint::Exact)
 }
 
-/// As [`drive`], with the size hint as `hint` says.
+/// Like [`drive`], but the caller chooses which size hint to report.
 fn drive_hinted<const D: u8>(items: &[u8], after_end: &[u8], hint: Hint) -> (Vec<u8>, usize) {
     let mut values = Values {
         items: items.to_vec(),
@@ -660,7 +648,7 @@ fn trace<I: Iterator>(iter: &mut I, steps: usize) -> Vec<(SizeHint, Option<I::It
 }
 
 #[test]
-fn the_fixture_sources_yield_and_hint_as_they_say() {
+fn test_iterators_report_valid_size_hints_even_after_the_first_none() {
     // The sources the collect sweeps read: each yields its two items, ends,
     // then yields the two planted after the end, in order. Before each call
     // it reports the size hint its `Hint` names of the items before the end,
@@ -717,7 +705,7 @@ fn the_fixture_sources_yield_and_hint_as_they_say() {
 }
 
 #[test]
-fn each_collection_reads_as_its_discipline_says() {
+fn each_test_collector_reads_the_expected_values() {
     // The disciplines the collect law is checked under, held to what each
     // says it does, on `1, 0, 1` offered with an exact size hint.
     let items = [1, 0, 1];
@@ -884,8 +872,7 @@ fn or_shadowed_never_looks_past_a_found_or_an_unknown_inner_scope() {
         for x in VALUES {
             assert_eq!(L::Found(x).or_shadowed(|| outer), L::Found(x), "{outer:?}");
         }
-        // The inner scope may hold the name and shadow whatever the outer one
-        // finds, so its doubt is the answer.
+        // The inner scope might define the same name and hide the outer one.
         for c in CAUSES {
             assert_eq!(
                 L::Unknown(c).or_shadowed(|| outer),
@@ -912,7 +899,7 @@ fn or_shadowed_is_associative() {
 }
 
 #[test]
-fn or_shadowed_asks_the_outer_scope_only_when_the_inner_one_holds_nothing() {
+fn or_shadowed_calls_outer_only_for_proved_absent() {
     for inner in lookups() {
         for outer in lookups() {
             let asked = Cell::new(0usize);
@@ -954,7 +941,7 @@ fn lookup_and_optional_verdict_are_the_same_answer() {
 }
 
 #[test]
-fn the_isomorphism_commutes_with_map_and_and_then() {
+fn converting_between_lookup_and_verdict_preserves_map_and_and_then() {
     for l in lookups() {
         for f in tables(&VALUES) {
             assert_eq!(

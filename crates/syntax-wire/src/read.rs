@@ -1,76 +1,93 @@
-//! Reading a wire of any facade, by its schema.
-//!
-//! A wire is a list of nodes in which each refers only to nodes before it, so
-//! one pass over the list reads it, however deep the tree. The recursion here is
-//! over the shape of one field, which the schema bounds.
+//! Decode a syntax tree using the schema for the requested F# version.
 
 use std::fmt;
 
 use crate::schema::{Elem, Facade, Field, Shape, Types};
 use crate::tree::{Node, Tree, Value};
 
-/// Why bytes are no wire of a facade, and where.
+/// Where decoding stopped and why.
+///
+/// For example, if an array rank is too large to fit in its field, the
+/// message identifies `ArrayType.rank`, the node index and the byte offset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadError {
-    /// The node being read, by its place in the wire's list, and the name of its
-    /// type if that was read. None if it is not in a node that the bytes fail.
+    /// Zero-based node index and type name. The name is absent if the reader
+    /// couldn't decode the node tag. The whole pair is absent for errors
+    /// outside a node, such as an invalid file header.
     pub node: Option<(usize, Option<&'static str>)>,
-    /// The accessor being read.
+    /// Name of the accessor for the field being decoded, if any.
     pub field: Option<&'static str>,
-    /// How many bytes had been read.
+    /// Number of bytes consumed before the reader detected the error.
     pub offset: usize,
-    /// What was wrong.
+    /// The problem with the encoded file.
     pub why: Malformed,
 }
 
-/// How bytes fail to be a wire of a facade.
+/// Why the reader rejected the encoded syntax tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Malformed {
-    /// The wire is written to another schema, `found`.
+    /// The file and the reader use different schemas.
     Schema {
-        /// The wire's.
+        /// The schema ID in the file header.
         found: u64,
-        /// The reader's.
+        /// The schema ID this reader expects.
         reads: u64,
     },
-    /// The bytes end inside a value, or before the end a length claims.
+    /// The input ended inside a value or was too short for a declared length.
     Truncated,
-    /// Bytes follow the file.
+    /// Extra bytes follow the last node.
     Trailing,
-    /// A number is longer than its shortest spelling, or than 64 bits.
+    /// An integer needs more than 64 bits or uses more bytes than necessary.
     Number,
-    /// A number is outside its type's range.
+    /// An integer fits in 64 bits but falls outside its field's range.
     OutOfRange,
-    /// Nothing of the type has this tag.
+    /// This tag is invalid here. For example, a boolean must have tag 0 or 1.
     UnknownTag(u64),
-    /// A string is not UTF-8.
+    /// A string contains invalid UTF-8.
     NotUtf8,
-    /// A reference to this many nodes back, where there are not so many, or to
-    /// the node itself.
+    /// A node reference points to itself (distance zero) or before the first
+    /// node. The number is the distance back from the current node.
     NoSuchNode(u64),
-    /// A reference to a node of a type that does not stand there: this one.
+    /// The root or a referenced node has a type the schema doesn't allow
+    /// here. The string names the type the reader found.
     WrongNode(&'static str),
-    /// A file of no nodes.
+    /// The file contains no nodes.
     NoRoot,
 }
 
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Malformed::Schema { found, reads } = self.why {
-            return write!(
-                f,
-                "the wire is written to schema {found:#018x}, and this reader reads {reads:#018x}"
-            );
-        }
-        write!(f, "no syntax tree: {:?} at byte {}", self.why, self.offset)?;
-        if let Some((index, ty)) = self.node {
-            write!(f, ", in node {index}")?;
-            if let Some(ty) = ty {
-                write!(f, ", a {ty}")?;
+        match self.why {
+            Malformed::Schema { found, reads } => {
+                return write!(
+                    f,
+                    "the file uses schema {found:#018x}, but this reader expects {reads:#018x}"
+                );
             }
+            Malformed::Truncated => write!(f, "unexpected end of input")?,
+            Malformed::Trailing => write!(f, "unexpected data after the last node")?,
+            Malformed::Number => write!(f, "invalid integer encoding")?,
+            Malformed::OutOfRange => write!(f, "integer out of range")?,
+            Malformed::UnknownTag(tag) => write!(f, "unknown tag {tag}")?,
+            Malformed::NotUtf8 => write!(f, "invalid UTF-8 in string")?,
+            Malformed::NoSuchNode(0) => write!(f, "node refers to itself")?,
+            Malformed::NoSuchNode(distance) => write!(
+                f,
+                "reference points before the first node (distance {distance})"
+            )?,
+            Malformed::WrongNode(name) => write!(f, "unexpected node type {name}")?,
+            Malformed::NoRoot => write!(f, "the syntax tree has no root node")?,
         }
-        if let Some(field) = self.field {
-            write!(f, ", its `{field}`")?;
+        write!(f, " at byte {}", self.offset)?;
+        if let Some((index, ty)) = self.node {
+            write!(f, " (node {index}")?;
+            if let Some(ty) = ty {
+                write!(f, ", {ty}")?;
+            }
+            if let Some(field) = self.field {
+                write!(f, ".{field}")?;
+            }
+            write!(f, ")")?;
         }
         Ok(())
     }
@@ -82,16 +99,16 @@ type Read<T> = Result<T, Malformed>;
 
 struct Reader<'a> {
     bytes: &'a [u8],
-    /// How many of `bytes` have been read.
+    /// Offset of the next unread byte.
     at: usize,
     facade: &'static Facade,
     nodes: Vec<Node>,
-    /// What is being read, for an error.
+    /// Current node and field for [`ReadError`].
     node: Option<(usize, Option<&'static str>)>,
     field: Option<&'static str>,
 }
 
-/// The tree of `facade` that `bytes` hold.
+/// Decodes `bytes` using the selected schema.
 pub(crate) fn read(facade: &'static Facade, bytes: &[u8]) -> Result<Tree, ReadError> {
     let mut reader = Reader {
         bytes,
@@ -101,7 +118,7 @@ pub(crate) fn read(facade: &'static Facade, bytes: &[u8]) -> Result<Tree, ReadEr
         node: None,
         field: None,
     };
-    match reader.file() {
+    match reader.read_file() {
         Ok(()) => Ok(Tree {
             facade,
             nodes: reader.nodes,
@@ -115,7 +132,7 @@ pub(crate) fn read(facade: &'static Facade, bytes: &[u8]) -> Result<Tree, ReadEr
     }
 }
 
-/// How a value is written: the table in `docs/syntax-wire.md`.
+// These methods decode the primitive values in `docs/syntax-wire.md`.
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Read<&'a [u8]> {
         let taken = self.bytes[self.at..].get(..n).ok_or(Malformed::Truncated)?;
@@ -123,9 +140,10 @@ impl<'a> Reader<'a> {
         Ok(taken)
     }
 
-    /// Seven bits a byte, the lowest first, the top bit set on every byte but the
-    /// last, and the last not zero unless it is the first.
-    fn uint(&mut self) -> Read<u64> {
+    /// Reads an unsigned integer in its shortest LEB128 encoding.
+    fn unsigned_integer(&mut self) -> Read<u64> {
+        // Each byte contributes seven bits, least significant group first.
+        // The high bit indicates that another byte follows.
         let mut n: u64 = 0;
         let mut shift = 0;
         loop {
@@ -144,24 +162,25 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn sint(&mut self) -> Read<i64> {
-        let n = self.uint()?;
+    fn signed_integer(&mut self) -> Read<i64> {
+        let n = self.unsigned_integer()?;
         Ok((n >> 1) as i64 ^ -((n & 1) as i64))
     }
 
-    /// The length of a string or a list. Each byte or element takes a byte or
-    /// more, so one longer than what is left is refused before any is read.
+    /// Reads the byte count for a string or the element count for a list.
     fn length(&mut self) -> Read<usize> {
-        let n = usize::try_from(self.uint()?).map_err(|_| Malformed::Truncated)?;
+        // Every element takes at least one byte. Reject impossible lengths
+        // before the caller tries to read any elements.
+        let n = usize::try_from(self.unsigned_integer()?).map_err(|_| Malformed::Truncated)?;
         if n > self.bytes.len() - self.at {
             return Err(Malformed::Truncated);
         }
         Ok(n)
     }
 
-    /// A tag below `tags`.
+    /// Reads a tag in `0..tags`.
     fn tag(&mut self, tags: usize) -> Read<u16> {
-        let tag = self.uint()?;
+        let tag = self.unsigned_integer()?;
         match u16::try_from(tag) {
             Ok(small) if usize::from(small) < tags => Ok(small),
             _ => Err(Malformed::UnknownTag(tag)),
@@ -175,13 +194,15 @@ impl<'a> Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn file(&mut self) -> Read<()> {
+    fn read_file(&mut self) -> Read<()> {
         let found = u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes"));
         let reads = self.facade.schema;
         if found != reads {
             return Err(Malformed::Schema { found, reads });
         }
-        // Nothing is set aside for the length: the list grows as nodes are read.
+        // Each reference points to an earlier node, so we can check it
+        // immediately without recursing down the tree. Grow the table as we
+        // go instead of allocating space for an untrusted node count.
         let nodes = self.length()?;
         for index in 0..nodes {
             self.node = Some((index, None));
@@ -189,7 +210,7 @@ impl Reader<'_> {
             let ty = self.tag(self.facade.nodes.len())?;
             let node_type = &self.facade.nodes[usize::from(ty)];
             self.node = Some((index, Some(node_type.name)));
-            let fields = self.fields(node_type.fields)?;
+            let fields = self.read_fields(node_type.fields)?;
             self.nodes.push(Node { ty, fields });
         }
         self.node = None;
@@ -202,44 +223,53 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn fields(&mut self, fields: &'static [Field]) -> Read<Box<[Value]>> {
-        // A value enum's fields are inside an accessor's, which is the one named.
+    fn read_fields(&mut self, fields: &'static [Field]) -> Read<Box<[Value]>> {
+        // For a field inside an enum variant, report the accessor the
+        // caller used to get the enum, such as TupleType.segments.
         let outer = self.field;
         let mut values = Vec::with_capacity(fields.len());
         for field in fields {
             self.field = outer.or(Some(field.name));
-            values.push(self.shape(&field.shape)?);
+            values.push(self.read_field(&field.shape)?);
         }
         self.field = outer;
         Ok(values.into())
     }
 
-    fn shape(&mut self, shape: &'static Shape) -> Read<Value> {
+    fn read_field(&mut self, shape: &'static Shape) -> Read<Value> {
         match shape {
-            Shape::One(elem) => self.elem(elem),
+            Shape::One(elem) => self.read_element(elem),
             Shape::Option(elem) => match self.tag(2)? {
                 0 => Ok(Value::Absent),
-                _ => self.elem(elem),
+                _ => self.read_element(elem),
             },
             Shape::List(elem) => {
                 let n = self.length()?;
                 let mut items = Vec::new();
                 for _ in 0..n {
-                    items.push(self.elem(elem)?);
+                    items.push(self.read_element(elem)?);
                 }
                 Ok(Value::List(items.into()))
             }
         }
     }
 
-    fn elem(&mut self, elem: &'static Elem) -> Read<Value> {
+    fn read_element(&mut self, elem: &'static Elem) -> Read<Value> {
         Ok(match elem {
             Elem::Bool => Value::Bool(self.tag(2)? == 1),
-            Elem::U32 => Value::U32(self.uint()?.try_into().map_err(|_| Malformed::OutOfRange)?),
-            Elem::I32 => Value::I32(self.sint()?.try_into().map_err(|_| Malformed::OutOfRange)?),
+            Elem::U32 => Value::U32(
+                self.unsigned_integer()?
+                    .try_into()
+                    .map_err(|_| Malformed::OutOfRange)?,
+            ),
+            Elem::I32 => Value::I32(
+                self.signed_integer()?
+                    .try_into()
+                    .map_err(|_| Malformed::OutOfRange)?,
+            ),
             Elem::Text => Value::Text(self.string()?.into()),
             Elem::Node(types) => {
-                let back = self.uint()?;
+                let back = self.unsigned_integer()?;
                 let here = self.nodes.len();
                 let index = usize::try_from(back)
                     .ok()
@@ -251,7 +281,7 @@ impl Reader<'_> {
             }
             Elem::Value(variants) => {
                 let tag = self.tag(variants.len())?;
-                let fields = self.fields(variants[usize::from(tag)].fields)?;
+                let fields = self.read_fields(variants[usize::from(tag)].fields)?;
                 Value::Variant(tag, fields)
             }
         })

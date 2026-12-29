@@ -1,186 +1,177 @@
-//! Answers that can be incomplete, as types that cannot be read as complete.
+//! Distinguish a search that found no match from one that couldn't finish.
 //!
-//! A lookup over data the producer may not have seen all of has three
-//! outcomes, not two: it found the thing, it proved there is none, or it
-//! cannot say. An `Option<T>` or a `bool` has room for two, so "provably
-//! absent" and "didn't look" share a representation, and every consumer has
-//! to remember a second fact (a `*_uncertain` flag, a `hidden_content`
-//! cause) to tell them apart. A consumer that forgets reads "didn't look" as
-//! "absent", and publishes a wrong answer.
+//! Suppose you're looking for the definition of `length` in an F# module.
+//! If you can see every declaration and none defines `length`, you can
+//! look in the enclosing module. If you couldn't parse part of the inner
+//! module, a definition there might hide the one you'd find outside it.
 //!
-//! This crate gives the two shapes such an answer takes a type each:
+//! Use [`Lookup<T, C>`](Lookup) when you want to know whether a value exists.
+//! The search can return [`Found(value)`](Lookup::Found),
+//! [`ProvedAbsent`](Lookup::ProvedAbsent) or [`Unknown(cause)`](Lookup::Unknown).
+//! [`Lookup::or_shadowed`] only searches the enclosing scope after
+//! `ProvedAbsent`.
 //!
-//! - [`Verdict`]: a value the producer commits to ([`Verdict::Certain`]), or
-//!   why it does not ([`Verdict::Unknown`]). For an answer that has no
-//!   "absent" case of its own: a list whose emptiness is itself the answer,
-//!   say.
-//! - [`Lookup`]: the answer to "is there one, and what is it?". It is
-//!   [`Lookup::Found`], [`Lookup::ProvedAbsent`] or [`Lookup::Unknown`].
+//! ```
+//! use borzoi_verdict::Lookup::{self, Found, ProvedAbsent, Unknown};
 //!
-//! The two are the same information: `Lookup<T, C>` is
-//! `Verdict<Option<T>, C>`, and [`Lookup::into_verdict`] and
-//! [`Verdict::into_lookup`] convert between them without loss.
+//! let outer = || Found("Outer.length");
+//! let inner: Lookup<&str, &str> = Unknown("couldn't parse Inner.fs");
+//! assert_eq!(inner.or_shadowed(outer), inner);
 //!
-//! The cause `C` is the producer's own type, saying why it cannot answer.
-//! Crossing from one producer's causes to another's is [`Verdict::map_cause`]
-//! or [`Lookup::map_cause`].
+//! let inner: Lookup<&str, &str> = ProvedAbsent;
+//! assert_eq!(inner.or_shadowed(outer), Found("Outer.length"));
+//! ```
 //!
-//! # Operations and their laws
+//! Use [`Verdict<T, C>`](Verdict) when you need a definite answer or a
+//! reason why you couldn't get one. For example, if you ask for *all*
+//! the names in a module, [`Certain`](Verdict::Certain) can hold an empty
+//! list. Return [`Unknown`](Verdict::Unknown) if you can't tell whether
+//! the list is complete.
 //!
-//! The operations are few, and each obeys the laws stated on it.
-//! `tests/laws.rs` checks every law exhaustively over a finite domain,
-//! including every function between its finite types.
+//! You can convert between `Lookup<T, C>` and `Verdict<Option<T>, C>`
+//! without losing information. [`Lookup::into_verdict`] maps `ProvedAbsent`
+//! to `Certain(None)`. [`Verdict::into_lookup`] converts it back.
 //!
-//! - **map:** [`Verdict::map`] and [`Lookup::map`] are functors.
-//!   [`Verdict::map_cause`] and [`Lookup::map_cause`] are functors in the cause.
-//! - **sequence:** [`Verdict::and_then`] and [`Lookup::and_then`] are monads,
-//!   with [`Verdict::Certain`] and [`Lookup::Found`] as unit. `Unknown` (and,
-//!   for a lookup, `ProvedAbsent`) passes through unchanged.
-//! - **and:** [`Verdict::zip`] commits to both values when both are certain,
-//!   and otherwise keeps the leftmost `Unknown`. Collecting an iterator of
-//!   verdicts into a verdict of a collection ([`FromIterator`]) gives the
-//!   leftmost `Unknown`, whatever the collection reads, and otherwise the
-//!   certain collection; for a `Vec` it is a fold of [`Verdict::zip`]. It
-//!   reads the source no further than its first `Unknown`.
-//! - **or:** [`Lookup::or_shadowed`] is a search of an inner scope, then an
-//!   outer one. An inner `Unknown` is never skipped: the inner scope may hold
-//!   the name, and if it does, it shadows whatever the outer scope finds.
+//! # Working with answers
 //!
-//! # What is missing, deliberately
+//! - Use [`Verdict::map`] or [`Lookup::map`] to transform a value, and
+//!   [`Verdict::map_cause`] or [`Lookup::map_cause`] to translate a cause
+//!   into the type your caller expects.
+//! - Use [`Verdict::and_then`] or [`Lookup::and_then`] when the next step
+//!   needs the value and might itself return `Unknown`.
+//! - Use [`Verdict::zip`] for a pair of answers and [`collect`](Iterator::collect)
+//!   for a sequence. If several answers are unknown, you get the first cause.
 //!
-//! Each of these would let an incomplete answer be read as a complete one,
-//! so none exists:
+//! Each operation documents its laws. The tests in `tests/laws.rs` check
+//! them for every combination of values, causes and functions over a small
+//! finite domain.
 //!
-//! - **No conversion from `Option` or `bool`** (`From`, `Into`, a
-//!   constructor taking one). Each would assert that the search behind the
-//!   `None` or the `false` was complete. Every [`Lookup::ProvedAbsent`] is
-//!   written as that variant where it is made, so the claim can be audited
-//!   there.
-//! - **No projection to `Option` or `bool`** (`ok`, `is_found`, `unwrap_or`,
-//!   iteration). Each would merge `ProvedAbsent` or `Unknown` with another
-//!   variant. A consumer `match`es.
-//! - **No `Default`.** A default `Unknown` has no cause, and a default
-//!   `ProvedAbsent` is an unproven absence.
-//! - **No `or` on [`Verdict`].** Falling back to another value when the
-//!   producer cannot commit is a guess, not a verdict.
+//! # Why callers have to handle `Unknown`
 //!
-//! A best guess, where a consumer is entitled to one, is the producer's
-//! separate data, never a payload of `Unknown`.
+//! An `Option` or a `bool` alone can't tell you whether a search finished.
+//! When you know a search ruled out every possible match, return
+//! `Lookup::ProvedAbsent` explicitly. There is no automatic conversion from
+//! `None` or `false`. Neither `Lookup` nor `Verdict` has a default. A default
+//! would have to assume an answer or invent a reason for the uncertainty.
+//!
+//! When you receive a lookup, use `match` to decide what to do in each
+//! case. Converting to `Option` or `bool`, iterating over matches or
+//! supplying a fallback could silently discard the reason a search failed.
+//! If callers also need a best guess, return it separately.
+//!
+//! ```
+//! use borzoi_verdict::Lookup;
+//!
+//! fn definition<T, C>(answer: Lookup<T, C>) -> Result<Option<T>, C> {
+//!     match answer {
+//!         Lookup::Found(value) => Ok(Some(value)),
+//!         Lookup::ProvedAbsent => Ok(None),
+//!         Lookup::Unknown(cause) => Err(cause),
+//!     }
+//! }
+//!
+//! let absent: Lookup<u8, ()> = Lookup::ProvedAbsent;
+//! assert_eq!(definition(absent), Ok(None));
+//! assert_eq!(definition(Lookup::Found(5)), Ok::<_, ()>(Some(5)));
+//! let unknown: Lookup<u8, _> = Lookup::Unknown("missing file");
+//! assert_eq!(definition(unknown), Err("missing file"));
+//! ```
+//!
+//! # Operations the compiler rejects
 //!
 //! ```compile_fail
-//! // No conversion from `Option`:
+//! // A missing value alone cannot prove absence.
 //! let absent: borzoi_verdict::Lookup<u8, ()> = None::<u8>.into();
 //! ```
 //!
 //! ```compile_fail
-//! // No projection to `Option`:
+//! // An Option would lose the distinction between absence and uncertainty.
 //! let found: Option<u8> = borzoi_verdict::Lookup::<u8, ()>::ProvedAbsent.into();
 //! ```
 //!
 //! ```compile_fail
-//! // No conversion from `bool`:
+//! // A bool carries no explanation for an unknown answer.
 //! let certain: borzoi_verdict::Verdict<(), ()> = true.into();
 //! ```
 //!
 //! ```compile_fail
-//! // No projection to `bool`:
+//! // A bool has only two outcomes.
 //! let found: bool = borzoi_verdict::Lookup::<(), ()>::Found(()).into();
 //! ```
 //!
 //! ```compile_fail
-//! // No `Default`:
+//! // The caller has to supply an answer or a cause.
 //! let unknown: borzoi_verdict::Lookup<u8, ()> = Default::default();
 //! ```
 //!
 //! ```compile_fail
-//! // No `Default`:
+//! // The caller has to supply an answer or a cause.
 //! let unknown: borzoi_verdict::Verdict<u8, ()> = Default::default();
 //! ```
 //!
 //! ```compile_fail
-//! // No iteration, which would yield nothing for both `ProvedAbsent` and
-//! // `Unknown`:
+//! // Iteration would yield nothing for both ProvedAbsent and Unknown.
 //! for _ in borzoi_verdict::Lookup::<u8, ()>::Found(1) {}
 //! ```
 //!
 //! ```compile_fail
-//! // No iteration of a verdict either:
+//! // Iteration would discard the cause of an unknown verdict.
 //! for _ in borzoi_verdict::Verdict::<u8, ()>::Certain(1) {}
 //! ```
 //!
 //! ```compile_fail
-//! // No projection to `bool` by method:
+//! // is_found would have to give a yes or no answer even for Unknown.
 //! let found = borzoi_verdict::Lookup::<u8, ()>::Found(1).is_found();
 //! ```
 //!
 //! ```compile_fail
-//! // No projection to `Option` by method:
+//! // ok would have to collapse three outcomes into two.
 //! let found = borzoi_verdict::Lookup::<u8, ()>::Found(1).ok();
 //! ```
 //!
 //! ```compile_fail
-//! // No fallback value:
+//! // A fallback value could hide an incomplete search.
 //! let found = borzoi_verdict::Lookup::<u8, ()>::Found(1).unwrap_or(0);
 //! ```
 //!
-//! These name the readings the docs above rule out. A reading can be added
-//! under any other name, so `tests/pin.rs` pins the exact text of every file
-//! under `src`: no change to the crate lands without a reviewed change to the
-//! pin.
-//!
 //! ```compile_fail
-//! // No `or` on a verdict:
-//! let guess = borzoi_verdict::Verdict::<u8, ()>::Unknown(()).or(borzoi_verdict::Verdict::Certain(1));
-//! ```
-//!
-//! The lines each of those blocks replaces compile:
-//!
-//! ```
-//! use borzoi_verdict::{Lookup, Verdict};
-//! let absent: Lookup<u8, ()> = Lookup::ProvedAbsent;
-//! let found: Option<u8> = match Lookup::<u8, ()>::ProvedAbsent {
-//!     Lookup::Found(value) => Some(value),
-//!     Lookup::ProvedAbsent => None,
-//!     Lookup::Unknown(()) => None,
-//! };
-//! let certain: Verdict<(), ()> = Verdict::Certain(());
-//! let unknown: Verdict<u8, ()> = Verdict::Unknown(());
-//! let guess = Verdict::<u8, ()>::Unknown(()).zip(Verdict::<u8, ()>::Certain(1));
-//! # let _ = (absent, found, certain, unknown, guess);
+//! // A second verdict cannot settle an unknown first verdict.
+//! use borzoi_verdict::Verdict;
+//! let guess = Verdict::<u8, ()>::Unknown(()).or(Verdict::Certain(1));
 //! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
 
-/// A value the producer commits to, or why it does not.
+/// A definite answer or the reason you couldn't determine it.
 ///
-/// For an answer with no "absent" case of its own. Where there may be no
-/// value, use [`Lookup`] (equivalently, `Verdict<Option<T>, C>`), so that
-/// "there is none" is a certain answer and not a missing one.
+/// Use [`Lookup`] if you need to distinguish a missing value from an
+/// incomplete search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Verdict<T, C> {
-    /// The producer commits to this value.
+    /// The answer is known, even if it's an empty collection.
     Certain(T),
-    /// The producer does not commit to any value, for this reason.
+    /// The answer is unknown for this reason.
     Unknown(C),
 }
 
-/// The answer to "is there one, and what is it?", from a producer that may
-/// not have seen everything.
+/// The result of searching for a value when the search can be incomplete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lookup<T, C> {
-    /// There is one, and this is it.
+    /// The search found this value.
     Found(T),
-    /// There is none, and the producer saw everything that could hold one.
+    /// The search ruled out every possible match.
     ProvedAbsent,
-    /// The producer cannot say whether there is one, for this reason.
+    /// The search couldn't tell whether a match exists. The cause explains why.
     Unknown(C),
 }
 
 impl<T, C> Verdict<T, C> {
-    /// The certain value transformed by `f`; an `Unknown` unchanged.
+    /// Applies `f` to a `Certain` value and leaves `Unknown` unchanged.
     ///
-    /// Laws: `v.map(|x| x) == v`, and `v.map(f).map(g) == v.map(|x| g(f(x)))`.
+    /// # Laws
+    ///
+    /// `v.map(|x| x) == v`, and `v.map(f).map(g) == v.map(|x| g(f(x)))`.
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Verdict<U, C> {
         match self {
             Verdict::Certain(value) => Verdict::Certain(f(value)),
@@ -188,9 +179,11 @@ impl<T, C> Verdict<T, C> {
         }
     }
 
-    /// The cause transformed by `f`; a certain value unchanged.
+    /// Applies `f` to the cause of an `Unknown` and leaves `Certain` unchanged.
     ///
-    /// Laws: `v.map_cause(|c| c) == v`, and
+    /// # Laws
+    ///
+    /// `v.map_cause(|c| c) == v`, and
     /// `v.map_cause(f).map_cause(g) == v.map_cause(|c| g(f(c)))`.
     pub fn map_cause<D>(self, f: impl FnOnce(C) -> D) -> Verdict<T, D> {
         match self {
@@ -199,9 +192,12 @@ impl<T, C> Verdict<T, C> {
         }
     }
 
-    /// The verdict `f` gives on the certain value; an `Unknown` unchanged.
+    /// Calls `f` with the value in `Certain` and returns its verdict.
+    /// For `Unknown`, returns the same cause without calling `f`.
     ///
-    /// Laws: `Certain(x).and_then(f) == f(x)`, `v.and_then(Certain) == v`,
+    /// # Laws
+    ///
+    /// `Certain(x).and_then(f) == f(x)`, `v.and_then(Certain) == v`,
     /// `v.and_then(f).and_then(g) == v.and_then(|x| f(x).and_then(g))`, and
     /// `Unknown(c).and_then(f) == Unknown(c)`.
     pub fn and_then<U>(self, f: impl FnOnce(T) -> Verdict<U, C>) -> Verdict<U, C> {
@@ -211,11 +207,21 @@ impl<T, C> Verdict<T, C> {
         }
     }
 
-    /// Both values, when the producer commits to both; otherwise the leftmost
-    /// `Unknown`.
+    /// Pairs the values if both verdicts are `Certain`. If either is
+    /// `Unknown`, returns the first `Unknown` from left to right.
     ///
-    /// Laws: `v.zip(w) == v.and_then(|x| w.map(|y| (x, y)))`, and `zip` is
-    /// associative up to regrouping the tuple.
+    /// ```
+    /// use borzoi_verdict::Verdict;
+    ///
+    /// let first: Verdict<u8, _> = Verdict::Unknown("missing file");
+    /// let second = Verdict::Certain(1);
+    /// assert_eq!(first.zip(second), Verdict::Unknown("missing file"));
+    /// ```
+    ///
+    /// # Laws
+    ///
+    /// `v.zip(w) == v.and_then(|x| w.map(|y| (x, y)))`. Grouping three
+    /// verdicts either way only changes how the tuples nest.
     pub fn zip<U>(self, other: Verdict<U, C>) -> Verdict<(T, U), C> {
         match (self, other) {
             (Verdict::Certain(left), Verdict::Certain(right)) => Verdict::Certain((left, right)),
@@ -225,7 +231,7 @@ impl<T, C> Verdict<T, C> {
         }
     }
 
-    /// A verdict borrowing this one's value or cause.
+    /// Borrows the value or cause so you can keep using this verdict.
     pub fn as_ref(&self) -> Verdict<&T, &C> {
         match self {
             Verdict::Certain(value) => Verdict::Certain(value),
@@ -235,10 +241,12 @@ impl<T, C> Verdict<T, C> {
 }
 
 impl<T, C> Verdict<Option<T>, C> {
-    /// The same answer as a [`Lookup`]: `Certain(Some(x))` is `Found(x)`,
-    /// `Certain(None)` is `ProvedAbsent`, and `Unknown(c)` is `Unknown(c)`.
+    /// Converts `Certain(Some(x))` to `Found(x)` and `Certain(None)` to
+    /// `ProvedAbsent`. An `Unknown` keeps its cause.
     ///
-    /// Law: `v.into_lookup().into_verdict() == v`.
+    /// # Law
+    ///
+    /// `v.into_lookup().into_verdict() == v`.
     pub fn into_lookup(self) -> Lookup<T, C> {
         match self {
             Verdict::Certain(Some(value)) => Lookup::Found(value),
@@ -248,28 +256,35 @@ impl<T, C> Verdict<Option<T>, C> {
     }
 }
 
-/// The first `Unknown` in the source, if it holds one before it ends;
-/// otherwise `Certain` of the collection `V` makes of the certain values.
+/// Collects the values if every verdict is `Certain`. Otherwise returns
+/// the first `Unknown`, even if the collection stopped reading earlier.
 ///
-/// The source is read up to and including its first `Unknown`, or up to its
-/// end, and never past either, whatever `V` does. A `V` that stops reading
-/// early (an `Option` or a `Result` collection, at its first `None` or `Err`)
-/// does not hide a later `Unknown`: the rest of the source is still checked.
-/// A `V` that asks again after being told the values are over is told so
-/// again. A source that ends and then yields more is read only to its first
-/// end.
+/// For example, collecting into an `Option<Vec<_>>` usually stops at the
+/// first `None`. A later `Unknown` still determines the verdict here.
 ///
-/// The collection is offered a size hint whose lower bound is zero, since
-/// the source may hold an `Unknown`, after which no value is offered, and
-/// whose upper bound is the source's.
+/// ```
+/// use borzoi_verdict::Verdict::{self, Certain, Unknown};
 ///
-/// Law: the result is `Unknown(c)` for the leftmost `Unknown(c)` of the
-/// source, else `Certain` of what the collection makes of the source's values
-/// offered under that size hint. For a collection whose result depends only on
-/// the values it reads, that is `Certain(values.collect())`; for one that also
-/// reads every value it is offered (a `Vec`), it is the fold of
-/// [`Verdict::zip`] from `Certain` of the empty collection, appending each
-/// certain value.
+/// let answers = [Certain(Some(1)), Certain(None), Unknown("missing file")];
+/// let result: Verdict<Option<Vec<_>>, _> = answers.into_iter().collect();
+/// assert_eq!(result, Unknown("missing file"));
+/// ```
+///
+/// # Laws
+///
+/// The source iterator is polled through the first `Unknown` or the first
+/// `None` returned by `next()`, whichever comes first. The collection sees
+/// no further values even if it calls `next()` again.
+///
+/// While there are still verdicts to check, the collection sees a size hint
+/// with the source's upper bound and a lower bound of zero. Even the next
+/// verdict could be `Unknown`. After either stopping condition, the hint is
+/// `(0, Some(0))`.
+///
+/// If every verdict is `Certain`, the result is `Certain` of whatever `V`
+/// collects under these size hints. For a `Vec`, this gives the same answer
+/// as starting with `Certain(Vec::new())` and using [`Verdict::zip`] to
+/// append one value at a time.
 impl<T, C, V: FromIterator<T>> FromIterator<Verdict<T, C>> for Verdict<V, C> {
     fn from_iter<I: IntoIterator<Item = Verdict<T, C>>>(iter: I) -> Self {
         let mut source = UntilUnknown {
@@ -277,8 +292,8 @@ impl<T, C, V: FromIterator<T>> FromIterator<Verdict<T, C>> for Verdict<V, C> {
             state: Reading::Values,
         };
         let values: V = (&mut source).collect();
-        // `V` may have stopped before the source did; an `Unknown` it did not
-        // read still decides the answer.
+        // A collection such as Option<Vec<_>> can stop at the first None.
+        // Check the remaining verdicts for an Unknown before returning it.
         while let Reading::Values = source.state {
             source.next();
         }
@@ -291,17 +306,16 @@ impl<T, C, V: FromIterator<T>> FromIterator<Verdict<T, C>> for Verdict<V, C> {
 
 /// How far [`UntilUnknown`] has read its source.
 enum Reading<C> {
-    /// Every verdict so far was certain, and the source has not ended.
+    /// All verdicts so far were certain. Keep reading.
     Values,
-    /// The source ended with every verdict certain.
+    /// The source ended without an unknown verdict.
     Ended,
-    /// The source yielded this cause, and is read no further.
+    /// Stop reading and return this cause.
     Unknown(C),
 }
 
-/// A source of verdicts read as the certain values before its first
-/// `Unknown` or its first end, whichever comes first. Once either is reached
-/// it yields nothing more, however often it is asked.
+/// Yields the values in consecutive `Certain` verdicts. Stops permanently
+/// at the first `Unknown` or the first end of the source.
 struct UntilUnknown<I, C> {
     source: I,
     state: Reading<C>,
@@ -336,10 +350,12 @@ impl<T, C, I: Iterator<Item = Verdict<T, C>>> Iterator for UntilUnknown<I, C> {
 }
 
 impl<T, C> Lookup<T, C> {
-    /// The found value transformed by `f`; `ProvedAbsent` and `Unknown`
-    /// unchanged.
+    /// Applies `f` to the value in `Found`. Leaves `ProvedAbsent` and
+    /// `Unknown` unchanged.
     ///
-    /// Laws: `l.map(|x| x) == l`, and `l.map(f).map(g) == l.map(|x| g(f(x)))`.
+    /// # Laws
+    ///
+    /// `l.map(|x| x) == l`, and `l.map(f).map(g) == l.map(|x| g(f(x)))`.
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Lookup<U, C> {
         match self {
             Lookup::Found(value) => Lookup::Found(f(value)),
@@ -348,9 +364,12 @@ impl<T, C> Lookup<T, C> {
         }
     }
 
-    /// The cause transformed by `f`; `Found` and `ProvedAbsent` unchanged.
+    /// Applies `f` to the cause of an `Unknown`. Leaves `Found` and
+    /// `ProvedAbsent` unchanged.
     ///
-    /// Laws: `l.map_cause(|c| c) == l`, and
+    /// # Laws
+    ///
+    /// `l.map_cause(|c| c) == l`, and
     /// `l.map_cause(f).map_cause(g) == l.map_cause(|c| g(f(c)))`.
     pub fn map_cause<D>(self, f: impl FnOnce(C) -> D) -> Lookup<T, D> {
         match self {
@@ -360,10 +379,13 @@ impl<T, C> Lookup<T, C> {
         }
     }
 
-    /// The lookup `f` gives on the found value; `ProvedAbsent` and `Unknown`
-    /// unchanged.
+    /// Calls `f` with the value in `Found` and returns its lookup result.
+    /// For `ProvedAbsent` or `Unknown`, returns the same result without
+    /// calling `f`.
     ///
-    /// Laws: `Found(x).and_then(f) == f(x)`, `l.and_then(Found) == l`,
+    /// # Laws
+    ///
+    /// `Found(x).and_then(f) == f(x)`, `l.and_then(Found) == l`,
     /// `l.and_then(f).and_then(g) == l.and_then(|x| f(x).and_then(g))`,
     /// `ProvedAbsent.and_then(f) == ProvedAbsent`, and
     /// `Unknown(c).and_then(f) == Unknown(c)`.
@@ -375,17 +397,19 @@ impl<T, C> Lookup<T, C> {
         }
     }
 
-    /// This lookup, an inner scope's, shadowing `outer`, the next scope out:
-    /// what the inner scope found, else what the outer scope finds when the
-    /// inner one proved it holds nothing, else the inner scope's `Unknown`.
+    /// Searches the outer scope only if the inner search returned
+    /// `ProvedAbsent`. Returns `Found` or `Unknown` without calling `outer`.
     ///
-    /// `outer` is called only when the inner scope proved it holds nothing.
-    /// An inner `Unknown` is kept, not skipped: the inner scope may hold the
-    /// name, and if it does, it shadows whatever the outer scope finds.
+    /// Suppose an outer module defines `length`. If you couldn't read all
+    /// the declarations in an inner module, it might define its own `length`.
+    /// Returning the outer definition could send the caller to the wrong one.
     ///
-    /// Laws: `ProvedAbsent` is a two-sided identity
-    /// (`ProvedAbsent.or_shadowed(|| l) == l == l.or_shadowed(|| ProvedAbsent)`),
-    /// `Found` and `Unknown` are left zeros, and the operation is associative.
+    /// # Laws
+    ///
+    /// Searching an empty scope on either side leaves the result unchanged.
+    /// `ProvedAbsent.or_shadowed(|| l) == l == l.or_shadowed(|| ProvedAbsent)`.
+    /// A `Found` or `Unknown` on the left always wins. When searching three
+    /// scopes in order, grouping the searches either way gives the same result.
     pub fn or_shadowed(self, outer: impl FnOnce() -> Lookup<T, C>) -> Lookup<T, C> {
         match self {
             Lookup::Found(value) => Lookup::Found(value),
@@ -394,7 +418,7 @@ impl<T, C> Lookup<T, C> {
         }
     }
 
-    /// A lookup borrowing this one's value or cause.
+    /// Borrows the value or cause and preserves `ProvedAbsent`.
     pub fn as_ref(&self) -> Lookup<&T, &C> {
         match self {
             Lookup::Found(value) => Lookup::Found(value),
@@ -403,10 +427,12 @@ impl<T, C> Lookup<T, C> {
         }
     }
 
-    /// The same answer as a [`Verdict`]: `Found(x)` is `Certain(Some(x))`,
-    /// `ProvedAbsent` is `Certain(None)`, and `Unknown(c)` is `Unknown(c)`.
+    /// Converts `Found(x)` to `Certain(Some(x))` and `ProvedAbsent` to
+    /// `Certain(None)`. An `Unknown` keeps its cause.
     ///
-    /// Law: `l.into_verdict().into_lookup() == l`.
+    /// # Law
+    ///
+    /// `l.into_verdict().into_lookup() == l`.
     pub fn into_verdict(self) -> Verdict<Option<T>, C> {
         match self {
             Lookup::Found(value) => Verdict::Certain(Some(value)),
