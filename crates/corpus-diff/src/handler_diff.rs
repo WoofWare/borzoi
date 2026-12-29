@@ -53,7 +53,8 @@
 //! - **the comparator's word**: where the comparator matched a record in the
 //!   project, go-to-definition at its last character serves that match. If it
 //!   did not, the comparator would be grading an answer no user is shown.
-//! - Every returned position names a byte of the file it is in.
+//! - Every location has a URI and an ordered range. In a source the client
+//!   opened, each endpoint also names a byte of that source.
 //!
 //! Recorded — in the exact manifest, so every movement is visible: per file
 //! and copy, how many records were chosen to be asked everything
@@ -512,6 +513,16 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
             let uri = loc["uri"]
                 .as_str()
                 .ok_or_else(|| format!("a location without a URI: {loc}"))?;
+            lsp_types::Uri::parse(uri).map_err(|e| format!("invalid location URI {uri:?}: {e}"))?;
+            let range: lsp_types::Range = serde_json::from_value(loc["range"].clone())
+                .map_err(|e| format!("invalid location range for {uri}: {e}"))?;
+            if range.start > range.end
+                || [range.start, range.end]
+                    .iter()
+                    .any(|p| p.line > i32::MAX as u32 || p.character > i32::MAX as u32)
+            {
+                return Err(format!("invalid location range for {uri}: {range:?}"));
+            }
             match copy.file_of_uri(uri) {
                 Some(file) => match copy.byte_range(file, &loc["range"]) {
                     Some((start, end)) if start <= end => Ok(Located::Source { file, start, end }),
@@ -1248,8 +1259,17 @@ fn grade_hover(
     // after a kind (`class, in X.Y`).
     let context = paragraphs
         .next()
-        .and_then(|p| p.split_once("in ").map(|(_, rest)| rest))
-        .and_then(|rest| code_span(rest).map(|(c, _)| c));
+        .and_then(|p| {
+            p.strip_prefix("in ")
+                .or_else(|| p.split_once(", in ").map(|(_, rest)| rest))
+        })
+        .and_then(code_span)
+        .and_then(|(parent, rest)| (!parent.is_empty() && rest.is_empty()).then_some(parent));
+    if kinds.iter().any(|kind| matches!(*kind, "member" | "field")) && context.is_none() {
+        return Err(format!(
+            "the assembly member {first:?} has no readable declaring type"
+        ));
+    }
     if let (Some(context), Some(full_name)) = (context, u.full_name.as_deref()) {
         let ours = bare_qualified(&format!("{context}.{name}"));
         let theirs = bare_qualified(full_name);
@@ -2101,10 +2121,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn external_locations_require_a_uri_and_an_ordered_range() {
+        let copy = Copy::new(Variant::Plain, &[], vec![], &[]);
+        let uri = "file:///external/B.fs";
+        let start = json!({"line": 3, "character": 9});
+        let end = json!({"line": 4, "character": 0});
+        let valid = json!({"uri":uri, "range":{"start":start, "end":end}});
+        assert_eq!(
+            read_locations(&copy, &valid),
+            Ok(vec![Located::Elsewhere(uri.into())])
+        );
+        for bad in [
+            json!({"uri":uri}),
+            json!({"uri":"bad uri","range":valid["range"]}),
+            json!({"uri":uri,"range":{"start":end, "end":start}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":3,"character":"9"}}}),
+            json!({"uri":uri,"range":{"start":start, "end":{"line":4,"character":2147483648_u32}}}),
+        ] {
+            assert!(read_locations(&copy, &bad).is_err(), "{bad}");
+        }
+    }
+
     /// Grade `body` as the hover over all of `text`'s one-line source, for a
     /// record of the whole line named `name`, of FCS kind `kind`, declared in
     /// a referenced assembly.
-    fn grade_assembly_hover(text: &str, name: &str, kind: &str, body: &str) -> TypeVerdict {
+    fn try_assembly_hover(
+        text: &str,
+        name: &str,
+        kind: &str,
+        full_name: &str,
+        body: &str,
+    ) -> Result<TypeVerdict, String> {
         let path = PathBuf::from("/p/A.fs");
         let u = ProjectUse {
             name: name.to_string(),
@@ -2118,7 +2166,7 @@ mod tests {
             decl: UseDecl::Unlocated,
             symbol_kind: Some(kind.to_string()),
             assembly: Some("System.Runtime".to_string()),
-            full_name: None,
+            full_name: Some(full_name.to_string()),
             declaring: None,
             generic_arity: None,
             is_constructor: false,
@@ -2138,43 +2186,74 @@ mod tests {
                 "end": { "line": 0, "character": text.len() },
             },
         });
-        match grade_hover(&copy, 0, &u, 0, &hover) {
-            Ok((Outcome::Described, TypeGrade::Final(verdict))) => verdict,
+        match grade_hover(&copy, 0, &u, 0, &hover)? {
+            (Outcome::Described, TypeGrade::Final(verdict)) => Ok(verdict),
             other => panic!("{other:?}"),
         }
     }
 
     #[test]
-    fn an_assembly_hover_shows_a_signature_withholds_it_or_has_none() {
-        assert_eq!(
-            grade_assembly_hover(
+    fn an_assembly_member_must_name_its_declaring_type() {
+        let grade = |context: &str| {
+            try_assembly_hover(
                 "WriteLine",
                 "WriteLine",
                 "member",
+                "System.Console.WriteLine",
+                &format!(
+                    "`static member WriteLine: value: string -> unit`\n\n{context}\n\nfrom System.Console v9.0.0.0"
+                ),
+            )
+        };
+        assert!(grade("in `System.Console`").is_ok());
+        for context in [
+            "",
+            "in `Other.Console`",
+            "in System.Console",
+            "in `System.Console` trailing",
+        ] {
+            assert!(grade(context).is_err(), "{context:?}");
+        }
+        assert!(try_assembly_hover("T", "T", "type", "T", "`type T`\n\nfrom M v1.0.0.0").is_ok());
+    }
+
+    #[test]
+    fn an_assembly_hover_shows_a_signature_withholds_it_or_has_none() {
+        assert_eq!(
+            try_assembly_hover(
+                "WriteLine",
+                "WriteLine",
+                "member",
+                "System.Console.WriteLine",
                 "`static member WriteLine: value: string -> unit`\n\nin `System.Console`\n\n\
                  from System.Console v9.0.0.0\n\n---\n\nTypes not shown: a doc's own prose"
-            ),
+            )
+            .unwrap(),
             TypeVerdict::ShownSignature
         );
         assert_eq!(
-            grade_assembly_hover(
+            try_assembly_hover(
                 "Distance",
                 "Distance",
                 "member",
+                "M.T.Distance",
                 &format!(
                     "`member Distance with get`\n\nin `M.T`\n\n{}\n\nfrom M v1.0.0.0",
                     borzoi::handlers::hover::TypesWithheld::Measures.paragraph()
                 )
-            ),
+            )
+            .unwrap(),
             TypeVerdict::Withheld(Withheld::Measures)
         );
         assert_eq!(
-            grade_assembly_hover(
+            try_assembly_hover(
                 "Console",
                 "Console",
                 "type",
+                "System.Console",
                 "`type Console`\n\nclass, in `System`\n\nfrom System.Console v9.0.0.0"
-            ),
+            )
+            .unwrap(),
             TypeVerdict::NotAValue
         );
     }
