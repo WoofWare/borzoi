@@ -428,10 +428,10 @@ pub(crate) struct Builder {
 }
 
 impl Builder {
-    pub(crate) fn new() -> Builder {
+    pub(crate) fn with_capacity(bytes: usize, elements: usize) -> Builder {
         Builder {
-            post: Vec::new(),
-            text: String::new(),
+            post: Vec::with_capacity(elements),
+            text: String::with_capacity(bytes),
             pending: Vec::new(),
             open: Vec::new(),
             #[cfg(feature = "rowan-reference")]
