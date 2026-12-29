@@ -4,15 +4,15 @@
 //! (`GetProjectOptionsFromScript`, which picks the script's .NET SDK) only
 //! through one designated function each. A rule about which
 //! resolutions an oracle may answer from then binds every mode by being
-//! written once, there. This check holds each oracle's source to one call
-//! of the method outside comments and strings, so a mode that calls FCS
-//! directly fails here instead of escaping the rule unseen.
+//! written once, there. Check lexical containment in that function's
+//! body, including local bindings. This does not resolve the receiver
+//! or establish whether the call is executed.
 
 use std::path::{Path, PathBuf};
 
 use borzoi_cst::lexer::{Token, lex};
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AppExpr, AstNode, Binding, Expr, SyntaxKind};
+use borzoi_cst::syntax::{AppExpr, AstNode, Binding, Expr, Pat, SyntaxKind};
 
 /// FCS's script resolution, as F# code names it.
 const RESOLUTION: &str = "GetProjectOptionsFromScript";
@@ -58,44 +58,73 @@ fn is_top_level(binding: &Binding) -> bool {
     ])
 }
 
-/// Keep a separate lexical count so a recovery node cannot hide a
-/// second reference. The sole occurrence must be the method of an
-/// application inside the named top-level binding.
+fn is_owner(binding: &Binding, owner: &str) -> bool {
+    let Some(Pat::LongIdent(function)) = binding.pat() else {
+        return false;
+    };
+    let Some(name) = function.head() else {
+        return false;
+    };
+    let mut parts = name.idents();
+    function.args().next().is_some()
+        && parts.next().is_some_and(|part| part.text() == owner)
+        && parts.next().is_none()
+}
+
+fn is_resolution_call(app: AppExpr, site: usize) -> bool {
+    let (Some(func), Some(Expr::Paren(_))) = (app.func(), app.arg()) else {
+        return false;
+    };
+    let range = func.syntax().text_range();
+    (usize::from(range.start())..usize::from(range.end())).contains(&site)
+        && matches!(
+            func.syntax().text().to_string().trim(),
+            "checker.GetProjectOptionsFromScript" | "checker.``GetProjectOptionsFromScript``"
+        )
+}
+
+/// A conditional can put the same call under different function heads in
+/// different builds. Refuse such files without guessing the build symbols.
+/// Keep the lexical count over the whole file even where the parser recovers.
 fn one_call_in(source: &str, owner: &str) -> bool {
+    let parsed = parse(source);
+    if parsed
+        .root
+        .tokens_where(|kind| {
+            matches!(
+                kind,
+                SyntaxKind::HASH_IF
+                    | SyntaxKind::HASH_ELIF
+                    | SyntaxKind::HASH_ELSE
+                    | SyntaxKind::HASH_ENDIF
+                    | SyntaxKind::INACTIVECODE
+            )
+        })
+        .next()
+        .is_some()
+    {
+        return false;
+    }
     let sites = identifier_offsets(source, RESOLUTION);
     let [site] = sites.as_slice() else {
         return false;
     };
-    let root = parse(source).root;
-    root.descendants().filter_map(AppExpr::cast).any(|app| {
-        let (Some(func), Some(Expr::Paren(_))) = (app.func(), app.arg()) else {
-            return false;
-        };
-        let range = func.syntax().text_range();
-        if !(usize::from(range.start())..usize::from(range.end())).contains(site) {
-            return false;
-        }
-        let head = func.syntax().text().to_string();
-        if !matches!(
-            head.trim(),
-            "checker.GetProjectOptionsFromScript" | "checker.``GetProjectOptionsFromScript``"
-        ) {
-            return false;
-        }
-        // The legacy oracle destructures the result in a local let.
-        let Some(binding) = app
-            .syntax()
-            .ancestors()
-            .filter_map(Binding::cast)
-            .find(is_top_level)
-        else {
-            return false;
-        };
-        binding.pat().is_some_and(|pat| {
-            let text = pat.syntax().text().to_string();
-            text.split_whitespace().next() == Some(owner)
+    parsed
+        .root
+        .descendants_of::<Binding>()
+        .filter(is_top_level)
+        .any(|binding| {
+            // Require a clean parse through the owner. The current oracle
+            // has unrelated recovery later in the file.
+            let end = usize::from(binding.syntax().text_range().end());
+            is_owner(&binding, owner)
+                && !parsed.errors.iter().any(|error| error.span.start <= end)
+                && binding.expr().is_some_and(|rhs| {
+                    rhs.syntax()
+                        .descendants_of::<AppExpr>()
+                        .any(|app| is_resolution_call(app, *site))
+                })
         })
-    })
 }
 
 #[test]
@@ -153,6 +182,54 @@ fn only_a_file_level_binding_can_own_the_call() {
             assert_eq!(one_call_in(&source, owner), expected, "{source}");
         }
     }
+}
+
+#[test]
+fn the_function_head_must_name_the_owner_and_have_arguments() {
+    let call = "checker.GetProjectOptionsFromScript(p, s)";
+    for (source, expected) in [
+        (
+            format!("let expected , other = id, (fun p -> {call})"),
+            false,
+        ),
+        (format!("let expected(p, s) = {call}"), true),
+        (format!("let expected = {call}"), false),
+        (format!("let expected ([<A({call})>] p) = p"), false),
+        (
+            format!("let outer p =\n    let expected p = {call}\n    expected p"),
+            false,
+        ),
+        (
+            format!("let expected p =\n    let helper p = {call}\n    helper p"),
+            true,
+        ),
+    ] {
+        let parsed = parse(&source);
+        assert!(parsed.errors.is_empty(), "{source}");
+        assert_eq!(one_call_in(&source, "expected"), expected, "{source}");
+    }
+}
+
+#[test]
+fn the_parse_must_be_clean_through_the_owner() {
+    let call = "let expected p = checker.GetProjectOptionsFromScript(p, s)";
+    assert!(!one_call_in(&format!("{call} +"), "expected"));
+    assert!(one_call_in(&format!("{call}\nlet later ="), "expected"));
+}
+
+#[test]
+fn conditional_compilation_cannot_change_which_function_owns_the_call() {
+    let call = "checker.GetProjectOptionsFromScript(p, s)";
+    let shared = format!("#if NET10_0\nlet other p =\n#else\nlet expected p =\n#endif\n    {call}");
+    assert!(parse(&shared).errors.is_empty());
+    assert_eq!(identifier_offsets(&shared, RESOLUTION).len(), 1);
+    assert!(!one_call_in(&shared, "expected"));
+}
+
+#[test]
+fn other_directives_and_comments_leave_the_owner_alone() {
+    let source = "#nowarn \"57\"\n// #if NET10_0\n(* #endif *)\nlet expected p = checker.GetProjectOptionsFromScript(p, s)";
+    assert!(one_call_in(source, "expected"));
 }
 
 /// The count above sees a site only if the lexer reports it: three spellings
