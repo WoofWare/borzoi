@@ -15,6 +15,7 @@ use borzoi_generator::{
 };
 use borzoi_generator_fixture::{Plan, step};
 use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::stack_probe::{self, Limited};
 use proptest::prelude::*;
 
 use super::run::{declared, expected, plan};
@@ -306,6 +307,51 @@ fn a_module_that_never_finishes_is_stopped() {
     // Not to `MAX_FUEL`, which is some seconds.
     let given = stepping(MEMORY, "(loop br 0) unreachable").step_within(MAX_FUEL / 1000, b"");
     assert_eq!(given, Err(Stopped::Fuel));
+}
+
+const PUBLIC_FUEL_CASE: &str = "BORZOI_GENERATOR_PUBLIC_FUEL";
+
+#[test]
+fn public_step_enforces_the_documented_fuel_limit() {
+    let outcome = stack_probe::run_case_limited(
+        "generator::module::public_fuel_child",
+        PUBLIC_FUEL_CASE,
+        "step",
+        Duration::from_secs(120),
+    );
+    assert_eq!(outcome, Limited::Survived("checked".to_owned()));
+}
+
+/// A self-copy costs one fuel unit per 64 bytes. Both loops are finite,
+/// with enough margin for the loop instructions on the cheaper side.
+#[test]
+#[ignore = "bounded child of public_step_enforces_the_documented_fuel_limit"]
+fn public_fuel_child() {
+    if stack_probe::requested_case(PUBLIC_FUEL_CASE).is_none() {
+        return;
+    }
+    let bytes = 1 << 20;
+    let copies = MAX_FUEL / (bytes / 64);
+    for (rounds, expected) in [
+        (copies * 99 / 100, Ok(Vec::new())),
+        (copies * 101 / 100, Err(Stopped::Fuel)),
+    ] {
+        let module = stepping(
+            r#"(memory (export "memory") 16)"#,
+            &format!(
+                "(local $i i32)
+                 (loop $again
+                   i32.const 0 i32.const 0 i32.const {bytes} memory.copy
+                   local.get $i i32.const 1 i32.add local.tee $i
+                   i32.const {rounds} i32.lt_u br_if $again)
+                 i64.const 0"
+            ),
+        );
+        assert_eq!(module.step_within(2 * MAX_FUEL, b""), Ok(Vec::new()));
+        assert_eq!(module.step_within(MAX_FUEL, b""), expected);
+        assert_eq!(module.step(b""), expected);
+    }
+    stack_probe::report("checked");
 }
 
 /// Whatever a call spends its fuel on, there is an amount that it needs: with any less it
