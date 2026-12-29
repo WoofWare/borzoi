@@ -1162,33 +1162,82 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
+/// Keep dots and angle brackets inside quoted names as part of one segment.
+fn hover_segment(text: &str) -> Option<(&str, &str)> {
+    let (name, rest) = if let Some(quoted) = text.strip_prefix("``") {
+        quoted.split_once("``")?
+    } else if text.starts_with('(') {
+        // An operator such as (<) at the end of an FCS full name.
+        text.split_at(text.find(')')? + 1)
+    } else {
+        text.split_at(text.find(['.', '<', '>', '`']).unwrap_or(text.len()))
+    };
+    (!name.trim().is_empty()).then_some((name, rest))
+}
+
 /// The renderer appends one list of bare type parameters to the whole
-/// declaring path. Angle brackets in quoted identifiers belong to the name.
-/// FCS's full name can instead contain arbitrary instantiated argument types.
-fn displayed_parent_arity(parent: &str) -> Option<usize> {
-    let mut rest = parent;
-    while let Some(i) = rest.find(['`', '<', '>']) {
-        rest = &rest[i..];
-        if let Some(quoted) = rest.strip_prefix("``") {
-            rest = quoted.split_once("``")?.1;
+/// declaring path. Only its delimiters and count matter for identity.
+fn displayed_parent(mut text: &str) -> Option<(Vec<&str>, usize)> {
+    let mut path = Vec::new();
+    loop {
+        let (segment, rest) = hover_segment(text)?;
+        path.push(segment);
+        if let Some(next) = rest.strip_prefix('.') {
+            text = next;
             continue;
+        }
+        if rest.is_empty() {
+            return Some((path, 0));
         }
         let parameters = rest.strip_prefix('<')?.strip_suffix('>')?;
         let mut arity = 0;
         for parameter in parameters.split(", ") {
             let name = parameter.strip_prefix('\'')?;
             if name.is_empty()
-                || !name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '\''))
+                || name.contains(['<', '>', ',', '`'])
+                || name.contains(char::is_whitespace)
             {
                 return None;
             }
             arity += 1;
         }
-        return Some(arity);
+        return Some((path, arity));
     }
-    Some(0)
+}
+
+/// FCS can instantiate each segment separately. Ignore the arguments,
+/// including nested types, quoted identifiers and the arrows of function types.
+fn fcs_hover_path(mut text: &str) -> Option<Vec<&str>> {
+    let mut path = Vec::new();
+    loop {
+        let (segment, mut rest) = hover_segment(text)?;
+        path.push(segment);
+        if rest.starts_with('<') {
+            let mut depth = 0;
+            loop {
+                let i = rest.find(['<', '>', '`'])?;
+                let (before, token) = rest.split_at(i);
+                if let Some(quoted) = token.strip_prefix("``") {
+                    rest = quoted.split_once("``")?.1;
+                    continue;
+                }
+                match token.as_bytes()[0] {
+                    b'<' => depth += 1,
+                    b'>' if before.ends_with('-') => {}
+                    b'>' => depth -= 1,
+                    _ => return None,
+                }
+                rest = &token[1..];
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        if rest.is_empty() {
+            return Some(path);
+        }
+        text = rest.strip_prefix('.')?;
+    }
 }
 
 /// Only the paragraph immediately after the head can supply the declaring
@@ -1344,28 +1393,33 @@ fn grade_hover(
             "the assembly member {first:?} has no declaring type"
         ));
     }
-    // The innermost entity already counts inherited parameters.
-    if member
-        && let Some(parent) = context
-        && let Some((_, expected)) = u.declaring.as_ref().and_then(|d| d.path.last())
-        && displayed_parent_arity(parent) != Some(*expected)
-    {
-        return Err(format!(
-            "the hover {first:?} in {parent:?} needs {expected} declaring type parameters"
-        ));
-    }
-    if let (Some(context), Some(full_name)) = (context, u.full_name.as_deref()) {
-        let ours = bare_qualified(&format!("{context}.{name}"));
-        let theirs = bare_qualified(full_name);
-        // A constructor's full name is its type's, with the constructor after.
-        let theirs = match theirs.strip_suffix("..ctor") {
-            Some(type_name) if u.is_constructor => type_name.to_string(),
-            _ => theirs,
-        };
-        if ours != theirs {
+    if let Some(parent) = context {
+        let (mut path, arity) = displayed_parent(parent)
+            .ok_or_else(|| format!("invalid declaring path {parent:?} for {first:?}"))?;
+        // The innermost entity already counts inherited parameters.
+        if member
+            && let Some((_, expected)) = u.declaring.as_ref().and_then(|d| d.path.last())
+            && arity != *expected
+        {
             return Err(format!(
-                "the hover {first:?} in {context:?} names {ours}; FCS's is {theirs}"
+                "the hover {first:?} in {parent:?} needs {expected} declaring type parameters"
             ));
+        }
+        if let Some(full_name) = u.full_name.as_deref() {
+            path.push(
+                name.strip_prefix("``")
+                    .and_then(|n| n.strip_suffix("``"))
+                    .unwrap_or(name),
+            );
+            let full_name = match full_name.strip_suffix("..ctor") {
+                Some(type_name) if u.is_constructor => type_name,
+                _ => full_name,
+            };
+            if fcs_hover_path(full_name).as_deref() != Some(path.as_slice()) {
+                return Err(format!(
+                    "the hover {first:?} in {parent:?} names {path:?}; FCS's is {full_name}"
+                ));
+            }
         }
     }
     final_(Outcome::Described, verdict)
@@ -2360,8 +2414,35 @@ mod tests {
     }
 
     #[test]
+    fn quoted_parent_segments_preserve_literal_brackets_and_dots() {
+        let grade = |shown: &str, full: &str| {
+            let mut u = assembly_use("X", "field", Some(full));
+            u.declaring = Some(crate::DeclaringEntity {
+                namespace: vec!["N".into()],
+                path: vec![("Holder".into(), 0)],
+                is_constructor: false,
+            });
+            try_assembly_hover(&u, &format!("`static val X: int`\n\nin ``` {shown} ```"))
+        };
+        for (quoted, other) in [
+            ("N.``Holder<Wrong>``", "N.Holder"),
+            ("N.``Holder<Wrong>``", "N.``Holder<Right>``"),
+            ("``N.Holder``", "N.Holder"),
+        ] {
+            let full = format!("{quoted}.X");
+            assert!(grade(quoted, &full).is_ok());
+            assert!(grade(other, &full).is_err());
+            assert!(grade(quoted, &format!("{other}.X")).is_err());
+        }
+    }
+
+    #[test]
     fn nested_parents_show_inherited_parameters_once_after_the_quoted_name() {
-        let mut u = assembly_use("X", "field", None);
+        let mut u = assembly_use(
+            "X",
+            "field",
+            Some("Outer<int>.``Inner<A,B>``<Map<int, string> -> ``T>``>.X"),
+        );
         u.declaring = Some(crate::DeclaringEntity {
             namespace: vec![],
             path: vec![("Outer`1".into(), 1), ("Inner<A,B>`1".into(), 2)],
@@ -2374,6 +2455,7 @@ mod tests {
             )
         };
         assert!(grade("<'T, 'U>").is_ok());
+        assert!(grade("<'T\u{301}, 'U>").is_ok());
         for suffix in [
             "",
             "<'T>",
