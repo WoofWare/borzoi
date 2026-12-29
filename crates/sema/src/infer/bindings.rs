@@ -11,7 +11,7 @@ impl<'a> Gen<'a> {
     /// which is F#'s sequential checking order, so a later binding's use sees the
     /// scheme an earlier function binding published.
     ///
-    /// `descendants()` reaches only ordinary `LET_DECL`s: an expression-level
+    /// The scan yields only ordinary `LET_DECL`s: an expression-level
     /// `let … in` is a distinct `LET_OR_USE_EXPR`, never cast by [`LetDecl`], so no
     /// binding nests inside another *walked* binding's RHS — the sequential-solve
     /// invariant. A `debug_assert` pins it (a `LET_DECL` descendant of a binding's
@@ -27,10 +27,8 @@ impl<'a> Gen<'a> {
     /// declaration from the first recovery on, it is not typed here.
     pub(super) fn walk(&mut self, file: &ImplFile) -> Option<Damaged> {
         let dropped = crate::resolve::dropped_in_namespace(file);
-        for node in file.syntax().descendants() {
-            if let Some(let_decl) = LetDecl::cast(node)
-                && !dropped.contains(&let_decl.syntax().text_range())
-            {
+        for let_decl in file.syntax().descendants_of::<LetDecl>() {
+            if !dropped.contains(&let_decl.syntax().text_range()) {
                 self.let_binding(&let_decl);
             }
         }

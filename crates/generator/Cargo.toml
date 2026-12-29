@@ -11,16 +11,13 @@ borzoi-syntax-wire = { workspace = true, optional = true, features = ["write"] }
 wasmi = { workspace = true, optional = true }
 
 [features]
-# The host's side, `run`: the loop that drives a generator and answers what it asks
-# for; and `Module`, a generator that is a WebAssembly module. A source generator links
-# this crate without it, and so no parser and no runtime.
+# Hosts use `run` to answer requests and `Module` to run WebAssembly generators.
+# Generators can exchange messages without linking the parser or interpreter.
 host = ["dep:borzoi-cst", "dep:borzoi-print-wire", "dep:borzoi-syntax-wire", "dep:wasmi"]
-# `Module::step_within`, a call with less fuel than the host's, so that a test can come
-# to the end of it.
+# Tests use `Module::step_within` to run a generator with a smaller fuel budget.
 test-support = []
 
-# The crate's tests are `borzoi-cst`'s (`tests/all/generator/`), beside those of
-# the two wires its messages carry.
+# The generator tests run in borzoi-cst's integration suite (tests/all/generator/).
 [lib]
 test = false
 doctest = false

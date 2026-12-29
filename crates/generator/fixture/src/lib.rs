@@ -1,51 +1,57 @@
-//! The generators the host is tested with, as one: a small closed language of them
-//! ([`Plan`]), and a generator ([`step`]) that does what the plan in its parameters
-//! says. Each asks for the syntax trees of some files in some order, and gives a file
-//! made from what it asks for and the answers, which is one file however it cuts its
-//! requests into rounds.
+//! A configurable source generator for testing the host.
 //!
-//! The tests call [`step`] natively, and run it as the WebAssembly module that this
-//! crate is also built as, which is how the two are held to each other.
+//! A test supplies a [`Plan`] that tells [`step`] which syntax trees to request
+//! from the host. The generator produces the same F# file whether it requests
+//! all the trees at once or asks for them one at a time.
+//!
+//! The tests run [`step`] both natively and in WebAssembly and compare the
+//! bytes returned by each call.
 
 use borzoi_generator::{Input, Language, Output, Request};
 use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 
-/// A generator of the language.
+/// The requests a generator makes and how it uses the answers.
+///
+/// For example, suppose the generator needs the syntax trees for four files,
+/// A, B, C and D. With `rounds = vec![1, 2]` and `again = false`, it requests
+/// A first, then B and C together, then D. With `again = true`, the second
+/// round includes A, B and C, and the third includes all four files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    /// What it asks for, in order. One request may stand twice.
+    /// The syntax trees to request, in order. Requests may repeat.
     pub asks: Vec<Request>,
-    /// How many of `asks` it asks for at a time, over and over. None is 0, and there is
-    /// one at least.
+    /// How many entries of [`Self::asks`] to take in each round. Supply a
+    /// nonempty list of positive numbers. The generator repeats the sequence
+    /// until it has covered every entry.
     pub rounds: Vec<usize>,
-    /// Whether each time it asks for those it has the answers to as well.
+    /// If true, include all earlier requests in each round.
     pub again: bool,
-    /// How many expressions its file nests around each it is made of.
+    /// How many F# `lazy` expressions to wrap around each string in the file.
     pub nested: usize,
-    /// Any bytes, which its file is made from as well.
+    /// Extra bytes to include in the generated file's first hash.
     pub rest: Vec<u8>,
 }
 
 impl Plan {
-    /// The parameters that tell [`step`] to be this generator: lines of text to an
-    /// empty one, and then `rest`. The first two say how it cuts its requests into
-    /// rounds, and the others are its [`Plan::subject`].
+    /// Encodes this plan for [`step`]. Pass the bytes as [`Input::parameters`].
     ///
     /// # Panics
     ///
-    /// If an input's name has a line break.
+    /// Panics if an input name contains `\n`.
     pub fn parameters(&self) -> Vec<u8> {
         let numbers: Vec<_> = self.rounds.iter().map(usize::to_string).collect();
         let rounds = format!("{}\n{}\n", numbers.join(" "), self.again);
         [rounds.into_bytes(), self.subject()].concat()
     }
 
-    /// What its file is made from beside the answers: all of it but `rounds` and `again`.
+    /// Returns the bytes that [`step`] passes to [`file_of`] before the answers.
+    /// They encode the nesting depth, the requests and the extra bytes in
+    /// [`Self::rest`]. Changing `rounds` or `again` leaves these bytes unchanged.
     ///
     /// # Panics
     ///
-    /// If an input's name has a line break.
+    /// Panics if an input name contains `\n`.
     pub fn subject(&self) -> Vec<u8> {
         let mut text = format!("{}\n", self.nested);
         for Request::SyntaxTree { input, language } in &self.asks {
@@ -56,21 +62,23 @@ impl Plan {
         [text.as_bytes(), &self.rest].concat()
     }
 
-    fn of(parameters: &[u8]) -> Option<Plan> {
+    fn from_parameters(parameters: &[u8]) -> Option<Plan> {
+        // The blank line ends the text header. The remaining bytes can
+        // contain anything, including invalid UTF-8.
         let end = parameters.windows(2).position(|two| two == b"\n\n")?;
         let mut lines = std::str::from_utf8(&parameters[..end]).ok()?.split('\n');
         let rounds = lines.next()?.split(' ').map(|n| n.parse().ok());
         let rounds = rounds.collect::<Option<Vec<usize>>>()?;
         let again = lines.next()?.parse().ok()?;
         let nested = lines.next()?.parse().ok()?;
-        let ask = |line: &str| {
+        let parse_request = |line: &str| {
             let (name, input) = line.split_once(' ')?;
             let language = Language::ALL.into_iter().find(|l| l.name() == name)?;
             let input = input.to_owned();
             Some(Request::SyntaxTree { input, language })
         };
         Some(Plan {
-            asks: lines.map(ask).collect::<Option<_>>()?,
+            asks: lines.map(parse_request).collect::<Option<_>>()?,
             rounds,
             again,
             nested,
@@ -79,35 +87,51 @@ impl Plan {
     }
 }
 
-/// The generator.
+/// Runs one step of the test generator on an encoded [`Input`].
+///
+/// If any answers are missing, returns an encoded [`Output::Need`] with
+/// every request in the first incomplete round. Otherwise returns an
+/// encoded [`Output::Done`] with the file built from [`Plan::subject`] and
+/// the answers in request order.
 ///
 /// # Panics
 ///
-/// If `input` is no [`Input`] whose parameters are a plan's.
+/// Panics if the input or plan cannot be decoded, or if the file nests
+/// deeper than [`borzoi_print_wire::MAX_DEPTH`] levels.
 pub fn step(input: &[u8]) -> Vec<u8> {
-    let input = Input::read(input).expect("the host gives an input");
-    let plan = Plan::of(&input.parameters).expect("the parameters are a plan's");
-    let mut asked = 0;
+    let input = Input::read(input).expect("the host must supply a valid Input");
+    let plan = Plan::from_parameters(&input.parameters).expect("expected an encoded plan");
+    // Each call starts from the same plan. The answers tell us which
+    // rounds we can skip, even if a request appears more than once.
+    let mut end = 0;
     for size in plan.rounds.iter().cycle() {
-        let from = if plan.again { 0 } else { asked };
-        if asked == plan.asks.len() {
+        let start = if plan.again { 0 } else { end };
+        if end == plan.asks.len() {
             break;
         }
-        asked = (asked + size).min(plan.asks.len());
-        let round = &plan.asks[from..asked];
-        if round.iter().any(|ask| !input.answers.contains_key(ask)) {
+        end = (end + size).min(plan.asks.len());
+        let round = &plan.asks[start..end];
+        if round
+            .iter()
+            .any(|request| !input.answers.contains_key(request))
+        {
             return Output::Need(round[0].clone(), round[1..].to_vec()).write();
         }
     }
-    let answers = plan.asks.iter().map(|ask| input.answers[ask].as_slice());
+    let answers = plan
+        .asks
+        .iter()
+        .map(|request| input.answers[request].as_slice());
     let subject = plan.subject();
     let parts = [subject.as_slice()].into_iter().chain(answers);
     let file = file_of(parts, plan.nested);
-    Output::Done(borzoi_print_wire::write(&file).expect("not too deep")).write()
+    Output::Done(borzoi_print_wire::write(&file).expect("file exceeds the depth limit")).write()
 }
 
-/// A file of an expression for each of `parts`, inside `nested` others: how many bytes
-/// it is, and their hash.
+/// Builds an F# 9 implementation file with one expression per byte slice
+/// in `parts`, in order. Each expression contains a string with the slice's
+/// length in bytes and its hexadecimal hash, separated by a space.
+/// Each string sits inside `nested` layers of `lazy` expressions.
 pub fn file_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>, nested: usize) -> ImplFile<V9_0> {
     let decl = |part: &[u8]| {
         let hash = part.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -117,7 +141,7 @@ pub fn file_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>, nested: usize) -> 
         ModuleDecl::Expr((0..nested).fold(text, |inner, _| Expr::Lazy(Box::new(inner))))
     };
     let decls = parts.into_iter().map(decl).collect();
-    ImplFile::AnonModule(ModuleDecls::new(decls).expect("expressions"))
+    ImplFile::AnonModule(ModuleDecls::new(decls).expect("expressions bind no names"))
 }
 
 borzoi_generator_author::export!();

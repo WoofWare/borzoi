@@ -258,16 +258,6 @@ pub fn recognise_directive(
     }
 
     let bytes = source.as_bytes();
-    // The line ends at the first `\n` or `\r` — whichever comes first. For
-    // a CRLF pair we stop at the `\r`, which leaves the trailing whitespace
-    // / body slice clean without a separate strip step. This matches the
-    // Logos lexer's `\r\n | \n | \r` newline class.
-    let line_end = bytes[line_start..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map(|i| line_start + i)
-        .unwrap_or(source.len());
-
     let mut pos = line_start;
 
     // At the very start of source, skip a UTF-8 BOM (`U+FEFF` = `EF BB BF`).
@@ -276,21 +266,21 @@ pub fn recognise_directive(
     // slip past the `#` check.
     if line_start == 0 {
         const BOM: &[u8] = b"\xEF\xBB\xBF";
-        if bytes.starts_with(BOM) && BOM.len() <= line_end {
+        if bytes.starts_with(BOM) {
             pos += BOM.len();
         }
     }
 
-    // Skip leading horizontal whitespace.
-    while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
+    // Horizontal whitespace cannot cross a line ending. Only look for
+    // the end of the line once we know it starts with a hash.
+    while matches!(bytes.get(pos), Some(b' ' | b'\t')) {
         pos += 1;
     }
-
-    // Require `#`.
-    if pos >= line_end || bytes[pos] != b'#' {
+    if bytes.get(pos) != Some(&b'#') {
         return None;
     }
     pos += 1;
+    let line_end = end_of_line(bytes, pos);
 
     // Matched *before* the alphabetic-keyword loop, which would otherwise
     // over-eagerly consume `#warnonx` as keyword "warnonx" and then fail to
@@ -593,15 +583,20 @@ pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Re
     {
         return None;
     }
-    let line_end = bytes[hash..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(source.len(), |i| hash + i);
+    let line_end = end_of_line(bytes, hash + 1);
     let directive = warn_directive_after_hash(source, hash + 1, line_end)?;
     Some(Recognised {
         directive,
         range: hash..line_end,
     })
+}
+
+/// Stop at the first byte of the lexer's `\r\n | \n | \r` terminator, or EOF.
+fn end_of_line(bytes: &[u8], from: usize) -> usize {
+    bytes[from..]
+        .iter()
+        .position(|&b| b == b'\n' || b == b'\r')
+        .map_or(bytes.len(), |i| from + i)
 }
 
 /// Extract the warning numbers from the body of a `#nowarn` / `#warnon`
@@ -1706,14 +1701,11 @@ mod tests {
             rest in r#"[^\n\r]{0,40}"#,
         ) {
             let body = format!("{sep}{rest}");
-            // Restrict to ASCII so the assertion is byte-exact.
-            if !body.is_ascii() {
-                return Ok(());
-            }
             let s = format!("#nowarn{body}");
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
             let is_nowarn = matches!(r.directive, Directive::NoWarn { .. });
             prop_assert!(is_nowarn);
+            prop_assert_eq!(r.range, 0..s.len());
         }
 
         /// Same for `#warnon`.
@@ -1723,13 +1715,11 @@ mod tests {
             rest in r#"[^\n\r]{0,40}"#,
         ) {
             let body = format!("{sep}{rest}");
-            if !body.is_ascii() {
-                return Ok(());
-            }
             let s = format!("#warnon{body}");
             let r = recognise_directive(&s, 0).expect("recognised").expect("ok");
             let is_warnon = matches!(r.directive, Directive::WarnOn { .. });
             prop_assert!(is_warnon);
+            prop_assert_eq!(r.range, 0..s.len());
         }
 
         /// `#line N <FCS-valid tail>` round-trips to `Directive::Line` with the

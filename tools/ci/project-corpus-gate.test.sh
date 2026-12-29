@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Tests for project-corpus-gate.sh: CI's `corpus-diff` job runs exactly the
+# Tests for project-corpus-gate.sh: CI's `corpus-diff` job declares the
 # script's steps, and concurrent local runs share the corpus cache safely.
 #
 # The concurrency cases run the real scripts against real Git, with `nix`,
@@ -10,7 +10,7 @@
 # the corpus under another run's step is seen doing so.
 #
 # `bash tools/ci/project-corpus-gate.test.sh [ci-steps|concurrency]` runs one
-# section; no argument runs both.
+# section; no argument runs both. The inventory uses Ruby and its standard YAML library.
 
 set -uo pipefail
 
@@ -29,60 +29,14 @@ assert_eq() { # name expected actual
 
 # --- the job's steps are the script's steps ---------------------------------
 
-# Compare the complete run bodies. Only the disk setup may be a block,
-# and only the timing report has a condition.
-corpus_diff_job_runs() {
-  awk '
-    /^  corpus-diff:$/ { on = 1; next }
-    on && /^  [A-Za-z0-9_-]+:$/ { exit }
-    !on || /^ *#/ || /^ *$/ { next }
-    block && /^          / { sub(/^          /, ""); print; next }
-    { block = 0 }
-    /^    (if|continue-on-error):/ || /^      (  |- )(if|continue-on-error|shell):/ { sub(/^ +/, ""); print }
-    /^      (  |- )run: / {
-      sub(/^      (  |- )run: /, "")
-      print
-      block = ($0 == "|")
-    }
-  '
-}
-
 test_ci_steps() {
-  local expected step
-  expected="$(cat <<'SETUP'
-|
-df -h / /mnt || true
-sudo mkdir -p /mnt/nix /nix
-sudo mount --bind /mnt/nix /nix
-sudo mkdir -p /mnt/cargo-target
-sudo chown "$(id -u):$(id -g)" /mnt/cargo-target
-mkdir -p "$GITHUB_WORKSPACE/target"
-sudo mount --bind /mnt/cargo-target "$GITHUB_WORKSPACE/target"
-bash tools/ci/project-corpus.sh
-SETUP
-)"
-  while IFS= read -r step; do
-    expected+=$'\n'"bash tools/ci/project-corpus-gate.sh $step"
-  done < <(bash "$here/project-corpus-gate.sh" --list)
-  # The job's one step after its gates reports on them and gates nothing.
-  expected+=$'\n''if: ${{ !cancelled() }}'
-  expected+=$'\n''bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"'
-  # Exact, not a subset: a gate added to the job as its own `run:` would be
-  # one the local script never runs, which is the drift this guards against.
-  assert_eq "corpus-diff job runs the setup, then every gate step in order" \
-    "$expected" "$(corpus_diff_job_runs < "$repo/.github/workflows/ci.yml")"
-  assert_eq "a second command in the same block is visible" \
-    $'|\nbash tools/ci/project-corpus-gate.sh resolution\nbash tools/ci/project-corpus-gate.sh xml-doc-source' \
-    "$(corpus_diff_job_runs <<'YAML'
-  corpus-diff:
-      - name: Resolution
-        run: |
-          bash tools/ci/project-corpus-gate.sh resolution
-          bash tools/ci/project-corpus-gate.sh xml-doc-source
-YAML
-)"
-  assert_eq "the step list is not empty" "" \
-    "$(bash "$here/project-corpus-gate.sh" --list | grep . >/dev/null || echo empty)"
+  if bash "$here/project-corpus-gate.sh" --list |
+    ruby "$here/gate-inventory.test.rb" project-corpus-gate.sh "$repo/.github/workflows/ci.yml"; then
+    echo "ok   - corpus-diff declares the setup and every gate step in order"
+  else
+    echo "FAIL - project gate inventory"
+    fails=$((fails + 1))
+  fi
   # Before any materialisation or step: the variables only keep a broken
   # check from reaching for a real corpus.
   assert_eq "an unknown step is refused by name" 1 \
@@ -259,7 +213,7 @@ test_concurrency() {
   # The fixture's own commits and the runs' clones alike: no signing, no
   # rewriting of github.com URLs but the fixture's own.
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  step="$(bash "$here/project-corpus-gate.sh" --list | sed -n '1p')"
+  step="$(bash "$here/project-corpus-gate.sh" --list | head -n1)"
 
   setup_fixture
   # The lock may not rest on the host's `mkdir` excluding a second creator.

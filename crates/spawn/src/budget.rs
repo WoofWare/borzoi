@@ -1,88 +1,81 @@
-//! How long each wait of a bounded interaction may last, and what a wait's
-//! outcome means, decided from instants the caller reports: no clock is read
-//! and nothing blocks here.
+//! Calculate how long to wait for the next event from a child process.
 //!
-//! [`BoundedCommand::run`](crate::BoundedCommand::run) and
-//! [`ResidentChild::ask`](crate::ResidentChild::ask) are thin loops over these
-//! machines. Each loop carries out the step it is given and reports what
-//! happened through `now`, which reads the clock as the report is made, so
-//! a loop holds no instant it could report stale.
-//! Every wait is given the one deadline, the start plus the budget, less the
-//! instant at which that wait begins, or zero once the deadline has passed.
+//! [`Run`] tracks one command. [`Exchange`] tracks one request to a child
+//! that stays alive between requests. Each has a single deadline. When
+//! one step finishes, the next gets only the time left until that deadline.
+//!
+//! After each step, the caller passes the outcome to `advance`, which reads
+//! the clock. Tests pass a time to `advance_at` to exercise the same logic
+//! without sleeping or starting a child.
 
 use std::time::{Duration, Instant};
 
-/// How often a bounded run polls the child for exit. Coarse enough to stay
-/// invisible in profiles, fine enough that a normal sub-second child adds no
-/// perceptible latency.
+/// Maximum time between checks for the child's exit.
 pub(crate) const EXIT_POLL: Duration = Duration::from_millis(20);
 
-/// What is left of the budget at `now`, given its `deadline`: zero once the
-/// deadline has passed.
-pub(crate) fn left(deadline: Instant, now: Instant) -> Duration {
+/// Returns the time until `deadline`, or zero if it has passed.
+pub(crate) fn remaining_time(deadline: Instant, now: Instant) -> Duration {
     deadline.saturating_duration_since(now)
 }
 
-/// A result a bounded run collects from one of its threads once the child
-/// has exited.
+/// Which pipe thread the caller should collect a result from after
+/// the child exits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Collection {
     /// Everything the child wrote to its standard output.
     Stdout,
     /// Everything the child wrote to its captured standard error.
     Stderr,
-    /// How writing the child's standard input went.
+    /// Whether the caller wrote all of the child's input.
     Stdin,
 }
 
-/// What a bounded run reports to its [`Run`] once a step has been carried
-/// out.
+/// Outcome of one step in [`crate::BoundedCommand::run`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunEvent {
-    /// The child has been started; nothing has been waited for.
+    /// The child has started. The caller can check for its exit immediately.
     Started,
     /// The poll found the child still running.
     Running,
-    /// The poll found the child exited, and reaped it.
+    /// The child exited and the caller collected its status.
     Exited,
-    /// The poll could not wait for the child.
+    /// The operating system returned an error while checking for exit.
     WaitFailed,
-    /// The awaited collection arrived within its wait.
+    /// The caller received a result from the pipe thread.
     Collected,
-    /// The awaited collection's wait ended with nothing.
+    /// The wait timed out or the pipe thread disconnected.
     Missed,
 }
 
-/// What a bounded run does next.
+/// What the caller should do next for this command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunStep {
     /// Sleep for this long (which may be zero), then poll the child for exit.
     Poll(Duration),
-    /// Wait at most this long for this collection.
+    /// Wait up to the given duration for the specified pipe thread.
     Collect(Collection, Duration),
-    /// Kill and reap the child, then report it wedged after this budget.
+    /// Kill the child, collect its exit status and report the configured timeout.
     KillWedged(Duration),
-    /// Report the child, already reaped, wedged after this budget.
+    /// Report a timeout. The caller has already collected the exit status.
     Wedged(Duration),
-    /// Every collection has arrived: the run has its answer.
+    /// The caller has the exit status and all the pipe results.
     Done,
 }
 
-/// Where a bounded run is.
+/// Which events the command can report next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RunPhase {
     /// Waiting for the child to exit.
     Exit,
-    /// Waiting for this collection.
+    /// Waiting for a result from the specified pipe thread.
     Collecting(Collection),
     /// Finished, with an answer or a failure.
     Over,
 }
 
-/// The waits of one [`BoundedCommand::run`](crate::BoundedCommand::run):
-/// the child's exit, polled every [`EXIT_POLL`], then its standard output,
-/// its standard error when captured, and how its standard input was written,
-/// all inside one deadline.
+/// Tracks one call to [`crate::BoundedCommand::run`]. Check for exit
+/// first, then collect stdout, stderr if captured, and the result of
+/// writing stdin.
 #[derive(Debug)]
 pub(crate) struct Run {
     budget: Duration,
@@ -92,7 +85,7 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    /// A run of `budget` that starts at `start`.
+    /// Sets the deadline to `start + budget`.
     pub(crate) fn new(start: Instant, budget: Duration, captures_stderr: bool) -> Run {
         Run {
             budget,
@@ -102,18 +95,18 @@ impl Run {
         }
     }
 
-    /// The step after `event`, which has just ended.
-    pub(crate) fn now(&mut self, event: RunEvent) -> RunStep {
-        self.next(Instant::now(), event)
+    /// Records `event` at the current time and returns the next step.
+    pub(crate) fn advance(&mut self, event: RunEvent) -> RunStep {
+        self.advance_at(Instant::now(), event)
     }
 
-    /// The step after `event`, which ended at `now`.
+    /// Records `event` at `now` and returns the next step.
     ///
     /// # Panics
     ///
-    /// On an event that cannot follow the last step given.
-    pub(crate) fn next(&mut self, now: Instant, event: RunEvent) -> RunStep {
-        let left = left(self.deadline, now);
+    /// Panics if `event` can't occur in the current phase.
+    pub(crate) fn advance_at(&mut self, now: Instant, event: RunEvent) -> RunStep {
+        let left = remaining_time(self.deadline, now);
         let step = match (self.phase, event) {
             (RunPhase::Exit, RunEvent::Started) => RunStep::Poll(Duration::ZERO),
             (RunPhase::Exit, RunEvent::Running) if left.is_zero() => {
@@ -144,32 +137,31 @@ impl Run {
     }
 }
 
-/// What a resident exchange reports to its [`Exchange`] once a wait has
-/// ended.
+/// Progress of one call to [`crate::ResidentChild::ask`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExchangeEvent {
     /// The request has been handed to the writing thread.
     Sent,
-    /// The awaited report arrived within its wait (whatever it says).
+    /// The caller received the write result or the response.
     Arrived,
-    /// The awaited report's wait ended with nothing.
+    /// The wait for the write or response timed out.
     Missed,
 }
 
-/// What a resident exchange does next.
+/// What to do next for this request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExchangeStep {
-    /// Wait at most this long for the report that the request was written.
+    /// Wait up to this long for confirmation that the write finished.
     AwaitWritten(Duration),
     /// Wait at most this long for the response.
     AwaitResponse(Duration),
-    /// The deadline passed with nothing: fail, killing the child.
+    /// Stop waiting and kill the child.
     Missed,
-    /// The response has come.
+    /// Return the response.
     Done,
 }
 
-/// Where a resident exchange is.
+/// Which events the request can report next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExchangePhase {
     Sending,
@@ -178,8 +170,8 @@ enum ExchangePhase {
     Over,
 }
 
-/// The waits of one [`ResidentChild::ask`](crate::ResidentChild::ask): the
-/// request's write, then its response, inside one deadline.
+/// Tracks one call to [`crate::ResidentChild::ask`]. Wait for the write
+/// to finish before collecting the response.
 #[derive(Debug)]
 pub(crate) struct Exchange {
     deadline: Instant,
@@ -187,7 +179,7 @@ pub(crate) struct Exchange {
 }
 
 impl Exchange {
-    /// An exchange of `budget` that starts at `start`.
+    /// Sets the deadline to `start + budget`.
     pub(crate) fn new(start: Instant, budget: Duration) -> Exchange {
         Exchange {
             deadline: start + budget,
@@ -195,18 +187,18 @@ impl Exchange {
         }
     }
 
-    /// The step after `event`, which has just ended.
-    pub(crate) fn now(&mut self, event: ExchangeEvent) -> ExchangeStep {
-        self.next(Instant::now(), event)
+    /// Records `event` at the current time and returns the next step.
+    pub(crate) fn advance(&mut self, event: ExchangeEvent) -> ExchangeStep {
+        self.advance_at(Instant::now(), event)
     }
 
-    /// The step after `event`, which ended at `now`.
+    /// Records `event` at `now` and returns the next step.
     ///
     /// # Panics
     ///
-    /// On an event that cannot follow the last step given.
-    pub(crate) fn next(&mut self, now: Instant, event: ExchangeEvent) -> ExchangeStep {
-        let left = left(self.deadline, now);
+    /// Panics if `event` can't occur in the current phase.
+    pub(crate) fn advance_at(&mut self, now: Instant, event: ExchangeEvent) -> ExchangeStep {
+        let left = remaining_time(self.deadline, now);
         let (step, phase) = match (self.phase, event) {
             (ExchangePhase::Sending, ExchangeEvent::Sent) => {
                 (ExchangeStep::AwaitWritten(left), ExchangePhase::Writing)

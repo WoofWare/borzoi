@@ -52,7 +52,7 @@ pub(super) struct FileFacts<'a> {
     /// for their attributes ([`Self::rejected_use_defs`]).
     rejected_defs: HashSet<TextRange>,
     /// The module headers and nested modules whose attributes may make F#
-    /// reject a use of their contents ([`Self::rejecting_modules`]).
+    /// reject a use of their contents ([`Self::collect_modules`]).
     rejecting_modules: HashSet<SyntaxNode>,
     /// The file's `module rec`s and `namespace rec`s
     /// ([`Self::in_recursive_container`]). A container's `rec` is found among
@@ -97,17 +97,10 @@ impl<'a> FileFacts<'a> {
             sealed_project_types: HashMap::default(),
             rejected_defs: HashSet::default(),
             rejecting_modules: HashSet::default(),
-            recursive_containers: file
-                .syntax()
-                .descendants()
-                .filter(|node| {
-                    NestedModuleDecl::cast(node.clone()).is_some_and(|m| m.is_rec())
-                        || ModuleOrNamespace::cast(node.clone()).is_some_and(|m| m.is_rec())
-                })
-                .collect(),
+            recursive_containers: HashSet::default(),
             spans: RefCell::new(NodeSpans::default()),
         };
-        facts.rejecting_modules = facts.rejecting_modules(file);
+        facts.collect_modules(file);
         facts.rejected_defs = facts.rejected_use_defs(file);
         facts.project_types = facts.project_type_paths(file);
         facts.own_union_cases = resolved
@@ -246,29 +239,22 @@ impl<'a> FileFacts<'a> {
     fn rejected_use_defs(&self, file: &ImplFile) -> HashSet<TextRange> {
         let rejects = |h: EntityHandle| self.rejects_use(h);
         let in_rejected_module = |node: &SyntaxNode| {
-            node.ancestors().any(|a| {
-                a.kind() == SyntaxKind::NESTED_MODULE_DECL && self.rejecting_modules.contains(&a)
-            })
+            !self.rejecting_modules.is_empty()
+                && node.ancestors().any(|a| {
+                    a.kind() == SyntaxKind::NESTED_MODULE_DECL
+                        && self.rejecting_modules.contains(&a)
+                })
         };
         let mut out = HashSet::default();
-        for node in file.syntax().descendants() {
-            let (decl_attributed, bindings): (bool, Vec<Binding>) =
-                if let Some(decl) = LetDecl::cast(node.clone()) {
-                    (
-                        self.attribute_may_be(&node, rejects) || in_rejected_module(&node),
-                        decl.bindings().collect(),
-                    )
-                } else if let Some(e) = LetOrUseExpr::cast(node.clone()) {
-                    (
-                        self.attribute_may_be(&node, rejects) || in_rejected_module(&node),
-                        e.bindings().collect(),
-                    )
-                } else {
-                    continue;
-                };
-            for binding in bindings {
+        for node in file
+            .syntax()
+            .descendants_where(|k| LetDecl::can_cast(k) || LetOrUseExpr::can_cast(k))
+        {
+            let decl_attributed =
+                self.attribute_may_be(&node, rejects) || in_rejected_module(&node);
+            let record = |binding: Binding| {
                 if !decl_attributed && !self.attribute_may_be(binding.syntax(), rejects) {
-                    continue;
+                    return;
                 }
                 if let Some(pat) = binding.pat() {
                     out.extend(
@@ -277,6 +263,12 @@ impl<'a> FileFacts<'a> {
                             .map(|t| t.fcs_range()),
                     );
                 }
+            };
+            if let Some(decl) = LetDecl::cast(node.clone()) {
+                decl.bindings().for_each(record);
+            } else {
+                let expr = LetOrUseExpr::cast(node).expect("the other binding group");
+                expr.bindings().for_each(record);
             }
         }
         out
@@ -315,23 +307,27 @@ impl<'a> FileFacts<'a> {
                 .any(|a| self.recursive_containers.contains(&a))
     }
 
-    /// Every module header and nested module in `file` whose attributes may
-    /// make F# reject a use of its contents ([`Self::rejects_use`]).
+    /// Record which module headers and nested modules are recursive and
+    /// which carry attributes that may reject a use ([`Self::rejects_use`]).
     ///
     /// A module's attributes are found among its children, which are also
     /// its declarations, so each binding asking of its own containers would
     /// make a module of `n` bindings cost `n²`; asked once per module here,
     /// the file costs one pass.
-    fn rejecting_modules(&self, file: &ImplFile) -> HashSet<SyntaxNode> {
-        file.syntax()
-            .descendants()
-            .filter(|node| {
-                matches!(
-                    node.kind(),
-                    SyntaxKind::MODULE_OR_NAMESPACE | SyntaxKind::NESTED_MODULE_DECL
-                ) && self.attribute_may_be(node, |h| self.rejects_use(h))
-            })
-            .collect()
+    fn collect_modules(&mut self, file: &ImplFile) {
+        for node in file
+            .syntax()
+            .descendants_where(|k| NestedModuleDecl::can_cast(k) || ModuleOrNamespace::can_cast(k))
+        {
+            if self.attribute_may_be(&node, |h| self.rejects_use(h)) {
+                self.rejecting_modules.insert(node.clone());
+            }
+            if NestedModuleDecl::cast(node.clone()).is_some_and(|m| m.is_rec())
+                || ModuleOrNamespace::cast(node.clone()).is_some_and(|m| m.is_rec())
+            {
+                self.recursive_containers.insert(node);
+            }
+        }
     }
 
     /// Whether a use of the in-file binder `def` may be one F# rejects for the

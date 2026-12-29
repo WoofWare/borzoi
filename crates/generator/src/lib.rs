@@ -1,30 +1,34 @@
-//! What a source generator and its host say to each other
-//! (WoofWare/borzoi#1744).
+//! A source generator asks its host for F# syntax trees and returns a
+//! generated F# file. This crate defines the messages they exchange.
 //!
-//! A generator is one pure function, from the bytes of an [`Input`] to those of an
-//! [`Output`]. It executes nothing: it gives the requests that it cannot go on
-//! without ([`Output::Need`]), and is called again with every answer so far, until
-//! it gives a file ([`Output::Done`]) or refuses ([`Output::Refuse`]).
+//! For example, suppose a generator needs the syntax tree of a file that
+//! the project calls `source` in its manifest.
 //!
-//! `docs/generator-protocol.md` is the format, and what a run of a generator is. The
-//! two things a message carries whole are the wires of `borzoi-print-wire`, the file
-//! a generator gives, and of `borzoi-syntax-wire`, a syntax tree it asks for.
+//! 1. The host calls the generator with the project's parameters and an
+//!    empty set of answers in [`Input`].
+//! 2. The generator returns [`Output::Need`] with a [`Request::SyntaxTree`]
+//!    for `source` and the F# version it wants to use.
+//! 3. The host parses the file and calls the generator again. This time
+//!    [`Input::answers`] contains the syntax tree.
+//! 4. The generator can now return [`Output::Done`] with the generated file.
+//!    It can also request more inputs or use [`Output::Refuse`] to explain
+//!    why it can't generate the file.
 //!
-//! Without its `host` feature this crate depends on nothing, so a generator that
-//! links it links no parser. With it there is the other side: `run`, which drives
-//! a generator and answers what it asks for, and `Module`, a generator that is a
-//! WebAssembly module.
+//! Each call starts from scratch. The host supplies every answer so far,
+//! and the generator must produce the same [`Output`] for the same [`Input`].
 //!
-//! # What the readers guarantee
+//! # Building a generator or a host
 //!
-//! - **Any bytes are answered.** What is no message is refused ([`ReadError`]).
-//! - **What is not known is refused by name** ([`Malformed::Unknown`]): a kind of
-//!   request or of result, or a language version, that this crate does not have.
+//! A generator uses [`Input::read`] and [`Output::write`]. The default build
+//! has no dependencies. Enable the `host` feature to drive a generator with
+//! `run` or load a WebAssembly generator with `Module`.
 //!
-//! # The schema is not stable
+//! # Message format
 //!
-//! A message names the schema it is written to ([`SCHEMA`]), and the readers refuse
-//! any other.
+//! The format in `docs/generator-protocol.md` can change (WoofWare/borzoi#1744).
+//! Both readers return a [`ReadError`] for malformed messages or a different
+//! [`SCHEMA`]. If a request, result or language version is unknown,
+//! [`Malformed::Unknown`] includes the name from the message.
 
 #[cfg(feature = "host")]
 mod host;
@@ -42,13 +46,14 @@ pub use host::{
 pub use module::{MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES};
 pub use wire::{Malformed, ReadError};
 
-/// The schema this crate reads and writes: a digest of the format in
-/// `docs/generator-protocol.md`, which the tests compute, so that a changed format is
-/// another schema.
+// The tests compute the digest from the value table and grammar in
+// docs/generator-protocol.md so that a format change requires a new schema.
+/// The first eight bytes of every message encode this number in little-endian
+/// order. The generator and host must agree on it.
 pub const SCHEMA: u64 = 0xf827_fd7f_5852_bf94;
 
-/// A version of F# whose syntax tree a generator may ask for: each that has a
-/// published facade (`docs/ast-versioning-plan.md`).
+/// An F# version the host can use to parse a requested file. Each version
+/// has a published syntax tree API (see `docs/ast-versioning-plan.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[allow(missing_docs)]
 pub enum Language {
@@ -64,7 +69,7 @@ pub enum Language {
 }
 
 impl Language {
-    /// Every version, the earliest first.
+    /// All supported F# versions, oldest first.
     pub const ALL: [Language; 9] = [
         Language::V4_6,
         Language::V4_7,
@@ -77,7 +82,8 @@ impl Language {
         Language::V11_0,
     ];
 
-    /// The version as a project's `<LangVersion>` spells it: `9.0`.
+    /// Returns the version as it appears in a project's `<LangVersion>`,
+    /// for example `"9.0"` for [`Language::V9_0`].
     pub fn name(self) -> &'static str {
         match self {
             Language::V4_6 => "4.6",
@@ -93,35 +99,37 @@ impl Language {
     }
 }
 
-/// Something a generator cannot go on without.
+/// A request for information from the host.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Request {
-    /// The syntax tree of an F# file. The answer is a wire of `borzoi-syntax-wire`,
-    /// of the facade of `language`.
+    /// Parse an F# file. The host encodes the tree with `borzoi-syntax-wire`
+    /// for the requested language version.
     SyntaxTree {
-        /// The generator's name for the file. The project says which file it is.
+        /// The input name, such as `source`. The project maps it to a file.
         input: String,
-        /// The version of F# to read the file as.
+        /// Which version of F# to use when parsing the file.
         language: Language,
     },
 }
 
-/// What a generator is given.
+/// Everything the host supplies for one call to a generator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
-    /// The generator's own, which nothing between it and the project reads.
+    /// Parameters from the project. The host passes these bytes through unchanged.
     pub parameters: Vec<u8>,
-    /// Every answer so far, by its request.
+    /// The answer to each request from previous calls in this run.
     pub answers: BTreeMap<Request, Vec<u8>>,
 }
 
-/// What a generator gives back.
+/// The result of one call to a generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
-    /// It cannot go on without these: one, and the rest.
+    /// Ask the host to supply more answers and call again. Use
+    /// `Need(request, vec![])` for a single request or put additional
+    /// requests in the vector.
     Need(Request, Vec<Request>),
-    /// The file it generates, a wire of `borzoi-print-wire`.
+    /// Finish with a generated syntax tree encoded by `borzoi-print-wire`.
     Done(Vec<u8>),
-    /// It will not generate a file, for this reason.
+    /// End the run with a message explaining why generation failed.
     Refuse(String),
 }
