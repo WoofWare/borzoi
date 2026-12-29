@@ -4,8 +4,8 @@ use proptest::prelude::*;
 
 use super::*;
 
-/// Every frame `reader` holds, read until the stream ends or a read fails;
-/// and how that last read ended (`None` for the end of the stream).
+/// Returns the payload of every complete frame, followed by the error
+/// that stopped the reader. `None` means the stream ended between frames.
 fn read_all(reader: &mut impl Read) -> (Vec<Vec<u8>>, Option<FrameError>) {
     let mut frames = Vec::new();
     loop {
@@ -25,9 +25,8 @@ enum End {
     Oversize { length: u64 },
 }
 
-/// The reference reading of `bytes`, written without the codec: the
-/// frames, how the stream ends, and how many bytes have been consumed when
-/// it ends.
+/// Decodes frames independently of the codec. Returns the payloads, the
+/// reason decoding stopped and the number of bytes consumed.
 fn model(bytes: &[u8]) -> (Vec<Vec<u8>>, End, usize) {
     let mut frames = Vec::new();
     let mut at = 0;
@@ -56,8 +55,7 @@ fn model(bytes: &[u8]) -> (Vec<Vec<u8>>, End, usize) {
     }
 }
 
-/// The failure a [`Scripted`] reader's stream fails with: a broken pipe
-/// carrying this, naming where the stream failed.
+/// Position of the broken pipe that [`Scripted`] simulates.
 #[derive(Debug, PartialEq)]
 struct Failure {
     at: usize,
@@ -71,10 +69,9 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// A reader over `bytes` that hands over at most `chunk` bytes a read, is
-/// interrupted `interrupts` times before each read that succeeds, and, with
-/// `fail_at`, fails with a broken pipe carrying a [`Failure`] on every read
-/// once that many bytes have been handed over.
+/// Reads at most `chunk` bytes per call. Before each successful read,
+/// simulates `interrupts` interruptions. If `fail_at` is set, every read
+/// after that many bytes returns a broken pipe error containing [`Failure`].
 struct Scripted {
     bytes: Cursor<Vec<u8>>,
     chunk: usize,
@@ -117,8 +114,8 @@ impl Read for Scripted {
     }
 }
 
-/// A short payload length: every one up to 70, and those either side of
-/// where a second length byte is needed.
+/// Generates small lengths and lengths near the first value that
+/// needs two bytes.
 fn length() -> impl Strategy<Value = usize> {
     prop_oneof![
         6 => 0usize..=70,
@@ -134,9 +131,9 @@ fn payloads() -> impl Strategy<Value = Vec<Vec<u8>>> {
     proptest::collection::vec(payload(), 0..6)
 }
 
-/// The lengths either side of [`MOST`] and of each length byte the codec
-/// reads past it, which a header names in [`piece`].
-fn named_length() -> impl Strategy<Value = u32> {
+/// Generates lengths near the payload limit and near the first value
+/// that needs four bytes. Also includes the largest possible prefix.
+fn large_payload_length() -> impl Strategy<Value = u32> {
     prop::sample::select(vec![
         MOST as u32 - 1,
         MOST as u32,
@@ -148,18 +145,18 @@ fn named_length() -> impl Strategy<Value = u32> {
     ])
 }
 
-/// How many bytes a read hands over at most: a few, or all it is asked for.
+/// Chooses how many bytes a single read can return.
 fn chunk() -> impl Strategy<Value = usize> {
     prop_oneof![3 => 1usize..9, 1 => Just(usize::MAX)]
 }
 
-/// A piece of a stream: a well-formed frame, bytes that are not one, or a
-/// header naming a length at [`MOST`] or past it, with a few bytes after it.
+/// Generates a complete frame, arbitrary bytes, or a large length
+/// prefix followed by a few bytes.
 fn piece() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         6 => payload().prop_map(|payload| encode(&payload).unwrap()),
         1 => proptest::collection::vec(any::<u8>(), 0..8),
-        1 => (named_length(), proptest::collection::vec(any::<u8>(), 0..8)).prop_map(
+        1 => (large_payload_length(), proptest::collection::vec(any::<u8>(), 0..8)).prop_map(
             |(length, body)| {
                 let mut bytes = length.to_le_bytes().to_vec();
                 bytes.extend(body);
@@ -176,9 +173,8 @@ fn framed(payloads: &[Vec<u8>]) -> Vec<u8> {
         .collect()
 }
 
-/// `bytes` read through a reader of `chunk` and `interrupts` is what
-/// [`model`] reads: the same frames, the same ending, and the same number
-/// of bytes consumed, so nothing past an over-long frame's length.
+/// Compares the payloads, final error and number of bytes consumed with
+/// [`model`]. Even an oversized frame should consume its length prefix.
 fn check(bytes: &[u8], chunk: usize, interrupts: usize) -> Result<(), String> {
     let (want, want_end, consumed) = model(bytes);
     let mut reader = Scripted::new(bytes.to_vec(), chunk, interrupts, None);
@@ -186,7 +182,7 @@ fn check(bytes: &[u8], chunk: usize, interrupts: usize) -> Result<(), String> {
     if frames != want {
         let lengths = |frames: &[Vec<u8>]| frames.iter().map(Vec::len).collect::<Vec<_>>();
         return Err(format!(
-            "read frames of {:?} bytes, the model {:?}, or their bytes differ",
+            "payloads differ. Read lengths {:?}, expected {:?}",
             lengths(&frames),
             lengths(&want)
         ));
@@ -195,14 +191,14 @@ fn check(bytes: &[u8], chunk: usize, interrupts: usize) -> Result<(), String> {
         None => End::Eof,
         Some(FrameError::Truncated) => End::Truncated,
         Some(FrameError::Oversize { length }) => End::Oversize { length },
-        Some(FrameError::Io(e)) => return Err(format!("an I/O error from a sound stream: {e}")),
+        Some(FrameError::Io(e)) => return Err(format!("unexpected I/O error: {e}")),
     };
     if end != want_end {
-        return Err(format!("ended {end:?}, the model {want_end:?}"));
+        return Err(format!("stream ended with {end:?}, expected {want_end:?}"));
     }
     if reader.position() != consumed {
         return Err(format!(
-            "consumed {} bytes, the model {consumed}",
+            "consumed {} bytes, expected {consumed}",
             reader.position()
         ));
     }
@@ -212,11 +208,9 @@ fn check(bytes: &[u8], chunk: usize, interrupts: usize) -> Result<(), String> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
-    /// Any stream of short frames, bytes that are not frames, and headers
-    /// naming lengths at or over [`MOST`], cut anywhere, reads through any
-    /// chopping and interrupted reader as the reference decoder reads it.
+    /// Truncate the stream at an arbitrary byte and vary the size of each read.
     #[test]
-    fn any_stream_reads_as_the_model_reads_it(
+    fn short_and_interrupted_reads_match_the_reference_decoder(
         pieces in proptest::collection::vec(piece(), 0..6),
         cut in any::<prop::sample::Index>(),
         chunk in chunk(),
@@ -229,12 +223,10 @@ proptest! {
         }
     }
 
-    /// A stream that fails once `at` bytes have been read is
-    /// [`FrameError::Io`] holding the stream's own error, its [`Failure`]
-    /// included, after exactly the frames that ended at or before `at`;
-    /// wherever in a header or a payload `at` falls.
+    /// Fail the reader at any byte, even in a length prefix. Check that
+    /// the error still carries the byte offset from [`Failure`].
     #[test]
-    fn a_failing_stream_is_its_own_io_error_after_its_whole_frames(
+    fn read_preserves_complete_frames_and_the_original_io_error(
         payloads in payloads(),
         at in any::<prop::sample::Index>(),
         chunk in chunk(),
@@ -266,19 +258,15 @@ proptest! {
         );
     }
 
-    /// A frame is its payload's length, little-endian in four bytes, then
-    /// the payload.
     #[test]
-    fn a_frame_is_its_little_endian_length_then_its_payload(payload in payload()) {
+    fn encode_prefixes_each_payload_with_its_little_endian_length(payload in payload()) {
         let mut want = (payload.len() as u32).to_le_bytes().to_vec();
         want.extend(&payload);
         prop_assert_eq!(encode(&payload).unwrap(), want);
     }
 
-    /// Any length over [`MOST`] is [`FrameError::Oversize`], naming that
-    /// length, with none of the payload read.
     #[test]
-    fn a_length_over_the_most_is_refused_unread(length in (MOST as u32 + 1)..) {
+    fn read_rejects_oversized_frames_before_reading_the_payload(length in (MOST as u32 + 1)..) {
         let mut bytes = length.to_le_bytes().to_vec();
         bytes.extend(b"payload");
         let mut reader = Cursor::new(bytes);
@@ -291,10 +279,9 @@ proptest! {
     }
 }
 
-/// A frame's length is written low byte first, each of the three bytes a
-/// length up to [`MOST`] can need in its place.
+/// Check the byte order for lengths that need one, two or three bytes.
 #[test]
-fn each_length_byte_is_written_low_byte_first() {
+fn encode_writes_the_low_byte_of_the_length_first() {
     assert_eq!(encode(b"abc").unwrap(), b"\x03\x00\x00\x00abc");
     assert_eq!(encode(b"").unwrap(), b"\x00\x00\x00\x00");
     for (length, header) in [
@@ -308,10 +295,8 @@ fn each_length_byte_is_written_low_byte_first() {
     }
 }
 
-/// A payload of [`MOST`] bytes is framed; one of a byte more is refused,
-/// naming its length.
 #[test]
-fn a_payload_over_the_most_is_refused() {
+fn encode_accepts_the_maximum_payload_and_rejects_one_extra_byte() {
     assert!(encode(&vec![0; MOST]).is_ok());
     assert!(matches!(
         encode(&vec![0; MOST + 1]),
@@ -319,25 +304,22 @@ fn a_payload_over_the_most_is_refused() {
     ));
 }
 
-/// A payload whose bytes are not all alike, `n` of them.
+/// Returns `n` bytes with values that repeat every 251 bytes.
 fn patterned(n: usize) -> Vec<u8> {
     (0..n).map(|i| (i % 251) as u8).collect()
 }
 
-/// Each way a stream can end, at each side of each boundary of a length
-/// and of [`MOST`], reads as the reference decoder reads it; with the
-/// reader handing over a few bytes or everything, interrupted or not. Each
-/// frame the streams are built from is first checked to be its payload's
-/// length, little-endian, then the payload, so the model reads what was
-/// meant to be framed.
+/// Check lengths close to the payload limit and to each point where an
+/// extra length byte becomes necessary. Include truncated frames and
+/// oversized prefixes. Repeat with short reads and interruptions.
 #[test]
-fn the_pinned_streams_read_as_the_model_reads_them() {
+fn boundary_cases_match_the_reference_decoder() {
     let frame = |n: usize| {
         let payload = patterned(n);
         let framed = encode(&payload).unwrap();
         let mut want = (n as u32).to_le_bytes().to_vec();
         want.extend(&payload);
-        assert!(framed == want, "a payload of {n} bytes is framed wrongly");
+        assert!(framed == want, "incorrect frame for a payload of {n} bytes");
         framed
     };
     let header = |n: u32| n.to_le_bytes().to_vec();

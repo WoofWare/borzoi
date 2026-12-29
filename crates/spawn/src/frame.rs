@@ -1,33 +1,44 @@
-//! Length-prefixed frames: a payload's length as a `u32`, little-endian, then
-//! its bytes, at most [`MOST`] of them.
+//! Each message starts with four bytes giving the payload length as a
+//! little-endian `u32`. The payload follows and may contain up to [`MOST`]
+//! bytes. [`crate::ResidentChild`] uses this format in both directions.
 //!
-//! [`read`] is the inverse of [`encode`] on every sequence of frames
-//! `encode` produces, however the reader splits or interrupts its reads, and
-//! declines everything else: a stream that ends inside a frame is
-//! [`FrameError::Truncated`], a frame naming a length over [`MOST`] is
-//! [`FrameError::Oversize`] with its payload unread, and a stream that fails
-//! is [`FrameError::Io`].
+//! For example, a child could send a three-byte reply followed by an
+//! empty reply. [`read`] distinguishes the empty reply from the end of
+//! the stream.
+//!
+//! ```
+//! use borzoi_spawn::frame::{encode, read};
+//!
+//! let mut bytes = encode(b"abc").unwrap();
+//! assert_eq!(bytes, b"\x03\x00\x00\x00abc");
+//! bytes.extend(encode(b"").unwrap());
+//!
+//! let mut stream = bytes.as_slice();
+//! assert_eq!(read(&mut stream).unwrap(), Some(b"abc".to_vec()));
+//! assert_eq!(read(&mut stream).unwrap(), Some(Vec::new()));
+//! assert_eq!(read(&mut stream).unwrap(), None);
+//! ```
 
 use std::fmt;
 use std::io::{self, Read};
 
-/// The bytes a frame spends on its length.
+/// Number of bytes in the length prefix.
 pub const LENGTH_BYTES: usize = 4;
 
-/// The most bytes a frame's payload holds.
+/// Maximum payload size in bytes, excluding the length prefix.
 pub const MOST: usize = 1 << 20;
 
-/// Why a frame cannot be read or written.
+/// Why [`encode`] or [`read`] failed.
 #[derive(Debug)]
 pub enum FrameError {
-    /// The stream ended inside a frame.
+    /// The stream ended partway through the length prefix or the payload.
     Truncated,
-    /// The payload, or the length a frame names, is over [`MOST`].
+    /// The payload length exceeds [`MOST`] bytes.
     Oversize {
-        /// The payload's length, or the length the frame names.
+        /// Number of bytes supplied to [`encode`] or declared in the prefix.
         length: u64,
     },
-    /// The stream failed.
+    /// The reader returned an I/O error.
     Io(io::Error),
 }
 
@@ -45,8 +56,8 @@ impl fmt::Display for FrameError {
 
 impl std::error::Error for FrameError {}
 
-/// `payload` framed: its length, then its bytes; or
-/// [`FrameError::Oversize`] where it holds more than [`MOST`] bytes.
+/// Prefixes `payload` with its length in bytes.
+/// Returns [`FrameError::Oversize`] if `payload` exceeds [`MOST`] bytes.
 pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
     if payload.len() > MOST {
         return Err(FrameError::Oversize {
@@ -60,9 +71,17 @@ pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
     Ok(out)
 }
 
-/// The next frame's payload from `reader`; `None` where the stream ends
-/// before a frame begins; or why not. A frame naming a length over
-/// [`MOST`] is [`FrameError::Oversize`], and its payload is left unread.
+/// Reads one frame and returns its payload. Returns `Ok(None)` if the
+/// stream ends before the next frame starts. A frame with a length of
+/// zero gives `Ok(Some(Vec::new()))`.
+///
+/// # Errors
+///
+/// If the stream ends partway through a frame, returns
+/// [`FrameError::Truncated`]. If the length exceeds [`MOST`], returns
+/// [`FrameError::Oversize`] without reading any of the payload.
+/// Retries interrupted reads and returns other I/O errors as
+/// [`FrameError::Io`].
 pub fn read(reader: &mut impl Read) -> Result<Option<Vec<u8>>, FrameError> {
     let mut length = [0; LENGTH_BYTES];
     match fill(reader, &mut length)? {
@@ -83,8 +102,8 @@ pub fn read(reader: &mut impl Read) -> Result<Option<Vec<u8>>, FrameError> {
     Ok(Some(payload))
 }
 
-/// Read into `buffer` until it is full or the stream ends; how many bytes
-/// were read.
+/// Fills `buffer` or stops at the end of the stream. Returns the number
+/// of bytes read.
 fn fill(reader: &mut impl Read, buffer: &mut [u8]) -> Result<usize, FrameError> {
     let mut filled = 0;
     while filled < buffer.len() {
