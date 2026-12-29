@@ -1162,6 +1162,35 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
+/// The renderer appends one list of bare type parameters to the whole
+/// declaring path. Angle brackets in quoted identifiers belong to the name.
+/// FCS's full name can instead contain arbitrary instantiated argument types.
+fn displayed_parent_arity(parent: &str) -> Option<usize> {
+    let mut rest = parent;
+    while let Some(i) = rest.find(['`', '<', '>']) {
+        rest = &rest[i..];
+        if let Some(quoted) = rest.strip_prefix("``") {
+            rest = quoted.split_once("``")?.1;
+            continue;
+        }
+        let parameters = rest.strip_prefix('<')?.strip_suffix('>')?;
+        let mut arity = 0;
+        for parameter in parameters.split(", ") {
+            let name = parameter.strip_prefix('\'')?;
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '\''))
+            {
+                return None;
+            }
+            arity += 1;
+        }
+        return Some(arity);
+    }
+    Some(0)
+}
+
 /// Only the paragraph immediately after the head can supply the declaring
 /// context. We do not grade additional or misplaced parents in later paragraphs.
 fn assembly_parent(paragraph: Option<&str>, member: bool) -> Result<Option<&str>, String> {
@@ -1313,6 +1342,16 @@ fn grade_hover(
     if member && context.is_none() {
         return Err(format!(
             "the assembly member {first:?} has no declaring type"
+        ));
+    }
+    // The innermost entity already counts inherited parameters.
+    if member
+        && let Some(parent) = context
+        && let Some((_, expected)) = u.declaring.as_ref().and_then(|d| d.path.last())
+        && displayed_parent_arity(parent) != Some(*expected)
+    {
+        return Err(format!(
+            "the hover {first:?} in {parent:?} needs {expected} declaring type parameters"
         ));
     }
     if let (Some(context), Some(full_name)) = (context, u.full_name.as_deref()) {
@@ -2285,6 +2324,72 @@ mod tests {
         match grade_hover(&copy, 0, u, 0, &hover)? {
             (Outcome::Described, TypeGrade::Final(verdict)) => Ok(verdict),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn assembly_member_parents_match_the_declaring_arity() {
+        let parent = "System.Collections.Immutable.ImmutableArray";
+        for (head, kind) in [
+            ("static val Empty: ImmutableArray<'T>", "field"),
+            ("static member Empty: unit -> int", "member"),
+        ] {
+            for (expected, arguments) in ["", "<Map<int, string>>", "<int, string>"]
+                .iter()
+                .enumerate()
+            {
+                let full_name = format!("{parent}{arguments}.Empty");
+                for full in [Some(full_name.as_str()), None] {
+                    let mut u = assembly_use("Empty", kind, full);
+                    u.declaring = Some(crate::DeclaringEntity {
+                        namespace: vec!["System".into(), "Collections".into(), "Immutable".into()],
+                        path: vec![("ImmutableArray".into(), expected)],
+                        is_constructor: false,
+                    });
+                    for (shown, suffix) in ["", "<'T>", "<'T, 'U>"].iter().enumerate() {
+                        let body = format!("`{head}`\n\nin `{parent}{suffix}`");
+                        assert_eq!(
+                            try_assembly_hover(&u, &body).is_ok(),
+                            shown == expected,
+                            "{body:?} against {full:?} with arity {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_parents_show_inherited_parameters_once_after_the_quoted_name() {
+        let mut u = assembly_use("X", "field", None);
+        u.declaring = Some(crate::DeclaringEntity {
+            namespace: vec![],
+            path: vec![("Outer`1".into(), 1), ("Inner<A,B>`1".into(), 2)],
+            is_constructor: false,
+        });
+        let grade = |suffix: &str| {
+            try_assembly_hover(
+                &u,
+                &format!("`static val X: int`\n\nin ``` Outer.``Inner<A,B>``{suffix} ```"),
+            )
+        };
+        assert!(grade("<'T, 'U>").is_ok());
+        for suffix in [
+            "",
+            "<'T>",
+            "<'T, 'U, 'V>",
+            "<>",
+            "<'T, >",
+            "<'T, '>",
+            "<T, U>",
+            "<'T,, 'U>",
+            "<'T, 'U",
+            "<'T, 'U> extra",
+            "<'T><'U>",
+            "<'T, 'U>.Inner",
+            "<'T, 'U>>",
+        ] {
+            assert!(grade(suffix).is_err(), "{suffix:?}");
         }
     }
 
