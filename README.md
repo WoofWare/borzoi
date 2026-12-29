@@ -47,6 +47,8 @@ If your `dotnet` is a shim (asdf, mise, a Nix wrapper, and so on), set `DOTNET_R
 
 The primary design goal is speed, which is why I'm not using .NET and the F# Compiler Service.
 
+[Performance measurements](docs/performance.md) break down the work in the parser, name resolution, inference, Doggerel and the LSP, with commands to repeat the benchmarks.
+
 ### Parser
 
 The benchmark parses the entire `dotnet/fsharp` repo (that is, it converts every `.fs`, `.fsi`, and `.fsx` file into an untyped syntax tree), which comes to 42.3MB of code.
