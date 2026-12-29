@@ -9,8 +9,8 @@
 //! document NuGet refuses that we accept, each shows up as a violation.
 //!
 //! Non-vacuity comes from two places: the hand cases pin which documents must
-//! *commit* (not merely agree), and the generator requires every mutation kind
-//! to have produced at least one agreement.
+//! *commit* (not merely agree), and each mutation must exercise its contract
+//! on its own, changing the submitted document.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1311,8 +1311,8 @@ fn hand_cases() {
 }
 
 /// Random mutations of the two templates, each held to certain-implies-exact.
-/// Every mutation kind must have produced at least one agreement, or the
-/// generator is only exercising declines. `BORZOI_DGSPEC_DIFF_CASES` and
+/// Each mutation must agree at least once except an exact duplicate key,
+/// which the reader always declines. `BORZOI_DGSPEC_DIFF_CASES` and
 /// `BORZOI_DGSPEC_DIFF_SEED` widen or move the run.
 #[test]
 fn mutated_specs_are_read_as_nuget_reads_them() {
@@ -1328,24 +1328,32 @@ fn mutated_specs_are_read_as_nuget_reads_them() {
     let mut rng = SplitMix64(seed);
     let mut oracles = Oracles::spawn();
     let mut census: BTreeMap<(Mutation, Outcome), usize> = BTreeMap::new();
+    let mut combined: BTreeMap<Outcome, usize> = BTreeMap::new();
+    let mut unchanged = 0;
     let mut violations: Vec<(String, String)> = Vec::new();
 
     for _ in 0..cases {
-        let mut doc = rng.pick(&templates).clone();
+        let original = rng.pick(&templates);
+        let mut doc = original.clone();
         let first = *rng.pick(MUTATIONS);
         mutate(&mut rng, &mut doc, first);
-        if rng.below(3) == 0 {
-            let second = *rng.pick(MUTATIONS);
+        let second = (rng.below(3) == 0).then(|| *rng.pick(MUTATIONS));
+        if let Some(second) = second {
             mutate(&mut rng, &mut doc, second);
         }
+        // Compare the wire text, which preserves repeated keys.
         let text = doc.text();
         match grade(&mut oracles, &text) {
+            Ok(_) if text == original.text() => unchanged += 1,
+            Ok((outcome, _)) if second.is_some() => *combined.entry(outcome).or_default() += 1,
             Ok((outcome, _)) => *census.entry((first, outcome)).or_default() += 1,
-            Err(violation) => violations.push((format!("{first:?}: {violation}"), text)),
+            Err(violation) => {
+                violations.push((format!("{first:?}, {second:?}: {violation}"), text))
+            }
         }
     }
 
-    eprintln!("dgspec mutation census (first mutation, outcome): {census:?}");
+    eprintln!("dgspec single edits {census:?}, combined {combined:?}, unchanged {unchanged}");
     assert!(
         violations.is_empty(),
         "{} of {cases} mutated specs read differently from NuGet:\n{}",
@@ -1353,9 +1361,16 @@ fn mutated_specs_are_read_as_nuget_reads_them() {
         by_kind(&violations)
     );
     for mutation in MUTATIONS {
+        let required = if *mutation == Mutation::Duplicate {
+            // NuGet can load repeated keys. The typed reader must decline them.
+            assert!(!census.contains_key(&(*mutation, Outcome::Agree)));
+            Outcome::DeclinedLoadable
+        } else {
+            Outcome::Agree
+        };
         assert!(
-            census.contains_key(&(*mutation, Outcome::Agree)),
-            "no {mutation:?} mutation produced an agreement: the generator is only exercising declines"
+            census.contains_key(&(*mutation, required)),
+            "no single {mutation:?} edit changed the input and produced {required:?}"
         );
     }
 }
