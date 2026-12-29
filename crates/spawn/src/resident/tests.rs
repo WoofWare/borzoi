@@ -1,6 +1,5 @@
-//! [`ResidentChild`] over fake children: `cat` echoes every frame back, so
-//! it is a lock-step server whose every response is its request, and `sh`
-//! scripts answer with frames of their own or misbehave.
+//! `cat` echoes each request. Shell scripts let us send different replies
+//! and simulate a child that stops reading or sends an invalid frame.
 #![cfg(unix)]
 
 use std::process::Command;
@@ -9,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::status_serialised;
 
-/// Whether the process `id` is still there (`kill -0`).
+/// Checks whether the process still exists with `kill -0`.
 fn alive(id: u32) -> bool {
     status_serialised(Command::new("kill").arg("-0").arg(id.to_string()))
         .expect("kill runs")
@@ -24,27 +23,24 @@ fn sh(script: &str) -> Command {
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
-/// Longer than any failure below takes on a loaded machine, and shorter
-/// than [`MOST_DEADLINE`] and than the `sleep` with which each fixture
-/// outlives its failure, so a wait that runs to either overruns it.
+/// The test should observe a failure within this time, even under load.
+/// The child sleeps longer so that waiting for it to exit fails the test.
 const PROMPT: Duration = Duration::from_secs(30);
 
-/// How long each fixture outlives the failure it causes, in seconds:
-/// longer than [`PROMPT`].
+/// How many seconds the child sleeps if we fail to kill it.
 const OUTLIVE: &str = "120";
 
-/// Why `asked` failed; it panics where `asked` is a response.
+/// Returns the failure message and panics if the request succeeded.
 fn reason(asked: Result<(ResidentChild, Vec<u8>), ResidentFailure>) -> String {
     match asked {
-        Ok((_, response)) => panic!("a response, {response:?}, where a failure was due"),
+        Ok((_, response)) => panic!("expected the request to fail, got {response:?}"),
         Err(ResidentFailure(why)) => why,
     }
 }
 
-/// Each request is answered by the next response, in order, for as many
-/// requests as are asked, empty and [`frame::MOST`]-sized ones included.
+/// Include empty requests and requests as large as [`frame::MOST`].
 #[test]
-fn a_child_answers_each_request_in_turn() {
+fn cat_echoes_requests_in_order() {
     let mut child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let requests: Vec<Vec<u8>> = (0..40)
         .map(|i| match i % 4 {
@@ -60,11 +56,10 @@ fn a_child_answers_each_request_in_turn() {
     }
 }
 
-/// A response is the child's own frame, not the request: a child that
-/// reads each 8-byte framed request whole (`dd`, a byte at a time, so it
-/// reads no further) and answers `one`, then `two`, is answered so.
+/// Each request is eight bytes including the length prefix. Read exactly
+/// one request at a time so that `dd` leaves the next one in the pipe.
 #[test]
-fn a_response_is_what_the_child_wrote() {
+fn identical_requests_can_have_different_responses() {
     let read_request = "dd bs=1 count=8 >/dev/null 2>&1";
     let script = format!(
         r"{read_request}; printf '\003\000\000\000one'; {read_request}; printf '\003\000\000\000two'; sleep {OUTLIVE}"
@@ -76,11 +71,9 @@ fn a_response_is_what_the_child_wrote() {
     assert_eq!(response, b"two");
 }
 
-/// A child that reads its request and answers nothing is killed once the
-/// deadline passes, and not before. That each wait is what is left of the
-/// one deadline when it begins is `budget`'s tests'.
+/// The child reads the request and never replies.
 #[test]
-fn a_wedged_child_is_killed_at_the_deadline() {
+fn a_silent_child_is_killed_at_the_deadline() {
     let child = ResidentChild::spawn(sh("cat >/dev/null")).unwrap();
     let id = child.id();
     let started = Instant::now();
@@ -93,11 +86,10 @@ fn a_wedged_child_is_killed_at_the_deadline() {
     assert!(!alive(id), "the wedged child was not killed");
 }
 
-/// A child that never reads its request, so that writing it blocks, is
-/// killed once the deadline passes: the deadline bounds the write too, and
-/// a response the child has already written does not stand in for it.
+/// The child sends a reply without reading the request. The request
+/// is large enough to fill the pipe and block the writer.
 #[test]
-fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
+fn the_deadline_applies_to_a_blocked_write_even_if_a_response_is_ready() {
     let script = format!(r"printf '\000\000\000\000'; sleep {OUTLIVE}");
     let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
@@ -111,19 +103,15 @@ fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
     assert!(!alive(id), "the child was not killed");
 }
 
-/// A child that reads its request and ends without responding is a
-/// failure, not a response.
 #[test]
-fn a_child_that_ends_gives_no_response() {
+fn a_child_that_exits_without_replying_causes_an_error() {
     let child = ResidentChild::spawn(sh("head -c 12 >/dev/null")).unwrap();
     let asked = child.ask(b"anything", DEADLINE);
     assert_eq!(reason(asked), "the child ended before responding");
 }
 
-/// A response naming more than a frame holds fails, and so does one cut
-/// short; the child, still running, is killed either way.
 #[test]
-fn a_response_over_the_most_or_cut_short_fails() {
+fn oversized_and_truncated_replies_cause_the_child_to_be_killed() {
     for (script, why) in [
         (
             format!(r"read -r _; printf '\001\000\020\000'; sleep {OUTLIVE}"),
@@ -145,10 +133,8 @@ fn a_response_over_the_most_or_cut_short_fails() {
     }
 }
 
-/// A request over what a frame holds fails as too long, and the child is
-/// killed.
 #[test]
-fn a_request_over_the_most_fails() {
+fn an_oversized_request_causes_the_child_to_be_killed() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
     let asked = child.ask(&vec![0; frame::MOST + 1], DEADLINE);
@@ -159,10 +145,9 @@ fn a_request_over_the_most_fails() {
     assert!(!alive(id), "the child was not killed");
 }
 
-/// A deadline of [`MOST_DEADLINE`] is taken; one a nanosecond over it
-/// fails, and the child is killed.
+/// Check [`MOST_DEADLINE`] itself before trying a larger value.
 #[test]
-fn a_deadline_over_the_most_fails() {
+fn a_timeout_one_nanosecond_over_the_limit_kills_the_child() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
     let (child, response) = child.ask(b"any", MOST_DEADLINE).unwrap();
@@ -176,10 +161,9 @@ fn a_deadline_over_the_most_fails() {
     assert!(!alive(id), "the child was not killed");
 }
 
-/// A child that responds and then stops reading has not been asked the
-/// whole request: the request fails, though a response came first.
+/// The child sends a response and then closes stdin without reading it.
 #[test]
-fn a_request_not_written_whole_fails() {
+fn a_reply_cannot_hide_a_failed_write() {
     let script = format!(r"printf '\000\000\000\000'; sleep 0.3; exec 0<&-; sleep {OUTLIVE}");
     let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
@@ -195,12 +179,10 @@ fn a_request_not_written_whole_fails() {
     assert!(!alive(id), "the child was not killed");
 }
 
-/// A child is killed when it is dropped, promptly, one that ignores
-/// `SIGTERM` and does not end when its input does included: that child has
-/// answered a request first, so it ignores the signal by the time it is
-/// dropped.
+/// The second child replies after setting its signal handler. By the
+/// time we drop the handle, we know the child ignores `SIGTERM`.
 #[test]
-fn a_dropped_child_is_killed() {
+fn dropping_the_handle_kills_the_child_even_if_it_ignores_sigterm() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
     assert!(alive(id));

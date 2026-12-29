@@ -42,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       cst: ${{ steps.filter.outputs.cst }}
+      generator: ${{ steps.filter.outputs.generator }}
       msbuild: ${{ steps.filter.outputs.msbuild }}
       assembly: ${{ steps.filter.outputs.assembly }}
       lsp: ${{ steps.filter.outputs.lsp }}
@@ -259,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Build whenever any fcs-dump-consuming test might run. The union here is
-      # the union of every consuming job's gate: test-cst, test-print, test-assembly,
+      # the union of every consuming job's gate: test-cst (including Doggerel), test-print, test-assembly,
       # test-sema and test-sema-sweeps, and test-lsp and test-lsp-sweeps (whose
       # gate pulls in msbuild + sidecar via lsp's deps). test-msbuild/test-nuget/test-astgen/test-spawn/test-oracle-harness
       # do NOT invoke fcs-dump. If you add a gate to a consuming job, mirror it.
@@ -267,6 +268,7 @@ jobs:
         id: gate
         run: |
           if [[ "${{ needs.changes.outputs.cst }}" == "true" || \
+                "${{ needs.changes.outputs.generator }}" == "true" || \
                 "${{ needs.changes.outputs.msbuild }}" == "true" || \
                 "${{ needs.changes.outputs.assembly }}" == "true" || \
                 "${{ needs.changes.outputs.lsp }}" == "true" || \
@@ -387,6 +389,9 @@ jobs:
 # oracle fails in an hour and a half rather than burning the 6-hour default.
     timeout-minutes: 90
     steps:
+      # Doggerel's tests run in the ordinary cst suite. Keep both panic
+      # sweeps too: layout-perturbation draws snippets from those tests.
+      # A parser, oracle or workspace change always runs every sweep.
       - name: Check gate
         id: gate
         run: |
@@ -394,6 +399,11 @@ jobs:
                 "${{ needs.changes.outputs.fcs }}" == "true" || \
                 "${{ needs.changes.outputs.workspace }}" == "true" ]]; then
             echo "Gate passed — running cst tests."
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ needs.changes.outputs.generator }}" == "true" ]]; then
+            echo "Generator change — running the ordinary cst tests and panic sweeps."
+            echo "full=false" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No relevant changes — skipping cst tests."
@@ -439,7 +449,7 @@ jobs:
 
       - name: Test cst crate
         if: steps.gate.outputs.run == 'true'
-        # `test-print` runs what this skips, the printer's oracle.
+        # The printer's oracle belongs to `test-print`.
         env:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
           BORZOI_FCS_DUMP_LEGACY: ${{ runner.temp }}/fcs-dump-legacy-bundle/fcs-dump-legacy
@@ -459,7 +469,7 @@ jobs:
           nix develop --command cargo test --profile gate -p borzoi-cst --test all --no-run
 
       - name: Gate on the parser corpus sweeps
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # `stats.yml` sweeps this same corpus and publishes the divergence
         # buckets, but a series only records: nothing asserts on it at a
         # decision point. These are the gated halves — the lossless round-trip
@@ -480,7 +490,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh parser-corpus parser-corpus-diff feature-gates version-dependence
 
       - name: Gate on parser recovery under deliberate damage
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # The corpus above is well-formed, so it grades recovery only on the
         # files that are broken on purpose. This manufactures the broken state
         # an editor buffer is in: delete one token (or the member name after a
@@ -496,7 +506,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh recovery
 
       - name: Grade the lex filter over declaration sequences
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # The declaration-sequence grid grades parse verdicts in the ordinary
         # suite, and a verdict can agree with FCS on a token stream that does
         # not. This grades the same cells' lex-filter streams and FS0058s
@@ -507,7 +517,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh decl-sequence-streams
 
       - name: Hold the syntax table to rowan over the corpus
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # `SyntaxNode` is a flat preorder table behind rowan's red-tree API
         # (docs/flat-syntax-tree-plan.md). The ordinary suite holds every
         # method to rowan's exhaustively over short generated sources; this
@@ -516,7 +526,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh flat-tree
 
       - name: Hold every per-version facade to the union over the corpus
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # The ordinary suite reads fixtures and a sample of the corpus through
         # every facade; this reads every corpus file, parsed at a version each
         # facade serves, and requires every facade accessor to run on some
@@ -524,7 +534,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh facade-properties
 
       - name: Hold the wire form of every published facade to it over the corpus
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # The ordinary suite writes and reads a sample of the corpus; this does
         # every file, at every published version, and asks each accessor of each
         # node on both sides.
@@ -553,7 +563,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh layout-perturbation
 
       - name: Hold the lex filter's columns to UTF-16 units over the corpus
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # FCS counts a column in UTF-16 code units. Respelling every
         # identifier's last letter as `é` keeps every such column and adds a
         # byte, so the filter's tokens and offside diagnostics must not move;
@@ -563,7 +573,7 @@ jobs:
         run: bash tools/ci/corpus-sweeps.sh utf16-width
 
       - name: Hold the lexer's identifier classes to FCS over the whole BMP
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.full == 'true'
         # Every non-ASCII BMP character, before and after an identifier's
         # letter, through FCS's raw and parser-facing token streams. The normal
         # suite grades a character of each general category.
@@ -576,8 +586,8 @@ jobs:
         run: bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The printer's oracle is in `borzoi-cst`'s test binary, beside the FCS harness
-  # it needs, and lowers texts through our parser. So this job has test-cst's
-  # gate, and test-cst skips the tests this one runs.
+  # it needs, and lowers texts through our parser. It runs on the same changes
+  # as the full cst suite, and test-cst skips the tests this one runs.
   test-print:
     name: Test print
     needs: [changes, fcs-dump]

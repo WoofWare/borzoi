@@ -292,16 +292,11 @@ impl Prescan {
             if let Some(name) = nm.long_id().and_then(|li| li.idents().last()) {
                 p.own_module_simple_names.insert(id_text(&name).to_string());
             }
-        }
-        // The type/exception names declared **directly inside an `[<AutoOpen>]`
-        // module** (AO-2): an in-file attribute hit for one of these must defer —
-        // the auto-open import contests it positionally in FCS, across blocks the
-        // block-scoped shadow set cannot see. Direct children only: a nested
-        // plain module's types are not bare-visible through the auto-open, and a
-        // nested auto-open module is itself a `NestedModuleDecl` this descendants
-        // walk visits. Like every pre-scan above, file-global and
-        // order-independent by design.
-        for nm in file.syntax().descendants_of::<NestedModuleDecl>() {
+            // An in-file attribute hit on a type or exception declared
+            // directly inside an [<AutoOpen>] module must defer (AO-2).
+            // The import contests it across blocks the block-scoped shadow
+            // set cannot see. A nested plain module's types are not imported,
+            // and this walk visits each nested auto-open module in turn.
             if !attrs_auto_open(nm.attributes()) {
                 continue;
             }

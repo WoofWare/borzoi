@@ -1,4 +1,5 @@
-//! Every look at the disk that the command takes, and every change that it makes there.
+//! Doggerel uses this module to read the manifest and its inputs, check existing
+//! outputs and write generated files.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -6,18 +7,30 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-/// The disk. Whoever uses it is told before each time that it is touched, which is how a test
-/// has another program change it between any two.
+/// Filesystem access for a single Doggerel run.
+///
+/// A test can use `before_each` to reproduce a race between two Doggerel runs.
+/// For example, what happens if both runs try to create the same output directory?
+///
+/// 1. The first run checks for the directory and finds that it doesn't exist.
+/// 2. Just before calling `fs::create_dir`, the first run calls `before_each`.
+///    The callback runs Doggerel again on the same manifest. The second run
+///    creates the directory and finishes before the callback returns.
+/// 3. The first run resumes and tries to create the directory.
+///    [`Self::make_directory`] treats the resulting `AlreadyExists` error as success.
+///
+/// The test picks a call number in advance. The callback counts its calls
+/// and starts the second run only on that call.
 pub struct Disk<'a> {
     before_each: &'a dyn Fn(),
 }
 
-/// What is at a path, following no link.
+/// The type of a directory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     File,
     Directory,
-    /// A link, whatever it leads to, or a pipe or the like.
+    /// Symlinks (including broken ones), named pipes and other special files.
     Other,
 }
 
@@ -26,7 +39,8 @@ impl<'a> Disk<'a> {
         Disk { before_each }
     }
 
-    /// What is at `path`, or `None` if nothing is.
+    /// Returns the entry type at `path`, or `None` if the entry is missing.
+    /// If the entry is a symlink, this returns [`Kind::Other`] without following it.
     pub fn kind(&self, path: &Path) -> io::Result<Option<Kind>> {
         (self.before_each)();
         match fs::symlink_metadata(path) {
@@ -38,7 +52,8 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// The names of what is in the directory at `path`, in order, each as it is spelt there.
+    /// Returns a sorted list of names in the directory at `path`. Each name
+    /// has its original spelling, even on a case-insensitive filesystem.
     pub fn names(&self, path: &Path) -> io::Result<Vec<OsString>> {
         (self.before_each)();
         let names = fs::read_dir(path)?.map(|entry| Ok(entry?.file_name()));
@@ -47,35 +62,46 @@ impl<'a> Disk<'a> {
         Ok(names)
     }
 
-    /// The contents of the file that `path` leads to. Anything else is an error, since reading
-    /// a pipe may never end.
+    /// Follows symlinks and reads the file. Returns an error if `path` resolves
+    /// to anything other than a regular file.
     pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        // Check the file type before opening it. Opening a named pipe for
+        // reading can block indefinitely.
         (self.before_each)();
         if !fs::metadata(path)?.is_file() {
-            return Err(io::Error::other("it is not a file"));
+            return Err(io::Error::other("expected a regular file"));
         }
         (self.before_each)();
         fs::read(path)
     }
 
-    /// Where `path` leads, if that is in `directory`, however either is spelt: a system may
-    /// take several names for one.
+    /// If `path` resolves to an entry inside `directory`, returns the entry's
+    /// canonical path. The check follows symlinks in both paths and works even
+    /// when the two paths use different names for the same directory.
+    ///
+    /// If `path` doesn't exist, we return an error. If `path` exists but
+    /// `directory` is missing, we return `None`. We also return `None` for
+    /// `directory` itself and for anything outside it.
     pub fn inside(&self, path: &Path, directory: &Path) -> io::Result<Option<PathBuf>> {
         (self.before_each)();
-        let real = fs::canonicalize(path)?;
-        let Some(directory) = self.identity(directory)? else {
+        let canonical_path = fs::canonicalize(path)?;
+        let Some(directory_id) = self.device_and_inode(directory)? else {
             return Ok(None);
         };
-        for above in real.ancestors().skip(1) {
-            if self.identity(above)? == Some(directory) {
-                return Ok(Some(real));
+        // On a case-insensitive filesystem, Gen and gen can name the same
+        // output directory. Compare each ancestor's device and inode numbers
+        // with those of the output directory so we recognise either spelling.
+        for ancestor in canonical_path.ancestors().skip(1) {
+            if self.device_and_inode(ancestor)? == Some(directory_id) {
+                return Ok(Some(canonical_path));
             }
         }
         Ok(None)
     }
 
-    /// Which directory or file `path` leads to, or `None` if it leads to nothing.
-    fn identity(&self, path: &Path) -> io::Result<Option<(u64, u64)>> {
+    /// Follows symlinks and returns the device and inode numbers, or `None`
+    /// if the target doesn't exist.
+    fn device_and_inode(&self, path: &Path) -> io::Result<Option<(u64, u64)>> {
         (self.before_each)();
         match fs::metadata(path) {
             Ok(metadata) => Ok(Some((metadata.dev(), metadata.ino()))),
@@ -84,22 +110,27 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// Makes the directory `path`, if nothing is there, which its owner may use.
+    /// Creates the output directory with read, write and search permissions for its owner.
+    ///
+    /// Treats `AlreadyExists` as success without checking the existing entry's
+    /// type or changing its permissions.
     pub fn make_directory(&self, path: &Path) -> io::Result<()> {
         (self.before_each)();
         match fs::create_dir(path) {
+            // Another run may have created the directory since we checked.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(error) => Err(error),
-            Ok(()) => self.let_its_owner(path, 0o700),
+            Ok(()) => self.ensure_owner_permissions(path, 0o700),
         }
     }
 
-    /// Gives the owner of what is at `path` the permissions `mode`, which a umask may have kept from it: a
-    /// check has to read what is written. It has them all but always, and then is not touched,
-    /// since not every disk keeps permissions.
-    fn let_its_owner(&self, path: &Path, mode: u32) -> io::Result<()> {
+    /// Adds any missing owner permissions in `mode` and preserves the other bits.
+    fn ensure_owner_permissions(&self, path: &Path, mode: u32) -> io::Result<()> {
+        // A restrictive umask can prevent doggerel --check from reading the
+        // files we just generated.
         (self.before_each)();
         let mut permissions = fs::symlink_metadata(path)?.permissions();
+        // Avoid unnecessary chmod calls. Some filesystems don't support them.
         if permissions.mode() & mode == mode {
             return Ok(());
         }
@@ -107,31 +138,35 @@ impl<'a> Disk<'a> {
         fs::set_permissions(path, permissions)
     }
 
-    /// Makes `text` what the file `name` in `directory` holds, whole or not at all: it is
-    /// written beside it, and takes its name. Two that do so at once each leave a whole file.
+    /// Writes `text` to `directory/name` atomically. Readers never see a partial
+    /// file at that path, even when two runs update the same output.
     ///
-    /// It is not made sure to be on the disk itself, which takes longer than all the rest: what
-    /// a loss of power undoes is generated again.
+    /// A power failure can still undo a successful write.
     pub fn replace(&self, directory: &Path, name: &str, text: &str) -> io::Result<()> {
-        let (mut file, beside) = self.beside(directory)?;
+        // Create the temporary file in the destination directory so we can
+        // rename it atomically once the write succeeds.
+        let (mut file, temp_path) = self.create_temp_file(directory)?;
         (self.before_each)();
         let written = file.write_all(text.as_bytes()).and_then(|()| {
-            self.let_its_owner(&beside, 0o600)?;
+            self.ensure_owner_permissions(&temp_path, 0o600)?;
+            // We skip the cost of fsync because Doggerel can regenerate lost outputs.
             (self.before_each)();
-            fs::rename(&beside, directory.join(name))
+            fs::rename(&temp_path, directory.join(name))
         });
         if written.is_err() {
-            // What failed is what is told.
-            let _ = fs::remove_file(&beside);
+            // Report the original error even if cleanup also fails.
+            let _ = fs::remove_file(&temp_path);
         }
         written
     }
 
-    /// A new file in `directory`, whose name starts with `.`.
-    fn beside(&self, directory: &Path) -> io::Result<(File, PathBuf)> {
+    /// Creates a temporary file in `directory` and returns the open file and its path.
+    fn create_temp_file(&self, directory: &Path) -> io::Result<(File, PathBuf)> {
         let mut n = 0;
         loop {
             (self.before_each)();
+            // Other Doggerel runs ignore names starting with a dot when
+            // checking for unexpected outputs.
             let path = directory.join(format!(".doggerel-{}-{n}", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok((file, path)),

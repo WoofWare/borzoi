@@ -1,5 +1,4 @@
-//! [`ResidentChild`]: a child that answers many requests over its lifetime,
-//! one at a time, in [`frame`]s.
+//! Send one request at a time to a long-running child process.
 
 use std::fmt;
 use std::io;
@@ -12,26 +11,42 @@ use crate::budget::{Exchange, ExchangeEvent, ExchangeStep};
 use crate::frame::{self, FrameError};
 use crate::spawn_serialised;
 
-/// The longest deadline an [`ask`](ResidentChild::ask) takes.
+/// Maximum timeout for one call to [`ResidentChild::ask`].
 pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 
-/// A child that outlives a single request: requests go to its standard input
-/// and responses come back on its standard output, each one [`frame`]d, in
-/// lock step.
+/// A child process that handles one request at a time.
 ///
-/// **Preconditions:** the child writes exactly one response to each
-/// request, after reading it; responses are matched to requests by
-/// position. And no descendant of the child holds its standard input or
-/// output after the child dies: one that does keeps the two threads that
-/// write requests and read responses, and their buffers, until it lets go
-/// (#1504). That costs resources, never a wrong answer.
+/// The child must read a complete [frame] from stdin, then write exactly
+/// one response frame to stdout. We match responses by order. An extra
+/// message on stdout, even a log line, can corrupt the next response.
 ///
-/// [`ask`](ResidentChild::ask) takes the child and hands it back with the
-/// response once the whole request has been written and the response has
-/// come; a failure consumes it, killing the child. So no request is asked
-/// of a child that failed, and every response `ask` returns is the one the
-/// child wrote to that request, however late it came. The child is killed
-/// on drop. Killing rests on the crate's reaping precondition (#1462).
+/// [`Self::ask`] takes ownership of the child. On success, you get it back
+/// with the response so you can make another request. On failure, we kill
+/// the child. This prevents a late response from being mistaken for the
+/// answer to a later request. Dropping the child also kills it.
+///
+/// Make sure the child's descendants close any copies of its standard
+/// streams when it exits. Otherwise, a thread reading or writing a pipe
+/// can stay blocked and retain its buffer until the descendant closes it.
+///
+/// For example, `cat` echoes each frame back, including its length. We can
+/// send two requests to the same process and check each reply separately.
+///
+/// ```
+/// # #[cfg(unix)]
+/// # {
+/// use std::process::Command;
+/// use std::time::Duration;
+/// use borzoi_spawn::ResidentChild;
+///
+/// let child = ResidentChild::spawn(Command::new("cat")).unwrap();
+/// let timeout = Duration::from_secs(10);
+/// let (child, first) = child.ask(b"one", timeout).unwrap();
+/// assert_eq!(first, b"one");
+/// let (_child, second) = child.ask(b"two", timeout).unwrap();
+/// assert_eq!(second, b"two");
+/// # }
+/// ```
 pub struct ResidentChild {
     child: Child,
     requests: Sender<Vec<u8>>,
@@ -39,26 +54,26 @@ pub struct ResidentChild {
     responses: Receiver<Result<Option<Vec<u8>>, FrameError>>,
 }
 
-/// Why a [`ResidentChild`] gave no response: the child has been killed.
+/// Why [`ResidentChild::ask`] failed. You need a new child to try again.
 #[derive(Debug)]
 pub struct ResidentFailure(String);
 
 impl fmt::Display for ResidentFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}; the child has been killed", self.0)
+        write!(f, "{}. Start a new child before trying again.", self.0)
     }
 }
 
 impl std::error::Error for ResidentFailure {}
 
-/// A failure saying `why`.
 fn failure(why: impl fmt::Display) -> ResidentFailure {
     ResidentFailure(why.to_string())
 }
 
 impl ResidentChild {
-    /// Spawn `cmd` ([`spawn_serialised`]) with its standard input and output
-    /// piped.
+    /// Starts `cmd` with pipes for stdin and stdout. Discards stderr.
+    /// Returns an error if the child or either of its I/O threads fails
+    /// to start. If the child started, we kill it before returning the error.
     pub fn spawn(mut cmd: Command) -> io::Result<Self> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -66,6 +81,8 @@ impl ResidentChild {
         let mut child = spawn_serialised(&mut cmd)?;
         let stdin = child.stdin.take().expect("stdin piped");
         let mut stdout = child.stdout.take().expect("stdout piped");
+        // A descendant can keep these threads blocked after the child
+        // exits by inheriting stdin or stdout (#1504).
         let (requests, to_write) = mpsc::channel::<Vec<u8>>();
         let (report, written) = mpsc::channel();
         let (send_response, responses) = mpsc::sync_channel(1);
@@ -95,17 +112,25 @@ impl ResidentChild {
         })
     }
 
-    /// The child's process id.
+    /// Returns the child's process ID.
     pub fn id(&self) -> u32 {
         self.child.id()
     }
 
-    /// Send `request` and return the child, with its response, once the
-    /// request has been written whole and the response has come; or fail,
-    /// killing the child. Each wait ends at `deadline` from the call, and
-    /// one that ends with nothing fails. A response that comes after the
-    /// deadline, before its wait ends, may be returned: no timing is
-    /// claimed. A deadline over [`MOST_DEADLINE`] fails.
+    /// Sends `request` and returns the child and the response payload.
+    /// Pass just the payload. We add the length when writing the request
+    /// and remove it when reading the response.
+    ///
+    /// The write and the response share one timeout. For example, if the
+    /// write takes seven seconds of a ten-second timeout, we wait up to
+    /// three more seconds for a response. We accept a response that's
+    /// ready when we check, even if the deadline has just passed.
+    ///
+    /// # Errors
+    ///
+    /// We kill the child on any error. This includes passing a `deadline`
+    /// longer than [`MOST_DEADLINE`] or a request larger than [`frame::MOST`]
+    /// bytes. A write error, read error or timeout also ends the exchange.
     pub fn ask(
         mut self,
         request: &[u8],
@@ -121,8 +146,8 @@ impl ResidentChild {
         Ok((self, response))
     }
 
-    /// [`ask`](ResidentChild::ask)'s exchange, whose waits are those
-    /// `clock` gives.
+    /// Writes one request and reads one response. `clock` determines how
+    /// long we can wait for each operation.
     fn exchange(
         &mut self,
         request: &[u8],
@@ -133,9 +158,9 @@ impl ResidentChild {
         if self.requests.send(framed).is_err() {
             return Err(failure("the child stopped reading"));
         }
-        let wait = match clock.now(ExchangeEvent::Sent) {
+        let wait = match clock.advance(ExchangeEvent::Sent) {
             ExchangeStep::AwaitWritten(wait) => wait,
-            step => unreachable!("a sent request is followed by {step:?}"),
+            step => unreachable!("expected to wait for the write, got {step:?}"),
         };
         let event = match self.written.recv_timeout(wait) {
             Ok(Ok(())) => ExchangeEvent::Arrived,
@@ -149,10 +174,10 @@ impl ResidentChild {
                 return Err(failure("the child stopped reading"));
             }
         };
-        let wait = match clock.now(event) {
+        let wait = match clock.advance(event) {
             ExchangeStep::AwaitResponse(wait) => wait,
             ExchangeStep::Missed => return Err(missed()),
-            step => unreachable!("a written request is followed by {step:?}"),
+            step => unreachable!("expected to wait for the response or time out, got {step:?}"),
         };
         let (response, event) = match self.responses.recv_timeout(wait) {
             Ok(Ok(Some(response))) => (response, ExchangeEvent::Arrived),
@@ -162,10 +187,10 @@ impl ResidentChild {
             Ok(Err(e)) => return Err(failure(format_args!("the response cannot be read: {e}"))),
             Err(mpsc::RecvTimeoutError::Timeout) => (Vec::new(), ExchangeEvent::Missed),
         };
-        match clock.now(event) {
+        match clock.advance(event) {
             ExchangeStep::Done => Ok(response),
             ExchangeStep::Missed => Err(missed()),
-            step => unreachable!("a response's wait is followed by {step:?}"),
+            step => unreachable!("expected a response or timeout, got {step:?}"),
         }
     }
 }
@@ -178,8 +203,8 @@ impl Drop for ResidentChild {
     }
 }
 
-/// Write each framed request to the child's standard input and report how
-/// the write went, until the caller hangs up or a write fails.
+/// Writes and flushes each request, then reports the result. Stops on
+/// the first error or when the caller drops the child.
 fn write_requests(
     mut stdin: ChildStdin,
     requests: Receiver<Vec<u8>>,

@@ -1,62 +1,71 @@
-//! The paths that a manifest writes, and the names.
+//! File paths and output names in a Doggerel manifest.
 //!
-//! A path is relative to the manifest, with `/` between its parts. What is said here of a
-//! system is of Linux and macOS, which are the ones that borzoi is for.
+//! Doggerel accepts relative paths for inputs and generators. For outputs,
+//! the manifest gives one directory name and a file name for each output.
+//! These checks apply to the text in the manifest. They don't access the filesystem.
 
 use std::fmt;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
-/// The longest path that is taken, in bytes, so that reading a manifest takes memory in
-/// proportion to it. It is no claim that a system opens one as long: that depends on where
-/// the manifest is too.
+// Limit how much memory we use when copying paths from a manifest.
 const MAX_BYTES: usize = 1024;
 
-/// The longest name of a file or a directory that Linux and macOS have, in bytes.
+/// Maximum length of an output file or directory name in the manifest.
 const MAX_NAME_BYTES: usize = 255;
 
-/// Why text is no path of its kind.
+/// A problem with a path or name in the manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadPath {
-    /// It is longer than this many bytes.
+    /// The path or name exceeds the given byte limit.
     Long(usize),
-    /// It is empty, starts or ends with `/`, or has two together.
+    /// The text is empty, starts or ends with `/`, or contains `//`.
     EmptyPart,
-    /// It holds this character, which a path of its kind does not.
+    /// The path or name contains a character that the manifest forbids.
     Character(char),
-    /// It has the part `.`, or `..` after another part, or `..` where nothing may be
-    /// outside.
+    /// A component is `.`, or the path uses `..` anywhere except in a leading
+    /// sequence of `../` components.
     Dots,
-    /// It starts with this character, and is a name that starts with a letter, a digit or `_`.
+    /// The output name starts with `-` or `.`.
     Start(char),
-    /// It is an output's, and does not end in `.fs`.
+    /// The output file name lacks the `.fs` extension.
     Extension,
 }
 
 impl fmt::Display for BadPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BadPath::Long(most) => write!(f, "it is longer than {most} bytes"),
-            BadPath::EmptyPart => write!(f, "it is empty, or has an empty part"),
-            BadPath::Character(c) => write!(f, "it holds {c:?}"),
-            BadPath::Dots => write!(f, "it has a `.` or a `..` that it may not have"),
-            BadPath::Start(c) => write!(f, "it starts with {c:?}"),
-            BadPath::Extension => write!(f, "it does not end in `.fs`"),
+            BadPath::Long(limit) => write!(f, "the maximum length is {limit} bytes"),
+            BadPath::EmptyPart => write!(f, "each path component must be nonempty"),
+            BadPath::Character(c) => write!(f, "the character {c:?} is not allowed here"),
+            BadPath::Dots => write!(
+                f,
+                "omit `.` and use `..` only at the start, as in `../A.fs`"
+            ),
+            BadPath::Start(c) => write!(f, "an output name cannot start with {c:?}"),
+            BadPath::Extension => write!(f, "the output file name must end in `.fs`"),
         }
     }
 }
 
-/// The path of a file that is read: an input, or a generator's module. It may start with
-/// `..`, any number of times.
+/// The path to an input file or generator module, relative to the directory
+/// containing the manifest. Use `/` between components. For example, a project
+/// can refer to a shared input as `../Shared/Types.fs`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourcePath(String);
 
 impl SourcePath {
-    /// The path that `text` is.
+    /// Validates a relative path and preserves its spelling. The file need
+    /// not exist. Even a valid path may be too long for the filesystem once
+    /// the manifest's directory is included.
     ///
     /// # Errors
     ///
-    /// If it is none.
+    /// Returns an error if the path exceeds 1024 bytes, contains a backslash
+    /// or control character, or has an empty component or a `.` component.
+    /// The path can start with any number of `../` components, but must
+    /// name a file after them. For example, `../../A.fs` is valid, while
+    /// `src/../A.fs` and `..` are invalid.
     pub fn new(text: &str) -> Result<SourcePath, BadPath> {
         if text.len() > MAX_BYTES {
             return Err(BadPath::Long(MAX_BYTES));
@@ -64,64 +73,66 @@ impl SourcePath {
         if let Some(c) = text.chars().find(|c| c.is_control() || *c == '\\') {
             return Err(BadPath::Character(c));
         }
-        let mut is_inside = false;
+        let mut saw_name = false;
         for part in text.split('/') {
             match part {
                 "" => return Err(BadPath::EmptyPart),
                 "." => return Err(BadPath::Dots),
-                ".." if is_inside => return Err(BadPath::Dots),
+                ".." if saw_name => return Err(BadPath::Dots),
                 ".." => {}
-                _ => is_inside = true,
+                _ => saw_name = true,
             }
         }
-        if !is_inside {
+        if !saw_name {
             return Err(BadPath::Dots);
         }
         Ok(SourcePath(text.to_owned()))
     }
 
-    /// The path's text.
+    /// Returns the path exactly as supplied to [`Self::new`].
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// As an error says it: with its unusual characters escaped, so that it is said as no other path
-/// is. Its text is [`as_str`](SourcePath::as_str).
+/// Escapes unusual characters for diagnostics. Use [`SourcePath::as_str`]
+/// to get the original text.
 impl fmt::Display for SourcePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", Shown(Path::new(&self.0)))
     }
 }
 
-/// The name of a file that is written, in the directory of the generated files, or of that
-/// directory, which is beside the manifest.
+/// The name of the output directory or of a file in it. For example,
+/// `Generated/Types.fs` consists of two names, `Generated` and `Types.fs`.
 ///
-/// It is of ASCII letters and digits, `_`, `-` and `.`, and starts with neither of the last
-/// two. So two of them are one file only if they are one text but for the case of its
-/// letters.
+/// Names start with an ASCII letter, a digit or `_`. Subsequent characters
+/// can also be `-` or `.`. A name can be at most 255 bytes long.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OutputName(String);
 
 impl OutputName {
-    /// The name of an output that `text` is, which ends in `.fs`.
+    /// Validates the name of a generated F# file.
     ///
     /// # Errors
     ///
-    /// If it is none.
+    /// Returns an error if the name breaks the [`OutputName`] rules or
+    /// doesn't end in `.fs`. The extension is case-insensitive.
     pub fn file(text: &str) -> Result<OutputName, BadPath> {
         let name = OutputName::directory(text)?;
-        if !is_fsharp(text) {
+        if !has_fs_extension(text) {
             return Err(BadPath::Extension);
         }
         Ok(name)
     }
 
-    /// The name of a directory that `text` is.
+    /// Validates the name of the directory that holds all generated files.
     ///
     /// # Errors
     ///
-    /// If it is none.
+    /// Returns an error if the name breaks the [`OutputName`] rules.
+    /// For example, `Generated` is valid and `src/Generated` is a path
+    /// with two components, so Doggerel rejects it.
     pub fn directory(text: &str) -> Result<OutputName, BadPath> {
         if text.len() > MAX_NAME_BYTES {
             return Err(BadPath::Long(MAX_NAME_BYTES));
@@ -137,14 +148,13 @@ impl OutputName {
         }
     }
 
-    /// The name's text.
+    /// Returns the original name, preserving case.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// Whether a file of this name is an F# implementation file.
-fn is_fsharp(name: &str) -> bool {
+fn has_fs_extension(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".fs")
 }
 
@@ -154,9 +164,10 @@ impl fmt::Display for OutputName {
     }
 }
 
-/// A path as it is said, which is as no other path is, and on one line: a character that is not
-/// seen, or would move or colour what is printed, is escaped as Rust escapes it. So are a
-/// backslash, and a byte that is of no character.
+/// Formats a path on one line for diagnostics, even if the path contains
+/// newlines or invalid UTF-8. A literal backslash appears as `\\`, so a
+/// file name containing the two characters `\n` looks different from one
+/// containing a newline.
 pub struct Shown<'a>(pub &'a Path);
 
 impl fmt::Display for Shown<'_> {

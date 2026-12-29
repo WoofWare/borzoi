@@ -1,4 +1,4 @@
-//! Running a generator: the loop that answers what it asks for.
+//! Run a generator and answer its requests using the project's inputs.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
@@ -14,86 +14,84 @@ use borzoi_syntax_wire::WriteError;
 
 use crate::{Input, Language, Output, ReadError, Request, Stopped};
 
-/// The most times [`run`] calls a generator. A call is needed for each time that
-/// what a generator asks for depends on an answer, or, of one that asks for one
-/// thing at a time, for each thing. So this is far above the number of files that
-/// one output is made from.
+/// Maximum number of calls to a generator in one [`run`]. A generator that
+/// needs several files can request them all in one call.
 pub const MAX_ROUNDS: usize = 1024;
 
-/// The longest file whose syntax tree is given, in bytes. The parser counts both the
-/// bytes of a file and the elements of its tree in 32 bits, and panics past that; this
-/// leaves 64 elements for each byte.
+/// Maximum size in bytes of an individual source file requested by a generator.
 pub const MAX_SOURCE_BYTES: usize = 64 << 20;
 
-/// The symbol that F# defines in every file that it compiles, and not in a script.
+/// The conditional compilation symbol F# defines when compiling a source file.
 pub const COMPILED: &str = "COMPILED";
 
-/// What the project declares that an output may be made from.
+/// The files and conditional compilation settings a project supplies for one output.
 #[derive(Debug, Clone, Default)]
 pub struct Declared {
-    /// The files, each by the name that the generator has for it. A generator sees no
-    /// path: which file it is, the project says.
+    /// Maps each input name to its file contents. The host looks up names
+    /// exactly as the generator supplies them and never sends it the file paths.
     pub files: BTreeMap<String, SourceFile>,
-    /// Whether each conditional compilation symbol is defined. A file that asks about one
-    /// that is not here is refused ([`Refusal::Unassigned`]), and not read as if it were
-    /// undefined. [`COMPILED`] is defined, whatever this says of it.
+    /// Set each symbol to `true` if defined or `false` if undefined.
+    /// For example, if an input tests `#if DEBUG`, omitting `DEBUG` causes
+    /// [`Refusal::Unassigned`]. Setting it to `false` selects the branch for
+    /// an undefined symbol. The host always defines [`COMPILED`].
     pub symbols: BTreeMap<String, bool>,
 }
 
 /// An F# file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {
-    /// What it holds.
+    /// The complete source text.
     pub text: String,
-    /// Whether it is an implementation or a signature.
+    /// Whether to parse the text as an implementation or a signature.
     pub kind: FileKind,
 }
 
-/// Why a run gives no file.
+/// The reason [`run`] couldn't produce a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The generator's own reason.
+    /// The generator returned [`Output::Refuse`] with this explanation.
     Generator(String),
-    /// A call of the generator gave nothing.
+    /// The generator stopped before returning a message.
     Stopped(Stopped),
-    /// What the generator gave is no [`Output`]: for one, a request of a kind that
-    /// is not known here.
+    /// The host couldn't decode the generator's response as an [`Output`].
     Malformed(ReadError),
-    /// It asked for an input that the project does not declare, by this name.
+    /// The generator requested an input with no matching name in [`Declared::files`].
     Undeclared(String),
-    /// It asked for the syntax tree of a file longer than [`MAX_SOURCE_BYTES`], this one.
+    /// The named input exceeds [`MAX_SOURCE_BYTES`].
     TooLong(String),
-    /// It asked for the syntax tree of an input that depends on whether `symbols`
-    /// are defined, which the project does not say. There is one at least.
+    /// A conditional directive tested one or more symbols missing from
+    /// [`Declared::symbols`].
     Unassigned {
-        /// The input.
+        /// The name of the input containing the directive.
         input: String,
-        /// The symbols, in order.
+        /// The missing symbols, sorted by name.
         symbols: Vec<String>,
     },
-    /// It asked for the syntax tree of a file that is not F# of the version it named.
+    /// The host couldn't parse an input using the requested version of F#.
     Unparsed {
-        /// The input.
+        /// The name of the input that failed to parse.
         input: String,
-        /// The version.
+        /// The F# version the generator requested.
         language: Language,
-        /// What is wrong with it.
+        /// Diagnostics for this input.
         errors: SyntaxErrors,
     },
-    /// All that it asked for it had been given, and so would ask for again.
+    /// The generator requested only answers it already had.
     NothingNew,
-    /// It asked for more, whatever it was, at the last of [`MAX_ROUNDS`] calls.
+    /// The generator still needed answers on the last of [`MAX_ROUNDS`] calls.
     TooManyRounds,
-    /// What it gave as the file is no tree of `borzoi-print`.
+    /// The generator returned [`Output::Done`], but `borzoi-print-wire`
+    /// couldn't decode or validate the generated file.
     File(borzoi_print_wire::ReadError),
 }
 
-/// The errors of a parse. There is one at least, of one kind or the other.
+/// Diagnostics for an input that failed to parse. In [`Refusal::Unparsed`],
+/// at least one of the two lists contains an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxErrors {
-    /// The preprocessor's, and the lexer's.
+    /// Preprocessor and lexer errors with their byte ranges in the input.
     pub preprocessor: Vec<(PreprocError, Range<usize>)>,
-    /// The parser's.
+    /// Errors reported by the parser.
     pub parser: Vec<ParseDiagnostic>,
 }
 
@@ -105,8 +103,8 @@ impl fmt::Display for Refusal {
             Refusal::Malformed(error) => write!(f, "the generator's answer: {error}"),
             Refusal::Undeclared(input) => write!(
                 f,
-                "the generator asks for an input {input:?}, which the project does not declare for \
-                 this output"
+                "the generator requested {input:?}, but the project did not declare this input \
+                 for the output"
             ),
             Refusal::TooLong(input) => {
                 write!(
@@ -133,16 +131,19 @@ impl fmt::Display for Refusal {
                         write!(f, "{}, at byte {}", error.message, error.span.start)
                     }
                     (None, Some((error, span))) => write!(f, "{error:?}, at byte {}", span.start),
-                    (None, None) => write!(f, "no error is given"),
+                    (None, None) => write!(f, "no diagnostic available"),
                 }
             }
             Refusal::NothingNew => {
-                write!(f, "the generator asks only for what it has been given")
+                write!(
+                    f,
+                    "the generator repeated requests the host already answered"
+                )
             }
             Refusal::TooManyRounds => write!(
                 f,
-                "the generator is not finished after {MAX_ROUNDS} calls; one that needs many \
-                 files asks for them together"
+                "the generator still needs input after {MAX_ROUNDS} calls. \
+                 Try requesting several files at once"
             ),
             Refusal::File(error) => write!(f, "the generated file: {error}"),
         }
@@ -151,20 +152,27 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// Runs `step`, a generator as a function from the bytes of an [`Input`] to those of
-/// an [`Output`], until it gives a file or refuses, or is refused. That is
-/// [`Module::step`](crate::Module::step), for one that is a WebAssembly module.
+/// Calls a generator until it returns a file or the run fails.
 ///
-/// The answers it is given are made from `declared` and nothing else: this opens no
-/// file. The file it gives is one that `borzoi-print`'s constructors take.
+/// Supply a `step` function that reads an encoded [`Input`] and returns an
+/// encoded [`Output`]. For a WebAssembly generator, pass
+/// `|input| module.step(input)` (see [`Module::step`](crate::Module::step)).
+/// [`MAX_ROUNDS`] limits the number of calls. The host can't interrupt
+/// a native `step` that loops forever.
 ///
-/// This needs a stack of [`STACK_BYTES`](borzoi_print_wire::STACK_BYTES) from its
-/// caller, and so does whatever is done with the file, dropping it included.
+/// The host answers requests using only `declared`, without opening any
+/// files. On each call the generator receives the same `parameters` and
+/// all the answers so far. The host validates the generated syntax tree
+/// before returning it.
+///
+/// Provide at least [`STACK_BYTES`](borzoi_print_wire::STACK_BYTES) of stack
+/// space to run the generator and to use or drop the returned file.
 ///
 /// # Errors
 ///
-/// If there is no file, for the first reason met. The requests of one call are
-/// answered in their order.
+/// Returns the first [`Refusal`]. The host answers requests in the order
+/// the generator made them. On the final allowed call, any further request
+/// results in [`Refusal::TooManyRounds`] before the host tries to answer it.
 pub fn run(
     mut step: impl FnMut(&[u8]) -> Result<Vec<u8>, Stopped>,
     parameters: Vec<u8>,
@@ -183,14 +191,16 @@ pub fn run(
             Output::Refuse(why) => return Err(Refusal::Generator(why)),
             Output::Need(..) if calls == MAX_ROUNDS => return Err(Refusal::TooManyRounds),
             Output::Need(first, rest) => {
-                let had = input.answers.len();
+                let previous_answer_count = input.answers.len();
                 for request in once(first).chain(rest) {
                     if let Entry::Vacant(entry) = input.answers.entry(request) {
                         let answer = declared.answer(entry.key())?;
                         entry.insert(answer);
                     }
                 }
-                if input.answers.len() == had {
+                // Calling a deterministic generator with the same input would
+                // just repeat these requests.
+                if input.answers.len() == previous_answer_count {
                     return Err(Refusal::NothingNew);
                 }
             }
@@ -204,6 +214,8 @@ impl Declared {
             Request::SyntaxTree { input, language } => {
                 let file = self.files.get(input);
                 let file = file.ok_or_else(|| Refusal::Undeclared(input.clone()))?;
+                // The parser uses 32-bit counts for bytes and tree elements.
+                // The size limit leaves room for about 64 elements per byte.
                 if file.text.len() > MAX_SOURCE_BYTES {
                     return Err(Refusal::TooLong(input.clone()));
                 }
@@ -213,12 +225,14 @@ impl Declared {
                 let options = ParseOptions {
                     file_kind: file.kind,
                     symbols: &defined,
-                    lang: version_of(*language),
+                    lang: parser_version(*language),
                 };
                 let parse = parse_with_options(&file.text, options);
-                // The tree depends on the symbols through these alone.
-                let asked = parse.preprocessor.queried_symbols.iter();
-                let unassigned = asked
+                // Only symbols the preprocessor actually tested can affect
+                // this tree. Check them before returning any syntax errors,
+                // since a missing definition could change which branch we parsed.
+                let queried = parse.preprocessor.queried_symbols.iter();
+                let unassigned = queried
                     .filter(|name| *name != COMPILED && !self.symbols.contains_key(*name))
                     .cloned()
                     .collect::<Vec<_>>();
@@ -238,7 +252,7 @@ impl Declared {
                         },
                     },
                     WriteError::NoFacade(version) => {
-                        unreachable!("a `Language` has a published facade, and {version} has none")
+                        unreachable!("missing syntax tree API for supported F# version {version}")
                     }
                 })
             }
@@ -246,7 +260,7 @@ impl Declared {
     }
 }
 
-fn version_of(language: Language) -> LanguageVersion {
+fn parser_version(language: Language) -> LanguageVersion {
     match language {
         Language::V4_6 => LanguageVersion::V4_6,
         Language::V4_7 => LanguageVersion::V4_7,

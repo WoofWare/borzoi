@@ -1,8 +1,7 @@
-//! A generator that is a WebAssembly module.
+//! Run WebAssembly generators with predictable limits on memory and work.
 //!
-//! The module runs in an interpreter, whose limits are counts of its own: of bytes, of
-//! instructions, and of calls. So whether one is met, like all else that a module gives,
-//! is the same on every machine.
+//! The interpreter counts bytes, instructions and nested calls. A slower
+//! machine can take longer to run a generator without changing the result.
 
 use std::fmt;
 
@@ -12,78 +11,79 @@ use wasmi::{
     TrapCode, TypedFunc, ValType,
 };
 
-// A memory may ask to be 4 GiB. Where a `usize` does not hold that, the interpreter tells
-// the module that it has no more, and does not ask the limiter, which would end the call.
+// A WebAssembly module can request 4 GiB. On a 32-bit host that size
+// overflows usize, so the interpreter would let the module recover from
+// the failed allocation before our memory limit could stop the call.
 #[cfg(not(target_pointer_width = "64"))]
-compile_error!("a host runs generators the same on every machine, and has to be of 64 bits");
+compile_error!("running WebAssembly generators requires a 64-bit host");
 
-/// The most memory that one call of a generator may have, in bytes: its linear memory,
-/// and its tables at [`TABLE_ELEMENT_BYTES`] an element.
+/// Memory limit in bytes for one call. It covers the module's linear
+/// memories and its tables, counting [`TABLE_ELEMENT_BYTES`] per table entry.
 pub const MAX_MEMORY: usize = 256 << 20;
 
-/// What an element of a table counts for against [`MAX_MEMORY`].
+/// Number of bytes each table entry counts towards [`MAX_MEMORY`].
 pub const TABLE_ELEMENT_BYTES: usize = 16;
 
-/// The most that one call of a generator may do, in the interpreter's fuel: about one for
-/// each instruction, and one for each 64 bytes copied or filled. A loop that never ends
-/// meets this in some seconds.
+/// Fuel available for one call to [`Module::step`]. The interpreter charges
+/// roughly one unit per instruction and one per 64 bytes copied or filled.
+/// Even an infinite loop eventually runs out of fuel.
 pub const MAX_FUEL: u64 = 10_000_000_000;
 
-/// How deep a generator's functions may call each other. A tree of `borzoi-print` may be
-/// 1024 deep, and reading or writing one is some calls a level.
+// A borzoi-print tree can be 1024 levels deep. Reading or writing it
+// can take several nested calls per level.
 const MAX_CALLS: usize = 1 << 16;
 
-/// How long the locals of those calls may be together, in bytes.
+/// Total stack space in bytes for the interpreter's local values.
 const MAX_LOCALS: usize = 16 << 20;
 
-/// A WebAssembly module that is a generator: one that has the exports of
-/// `docs/generator-protocol.md`, and imports nothing.
+/// A WebAssembly generator. Load the module once with [`Module::load`],
+/// then pass `|input| module.step(input)` to [`run`](crate::run).
 #[derive(Debug)]
 pub struct Module(wasmi::Module);
 
-/// Why some bytes are not a [`Module`].
+/// Why [`Module::load`] couldn't load a generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAGenerator {
-    /// They are no WebAssembly module, or one that needs more of WebAssembly than the
-    /// host has.
+    /// The module is invalid or uses an unsupported WebAssembly feature.
+    /// The string contains the interpreter's explanation.
     NoModule(String),
-    /// It imports something. A generator is given all that it has in its input.
+    /// The generator tried to import an external item. Generators must
+    /// receive everything they need through their input.
     Import {
-        /// The module it imports from.
+        /// The module providing the import.
         module: String,
-        /// The name there.
+        /// The name of the imported item.
         name: String,
     },
-    /// It has no export of this name.
+    /// The module is missing the named export.
     NoExport(&'static str),
-    /// Its export of this name is something else.
+    /// An export has the wrong type.
     WrongExport {
-        /// The name.
+        /// The name of the export.
         name: &'static str,
-        /// What it is.
+        /// The type the module exports.
         is: String,
-        /// What it must be.
+        /// The type the generator protocol requires.
         must_be: &'static str,
     },
 }
 
-/// Why a call of a generator gave nothing.
+/// A failure during a call to [`Module::step`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stopped {
-    /// It needed more memory than [`MAX_MEMORY`].
+    /// The host couldn't allocate memory or the call exceeded [`MAX_MEMORY`].
     Memory,
-    /// It was not finished after [`MAX_FUEL`].
+    /// The call ran out of fuel.
     Fuel,
-    /// It trapped, for this reason: one of a fixed list, as what the interpreter says
-    /// may name things by a number that is another each time.
+    /// WebAssembly execution stopped with the given trap message.
     Trap(&'static str),
-    /// What `allocate` or `step`, this one, gave is not in its memory.
+    /// The module returned a byte range outside its exported memory.
     Outside {
-        /// The function's name.
+        /// The function that returned the range (`allocate` or `step`).
         function: &'static str,
-        /// Where it said that the bytes are.
+        /// Starting byte offset in the module's memory.
         at: u32,
-        /// How many.
+        /// Requested or returned length in bytes.
         len: u32,
     },
 }
@@ -91,7 +91,7 @@ pub enum Stopped {
 impl fmt::Display for NotAGenerator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NotAGenerator::NoModule(why) => write!(f, "no WebAssembly module: {why}"),
+            NotAGenerator::NoModule(why) => write!(f, "cannot load WebAssembly module: {why}"),
             NotAGenerator::Import { module, name } => write!(
                 f,
                 "the module imports {name:?} from {module:?}, and a generator imports nothing"
@@ -109,12 +109,16 @@ impl std::error::Error for NotAGenerator {}
 impl fmt::Display for Stopped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Stopped::Memory => write!(f, "it needs more memory than {MAX_MEMORY} bytes"),
-            Stopped::Fuel => f.write_str("it has used all the fuel that a call is given"),
-            Stopped::Trap(why) => write!(f, "it trapped: {why}"),
+            Stopped::Memory => write!(
+                f,
+                "memory allocation failed (limit of {MAX_MEMORY} bytes per call)"
+            ),
+            Stopped::Fuel => f.write_str("the WebAssembly call ran out of fuel"),
+            Stopped::Trap(why) => write!(f, "WebAssembly trap: {why}"),
             Stopped::Outside { function, at, len } => write!(
                 f,
-                "its {function:?} gave {len} bytes at {at}, which are not in its memory"
+                "{function:?} returned a range outside the module's memory \
+                 ({len} bytes starting at offset {at})"
             ),
         }
     }
@@ -127,17 +131,22 @@ const ALLOCATE: &str = "allocate";
 const STEP: &str = "step";
 
 impl Module {
-    /// The module that `bytes` are.
+    /// Loads a generator from a binary WebAssembly module. The module must
+    /// export `memory` and two functions, `allocate(i32) -> i32` and
+    /// `step(i32, i32) -> i64`. See `docs/generator-protocol.md` for the
+    /// calling convention.
     ///
     /// # Errors
     ///
-    /// If they are no module, or it is not one that a host can call.
+    /// Returns [`NotAGenerator`] for invalid or unsupported WebAssembly,
+    /// any import, or a missing or incorrectly typed export.
     pub fn load(bytes: &[u8]) -> Result<Module, NotAGenerator> {
         let mut config = Config::default();
         config
             .consume_fuel(true)
-            // Translating a function when it is first called would take fuel from that
-            // call, so that a call's would depend on the ones before it.
+            // Translate every function now. Otherwise its first call would
+            // pay for translation and could run out of fuel on an input
+            // that succeeds on later calls.
             .compilation_mode(CompilationMode::Eager)
             .set_max_recursion_depth(MAX_CALLS)
             .set_max_stack_height(MAX_LOCALS);
@@ -149,54 +158,61 @@ impl Module {
                 name: import.name().to_owned(),
             });
         }
-        let export = |name, must_be, fits: fn(&ExternType) -> bool| match module.get_export(name) {
-            None => Err(NotAGenerator::NoExport(name)),
-            Some(ty) if fits(&ty) => Ok(()),
-            Some(ty) => Err(NotAGenerator::WrongExport {
-                name,
-                is: said(&ty),
-                must_be,
-            }),
-        };
-        export(MEMORY, "a memory", |ty| ty.memory().is_some())?;
-        export(ALLOCATE, "a function (i32) -> (i32)", |ty| {
-            is_function(ty, &[ValType::I32], ValType::I32)
+        let check_export =
+            |name, must_be, fits: fn(&ExternType) -> bool| match module.get_export(name) {
+                None => Err(NotAGenerator::NoExport(name)),
+                Some(ty) if fits(&ty) => Ok(()),
+                Some(ty) => Err(NotAGenerator::WrongExport {
+                    name,
+                    is: describe_export(&ty),
+                    must_be,
+                }),
+            };
+        check_export(MEMORY, "a memory", |ty| ty.memory().is_some())?;
+        check_export(ALLOCATE, "a function (i32) -> (i32)", |ty| {
+            matches_signature(ty, &[ValType::I32], ValType::I32)
         })?;
-        export(STEP, "a function (i32, i32) -> (i64)", |ty| {
-            is_function(ty, &[ValType::I32, ValType::I32], ValType::I64)
+        check_export(STEP, "a function (i32, i32) -> (i64)", |ty| {
+            matches_signature(ty, &[ValType::I32, ValType::I32], ValType::I64)
         })?;
         Ok(Module(module))
     }
 
-    /// What the generator gives for `input`. Each call is of a new instance of the module,
-    /// so nothing is kept from one to the next.
+    /// Passes the input bytes to a fresh instance of the generator and
+    /// returns the output bytes. The module keeps no state between calls.
+    /// Use [`run`](crate::run) to handle requests and validate the output.
     ///
     /// # Errors
     ///
-    /// If it gives nothing.
+    /// Returns [`Stopped`] if the call runs out of memory or fuel, traps,
+    /// or returns an invalid memory range.
     pub fn step(&self, input: &[u8]) -> Result<Vec<u8>, Stopped> {
-        self.stepped(MAX_FUEL, input)
+        self.step_with_fuel(MAX_FUEL, input)
     }
 
-    /// [`Module::step`], with `fuel` in place of [`MAX_FUEL`].
+    /// Runs one step with a custom fuel budget. Tests can use a small
+    /// budget to exercise [`Stopped::Fuel`] quickly.
     ///
     /// # Errors
     ///
-    /// If it gives nothing.
+    /// Returns the same errors as [`Module::step`], with `fuel` in place of
+    /// [`MAX_FUEL`].
     #[cfg(feature = "test-support")]
     pub fn step_within(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
-        self.stepped(fuel, input)
+        self.step_with_fuel(fuel, input)
     }
 
-    fn stepped(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
-        let mut store = Store::new(self.0.engine(), Used::default());
+    fn step_with_fuel(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
+        let mut store = Store::new(self.0.engine(), MemoryUsage::default());
         store.limiter(|used| used);
         store.set_fuel(fuel).expect("the engine takes fuel");
         self.call(&mut store, input)
             .map_err(|failure| match failure {
                 Failure::Stopped(why) => why,
                 Failure::Error(_) if store.data().refused => Stopped::Memory,
-                Failure::Error(error) => match trap(error.kind()) {
+                // Some interpreter errors include identifiers that change
+                // between calls. Report the stable trap message instead.
+                Failure::Error(error) => match trap_code(error.kind()) {
                     Some(TrapCode::OutOfFuel) => Stopped::Fuel,
                     Some(trap) => Stopped::Trap(trap.trap_message()),
                     None => Stopped::Trap("the interpreter could not run it"),
@@ -204,31 +220,33 @@ impl Module {
             })
     }
 
-    fn call(&self, store: &mut Store<Used>, input: &[u8]) -> Result<Vec<u8>, Failure> {
+    fn call(&self, store: &mut Store<MemoryUsage>, input: &[u8]) -> Result<Vec<u8>, Failure> {
         let len = u32::try_from(input.len()).map_err(|_| Failure::Stopped(Stopped::Memory))?;
         let instance = Instance::new(&mut *store, &self.0, &[])?;
         let memory = instance
             .get_memory(&*store, MEMORY)
-            .expect("it was looked for");
+            .expect("Module::load checked the memory export");
         let allocate: TypedFunc<u32, u32> = instance.get_typed_func(&*store, ALLOCATE)?;
         let step: TypedFunc<(u32, u32), u64> = instance.get_typed_func(&*store, STEP)?;
 
         let at = allocate.call(&mut *store, len)?;
         memory
             .write(&mut *store, at as usize, input)
-            .map_err(|_| outside(ALLOCATE, at, len))?;
+            .map_err(|_| invalid_range(ALLOCATE, at, len))?;
         let output = step.call(&mut *store, (at, len))?;
+        // The generator packs the output address into the high 32 bits
+        // and its length into the low 32 bits.
         let (at, len) = ((output >> 32) as u32, output as u32);
         let from = at as usize;
         let output = memory.data(&*store).get(from..from + len as usize);
-        Ok(output.ok_or_else(|| outside(STEP, at, len))?.to_vec())
+        Ok(output.ok_or_else(|| invalid_range(STEP, at, len))?.to_vec())
     }
 }
 
-/// The trap that `error` is. An element segment that is not in its table is one in the
-/// specification.
-fn trap(error: &ErrorKind) -> Option<TrapCode> {
+fn trap_code(error: &ErrorKind) -> Option<TrapCode> {
     match error {
+        // WebAssembly treats a segment that overflows its table during
+        // initialisation as a trap. Wasmi reports an instantiation error.
         ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit { .. }) => {
             Some(TrapCode::TableOutOfBounds)
         }
@@ -236,16 +254,16 @@ fn trap(error: &ErrorKind) -> Option<TrapCode> {
     }
 }
 
-fn outside(function: &'static str, at: u32, len: u32) -> Failure {
+fn invalid_range(function: &'static str, at: u32, len: u32) -> Failure {
     Failure::Stopped(Stopped::Outside { function, at, len })
 }
 
-fn is_function(ty: &ExternType, params: &[ValType], result: ValType) -> bool {
+fn matches_signature(ty: &ExternType, params: &[ValType], result: ValType) -> bool {
     ty.func()
         .is_some_and(|ty| ty.params() == params && ty.results() == [result])
 }
 
-fn said(ty: &ExternType) -> String {
+fn describe_export(ty: &ExternType) -> String {
     let list = |types: &[ValType]| {
         let types: Vec<_> = types
             .iter()
@@ -279,17 +297,18 @@ impl From<Error> for Failure {
     }
 }
 
-/// How much of [`MAX_MEMORY`] a call has.
+/// Memory charged to a single call, including table entries.
 #[derive(Default)]
-struct Used {
+struct MemoryUsage {
     bytes: usize,
-    /// Whether it was refused more.
+    /// The host denied an allocation and must stop the call.
     refused: bool,
 }
 
-impl Used {
-    /// Answers something of `current` bytes that is to be `desired`, and that says itself
-    /// it is never to be more than `maximum`.
+impl MemoryUsage {
+    /// Charges the increase from `current` to `desired` bytes. Returns
+    /// `Ok(false)` if the request exceeds the module's own maximum and
+    /// an error if it exceeds the host's limit for the whole call.
     fn grow(
         &mut self,
         current: usize,
@@ -307,15 +326,15 @@ impl Used {
         Ok(true)
     }
 
-    /// An error, and not `Ok(false)`, which the module would be told of and could answer
-    /// by going on without.
     fn refuse<T>(&mut self) -> Result<T, LimiterError> {
+        // Returning Ok(false) would let the module handle the failed
+        // allocation and continue. Exceeding the host's limit ends the call.
         self.refused = true;
         Err(LimiterError::ResourceLimiterDeniedAllocation)
     }
 }
 
-impl ResourceLimiter for Used {
+impl ResourceLimiter for MemoryUsage {
     fn memory_growing(
         &mut self,
         current: usize,
@@ -335,7 +354,8 @@ impl ResourceLimiter for Used {
         self.grow(bytes(current), bytes(desired), maximum.map(bytes))
     }
 
-    // What `grow` allowed may fail for want of fuel, and the call then ends for that.
+    // Even after we approve an allocation, the interpreter can run out
+    // of fuel. Preserve that error for both memory and table growth.
     fn memory_grow_failed(&mut self, why: &MemoryError) -> Result<(), LimiterError> {
         match why {
             MemoryError::OutOfFuel { .. } => Ok(()),
@@ -354,7 +374,8 @@ impl ResourceLimiter for Used {
         1
     }
 
-    // Each is counted by its size.
+    // We limit the combined size of memories and tables, so we don't
+    // need a separate limit on their number.
     fn tables(&self) -> usize {
         usize::MAX
     }

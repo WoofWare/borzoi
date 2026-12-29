@@ -8,7 +8,7 @@ use crate::lexer::TokenKind;
 
 impl<'a> Filter<'a> {
     /// CtxtNamespaceHead / CtxtModuleHead dotted-ident transitions.
-    pub(super) fn head_transitions(&mut self, tt: TokenTup, use_block_rule: &mut bool) -> Step {
+    pub(super) fn head_transitions(&mut self, &tt: &TokenTup, use_block_rule: &mut bool) -> Step {
         // CtxtNamespaceHead transition (LexFilter.fs:1726). While the
         // dotted-ident continues — and the continuation token sits to
         // the right of `namespace`'s column — accept it and update the
@@ -244,6 +244,6 @@ impl<'a> Filter<'a> {
             }
             return Step::Emit(self.insert_token_from_prev_to_current(Virtual::BlockSep, tt));
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }

@@ -1,4 +1,17 @@
-//! Durable observations and the static dashboard for Borzoi's corpus measurements.
+//! Record Borzoi's measurements and build a dashboard from the results.
+//!
+//! Suppose a workflow runs the parser on a set of F# files and counts how
+//! often it agrees with the F# compiler. The workflow saves those counts in
+//! `summary.json`. Call [`record_observation`] to save the summary alongside
+//! the Borzoi commit, the revision of the input files and the settings you
+//! used. Together these make up one *observation*.
+//!
+//! A *series* groups observations you can compare across commits. For example,
+//! changing the parser can change its score within a series. Changing the
+//! revision of the F# files starts a new series.
+//!
+//! Call [`build_site`] to turn the observations into a static dashboard.
+//! You can rebuild it from the history on the `stats-data` branch.
 
 use std::fmt;
 use std::fs;
@@ -11,40 +24,56 @@ use sha1::{Digest, Sha1};
 const OBSERVATION_SCHEMA_VERSION: u32 = 1;
 const GENERATOR_SCHEMA_VERSION: u32 = 1;
 const PROJECT_CORPUS_SCHEMA_VERSION: u32 = 1;
-/// The pinned F# compiler source tree the per-file sweeps walk, identified by
-/// its own commit. Also [`RecordInput`]'s default corpus source.
+/// The repository that supplies the F# files for per-file measurements.
+/// The `record` command uses this when you omit `--corpus-source`.
 pub const FSHARP_CORPUS_SOURCE: &str = "dotnet/fsharp";
 const INDEX_HTML: &str = include_str!("site/index.html");
 
+/// The summary and workflow details to pass to [`record_observation`].
 #[derive(Debug, Clone)]
 pub struct RecordInput {
+    /// Path to the measurement's `summary.json`.
     pub summary: PathBuf,
+    /// Directory in which to store the `observations` tree.
     pub history: PathBuf,
+    /// GitHub repository running the workflow, for example `WoofWare/borzoi`.
     pub repository: String,
+    /// Full hexadecimal ID of the Borzoi commit being measured (40 digits).
     pub commit: String,
+    /// Time of the measurement in UTC, for example `2026-07-19T10:00:00Z`.
     pub measured_at: String,
+    /// GitHub Actions run ID, used to link to the workflow run.
     pub run_id: u64,
+    /// Run number within the workflow. The dashboard uses it to order results
+    /// even when an earlier run finishes later.
     pub run_number: u64,
+    /// Attempt number within this run, starting at 1.
     pub run_attempt: u32,
-    /// Which corpus this measurement walked, as `OWNER/NAME`. A measurement
-    /// walks one corpus, and the series key already separates measurements, so
-    /// the source itself does not enter the series digest — the revision does.
+    /// Name of the input dataset in `OWNER/NAME` form. For files from the F#
+    /// compiler repository, use [`FSHARP_CORPUS_SOURCE`].
     pub corpus_source: String,
+    /// The 40-digit hexadecimal ID of the inputs. Use the F# commit for a
+    /// per-file measurement or [`ProjectCorpus::revision`] for a list of projects.
     pub corpus_revision: String,
+    /// SHA-256 of the workflow's `flake.lock` file as 64 hexadecimal digits.
     pub flake_lock_hash: String,
 }
 
+/// Why recording a measurement, reading a project list or building the site failed.
 #[derive(Debug)]
 pub enum StatsError {
+    /// A filesystem operation failed at the given path.
     Io {
         operation: &'static str,
         path: PathBuf,
         source: std::io::Error,
     },
+    /// The tool couldn't decode or encode JSON.
     Json {
         path: PathBuf,
         source: serde_json::Error,
     },
+    /// The input failed a validation check. The message identifies the problem.
     Invalid(String),
 }
 
@@ -55,8 +84,8 @@ impl fmt::Display for StatsError {
                 operation,
                 path,
                 source,
-            } => write!(f, "{operation} {}: {source}", path.display()),
-            Self::Json { path, source } => write!(f, "parse {}: {source}", path.display()),
+            } => write!(f, "could not {operation} {}: {source}", path.display()),
+            Self::Json { path, source } => write!(f, "JSON error in {}: {source}", path.display()),
             Self::Invalid(message) => f.write_str(message),
         }
     }
@@ -112,8 +141,20 @@ struct Corpus {
     revision: String,
 }
 
-/// Validate a generator summary, wrap it in reproducibility metadata, and write
-/// it to the one path determined by its measurement, series, and commit.
+/// Saves one measurement and returns the path to its JSON file.
+///
+/// Each combination of measurement, series and Borzoi commit has one file.
+/// Recording the same combination again replaces that file. A rerun can
+/// change the values, but it must report the same set of numeric metrics.
+/// For example, if an earlier attempt counted three failures and this one
+/// found none, report `"failures": 0` instead of omitting the key.
+///
+/// # Errors
+///
+/// Returns an error if the summary or workflow details are invalid, if the
+/// set of metrics changes on a rerun, or if the tool can't read or write
+/// the files. The path from the history directory to the observation must
+/// be free of symbolic links.
 pub fn record_observation(input: &RecordInput) -> Result<PathBuf, StatsError> {
     validate_record_input(input)?;
     let generator: GeneratorSummary = read_json(&input.summary)?;
@@ -146,15 +187,24 @@ pub fn record_observation(input: &RecordInput) -> Result<PathBuf, StatsError> {
     reject_symlinked_components(&input.history, &path)?;
     let parent = path.parent().expect("observation path has a parent");
     if let Some(replaced) = stored_observation(&path)? {
-        refuse_a_changed_rerun_namespace(&replaced, &observation)?;
+        validate_rerun_metrics(&replaced, &observation)?;
     }
     create_dir_all(parent)?;
     write_json(&path, &observation)?;
     Ok(path)
 }
 
-/// Validate the complete current-tree history and build a self-contained Pages
-/// directory. The deployed site is disposable; `history` remains authoritative.
+/// Builds a static dashboard in `output` and returns the number of observations.
+///
+/// Pass the same history directory you used to record the measurements.
+/// The site includes all series under `history/observations`. Serve
+/// `index.html` and `data.json` from the same directory.
+///
+/// # Errors
+///
+/// Returns an error if an observation is invalid or in the wrong place,
+/// if the history directory, `observations` or anything inside it is a
+/// symbolic link, or if the tool can't read the history or write the site.
 pub fn build_site(history: &Path, output: &Path) -> Result<usize, StatsError> {
     let root = history.join("observations");
     reject_symlinked_components(history, &root)?;
@@ -169,7 +219,7 @@ pub fn build_site(history: &Path, output: &Path) -> Result<usize, StatsError> {
         let expected = observation_path(history, &observation);
         if path != expected {
             return Err(StatsError::Invalid(format!(
-                "observation {} does not match its contents; expected {}",
+                "observation path {} does not match its contents. Expected {}",
                 path.display(),
                 expected.display()
             )));
@@ -185,52 +235,46 @@ pub fn build_site(history: &Path, output: &Path) -> Result<usize, StatsError> {
     Ok(observations.len())
 }
 
-/// One project of the pinned project corpus: a repository at an exact
-/// revision, and the `.fsproj` within it to measure.
+/// An F# project to measure at a specific commit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PinnedProject {
     /// `OWNER/REPO` on GitHub.
     pub repository: String,
-    /// The exact commit to check out. A branch or tag would let the corpus
-    /// drift under a series that claims to be comparable.
+    /// Commit to check out, written as 40 lowercase hexadecimal digits.
     pub revision: String,
     /// The `.fsproj` to measure, relative to the repository root.
     pub project: String,
 }
 
-/// The pinned corpus of real F# projects the project-resolution differential
-/// measures. Read from `nix/project-corpus.json`.
+/// The list of F# projects to measure together.
+///
+/// Use [`read_project_corpus`] to load and validate the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCorpus {
+    /// Version of the JSON file format.
     pub schema_version: u32,
+    /// Projects to check out. All projects in a repository use the same commit.
     pub projects: Vec<PinnedProject>,
 }
 
 impl ProjectCorpus {
-    /// The corpus revision to record this corpus under: a digest over every
-    /// pin, so a bumped revision, an added project, or a dropped one all start
-    /// a new comparable series. Order in the file is not part of the identity —
-    /// the runner's counts are aggregates — so the pins are digested sorted.
+    /// Returns the 40-digit hexadecimal ID for [`RecordInput::corpus_revision`].
     ///
-    /// 40 hex characters, matching the shape [`RecordInput::corpus_revision`]
-    /// takes for a single-repository corpus.
-    ///
-    /// The digest is taken over each pin's *identity*, not its text, so that
-    /// re-spelling a pin without changing what it points at leaves the series
-    /// intact: re-casing a repository name checks out the same code, and a
-    /// digest that moved would restart the dashboard's trend for no reason.
-    /// Validation has already rejected the spellings that cannot be
-    /// canonicalised this way — revisions must be lowercase — so this and the
-    /// corpus validator agree on what "the same pin" means.
+    /// Adding a project, dropping one or changing its commit or path starts a
+    /// new series. Reordering projects or changing the capitalisation of a
+    /// GitHub repository name leaves the ID unchanged. Paths within a checkout
+    /// are case-sensitive.
     pub fn revision(&self) -> String {
+        // We combine counts across projects, so the order in the JSON file
+        // must have no effect on the revision.
         let mut pins: Vec<(String, &str, &str)> = self
             .projects
             .iter()
             .map(|pin| {
                 (
-                    repository_identity(&pin.repository),
+                    repository_key(&pin.repository),
                     pin.revision.as_str(),
                     pin.project.as_str(),
                 )
@@ -250,7 +294,13 @@ impl ProjectCorpus {
     }
 }
 
-/// Read and validate the pinned project corpus.
+/// Reads the projects and commits listed in a file such as `nix/project-corpus.json`.
+///
+/// # Errors
+///
+/// Returns an error for an unreadable, malformed or empty project list.
+/// List each project once. For multiple projects in one repository, use
+/// exactly the same repository name and commit for every entry.
 pub fn read_project_corpus(path: &Path) -> Result<ProjectCorpus, StatsError> {
     let corpus: ProjectCorpus = read_json(path)?;
     validate_project_corpus(&corpus)?;
@@ -265,71 +315,58 @@ fn validate_project_corpus(corpus: &ProjectCorpus) -> Result<(), StatsError> {
         ));
     }
     if corpus.projects.is_empty() {
-        return invalid("project corpus must pin at least one project");
+        return invalid("the project list must contain at least one project");
     }
     let mut seen: std::collections::BTreeMap<String, (&String, &String)> =
         std::collections::BTreeMap::new();
     for pin in &corpus.projects {
         if !valid_repository(&pin.repository) {
             return invalid(format!(
-                "project corpus repository must be OWNER/REPO with path-safe components, got {:?}",
+                "invalid project repository {:?}. Use OWNER/REPO, for example WoofWare/borzoi.",
                 pin.repository
             ));
         }
-        // `owner/repo` and `owner/repo.git` clone the same repository, but the
-        // duplicate and revision checks below compare these strings literally,
-        // so both spellings survive as separate pins, get separate checkout
-        // directories, and measure one project twice — doubling every count it
-        // contributes while the workflow's comparable-count assertion still
-        // passes. GitHub repository names cannot end in `.git`, so refusing
-        // costs nothing.
+        // Cloning owner/repo and owner/repo.git would give us two checkouts
+        // of the same project, so the workflow could count it twice.
         if pin.repository.ends_with(".git") {
             return invalid(format!(
-                "project corpus repository must not carry a `.git` suffix, which aliases the \
-                 same repository under a second spelling, got {:?}",
+                "remove the .git suffix from the project repository name {:?}",
                 pin.repository
             ));
         }
         validate_hex("project corpus revision", &pin.revision, 40)?;
-        // Git resolves an uppercase object ID to the same commit, so two
-        // casings of one revision check out identical code — but
-        // `ProjectCorpus::revision` hashes the text, so they would produce
-        // different digests and split one corpus across two series. Requiring
-        // lowercase is the *only* spelling rather than folding it, so the file
-        // and the digest agree by construction.
+        // Git accepts either case, but the bytes of the revision go into
+        // the series ID. Use a single spelling for each commit.
         if pin.revision.bytes().any(|byte| byte.is_ascii_uppercase()) {
             return invalid(format!(
-                "project corpus revision must be lowercase hexadecimal, got {:?}",
+                "invalid project revision {:?}. Use lowercase hexadecimal digits.",
                 pin.revision
             ));
         }
         if !valid_relative_project_path(&pin.project) {
             return invalid(format!(
-                "project corpus project must be a relative `.fsproj` path in its only spelling \
-                 (no `.` or `..` components, no whitespace, no path-list separator), got {:?}",
+                "invalid project path {:?}. Use a relative .fsproj path such as src/App.fsproj. \
+                 Avoid empty segments, . or .. segments, backslashes, whitespace, control \
+                 characters, colons and semicolons.",
                 pin.project
             ));
         }
-        // One checkout per repository, so two revisions of it cannot both be
-        // measured; and one measurement per project, so nothing double-counts.
-        //
-        // Both comparisons are by *identity*, not by text, because the corpus
-        // is keyed on things that alias. See `repository_identity`.
-        let identity = repository_identity(&pin.repository);
+        // The workflow checks out each repository once. Multiple projects
+        // can share that checkout if they all use the same commit.
+        let identity = repository_key(&pin.repository);
         if let Some((existing_repository, existing_revision)) =
             seen.insert(identity.clone(), (&pin.repository, &pin.revision))
         {
             if existing_revision != &pin.revision {
                 return invalid(format!(
-                    "project corpus pins {} at two revisions ({existing_revision} and {})",
+                    "the project list specifies two revisions for {} ({existing_revision} and {})",
                     pin.repository, pin.revision
                 ));
             }
             if existing_repository != &pin.repository {
                 return invalid(format!(
-                    "project corpus spells one repository two ways ({existing_repository} and \
-                     {}); GitHub resolves both to the same repository, so it would be cloned \
-                     and measured twice",
+                    "the project list spells the same repository two ways ({existing_repository} \
+                     and {}). Use the same capitalisation throughout.",
                     pin.repository
                 ));
             }
@@ -338,13 +375,13 @@ fn validate_project_corpus(corpus: &ProjectCorpus) -> Result<(), StatsError> {
             .projects
             .iter()
             .filter(|other| {
-                repository_identity(&other.repository) == identity && other.project == pin.project
+                repository_key(&other.repository) == identity && other.project == pin.project
             })
             .count()
             > 1
         {
             return invalid(format!(
-                "project corpus pins {}/{} more than once",
+                "the project list includes {}/{} more than once",
                 pin.repository, pin.project
             ));
         }
@@ -352,48 +389,19 @@ fn validate_project_corpus(corpus: &ProjectCorpus) -> Result<(), StatsError> {
     Ok(())
 }
 
-/// The identity two pins are the *same repository* under.
-///
-/// Every check in this module compares pins to catch a project being measured
-/// twice, and a comparison is only as good as the identity it uses. GitHub
-/// resolves owner and repository names case-insensitively, so
-/// `Smaug123/WoofWare.Expect` and `smaug123/woofware.expect` are one
-/// repository that a literal comparison sees as two — and the workflow would
-/// clone both, into two directories that a case-sensitive Linux filesystem
-/// keeps happily distinct, and count the project twice while the job's
-/// comparable-count assertion still passed.
-///
-/// ASCII case folding is *complete* here rather than one more entry on a list
-/// of forbidden spellings: [`valid_repo_component`] admits only ASCII
-/// alphanumerics, `-`, `_` and `.`, so ASCII lowercasing is the whole of the
-/// case equivalence and no further alias exists to discover.
-///
-/// The project path is deliberately **not** folded: it names a file on the
-/// runner's case-sensitive filesystem, where `A/B.fsproj` and `A/b.fsproj`
-/// really are different files.
-fn repository_identity(repository: &str) -> String {
+/// Returns the key used to group projects by GitHub repository.
+fn repository_key(repository: &str) -> String {
+    // GitHub ignores case and valid_repo_component accepts only ASCII.
+    // Keep the project path separate because the runner distinguishes
+    // A/B.fsproj from A/b.fsproj.
     repository.to_ascii_lowercase()
 }
 
-/// A repository-relative `.fsproj` path that cannot escape its checkout. The
-/// workflow interpolates this into a shell path, so it must also be free of
-/// whitespace and of the tab the plan output uses as its separator.
-///
-/// The path must additionally be in its *only* spelling, because duplicate
-/// detection compares these strings literally: `A/B.fsproj` and `A/./B.fsproj`
-/// name one file but survive as two pins, and the runner would then visit that
-/// project twice and double every count it contributes — a corrupted series
-/// reported as a healthy one. Traversal components are therefore rejected
-/// rather than normalised: no pin has any reason to contain one, so refusing
-/// is both simpler and louder than rewriting.
-///
-/// It must also survive the journey to the runner intact. The workflow joins
-/// these paths with the platform path-list separator and
-/// `BORZOI_PROJECT_LIST` splits them with [`std::env::split_paths`], so a path
-/// containing `:` — legal on Linux — would arrive as two nonexistent
-/// fragments. Both separators are refused, not just the host's, since the pin
-/// file is read on whichever machine runs the measurement.
+/// Checks that a project path is relative and can go in the checkout plan.
 fn valid_relative_project_path(value: &str) -> bool {
+    // We compare paths literally. Accepting A/./B.fsproj would let a second
+    // entry for A/B.fsproj through. The plan uses tabs between fields, and
+    // BORZOI_PROJECT_LIST uses ':' or ';' between projects on different hosts.
     !value.is_empty()
         && value.ends_with(".fsproj")
         && !value.starts_with('/')
@@ -420,7 +428,7 @@ fn validate_record_input(input: &RecordInput) -> Result<(), StatsError> {
         flake_lock_hash: &input.flake_lock_hash,
     })?;
     if input.run_number == 0 {
-        return invalid("workflow run number must be non-zero");
+        return invalid("workflow run number must be at least 1");
     }
     Ok(())
 }
@@ -439,13 +447,13 @@ struct Provenance<'a> {
 fn validate_provenance(provenance: Provenance<'_>) -> Result<(), StatsError> {
     if !valid_repository(provenance.repository) {
         return invalid(format!(
-            "repository must be OWNER/REPO with path-safe components, got {:?}",
+            "invalid repository {:?}. Use OWNER/REPO, for example WoofWare/borzoi.",
             provenance.repository
         ));
     }
     if !valid_repository(provenance.corpus_source) {
         return invalid(format!(
-            "corpus source must be OWNER/NAME with path-safe components, got {:?}",
+            "invalid corpus source {:?}. Use OWNER/NAME, for example dotnet/fsharp.",
             provenance.corpus_source
         ));
     }
@@ -453,10 +461,10 @@ fn validate_provenance(provenance: Provenance<'_>) -> Result<(), StatsError> {
     validate_hex("corpus revision", provenance.corpus_revision, 40)?;
     validate_hex("flake.lock hash", provenance.flake_lock_hash, 64)?;
     if provenance.run_id == 0 {
-        return invalid("workflow run id must be non-zero");
+        return invalid("workflow run ID must be at least 1");
     }
     if provenance.run_attempt == 0 {
-        return invalid("workflow run attempt must be non-zero");
+        return invalid("workflow run attempt must be at least 1");
     }
     if !valid_timestamp(provenance.measured_at) {
         return invalid(format!(
@@ -476,7 +484,8 @@ fn validate_generator(generator: &GeneratorSummary) -> Result<(), StatsError> {
     }
     if !valid_measurement(&generator.measurement) {
         return invalid(format!(
-            "measurement must be a lowercase kebab-case path segment, got {:?}",
+            "invalid measurement name {:?}. Use lowercase letters and digits, \
+             with a single hyphen between words, as in parser-divergence.",
             generator.measurement
         ));
     }
@@ -492,28 +501,32 @@ fn validate_generator(generator: &GeneratorSummary) -> Result<(), StatsError> {
     if !contains_number(&generator.statistics) {
         return invalid("generator statistics must contain at least one number");
     }
-    if let Some(key) = key_that_cannot_name_a_metric(&generator.statistics) {
+    if let Some(key) = first_invalid_metric_key(&generator.statistics) {
         return invalid(format!(
-            "generator statistics key {key:?} cannot name a metric: a key is one segment of a \
-             metric path, so it must be non-empty and free of the dot that spells nesting. An \
-             empty key yields a path that names nothing, and a dotted one names the same metric \
-             as the nested spelling of it"
+            "the key {key:?} cannot name a metric. Use a nonempty key without dots. \
+             For example, group related metrics in a nested object."
         ));
     }
     Ok(())
 }
 
-/// Every metric the dashboard can plot from these statistics, in the dotted
-/// spelling it names them by.
+/// Returns the names of the numeric metrics the dashboard can plot.
 ///
-/// This mirrors the site's `numbers()` walk, and the mirroring is the point:
-/// the dashboard plots one metric per nested **number**, so a `null` is not a
-/// metric here either.
+/// Pass the `statistics` object from a summary. Each nested object adds a
+/// segment to the name. The dashboard ignores strings, booleans and `null`.
+/// Arrays are invalid in a summary and this function skips them.
 ///
-/// Public so a generator's own tests can name its metric namespace with this
-/// walk rather than a copy of it, which would drift the moment the dashboard's
-/// rule did.
+/// ```
+/// use borzoi_stats::metric_paths;
+/// use serde_json::json;
+///
+/// let counts = json!({"parser": {"matches": 7, "failures": 0}, "note": null});
+/// let names: Vec<_> = metric_paths(&counts).into_iter().collect();
+/// assert_eq!(names, ["parser.failures", "parser.matches"]);
+/// ```
 pub fn metric_paths(statistics: &Value) -> std::collections::BTreeSet<String> {
+    // Match the dashboard's numericMetrics function. Generator tests use
+    // this same list to check which metrics a summary contributes.
     fn walk(value: &Value, prefix: &str, output: &mut std::collections::BTreeSet<String>) {
         match value {
             Value::Number(_) => {
@@ -537,44 +550,29 @@ pub fn metric_paths(statistics: &Value) -> std::collections::BTreeSet<String> {
     output
 }
 
-/// A statistics key that cannot stand as one segment of a metric path, if
-/// there is one.
-///
-/// - A **dotted** key collides with nesting: `{"a.b": 1}` and `{"a": {"b": 1}}`
-///   are one metric name for two shapes, which the dashboard would plot as one
-///   series and the rerun check would compare as one metric.
-/// - An **empty** key yields the path `""` at the root, or a trailing-dot path
-///   when nested, neither of which names anything.
-fn key_that_cannot_name_a_metric(statistics: &Value) -> Option<&str> {
+/// Finds the first empty key or key containing a dot, including in nested objects.
+fn first_invalid_metric_key(statistics: &Value) -> Option<&str> {
+    // The dashboard displays {"a": {"b": 1}} as a.b. Allowing a key named
+    // "a.b" would give two different numbers the same label.
     match statistics {
         Value::Object(fields) => fields.iter().find_map(|(key, child)| {
             if key.is_empty() || key.contains('.') {
                 Some(key.as_str())
             } else {
-                key_that_cannot_name_a_metric(child)
+                first_invalid_metric_key(child)
             }
         }),
         _ => None,
     }
 }
 
-/// Refuse a rerun whose metric namespace differs at all from the attempt it
-/// overwrites.
-///
-/// Equality in **both** directions: two attempts of one run measure the same
-/// commit with the same generator over the same corpus, so their namespaces
-/// must agree by construction. A metric that appears only on the second attempt
-/// is a namespace depending on something other than the code just as surely as
-/// one that disappears.
-///
-/// Observations of *different* commits are not compared: the code may change
-/// what it measures, and the dashboard labels a metric the newest observation
-/// lacks as retired. This pair is the one place the contract's "every key,
-/// every run" can be *checked* rather than merely required of the generator.
-fn refuse_a_changed_rerun_namespace(
+/// Checks that a rerun reports the same numeric metrics as the result it replaces.
+fn validate_rerun_metrics(
     replaced: &Observation,
     incoming: &Observation,
 ) -> Result<(), StatsError> {
+    // A different commit can add or retire a metric. Here the file path
+    // identifies a single commit in one series, so neither change is expected.
     let before = metric_paths(&replaced.generator.statistics);
     let after = metric_paths(&incoming.generator.statistics);
     if before == after {
@@ -592,28 +590,21 @@ fn refuse_a_changed_rerun_namespace(
         .collect();
     let mut difference = Vec::new();
     if !gone.is_empty() {
-        difference.push(format!("no longer measures {}", gone.join(", ")));
+        difference.push(format!("omitted {}", gone.join(", ")));
     }
     if !new.is_empty() {
-        difference.push(format!("now also measures {}", new.join(", ")));
+        difference.push(format!("added {}", new.join(", ")));
     }
     invalid(format!(
-        "attempt {} of run {} {} — but it measures the same commit with the same generator as the \
-         attempt it replaces, so its metrics can only differ if the namespace depends on \
-         something other than the code. That is the sparse map the contract forbids: emit every \
-         key every run, zeros included, rather than only the ones that occurred",
+        "attempt {} of run {} {}. A rerun must report the same metrics as the \
+         previous observation for this commit. Include every count, even when it is zero.",
         incoming.workflow.run_attempt,
         incoming.workflow.run_id,
         difference.join(" and ")
     ))
 }
 
-/// The observation already filed at `path`, if this record replaces one.
-///
-/// A rerun of the same workflow run writes to the same path, so this is the
-/// only observation a record can *destroy*, and the one pair in the whole
-/// history whose metric namespaces must agree by construction: see
-/// [`refuse_a_changed_rerun_namespace`].
+/// Reads the observation a new result would replace, if the file exists.
 fn stored_observation(path: &Path) -> Result<Option<Observation>, StatsError> {
     if !path.is_file() {
         return Ok(None);
@@ -639,7 +630,7 @@ fn validate_observation(observation: &Observation) -> Result<(), StatsError> {
         flake_lock_hash: &observation.flake_lock_hash,
     })?;
     if observation.workflow.run_number == Some(0) {
-        return invalid("workflow run number must be non-zero");
+        return invalid("workflow run number must be at least 1");
     }
     validate_generator(&observation.generator)?;
     let expected_url = format!(
@@ -648,7 +639,7 @@ fn validate_observation(observation: &Observation) -> Result<(), StatsError> {
     );
     if observation.workflow.url != expected_url {
         return invalid(format!(
-            "workflow URL {:?} does not match repository and run id",
+            "workflow URL {:?} does not match the repository and run ID. Expected {expected_url}",
             observation.workflow.url
         ));
     }
@@ -659,7 +650,7 @@ fn validate_observation(observation: &Observation) -> Result<(), StatsError> {
     )?;
     if observation.series != expected_series {
         return invalid(format!(
-            "series {:?} does not match generator configuration (expected {expected_series:?})",
+            "series {:?} does not match the recorded inputs and settings. Expected {expected_series:?}",
             observation.series
         ));
     }
@@ -677,11 +668,7 @@ fn observation_order(a: &Observation, b: &Observation) -> std::cmp::Ordering {
     .then(a.commit.cmp(&b.commit))
 }
 
-/// The identity of a comparable series. The corpus *source* is deliberately
-/// absent: a measurement walks exactly one corpus, and the measurement name is
-/// already digested, so two sources cannot meet inside one series. Adding it
-/// would also renumber every series already published to `stats-data`, and
-/// [`validate_observation`] recomputes this key over historical observations.
+/// Identifies observations that the dashboard can compare across commits.
 fn series_key(
     generator: &GeneratorSummary,
     corpus_revision: &str,
@@ -693,6 +680,9 @@ fn series_key(
             source,
         })?;
     let mut hash = Sha1::new();
+    // Each measurement uses a single corpus, so the measurement name and
+    // corpus revision suffice. Adding the source name would change the IDs
+    // that validate_observation recomputes for existing files in stats-data.
     hash.update(b"borzoi-stats-series\0");
     hash.update(generator.schema_version.to_string().as_bytes());
     hash.update(b"\0");
@@ -741,10 +731,10 @@ fn valid_repository(value: &str) -> bool {
     parts.next().is_none() && valid_repo_component(owner) && valid_repo_component(repo)
 }
 
-/// A dot is legal inside a name (`WoofWare.PawPrint`), so an all-dots
-/// component is the one shape to exclude: `.` and `..` traverse rather than
-/// name, and these components reach both a URL and a directory path.
+/// Checks one half of an `OWNER/REPO` name.
 fn valid_repo_component(value: &str) -> bool {
+    // We use these names in URLs and checkout paths. Allow dots within
+    // names such as WoofWare.PawPrint, but rule out paths like . and ..
     !value.is_empty()
         && value.bytes().any(|byte| byte != b'.')
         && value

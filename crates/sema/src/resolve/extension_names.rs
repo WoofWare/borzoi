@@ -196,8 +196,7 @@ pub(crate) fn file_extension_names(
         names.fail(NamesUnknowable::Recovered);
     }
     if root
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::HASH_DIRECTIVE_DECL)
+        .descendants_where(|kind| kind == SyntaxKind::HASH_DIRECTIVE_DECL)
         .any(|d| brings_in_references(&d))
     {
         names.fail(NamesUnknowable::HashReference);

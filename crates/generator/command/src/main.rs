@@ -1,5 +1,8 @@
-//! `doggerel`: writes the files that projects generate, or checks that they are
-//! written.
+//! `doggerel` updates a project's generated files. With `--check`, it reports
+//! differences and leaves the files untouched.
+//!
+//! The command exits with 0 on success, 2 for invalid arguments and 1 for
+//! errors while generating, checking or writing files.
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -7,7 +10,7 @@ use std::process::ExitCode;
 use borzoi_generate::{Arguments, USAGE, execute};
 
 fn main() -> ExitCode {
-    let (said, errors, code) = match Arguments::parse(std::env::args_os().skip(1)) {
+    let (stdout, stderr, exit_code) = match Arguments::parse(std::env::args_os().skip(1)) {
         Ok(Arguments::Help) => (USAGE.to_owned(), String::new(), ExitCode::SUCCESS),
         Ok(Arguments::Run(run)) => {
             let done = execute(&run);
@@ -23,8 +26,9 @@ fn main() -> ExitCode {
             (String::new(), errors, ExitCode::from(2))
         }
     };
-    // A reader that has gone, as `| head` does, is no failure of ours.
-    let _ = std::io::stdout().write_all(said.as_bytes());
-    let _ = std::io::stderr().write_all(errors.as_bytes());
-    code
+    // A command such as `head` can close the pipe after reading a few
+    // lines. Keep Doggerel's exit code even if writing the rest fails.
+    let _ = std::io::stdout().write_all(stdout.as_bytes());
+    let _ = std::io::stderr().write_all(stderr.as_bytes());
+    exit_code
 }

@@ -51,9 +51,9 @@ pub(super) struct TreeBuilder {
 }
 
 impl TreeBuilder {
-    pub(super) fn new() -> Self {
+    pub(super) fn with_capacity(bytes: usize, elements: usize) -> Self {
         Self {
-            inner: Builder::new(),
+            inner: Builder::with_capacity(bytes, elements),
             pending: Vec::new(),
             open: Vec::new(),
             top_max: 0,
@@ -219,7 +219,7 @@ mod tests {
     /// from one checkpoint nest, as the parser's long identifiers do, and a
     /// wrap may open with no node open around it.
     fn replay(ops: &[Op]) -> (TreeBuilder, Checkpoint) {
-        let mut b = TreeBuilder::new();
+        let mut b = TreeBuilder::with_capacity(0, 0);
         let start = b.checkpoint();
         let mut checkpoints: Vec<Checkpoint> = vec![start];
         for &op in ops {
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_left_nested_wrap_chain_grows_one_level_per_wrap() {
-        let mut b = TreeBuilder::new();
+        let mut b = TreeBuilder::with_capacity(0, 0);
         b.start_node(SyntaxKind::IMPL_FILE);
         let cp = b.checkpoint();
         b.token(SyntaxKind::IDENT_TOK, "f");
@@ -356,7 +356,7 @@ mod tests {
     /// tall: only the open chain and its own pending children do.
     #[test]
     fn a_tall_sibling_does_not_add_to_the_open_depth() {
-        let mut b = TreeBuilder::new();
+        let mut b = TreeBuilder::with_capacity(0, 0);
         b.start_node(SyntaxKind::IMPL_FILE);
         for _ in 0..50 {
             b.start_node(SyntaxKind::PAREN_EXPR);
