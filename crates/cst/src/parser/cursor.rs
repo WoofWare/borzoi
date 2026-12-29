@@ -21,6 +21,10 @@ impl<'src> Parser<'src> {
             }
             block_depth_prefix.push(depth);
         }
+        // The tree holds the source verbatim. Allow a leaf and a node
+        // per raw token, plus the root. The compiler sources average
+        // 1.67 elements per raw token, and the table can grow.
+        let builder = TreeBuilder::with_capacity(source.len(), 2 * raw_tokens.len() + 1);
         Self {
             source,
             raw_tokens,
@@ -29,7 +33,7 @@ impl<'src> Parser<'src> {
             block_depth_prefix,
             raw_consumed_end: 0,
             in_member_head: false,
-            builder: TreeBuilder::new(),
+            builder,
             errors: Vec::new(),
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
