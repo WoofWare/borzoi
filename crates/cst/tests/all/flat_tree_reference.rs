@@ -116,6 +116,11 @@ fn check_element(p: &Pair, i: usize, depth: Depth) {
     assert_eq!(f.text_range(), r.text_range(), "{}: range", ctx());
     assert_eq!(f.index(), r.index(), "{}: index", ctx());
     assert_eq!(p.fo(f.parent()), p.ro(r.parent()), "{}: parent", ctx());
+    let root = match f {
+        NodeOrToken::Node(n) => n.tree_top(),
+        NodeOrToken::Token(t) => t.tree_top(),
+    };
+    assert_eq!(Some(&root), p.flat[0].as_node(), "{}: tree_top", ctx());
     if depth == Depth::Full {
         assert_eq!(f.to_string(), r.to_string(), "{}: Display", ctx());
         assert_eq!(
