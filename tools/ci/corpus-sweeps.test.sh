@@ -67,7 +67,8 @@ ci_steps() {
   ' "steps.gate.outputs.run == 'true'" || echo "cannot read sweep steps"
 }
 
-# The change detector has its own path fixtures in detect-changes.test.sh.
+# detect-changes.test.sh checks which paths set which GITHUB_OUTPUT entries.
+# Trace each input through the changes job to that detector invocation.
 # Only direct dependencies supply needs outputs. Check the first step of
 # each sweep job against the complete shell program for a positive disjunction
 # of those outputs, ignoring only the literal progress messages.
@@ -75,11 +76,30 @@ gate_filters() {
   # Match the literal Actions expressions and shell variables in ci.yml.
   # shellcheck disable=SC2016
   ruby -ryaml -e '
-    YAML.safe_load(STDIN.read).fetch("jobs").each do |name, job|
+    jobs = YAML.safe_load(STDIN.read).fetch("jobs")
+    changes = jobs.fetch("changes", {})
+    filters = changes.fetch("steps", []).select { |s| s["id"] == "filter" }
+    detector = {
+      "id" => "filter",
+      "run" => "bash tools/ci/detect-changes.sh",
+      "env" => {
+        "GITHUB_EVENT_NAME" => "${{ github.event_name }}",
+        "GITHUB_PR_BASE_SHA" => "${{ github.event.pull_request.base.sha }}",
+        "GITHUB_MERGE_GROUP_BASE_SHA" => "${{ github.event.merge_group.base_sha }}"
+      }
+    }
+    valid_detector = (changes.keys & %w[if continue-on-error defaults needs strategy]).empty? &&
+                     filters.length == 1 && filters.first.reject { |k, _| k == "name" } == detector
+    exports = changes.fetch("outputs", {})
+    jobs.each do |name, job|
       next unless name.match?(/\Atest-(cst|print|msbuild|nuget|sema-sweeps|lsp-sweeps)\z/)
       unless Array(job["needs"]).include?("changes")
         puts "missing changes dependency on #{name}"
         next
+      end
+      unless valid_detector
+        puts "unexpected change detector"
+        break
       end
       gate = job.fetch("steps").fetch(0)
       unless gate["id"] == "gate" && (gate.keys - %w[name id run]).empty?
@@ -88,6 +108,12 @@ gate_filters() {
       end
       body = gate.fetch("run").lines.reject { |line| line.match?(/^  echo "[^"$`\\]*"$/) }.join.chomp
       inputs = body.scan(/needs\.changes\.outputs\.([a-z0-9_-]+)/).flatten
+      inputs.each do |key|
+        unless exports[key] == %Q{${{ steps.filter.outputs.#{key} }}}
+          puts "unexpected change export for #{key}"
+          exit
+        end
+      end
       tests = inputs.map { |key| %Q{"${{ needs.changes.outputs.#{key} }}" == "true"} }
       expected = [
         "if [[ #{tests.join(" || \\\n      ")} ]]; then",
@@ -133,6 +159,19 @@ test-nuget nuget workspace
 test-sema-sweeps sema cst assembly fcs workspace
 test-lsp-sweeps cst msbuild assembly lsp sema fcs sidecar workspace' \
   "$(gate_filters < "$ci")"
+
+assert_eq "a missing change export is rejected" \
+  'unexpected change export for cst' \
+  "$(sed '/steps\.filter\.outputs\.cst/d' "$ci" | gate_filters)"
+
+assert_eq "a change export cannot substitute a different detector output" \
+  'unexpected change export for cst' \
+  "$(sed 's/steps\.filter\.outputs\.cst/steps.filter.outputs.stats/' "$ci" | gate_filters)"
+
+# The classify subcommand only prints its results to stdout.
+assert_eq "the filter step must write the detector results to GITHUB_OUTPUT" \
+  'unexpected change detector' \
+  "$(sed 's|run: bash tools/ci/detect-changes\.sh|& classify|' "$ci" | gate_filters)"
 
 assert_eq "a disabled sweep is rejected even with its condition after run" \
   'unexpected guard on test-cst' \
