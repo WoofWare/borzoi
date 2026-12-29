@@ -77,6 +77,8 @@ mod tests {
     fn the_scan_sees_each_spelling() {
         for text in [
             "use std::collections::HashMap;",
+            "use r#std::{r#collections::r#HashSet as Set};",
+            "type M = ::r#std::r#collections::r#HashMap<u8, u8>;",
             "use std::{collections::HashMap};",
             "use std::{fmt, collections::{HashSet as Set, BTreeSet}};",
             "use std::collections as c; use c::HashMap;",
@@ -115,12 +117,14 @@ mod tests {
             "macro_rules! set { () => { (std::collections::HashSet::<u8>::new()) } }",
             "macro_rules! set { () => {{ use std::{collections::HashSet}; }} }",
             "use std::collections as maps; foo!([bar!(maps::HashSet<u8>)]);",
+            "foo!(std::{collections::{HashMap as Map}});",
         ] {
             assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
         }
         for text in [
             r#"foo!(["std::collections::HashSet", b"std::collections::HashMap"]);"#,
             "foo!(other::std::collections::HashSet, std::collections::HashMapEntry);",
+            "foo!(other::{std::{collections::{HashMap as Map}}});",
             "foo!({ use crate::hash as maps; maps::HashSet::default() });",
         ] {
             assert!(std_hash_collection_sites(text).is_empty(), "{text}");
@@ -157,14 +161,65 @@ mod tests {
         }
     }
 
-    /// Expand use groups and follow explicit aliases of std and collections
-    /// within this file. Each scope collects its uses before checking paths
-    /// because a use can follow the path it brings into scope. This spelling
-    /// check neither expands macros nor follows re-exports across files.
+    #[test]
+    fn grouped_imports_can_start_at_the_crate_root() {
+        for text in [
+            "use {::std::collections::HashSet, std::fmt};",
+            "use {std::fmt, {::std::{collections::{HashMap as M}}, std::io}};",
+            "pub use {::std::collections as maps, std::fmt}; type T = maps::HashSet<u8>;",
+            "foo! { use {::std::collections::{HashSet as S}, std::fmt}; }",
+        ] {
+            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+        }
+        for text in [
+            "use {::std::collections::{hash_map::Entry, BTreeMap}, crate::hash::HashSet};",
+            "use {::other::std::collections::HashMap, ::std::fmt};",
+        ] {
+            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn self_uses_module_imports_even_in_a_block() {
+        for text in [
+            "use std; type S = self::std::collections::HashSet<u8>;",
+            "use std::collections as maps; type S = self::maps::HashSet<u8>;",
+            "use std::collections as maps; fn f() { use crate::hash as maps; use self::maps::HashMap; }",
+            "use std::collections as maps; fn f() { use crate::hash as maps; foo!(self::maps::HashSet); }",
+        ] {
+            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+        }
+        for text in [
+            "use crate::hash as maps; fn f() { use std::collections as maps; use self::maps::HashMap; }",
+            "use crate::hash as maps; fn f() { use std::collections as maps; foo!(self::maps::HashSet); }",
+        ] {
+            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_keyword_cannot_absorb_an_absolute_macro_path() {
+        for text in [
+            "macro_rules! make { () => { return ::std::collections::HashSet::new() } }",
+            "foo!(break ::std::collections::HashMap::<K, V>::new());",
+        ] {
+            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+        }
+        assert!(
+            std_hash_collection_sites("foo!(return ::other::std::collections::HashSet::new());")
+                .is_empty()
+        );
+    }
+
+    /// Check path spellings, including literal paths inside macros. Follow
+    /// explicit imports of std and collections within this file. This does
+    /// not expand macros, evaluate cfg or resolve names across files.
     fn std_hash_collection_sites(text: &str) -> Vec<String> {
+        use proc_macro2::{TokenStream, TokenTree};
         use std::collections::BTreeMap;
-        use syn::UseTree;
-        use syn::visit::{self, Visit};
+        use syn::ext::IdentExt;
+        use syn::parse::{ParseStream, Parser, discouraged::Speculative};
+        use syn::{Token, UseTree};
 
         #[derive(Clone, Copy)]
         enum Kind {
@@ -178,10 +233,16 @@ mod tests {
             BTreeMap::from([("std".to_owned(), Kind::Std)])
         }
 
-        fn classify(path: &str, names: &Names, parent: &Names) -> Option<Kind> {
+        fn classify(
+            path: &str,
+            names: &Names,
+            module: Option<&Names>,
+            parent: &Names,
+        ) -> Option<Kind> {
             let mut parts = path.split("::");
             let mut kind = match parts.next()? {
                 "" if parts.next() == Some("std") => Kind::Std,
+                "self" => *module.unwrap_or(names).get(parts.next()?)?,
                 "super" => *parent.get(parts.next()?)?,
                 root => *names.get(root)?,
             };
@@ -208,21 +269,22 @@ mod tests {
         impl Paths {
             fn import(&mut self, prefix: &str, tree: &UseTree) {
                 let join = |name: &str| match (prefix, name) {
-                    (_, "self") => prefix.to_owned(),
                     ("", _) => name.to_owned(),
+                    (_, "self") => prefix.to_owned(),
                     ("::", _) => format!("::{name}"),
                     _ => format!("{prefix}::{name}"),
                 };
                 match tree {
-                    UseTree::Path(p) => self.import(&join(&p.ident.to_string()), &p.tree),
+                    UseTree::Path(p) => self.import(&join(&p.ident.unraw().to_string()), &p.tree),
                     UseTree::Name(n) => {
-                        let path = join(&n.ident.to_string());
+                        let path = join(&n.ident.unraw().to_string());
                         let local = path.rsplit("::").next().unwrap().to_owned();
                         self.imports.push((path, local));
                     }
-                    UseTree::Rename(r) => self
-                        .imports
-                        .push((join(&r.ident.to_string()), r.rename.to_string())),
+                    UseTree::Rename(r) => self.imports.push((
+                        join(&r.ident.unraw().to_string()),
+                        r.rename.unraw().to_string(),
+                    )),
                     UseTree::Group(g) => {
                         for item in &g.items {
                             self.import(prefix, item);
@@ -232,59 +294,111 @@ mod tests {
                 }
             }
 
-            /// A macro body can mix Rust with arbitrary tokens. Read complete
-            /// use items where available and otherwise follow identifier paths
-            /// in each group. Literals stay opaque and no macro is expanded.
-            fn tokens(&mut self, stream: proc_macro2::TokenStream) {
-                use proc_macro2::TokenTree;
-                use syn::Token;
-                use syn::parse::{ParseStream, Parser, discouraged::Speculative};
-
-                let scan = |input: ParseStream<'_>| {
-                    while !input.is_empty() {
-                        if input.peek(Token![use]) {
-                            let fork = input.fork();
-                            if let Ok(item) = fork.parse::<syn::ItemUse>() {
-                                input.advance_to(&fork);
-                                self.visit_item_use(&item);
-                                continue;
-                            }
-                        }
-                        let absolute = input.peek(Token![::]) && input.peek3(syn::Ident);
-                        if absolute {
-                            input.parse::<Token![::]>()?;
-                        }
-                        match input.parse::<TokenTree>()? {
-                            TokenTree::Group(group) => {
-                                let mut child = Paths::default();
-                                child.tokens(group.stream());
-                                self.blocks.push(child);
-                            }
-                            TokenTree::Ident(root) => {
-                                let mut path = if absolute {
-                                    format!("::{root}")
-                                } else {
-                                    root.to_string()
-                                };
-                                while input.peek(Token![::]) && input.peek3(syn::Ident) {
-                                    input.parse::<Token![::]>()?;
-                                    path.push_str("::");
-                                    path.push_str(&input.parse::<syn::Ident>()?.to_string());
-                                }
-                                self.paths.push(path);
-                            }
-                            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+            /// At the root of a use tree each group member can have its
+            /// own leading `::`. syn leaves such an item verbatim, so read
+            /// the groups here and let syn parse each rooted tree.
+            fn use_roots(
+                input: ParseStream<'_>,
+                trees: &mut Vec<(bool, UseTree)>,
+            ) -> syn::Result<()> {
+                if input.peek(syn::token::Brace) {
+                    let items;
+                    syn::braced!(items in input);
+                    while !items.is_empty() {
+                        Self::use_roots(&items, trees)?;
+                        if !items.is_empty() {
+                            items.parse::<Token![,]>()?;
                         }
                     }
-                    Ok(())
-                };
-                scan.parse2(stream).expect("scan macro tokens");
+                } else {
+                    let absolute = input.parse::<Option<Token![::]>>()?.is_some();
+                    trees.push((absolute, input.parse()?));
+                }
+                Ok(())
+            }
+
+            fn scan(input: ParseStream<'_>) -> syn::Result<Self> {
+                let mut found = Self::default();
+                while !input.is_empty() {
+                    if input.peek(Token![use]) {
+                        // Macro tokens need not form a complete Rust item.
+                        let fork = input.fork();
+                        fork.parse::<Token![use]>()?;
+                        let mut trees = Vec::new();
+                        if Self::use_roots(&fork, &mut trees).is_ok() && fork.peek(Token![;]) {
+                            input.advance_to(&fork);
+                            for (absolute, tree) in trees {
+                                found.import(if absolute { "::" } else { "" }, &tree);
+                            }
+                            continue;
+                        }
+                    }
+                    let module = input.peek(Token![mod])
+                        && input.peek2(syn::Ident)
+                        && input.peek3(syn::token::Brace);
+                    if module {
+                        input.parse::<Token![mod]>()?;
+                        input.parse::<syn::Ident>()?;
+                    }
+                    let absolute = input.peek(Token![::]) && input.peek3(syn::Ident);
+                    if absolute {
+                        input.parse::<Token![::]>()?;
+                    }
+                    // A keyword like `return` can precede an absolute path.
+                    let root = input.peek(syn::Ident)
+                        || input.peek(Token![self])
+                        || input.peek(Token![super])
+                        || input.peek(Token![crate])
+                        || input.peek(Token![Self]);
+                    match input.parse::<TokenTree>()? {
+                        TokenTree::Group(group) => {
+                            let child = Self::scan.parse2(group.stream())?;
+                            if module {
+                                found.modules.push(child);
+                            } else {
+                                found.blocks.push(child);
+                            }
+                        }
+                        TokenTree::Ident(ident) if root && input.peek(Token![::]) => {
+                            let mut path = if absolute {
+                                "::".to_owned()
+                            } else {
+                                String::new()
+                            };
+                            path.push_str(&ident.unraw().to_string());
+                            while input.peek(Token![::]) && input.peek3(syn::Ident) {
+                                input.parse::<Token![::]>()?;
+                                path.push_str("::");
+                                path.push_str(&input.parse::<syn::Ident>()?.unraw().to_string());
+                            }
+                            // A macro can take a grouped path without a use item.
+                            if input.peek(Token![::]) && input.peek3(syn::token::Brace) {
+                                let fork = input.fork();
+                                fork.parse::<Token![::]>()?;
+                                if let Ok(tree) = fork.parse::<UseTree>() {
+                                    input.advance_to(&fork);
+                                    found.import(&path, &tree);
+                                    continue;
+                                }
+                            }
+                            found.paths.push(path);
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(found)
             }
 
             /// A block inherits imports. An inline module has its own scope.
             /// Remove all local bindings before following aliases so even a
             /// later import shadows a name throughout its block.
-            fn check(&self, mut names: Names, parent: &Names, out: &mut Vec<String>) {
+            fn check(
+                &self,
+                mut names: Names,
+                module: Option<&Names>,
+                parent: &Names,
+                out: &mut Vec<String>,
+            ) {
                 if self.paths.iter().any(|p| p == "super::*") {
                     names.extend(parent.clone());
                 }
@@ -297,7 +411,7 @@ mod tests {
                     let before = names.len();
                     for (path, local) in &self.imports {
                         if let Some(kind @ (Kind::Std | Kind::Collections)) =
-                            classify(path, &names, parent)
+                            classify(path, &names, module, parent)
                         {
                             names.insert(local.clone(), kind);
                         }
@@ -311,68 +425,26 @@ mod tests {
                     .iter()
                     .chain(self.imports.iter().map(|(path, _)| path))
                 {
-                    if matches!(classify(path, &names, parent), Some(Kind::Forbidden)) {
+                    if matches!(
+                        classify(path, &names, module, parent),
+                        Some(Kind::Forbidden)
+                    ) {
                         out.push(path.clone());
                     }
                 }
                 for block in &self.blocks {
-                    block.check(names.clone(), parent, out);
+                    block.check(names.clone(), Some(module.unwrap_or(&names)), parent, out);
                 }
-                for module in &self.modules {
-                    module.check(roots(), &names, out);
+                for child in &self.modules {
+                    child.check(roots(), None, module.unwrap_or(&names), out);
                 }
             }
         }
 
-        impl<'ast> Visit<'ast> for Paths {
-            fn visit_block(&mut self, block: &'ast syn::Block) {
-                let mut child = Paths::default();
-                visit::visit_block(&mut child, block);
-                self.blocks.push(child);
-            }
-
-            fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
-                let mut child = Paths::default();
-                visit::visit_item_mod(&mut child, module);
-                self.modules.push(child);
-            }
-
-            fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-                let mut child = Paths::default();
-                child.tokens(mac.tokens.clone());
-                self.blocks.push(child);
-            }
-
-            fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-                self.import(
-                    if item.leading_colon.is_some() {
-                        "::"
-                    } else {
-                        ""
-                    },
-                    &item.tree,
-                );
-            }
-
-            fn visit_path(&mut self, path: &'ast syn::Path) {
-                let mut spelling = path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect::<Vec<_>>()
-                    .join("::");
-                if path.leading_colon.is_some() {
-                    spelling.insert_str(0, "::");
-                }
-                self.paths.push(spelling);
-                visit::visit_path(self, path);
-            }
-        }
-
-        let mut found = Paths::default();
-        found.visit_file(&syn::parse_file(text).expect("parse Rust source"));
+        let tokens = text.parse::<TokenStream>().expect("tokenize Rust source");
+        let found = Paths::scan.parse2(tokens).expect("scan Rust tokens");
         let mut out = Vec::new();
-        found.check(roots(), &Names::new(), &mut out);
+        found.check(roots(), None, &Names::new(), &mut out);
         out
     }
 
