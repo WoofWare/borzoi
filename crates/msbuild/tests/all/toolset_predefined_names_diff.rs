@@ -29,12 +29,8 @@ use tempfile::TempDir;
 fn self_default_names() -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for file in common::sdk_chain::msbuild_files(&common::sdk_chain::sdk_dir()) {
-        let Ok(text) = borzoi_msbuild::observed::host_fs::read_to_string(&file) else {
-            continue;
-        };
-        let Ok(doc) = borzoi_msbuild::document::parse(&text) else {
-            continue;
-        };
+        let text = common::sdk_chain::read_sdk_file(&file);
+        let doc = common::sdk_chain::parse_sdk_file(&file, &text);
         for node in doc.descendants().filter(|n| n.is_element()) {
             let in_property_group = node
                 .parent_element()

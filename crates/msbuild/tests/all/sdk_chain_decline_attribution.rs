@@ -55,9 +55,7 @@ use borzoi_msbuild::test_support::{
     substitute,
 };
 
-use common::sdk_chain::{
-    extract_call_expressions, extract_conditions, msbuild_files, sdk_dir, seeded_props,
-};
+use common::sdk_chain::{msbuild_files, sdk_dir, sdk_expressions, seeded_props};
 
 /// The reserved names a real walk **already** seeds once an SDK resolves:
 /// `properties::well_known` for the path-derived group, `seed_toolset_properties`
@@ -215,14 +213,7 @@ fn the_unseeded_reserved_names_are_worth_five_expressions_and_thirty_conditions(
     let already = already_seeded();
     let remaining = not_yet_seeded();
 
-    let mut expressions: BTreeSet<String> = BTreeSet::new();
-    let mut conditions: BTreeSet<String> = BTreeSet::new();
-    for file in &files {
-        if let Ok(text) = borzoi_msbuild::observed::host_fs::read_to_string(file) {
-            extract_call_expressions(&text, &mut expressions);
-            extract_conditions(&text, &mut conditions);
-        }
-    }
+    let (expressions, conditions) = sdk_expressions(&files);
 
     // Any reserved name the corpus reads that no earlier table defines still
     // gets a value, so an omission cannot understate the lever — the direction
