@@ -347,14 +347,16 @@ mod tests {
         state
             .docs
             .insert(uri.clone(), "let x = \"open\n".to_string());
-        let plain = items(&handle(&mut state, params(uri))).to_vec();
-        assert!(!plain.is_empty());
-        for (m, p) in marked.iter().zip(&plain) {
-            assert_eq!(m.range.start.line, p.range.start.line);
-            if p.range.start.line == 0 {
-                assert_eq!(m.range.start.character, p.range.start.character + 1);
+        let mut expected = items(&handle(&mut state, params(uri))).to_vec();
+        assert!(expected.iter().any(|d| d.range.start.line == 0));
+        for d in &mut expected {
+            for position in [&mut d.range.start, &mut d.range.end] {
+                if position.line == 0 {
+                    position.character += 1;
+                }
             }
         }
+        assert_eq!(marked, expected);
     }
 
     #[test]
