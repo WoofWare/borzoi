@@ -28,7 +28,7 @@
 //! `format_fsharp_name` that covers it is not mistaken for redundancy.
 
 use borzoi_assembly::format_fsharp_name;
-use borzoi_cst::lexer::{Token, lex};
+use borzoi_cst::lexer::{Token, is_reserved_ident, lex};
 use proptest::prelude::*;
 
 /// Lex `rendered` and recover the single identifier it spells, if that is what
@@ -73,6 +73,19 @@ fn assert_round_trips(name: &str) {
     );
 }
 
+// Compiler words that our lexer sees as ordinary identifiers.
+const SYNTHETIC: &[&str] = &[
+    "__token_OBLOCKSEP",
+    "__token_ODECLEND",
+    "__token_ODO",
+    "__token_OELSE",
+    "__token_OEND",
+    "__token_OLET",
+    "__token_OTHEN",
+    "__token_OWITH",
+    "__token_constraint",
+];
+
 /// The names the four review rounds turned up, plus the shapes around them.
 /// Written out rather than left to the generator: a regression corpus should
 /// name its regressions.
@@ -91,13 +104,18 @@ fn the_names_review_found_all_round_trip() {
         // fsc's generated names.
         "Circle@DebugTypeProxy",
         "System-Collections-Generic-IDictionary<'Key, 'T>-get_Keys@60",
-        // Ordinary names, which must not acquire noise.
+    ] {
+        assert_round_trips(name);
+    }
+    for name in [
         "WriteLine",
         "Choice1Of2",
         "_private",
         "x'",
+        "__token_ordinary",
     ] {
         assert_round_trips(name);
+        assert_eq!(format_fsharp_name(name), name);
     }
 }
 
@@ -146,18 +164,23 @@ proptest! {
         );
     }
 
-    /// Every word the renderer's table calls unwritable really is: rendering it
-    /// bare would not lex as an identifier of that name. This is the table's
-    /// *lower* bound, checked against the lexer rather than against a copy of
-    /// the compiler's list — the drift that review round 4a caught.
+    /// ASCII words stay bare exactly when the lexer accepts them as identifiers
+    /// without an FS0046 reserved-word warning, except for synthetic tokens.
     #[test]
-    fn a_bare_word_that_does_not_lex_is_quoted(word in "[a-z_]{1,12}") {
-        if lexes_as_one_identifier(&word).as_deref() != Some(word.as_str()) {
-            prop_assert!(
-                format_fsharp_name(&word).starts_with("``"),
-                "{:?} does not lex as an identifier, so it must be quoted",
-                word
-            );
+    fn ascii_words_are_quoted_exactly_when_needed(word in prop_oneof![
+        "[A-Za-z_][A-Za-z0-9_']{0,20}",
+        "[a-z_]{1,12}",
+        prop::sample::select(vec!["_", "type", "fixed", "mod", "sealed", "__LINE__"]).prop_map(str::to_owned),
+        prop::sample::select(SYNTHETIC).prop_map(str::to_owned),
+    ]) {
+        let rendered = format_fsharp_name(&word);
+        if lexes_as_one_identifier(&word).as_deref() == Some(word.as_str())
+            && !is_reserved_ident(&word)
+            && !SYNTHETIC.contains(&word.as_str())
+        {
+            prop_assert_eq!(rendered, word.as_str());
+        } else {
+            prop_assert_eq!(rendered, format!("``{word}``"));
         }
     }
 }
@@ -169,16 +192,10 @@ proptest! {
 /// this oracle, it covers exactly what the oracle cannot see.
 #[test]
 fn the_oracle_is_blind_to_the_synthetic_lexer_words() {
-    assert_eq!(
-        lexes_as_one_identifier("__token_OBLOCKSEP").as_deref(),
-        Some("__token_OBLOCKSEP"),
-        "our lexer takes a synthetic token word as an identifier; if this ever \
-         fails, it models them and the oracle now covers this axis"
-    );
-    assert_eq!(
-        format_fsharp_name("__token_OBLOCKSEP"),
-        "``__token_OBLOCKSEP``"
-    );
+    for &word in SYNTHETIC {
+        assert_eq!(lexes_as_one_identifier(word).as_deref(), Some(word));
+        assert_eq!(format_fsharp_name(word), format!("``{word}``"));
+    }
 }
 
 /// The Unicode categories, seen. F# rejects `A²` (`OtherNumber`) and `A𝐀` (a
