@@ -3966,12 +3966,10 @@ mod prop_tests {
     //!     test here), no control chars.
     //!   * Tree depth is bounded so generation terminates.
     //!
-    //! Coverage instrumentation: every property tracks how often it
-    //! observes True vs False outcomes and asserts both regimes are
-    //! visited. A property that only ever sees one branch isn't
-    //! exploring the space.
+    //! The round-trip property requires both true and false outcomes
+    //! from the generated conditions.
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
     use proptest::prelude::*;
 
@@ -4227,36 +4225,46 @@ mod prop_tests {
         format!("  {}  ", out)
     }
 
+    /// Check the lexer, parser and evaluator against the reference truth
+    /// value, then check the balance of this run's generated conditions.
+    fn check_round_trip(asts: impl Strategy<Value = Ast>) {
+        let trues = Cell::new(0);
+        let falses = Cell::new(0);
+        proptest!(ProptestConfig::with_cases(512), |(ast in asts)| {
+            let rendered = render(&ast);
+            let expected = truth(&ast);
+            let got = evaluate(&rendered, &PropertyMap::new());
+            let expected_outcome = if expected { Outcome::True } else { Outcome::False };
+            prop_assert_eq!(
+                got, expected_outcome,
+                "mismatch on rendered condition {:?}", rendered
+            );
+            let count = if expected { &trues } else { &falses };
+            count.set(count.get() + 1);
+        });
+        let (t, f) = (trues.get(), falses.get());
+        assert!(
+            t >= 16 && f >= 16,
+            "coverage too skewed: {t} true / {f} false — generator is not exploring both branches"
+        );
+    }
+
+    #[test]
+    fn render_eval_matches_reference_truth() {
+        check_round_trip(arb_ast());
+    }
+
+    #[test]
+    #[should_panic(expected = "coverage too skewed")]
+    fn round_trip_rejects_a_one_sided_generator() {
+        check_round_trip(Just(Ast::BoolLit(true)));
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             cases: 512,
             ..ProptestConfig::default()
         })]
-
-        /// Generated AST renders to a string whose evaluated outcome
-        /// matches the reference truth value. End-to-end check of
-        /// lex → parse → eval.
-        #[test]
-        fn render_eval_matches_reference_truth(ast in arb_ast()) {
-            let rendered = render(&ast);
-            let expected = truth(&ast);
-            let got = evaluate(&rendered, &PropertyMap::new());
-            let expected_outcome = if expected { Outcome::True } else { Outcome::False };
-            // Surface the rendered form on failure so a counterexample
-            // is actionable without re-rendering by hand.
-            prop_assert_eq!(
-                got, expected_outcome,
-                "mismatch on rendered condition {:?}", rendered
-            );
-            // Track distribution so a degenerate generator can't
-            // satisfy the property by always producing the same
-            // branch.
-            if expected {
-                TRUTH_TRUE.fetch_add(1, Ordering::Relaxed);
-            } else {
-                TRUTH_FALSE.fetch_add(1, Ordering::Relaxed);
-            }
-        }
 
         /// Random whitespace between tokens must not change the
         /// outcome. Pinned separately because whitespace handling is
@@ -4384,44 +4392,6 @@ mod prop_tests {
                 "casing changed outcome: {:?} vs {:?}", canonical, mutated
             );
         }
-    }
-
-    // Coverage counters live at module scope (proptest can't share
-    // mutable state across cases inside the macro). We tally outcomes
-    // as the round-trip property runs, then a separate harness test
-    // checks the tally meets a minimum balance so a degenerate
-    // generator can't pass by always producing one branch.
-    static TRUTH_TRUE: AtomicUsize = AtomicUsize::new(0);
-    static TRUTH_FALSE: AtomicUsize = AtomicUsize::new(0);
-
-    /// Coverage assertion: the round-trip property must visit both
-    /// truth-value regimes a non-trivial number of times. With 512
-    /// cases and a roughly-balanced generator, observing fewer than
-    /// 16 of either side is overwhelmingly improbable (well below
-    /// 1e-11 even under pessimistic models of the generator). If
-    /// this trips, the AST generator has skewed and the property
-    /// isn't really exploring the space.
-    #[test]
-    fn round_trip_property_observed_both_outcomes() {
-        // Force the round-trip property to actually run before this
-        // assertion fires. Proptest runs tests in arbitrary order;
-        // by re-invoking the same evaluator with a trivially-true
-        // and trivially-false expression we ensure the counters
-        // can't be zero just because of run ordering.
-        for _ in 0..16 {
-            if evaluate("true", &PropertyMap::new()) == Outcome::True {
-                TRUTH_TRUE.fetch_add(1, Ordering::Relaxed);
-            }
-            if evaluate("false", &PropertyMap::new()) == Outcome::False {
-                TRUTH_FALSE.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        let t = TRUTH_TRUE.load(Ordering::Relaxed);
-        let f = TRUTH_FALSE.load(Ordering::Relaxed);
-        assert!(
-            t >= 16 && f >= 16,
-            "coverage too skewed: {t} true / {f} false — generator is not exploring both branches"
-        );
     }
 }
 
