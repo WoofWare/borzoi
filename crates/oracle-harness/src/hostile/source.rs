@@ -1,21 +1,18 @@
-//! Hostile F# source text ([`Kind::SourceText`]).
+//! Vary the text of an F# implementation file ([`Kind::SourceText`]).
 //!
-//! Not hostile *programs*: the generators of F# shapes are each harness's
-//! own. These are the lexical states of a source file that a tool around the
-//! compiler gets wrong while the compiler does not: a directive that moves
-//! the positions a diagnostic reports, text that only looks like one, a
-//! symbol only some tools define, bytes before or between the lines.
+//! For example, `#line 1 "Other.fs"` changes the locations reported in
+//! diagnostics. The same characters inside a comment shouldn't change
+//! them. Use a [`Mutation`] to try such cases on source you already have.
 //!
-//! A [`Mutation`] is applied to a source file a harness already has, which
-//! must still mean what it meant. A mutation that adds a declaration adds a
-//! module at column zero, which is a declaration a namespace takes as well
-//! as a module does (a `let` is not), so the file it is appended to may end
-//! in either. The mutations are for implementation files: a signature file
-//! takes none of these declarations. Nor is every mutation one the compiler
-//! accepts of every file (a module after an `[<EntryPoint>]` is an error, and
-//! so are bare carriage returns between some tokens): a harness grades the
-//! mutated file against its oracle's verdict on the mutated file, never
-//! against the original's.
+//! Compare the tool and the F# compiler on the *same modified file*.
+//! Some changes make valid files invalid. For example, appending a module
+//! after an `[<EntryPoint>]` declaration can produce a compiler error.
+//! These mutations are intended for implementation files (`.fs`). A
+//! signature file (`.fsi`) can't contain the same declarations.
+//!
+//! Use [`sweep`] when the tool takes a complete string, [`sweep_lines`]
+//! when it processes individual lines, or [`Mutation::apply`] when you need
+//! the raw bytes, including malformed UTF-8.
 
 use std::sync::OnceLock;
 
@@ -24,29 +21,30 @@ use super::{Alphabet, Dimension, Entry, Kind};
 /// One change to a source file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mutation {
-    /// These bytes before the file.
+    /// Insert these bytes at the start of the file.
     Prepend(&'static [u8]),
-    /// These bytes after the file, which is first ended with a line feed.
+    /// Append these bytes, inserting a line feed first if needed.
     Append(&'static [u8]),
-    /// Every line end (a line feed, a carriage return, or the two together)
-    /// replaced by this, in the file ended with a line end if it had none.
+    /// Replace each line ending (LF, CR or CRLF) with this string.
+    /// Also give the file a final line ending if it lacks one.
     LineEnds(&'static str),
-    /// These bytes this many times, after the file.
+    /// Append this byte sequence the specified number of times, starting
+    /// on a new line.
     AppendRepeated(&'static [u8], usize),
-    /// After the file, the first bytes, the second this many times, then the
-    /// third: a long run inside a construct (a comment, a backticked name).
+    /// Append a prefix, repeated bytes and a suffix on a new line.
+    /// For example, put a long string of spaces inside a comment.
     AppendRun(&'static [u8], &'static [u8], usize, &'static [u8]),
 }
 
 impl Mutation {
-    /// Whether the mutation changes `source` at all. One that does not (line
-    /// ends in a file that spells them so already) has put nothing hostile
-    /// before the reader, and is no draw of its dimension.
+    /// Returns `true` if applying this mutation changes any bytes.
+    /// For example, converting a file with only CRLF endings and a final
+    /// line break to CRLF leaves it unchanged.
     pub fn varies(&self, source: &str) -> bool {
         self.apply(source) != source.as_bytes()
     }
 
-    /// The mutated file.
+    /// Returns the bytes of the modified file, which may contain invalid UTF-8.
     pub fn apply(&self, source: &str) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
@@ -98,6 +96,8 @@ impl Mutation {
 use Mutation::{Append, AppendRepeated, AppendRun, LineEnds, Prepend};
 
 const TABLE: &[(Dimension, Mutation, &str)] = &[
+    // A top-level module fits after either a namespace or a module.
+    // A top-level `let` would be invalid inside a namespace.
     (
         Dimension::LineDirective,
         Append(b"#line 1 \"Other.fs\"\nmodule HostileAfterLine =\n    let x = 1\n"),
@@ -108,6 +108,8 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
         Append(b"# 1 \"Other.fs\"\nmodule HostileAfterShortLine =\n    let x = 1\n"),
         "the short form of the directive",
     ),
+    // A top-level module fits after either a namespace or a module.
+    // A top-level `let` would be invalid inside a namespace.
     (
         Dimension::LineDirective,
         Append(b"#line 100000\nmodule HostileAfterFarLine =\n    let x = 1\n"),
@@ -241,7 +243,7 @@ const TABLE: &[(Dimension, Mutation, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile source mutations.
+/// All the source mutations to try.
 pub fn alphabet() -> &'static Alphabet<Mutation> {
     static ALPHABET: OnceLock<Alphabet<Mutation>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -259,13 +261,12 @@ pub fn alphabet() -> &'static Alphabet<Mutation> {
     })
 }
 
-/// An entry of the alphabet chosen by `entropy` at [`RATE`](super::RATE), as
-/// [`Alphabet::sample`](super::Alphabet::sample) chooses, but a dimension
-/// first and then one of its entries: a dimension of many entries (the long
-/// runs) is drawn no more often than one of a single entry (the byte order
-/// mark), so that a harness's generated pass reaches every dimension
-/// whatever their sizes. Every harness that draws source mutations at random
-/// draws them here.
+/// Chooses a mutation for a randomly generated case. Returns `None`
+/// when you should use the unmodified input.
+///
+/// With uniformly random `entropy`, one case in [`RATE`](super::RATE)
+/// receives a mutation on average. Each dimension has the same chance
+/// of selection, even if it has many more examples than another.
 pub fn draw(entropy: u64) -> Option<&'static Entry<Mutation>> {
     if !entropy.is_multiple_of(super::RATE) {
         return None;
@@ -273,6 +274,8 @@ pub fn draw(entropy: u64) -> Option<&'static Entry<Mutation>> {
     let entries = alphabet().entries();
     let dimensions: std::collections::BTreeSet<Dimension> =
         entries.iter().map(|e| e.dimension).collect();
+    // Choose the dimension first. Otherwise long runs, which have
+    // many examples, would dominate cases like the byte order mark.
     let n = entropy / super::RATE;
     let count = dimensions.len() as u64;
     let dimension = *dimensions.iter().nth((n % count) as usize)?;
@@ -283,13 +286,11 @@ pub fn draw(entropy: u64) -> Option<&'static Entry<Mutation>> {
     of.get(((n / count) % of.len() as u64) as usize).copied()
 }
 
-/// How many texts of a harness's own generator [`sweep`] draws.
+/// Number of additional source files [`sweep`] asks the test to generate.
 pub const GENERATED_TEXTS: usize = 256;
 
-/// `mutation` applied to `base`, when it changes it and leaves UTF-8 text: a
-/// mutation that changes nothing is no draw of its dimension, and a subject
-/// that takes a `&str` cannot be handed bytes that are not text (the
-/// not-text dimension reaches it through its NUL).
+/// Applies a mutation to `base`. Returns `None` for unchanged output or
+/// invalid UTF-8. A string can still contain NUL bytes.
 pub fn mutated(mutation: &Mutation, base: &str) -> Option<String> {
     if !mutation.varies(base) {
         return None;
@@ -297,24 +298,22 @@ pub fn mutated(mutation: &Mutation, base: &str) -> Option<String> {
     String::from_utf8(mutation.apply(base)).ok()
 }
 
-/// Hold `check` over hostile source text, for a harness whose subject reads
-/// one text: each of `fixed` as it is and under every mutation of the
-/// alphabet that [`mutated`] makes of it, then [`GENERATED_TEXTS`] texts of
-/// the harness's own `generated`, a mutation applied to one in
-/// [`RATE`](super::RATE). Each text that holds is recorded in `census`,
-/// under the mutation's dimension or as the harness's own, with the outcome
-/// `check` names (which properties held, say), and
-/// the census is finished against its manifest (`regenerate` names the
-/// command that rewrites it). The census must exclude nothing: a harness
-/// whose subject cannot take a dimension draws by hand, so that a value of
-/// the dimension reaching the subject still fails its census.
+/// Runs `check` on complete source files and records the results in `census`.
+///
+/// For each string in `fixed`, checks the original and every variant that
+/// [`mutated`] can produce. Then checks [`GENERATED_TEXTS`] cases from
+/// `generated`, using [`draw`] to decide whether to vary each one.
+///
+/// Return `Ok` with a short label for the report, or `Err` with the reason
+/// the test failed. The sweep finishes the census for you. Pass the
+/// manifest update command as `regenerate`.
 ///
 /// # Panics
 ///
-/// If the census excludes a dimension; on the first text `check` refuses,
-/// naming it, its dimension and why; if
-/// the generated pass, not only the fixed texts, did not reach every owed
-/// dimension; and as [`Census::finish`](super::census::Census::finish) does.
+/// Panics if the census doesn't require exactly the source dimensions,
+/// `generated` fails to produce a value, `check` reports an error, or the
+/// generated cases alone leave a source dimension untested. The checks in
+/// [`Census::finish`](super::census::Census::finish) also apply.
 pub fn sweep(
     census: super::census::Census,
     regenerate: &str,
@@ -332,17 +331,17 @@ pub fn sweep(
     );
 }
 
-/// [`sweep`], for a harness whose subject reads one line at a time: `check`
-/// is handed each different line of each text, cut at line feeds only (a
-/// carriage return stays in its line), and a mutation is credited to its
-/// dimension only for a line that carries it: one that is not empty, and is
-/// no line of the text it mutates. The long-run dimension's hundred thousand
-/// empty lines, say, are none, and the harness reaches that dimension by its
-/// long line of blanks.
+/// Like [`sweep`], but passes one line at a time to `check`. Splits at
+/// line feeds only, so a carriage return stays at the end of the line.
+///
+/// For each modified text, checks each distinct line once. Only a
+/// nonempty line absent from the original text counts towards the
+/// mutation's dimension. For example, adding many empty lines earns no
+/// coverage, but adding a long line of spaces can.
 ///
 /// # Panics
 ///
-/// As [`sweep`] does.
+/// Panics under the same conditions as [`sweep`].
 pub fn sweep_lines(
     census: super::census::Census,
     regenerate: &str,
@@ -358,10 +357,9 @@ fn lines(text: &str) -> Vec<&str> {
     text.split('\n').collect()
 }
 
-/// The different pieces of `mutated`, each with whether the mutation of
-/// `base` that made it is what put it there: it is not empty, and is no
-/// piece of `base`.
-fn new_pieces<'a>(
+/// Lists the distinct pieces of the modified input. Marks a piece as new
+/// if it's nonempty and didn't occur in `base`.
+fn classify_pieces<'a>(
     base: &str,
     mutated: &'a str,
     cut: impl Fn(&str) -> Vec<&str>,
@@ -373,7 +371,7 @@ fn new_pieces<'a>(
         .collect()
 }
 
-/// [`sweep`] over the pieces that `cut` makes of each text.
+/// Runs a sweep on each part of the input selected by `cut`.
 fn sweep_pieces(
     census: super::census::Census,
     regenerate: &str,
@@ -396,13 +394,13 @@ fn sweep_pieces(
         Ok(outcome) => census.reached(&hostile, outcome),
         Err(why) => panic!("{hostile:?}, {piece:?}: {why}"),
     };
-    // Hand the subject `base` as it is, or as `drawn` mutates it, and say
-    // whether a piece that the mutation put there reached it.
-    let mut hand = |base: &str, drawn: Option<(Dimension, &str)>| {
+    // Return whether the checker saw a new, nonempty piece.
+    // A mutation can change a whole file without adding such a line.
+    let mut check_input = |base: &str, drawn: Option<(Dimension, &str)>| {
         let mut carried = false;
         match drawn {
             Some((dimension, text)) => {
-                for (piece, new) in new_pieces(base, text, &cut) {
+                for (piece, new) in classify_pieces(base, text, &cut) {
                     run(new.then_some(dimension).into_iter().collect(), piece);
                     carried |= new;
                 }
@@ -416,10 +414,10 @@ fn sweep_pieces(
         carried
     };
     for base in fixed {
-        hand(base, None);
+        check_input(base, None);
         for entry in entries {
             if let Some(text) = mutated(&entry.value, base) {
-                hand(base, Some((entry.dimension, &text)));
+                check_input(base, Some((entry.dimension, &text)));
             }
         }
     }
@@ -434,7 +432,7 @@ fn sweep_pieces(
         let drawn =
             draw(entropy).and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
         let drawn = drawn.as_ref().map(|(d, text)| (*d, text.as_str()));
-        if hand(&base, drawn) {
+        if check_input(&base, drawn) {
             mixed.extend(drawn.map(|(dimension, _)| dimension));
         }
     }
@@ -453,8 +451,8 @@ mod tests {
     use proptest::test_runner::TestRunner;
     use std::collections::BTreeSet;
 
-    /// The alphabet is the table, row for row, so a harness that enumerates
-    /// it reaches every dimension of the kind.
+    /// Check that the alphabet contains every row in the source table
+    /// and covers every source dimension.
     #[test]
     fn the_alphabet_covers_every_source_dimension() {
         let alphabet = alphabet();
@@ -469,7 +467,7 @@ mod tests {
         assert_eq!(covered, Kind::SourceText.dimensions().collect());
     }
 
-    /// A census of source text, excluding `excluded`.
+    /// Creates a census for the source tests with the given exclusions.
     fn census(excluded: &[(Dimension, &'static str)]) -> Census {
         let declared = Declared {
             harness: "crates/demo/src/x.rs".into(),
@@ -479,11 +477,11 @@ mod tests {
         Census::new(declared, excluded)
     }
 
-    /// A text the check refuses fails the sweep, naming its dimension, the
-    /// text and the reason. The text is one only a mutation makes.
+    /// Check that a failure on a modified input identifies the dimension,
+    /// the text and the reason.
     #[test]
     #[should_panic(expected = r#"{LineEnds}, "x\r": no bare carriage return"#)]
-    fn a_sweep_fails_on_a_text_its_check_refuses() {
+    fn sweep_reports_a_failure_on_modified_text() {
         sweep(census(&[]), "regen", &["x"], Just("x".to_owned()), |text| {
             if text == "x\r" {
                 Err("no bare carriage return".to_owned())
@@ -506,8 +504,8 @@ mod tests {
         );
     }
 
-    /// A strategy of `x` that starts the runner's random numbers over at
-    /// each draw, so that the sweep takes the same number after every one.
+    /// Generates `x` and resets the random number generator on every
+    /// draw, so the sweep chooses the same random number each time.
     #[derive(Debug)]
     struct StartsOver;
 
@@ -521,24 +519,24 @@ mod tests {
         }
     }
 
-    /// The generated pass must itself reach every dimension: here the fixed
-    /// text reaches them all, and the generated texts at most one.
+    /// Even if the fixed cases cover every dimension, the generated
+    /// cases must cover them too.
     #[test]
     #[should_panic(expected = "the generated pass reached these")]
     fn a_sweep_whose_generated_pass_misses_a_dimension_fails() {
         sweep(census(&[]), "regen", &["x"], StartsOver, |_| Ok("held"));
     }
 
-    /// Every mutation of the alphabet puts a line there, but the hundred
-    /// thousand empty ones; and what it puts there is no line of its base.
+    /// Only the mutation that adds empty lines should fail to produce
+    /// a new nonempty line in these examples.
     #[test]
-    fn only_the_empty_lines_carry_nothing_of_their_mutation() {
+    fn adding_empty_lines_does_not_count_towards_coverage() {
         for base in ["", "x", "x\n", "x\ny"] {
             for entry in alphabet().entries() {
                 let Some(text) = mutated(&entry.value, base) else {
                     continue;
                 };
-                let pieces = new_pieces(base, &text, lines);
+                let pieces = classify_pieces(base, &text, lines);
                 assert_eq!(
                     pieces.values().any(|new| *new),
                     !matches!(entry.value, AppendRepeated(b"\n", _)),
@@ -552,11 +550,11 @@ mod tests {
         }
     }
 
-    /// A line sweep hands its check no line feed, and fails on a line that
-    /// only a mutation makes.
+    /// Give the checker a long line of blanks without the line feed
+    /// and verify that its failure is reported.
     #[test]
     #[should_panic(expected = "{LongRun}")]
-    fn a_line_sweep_hands_over_the_long_line() {
+    fn sweep_lines_checks_the_entire_long_line() {
         sweep_lines(census(&[]), "regen", &["x"], Just("x".to_owned()), |line| {
             assert!(!line.contains('\n'), "{line:?}");
             if line.len() > 1000 && line.trim().is_empty() {
@@ -567,8 +565,8 @@ mod tests {
         });
     }
 
-    /// [`Mutation::apply`], spelt another way: line ends are found by a scan
-    /// of characters, not by replacement.
+    /// Reference implementation of [`Mutation::apply`] that scans the
+    /// input one character at a time to recognise line endings.
     fn model(mutation: &Mutation, source: &str) -> Vec<u8> {
         let ended = if source.ends_with('\n') {
             source.to_owned()
@@ -605,13 +603,11 @@ mod tests {
         }
     }
 
-    /// Every mutation of the alphabet, and of a grid over `apply`'s own
-    /// boundaries (no bytes and some, none to three repeats, each line end),
-    /// against the model, on sources empty, of one line ended and not,
-    /// spelling each line end and each pair of them, and holding the Unicode
-    /// line separators.
+    /// Compare each mutation to the model. Vary the number of bytes,
+    /// repeat counts and line endings, including empty files, missing
+    /// final line endings, consecutive endings and Unicode separators.
     #[test]
-    fn every_mutation_is_the_model_and_varies_where_it_changes_the_file() {
+    fn apply_and_varies_agree_with_the_reference_model() {
         let grid = [
             Prepend(b""),
             Prepend(b"x"),
@@ -684,16 +680,12 @@ mod tests {
         assert!(!AppendRepeated(b"x", 0).varies("a\n"));
     }
 
-    /// The rows of the dimensions named here say what their reasons say, read
-    /// off what they do to a file: the line directives in each spelling, each
-    /// with a declaration after it to be reported in the other place; the
-    /// long runs at their length; the line ends of each kind; the byte order
-    /// mark before the file; and each not-text row's bytes as its reason
-    /// names them. The rows of the other dimensions (lookalikes, script
-    /// directives, tool defines) are F# text whose point no check of bytes
-    /// can read, and are not checked here.
+    /// Check properties visible in the bytes of a modified file, including
+    /// line directives, long runs, line endings and the byte order mark.
+    /// The effects of script directives, conditional compilation and
+    /// lookalike text depend on how the compiler interprets the source.
     #[test]
-    fn the_byte_and_line_rows_are_what_their_reasons_say() {
+    fn source_mutations_produce_the_expected_bytes_and_lines() {
         let source = "module M\nlet x = 1\n";
         let appended = |dimension| -> BTreeSet<Vec<u8>> {
             alphabet()

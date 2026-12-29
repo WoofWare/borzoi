@@ -1,49 +1,54 @@
-//! F# sources as tall as the grammar lets them grow, for checking that
-//! everything which walks a parsed tree survives the tallest tree the parser
-//! returns.
+//! Generate F# source for tests that exercise very deep syntax trees.
 //!
-//! The parser builds many nested nodes from a loop rather than a recursive
-//! call (an application chain `f a a a`, a left-associative operator chain
-//! `a + a + a`, a method chain `a.M().M()`, a postfix type application `int
-//! list list`), wrapping what it has built so far under a fresh node at each
-//! step, so such a chain is as deep as it is long. A recursive walk over the
-//! tree recurses once per level, and a stack overflow aborts the process,
-//! which `catch_unwind` cannot recover.
+//! For example, each argument in `f a a a` adds a level to the tree. The
+//! parser can build the chain in a loop, but a recursive traversal might
+//! overflow its stack trying to visit the same chain.
 //!
-//! [`SHAPES`] lists the grammar's repetition forms: every place the grammar
-//! lets one construct repeat, whether the repeat nests (left- or
-//! right-associated, or by layout) or sits flat. Built [`Shape::long`]
-//! repeats long, each runs into the parser's tree-height bound; built
-//! [`SHORT`] long, each parses cleanly, which is what keeps a generator from
-//! passing vacuously (one the parser rejects outright stops at its first token
-//! and builds a flat tree whatever its length). [`nested_in_modules`] stacks
-//! layout-nested modules on top of a shape, whose levels a parse cannot count
-//! while it builds the body.
+//! Use [`SHAPES`] to test the parser. Check that the [`SHORT`] input parses
+//! cleanly first. A syntax error at the start of a file could otherwise
+//! prevent the test from ever building a deep tree.
 //!
-//! The shapes are text only, so every crate that walks the tree — the parser's
-//! own height check, `borzoi-sema`'s walks, the LSP's handlers — reads the
-//! same list.
+//! Use [`cases`] to test code that consumes a parsed tree. The list
+//! includes two lengths for each template. Some consumers skip declarations with errors,
+//! so they need the longest input the parser accepts without a diagnostic.
+//! Others must also handle trees that reach the parser's height limit.
 
-/// How a shape is parsed: as an implementation file or a signature file.
+/// Which F# file format to use when parsing a generated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Impl,
     Sig,
 }
 
-/// One repetition form of the grammar: `head`, then `unit` `n` times, then
-/// `tail`. A construct nested by layout rather than by delimiters indents each
-/// repeat `indent` columns past the one before, and the tail past the last.
-/// Each [`REPEAT_INDEX`] in `unit` is replaced by the repeat's index, so a
-/// shape can declare `n` distinct names: identical repeats of a declaration
-/// are one name declared `n` times, which a walk may set aside as a duplicate
-/// before it does the per-declaration work a scaling test means to time.
+/// A template for repeating one F# construct. The template can produce
+/// a flat list or a nested expression, depending on the grammar.
+///
+/// ```
+/// use borzoi_oracle_harness::repetition_shapes::{Kind, Shape};
+///
+/// let calls = Shape {
+///     name: "application",
+///     kind: Kind::Impl,
+///     head: "let result = f",
+///     unit: " a",
+///     tail: "\n",
+///     indent: 0,
+/// };
+/// assert_eq!(calls.source(3), "let result = f a a a\n");
+/// ```
 pub struct Shape {
     pub name: &'static str,
     pub kind: Kind,
+    /// Text before the first repetition.
     pub head: &'static str,
+    /// Text to repeat. Use [`REPEAT_INDEX`] to give each declaration a
+    /// different name so that duplicate detection doesn't skip it.
     pub unit: &'static str,
+    /// Text after the last repetition.
     pub tail: &'static str,
+    /// Extra spaces per level. The first copy has no indentation. With
+    /// `indent = 2` the second has two spaces, the third has four, and
+    /// so on through the final `tail`.
     pub indent: usize,
 }
 
@@ -51,7 +56,7 @@ pub struct Shape {
 pub const REPEAT_INDEX: &str = "{i}";
 
 impl Shape {
-    /// The shape with `unit` repeated `n` times.
+    /// Generate the source with `n` copies of [`Self::unit`].
     pub fn source(&self, n: usize) -> String {
         let mut s = String::new();
         s.push_str(self.head);
@@ -68,8 +73,8 @@ impl Shape {
         s
     }
 
-    /// The long length: [`LONG`], or [`LONG_INDENTED`] for a layout-nested
-    /// shape, whose source grows quadratically.
+    /// The number of repetitions for a parser stress test. Use fewer
+    /// for indented source because its size grows quadratically.
     pub fn long(&self) -> usize {
         if self.indent == 0 {
             LONG
@@ -78,9 +83,8 @@ impl Shape {
         }
     }
 
-    /// Whether the shape can sit inside [`nested_in_modules`]: an
-    /// implementation-file shape that neither opens with a whole-file
-    /// `module` header nor nests by layout itself.
+    /// Can this source go inside a nested module? We exclude signatures,
+    /// whole-file module headers and shapes that already use indentation.
     pub fn nestable(&self) -> bool {
         self.kind == Kind::Impl && self.indent == 0 && !self.head.starts_with("module ")
     }
@@ -263,40 +267,39 @@ pub const SHAPES: &[Shape] = &[
     ),
 ];
 
-/// Every shape that can sit inside [`nested_in_modules`] ([`Shape::nestable`]).
+/// Templates suitable for [`nested_in_modules`].
 pub fn nestable_shapes() -> impl Iterator<Item = &'static Shape> {
     SHAPES.iter().filter(|shape| shape.nestable())
 }
 
-/// Twenty times the parser's `MAX_TREE_HEIGHT`: a shape that nests once per
-/// repeat breaches the bound many times over.
+/// Repeat count for parser tests without indentation. A construct
+/// that nests once per repetition will exceed the parser's height limit.
 pub const LONG: usize = 20_000;
 
-/// The long length for a layout-nested shape, whose source is quadratic in it
-/// (some 10 MB at 2-column indentation).
+/// Repeat count for indented input. Two spaces per level produce about 10 MB.
 pub const LONG_INDENTED: usize = 3_000;
 
-/// Short enough to sit far inside every bound.
+/// Repeat count for checking that a template produces valid F#.
 pub const SHORT: usize = 4;
 
-/// How deep [`nested_in_modules`] nests a shape. A nested module opens its
-/// node only after parsing its body, so the parse cannot count it while the
-/// body grows; this many modules add several hundred such levels on top of a
-/// body the parse stopped at the bound.
+/// Number of modules [`nested_in_modules`] wraps around the input.
+/// These add depth even if the parser reaches its height limit inside
+/// the innermost module.
 pub const MODULE_NEST: usize = 400;
 
-/// The body length for a module-nested shape: past the bound for every shape
-/// that nests once per repeat, and short enough that the indented body stays a
-/// few megabytes.
+/// Repeat count for parser tests inside nested modules. This keeps the
+/// indented body to a few megabytes while still testing the height limit.
 pub const NESTED_LONG: usize = 3_000;
 
-/// `src` as the body of [`MODULE_NEST`] nested `module M =` declarations.
+/// Wrap `src` in [`MODULE_NEST`] nested `module M =` declarations.
 pub fn nested_in_modules(src: &str) -> String {
     nested_in_modules_at(src, MODULE_NEST)
 }
 
-/// `src` as the body of `depth` nested `module M =` declarations.
+/// Wrap `src` in `depth` nested `module M =` declarations.
 pub fn nested_in_modules_at(src: &str, depth: usize) -> String {
+    // The parser finishes each module node after its body, so these
+    // levels aren't counted while it parses the innermost expression.
     let mut s = String::new();
     for i in 0..depth {
         s.extend(std::iter::repeat_n(' ', 2 * i));
@@ -310,23 +313,15 @@ pub fn nested_in_modules_at(src: &str, depth: usize) -> String {
     s
 }
 
-/// The longest a [`Case`] builds a shape, alone or nested: twice the parser's
-/// `MAX_TREE_HEIGHT`, which every shape that nests once per repeat breaches
-/// well before. The parser's own checks build [`LONG`] repeats, to turn
-/// anything it does once per repeat that is recursive or quadratic into a
-/// failure; a consumer of the finished tree is after its height, which stops
-/// growing at the bound, and the extra breadth would only cost time.
+/// Maximum repeat count for tests that consume a parsed tree. Once a
+/// chain reaches the parser's height limit, more repetitions make the
+/// input longer without making the tree deeper.
 pub const CASE_LONG: usize = 2048;
 
-/// Bindings for the value names and infix operators the shapes use, all at
-/// `int`, which a [`Case`] puts ahead of its shape.
-///
-/// A consumer that gives up on a name or operator it cannot resolve gives up
-/// before walking what is under it: inference declines an unresolved
-/// operator before it walks either operand, so over a chain of them it never
-/// recurses at all. Bound in the file itself, every operator a chain uses
-/// resolves without any referenced assembly, and the chain is walked to the
-/// bottom. (`::` is syntax, not an operator, and cannot be rebound.)
+/// Definitions for the names and operators the templates use. For
+/// example, type inference may skip both operands of an unknown
+/// operator. Defining the operator locally lets the test exercise the
+/// entire chain without loading another assembly.
 pub const PRELUDE: &str = "\
 let a = 0
 let b = 0
@@ -354,20 +349,19 @@ let (>>=) (x: int) (y: int -> int) = y x
 let (?) (x: int) (y: string) = x
 ";
 
-/// Which length of a shape a [`Case`] takes.
+/// How to choose a repeat count for a [`Case`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    /// [`Case::long`] repeats: a shape that nests stops at the bound, with the
-    /// depth diagnostic, so this is the tallest tree the parser returns at all.
+    /// Use [`Case::long`] even if the input triggers a diagnostic about
+    /// the height of the tree.
     Long,
-    /// The longest repeat count the parser accepts without a diagnostic
-    /// ([`tallest_clean_count`]): the tallest tree a consumer that declines a
-    /// recovered declaration still walks.
+    /// Use [`tallest_clean_count`] for consumers that skip declarations
+    /// with parse errors.
     TallestClean,
 }
 
-/// One tall input for a consumer of the tree: a shape, alone or
-/// [`nested_in_modules`], at one [`Form`].
+/// A template, a choice of whether to wrap it in modules, and a rule
+/// for choosing its length.
 #[derive(Clone, Copy)]
 pub struct Case {
     pub shape: &'static Shape,
@@ -382,8 +376,8 @@ impl Case {
         format!("{}{nested} {:?}", self.shape.name, self.form)
     }
 
-    /// The case's source at repeat count `n`: [`Case::prelude`], then the
-    /// shape, nested if the case is.
+    /// Generate the source for `n` repetitions, including any prelude
+    /// and enclosing modules. The caller chooses `n` from [`Self::form`].
     pub fn source(&self, n: usize) -> String {
         let body = self.shape.source(n);
         let body = if self.nested {
@@ -394,9 +388,8 @@ impl Case {
         format!("{}{body}", self.prelude())
     }
 
-    /// [`PRELUDE`] where it can stand: ahead of an implementation file whose
-    /// shape does not open with the whole-file `module` header that must come
-    /// first. A signature file declares no values, so it has none.
+    /// Return [`PRELUDE`] for implementation files unless a `module` header
+    /// must come first. Return an empty string for all other inputs.
     pub fn prelude(&self) -> &'static str {
         if self.shape.kind == Kind::Impl && !self.shape.head.starts_with("module ") {
             PRELUDE
@@ -411,9 +404,9 @@ impl Case {
     }
 }
 
-/// Every shape, alone and (where [`Shape::nestable`]) nested in modules, at
-/// both forms, in a fixed order, so a child process can be handed a case by
-/// its index.
+/// Return both lengths of every template, with extra cases inside
+/// modules wherever possible. The order is fixed so a parent and child
+/// process can identify each case by its index.
 pub fn cases() -> Vec<Case> {
     SHAPES
         .iter()
@@ -429,16 +422,13 @@ pub fn cases() -> Vec<Case> {
         .collect()
 }
 
-/// The longest repeat count in `SHORT..=case.long()` whose source
-/// `parses_cleanly` accepts. A parse that stops at the bound stays stopped at
-/// every longer count, so the count doubles from [`SHORT`] until a parse stops
-/// and then bisects: the parses stay about as long as the answer, where a
-/// bisection from [`Case::long`] would parse megabytes of nested source.
+/// Find the largest repeat count in `SHORT..=case.long()` for which
+/// `parses_cleanly` accepts the generated source. Once a count fails,
+/// all larger counts must fail too.
 ///
 /// # Panics
 ///
-/// Panics if the [`SHORT`] form does not parse cleanly: every shape's does,
-/// and a search from a rejected start finds nothing.
+/// Panics if the [`SHORT`] version fails to parse.
 pub fn tallest_clean_count(case: &Case, mut parses_cleanly: impl FnMut(&str) -> bool) -> usize {
     assert!(
         parses_cleanly(&case.source(SHORT)),
@@ -447,6 +437,8 @@ pub fn tallest_clean_count(case: &Case, mut parses_cleanly: impl FnMut(&str) -> 
     );
     let long = case.long();
     let mut clean = SHORT;
+    // Double the length up to the first failure, then bisect. Starting
+    // halfway to the limit can waste megabytes on nested source.
     let mut stopped = loop {
         let next = (clean * 2).min(long);
         if !parses_cleanly(&case.source(next)) {

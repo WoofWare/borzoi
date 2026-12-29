@@ -1,78 +1,39 @@
-//! Guarding against a case group that is present but never run — and against
-//! the single test binary quietly becoming several again.
+//! Check that all test files belong to one integration test binary.
 //!
-//! Each crate's cases live in one test binary (`tests/all/main.rs`) with a
-//! `mod <group>;` per group. That has two sharp edges, and Cargo warns about
-//! neither:
+//! Suppose you add `tests/all/ranges.rs`. Without `mod ranges;` in
+//! `tests/all/main.rs`, Cargo can report success without running any tests in
+//! the new file. If you put the file under `tests/` instead, Cargo builds a
+//! separate binary that has to start its own oracle process.
 //!
-//! * A `tests/all/<group>.rs` with *no* `mod` line is not a compile error — it
-//!   is simply not part of the crate. The file is never compiled, its tests
-//!   never run, and the suite stays green. A whole group can be added, or lost
-//!   in a merge, and nothing tells you. The same holds one level down: a case
-//!   file inside `lexfilter_diff/` that no `mod` line in that group's `mod.rs`
-//!   mentions is equally invisible, so the check must recurse.
-//! * A case group left *outside* `tests/all/` is the mirror image. Cargo
-//!   auto-discovers both `tests/<group>.rs` and `tests/<group>/main.rs` as
-//!   integration-test *targets*, so it compiles and runs — as its own binary,
-//!   relinked on every `src/` edit, spawning its own oracle child. Nothing
-//!   fails; the fold is just undone.
-//!
-//! Under the old one-binary-per-file layout Cargo picked up `tests/*.rs`
-//! automatically, so neither failure mode existed. They are the cost of the
-//! fold, so the fold should pay for it: [`assert_all_case_groups_declared`] is
-//! the check, and each folded crate calls it from its own test binary.
-//!
-//! This is the "have the machine enforce it" answer to a hazard the alternative
-//! would leave as a comment asking people to remember.
-//!
-//! The guard's own failure mode is a *false* declaration: anything it counts as
-//! `mod`-ed but the compiler does not reopens the very hole it exists to close,
-//! silently. So the scanner (`declared_mods_in`) reads declarations with rustc's
-//! own lexer (`proc_macro2`) rather than by scanning text — a `mod` inside a
-//! comment, any string (ordinary, byte, C, raw, with any prefix), a char literal,
-//! or a `macro_rules!` body is simply not a `mod` token — and is then deliberately
-//! conservative about what the tokens mean:
-//!
-//! * only a top-level `mod NAME;` counts — one nested inside any `()`/`[]`/`{}`
-//!   group (a `macro_rules!` body, an expression, an inline `mod x { … }`) is not
-//!   a file-level declaration and rustc compiles no file for it;
-//! * a `mod` carrying an *outer* `#[cfg]`/`#[cfg_attr]`/`#[path]` — the attributes
-//!   that gate *whether*, or *from which file*, it compiles — is recorded as
-//!   *conditional* and rejected rather than trusted; benign attributes (`#[allow]`,
-//!   doc comments) leave it plain;
-//! * a module file is exempted from its own listing by path, not by name, since
-//!   `group.rs` owning `group/` must still declare `group/group.rs`.
-//!
-//! What the scanner deliberately does **not** do is evaluate `cfg`. That is
-//! target-specific, and a single-target text scan cannot decide it: on the host
-//! it runs on, a `cfg`-enabled file *is* compiled, and a `cfg`-disabled one it
-//! could only flag by re-implementing rustc's cfg logic. In particular an *inner*
-//! `#![cfg(unix)]` on a case file (as `assembly_cache_*` carry, deliberately and
-//! documentedly) gates the whole file off-Unix by design — that is intended, not
-//! a silent omission, so the guard leaves it alone. The guard's remit is the
-//! *accidental* omission — a file added without its `mod` line — plus refusing
-//! the declarations it cannot vouch for; it is not a second Rust front-end.
+//! Call [`assert_all_case_groups_declared`] from the test binary to catch both
+//! mistakes. It also checks nested groups. For example, `ranges/start.rs`
+//! needs `mod start;` in `ranges.rs` or `ranges/mod.rs`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Assert that every case group under `tests/all/` is reachable from `main.rs`,
-/// and that no case group has been left outside `tests/all/` altogether.
+/// Check the module declarations under `tests/all/` and look for extra
+/// integration test targets in `tests/`.
 ///
-/// `main_rs` is the binary's own source (pass `file!()`), resolved against
-/// `manifest_dir` (pass `env!("CARGO_MANIFEST_DIR")`) since `file!()` is
-/// workspace-relative.
+/// Call this from `tests/all/main.rs` in a crate under `crates/`.
 ///
-/// Every `*.rs` and every subdirectory holding Rust code must have a matching
-/// `mod` declaration in the module file that owns it — `main.rs` at the top,
-/// `<group>/mod.rs` within a group, all the way down. And `tests/` itself must
-/// hold no test target but `all/`.
+/// ```no_run
+/// borzoi_oracle_harness::module_tree::assert_all_case_groups_declared(
+///     env!("CARGO_MANIFEST_DIR"),
+///     file!(),
+/// );
+/// ```
+///
+/// Declare each test file or group with an unconditional `mod name;` in
+/// its parent module. The check rejects `#[cfg]`, `#[cfg_attr]` and `#[path]`
+/// on a declaration because they can change which file gets compiled.
+/// It doesn't evaluate conditions inside the case file itself. For example,
+/// `#![cfg(unix)]` can restrict a file to Unix.
 ///
 /// # Panics
 ///
-/// If a case group exists on disk but is not declared, or sits outside
-/// `tests/all/` — naming the files, since the whole point is that nothing else
-/// will tell you.
+/// Panics if a declaration is missing or conditional, if Cargo would
+/// discover another test target, or if the check can't read a module.
 pub fn assert_all_case_groups_declared(manifest_dir: &str, main_rs: &str) {
     // `file!()` is relative to the workspace root, and the manifest dir is
     // <workspace>/crates/<crate>, so climb out to resolve it.
@@ -99,87 +60,55 @@ pub fn assert_all_case_groups_declared(manifest_dir: &str, main_rs: &str) {
     );
     assert!(
         undeclared.is_empty(),
-        "case group(s) under {} are not `mod`-declared in the module file that \
-         owns them, so they are NEVER COMPILED OR RUN and the suite is green \
-         regardless: {undeclared:?}\n\
-         Add `mod <name>;` to the enclosing main.rs / mod.rs for each.",
+        "Missing test module declarations under {}: {undeclared:?}\n\
+         Cargo skips these tests. Add `mod <name>;` to each parent module.",
         all_dir.display(),
     );
     assert!(
         conditional.is_empty(),
-        "case group(s) under {} are declared behind an *outer attribute* the \
-         guard cannot evaluate (a `#[cfg(…)]`, `#[path=…]`, …): {conditional:?}\n\
-         Whether rustc compiles and runs them then depends on cfg/features, so the \
-         guard cannot vouch that they run — the exact hole it exists to close. \
-         Declare case groups unconditionally (`mod <name>;`); if a group genuinely \
-         must be gated, teach this guard to evaluate the gate rather than trust it.",
+        "Conditional test module declarations under {}: {conditional:?}\n\
+         An attribute such as `#[cfg]` or `#[path]` can skip a file or select another. \
+         Declare each module unconditionally with `mod <name>;`.",
         all_dir.display(),
     );
 
     let stray = stray_test_targets(tests_dir);
     assert!(
         stray.is_empty(),
-        "case group(s) in {} sit outside `all/`, where Cargo auto-discovers each \
-         as its own integration-test target — a second test binary, relinked on \
-         every src/ change, with its own oracle child, which is exactly the cost \
-         this crate's single binary exists to pay once: {stray:?}\n\
-         Move each into tests/all/ and add `mod <name>;` to main.rs.",
+        "Cargo would build separate test binaries for these targets in {}: {stray:?}\n\
+         Move each group into tests/all/ and add `mod <name>;` to tests/all/main.rs.",
         tests_dir.display(),
     );
 }
 
-/// A module file's `mod` declarations, split by whether the scanner can vouch
-/// that rustc compiles them.
+/// Top-level file modules, grouped by the attributes on their declarations.
 #[derive(Default, PartialEq, Eq, Debug)]
 struct Decls {
-    /// Unconditionally declared: `[pub[(…)]] mod NAME;` with no compilation-gating
-    /// attribute.
+    /// Modules with an unconditional declaration, such as `pub mod common;`.
     plain: BTreeSet<String>,
-    /// Declared behind an attribute the scanner cannot evaluate — a `#[cfg(…)]`,
-    /// `#[cfg_attr(…)]`, or `#[path=…]`. Whether rustc compiles these (and, for
-    /// `path`, from which file) is not decidable here, so the guard refuses them
-    /// rather than silently trusting the declaration; see
-    /// [`assert_all_case_groups_declared`].
+    /// Modules whose attributes may change whether or which file gets compiled.
     conditional: BTreeSet<String>,
 }
 
-/// The `mod` declarations in one module file, however they are qualified
-/// (`mod x;`, `pub mod x;`, `pub(crate) mod x;`).
+/// Read the file's module declarations, including public ones.
 fn declared_mods(module_file: &Path) -> Decls {
     let src = std::fs::read_to_string(module_file)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", module_file.display()));
     declared_mods_in(&src)
 }
 
-/// [`declared_mods`] on the source text itself.
-///
-/// Tokenised with rustc's own lexer (`proc_macro2`) rather than scanned as text,
-/// because "is this a declaration the compiler sees" is a lexical question that a
-/// text scan keeps getting subtly wrong: a `mod` inside a comment, an ordinary /
-/// byte / C / raw string, a char literal, or a `macro_rules!` body is not a `mod`
-/// token at all, and the lexer settles every one of those in one place. We then
-/// look only at the *top-level* token stream — items nested inside any `()`/`[]`/
-/// `{}` group are inside a macro/expr/inline-module body, not file-level — and:
-///
-/// * `[pub[(…)]] mod NAME;` with no gating attribute is a plain declaration;
-/// * a `mod` carrying an outer `#[cfg]`/`#[cfg_attr]`/`#[path]` is *conditional*
-///   (rustc may or may not compile it, or compiles a different file) — the guard
-///   rejects those. Benign outer attributes (`#[allow]`, doc comments, which the
-///   lexer turns into `#[doc=…]`) do not gate compilation, so they leave a plain
-///   declaration plain;
-/// * an *inner* attribute (`#![…]`) decorates the enclosing module and does not
-///   attach to the item after it, so it never taints a following `mod`.
+/// Classify top-level `mod name;` declarations in a Rust source file.
 fn declared_mods_in(src: &str) -> Decls {
+    // Using tokens prevents a `mod` in a comment or literal from hiding
+    // a missing declaration. Only scan the top level so we also skip
+    // the contents of macro definitions and inline modules.
     let tokens: Vec<proc_macro2::TokenTree> = match src.parse::<proc_macro2::TokenStream>() {
         Ok(ts) => ts.into_iter().collect(),
-        // A module file is valid Rust; if the lexer cannot tokenise it, something
-        // is badly wrong and the caller wants to hear about it, not get an empty
-        // (silently green) declaration set.
+        // A lexer error must fail the check even when we expect no modules.
         Err(e) => panic!("cannot tokenise a module file: {e}"),
     };
     let mut decls = Decls::default();
-    // Whether the item now beginning carries an unevaluable, compilation-gating
-    // outer attribute.
+    // Remember a conditional attribute until we reach the item it applies to.
     let mut gated = false;
     let mut i = 0;
     while i < tokens.len() {
@@ -197,7 +126,7 @@ fn declared_mods_in(src: &str) -> Decls {
                     // Inner attributes decorate the enclosing module, so they never
                     // gate a following item. An outer one gates only if it is one of
                     // the compilation-affecting attributes.
-                    if !inner && attr_gates_compilation(g) {
+                    if !inner && can_change_module_loading(g) {
                         gated = true;
                     }
                     i = bracket_at + 1;
@@ -252,11 +181,8 @@ fn declared_mods_in(src: &str) -> Decls {
     decls
 }
 
-/// Does this outer attribute gate whether — or from which file — its item is
-/// compiled? `cfg`/`cfg_attr` gate compilation; `path` redirects the module's
-/// file so our `mod NAME` ↔ `NAME.rs` mapping no longer holds. Everything else
-/// (`allow`, `doc`, `derive`, …) leaves the declaration plain.
-fn attr_gates_compilation(bracket: &proc_macro2::Group) -> bool {
+/// Can this attribute change whether or which file gets compiled?
+fn can_change_module_loading(bracket: &proc_macro2::Group) -> bool {
     matches!(
         bracket.stream().into_iter().next(),
         Some(proc_macro2::TokenTree::Ident(id))
@@ -264,11 +190,8 @@ fn attr_gates_compilation(bracket: &proc_macro2::Group) -> bool {
     )
 }
 
-/// Walk `dir` (whose module file is `module_file`), reporting every Rust file
-/// and code-bearing subdirectory it holds that `module_file` does not declare
-/// into `out`, every one it declares *conditionally* into `conditional`, and
-/// recursing into the ones it declares plainly. Reported paths are relative to
-/// `root`.
+/// Walk the declared modules under `dir`. Record missing and conditional
+/// declarations separately, using paths relative to `root`.
 fn collect_undeclared(
     dir: &Path,
     module_file: &Path,
@@ -285,9 +208,8 @@ fn collect_undeclared(
     for name in &decls.conditional {
         conditional.push(format!("{mod_rel}: mod {name}"));
     }
-    // A name is "known" — not *undeclared* — whether it is declared plainly or
-    // conditionally; a conditional one is already reported above, so counting it
-    // undeclared too would just double the noise for one fix.
+    // We already reported conditional declarations. Don't report them
+    // again as missing.
     let known = |name: &str| decls.plain.contains(name) || decls.conditional.contains(name);
 
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -313,7 +235,7 @@ fn collect_undeclared(
             // A subdirectory is a module iff it holds Rust code (`fixtures/` is
             // data). `common` is a helper, but it is `mod`-declared like any
             // other group, so it needs no special case.
-            if !holds_rust(&path) {
+            if !contains_rust_source(&path) {
                 continue;
             }
             let inner = path.join("mod.rs");
@@ -350,24 +272,23 @@ fn collect_undeclared(
     }
 }
 
-/// Does this directory hold Rust code, at any depth? `fixtures/` holds data and
-/// is not a module; a directory whose Rust sits one level down still is one.
-fn holds_rust(dir: &Path) -> bool {
+/// Does this directory or any subdirectory contain Rust source files?
+fn contains_rust_source(dir: &Path) -> bool {
     std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .filter_map(Result::ok)
         .any(|e| {
             let p = e.path();
             if p.is_dir() {
-                holds_rust(&p)
+                contains_rust_source(&p)
             } else {
                 p.extension().is_some_and(|x| x == "rs")
             }
         })
 }
 
-/// The test targets Cargo would auto-discover in `tests/` besides `all/`: a
-/// loose `<group>.rs`, or a `<group>/main.rs` directory-form target.
+/// List any extra test targets Cargo would find in `tests/`. These can be
+/// single files such as `ranges.rs` or directories containing `main.rs`.
 fn stray_test_targets(tests_dir: &Path) -> Vec<String> {
     let mut stray: Vec<String> = std::fs::read_dir(tests_dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", tests_dir.display()))
@@ -398,8 +319,8 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// A `tests/` tree: `all/main.rs` declaring `groups`, plus whatever extra
-    /// files the case writes. Returns the `tests/` dir.
+    /// Create a `tests/` directory with `all/main.rs` declaring each group.
+    /// Return the path to `tests/`.
     fn scaffold(dir: &Path, groups: &[&str]) -> PathBuf {
         let tests = dir.join("tests");
         let all = tests.join("all");
@@ -458,8 +379,8 @@ mod tests {
         assert_eq!(undeclared(&tests), ["all/orphan.rs"]);
     }
 
-    /// The gap a flat scan leaves: the group is declared in `main.rs`, so it
-    /// looks fine from the top, but a case *inside* it is not.
+    /// A declaration in `main.rs` can still leave a file inside the group
+    /// unreachable.
     #[test]
     fn an_undeclared_case_inside_a_declared_group_is_caught() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -474,10 +395,9 @@ mod tests {
         assert_eq!(undeclared(&tests), ["all/group/orphan.rs"]);
     }
 
-    /// Rust's other module form: `group.rs` beside `group/`. The cases under it
-    /// are reachable, so only a missing `mod` line inside `group.rs` is a fault.
+    /// A group can declare its cases in `group.rs` beside `group/`.
     #[test]
-    fn the_sibling_file_module_form_is_followed_not_flagged() {
+    fn a_sibling_module_file_can_declare_child_tests() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(tests.join("all/group.rs"), "mod declared;\n");
@@ -487,10 +407,10 @@ mod tests {
         assert_eq!(undeclared(&tests), ["all/group/orphan.rs"]);
     }
 
-    /// A code-bearing directory with no module file at all cannot be `mod`-ed
-    /// in from anywhere, so it is dead however main.rs is written.
+    /// A directory containing Rust code needs a module file even if
+    /// `main.rs` already declares a module with the right name.
     #[test]
-    fn a_directory_with_no_module_file_is_caught() {
+    fn a_directory_of_rust_tests_requires_a_module_file() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(
@@ -501,9 +421,7 @@ mod tests {
         assert_eq!(undeclared(&tests), ["all/group"]);
     }
 
-    /// A declaration the compiler cannot see is not a declaration. The block
-    /// form is the one a per-line scan cannot catch by construction: the `mod`
-    /// line itself carries no comment marker.
+    /// A line inside a block comment can look like a valid declaration.
     #[test]
     fn a_commented_out_declaration_does_not_count_as_one() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -526,10 +444,8 @@ mod tests {
         );
     }
 
-    /// The sibling form again, with the nested case named after its own group:
-    /// `group.rs` owns `group/`, so `group/group.rs` is `group::group` and needs
-    /// declaring like any other case. Exempting the owning module file by *name*
-    /// rather than path would wave it through.
+    /// The file `group.rs` must declare `group/group.rs` just as it would
+    /// any other child module.
     #[test]
     fn a_child_module_named_after_its_group_still_needs_declaring() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -549,9 +465,8 @@ mod tests {
         assert!(undeclared(&tests).is_empty());
     }
 
-    /// How a generated snippet mentions `mod m<i>;`: as a plain declaration the
-    /// compiler compiles, as one gated behind a `cfg`/`path` attribute (conditional
-    /// — the guard must refuse it), or as tokens the compiler ignores entirely.
+    /// How a source snippet uses `mod m<i>;`. Only a plain declaration
+    /// unconditionally includes a file.
     #[derive(Debug, Clone, Copy)]
     enum Kind {
         Plain,
@@ -565,11 +480,8 @@ mod tests {
         form: u8,
     }
 
-    /// Render `Item` `i` as source. Plain forms include *benign* attributes and
-    /// doc comments, which do not gate compilation and so leave the declaration
-    /// plain; conditional forms carry a `cfg`/`cfg_attr`/`path` gate; hidden forms
-    /// are every way we know of to write `mod {name};` where the compiler sees no
-    /// declaration — the set the tokeniser must not be fooled by.
+    /// Generate a declaration with ordinary attributes, a conditional
+    /// declaration, or text that resembles a declaration.
     fn render(i: usize, item: Item) -> String {
         let name = format!("m{i}");
         match item.kind {
@@ -602,7 +514,7 @@ mod tests {
                 4 => format!("//! doc: enable with mod {name};"),
                 5 => format!("const S: &str = \"mod {name};\";"),
                 6 => format!("const S: &str = r#\"mod {name};\"#;"),
-                // A raw C string — its own literal prefix, which a hand lexer missed.
+                // The `cr` prefix introduces a raw C string.
                 7 => format!("const S: &core::ffi::CStr = cr#\"mod {name};\"#;"),
                 // Inside a macro body (never expanded here) — a nested group.
                 8 => format!("macro_rules! m {{ () => {{\n    mod {name};\n}} }}"),
@@ -613,10 +525,8 @@ mod tests {
     }
 
     proptest! {
-        /// The scanner splits declarations exactly as the compiler would: plain
-        /// ones (including benign-attributed) reported plain, `cfg`/`path`-gated
-        /// ones reported conditional for the guard to reject, disguised ones
-        /// reported not at all — however the rest are dressed up.
+        /// Check the scanner's classification against the kind of snippet
+        /// we generated for each name.
         #[test]
         fn the_scanner_classifies_declarations_as_the_compiler_would(
             items in prop::collection::vec(
@@ -651,11 +561,10 @@ mod tests {
         }
     }
 
-    /// Lifetimes and char literals share the `'`, and a mishandled `'"'` would
-    /// once open a phantom string that swallowed the rest of the file — the real
-    /// lexer settles all of this; the case stays as a regression guard.
+    /// A lifetime or a character literal containing a double quote must
+    /// leave subsequent declarations visible.
     #[test]
-    fn quotes_that_are_not_strings_do_not_swallow_the_file() {
+    fn lifetimes_and_character_literals_preserve_the_next_declaration() {
         let src = "\
 fn f<'a>(x: &'a str) -> char { '\"' }
 const C: char = '\\'';
@@ -667,9 +576,7 @@ mod visible;
         );
     }
 
-    /// A benign outer attribute (or doc comment) does not gate compilation, so the
-    /// `mod` it decorates is a plain declaration — not a conditional one the guard
-    /// would refuse. Only `cfg`/`cfg_attr`/`path` gate.
+    /// Outer attributes such as `#[allow]` leave the declaration unconditional.
     #[test]
     fn a_benign_attribute_leaves_the_declaration_plain() {
         let decls = declared_mods_in(
@@ -682,20 +589,17 @@ mod visible;
         assert!(decls.conditional.is_empty());
     }
 
-    /// A raw C string literal (`cr#"…"#`) is one token; the `mod` inside its body
-    /// is not a declaration. The hand-rolled lexer missed the `c` prefix; the real
-    /// one does not.
+    /// A raw C string can contain text that looks like a declaration.
     #[test]
-    fn a_raw_c_string_hides_its_mod() {
+    fn ignore_module_declarations_inside_raw_c_strings() {
         let decls =
             declared_mods_in("mod real;\nconst S: &core::ffi::CStr = cr#\"\" mod orphan;\"#;\n");
         assert_eq!(decls.plain, BTreeSet::from(["real".to_owned()]));
         assert!(decls.conditional.is_empty());
     }
 
-    /// An *inner* attribute (`#![…]`) decorates the module it sits in, not the
-    /// item below it, so a `mod` beneath one is plainly declared — exactly the
-    /// `common/mod.rs` shape (`#![allow(dead_code)]` above `pub mod …;`).
+    /// An inner attribute such as `#![allow(dead_code)]` applies to the
+    /// enclosing module. The next declaration has no attribute of its own.
     #[test]
     fn an_inner_attribute_does_not_gate_the_mod_below_it() {
         let decls = declared_mods_in("#![allow(dead_code)]\npub mod normalised_ast;\nmod leaf;\n");
@@ -706,11 +610,10 @@ mod visible;
         assert!(decls.conditional.is_empty());
     }
 
-    /// A case group declared behind a `cfg` the guard cannot evaluate is refused,
-    /// not silently trusted: rustc may or may not compile `orphan.rs`, so a green
-    /// suite would not mean it ran.
+    /// The check must report a conditional declaration even if the feature
+    /// happens to be enabled on this machine.
     #[test]
-    fn a_cfg_gated_group_is_reported_conditional_not_trusted() {
+    fn cfg_on_a_module_declaration_is_reported() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let tests = scaffold(tmp.path(), &[]);
         // Separate-line form: the `mod` line alone looks like a plain declaration.
@@ -723,9 +626,7 @@ mod visible;
         assert!(undeclared(&tests).is_empty());
     }
 
-    /// A `mod NAME;` inside a `macro_rules!` body is not a file-level declaration —
-    /// rustc never expands the macro here, so it compiles no `orphan.rs`. The
-    /// scanner must not be fooled into treating the file as reachable.
+    /// A macro definition alone never includes `orphan.rs`.
     #[test]
     fn a_mod_inside_a_macro_body_is_not_a_declaration() {
         let decls =
@@ -734,13 +635,10 @@ mod visible;
         assert!(decls.conditional.is_empty());
     }
 
-    /// An *inner* `#![cfg(unix)]` gates a whole case file off-Unix by design (as
-    /// `assembly_cache_*` do). It is `mod`-declared and the file exists, so the
-    /// guard passes — that is intended, not a silent omission: the guard reads
-    /// declarations from the owning module file, never a case file's own inner
-    /// attributes, and does not evaluate `cfg`.
+    /// A case file can deliberately use `#![cfg(unix)]`. Its parent still
+    /// declares it unconditionally.
     #[test]
-    fn a_deliberately_cfg_gated_case_file_still_passes() {
+    fn cfg_inside_a_case_file_is_allowed() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let tests = scaffold(tmp.path(), &["gated"]);
         write(
@@ -752,9 +650,8 @@ mod visible;
         assert!(conditional(&tests).is_empty());
     }
 
-    /// Both forms Cargo auto-discovers as an integration-test target — the
-    /// loose file that this module's own history produced, and the directory
-    /// form. `fixtures/` is neither.
+    /// Check both forms of extra test target. A directory of fixture data
+    /// must still pass.
     #[test]
     fn both_stray_test_target_forms_are_caught() {
         let tmp = tempfile::tempdir().expect("tempdir");

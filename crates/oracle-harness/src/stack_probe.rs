@@ -1,34 +1,46 @@
-//! Cases that may overflow the stack, each run in a child copy of the test
-//! binary.
+//! Run a test case in a child process so a stack overflow doesn't abort
+//! the rest of the test suite. A stack overflow can't be caught with
+//! `catch_unwind`.
 //!
-//! A stack overflow aborts the process, and `catch_unwind` cannot recover it.
-//! A test that drives a recursive walk at its limit in-process therefore turns
-//! a regression into an abort of the whole test binary, naming nothing and
-//! hiding every other result. Here each case runs in a fresh child process
-//! instead, so the parent learns which cases overflowed and keeps going.
+//! For example, suppose you want to check whether a recursive function
+//! can handle 100 levels on a 1 MiB stack. The parent passes the depth
+//! to a child copy of the same test binary. The child calls the function
+//! on a thread with the requested stack size and reports the result.
 //!
-//! The child is the same test binary, asked to run one `#[ignore]`d test (the
-//! *child entry*) with an environment variable naming the case:
+//! ```test_harness
+//! mod depth {
+//!     use borzoi_oracle_harness::stack_probe::{self, Outcome};
 //!
-//! ```ignore
-//! #[test]
-//! #[ignore = "child-process entry for the stack probes"]
-//! fn probe_child() {
-//!     let Some(case) = stack_probe::requested_case(PROBE_VAR) else {
-//!         return;
-//!     };
-//!     let facts = run_the_case_on_a_sized_thread(&case);
-//!     stack_probe::report(&facts);
+//!     const LEVELS: &str = "BORZOI_PROBE_LEVELS";
+//!
+//!     fn sum(n: usize) -> usize {
+//!         if n == 0 { 0 } else { n + sum(n - 1) }
+//!     }
+//!
+//!     #[test]
+//!     #[ignore = "run by sum_on_a_small_stack"]
+//!     fn sum_child() {
+//!         let Some(case) = stack_probe::requested_case(LEVELS) else {
+//!             return;
+//!         };
+//!         let n = case.parse().unwrap();
+//!         let total = stack_probe::on_stack(1 << 20, move || sum(n));
+//!         stack_probe::report(&total.to_string());
+//!     }
+//!
+//!     #[test]
+//!     fn sum_on_a_small_stack() {
+//!         let result = stack_probe::run_case("depth::sum_child", LEVELS, "100");
+//!         assert_eq!(result, Outcome::Survived("5050".to_owned()));
+//!     }
 //! }
 //! ```
 //!
-//! and the parent calls [`run_case`] with that test's path. Run from the
-//! parent's own sweep (`--ignored`), the entry finds no variable and returns.
-//!
-//! A case that may exhaust memory or time instead of the stack runs through
-//! [`run_case_limited`]: the child bounds its own memory with
-//! [`alloc_limit`](crate::alloc_limit) (whose allocator the test binary
-//! installs), the parent bounds its time, and both show up as outcomes.
+//! Use the full test path, including the module name, when calling
+//! [`run_case`]. The early return lets the child test run harmlessly
+//! under `--ignored` when the parent hasn't selected a case. To handle
+//! timeouts or memory exhaustion as test outcomes too, use
+//! [`run_case_limited`].
 
 use std::io::Write;
 use std::process::Command;
@@ -36,7 +48,7 @@ use std::time::Duration;
 
 use borzoi_spawn::{BoundedCommand, ChildFailure};
 
-/// The prefix of the one stdout line a child reports its case's facts on.
+/// Marks the line containing the result in the child's stdout.
 const REPORT_PREFIX: &str = "stack-probe-report: ";
 
 /// What Rust's runtime prints on a stack overflow, just before it aborts.
@@ -47,13 +59,11 @@ const OVERFLOW_MESSAGE: &str = "has overflowed its stack";
 const ALLOC_FAILURE_PREFIX: &str = "memory allocation of ";
 const ALLOC_FAILURE_SUFFIX: &str = " bytes failed";
 
-/// How long one child may take. A case walks a deep input in a debug build,
-/// typically beside a sibling on every core, and takes seconds when the
-/// machine is idle and minutes when it is not; this bounds a wedge, not
-/// latency.
+/// Allow enough time for a deep traversal in a debug build while other
+/// tests run on every core.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(900);
 
-/// How one case ended.
+/// Result of a call to [`run_case`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// The case ran to the end and reported this.
@@ -62,25 +72,23 @@ pub enum Outcome {
     Overflowed,
 }
 
-/// How a case run under a time and memory limit ([`run_case_limited`])
-/// ended.
+/// Result of a call to [`run_case_limited`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limited {
     /// The case ran to the end and reported this.
     Survived(String),
     /// The case overflowed its stack.
     Overflowed,
-    /// An allocation failed: past the limit the child set with
-    /// [`alloc_limit::limit_live_bytes`](crate::alloc_limit::limit_live_bytes),
-    /// or past what the machine would give.
+    /// An allocation failed. The child may have reached its
+    /// [allocation limit](crate::alloc_limit::limit_live_bytes) or
+    /// the system may have run out of memory.
     OutOfMemory,
-    /// The case was still running when its time ran out, and was killed.
+    /// The parent stopped the child when the timeout expired.
     TimedOut,
 }
 
-/// In a child: the case this process was spawned to run, as the parent spelled
-/// it to [`run_case`], read from `var`; `None` in the parent, where the
-/// variable is unset.
+/// Read the case the parent passed to [`run_case`] or [`run_case_limited`].
+/// Returns `None` if `var` is unset or doesn't contain valid Unicode.
 #[allow(
     clippy::disallowed_methods,
     reason = "the case the parent spawned this child to run; not a build's environment"
@@ -89,12 +97,12 @@ pub fn requested_case(var: &str) -> Option<String> {
     std::env::var(var).ok()
 }
 
-/// In a child: report the case's facts to the parent, which receives them as
-/// [`Outcome::Survived`]. Call it once, after the case has run.
+/// Send the result to the parent. Call this once in the child after
+/// the case finishes.
 ///
 /// # Panics
 ///
-/// Panics if `facts` spans more than one line.
+/// Panics if `facts` contains a newline or stdout can't be written or flushed.
 pub fn report(facts: &str) {
     assert!(!facts.contains('\n'), "a report is one line: {facts:?}");
     let mut out = std::io::stdout().lock();
@@ -102,16 +110,17 @@ pub fn report(facts: &str) {
     out.flush().expect("flush the report");
 }
 
-/// In the parent: run case `case` in a child copy of this test binary, whose
-/// `child_test` (the full path of the child entry, `module::test`) reads it
-/// from `var` with [`requested_case`]. How a case is spelled is the caller's
-/// business: an index into its own list, plus whatever else the child needs.
+/// Run one ignored test in a new copy of this test binary. Pass the
+/// full test name, such as `parser::parse_child`, as `child_test`.
+/// The child can read `case` by calling [`requested_case`] with `var`.
+///
+/// Returns [`Outcome::Overflowed`] on a stack overflow. Otherwise the
+/// child must call [`report`] and exit successfully.
 ///
 /// # Panics
 ///
-/// Panics if the child fails for any reason but a stack overflow, or exits
-/// without a [`report`] (a `child_test` that names no test runs nothing and
-/// exits cleanly, so a missing report is how a wrong path shows up).
+/// Panics if the test times out, fails for any other reason or exits
+/// without reporting. Check the test name if the child ran zero tests.
 pub fn run_case(child_test: &str, var: &str, case: &str) -> Outcome {
     match run_case_limited(child_test, var, case, CHILD_TIMEOUT) {
         Limited::Survived(facts) => Outcome::Survived(facts),
@@ -120,16 +129,17 @@ pub fn run_case(child_test: &str, var: &str, case: &str) -> Outcome {
     }
 }
 
-/// [`run_case`] for a case that may also exhaust its memory or its time: the
-/// child is killed after `timeout`, and an allocation failure (past a limit
-/// the child set itself with
-/// [`alloc_limit::limit_live_bytes`](crate::alloc_limit::limit_live_bytes))
-/// is an outcome rather than a failure.
+/// Like [`run_case`], but return [`Limited::TimedOut`] after `timeout`
+/// and [`Limited::OutOfMemory`] if the child fails to allocate memory.
+///
+/// This function sets the timeout only. To limit memory, install a
+/// [counting allocator](crate::alloc_limit) in the test binary and
+/// call [`crate::alloc_limit::limit_live_bytes`] in the child.
 ///
 /// # Panics
 ///
-/// Panics if the child fails in any other way, or exits without a
-/// [`report`].
+/// Panics on other failures or if the child exits successfully without
+/// calling [`report`].
 pub fn run_case_limited(child_test: &str, var: &str, case: &str, timeout: Duration) -> Limited {
     let exe = std::env::current_exe().expect("locate the running test binary");
     let mut cmd = Command::new(exe);
@@ -173,8 +183,9 @@ pub fn run_case_limited(child_test: &str, var: &str, case: &str, timeout: Durati
     }
 }
 
-/// Run `f` on a fresh thread with a `stack_bytes` stack, returning its result
-/// or re-raising its panic.
+/// Run `f` on a new thread with a stack of `stack_bytes` bytes.
+/// Return its result or propagate its panic. If a stack overflow is
+/// possible, run this in a child process.
 pub fn on_stack<T: Send + 'static>(
     stack_bytes: usize,
     f: impl FnOnce() -> T + Send + 'static,
@@ -207,7 +218,7 @@ mod tests {
         }
     }
 
-    /// Child entry: recurse as deep as the case says on a 1 MiB stack.
+    /// Recurse to the requested depth on a 1 MiB stack.
     #[test]
     #[ignore = "child-process entry for the stack_probe self-test"]
     fn child() {
@@ -229,8 +240,8 @@ mod tests {
     const ALLOC_VAR: &str = "BORZOI_STACK_PROBE_ALLOC_SELF_TEST";
     const ALLOC_CHILD: &str = "stack_probe::tests::alloc_child";
 
-    /// Child entry: allocate as many MiB as the case says, under a 64 MiB
-    /// allowance — or, for `sleep`, outlive the parent's patience.
+    /// Allow 64 MiB of extra allocations, then allocate the requested
+    /// number of MiB. The `sleep` case waits for the parent to time out.
     #[test]
     #[ignore = "child-process entry for the run_case_limited self-test"]
     fn alloc_child() {
@@ -248,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn a_limited_case_reports_runs_out_of_memory_or_times_out() {
+    fn limited_runs_distinguish_success_allocation_failure_and_timeout() {
         let run = |case| run_case_limited(ALLOC_CHILD, ALLOC_VAR, case, Duration::from_secs(60));
         assert_eq!(run("16"), Limited::Survived("16".into()));
         assert_eq!(run("128"), Limited::OutOfMemory);
@@ -260,7 +271,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "neither reported nor overflowed")]
-    fn a_child_entry_that_names_no_test_is_a_failure() {
+    fn a_missing_child_test_fails_the_probe() {
         run_case("stack_probe::tests::no_such_test", VAR, "10");
     }
 }

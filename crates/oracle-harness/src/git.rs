@@ -1,10 +1,8 @@
-//! Running `git` on a repository that a test or a tool names, and on no other.
+//! Run Git in a fixture repository, even when a Git hook starts the test.
 //!
-//! Git exports its repository-local variables (`GIT_DIR`, `GIT_INDEX_FILE`, …)
-//! to a hook, and a program run from the hook inherits them. They outrank the
-//! working directory and `-C`, so a fixture's `git add` would write the index
-//! of the repository the hook runs for, and its `git commit` would commit
-//! there. [`git_in`] clears them.
+//! For example, a pre-commit hook might run a test that sets up its own
+//! repository. Use [`commit_fixture`] to create the test commit and [`git_in`]
+//! to inspect it without touching the index of the repository that ran the hook.
 
 use std::path::Path;
 use std::process::Command;
@@ -12,9 +10,8 @@ use std::time::Duration;
 
 use crate::BoundedCommand;
 
-/// Git's repository-local variables, as `git rev-parse --local-env-vars`
-/// names them.
-fn local_env_vars() -> Result<Vec<String>, String> {
+/// List the environment variables that select a Git repository or worktree.
+fn repository_env_vars() -> Result<Vec<String>, String> {
     let mut cmd = Command::new("git");
     cmd.args(["rev-parse", "--local-env-vars"]);
     let out = BoundedCommand::new(cmd)
@@ -29,21 +26,30 @@ fn local_env_vars() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// `git -C root`, with Git's repository-local variables cleared.
+/// Prepare `git -C root` with repository-specific environment variables
+/// cleared. Add the subcommand and its arguments before running it.
+///
+/// Returns an error if Git can't list its repository-specific variables.
 pub fn git_in(root: &Path) -> Result<Command, String> {
     let mut cmd = Command::new("git");
-    for var in local_env_vars()? {
+    // Hooks inherit GIT_DIR, GIT_INDEX_FILE and similar settings.
+    // They override -C and could redirect a commit into the caller's repo.
+    for var in repository_env_vars()? {
         cmd.env_remove(var);
     }
     cmd.arg("-C").arg(root);
     Ok(cmd)
 }
 
-/// Make the fixture directory `root` a Git repository with one commit, holding
-/// `paths` (pathspecs relative to `root`, as `git add` takes them).
+/// Initialise a repository in a fresh fixture directory and make one commit.
+///
+/// Pass paths relative to `root` as you would to `git add`. For example, if
+/// the fixture contains `input.fs` and `output.fs`, pass `&["input.fs"]` to
+/// leave `output.fs` untracked.
 ///
 /// # Panics
-/// When a `git` command fails.
+///
+/// Panics if a Git command fails.
 pub fn commit_fixture(root: &Path, paths: &[&str]) {
     let git = |args: &[&str]| {
         let mut cmd = git_in(root).unwrap_or_else(|e| panic!("{e}"));
@@ -100,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fixture_repository_holds_one_commit_of_the_paths_named() {
+    fn fixture_commit_includes_only_the_requested_paths() {
         let dir = tempfile::tempdir().unwrap();
         for file in ["in.txt", "out.txt"] {
             std::fs::write(dir.path().join(file), file).unwrap();

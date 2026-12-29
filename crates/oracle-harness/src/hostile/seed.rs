@@ -1,63 +1,49 @@
-//! The seed corpus: the review findings the library was built from, each
-//! mapped to the dimension that generates its input and to what became of it.
+//! Look up which tests cover the review findings in `seed.tsv`.
 //!
-//! An audit of codex review logs (2026-11-19) classified every finding; two
-//! hundred needed a contrived input. [`SEED`] is those findings. The claim
-//! "the library covers what review found" is this table: a finding either
-//! names the [`Dimension`] whose values include its input, or says why no
-//! dimension does ([`NoDimension`]), and its [`Outcome`] says how that was
-//! shown. The tests here hold the table to the library (every dimension named
-//! exists) and to the workspace (a finding said to be on main cites a file
-//! that is).
+//! An audit of Codex review logs on 2026-11-19 identified 200 findings
+//! that required unusual inputs. Each row of [`SEED`] associates a finding
+//! with a [`Dimension`] or explains why none applies. Its [`Outcome`]
+//! records what happened when the test exercised that input, or why no
+//! test has done so.
 //!
-//! The acceptance test of the library is that no row is left
-//! [`Outcome::Pending`]: each finding on main is reproduced by a generated
-//! case when its fix is reverted, or declined by its subject, or out of
-//! scope with the reason. A row moves there when the harness for its
-//! boundary draws its dimension.
+//! The aim is to resolve every [`Outcome::Pending`] row. A test can
+//! reproduce the problem when the fix is reverted, or show that the code
+//! declines the input. If the finding lies outside the scope of the test,
+//! record the reason.
 
 use std::collections::BTreeMap;
 
 use super::Dimension;
 
-/// The table, as checked in.
+/// The contents of the checked-in `seed.tsv`.
 pub const SEED: &str = include_str!("seed.tsv");
 
-/// Why a finding's input belongs to no dimension.
+/// Why this library has no dimension for a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NoDimension {
-    /// The input is the *shape of a referenced assembly*: declarations or
-    /// metadata rows built to collide (an internal `[<Extension>]`
-    /// abbreviation in a friend assembly, a cyclic `NestedClass` table). The
-    /// retrofit of the sema and assembly harnesses adds the kind, whose
-    /// values are assemblies and not text.
+    /// The test needs a particular arrangement of declarations or metadata
+    /// in a referenced assembly, such as a cyclic `NestedClass` table.
     AssemblyShape,
-    /// The input is build logic in the project: a target, a task parameter
-    /// or a tool wrapper that changes what the build does without changing
-    /// any value the evaluation reads. The oracle that runs real builds is
-    /// what meets these, and its fixture domain is closed against them.
+    /// A build target, task parameter or wrapper changes what the build
+    /// does without changing the values read during evaluation. The
+    /// fixtures used to run real builds exclude this kind of custom logic.
     BuildLogic,
-    /// The input is a well-formed request that the oracle must refuse for
-    /// what it asks (a graph edge outside the closure, a reference left
-    /// out). Each oracle's own table of refusals lists these; there is no
-    /// value to draw.
+    /// The oracle must reject a well-formed request, for example one
+    /// that omits a required reference. Each oracle tests these requests
+    /// against its own list of expected refusals.
     RequestSemantics,
-    /// The defect is in one harness's own fixture or bookkeeping, and no
-    /// input value triggers it.
+    /// The problem lies in the test setup or bookkeeping, independently
+    /// of the input.
     FixtureLogic,
-    /// The input is a file beside the project that the build's command line
-    /// reads (`Directory.Build.rsp`, `MSBuild.rsp`): a route the evaluation
-    /// does not see.
+    /// The build reads a response file next to the project, such as
+    /// `Directory.Build.rsp`. Project evaluation doesn't see that file.
     CommandLineFile,
-    /// The input is the structure of a project document (metadata named as a
-    /// reserved element, a project writing a name a tool writes), which the
-    /// generators of project documents own.
+    /// The project generator must produce a specific document structure,
+    /// such as metadata with the name of a reserved XML element.
     DocumentStructure,
-    /// The input is an F# program of some shape, which each harness's own
-    /// generator of programs owns.
+    /// The harness must generate an F# program with a particular structure.
     ProgramShape,
-    /// The input is a restore gone stale against its project, which the
-    /// restore boundary's own differential owns.
+    /// The restore test needs a project whose restore results are stale.
     RestoreStaleness,
 }
 
@@ -89,52 +75,52 @@ impl NoDimension {
     }
 }
 
-/// What generates a finding's input.
+/// Which family of inputs can reproduce the finding, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Generates {
-    /// This dimension.
+    /// The dimension that generates this input.
     Dimension(Dimension),
-    /// No dimension, for this reason.
+    /// Why none of the dimensions applies.
     Nothing(NoDimension),
 }
 
-/// What became of a finding.
+/// How the test handles the finding, or why it remains untested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// A case generated by this census fails when the finding's fix is
-    /// reverted.
+    /// The named census includes a case that fails when the fix is reverted.
     Reproduces(String),
-    /// The subject declines the case this census generates.
+    /// The code under test declines an input generated by the named census.
     Declines(String),
     /// Out of scope, for this reason.
     OutOfScope(String),
-    /// On main, and no harness draws the dimension yet.
+    /// The affected code is on `main` but the test doesn't cover it yet.
     Pending,
-    /// The code the finding is about is on this branch, not yet merged.
+    /// The affected code is on the named branch, still awaiting merge.
     Branch(String),
 }
 
-/// One finding.
+/// One row in the audit of review findings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// The audit's name for it: the model, the log, the position.
+    /// Identifier combining the model, review log and position in that log.
     pub id: String,
-    /// The file it cites, if the audit recorded one.
+    /// The file cited in the review, if recorded.
     pub file: Option<String>,
-    /// What generates its input.
+    /// Which inputs can reproduce this finding.
     pub generates: Generates,
-    /// What became of it.
+    /// How the test handles the finding.
     pub outcome: Outcome,
-    /// Its title.
+    /// The title from the review.
     pub title: String,
 }
 
-/// Read a seed table: `id<TAB>where<TAB>dimension<TAB>outcome<TAB>title`,
-/// sorted by id, with `#` comment lines.
+/// Reads tab-separated rows sorted by unique ID. Each row gives the ID,
+/// source file (`-` if unknown), dimension, outcome and title. Skips empty
+/// lines and lines starting with `#`.
 ///
 /// # Errors
 ///
-/// The first malformed line, with its number.
+/// Returns the first malformed line with its line number and the reason.
 pub fn parse(table: &str) -> Result<Vec<Finding>, String> {
     let mut findings: Vec<Finding> = Vec::new();
     for (i, line) in table.lines().enumerate() {
@@ -207,8 +193,8 @@ pub fn parse(table: &str) -> Result<Vec<Finding>, String> {
     Ok(findings)
 }
 
-/// How many findings each dimension (or reason for none) generates, for a
-/// report.
+/// Counts findings by dimension key. Groups findings without a dimension
+/// by the reason, for example `none: build-logic`.
 pub fn tally(findings: &[Finding]) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for finding in findings {
@@ -246,8 +232,8 @@ mod tests {
         assert!(generated * 5 >= findings.len() * 3, "{generated}");
     }
 
-    /// A finding said to be on main cites a file that is on main, so a row
-    /// cannot stay `pending` (or claim an outcome) for code that is elsewhere.
+    /// A finding about unmerged code can cite a file outside this checkout.
+    /// Every other file named in the table should exist here.
     #[test]
     fn a_finding_on_main_cites_a_file_on_main() {
         let workspace = coverage::workspace();
@@ -264,10 +250,10 @@ mod tests {
         }
     }
 
-    /// An outcome that names a census names one the coverage table declares,
-    /// drawing the finding's dimension.
+    /// A census named in an outcome must declare the kind of input the
+    /// finding requires. This check doesn't inspect individual exclusions.
     #[test]
-    fn an_outcome_names_a_census_that_draws_the_dimension() {
+    fn a_cited_census_declares_the_required_input_kind() {
         let rows = coverage::parse(coverage::BOUNDARIES).unwrap();
         for finding in parse(SEED).unwrap() {
             let (Outcome::Reproduces(census) | Outcome::Declines(census)) = &finding.outcome else {

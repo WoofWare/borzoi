@@ -1,11 +1,11 @@
-//! The driver for `tools/nuget-oracle`: build it once (marker-gated), then
-//! drive it as a long-lived JSONL request/response child.
+//! Ask a particular .NET SDK's copy of NuGet how it handles a restore.
 //!
-//! The process plumbing is [`BatchChild`]; this module only knows the JSON
-//! protocol, how to build the tool, and which SDK's NuGet it runs. It lives here
-//! rather than in `borzoi-nuget`'s tests because more than one crate grades
-//! against it: `borzoi-nuget`'s differentials, and the LSP's restore-graph
-//! oracle, which feeds it the dependency-graph specs MSBuild generates.
+//! Use [`Oracle::spawn`] for the SDK selected at the workspace root or
+//! [`Oracle::spawn_on`] to choose another SDK. Reuse the oracle across
+//! requests. Each request contains all the inputs for that case.
+//!
+//! The harness builds `tools/nuget-oracle` as needed. Set
+//! `BORZOI_NUGET_ORACLE` to use an existing executable.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,17 +14,11 @@ use std::time::Duration;
 
 use crate::{BatchChild, BatchFailure, BoundedCommand};
 
-/// Budget for the one `dotnet build` this driver runs.
-///
-/// A cold build restores packages and runs a compiler, which is legitimately
-/// minutes, so the bound sits far above the harness's per-request default: it is
-/// there to stop a build that has *stalled* — blocked on a NuGet lock held by a
-/// concurrent run in a sibling worktree, say — from hanging the suite forever,
-/// not to police a slow one.
+/// Allow half an hour for a cold restore and build. A stalled build,
+/// for example one waiting on a NuGet lock, should fail the test run.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
-/// The workspace root, two `..` jumps above this crate's manifest dir;
-/// `tools/nuget-oracle` lives there.
+/// Directory containing `tools/nuget-oracle`.
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -38,13 +32,7 @@ fn project_dir() -> PathBuf {
     workspace_root().join("tools").join("nuget-oracle")
 }
 
-/// Build `tools/nuget-oracle` (unless `BORZOI_NUGET_ORACLE` points at a
-/// prebuilt binary) and return the apphost path. Same content-bearing-marker
-/// scheme as `ensure_fcs_dump_built`, and for the same reasons: one marker
-/// file whose *contents* are the source fingerprint of the apphost on disk,
-/// so branch-switching can never leave a stale oracle answering for the
-/// wrong sources, while a run whose sources are unchanged skips the ~2 s
-/// `dotnet build` that an earlier run already paid.
+/// Returns the path to the oracle executable, building it if necessary.
 fn ensure_oracle_built() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
@@ -59,6 +47,8 @@ fn ensure_oracle_built() -> &'static Path {
             let marker = bin.join(".nuget-oracle-built");
             let want = format!("{:016x}", oracle_source_fingerprint(&project));
 
+            // A branch switch can leave an executable from a different
+            // revision. Reuse it only when the marker matches our inputs.
             let fresh = apphost.exists()
                 && std::fs::read_to_string(&marker)
                     .map(|recorded| recorded.trim() == want)
@@ -125,19 +115,21 @@ fn write_marker_atomically(marker: &Path, contents: &str) {
     }
 }
 
-/// The directory of the .NET SDK that `dotnet` resolves from the workspace
-/// root. This is the SDK whose NuGet [`Oracle::spawn`] runs, so its
-/// `NuGet.Commands` is the one every such oracle verdict was established
-/// against.
+/// Returns the SDK directory selected by `dotnet` at the workspace
+/// root. [`Oracle::spawn`] uses NuGet from this directory.
 pub fn sdk_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| sdk_dir_for(Path::new("dotnet"), &workspace_root()))
         .as_path()
 }
 
-/// The directory of the .NET SDK that the muxer `dotnet` selects when run in
-/// `directory`: `dotnet --version` names it (honouring any `global.json` above
-/// `directory`) and `dotnet --list-sdks` says where it lives.
+/// Find the SDK that `dotnet` selects in `directory`. This takes account
+/// of any applicable `global.json`.
+///
+/// # Panics
+///
+/// Panics if `dotnet` fails or its SDK list doesn't contain exactly one
+/// entry for the selected version.
 pub fn sdk_dir_for(dotnet: &Path, directory: &Path) -> PathBuf {
     let run = |arg: &str| {
         let mut cmd = Command::new(dotnet);
@@ -163,42 +155,37 @@ pub fn sdk_dir_for(dotnet: &Path, directory: &Path) -> PathBuf {
     }
 }
 
-/// One change an oracle child makes to the environment it inherits.
+/// A change to the oracle's inherited environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentChange<'a> {
     /// Set the variable to the value.
     Set(&'a str, &'a str),
-    /// Remove the variable. Not the same as setting it empty: NuGet reads an
-    /// empty `DOTNET_CLI_HOME` as the working folder.
+    /// Remove the variable. For example, setting `DOTNET_CLI_HOME` to
+    /// an empty string would tell NuGet to use the working directory.
     Unset(&'a str),
 }
 
-/// A long-lived `nuget-oracle` child driven in lock-step: write one JSON
-/// request line, read exactly the one JSON response line it produces.
-///
-/// [`BatchChild`] owns the process, so a wedged or crashed oracle is killed,
-/// respawned, and the request retried rather than blocking forever. Respawning is
-/// sound because the protocol is stateless: every request carries everything it
-/// is answered from, so a fresh child answers identically.
+/// A running instance of `nuget-oracle`. Send one JSON request at a time.
+/// If the child stops responding, [`BatchChild`] retries the request in
+/// a fresh process.
 pub struct Oracle {
     child: BatchChild,
 }
 
 impl Oracle {
-    /// Spawn the oracle on the NuGet of [`sdk_dir`].
+    /// Start the oracle with NuGet from [`sdk_dir`].
     pub fn spawn() -> Oracle {
         Oracle::spawn_with_environment(&[])
     }
 
-    /// [`Self::spawn`], with each `(name, value)` set in the oracle's
-    /// environment before NuGet loads.
+    /// Like [`Self::spawn`], but set the supplied variables before loading
+    /// NuGet.
     pub fn spawn_with_environment(environment: &[(&str, &str)]) -> Oracle {
         Oracle::spawn_on(sdk_dir(), environment)
     }
 
-    /// Spawn the oracle on the NuGet of the SDK in `sdk` (an
-    /// `<dotnet-root>/sdk/<version>` directory), with each `(name, value)` set
-    /// in its environment before NuGet loads.
+    /// Load NuGet from `sdk`, a directory such as `/opt/dotnet/sdk/10.0.401`.
+    /// Set the supplied variables before loading NuGet.
     pub fn spawn_on(sdk: &Path, environment: &[(&str, &str)]) -> Oracle {
         let changes: Vec<EnvironmentChange<'_>> = environment
             .iter()
@@ -207,14 +194,16 @@ impl Oracle {
         Oracle::spawn_on_with_changes(sdk, &changes)
     }
 
-    /// Spawn the oracle on the NuGet of [`sdk_dir`] as a process whose own
-    /// environment has `process` applied (`Some` sets, `None` removes). This
-    /// is the only way to change what the runtime reads at startup, such as the
-    /// locale ICU takes the culture from: [`Self::spawn_with_changes`] makes its
-    /// changes from inside the oracle, through
-    /// `Environment.SetEnvironmentVariable`, which on Unix never reaches the C
-    /// library's environment.
+    /// Use NuGet from [`sdk_dir`] and change the environment before the
+    /// .NET runtime starts. Supply `Some(value)` to set a variable or
+    /// `None` to remove it.
+    ///
+    /// For example, use this method to change the locale that ICU reads
+    /// at startup. [`Self::spawn_with_changes`] applies its changes too
+    /// late for that.
     pub fn spawn_with_process_environment(process: &[(String, Option<String>)]) -> Oracle {
+        // On Unix the oracle's Environment.SetEnvironmentVariable
+        // doesn't update the C library's environment.
         let sdk = sdk_dir()
             .to_str()
             .expect("SDK directory is UTF-8")
@@ -228,14 +217,14 @@ impl Oracle {
         }
     }
 
-    /// Spawn the oracle on the NuGet of [`sdk_dir`], with `changes` made to
-    /// the environment it inherits, in order, before NuGet loads.
+    /// Use NuGet from [`sdk_dir`]. Apply `changes` in order after the
+    /// process starts and before NuGet loads.
     pub fn spawn_with_changes(changes: &[EnvironmentChange<'_>]) -> Oracle {
         Oracle::spawn_on_with_changes(sdk_dir(), changes)
     }
 
-    /// Spawn the oracle on the NuGet of the SDK in `sdk`, with `changes` made
-    /// to the environment it inherits, in order, before NuGet loads.
+    /// Use NuGet from the specified SDK directory. Apply `changes` in
+    /// order after the process starts and before NuGet loads.
     pub fn spawn_on_with_changes(sdk: &Path, changes: &[EnvironmentChange<'_>]) -> Oracle {
         let sdk = sdk.to_str().expect("SDK directory is UTF-8");
         let args: Vec<String> = ["--nuget-from".to_owned(), sdk.to_owned()]
@@ -253,32 +242,34 @@ impl Oracle {
         }
     }
 
-    /// One request/response round-trip. Panics loudly on an `{"error": ..}`
-    /// response — that means the harness or oracle is broken, never a legitimate
-    /// differential result. A dead or wedged child is handled beneath us, by
-    /// [`BatchChild::request`].
+    /// Send one JSON request and return NuGet's answer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the child fails to reply after retries, returns invalid
+    /// JSON or reports an oracle error. Use [`Self::try_request`] if a
+    /// failure to reply is itself a test result.
     pub fn request(&mut self, req: &serde_json::Value) -> serde_json::Value {
         let line = serde_json::to_string(req).expect("serialise request");
         let response = self.child.request(&line);
-        Self::answer(&line, &response)
+        Self::decode_reply(&line, &response)
     }
 
-    /// [`Self::request`], with the conversation's failure returned rather
-    /// than panicked on, once every attempt [`BatchChild::try_request`] makes
-    /// has failed: for a caller to whom an oracle that never answers is a
-    /// result, such as a restore NuGet itself never finishes.
+    /// Like [`Self::request`], but return a [`BatchFailure`] when the
+    /// request fails after retries. For example, a test can record that
+    /// NuGet never finished a restore. An invalid reply or an error
+    /// reported by the oracle still causes a panic.
     pub fn try_request(
         &mut self,
         req: &serde_json::Value,
     ) -> Result<serde_json::Value, BatchFailure> {
         let line = serde_json::to_string(req).expect("serialise request");
         let response = self.child.try_request(&line)?;
-        Ok(Self::answer(&line, &response))
+        Ok(Self::decode_reply(&line, &response))
     }
 
-    /// The JSON of `response`, the answer to `line`, panicking on an
-    /// `{"error": ..}` one.
-    fn answer(line: &str, response: &str) -> serde_json::Value {
+    /// Decode a reply and panic if the oracle reported an error.
+    fn decode_reply(line: &str, response: &str) -> serde_json::Value {
         let value: serde_json::Value =
             serde_json::from_str(response).expect("nuget-oracle response is JSON");
         if let Some(err) = value.get("error") {

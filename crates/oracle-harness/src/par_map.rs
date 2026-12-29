@@ -1,24 +1,29 @@
-//! [`par_map`]: a corpus sweep's per-file work on every core, in file order.
+//! Process independent test cases in parallel and collect results in input order.
 //!
-//! The corpus sweeps grade thousands of independent files, and a serial loop
-//! leaves all but one core idle (CI measured `silent_region_sweep` and
-//! `parser_corpus_sweep` at one busy core of four). Each sweep keeps its own
-//! merge, which stays serial and sees results in the order the loop would
-//! have produced them, so a manifest, a count or a printed sample is the
-//! serial one.
+//! For example, a test can parse each file on a worker thread, then write
+//! the results in the same order as the list of files.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// `f` applied to each of `0..len`, on up to one worker per core, returned in
-/// index order.
+/// Apply `f` to each index in `0..len`. The result at index `i` is `f(i)`,
+/// regardless of which worker finished first.
 ///
-/// `f` runs on worker threads, so what it returns must be `Send`; a sweep
-/// hands it an index and reads and parses the file there. The workers have
-/// the default stack: a sweep that resolves or infers runs that on a
-/// `WALK_STACK_BYTES` thread of its own (`stack_probe::on_stack`). Per-thread state
-/// (a [`silence_panics_here`](crate::panic_silence::silence_panics_here)
-/// guard, an accessor trace) must be set up inside `f`, not around the call.
-/// A panic in `f` is re-raised here with its own payload.
+/// ```
+/// use borzoi_oracle_harness::par_map::par_map;
+///
+/// let files = ["A.fs", "LongName.fs", "Z.fs"];
+/// let lengths = par_map(files.len(), |i| files[i].len());
+/// assert_eq!(lengths, [4, 11, 4]);
+/// ```
+///
+/// Set up thread-local state, such as a
+/// [panic guard](crate::panic_silence::silence_panics_here), inside `f`.
+/// Workers use the default stack size. For a larger stack, call
+/// [`crate::stack_probe::on_stack`] inside `f`.
+///
+/// # Panics
+///
+/// Propagates a worker panic to the caller with its original payload.
 pub fn par_map<T: Send>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let workers = std::thread::available_parallelism()
         .map_or(4, |n| n.get())

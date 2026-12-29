@@ -1,84 +1,40 @@
-//! Whether a directory test trees are made in (the temporary directory, or
-//! cargo's `CARGO_TARGET_TMPDIR`) has a file in or above it that a tool's
-//! upward search would read.
+//! Check whether a test project could inherit settings from its surroundings.
 //!
-//! .NET's SDK selection, MSBuild's `Directory.Build.*` imports and response
-//! files, and NuGet's central package management and settings each search
-//! upward from a project for a file of a fixed name and read what they find.
-//! A tree a test makes in the temporary directory therefore reads whatever
-//! another process left in or above it: decoys of four of these names in
-//! `TMPDIR` changed the answers of 273 tests across `borzoi`,
-//! `borzoi-msbuild` and `borzoi-nuget` (#1193). Some of those searches are
-//! made by the real `dotnet` processes the tests start, which no bound in our
-//! code reaches.
+//! For example, a test might create a project under `/tmp/case`. If another
+//! process left `Directory.Build.props` in `/tmp`, MSBuild can import it
+//! when it builds the project. A failure in an unrelated test may be the
+//! first sign that this file exists. The checks here name the file and
+//! show which directory to move.
 //!
-//! So the library unit tests of this crate and of each package that depends
-//! on it (`borzoi-cst`, `borzoi-sema`, `borzoi-assembly`,
-//! `borzoi-corpus-diff`, `borzoi-msbuild`, `borzoi-nuget`, `borzoi-print` and
-//! `borzoi`) have a sentinel test, `temp_root_holds_no_searched_file`, calling
-//! [`assert_clean`]; `tools/ci/temp-root-sentinels.sh` fails in CI on a package
-//! that lacks one. An unfiltered `cargo test -p` of one of those nine
-//! packages runs its library's unit tests first, so a run whose temporary
-//! directory has a [`SEARCHED_NAMES`] entry in or above it fails the sentinel
-//! there, and the message names the file. The library's other tests may fail
-//! beside it, each with its own symptom; the sentinel is the one that names
-//! the cause.
+//! # Which check to use
 //!
-//! Integration tests make trees under `CARGO_TARGET_TMPDIR` too, which sits in
-//! the target directory and so moves with `CARGO_TARGET_DIR` (to
-//! `/private/tmp/...`, say). The `tests/all` binaries of the four packages
-//! whose tests build trees there and use this crate (`borzoi`,
-//! `borzoi-msbuild`, `borzoi-assembly` and `borzoi-sema`) have a test
-//! `target_tmpdir_holds_no_searched_file` calling
-//! [`assert_target_tmpdir_clean`], which fails naming the file, the directory
-//! and `CARGO_TARGET_DIR`. It does not run first: the binary's other tests may
-//! fail beside it, and it is the one that names the cause. `borzoi-cst`'s and
-//! `borzoi-nuget`'s tests make nothing there. `borzoi-verdict`'s do, but that
-//! crate does not depend on this one, and its tree is a copy of a Rust crate,
-//! which no .NET tool reads.
+//! - Call [`assert_clean`] in the library test `temp_root_holds_no_searched_file`.
+//!   This checks the temporary directory used by the process.
+//!   `tools/ci/temp-root-sentinels.sh` checks that each package using this
+//!   crate runs this test.
+//! - If integration tests create projects under `CARGO_TARGET_TMPDIR`, call
+//!   [`assert_target_tmpdir_clean`] in `target_tmpdir_holds_no_searched_file`
+//!   in that test binary. Moving `CARGO_TARGET_DIR` also moves this directory.
+//! - To check a particular directory and handle any error yourself, use
+//!   [`check`] or [`searched_entry_at_or_above`].
 //!
-//! Not claimed:
+//! # Limits
 //!
-//! - That a library's unit tests run first is cargo's observed order, stated
-//!   and not checked.
-//! - A run that selects targets (`--test all`, `--bin`) or filters tests is
-//!   a filtered run, and may run no sentinel; likewise a run that leaves out
-//!   `tests/all` runs no check of `CARGO_TARGET_TMPDIR`.
-//! - The check for a missing sentinel runs with this crate's CI job, so a
-//!   change under one other crate that deletes or disables its sentinel is
-//!   caught by the next run of that job, not by its own.
-//! - The check runs once, when the sentinel runs: a file that appears
-//!   partway through a run is not seen.
-//! - The names in [`SEARCHED_NAMES`], no more. `borzoi-msbuild`'s
-//!   `every_name_probed_above_the_tree_is_a_searched_name` holds the list to
-//!   every name that crate's evaluator probes above two fixture projects'
-//!   trees (the `Directory.Build.*` walks, the `Directory.Build.rsp` search
-//!   and the parse configuration's). Its `global.json` walk, which the LSP
-//!   and the target-framework reader call and the evaluator does not, and
-//!   the SDK's C# targets' `.editorconfig` and `.globalconfig` searches were
-//!   read off the source and the pinned SDK by hand. `borzoi-nuget`'s settings walk is outside that
-//!   check; it probes only the three `nuget.config` spellings, which are
-//!   listed. Names the real `dotnet` processes look up in their own code are
-//!   not traced, so not claimed (#1441).
-//! - A root at a literal path (`/tmp/...`, or `<repository>/target`, where
-//!   `borzoi`'s C# sidecar tests build their fixtures whatever
-//!   `CARGO_TARGET_DIR` says), or in a directory a selector variable chooses
-//!   (`BORZOI_PATH_SPELLING_ROOT`, `BORZOI_IMPORT_GRAPH_ROOT`), is not
-//!   checked.
-//! - The working directory a test starts `dotnet` in (some of
-//!   `borzoi-msbuild`'s start it in the crate's own directory), which the
-//!   .NET host searches upward for `global.json`, is not checked.
-//! - `.git` is not a searched name, though a tool can look for a repository
-//!   above a project (the SDK's `Microsoft.Build.Tasks.Git` targets do): the
-//!   target directory, and so `CARGO_TARGET_TMPDIR`, sits inside this
-//!   repository, whose own `.git` would always be found, and a dotfiles
-//!   repository in a home directory, above the fixture store, is common.
+//! Each check takes a snapshot. A file created afterwards can still affect
+//! the tests. A filtered test run can skip the checks entirely. Cargo usually
+//! runs library tests first, but the checks don't depend on that order.
+//!
+//! The checks cover [`SEARCHED_NAMES`] only. Tools may look for other names
+//! or search from another location, such as the directory where a test
+//! starts `dotnet`. We don't check locations selected by a test itself,
+//! such as a literal path or `BORZOI_PATH_SPELLING_ROOT`. We also omit `.git`
+//! because Cargo normally puts the target directory inside this repository.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The names a tool searches for in and above a project, with the search
-/// that reads each.
+/// Names to look for and the tool or setting each one can affect.
+/// The list covers known searches by .NET, MSBuild, NuGet and Borzoi.
 pub const SEARCHED_NAMES: &[(&str, &str)] = &[
     ("global.json", "the .NET host's SDK selection"),
     ("Directory.Build.props", "MSBuild's Microsoft.Common.props"),
@@ -113,20 +69,21 @@ pub const SEARCHED_NAMES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The [`SEARCHED_NAMES`] the fixture store does not look for above its root
-/// ([`crate::fixture_store::FixtureStore::open`]): the store lives under
-/// `$HOME/.cache`, an `.editorconfig` in a home directory is common, and the
-/// store's fixtures are the files and trees `borzoi-sema`'s tests hand FCS,
-/// which no SDK build reads (stated, not checked). A test tree under such a
-/// home (a target directory in a checkout there) still fails its check.
+/// [`FixtureStore::open`](crate::fixture_store::FixtureStore::open)
+/// ignores these names above its root. The store supplies source files
+/// directly to FCS, so we assume the SDK won't build them. A project
+/// in a test's temporary directory still gets the full check.
 pub const NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE: &[&str] = &[".editorconfig", ".globalconfig"];
 
-/// The first entry, of any kind, of one of `names` in `root` or a directory
-/// above it, with the search that reads it. The directories are
-/// taken as `root` is spelt, then as it resolves: our own walks follow the
-/// spelling, and the .NET host walks the physical path. Only a lookup that
-/// finds nothing counts as absence: any other failure, to look an entry up
-/// or to resolve `root`, is the error, naming the path.
+/// Look for the first entry in `names` in `root` or any parent directory.
+/// Search the path as supplied, then repeat with symlinks resolved.
+/// Return the path and its associated description. Even a directory or
+/// dangling symlink counts as a match.
+///
+/// # Errors
+///
+/// Returns the path and I/O error if a lookup fails for a reason other
+/// than a missing entry, or if `root` can't be resolved.
 pub fn searched_entry_at_or_above(
     root: &Path,
     names: &[(&'static str, &'static str)],
@@ -135,6 +92,8 @@ pub fn searched_entry_at_or_above(
         let path = path.to_path_buf();
         move |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
     };
+    // Borzoi can follow the path as written. The .NET host can start
+    // at the physical directory instead. Either search may find a file.
     let walk = |spelling: &Path| -> io::Result<Option<(PathBuf, &'static str)>> {
         for dir in spelling.ancestors() {
             for &(name, reader) in names {
@@ -155,14 +114,12 @@ pub fn searched_entry_at_or_above(
     walk(&resolved)
 }
 
-/// A directory test trees are rooted in, which a run checks.
+/// Which directory the test uses. This determines the advice in error messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Root {
-    /// The process's temporary directory, which `TMPDIR` moves.
+    /// The temporary directory selected by `TMPDIR`.
     TempDir,
-    /// The directory cargo gives an integration test binary for its files,
-    /// `CARGO_TARGET_TMPDIR`, under the target directory, which
-    /// `CARGO_TARGET_DIR` moves.
+    /// Cargo's `CARGO_TARGET_TMPDIR` for integration tests.
     TargetTmpdir,
 }
 
@@ -184,11 +141,18 @@ impl Root {
     }
 }
 
-/// `Ok` if `root`, the directory `kind` names, has no [`SEARCHED_NAMES`]
-/// entry in or above it, else the failure to report, naming the entry, the
-/// search that reads it and the variable that moves the directory, or the
-/// path that could not be checked.
+/// Check `root` and its parents for names in [`SEARCHED_NAMES`].
+/// Use `kind` to identify the directory in the error message.
+///
+/// # Errors
+///
+/// Returns a message naming the entry, the tool it could affect and
+/// how to move the directory. If a lookup fails, the message identifies
+/// the path we couldn't check.
 pub fn check(root: &Path, kind: Root) -> Result<(), String> {
+    // borzoi-msbuild checks the list against the paths its evaluator
+    // probes above two fixture projects. We maintain the SDK and NuGet
+    // entries by hand. We don't trace every dotnet lookup (#1441).
     let names = || {
         SEARCHED_NAMES
             .iter()
@@ -199,9 +163,9 @@ pub fn check(root: &Path, kind: Root) -> Result<(), String> {
     match searched_entry_at_or_above(root, SEARCHED_NAMES) {
         Ok(None) => Ok(()),
         Ok(Some((entry, reader))) => Err(format!(
-            "{} {} has {} in or above it, and {reader} reads such an entry above a project, \
-             so the answers of tests that make trees there depend on it. Set {} to a \
-             directory with none of {} in or above it (#1193).",
+            "Tests using {} {} may pick up {} through {reader}. \
+             Set {} to a directory without any of the following entries \
+             in that directory or its parents (#1193): {}.",
             kind.name(),
             root.display(),
             entry.display(),
@@ -209,8 +173,8 @@ pub fn check(root: &Path, kind: Root) -> Result<(), String> {
             names(),
         )),
         Err(unchecked) => Err(format!(
-            "whether {} {} has any of {} in or above it could not be checked: {unchecked} \
-             (#1193).",
+            "The configuration files affecting {} {} could not be checked. \
+             {unchecked}. Searched names (#1193): {}.",
             kind.name(),
             root.display(),
             names(),
@@ -218,8 +182,11 @@ pub fn check(root: &Path, kind: Root) -> Result<(), String> {
     }
 }
 
-/// The sentinel: panics with [`check`]'s message if the process's temporary
-/// directory has a [`SEARCHED_NAMES`] entry in or above it.
+/// Check the process's temporary directory and its parents.
+///
+/// # Panics
+///
+/// Panics if [`check`] finds a matching entry or can't complete the search.
 pub fn assert_clean() {
     #[allow(
         clippy::disallowed_methods,
@@ -231,10 +198,13 @@ pub fn assert_clean() {
     }
 }
 
-/// Panics with [`check`]'s message if `root`, an integration test binary's
-/// `CARGO_TARGET_TMPDIR`, has a [`SEARCHED_NAMES`] entry in or above it.
-/// The variable exists only while cargo compiles an integration test, so the
-/// binary passes `env!("CARGO_TARGET_TMPDIR")` in.
+/// Check Cargo's temporary directory for integration tests and its
+/// parents. Pass `Path::new(env!("CARGO_TARGET_TMPDIR"))` from the
+/// integration test. Cargo defines the variable when compiling that test.
+///
+/// # Panics
+///
+/// Panics if [`check`] finds a matching entry or can't complete the search.
 pub fn assert_target_tmpdir_clean(root: &Path) {
     if let Err(message) = check(root, Root::TargetTmpdir) {
         panic!("{message}");
@@ -246,8 +216,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A root for a fixture, made in the temporary directory the sentinels
-    /// check.
+    /// Create a fixture under the temporary directory that [`assert_clean`] checks.
     fn fixture_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("a fixture root")
     }
@@ -276,10 +245,8 @@ mod tests {
         }
     }
 
-    /// How the root is reached, and where the entry is planted: in or above
-    /// the root's own path; or above the path a link resolves to, the link's
-    /// own spelling holding nothing; or above the link's spelling, where the
-    /// path it resolves to holds nothing.
+    /// Put the entry above the path we pass in, the path it resolves
+    /// to, or both.
     #[derive(Clone, Copy, Debug)]
     enum Reach {
         Direct,
@@ -297,18 +264,17 @@ mod tests {
         Reach::LinkUnderPlanted,
     ];
 
-    /// `fixture/<top>/d0/d1/d2`, made.
+    /// Create `fixture/<top>/d0/d1/d2` and return its path.
     fn three_deep(fixture: &Path, top: &str) -> PathBuf {
         let dir = fixture.join(top).join("d0/d1/d2");
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    /// Every name, entry kind, height and way of reaching the root: the
-    /// entry is found, and [`check`] fails naming its path and the search
-    /// that reads it. Height 0 is the root itself.
+    /// Check that the diagnostic identifies the entry and the search
+    /// that could read it, including when a symlink changes the path.
     #[test]
-    fn an_entry_in_or_above_by_any_route_is_found() {
+    fn finds_configuration_along_both_logical_and_physical_paths() {
         for &(name, reader) in SEARCHED_NAMES {
             for &entry in ENTRIES {
                 for height in 0..=3 {
@@ -360,10 +326,8 @@ mod tests {
                         );
                         let message = check(&root, Root::TempDir).expect_err(&case);
                         assert!(
-                            message.contains(&format!(
-                                "{} in or above it, and {reader} reads",
-                                found_entry.display()
-                            )),
+                            message
+                                .contains(&format!("{} through {reader}", found_entry.display())),
                             "{case}: {message}"
                         );
                     }
@@ -372,8 +336,7 @@ mod tests {
         }
     }
 
-    /// A root with only near-miss names in or above it, and the real names
-    /// beside it, has nothing found.
+    /// Ignore similar names in parent directories and exact matches in siblings.
     #[test]
     fn near_misses_are_not_found() {
         let fixture = fixture_root();
@@ -395,10 +358,8 @@ mod tests {
         assert_eq!(check(&root, Root::TempDir), Ok(()));
     }
 
-    /// A root whose entries cannot be looked up is not taken for one that
-    /// holds none: the check fails, naming the path. A process the
-    /// permission does not bind (root, say) can look them up anyway, so
-    /// there the state cannot be made, and the case says so.
+    /// Report a permission error if this process can't read the directory.
+    /// Some users can read it even with all permission bits cleared.
     #[cfg(unix)]
     #[test]
     fn an_unsearchable_root_is_an_error() {
@@ -426,10 +387,9 @@ mod tests {
         );
     }
 
-    /// A parse configuration, or a file the SDK's targets hand the compiler,
-    /// above a root fails the check, naming it.
+    /// Identify configuration files used by the parser or SDK.
     #[test]
-    fn a_parse_configuration_or_an_sdk_config_above_is_found() {
+    fn reports_parser_and_sdk_configuration_in_parent_directories() {
         for name in ["Directory.Parse.config", ".editorconfig", ".globalconfig"] {
             let fixture = fixture_root();
             let root = three_deep(fixture.path(), "tree");
@@ -437,16 +397,15 @@ mod tests {
             fs::write(&planted, "").unwrap();
             let message = check(&root, Root::TempDir).expect_err(name);
             assert!(
-                message.contains(&format!("{} in or above it", planted.display())),
+                message.contains(&format!("pick up {} through", planted.display())),
                 "{name}: {message}"
             );
         }
     }
 
-    /// The check of the directory cargo gives integration tests their trees
-    /// in names the entry, the directory and the variable that moves it.
+    /// The diagnostic must identify the entry, the directory and how to move it.
     #[test]
-    fn a_target_tmpdir_with_an_entry_above_it_panics_naming_it() {
+    fn cargo_directory_diagnostic_names_the_file_and_how_to_move_the_directory() {
         let fixture = fixture_root();
         let root = fixture.path().join("target/tmp");
         fs::create_dir_all(&root).unwrap();

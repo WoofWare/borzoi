@@ -1,45 +1,37 @@
-//! Project graphs for `fcs-dump uses-project-graph-batch`, and the fixture
-//! layout the graph differentials share.
+//! Compare how the F# Compiler Service (FCS) checks a project with source
+//! references and with compiled assemblies.
 //!
-//! FCS references an F# project the way an IDE does when it is handed the
-//! project as an `FSharpReferencedProject.FSharpReference`: it checks the
-//! project's sources and reads its signature from memory. That is the
-//! semantics borzoi resolves `<ProjectReference>`s against, so it is the
-//! oracle. A [`GraphRequest`] describes one such check as values: each
-//! project's id, assembly name, target, language version, sources, defines
-//! and references, a reference being a DLL or a project of the request.
-//! `fcs-dump` builds the fsc argument vector from one template (no framework
-//! but the references, the project's language version, the assembly name as
-//! `-o:`), so no raw compiler switch crosses the wire, and the references are
-//! exactly the list the borzoi side loads. The same template drives
-//! `fcs-dump`'s `compile` op, which builds a project's DLL with FCS's own
-//! compiler, and its `referenced` op, which reports what a project's
-//! dependant reads of it from source.
+//! Suppose `App` references `Lib`. An IDE can check `App` before anyone
+//! builds `Lib.dll`. FCS checks the sources of `Lib` and reads its signature
+//! from memory. Borzoi uses this behaviour as the reference for resolving
+//! `<ProjectReference>` items.
 //!
-//! A [`GraphCell`] is one producer project described once: the `referenced`
-//! and `compile` requests and the subject's input (its parse symbols,
-//! language version, source paths and reference list) are all built from it.
+//! Use [`ProjectGraphFixture::materialise`] to write the sources to a temporary
+//! directory, then build three requests.
 //!
-//! # D1(G, C)
+//! 1. Call [`ProjectGraphFixture::request`] for `App` with an empty DLL map
+//!    to check both projects from source.
+//! 2. Call [`ProjectGraphFixture::compile_request`] for `Lib` to build its DLL.
+//! 3. Check `App` again, this time mapping `Lib` to the DLL in
+//!    [`CompileResponse::output`].
 //!
-//! What the graph differential (`corpus-diff`'s `source_references` tests)
-//! checks, and all it claims: over the generator's domain G (generated
-//! library, middle and consumer projects, `source_reference_gen`), in
-//! currency C (the consumer's whole-project file records and diagnostics,
-//! `GraphResponse::files` and `GraphResponse::diagnostics`), FCS checking the
-//! consumer with each referenced project from source answers exactly what it
-//! answers with each referenced project as the DLL FCS's compiler built on the
-//! same argument vector. Its one assumption: FCS's check and FCS's compile
-//! agree on one argument vector. Nothing wider is claimed: not that the
-//! argument vector is any real build's, nor that anything outside C agrees.
+//! Start `fcs-dump uses-project-graph-batch` yourself. Send one JSON line
+//! per request and read each reply with [`parse_response`]. Use the same
+//! [`framework_references`] for all three requests. To inspect the signature
+//! that `App` sees from the source reference, use [`GraphRequest::referenced_line`].
 //!
-//! A [`ProjectGraphFixture`] is a set of F# projects' sources written to a
-//! fresh directory, one subdirectory per project. It builds both requests the
-//! differential compares ([`ProjectGraphFixture::request`]) and the compile
-//! requests that make the DLLs ([`ProjectGraphFixture::compile_request`]).
+//! # What the comparison establishes
 //!
-//! This module knows the protocol and the layout. Spawning `fcs-dump` is the
-//! caller's: each crate already locates and builds it its own way.
+//! Do source references and DLL references give the same results?
+//! The `source_references` tests in `borzoi-corpus-diff` check this property
+//! for generated libraries, intermediate projects and consumers (D1(G, C)).
+//! They compare the consumer's [file records](GraphResponse::files) and
+//! [diagnostics](GraphResponse::diagnostics) from each whole-project check.
+//!
+//! The comparison assumes FCS checks and compiles consistently given the
+//! same arguments. The tool constructs those arguments from the request.
+//! A real MSBuild project might supply different arguments, and the test
+//! only compares the results listed above.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -50,13 +42,13 @@ use std::sync::OnceLock;
 use borzoi_spawn::BoundedCommand;
 use serde_json::Value;
 
-/// A non-empty run of ASCII letters, digits, `.`, `_` and `-`, other than `.`
-/// and `..`: a project id or an assembly name, never a path or a display
-/// name, so it is safe as a directory name and on the wire.
+/// A project ID or assembly name that can also serve as a directory name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlainName(String);
 
 impl PlainName {
+    /// Accept ASCII letters, digits, dots, underscores and hyphens.
+    /// Reject an empty name, `.` and `..`.
     pub fn new(name: &str) -> Result<Self, String> {
         let plain = !name.is_empty()
             && name != "."
@@ -82,7 +74,7 @@ impl fmt::Display for PlainName {
     }
 }
 
-/// What a project builds.
+/// The kind of output the project builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Library,
@@ -98,11 +90,9 @@ impl Target {
     }
 }
 
-/// An F# language version a graph project is checked and compiled under,
-/// spelled `<major>.<minor>`: always a number, never an alias (`latest`,
-/// `default`, `preview`), whose meaning is whatever the compiler at hand says.
-/// It crosses the wire as the project's `langVersion`, so the oracle's
-/// argument vector and the subject's parse read one value.
+/// Numeric F# language version for both checking and compiling, such as
+/// `10.0`. Aliases like `latest` could have different meanings in different
+/// compilers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LangVersion {
     major: u8,
@@ -110,8 +100,7 @@ pub struct LangVersion {
 }
 
 impl LangVersion {
-    /// F# 10.0, the version a graph fixture is written for unless it says
-    /// otherwise.
+    /// F# 10.0, the default for graph fixtures.
     pub const F10: LangVersion = LangVersion {
         major: 10,
         minor: 0,
@@ -130,35 +119,40 @@ impl fmt::Display for LangVersion {
     }
 }
 
-/// One reference of a project, in its place in the reference order (which
-/// matters: of two references declaring one name, FCS takes the later).
+/// One dependency of a project. Order matters. If two assemblies declare
+/// the same name, FCS prefers the later reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reference {
     /// A compiled assembly, by absolute path.
     Dll(PathBuf),
-    /// A project of the same request, which FCS is handed from source.
+    /// Another project in this request. FCS checks it from source.
     Project(PlainName),
 }
 
-/// One project of a [`GraphRequest`].
+/// One project to check or compile. Specify inputs as values and let
+/// `fcs-dump` construct the compiler switches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphProject {
+    /// Other projects in this request refer to this project by ID.
     pub id: PlainName,
     /// The assembly name, which `fcs-dump` passes as `-o:<dir>/<name>.dll`.
     pub assembly_name: PlainName,
     pub target: Target,
     pub lang_version: LangVersion,
-    /// Absolute source paths, in Compile order.
+    /// One or more distinct absolute paths to `.fs` or `.fsi` files in
+    /// compilation order. Use UTF-8 paths without `.` or `..` components,
+    /// repeated separators or a trailing separator.
     pub sources: Vec<PathBuf>,
-    /// Conditional-compilation symbols.
+    /// Conditional compilation symbols. Use ASCII letters, digits and
+    /// underscores, starting with a letter or underscore.
     pub defines: Vec<String>,
-    /// Exactly one DLL reference is `FSharp.Core.dll`.
+    /// References in resolution order. Include exactly one DLL named
+    /// `FSharp.Core.dll`. See [`framework_references`].
     pub references: Vec<Reference>,
 }
 
 impl GraphProject {
-    /// Whether `fcs-dump` would accept this project, apart from how its
-    /// project references resolve.
+    /// Check the project's inputs before resolving references to other projects.
     fn validate(&self) -> Result<(), String> {
         let id = &self.id;
         if self
@@ -226,15 +220,13 @@ impl GraphProject {
                 "{id}: expected exactly one reference to FSharp.Core.dll"
             ));
         }
-        self.unique_identities(|_| None)
+        self.check_assembly_names(|_| None)
     }
 
-    /// Whether the project's own assembly name and its references' are
-    /// distinct (case-insensitively): a DLL is the assembly its file's stem
-    /// names, a project reference the one `assembly_of` gives (`None` when
-    /// unknown here). Two references of one name leave FCS to pick one, so
-    /// the request type has no such shape.
-    fn unique_identities(
+    /// Reject assembly names that collide with this project or with another
+    /// reference, ignoring ASCII case. Use the file stem for a DLL and
+    /// `assembly_of` for a project whose assembly name is known.
+    fn check_assembly_names(
         &self,
         assembly_of: impl Fn(&PlainName) -> Option<String>,
     ) -> Result<(), String> {
@@ -272,7 +264,7 @@ impl GraphProject {
         })
     }
 
-    fn project_refs(&self) -> impl Iterator<Item = &PlainName> {
+    fn referenced_project_ids(&self) -> impl Iterator<Item = &PlainName> {
         self.references.iter().filter_map(|r| match r {
             Reference::Project(q) => Some(q),
             Reference::Dll(_) => None,
@@ -280,9 +272,7 @@ impl GraphProject {
     }
 }
 
-/// One `check` request: the projects, and the one whose files to report.
-/// Ids and assembly names are unique, every project reference names a
-/// project of the request, and the references are acyclic.
+/// A validated set of projects and the ID of the project to check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphRequest {
     projects: Vec<GraphProject>,
@@ -290,6 +280,14 @@ pub struct GraphRequest {
 }
 
 impl GraphRequest {
+    /// Check each project's inputs and the links between projects.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid inputs, duplicate IDs or assembly
+    /// names, missing projects and reference cycles. The project named
+    /// by `check` must be present. Assembly names must also be distinct
+    /// from the names of referenced DLLs within each project.
     pub fn new(projects: Vec<GraphProject>, check: PlainName) -> Result<Self, String> {
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -306,10 +304,10 @@ impl GraphRequest {
             }
         }
         for p in &projects {
-            if let Some(q) = p.project_refs().find(|q| !ids.contains(q)) {
+            if let Some(q) = p.referenced_project_ids().find(|q| !ids.contains(q)) {
                 return Err(format!("{} references unknown project {q}", p.id));
             }
-            p.unique_identities(|q| {
+            p.check_assembly_names(|q| {
                 projects
                     .iter()
                     .find(|o| &o.id == q)
@@ -321,7 +319,7 @@ impl GraphRequest {
         }
         let edges: BTreeMap<&PlainName, Vec<&PlainName>> = projects
             .iter()
-            .map(|p| (&p.id, p.project_refs().collect()))
+            .map(|p| (&p.id, p.referenced_project_ids().collect()))
             .collect();
         if let Some(id) = first_cycle(&edges) {
             return Err(format!("project reference cycle through {id}"));
@@ -329,31 +327,36 @@ impl GraphRequest {
         Ok(GraphRequest { projects, check })
     }
 
+    /// All projects in the order supplied to [`Self::new`].
     pub fn projects(&self) -> &[GraphProject] {
         &self.projects
     }
 
+    /// ID of the project whose results FCS should report.
     pub fn check(&self) -> &PlainName {
         &self.check
     }
 
-    /// The request as one line of JSON.
+    /// Encode the `check` request as one JSON line. Expect a [`GraphResponse`].
     pub fn to_json_line(&self) -> String {
         let projects: Vec<Value> = self.projects.iter().map(GraphProject::to_json).collect();
         serde_json::json!({ "op": "check", "projects": projects, "check": self.check.as_str() })
             .to_string()
     }
 
-    /// The `referenced` request asking what crosses the `FSharpReference`
-    /// boundary from `target`, a project the checked project references, as
-    /// one line of JSON ([`ReferencedResponse`]).
+    /// Ask what the checked project can see in `target` when FCS reads
+    /// `target` from source. Returns one JSON line for the `referenced`
+    /// operation. Expect a [`ReferencedResponse`].
+    ///
+    /// Returns an error unless the checked project lists `target` as a
+    /// [`Reference::Project`].
     pub fn referenced_line(&self, target: &PlainName) -> Result<String, String> {
         let checked = self
             .projects
             .iter()
             .find(|p| p.id == self.check)
             .expect("`new` checked that the checked project is one of the request");
-        if !checked.project_refs().any(|q| q == target) {
+        if !checked.referenced_project_ids().any(|q| q == target) {
             return Err(format!(
                 "{target} is no project reference of {}",
                 self.check
@@ -370,7 +373,7 @@ impl GraphRequest {
     }
 }
 
-/// A project on a cycle of `edges`, if there is one.
+/// Find a project that belongs to a reference cycle, if any.
 fn first_cycle<'a>(edges: &BTreeMap<&'a PlainName, Vec<&'a PlainName>>) -> Option<&'a PlainName> {
     fn visit<'a>(
         id: &'a PlainName,
@@ -399,9 +402,8 @@ fn first_cycle<'a>(edges: &BTreeMap<&'a PlainName, Vec<&'a PlainName>>) -> Optio
         .find_map(|id| visit(id, edges, &mut open, &mut done))
 }
 
-/// Whether `p` is absolute, UTF-8 and already in its own normal form (no
-/// `.` or `..` component, no repeated or trailing separator): the rule
-/// `fcs-dump`'s parser applies (`Path.GetFullPath p = p`).
+/// Does this absolute UTF-8 path already have the form that `fcs-dump`
+/// requires? Paths with `.`, `..`, repeated or trailing separators fail.
 fn is_normal_absolute(p: &Path) -> bool {
     let Some(text) = p.to_str() else {
         return false;
@@ -417,8 +419,7 @@ fn is_normal_absolute(p: &Path) -> bool {
         && normal.to_str() == Some(text)
 }
 
-/// A `compile` request, as one line of JSON. Made only by
-/// [`compile_request_line`], so only a well-formed request reaches the oracle.
+/// A validated `compile` request. Send [`Self::as_line`] to `fcs-dump`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompileRequest(String);
 
@@ -428,14 +429,15 @@ impl CompileRequest {
     }
 }
 
-/// The `compile` request for `project`, writing `<out_dir>/<assembly>.dll`.
-/// Its references must all be DLLs.
+/// Prepare a request to write `<out_dir>/<assembly>.dll`. All references
+/// must be DLLs. Returns an error if the project is invalid or `out_dir`
+/// isn't a normalised absolute UTF-8 path.
 pub fn compile_request_line(
     project: &GraphProject,
     out_dir: &Path,
 ) -> Result<CompileRequest, String> {
     project.validate()?;
-    if project.project_refs().next().is_some() {
+    if project.referenced_project_ids().next().is_some() {
         return Err(format!(
             "{}: a compiled project references DLLs only",
             project.id
@@ -458,56 +460,59 @@ pub struct ReferencedProject {
     pub id: String,
     #[serde(rename = "AssemblyName")]
     pub assembly_name: String,
-    /// Its whole-project diagnostics from FCS's check from source.
+    /// Whole-project diagnostics from checking this dependency from source.
     #[serde(rename = "Diagnostics")]
     pub diagnostics: Vec<Value>,
 }
 
 impl ReferencedProject {
+    /// Iterate over diagnostics with severity `Error`.
     pub fn errors(&self) -> impl Iterator<Item = &Value> {
         errors_of(&self.diagnostics)
     }
 }
 
-/// A `check` response: the checked project's file records (`{ Path,
-/// Diagnostics, Uses }`, from the whole-project check), its whole-project
-/// diagnostics, and every project it reaches from source.
+/// Result of checking a project and its source references.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct GraphResponse {
+    /// Each file's `Path`, `Diagnostics` and `Uses` from the whole-project check.
     #[serde(rename = "Files")]
     pub files: Vec<Value>,
+    /// Diagnostics for the requested project as a whole.
     #[serde(rename = "Diagnostics")]
     pub diagnostics: Vec<Value>,
+    /// All dependencies FCS checked from source, including indirect ones.
     #[serde(rename = "Referenced")]
     pub referenced: Vec<ReferencedProject>,
 }
 
 impl GraphResponse {
+    /// Iterate over diagnostics with severity `Error`.
     pub fn errors(&self) -> impl Iterator<Item = &Value> {
         errors_of(&self.diagnostics)
     }
 }
 
-/// A `compile` response: the compiler's diagnostics, and the DLL this
-/// compile wrote, `None` when it failed (a failed compile may leave an
-/// earlier DLL in place, which is not this request's).
+/// Result of asking FCS to build a DLL.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct CompileResponse {
     #[serde(rename = "Diagnostics")]
     pub diagnostics: Vec<Value>,
+    /// The DLL written by this request, or `None` if compilation failed.
+    /// An earlier build's DLL may still exist on disk after a failure.
     #[serde(rename = "Output")]
     pub output: Option<PathBuf>,
 }
 
 impl CompileResponse {
+    /// Iterate over diagnostics with severity `Error`.
     pub fn errors(&self) -> impl Iterator<Item = &Value> {
         errors_of(&self.diagnostics)
     }
 }
 
-/// A `referenced` response ([`GraphRequest::referenced_line`]): what FCS
-/// reads of the target project from source, or why the oracle describes no
-/// such reading.
+/// The result of asking FCS what a project sees in a source reference.
+/// See [`GraphRequest::referenced_line`].
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ReferencedResponse {
@@ -515,60 +520,56 @@ pub enum ReferencedResponse {
     Refused(ReferencedRefusal),
 }
 
-/// What crosses the `FSharpReference` boundary from a target FCS reads from
-/// source, as the checked project reads it.
+/// The target project's assembly as seen by the project that references
+/// it through its source files.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ReferencedFound {
-    /// FCS's view of the imported assembly: the `assembly-entities` kind's
-    /// entity rows.
+    /// Entities in the imported assembly, as reported by `assembly-entities`.
     pub entities: Vec<crate::assembly_entities::FcsEntity>,
-    /// FCS's view of the imported assembly: the `assembly-entities` kind's
-    /// extension universe.
+    /// Members that FCS or the assembly metadata identifies as possible
+    /// extensions.
     pub extension_members: Vec<crate::assembly_entities::FcsExtensionMember>,
-    /// A property read that threw while walking FCS's view.
+    /// Errors raised while reading properties from FCS.
     pub read_errors: Vec<String>,
-    /// The raw signature data that crosses the boundary.
+    /// The raw signature FCS made available to the referencing project.
     pub signature: RawSignature,
-    /// The target's own whole-project diagnostics.
+    /// Whole-project diagnostics for the target project.
     pub diagnostics: Vec<Value>,
 }
 
 impl ReferencedFound {
+    /// Iterate over diagnostics with severity `Error`.
     pub fn errors(&self) -> impl Iterator<Item = &Value> {
         errors_of(&self.diagnostics)
     }
 }
 
-/// Why the oracle describes no source reading of the target.
+/// Why FCS couldn't give a reliable view of the source reference.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ReferencedRefusal {
     pub cause: RefusalCause,
-    /// The oracle's own account, for a reader.
+    /// Explanation from the oracle, including the project name when available.
     pub detail: String,
 }
 
-/// Every reason the `referenced` op refuses. Each is a statement about what
-/// FCS does with the request, never about a subject.
+/// Why the oracle declined a `referenced` request. Each reason describes
+/// how FCS handled the input. It says nothing about Borzoi's result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize)]
 pub enum RefusalCause {
-    /// FCS reads the target, or a project the target reads from source, from
-    /// its DLL: its assembly data is `Unavailable` and its check passed (a
-    /// type provider). The detail names the project.
+    /// FCS reads the target or one of its dependencies from a DLL.
+    /// Its source check passed but the assembly data is unavailable,
+    /// as happens with a type provider.
     ReadsDll,
-    /// The target's check fails, or that of a project it reads from source,
-    /// and FCS built it no assembly data. FCS answers `Unavailable` alike for
-    /// that and for a type provider, and may then read the project's DLL, so
-    /// which it is cannot be told. The detail names the project.
+    /// The target or one of its dependencies failed its source check.
+    /// With no assembly data, FCS may have fallen back to a DLL.
     MayReadDll,
-    /// A source may hold a line directive, which moves what FCS reports
-    /// (`fcs-dump`'s `refuseUndescribedSources`): the compile D1 compares
-    /// against would refuse it too.
+    /// A source file may contain a line directive that changes the
+    /// positions FCS reports. The compiler comparison also excludes it.
     LineDirective,
-    /// FCS resolved, for the target or a project it reads from source, an
-    /// assembly the request does not name, so the signature describes an
-    /// environment the request does not.
+    /// FCS resolved an assembly missing from the request, so the
+    /// signature may depend on inputs the test didn't supply.
     UnnamedReference,
 }
 
@@ -582,20 +583,19 @@ impl RefusalCause {
     ];
 }
 
-/// The target's raw signature data (FCS's `IRawFSharpAssemblyData`): each
-/// CCU's streams, uncompressed, and the assembly-level strings that travel
-/// beside them.
+/// Uncompressed signature data and assembly attributes reported by
+/// FCS through `IRawFSharpAssemblyData`.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct RawSignature {
     pub streams: Vec<SignatureStreams>,
-    /// `GetInternalsVisibleToAttributes`.
+    /// Assembly-level `InternalsVisibleTo` values.
     pub internals_visible_to: Vec<String>,
-    /// `GetAutoOpenAttributes`: the assembly-level `AutoOpen` paths.
+    /// Assembly-level `AutoOpen` paths.
     pub auto_opens: Vec<String>,
 }
 
-/// One CCU's signature streams, in hex.
+/// Hexadecimal signature streams for one F# compilation unit (CCU).
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct SignatureStreams {
@@ -605,12 +605,12 @@ pub struct SignatureStreams {
 }
 
 impl SignatureStreams {
-    /// The primary stream's bytes.
+    /// Decode the primary stream. Returns an error for invalid hex.
     pub fn primary_bytes(&self) -> Result<Vec<u8>, String> {
         from_hex(&self.primary)
     }
 
-    /// The B stream's bytes, if there is one.
+    /// Decode the B stream if present. Returns an error for invalid hex.
     pub fn b_bytes(&self) -> Result<Option<Vec<u8>>, String> {
         self.b.as_deref().map(from_hex).transpose()
     }
@@ -634,18 +634,21 @@ fn errors_of(diagnostics: &[Value]) -> impl Iterator<Item = &Value> {
     diagnostics.iter().filter(|d| d["Severity"] == "Error")
 }
 
-/// Why a response line is not an answer: the oracle refused the request (a
-/// `BatchError`), or the line is no response of the protocol at all.
+/// Why [`parse_response`] couldn't decode a reply as the requested type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResponseError {
-    /// The oracle's own refusal, with its message.
+    /// The oracle rejected the request and returned a `BatchError` message.
     Refused(String),
-    /// Not JSON, or not the expected shape: a broken protocol, not a
-    /// rejected input.
+    /// The reply isn't valid JSON or doesn't match the expected format.
     Malformed(String),
 }
 
-/// Parse one response line.
+/// Decode a single JSON reply as [`GraphResponse`], [`CompileResponse`]
+/// or [`ReferencedResponse`], according to the operation you sent.
+///
+/// A [`ReferencedResponse::Refused`] is a valid result of checking a
+/// source reference. [`ResponseError::Refused`] means the oracle rejected
+/// the request itself.
 pub fn parse_response<T: serde::de::DeserializeOwned>(line: &str) -> Result<T, ResponseError> {
     let value: Value = serde_json::from_str(line)
         .map_err(|e| ResponseError::Malformed(format!("unreadable response ({e}): {line}")))?;
@@ -661,11 +664,14 @@ pub fn parse_response<T: serde::de::DeserializeOwned>(line: &str) -> Result<T, R
         .map_err(|e| ResponseError::Malformed(format!("unexpected response shape ({e}): {line}")))
 }
 
-/// The references every fixture project is checked and compiled against:
-/// the installed SDK's own `FSharp.Core.dll` and every assembly of the newest
-/// `Microsoft.NETCore.App.Ref` reference pack. One list, used by both sides
-/// of every comparison, so the oracle reads exactly the set the caller hands
-/// it. Panics, quoting `dotnet --list-sdks`, if no SDK carries both.
+/// Return `FSharp.Core.dll` from the newest installed .NET SDK followed
+/// by the assemblies in the newest `Microsoft.NETCore.App.Ref` pack.
+/// Use the same list when checking and compiling each fixture project.
+///
+/// # Panics
+///
+/// Panics if the harness can't find the SDK, `FSharp.Core.dll` or the
+/// reference pack.
 pub fn framework_references() -> &'static [PathBuf] {
     static REFS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     REFS.get_or_init(|| {
@@ -721,11 +727,9 @@ pub fn framework_references() -> &'static [PathBuf] {
 /// What [`release_precedence`] orders versions by.
 type Precedence = (Vec<u64>, bool, Vec<(bool, u64, String)>);
 
-/// A version's precedence: its numeric release segments, then whether it
-/// is a release, then its prerelease identifiers, so `10.0.100` ranks above
-/// `10.0.100-rc.2`, `11.0.0-rc.1` above `11.0.0-preview.7`, and `10.0.8`
-/// above `9.0.10`: a total order, so the newest pick never depends on the
-/// order a directory lists its entries in.
+/// Sort versions by numeric release components, then put a release
+/// above its prereleases. For example, `10.0.100` ranks above
+/// `10.0.100-rc.2`, which ranks above `10.0.100-preview.7`.
 fn release_precedence(version: &str) -> Precedence {
     match version.split_once('-') {
         // SemVer precedence for the prerelease: identifier by identifier, a
@@ -763,7 +767,8 @@ fn version_key(name: &str) -> Vec<u64> {
 /// One source file of a [`FixtureProject`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixtureFile {
-    /// A plain file name, written in the project's directory.
+    /// A plain file name such as `Library.fs`. The fixture writes it
+    /// directly inside the project directory.
     pub name: String,
     pub text: String,
 }
@@ -773,10 +778,10 @@ pub struct FixtureFile {
 pub struct FixtureProject {
     pub name: PlainName,
     pub assembly_name: PlainName,
-    /// In Compile order.
+    /// Source files in compilation order.
     pub files: Vec<FixtureFile>,
-    /// Direct references; a project is also handed each transitive one, as
-    /// the SDK hands a build.
+    /// Direct dependencies. The request also includes their transitive
+    /// dependencies in the reference list.
     pub project_refs: Vec<PlainName>,
     pub defines: Vec<String>,
     pub target: Target,
@@ -784,8 +789,8 @@ pub struct FixtureProject {
 }
 
 impl FixtureProject {
-    /// A library named `name`, assembly name included, at
-    /// [`LangVersion::F10`], with no references or defines.
+    /// Create an F# 10 library with `name` as both project ID and assembly
+    /// name. It starts with no project references or defines.
     pub fn new(name: PlainName, files: Vec<FixtureFile>) -> Self {
         FixtureProject {
             assembly_name: name.clone(),
@@ -799,8 +804,8 @@ impl FixtureProject {
     }
 }
 
-/// F# projects' sources written to a fresh directory, one subdirectory per
-/// project.
+/// A temporary directory containing one subdirectory per F# project.
+/// Keep this value alive while the compiler uses the source files.
 #[derive(Debug)]
 pub struct ProjectGraphFixture {
     _dir: tempfile::TempDir,
@@ -809,8 +814,9 @@ pub struct ProjectGraphFixture {
 }
 
 impl ProjectGraphFixture {
-    /// Write `projects` to a fresh directory. Names are unique, every
-    /// reference names a project of the fixture, and references are acyclic.
+    /// Write all projects into a fresh directory. Return an error for
+    /// duplicate names, invalid file names, unknown dependencies, cycles
+    /// or a failure to create the fixture.
     pub fn materialise(projects: Vec<FixtureProject>) -> Result<Self, String> {
         let names: BTreeSet<&PlainName> = projects.iter().map(|p| &p.name).collect();
         if names.len() != projects.len() {
@@ -864,6 +870,7 @@ impl ProjectGraphFixture {
         &self.root
     }
 
+    /// Look up a project. Panics if the fixture has no project with this name.
     pub fn project(&self, name: &PlainName) -> &FixtureProject {
         self.projects
             .iter()
@@ -871,12 +878,12 @@ impl ProjectGraphFixture {
             .unwrap_or_else(|| panic!("no fixture project {name}"))
     }
 
-    /// The directory `name`'s sources are written to.
+    /// Path to the directory for this project.
     pub fn dir(&self, name: &PlainName) -> PathBuf {
         self.root.join(name.as_str())
     }
 
-    /// `name`'s source paths, in Compile order.
+    /// Absolute paths of the project's sources in compilation order.
     pub fn paths(&self, name: &PlainName) -> Vec<PathBuf> {
         let dir = self.dir(name);
         self.project(name)
@@ -886,8 +893,9 @@ impl ProjectGraphFixture {
             .collect()
     }
 
-    /// Every project `name` reaches through its references, in dependency
-    /// order (each after what it references), `name` excluded.
+    /// List all direct and indirect dependencies in build order, excluding
+    /// `name` itself. For example, if `App` references `Middle` and `Middle`
+    /// references `Lib`, the result for `App` is `[Lib, Middle]`.
     pub fn closure(&self, name: &PlainName) -> Vec<PlainName> {
         fn visit(
             fixture: &ProjectGraphFixture,
@@ -909,10 +917,8 @@ impl ProjectGraphFixture {
         out
     }
 
-    /// `name` as a request project: its sources and defines, and as
-    /// references `framework` then each project of its closure, in
-    /// dependency order, as the DLL `from_dll` maps it to or else from
-    /// source.
+    /// Describe one project for the oracle. List the framework assemblies
+    /// first, then all project dependencies in build order.
     fn graph_project(
         &self,
         name: &PlainName,
@@ -944,11 +950,13 @@ impl ProjectGraphFixture {
         }
     }
 
-    /// The `check` request for `check`: each project of its closure is
-    /// referenced as the DLL `from_dll` maps it to, or else from source (and
-    /// is then a project of the request, referencing its own closure the
-    /// same way). An empty `from_dll` gives the all-source request; one
-    /// holding every project of the closure, the all-DLL request.
+    /// Prepare a request to check the project named by `check`. For each
+    /// dependency, use its DLL if it appears in `from_dll`. Otherwise ask
+    /// FCS to read its source files. Pass an empty map to check every
+    /// project from source.
+    ///
+    /// Panics if the request is invalid. Use [`Self::try_request`] to
+    /// handle invalid inputs.
     pub fn request(
         &self,
         check: &PlainName,
@@ -959,8 +967,9 @@ impl ProjectGraphFixture {
             .expect("a fixture's request is well formed")
     }
 
-    /// [`ProjectGraphFixture::request`], or why the request type has no such
-    /// request (a project named like one of `framework`'s assemblies, say).
+    /// Like [`Self::request`], but report invalid requests as errors. For
+    /// example, a project's assembly name could conflict with a framework
+    /// assembly. The project named by `check` must exist in this fixture.
     pub fn try_request(
         &self,
         check: &PlainName,
@@ -977,9 +986,11 @@ impl ProjectGraphFixture {
         GraphRequest::new(projects, check.clone())
     }
 
-    /// The `compile` request for `name`, every project of its closure
-    /// referenced as the DLL `compiled` maps it to, writing under
-    /// `<root>/out/<name>/`.
+    /// Prepare a request to compile `name` into `<root>/out/<name>/`.
+    /// Supply a DLL for every dependency in [`Self::closure`].
+    ///
+    /// Panics if the request is invalid. Use [`Self::try_compile_request`]
+    /// to handle missing DLLs and other invalid inputs.
     pub fn compile_request(
         &self,
         name: &PlainName,
@@ -990,8 +1001,9 @@ impl ProjectGraphFixture {
             .expect("a fixture's compile request is well formed")
     }
 
-    /// [`ProjectGraphFixture::compile_request`], or why the request type has
-    /// no such request.
+    /// Like [`Self::compile_request`], but return an error if `compiled`
+    /// lacks a dependency or the request is invalid. The named project
+    /// must exist in this fixture.
     pub fn try_compile_request(
         &self,
         name: &PlainName,
@@ -1010,41 +1022,40 @@ impl ProjectGraphFixture {
     }
 }
 
-/// A library the producer of a [`GraphCell`] references, compiled from source
-/// by the oracle's `compile` op before the cell is read.
+/// A library that [`GraphCell::prepare`] compiles before the test checks
+/// the project that uses it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefLib {
     pub assembly_name: PlainName,
-    /// In Compile order.
+    /// Source files in compilation order.
     pub files: Vec<FixtureFile>,
 }
 
-/// One producer project, described once: its assembly name, target, language
-/// version, defines, sources, and the libraries it references. Everything the
-/// oracle is asked ([`PreparedCell::referenced_line`],
-/// [`PreparedCell::compile_line`]) and everything the subject reads
-/// ([`GraphCell::parse_symbols`], [`GraphCell::lang_version`],
-/// [`PreparedCell::references`], [`PreparedCell::paths`]) is built from this
-/// one value, so no setting can differ between the two.
+/// One project to inspect through both a source reference and a compiled
+/// DLL. Describe the project once, then use [`Self::prepare`] to produce
+/// both requests with the same settings.
+///
+/// Give Borzoi the same [parse symbols](Self::parse_symbols), language
+/// version, [source paths](PreparedCell::paths) and
+/// [references](PreparedCell::references) for the comparison.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphCell {
     pub assembly_name: PlainName,
     pub target: Target,
     pub lang_version: LangVersion,
     pub defines: Vec<String>,
-    /// In Compile order.
+    /// Source files in compilation order.
     pub files: Vec<FixtureFile>,
-    /// After the framework, in reference order.
+    /// Libraries in reference order. They follow the framework assemblies.
     pub ref_libs: Vec<RefLib>,
 }
 
-/// The project that reads a [`GraphCell`]'s producer from source. Its name is
-/// refused for a producer or a reference library.
+/// Name reserved for the project that reads the source reference. Choose
+/// other names for the project under test and its libraries.
 pub const CELL_CONSUMER: &str = "ReferencedConsumer";
 
 impl GraphCell {
-    /// A library at [`LangVersion::F10`], with no defines and no reference
-    /// beyond the framework.
+    /// Create an F# 10 library with no defines or additional references.
     pub fn library(assembly_name: PlainName, files: Vec<FixtureFile>) -> Self {
         GraphCell {
             assembly_name,
@@ -1056,9 +1067,8 @@ impl GraphCell {
         }
     }
 
-    /// The conditional-compilation symbols FCS's check of the producer
-    /// defines: the cell's own, and `COMPILED`, which FCS defines for every
-    /// project it does not check as a script (`IncrementalBuild.fs`).
+    /// The project's conditional compilation symbols plus `COMPILED`,
+    /// which FCS defines for projects it checks outside script mode.
     pub fn parse_symbols(&self) -> Vec<String> {
         self.defines
             .iter()
@@ -1067,10 +1077,13 @@ impl GraphCell {
             .collect()
     }
 
-    /// Write the cell's projects to a fresh directory and compile its
-    /// reference libraries against `framework` (normally
-    /// [`framework_references`]), each through `round_trip` (one request line
-    /// to the project-graph oracle, one response line back).
+    /// Write the fixture to a temporary directory and compile the libraries
+    /// in [`Self::ref_libs`] against `framework` (usually [`framework_references`]).
+    /// For each call to `round_trip`, send the supplied JSON line to the
+    /// oracle and return one response line.
+    ///
+    /// Returns an error if the fixture or requests are invalid, a library
+    /// fails to compile or a reply can't be decoded.
     pub fn prepare(
         &self,
         framework: &[PathBuf],
@@ -1125,8 +1138,8 @@ impl GraphCell {
             })?;
             compiled.insert(lib.clone(), dll);
         }
-        // Every request the cell will make, made once here, so a cell the
-        // request type has no request for is refused now, not when used.
+        // Validate both requests now so a test can handle a rejected
+        // fixture before it starts comparing results.
         fixture.try_request(&consumer, framework, &compiled)?;
         fixture.try_compile_request(&self.assembly_name, framework, &compiled)?;
         Ok(PreparedCell {
@@ -1139,7 +1152,8 @@ impl GraphCell {
     }
 }
 
-/// A [`GraphCell`] written to disk, its reference libraries compiled.
+/// A [`GraphCell`] with source files on disk and its dependencies compiled.
+/// Keep this value alive until the test finishes using the files.
 #[derive(Debug)]
 pub struct PreparedCell {
     fixture: ProjectGraphFixture,
@@ -1156,9 +1170,8 @@ impl PreparedCell {
             .request(&self.consumer, &self.framework, &self.compiled)
     }
 
-    /// The producer's references, in order: the framework, then each
-    /// reference library's DLL. Read from the request itself, so it is the
-    /// list FCS is handed.
+    /// The DLLs that FCS receives for the project under test, starting
+    /// with the framework assemblies and continuing in reference order.
     pub fn references(&self) -> Vec<PathBuf> {
         let request = self.request();
         let producer = request
@@ -1178,20 +1191,21 @@ impl PreparedCell {
             .collect()
     }
 
-    /// The producer's source paths, in Compile order.
+    /// The project's source paths in compilation order.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.fixture.paths(&self.producer)
     }
 
-    /// The `referenced` request for the producer, as the consumer reads it.
+    /// Ask FCS what the consumer sees when it references the project
+    /// under test from source.
     pub fn referenced_line(&self) -> String {
         self.request()
             .referenced_line(&self.producer)
             .expect("the consumer references the producer")
     }
 
-    /// The `compile` request for the producer, on the argument vector its
-    /// check reads.
+    /// Prepare a request to compile the project under test with the
+    /// same settings used for the source check.
     pub fn compile_line(&self) -> CompileRequest {
         self.fixture
             .compile_request(&self.producer, &self.framework, &self.compiled)
@@ -1241,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_names() {
+    fn plain_names_reject_paths_and_empty_names() {
         for ok in ["Ay", "My.Lib-2", "_x"] {
             assert!(PlainName::new(ok).is_ok(), "{ok}");
         }
@@ -1289,8 +1303,8 @@ mod tests {
         );
     }
 
-    /// Whether the relation over `n` nodes has a cycle, by removing nodes
-    /// nothing alive references (Kahn): independent of [`first_cycle`].
+    /// Check for cycles independently of [`first_cycle`] by repeatedly
+    /// removing nodes with no incoming edges (Kahn's algorithm).
     fn has_cycle_by_kahn(n: usize, edges: &[(usize, usize)]) -> bool {
         let mut alive: BTreeSet<usize> = (0..n).collect();
         while let Some(v) = alive.iter().copied().find(|&v| {
@@ -1304,11 +1318,10 @@ mod tests {
     }
 
     proptest! {
-        /// A request is refused exactly when the graph has a cycle: as a
-        /// cycle, or, for a project referencing itself, as a reference of the
-        /// project's own assembly name.
+        /// A cycle must cause an error. A self-reference may fail the
+        /// assembly name check before cycle detection runs.
         #[test]
-        fn a_cycle_is_refused_exactly_when_there_is_one(
+        fn cycle_detection_agrees_with_kahns_algorithm(
             n in 1usize..6,
             raw in proptest::collection::vec((0usize..6, 0usize..6), 0..10),
         ) {
@@ -1360,9 +1373,8 @@ mod tests {
         .expect("a graph")
     }
 
-    /// A project is handed every project of its closure, transitive ones
-    /// included, after the framework and in dependency order; from source
-    /// unless `from_dll` maps it.
+    /// List all dependencies after the framework in build order.
+    /// Use source references unless a DLL is supplied.
     #[test]
     fn requests_reference_the_closure_in_order() {
         let fixture = lib_mid_app();
@@ -1412,9 +1424,8 @@ mod tests {
         );
     }
 
-    /// A project's references, and the project itself, are distinct by
-    /// assembly name: a DLL and a project reference of one name cannot be
-    /// built, nor two DLLs of one stem, nor a reference named like the project.
+    /// Reject duplicate assembly names across DLLs, project references
+    /// and the project itself.
     #[test]
     fn references_are_distinct_by_assembly_identity() {
         let mut bee = project("Bee", &["Ay"]);
@@ -1434,8 +1445,8 @@ mod tests {
         assert!(compile_request_line(&own, Path::new("/out")).is_err());
     }
 
-    /// The path rule is `fcs-dump`'s: absolute and already normal, for
-    /// sources, DLLs and a compile's output directory alike.
+    /// Use absolute, normalised paths for sources, assembly references
+    /// and the output directory.
     #[test]
     fn paths_must_be_in_normal_form() {
         for bad in [
@@ -1474,9 +1485,8 @@ mod tests {
         );
     }
 
-    /// Two projects, or two files, whose names differ only in case are
-    /// refused where the file system folds case, and never overwrite one
-    /// another.
+    /// On a case-insensitive filesystem, reject paths that differ only in
+    /// case before they can overwrite one another.
     #[test]
     fn a_fixture_never_writes_one_path_twice() {
         let file = |n: &str, t: &str| FixtureFile {
@@ -1500,12 +1510,10 @@ mod tests {
         }
     }
 
-    /// Every setting of a [`GraphCell`] reaches every request built from it,
-    /// for the producer and alike for the consumer where the consumer has
-    /// one, and the reference list the subject reads is the producer's in the
-    /// request.
+    /// All requests must agree on the settings in the cell. The DLLs
+    /// the test passes to Borzoi must match those FCS receives.
     #[test]
-    fn one_cell_builds_every_request() {
+    fn source_and_dll_requests_share_the_same_project_settings() {
         let file = |n: &str, t: &str| FixtureFile {
             name: n.to_owned(),
             text: t.to_owned(),

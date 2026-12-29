@@ -1,28 +1,22 @@
-//! `mutants-manifest SET OUT_DIR REPO`: checks a mutation run's exact
-//! manifest in the checkout at `REPO`, which the launcher names: the binary
-//! may have been built from another checkout, or none.
+//! Check the results of a mutation test after the sandbox exits.
 //!
-//! `OUT_DIR/run` is what `tools/mutants/inner.sh SET OUT_DIR/run` left:
-//! cargo-mutants' `mutants.out/`, the `--list` output it graded against
-//! (`listed.txt`), and the run's `run-info.tsv`. This reads them, with
-//! `tools/mutants/sets.tsv` and `tools/mutants/equivalent.tsv`, into the set's
-//! manifest ([`borzoi_oracle_harness::mutants`]) and compares it with
-//! `tools/mutants/manifests/SET.txt`, or rewrites `REPO`'s copy under
-//! `BORZOI_UPDATE_MANIFESTS`. The run must be of the commit checked out now,
-//! with no uncommitted change to a tracked file, and of the set `sets.tsv`
-//! declares, scope and all, or it is no pin of either. Every file it reads
-//! from the repository, the manifest a check compares with included, it reads
-//! as that commit holds it, never from the working tree.
+//! The launcher calls `mutants-manifest SET OUT_DIR REPO`. Pass the set
+//! name from `tools/mutants/sets.tsv`, the directory containing `run/`,
+//! and the root of the checkout used for the run. The checkout must still
+//! be at the tested commit with no uncommitted changes to tracked files.
 //!
-//! It runs outside the sandbox, after it, on the run's output under
-//! `OUT_DIR`. It reads each artifact only as a regular file of bounded size,
-//! reached from `OUT_DIR` through real directories, so a run that went wrong
-//! is refused cleanly rather than read in part.
+//! The tool reads `run-info.tsv`, `listed.txt` and `mutants.out/outcomes.json`
+//! under `OUT_DIR/run/`. It checks that the run covered the declared set and
+//! compares the results with `tools/mutants/manifests/SET.txt` in the tested
+//! commit. Set `BORZOI_UPDATE_MANIFESTS=1` to write the new manifest to the
+//! working tree instead.
 //!
-//! Exits 0 when the manifest matches (or was rewritten), 1 when it moved, and
-//! 2 when the run cannot be a manifest: a failed or missing baseline, a vacuous
-//! run, a graded set that is not the listed one, or a stale `equivalent.tsv`
-//! row.
+//! * Exit 0 means the manifest matched or the update succeeded.
+//! * Exit 1 means the comparison or update failed.
+//! * Exit 2 means the command or the run was invalid. For example, a failed
+//!   baseline makes the mutation results unusable even during an update.
+//!
+//! See [`borzoi_oracle_harness::mutants`] for the checks on each result.
 
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -36,12 +30,12 @@ use borzoi_oracle_harness::mutants::{
     parse_outcomes, scope_of, set_scope, tally,
 };
 
-/// The most a run's artifact may hold. A real `outcomes.json` is a few
-/// kilobytes per mutant.
+/// Maximum size in bytes of any one artifact. A typical `outcomes.json`
+/// uses a few kilobytes per mutant.
 const ARTIFACT_LIMIT: u64 = 64 << 20;
 
-/// The checkout `repo` names, absolute: it must be the root of a working tree,
-/// so a path inside one is no substitute.
+/// Return the absolute path of `repo`. Reject a path inside the checkout
+/// unless it names the root of the working tree.
 fn repo_root(repo: &Path) -> Result<PathBuf, String> {
     let root = repo
         .canonicalize()
@@ -62,10 +56,8 @@ fn repo_root(repo: &Path) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-/// Reads `base/rel` as UTF-8, where the sandboxed run could have written it:
-/// every directory between `base` and the file must be a real directory, the
-/// file a regular file (not a link), and its size at most [`ARTIFACT_LIMIT`].
-/// The file is opened with `O_NOFOLLOW | O_NONBLOCK`, and re-checked once open.
+/// Read a UTF-8 artifact under `base`. Reject symlinks along the relative
+/// path and require a regular file of at most [`ARTIFACT_LIMIT`] bytes.
 fn read_artifact(base: &Path, rel: &str) -> Result<String, String> {
     let mut at = base.to_path_buf();
     let parts: Vec<&str> = rel.split('/').collect();
@@ -114,9 +106,8 @@ fn read_artifact(base: &Path, rel: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", at.display()))
 }
 
-/// `Ok` when the checkout at `root` is `commit`, with no uncommitted change to
-/// a tracked file; otherwise why not.
-fn checkout_is(root: &Path, commit: &str) -> Result<(), String> {
+/// Check that `HEAD` is the tested commit and that tracked files are clean.
+fn check_tested_commit(root: &Path, commit: &str) -> Result<(), String> {
     let git = |args: &[&str]| -> Result<String, String> {
         let mut cmd = git_in(root)?;
         cmd.args(args);
@@ -135,20 +126,20 @@ fn checkout_is(root: &Path, commit: &str) -> Result<(), String> {
     let head = git(&["rev-parse", "HEAD"])?;
     if head != commit {
         return Err(format!(
-            "the run graded commit {commit}, but the checkout is at {head}; \
-             check the run from a clean checkout of {commit}"
+            "the run tested commit {commit}, but the checkout is at {head}. \
+             Check the run from a clean checkout of {commit}"
         ));
     }
     if !git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
         return Err(format!(
-            "the checkout has uncommitted changes to tracked files, so it is not commit \
-             {commit} the run graded"
+            "the checkout has uncommitted changes to tracked files. \
+             Check the run from a clean checkout of {commit}"
         ));
     }
     Ok(())
 }
 
-/// `run-info.tsv`: `key<TAB>value…` lines `inner.sh` writes.
+/// The set and commit recorded by `tools/mutants/inner.sh` in `run-info.tsv`.
 struct RunInfo {
     set: String,
     commit: String,
@@ -189,10 +180,9 @@ fn parse_run_info(text: &str) -> Result<RunInfo, String> {
     })
 }
 
-/// Whether `set` may name a set, as `tools/mutants/sets.sh`'s
-/// `mutants_set_name_ok` decides: one plain path component, since it names
-/// the manifest file this writes.
-fn set_name_ok(set: &str) -> bool {
+/// Check that the set name can be used as a single path component.
+/// Keep this in sync with `mutants_set_name_ok` in `tools/mutants/sets.sh`.
+fn is_valid_set_name(set: &str) -> bool {
     let mut chars = set.chars();
     chars
         .next()
@@ -200,8 +190,11 @@ fn set_name_ok(set: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// Validate the run, then compare or update the manifest. The outer error
+/// indicates an invalid run. The inner error reports a failed comparison
+/// or update.
 fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, String> {
-    if !set_name_ok(set) {
+    if !is_valid_set_name(set) {
         return Err(format!("{set:?} is not a set name"));
     }
     let info = parse_run_info(&read_artifact(out_dir, "run/run-info.tsv")?)?;
@@ -213,11 +206,9 @@ fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, Str
         ));
     }
     let root = repo_root(repo)?;
-    checkout_is(&root, &info.commit)?;
-    // Every input from the repository is read as the graded commit holds it,
-    // not from the working tree, whose bytes Git can be told to ignore
-    // (`--assume-unchanged`): the set table, the equivalence table, the sources
-    // its rows fingerprint, and, for a check, the manifest.
+    check_tested_commit(&root, &info.commit)?;
+    // Read all repository inputs from the tested commit. Git can report a
+    // clean worktree even if a file marked --assume-unchanged differs.
     let committed = |rel: &str| -> Result<String, String> {
         read_committed(&root, &info.commit, rel)?.ok_or_else(|| {
             format!(
@@ -232,17 +223,15 @@ fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, Str
         None => return Err(format!("sets.tsv declares no set {set:?}")),
         Some(declared) if declared != scope => {
             return Err(format!(
-                "the run's scope {scope:?} is not the one sets.tsv declares now, \
-                 {declared:?}; run the set again"
+                "the run covered {scope:?}, but sets.tsv specifies {declared:?}. \
+                 Run the set again"
             ));
         }
         Some(_) => {}
     }
     let mut outcomes = parse_outcomes(&read_artifact(out_dir, "run/mutants.out/outcomes.json")?)?;
     let equivalents = parse_equivalents(&committed("tools/mutants/equivalent.tsv")?)?;
-    // A site matters only to an equivalence row, so only the files the set's
-    // rows name are read, each once; and each span's site is made once and
-    // shared.
+    // Only equivalence rows need source locations. Read each file once.
     let mut sources = std::collections::BTreeMap::new();
     for file in equivalence_files(set, &equivalents) {
         sources.insert(file, committed(file)?);
@@ -275,9 +264,8 @@ fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, Str
         info.commit,
         outcomes.mutants.len()
     );
-    // The header holds nothing that moves: a merge reads it as one value, so a
-    // commit, a count or a tally there would conflict whenever two branches
-    // regenerate the manifest. They go to the run's report above.
+    // The merge driver treats the header as one value. Keep the commit
+    // and counts in the report so independent updates can merge.
     let description = format!(
         "Mutation set {set}: one `caught`, `missed`, `timeout`, `unviable` or\n\
          `equivalent: <reason>` line per mutant, and the run's `scope:` lines.\n\
@@ -288,21 +276,17 @@ fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, Str
     let path = root.join(&rel);
     let regenerate = format!("BORZOI_UPDATE_MANIFESTS=1 tools/mutants/run.sh {set}");
     if !update_requested() {
-        // A check pins the set to the manifest the graded commit holds: its
-        // blob, read from the commit, not whatever the working tree has at
-        // that path (an untracked file, a link, or bytes Git was told to
-        // ignore).
+        // A local untracked file must never count as the committed manifest.
         let origin = format!("{rel} at {}", info.commit);
         return Ok(match read_committed(&root, &info.commit, &rel)? {
             Some(text) => compare_text(&text, &origin, &manifest, &regenerate),
             None => Err(format!(
-                "commit {} has no regular file {rel}, so no manifest for {set}; commit \
-                 one, or regenerate with:\n  {regenerate}",
+                "commit {} has no manifest for {set} at {rel}. To regenerate it, run\n  {regenerate}",
                 info.commit
             )),
         });
     }
-    regeneration_destination(&path)?;
+    check_update_destination(&path)?;
     Ok(compare_described(
         &path,
         &manifest,
@@ -312,11 +296,9 @@ fn run(set: &str, out_dir: &Path, repo: &Path) -> Result<Result<(), String>, Str
     ))
 }
 
-/// `Ok` when a regeneration may write `path`: it is absent (a new set's
-/// manifest) or a regular file with no other name, never a link, FIFO,
-/// device or directory, which the write would follow, block on or fail at,
-/// nor a hard link, whose truncation would rewrite another file too.
-fn regeneration_destination(path: &Path) -> Result<(), String> {
+/// Allow a new file or a regular file with a single name. Writing through
+/// a hard link would also overwrite the file under its other names.
+fn check_update_destination(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if !meta.file_type().is_file() => Err(format!(
@@ -324,7 +306,7 @@ fn regeneration_destination(path: &Path) -> Result<(), String> {
             path.display()
         )),
         Ok(meta) if meta.nlink() > 1 => Err(format!(
-            "{} has {} names; a regeneration would rewrite them all",
+            "{} has {} hard links. Updating it would overwrite all of them",
             path.display(),
             meta.nlink()
         )),
@@ -334,9 +316,8 @@ fn regeneration_destination(path: &Path) -> Result<(), String> {
     }
 }
 
-/// The text of `rel` as commit `commit` of the checkout at `root` holds it,
-/// if the commit has it as a regular file (mode `100644` or `100755`, not a
-/// link or a submodule) of at most [`ARTIFACT_LIMIT`] bytes of UTF-8.
+/// Read `rel` from `commit`. Return `None` if it doesn't identify a single
+/// regular file. Return an error if the file is too large or isn't UTF-8.
 fn read_committed(root: &Path, commit: &str, rel: &str) -> Result<Option<String>, String> {
     let git = |args: &[&str]| -> Result<(bool, Vec<u8>), String> {
         let mut cmd = git_in(root)?;
@@ -410,7 +391,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_what_inner_sh_writes() {
+    fn parse_the_run_info_written_by_inner_sh() {
         let info = parse_run_info(
             "set\ts\ncommit\tabc\npackage\tp\nfiles\ta.rs b/*.rs\n\
              skip\tnet_\treaches nuget.org\n",
@@ -432,37 +413,37 @@ mod tests {
     }
 
     #[test]
-    fn a_regeneration_writes_only_a_new_or_regular_file() {
+    fn updates_require_a_new_file_or_a_regular_file_with_one_name() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
-        assert!(regeneration_destination(&base.join("new.txt")).is_ok());
+        assert!(check_update_destination(&base.join("new.txt")).is_ok());
         std::fs::write(base.join("regular.txt"), "x").unwrap();
-        assert!(regeneration_destination(&base.join("regular.txt")).is_ok());
+        assert!(check_update_destination(&base.join("regular.txt")).is_ok());
         std::os::unix::fs::symlink(base.join("regular.txt"), base.join("link.txt")).unwrap();
-        assert!(regeneration_destination(&base.join("link.txt")).is_err());
+        assert!(check_update_destination(&base.join("link.txt")).is_err());
         let fifo = base.join("fifo.txt");
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        assert!(regeneration_destination(&fifo).is_err());
+        assert!(check_update_destination(&fifo).is_err());
         std::fs::create_dir(base.join("dir.txt")).unwrap();
-        assert!(regeneration_destination(&base.join("dir.txt")).is_err());
+        assert!(check_update_destination(&base.join("dir.txt")).is_err());
         std::fs::write(base.join("other.txt"), "y").unwrap();
         std::fs::hard_link(base.join("other.txt"), base.join("hard.txt")).unwrap();
-        assert!(regeneration_destination(&base.join("hard.txt")).is_err());
+        assert!(check_update_destination(&base.join("hard.txt")).is_err());
     }
 
     #[test]
     fn set_names_are_one_plain_path_component() {
         for ok in ["a", "nuget-regular-file", "0x"] {
-            assert!(set_name_ok(ok), "{ok}");
+            assert!(is_valid_set_name(ok), "{ok}");
         }
         for bad in ["", "../a", "a/b", ".", "..", "-a", "A", "a b", "a.b"] {
-            assert!(!set_name_ok(bad), "{bad}");
+            assert!(!is_valid_set_name(bad), "{bad}");
         }
     }
 
     #[test]
-    fn a_field_given_twice_is_ambiguous() {
+    fn run_info_rejects_duplicate_fields() {
         for key in ["set", "commit", "package", "files"] {
             let text = format!("set\ts\ncommit\tabc\npackage\tp\nfiles\ta.rs\n{key}\tother\n");
             assert!(
@@ -483,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn the_checkout_must_be_the_graded_commit_and_clean() {
+    fn comparison_requires_a_clean_checkout_of_the_tested_commit() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let git = |args: &[&str]| {
@@ -506,25 +487,24 @@ mod tests {
         std::fs::create_dir(repo.join("sub")).unwrap();
         assert!(repo_root(&repo.join("sub")).is_err());
         assert!(repo_root(&repo.join("absent")).is_err());
-        assert_eq!(checkout_is(repo, &first), Ok(()));
+        assert_eq!(check_tested_commit(repo, &first), Ok(()));
         std::fs::write(repo.join("f"), "2").unwrap();
         assert!(
-            checkout_is(repo, &first)
+            check_tested_commit(repo, &first)
                 .unwrap_err()
                 .contains("uncommitted")
         );
         git(&["commit", "-q", "-am", "two"]);
         assert!(
-            checkout_is(repo, &first)
+            check_tested_commit(repo, &first)
                 .unwrap_err()
                 .contains("clean checkout")
         );
         // An untracked file is not part of what the run graded.
         let second = git(&["rev-parse", "HEAD"]);
         std::fs::write(repo.join("untracked"), "").unwrap();
-        assert_eq!(checkout_is(repo, &second), Ok(()));
-        // And it is no manifest a check can pin to; a committed regular file
-        // is, as the commit holds it, and a committed link is not.
+        assert_eq!(check_tested_commit(repo, &second), Ok(()));
+        // Only a regular file in the commit can serve as the manifest.
         assert_eq!(read_committed(repo, &second, "untracked"), Ok(None));
         assert_eq!(read_committed(repo, &second, "f"), Ok(Some("2".into())));
         assert_eq!(read_committed(repo, &first, "f"), Ok(Some("1".into())));
@@ -537,7 +517,7 @@ mod tests {
         // Bytes Git was told not to look at are not the commit's.
         git(&["update-index", "--assume-unchanged", "f"]);
         std::fs::write(repo.join("f"), "edited").unwrap();
-        assert_eq!(checkout_is(repo, &third), Ok(()));
+        assert_eq!(check_tested_commit(repo, &third), Ok(()));
         assert_eq!(read_committed(repo, &third, "f"), Ok(Some("2".into())));
     }
 

@@ -1,32 +1,38 @@
-//! FCS source positions to byte offsets in the text we hold.
+//! Convert between F# Compiler Service (FCS) positions and byte offsets
+//! in a UTF-8 file.
 //!
-//! FCS reports a position as a 1-based line and a 0-based column counted in
-//! **UTF-16 code units**, over the text as .NET decoded it: a leading UTF-8
-//! byte-order mark (`EF BB BF`) is consumed by the decoder, so line 1, column 0
-//! is the byte *after* the mark. The text we parse and resolve keeps the mark
-//! (the lexer reads it as whitespace), so a mapping that walks line 1 from byte
-//! 0 counts the mark as one column and lands every line-1 position one
-//! character early.
+//! FCS numbers lines from 1 and counts UTF-16 code units from column 0.
+//! If a file starts with a byte-order mark, FCS counts columns from the
+//! first character after it. For example, in the following text the mark
+//! takes three bytes and the crab takes four. The `x` starts at byte 7,
+//! but FCS reports it at column 2.
 //!
-//! Lines end at `\n` (a `\r\n` pair ends at its `\n`); a lone `\r` does not end
-//! one, which is FCS's lexer's own rule (`newline = ('\n' | '\r' '\n')`).
+//! ```
+//! use borzoi_oracle_harness::fcs_position::LineIndex;
 //!
-//! Every differential that reads FCS's ranges maps them through [`LineIndex`],
-//! so the rule is stated once.
+//! let index = LineIndex::new("\u{feff}🦀x\n");
+//! assert_eq!(index.offset(1, 2), 7);
+//! assert_eq!(index.position(7), (1, 2));
+//! ```
 
 /// The UTF-8 byte-order mark FCS strips before it counts columns.
 const BOM: char = '\u{feff}';
 
-/// Byte offsets for FCS `(line, col)` positions over one source text.
+/// Maps FCS positions to byte offsets in one source file and back.
 pub struct LineIndex<'a> {
     source: &'a str,
-    /// Byte offset of the start of each line, 1-indexed (`starts[0]` is
-    /// unused): `starts[1]` is past a leading byte-order mark.
+    /// Byte offset of the start of each line, indexed from 1. The first
+    /// line starts after any leading byte-order mark.
     starts: Vec<usize>,
 }
 
 impl<'a> LineIndex<'a> {
+    /// Index the original UTF-8 text, including any byte-order mark.
+    /// Both `\n` and `\r\n` end a line. A lone `\r` does not.
     pub fn new(source: &'a str) -> Self {
+        // The .NET decoder consumes a leading byte-order mark. Our lexer
+        // keeps it as whitespace, so counting from byte 0 would shift
+        // every position on the first line by one column.
         let line_one = if source.starts_with(BOM) {
             BOM.len_utf8()
         } else {
@@ -37,15 +43,16 @@ impl<'a> LineIndex<'a> {
         Self { source, starts }
     }
 
-    /// The byte offset of FCS position `(line, col)`.
+    /// Returns the byte offset of an FCS position.
     ///
-    /// Out of range clamps rather than panics, since FCS reports some end
-    /// positions past the text: a line past the last is the end of the text
-    /// (FCS ends a range at `lastLine + 1, 0`), line 0 is its start, and a
-    /// column past the line's end walks no further than the start of the next
-    /// line. A column inside a
-    /// surrogate pair stops at the boundary before it; FCS itself only reports
-    /// columns at character boundaries.
+    /// Some FCS ranges end one line past the file. This function accepts
+    /// out-of-range positions and returns a valid byte offset.
+    ///
+    /// * Line 0 maps to byte 0. Any line beyond the file maps to its end.
+    /// * A column beyond a line maps to the start of the next line, or
+    ///   to the end of the file if there is no next line.
+    /// * A column between UTF-16 surrogates maps to the start of that
+    ///   character.
     pub fn offset(&self, line: u32, col: u32) -> usize {
         let line = line as usize;
         let col = col as usize;
@@ -74,9 +81,13 @@ impl<'a> LineIndex<'a> {
         byte
     }
 
-    /// The FCS position `(line, col)` of byte offset `byte`: the inverse of
-    /// [`Self::offset`] at every character boundary. An offset inside a leading
-    /// byte-order mark is line 1, column 0.
+    /// Returns the FCS line and column at a UTF-8 character boundary.
+    /// Every byte of a leading byte-order mark maps to `(1, 0)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `byte` is past the end of the text, falls inside any
+    /// other character or yields a line or column that won't fit in `u32`.
     pub fn position(&self, byte: usize) -> (u32, u32) {
         // `starts[1]` is the end of a leading mark, or 0 where there is none.
         if byte <= self.starts[1] {
@@ -101,9 +112,8 @@ mod tests {
     /// below do not share the subject's constant.
     const MARK: char = '\u{feff}';
 
-    /// Every character boundary of `text` with the FCS position that names it,
-    /// computed the slow way: strip the mark, split the lines FCS splits, and
-    /// count each line's prefix in UTF-16.
+    /// Compute the expected line, column and byte offset at each character
+    /// boundary after any leading byte-order mark.
     fn positions(text: &str) -> Vec<(u32, u32, usize)> {
         let skipped = if text.starts_with(MARK) { 3 } else { 0 };
         let body = &text[skipped..];
@@ -137,12 +147,8 @@ mod tests {
         starts
     }
 
-    /// The byte FCS position `(line, col)` names in `text` by the clamping
-    /// rules, computed the slow way: line 0 is the start, a line past the
-    /// last is the end, and otherwise the answer is the last character
-    /// boundary between the line's start and the next line's start (or the
-    /// end of the text) whose prefix of the line is at most `col` UTF-16
-    /// units long. `starts` is [`model_line_starts`] of `text`.
+    /// Find the last character boundary that fits in `col` UTF-16 units,
+    /// stopping at the next line. Use the line starts from [`model_line_starts`].
     fn clamped(text: &str, starts: &[usize], line: u32, col: u32) -> usize {
         if line == 0 {
             return 0;
@@ -233,7 +239,7 @@ mod tests {
         /// The index agrees with the slow model at every position that names a
         /// character boundary.
         #[test]
-        fn every_position_names_its_byte(text in text()) {
+        fn fcs_positions_map_to_the_expected_byte_offsets(text in text()) {
             let idx = LineIndex::new(&text);
             for (line, col, byte) in positions(&text) {
                 prop_assert_eq!(idx.offset(line, col), byte, "{:?} at {}:{}", text, line, col);
@@ -259,11 +265,10 @@ mod tests {
             }
         }
 
-        /// Every character boundary maps back to the position that names it,
-        /// and the start of a marked text, before its mark, is line 1, column 0.
-        /// Bytes 1 and 2 of a leading mark panic (#1652), so are not checked.
+        /// Check every character boundary, including byte zero. A separate
+        /// test checks the interior bytes of a leading byte-order mark.
         #[test]
-        fn every_byte_names_its_position(text in text()) {
+        fn character_boundaries_map_to_the_expected_positions(text in text()) {
             let idx = LineIndex::new(&text);
             for (line, col, byte) in positions(&text) {
                 prop_assert_eq!(idx.position(byte), (line, col), "{:?} at byte {}", text, byte);
@@ -271,9 +276,8 @@ mod tests {
             prop_assert_eq!(idx.position(0), (1, 0), "{:?} at byte 0", text);
         }
 
-        /// A leading byte-order mark moves the byte of every position on a
-        /// line from 1 on three bytes and changes nothing else, out-of-range
-        /// lines and columns included; line 0 is the text's start in both.
+        /// A leading mark adds three bytes to every offset except those for
+        /// line zero, including positions past the end of the text.
         #[test]
         fn a_byte_order_mark_moves_every_position_three_bytes(
             text in text().prop_filter("no leading mark", |t| !t.starts_with(MARK)),
@@ -297,24 +301,20 @@ mod tests {
     const REGENERATE: &str =
         "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-oracle-harness --lib fcs_position::";
 
-    /// The texts each hostile source mutation is applied to: an empty one,
-    /// one line with no end, Windows line ends, and a marked text of
-    /// characters of every width with a lone carriage return.
+    /// Try each mutation on empty text, a line without a terminator, CRLF
+    /// lines and a sample with a byte-order mark, mixed character widths
+    /// and an isolated carriage return.
     const HOSTILE_BASES: &[&str] = &["", "a", "a\r\nb\r\n", "\u{feff}é中\n🦀\rx"];
 
-    /// How many columns from either end of a line are checked on every line.
-    /// The index walks a line from its start for each position, so every
-    /// column of the long-run dimension's line of tens of thousands of blanks
-    /// would cost the square of its length.
+    /// Number of columns to check at each end of a line.
     const EDGE: u32 = 64;
 
-    /// The index against the models over `text`: every character boundary
-    /// within [`EDGE`] columns of either end of its line maps to its position
-    /// and back (bytes 1 and 2 of a leading mark aside, #1652), byte 0 is
-    /// line 1, column 0, and line 0, the first two lines, the last two and
-    /// the three past them clamp as documented at columns 0 to 2, two either
-    /// side of the widest line's end, and `u32::MAX`.
-    fn agrees_at_every_edge(text: &str) {
+    /// Check both conversions near each line boundary. Also check that
+    /// out-of-range lines and columns clamp as documented.
+    fn check_line_boundaries(text: &str) {
+        // LineIndex scans from the start of a line on every lookup.
+        // Checking every column would make the long lines in this test
+        // quadratic in their length.
         let idx = LineIndex::new(text);
         let all = positions(text);
         let mut line_width = std::collections::HashMap::new();
@@ -363,13 +363,11 @@ mod tests {
         }
     }
 
-    /// How many texts of [`text`]'s the generated pass of
-    /// [`every_hostile_source_maps_as_the_models_do`] draws.
+    /// Number of random texts to check in addition to the fixed examples.
     const GENERATED_CASES: usize = 256;
 
-    /// `base` with `mutation` applied, checked at every edge and recorded in
-    /// `census` as a draw of `mutation`'s dimension, which is returned; or,
-    /// when the mutation changes nothing or leaves no UTF-8 text, nothing.
+    /// Check a mutation and record its dimension in the census. Return
+    /// `None` if the text is unchanged or no longer valid UTF-8.
     fn check_mutated(
         census: &crate::hostile::census::Census,
         base: &str,
@@ -379,7 +377,7 @@ mod tests {
             return None;
         }
         let text = String::from_utf8(mutation.value.apply(base)).ok()?;
-        agrees_at_every_edge(&text);
+        check_line_boundaries(&text);
         census.reached(
             &std::collections::BTreeSet::from([mutation.dimension]),
             "agrees",
@@ -387,20 +385,18 @@ mod tests {
         Some(mutation.dimension)
     }
 
-    /// Every hostile source mutation of each base that changes it, and each
-    /// base as it is, maps as the models say at every edge; and so do
-    /// [`text`]'s texts, a hostile mutation applied to one in
-    /// [`crate::hostile::RATE`]. `LineIndex` takes a `&str`, so a mutation
-    /// that leaves no UTF-8 text has no value to hand it and is no draw; the
-    /// not-text dimension reaches it through its NUL.
+    /// Apply every source mutation to the fixed examples, then mix
+    /// mutations into randomly generated texts. Invalid UTF-8 can't
+    /// reach [`LineIndex`], but a NUL is valid and exercises the same
+    /// category of test cases.
     #[test]
-    fn every_hostile_source_maps_as_the_models_do() {
+    fn line_index_matches_the_reference_on_hostile_source_text() {
         use crate::hostile::{coverage, source};
         use proptest::strategy::ValueTree;
         use proptest::test_runner::TestRunner;
         let census = coverage::open(file!(), "fcs_position_source", &[]);
         for base in HOSTILE_BASES {
-            agrees_at_every_edge(base);
+            check_line_boundaries(base);
             census.reached(&std::collections::BTreeSet::new(), "agrees");
             for entry in source::alphabet().entries() {
                 check_mutated(&census, base, entry);
@@ -414,7 +410,7 @@ mod tests {
             if let Some(entry) = source::draw(entropy) {
                 mixed.extend(check_mutated(&census, &base, entry));
             } else {
-                agrees_at_every_edge(&base);
+                check_line_boundaries(&base);
                 census.reached(&std::collections::BTreeSet::new(), "agrees");
             }
         }

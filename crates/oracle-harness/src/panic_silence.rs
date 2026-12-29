@@ -1,24 +1,20 @@
-//! Suppressing *expected* panic messages, per-thread, without a hook race.
+//! Suppress expected panic messages on the calling thread.
 //!
-//! The corpus sweeps parse or resolve thousands of real files and expect some to
-//! panic on constructs we don't model; they count the outcomes themselves and
-//! don't want thousands of backtraces on stderr. Each used to silence them by
-//! swapping the **process-global** panic hook around the sweep — `take_hook`, a
-//! silent `set_hook`, restore afterwards.
+//! For example, a test might feed invalid input to a parser and count how
+//! often it panics. Use [`catch_unwind_silent`] to catch each panic without
+//! printing a backtrace. Tests on other threads still see their own panic
+//! messages.
 //!
-//! That is sound only while every sweep is its own *process*. Once a crate's test
-//! cases share one binary (as they now do — see the `tests/all/` targets), libtest
-//! runs them on concurrent threads and the swaps interleave: sweep A takes the
-//! default hook, sweep B takes A's *silent* hook believing it to be the default,
-//! and when B restores, the silent hook is installed for good. Every later panic
-//! message in the process vanishes — including a genuine failure's. A test that
-//! fails with no diagnostics is worse than one that fails loudly.
+//! ```
+//! use borzoi_oracle_harness::panic_silence::{
+//!     catch_unwind_silent, take_silenced_panic,
+//! };
 //!
-//! There is also no need for the hook to change at all. Install **one** hook for
-//! the process and have it consult a thread-local depth counter: a panic on a
-//! thread inside a silent region prints nothing, and every other panic — on any
-//! other test thread, or on this one outside the region — prints as usual. The
-//! hook is then immutable, so there is nothing left to race on.
+//! let result = catch_unwind_silent(|| panic!("invalid input"));
+//! assert!(result.is_err());
+//! assert_eq!(take_silenced_panic().unwrap().message, "invalid input");
+//! assert!(take_silenced_panic().is_none());
+//! ```
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -26,10 +22,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 thread_local! {
-    /// How many [`PanicSilence`] guards this thread currently holds. A counter
-    /// rather than a flag so regions nest: a sweep may hold one across its whole
-    /// loop while [`catch_unwind_silent`] opens another per file, and the inner
-    /// one closing must not un-silence the outer.
+    /// Number of guards held on this thread, including nested guards.
     static SILENT_DEPTH: Cell<usize> = const { Cell::new(0) };
 
     /// Panics this thread has let through to the printing hook — see
@@ -40,38 +33,34 @@ thread_local! {
     static LAST_SILENCED: RefCell<Option<SilencedPanic>> = const { RefCell::new(None) };
 }
 
-/// What a silenced panic said, for callers that want to report it *themselves*
-/// rather than let it print.
-///
-/// Some harnesses (`assembly`'s `fail_loud`) expect panics from a parser on
-/// corrupt input and want a compact one-liner per panic instead of a backtrace.
-/// Installing a custom hook to do that is exactly the process-global mutation
-/// this module exists to avoid — a hook installed by one case group formats and
-/// de-backtraces failures from *every other* group in the binary. So: silence
-/// the panic, capture what it said, and let the caller print in its own format.
+/// The location and message of a panic whose output we suppressed.
+/// Use these fields to format your own report.
 #[derive(Debug, Clone)]
 pub struct SilencedPanic {
     /// `file:line` of the panic site, or `<unknown>`.
     pub location: String,
-    /// The panic payload, as far as it downcasts to a string.
+    /// The panic message, or an empty string for a non-string payload.
     pub message: String,
 }
 
-/// Take the most recent panic silenced on this thread, clearing it.
-///
-/// Only panics raised inside a silent region are recorded, so this returns
-/// `None` unless a [`catch_unwind_silent`] on this thread has just caught one.
+/// Return the latest panic silenced on this thread and clear the record.
+/// Returns `None` if there's no recorded panic. [`catch_unwind_silent`]
+/// also clears the record before each call.
 pub fn take_silenced_panic() -> Option<SilencedPanic> {
     LAST_SILENCED.with(|s| s.borrow_mut().take())
 }
 
-/// Install the process-wide hook, once. Delegates to whatever hook was in place
-/// (libtest's, normally) for every panic not raised inside a silent region.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one hook, installed once; per-thread silence is the module's job"
 )]
+/// Install one hook for the process. Delegate to the previous hook
+/// unless the current thread has a [`PanicSilence`] guard.
 fn install_hook() {
+    // The panic hook belongs to the process. If two tests each swap
+    // in a silent hook, one can restore the other's silent hook and
+    // hide every subsequent panic. Keep one hook and consult the
+    // guard count on the thread that panicked.
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         let default = std::panic::take_hook();
@@ -98,14 +87,12 @@ fn install_hook() {
     });
 }
 
-/// A silent region on **this thread**: panics raised while it is alive print
-/// nothing. Dropping it (including while unwinding) ends the region.
-///
-/// Deliberately not [`Send`]: the depth it decrements is its creating thread's,
-/// so moving a guard to another thread would silence one thread and un-silence
-/// another. The compiler enforces that rather than a comment asking nicely.
+/// Suppress panic messages on the current thread until you drop this
+/// guard. If guards overlap, messages resume when you drop the last one.
+/// The guard doesn't catch panics and can't move to another thread.
 #[must_use = "dropping the guard immediately ends the silent region"]
 pub struct PanicSilence {
+    // Drop must decrement the counter on the thread that created us.
     _not_send: PhantomData<*const ()>,
 }
 
@@ -115,10 +102,12 @@ impl Drop for PanicSilence {
     }
 }
 
-/// Open a silent region on this thread; it lasts until the guard is dropped.
+/// Keep the returned guard for as long as you want to suppress panic
+/// messages on this thread. For example, hold one guard across a loop
+/// and call [`take_silenced_panic`] afterwards for the last panic.
+/// Creating a guard leaves any previous record intact.
 ///
-/// Use this for a *sweep*: hold one guard across the loop. For a single call,
-/// [`catch_unwind_silent`] is the closure-shaped equivalent.
+/// Use [`catch_unwind_silent`] to catch a panic from a single call.
 pub fn silence_panics_here() -> PanicSilence {
     install_hook();
     SILENT_DEPTH.with(|d| d.set(d.get() + 1));
@@ -127,16 +116,12 @@ pub fn silence_panics_here() -> PanicSilence {
     }
 }
 
-/// Run `f`, catching a panic without printing it — the closure-shaped
-/// [`silence_panics_here`].
+/// Run `f` without printing panic messages on this thread. Return
+/// `Ok(value)` on success or `Err(payload)` if a panic unwinds out of `f`.
 ///
-/// Starts from a clean capture, so a later [`take_silenced_panic`] reflects *this*
-/// call: it yields `f`'s panic iff `f` panicked, never a stale one from an earlier
-/// catch whose panic the caller never took. (The hook only ever *overwrites* the
-/// capture, so without this reset a non-panicking call would leave the previous
-/// one standing — the contract [`take_silenced_panic`] documents would not hold.)
-/// The sweep form [`silence_panics_here`] does not reset: it is the
-/// accumulate-then-take-when-ready primitive, and its callers rely on last-wins.
+/// This clears the previous record before calling `f`. Afterwards,
+/// [`take_silenced_panic`] can retrieve the most recent panic silenced
+/// during the call, even if `f` caught the panic itself.
 pub fn catch_unwind_silent<F, T>(f: F) -> std::thread::Result<T>
 where
     F: FnOnce() -> T,
@@ -146,22 +131,17 @@ where
     catch_unwind(AssertUnwindSafe(f))
 }
 
-/// Whether a panic raised *on this thread, right now* would be swallowed.
+/// Would a panic on this thread print no message because a guard is active?
 pub fn panic_is_silenced_here() -> bool {
     SILENT_DEPTH.with(Cell::get) > 0
 }
 
-/// How many panics *this thread* has passed through to the printing hook.
-///
-/// Instrumentation for the tests: the property that matters is not "the depth
-/// reads zero" but "a panic outside a silent region still *reaches the printing
-/// hook*" — i.e. a real failure's message is not swallowed — and with libtest
-/// owning stderr, counting is the only way to observe that in-process.
-///
-/// Per-thread rather than a global counter: the whole point is that threads do
-/// not interfere, and any `#[should_panic]` case running concurrently would bump
-/// a global one and make the assertions flaky.
+/// Count calls this thread has made to the previous panic hook since
+/// the first guard installed our hook. The previous hook may itself
+/// capture the message.
 pub fn panics_printed_here() -> usize {
+    // libtest can capture stderr. Count calls to the hook directly
+    // and exclude panics from other tests running at the same time.
     PRINTED_HERE.with(Cell::get)
 }
 

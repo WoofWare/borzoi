@@ -1,27 +1,30 @@
-//! Host-independent keys for items in a pinned corpus: the spelling a manifest
-//! entry (see [`crate::manifest`]) gives a corpus file and a position in it.
+//! Give each file and position in a corpus the same name on every machine.
 //!
-//! A manifest is only exact if every host computes the same one. The corpus is
-//! a Nix store path, and the store spells some names differently by host: on a
-//! case-insensitive file system (macOS) a name that collides case-insensitively
-//! with a sibling's gets a `~nix~case~hack~<n>` suffix. [`corpus_relative`]
-//! decodes it, and [`sort_by_corpus_key`] gives the file order every host
-//! agrees on, so a strided sample picks the same files everywhere.
+//! For example, the F# corpus contains both `CompilerOptions/Fsc` and
+//! `CompilerOptions/fsc`. On a case-insensitive file system, Nix may store
+//! the second directory as `fsc~nix~case~hack~1`. [`corpus_relative`] recovers
+//! the original spelling for use in a [manifest](crate::manifest).
 //!
-//! Lines are 1-based; columns are 1-based and count characters from the start
-//! of the line as an editor or FCS shows it ([`Positions`]).
+//! ```
+//! use borzoi_oracle_harness::corpus_key::{Positions, corpus_relative};
+//! use std::path::Path;
+//!
+//! let root = Path::new("/store/src");
+//! let file = root.join("CompilerOptions/fsc~nix~case~hack~1/Test.fs");
+//! assert_eq!(corpus_relative(root, &file), "CompilerOptions/fsc/Test.fs");
+//!
+//! let source = "let café = 1";
+//! let equals = source.find('=').unwrap();
+//! assert_eq!(Positions::new(source).at(equals), "1:10");
+//! ```
 
 use std::path::{Path, PathBuf};
 
-/// The suffix Nix appends to a store entry whose name collides
-/// case-insensitively with a sibling's, on a case-insensitive file system
-/// (macOS): the corpus has both `CompilerOptions/Fsc` and `CompilerOptions/fsc`,
-/// and on macOS the second is stored as `fsc~nix~case~hack~1`.
+/// Nix appends this marker and a number to distinguish names that
+/// differ only in case.
 const NIX_CASE_HACK: &str = "~nix~case~hack~";
 
-/// One path component as the source tree spells it: [`NIX_CASE_HACK`] and its
-/// counter stripped. Distinct entries of the original tree have distinct names,
-/// so decoding cannot merge two files; [`sort_by_corpus_key`] asserts it anyway.
+/// Remove the last Nix suffix if it ends in one or more ASCII digits.
 fn decode_component(name: &str) -> &str {
     match name.rfind(NIX_CASE_HACK) {
         Some(i)
@@ -36,9 +39,13 @@ fn decode_component(name: &str) -> &str {
     }
 }
 
-/// `path` relative to the corpus `root`, `/`-separated and with Nix's case-hack
-/// suffixes decoded, so an entry names the same file wherever and on whatever
-/// file system the corpus is checked out.
+/// Return the path relative to `root`, using `/` between components.
+/// Strip Nix's case suffix from each component and replace invalid UTF-8
+/// with the Unicode replacement character.
+///
+/// # Panics
+///
+/// Panics if `path` doesn't start with `root`.
 pub fn corpus_relative(root: &Path, path: &Path) -> String {
     corpus_components(root, path).join("/")
 }
@@ -57,14 +64,17 @@ fn corpus_components(root: &Path, path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Sort corpus files component-wise by their decoded [`corpus_relative`]
-/// components — the order a `PathBuf` sort gives on a case-sensitive host, and
-/// the one every host agrees on, so a strided sample picks the same files
-/// everywhere (sorting the raw paths would not: `fsc/` sorts before `fsc-x/`
-/// but `fsc~nix~case~hack~1/` after it). Component-wise, not by the joined
-/// string, which would put `Dir.fs` before `Dir/a.fs`. Panics if two files
-/// share a key, which would let one hide the other in a manifest.
+/// Sort files by the original path components, keeping the paths themselves
+/// intact. For example, `Dir/a.fs` comes before `Dir.fs`. Sort before taking
+/// every tenth file to get the same sample on macOS and Linux.
+///
+/// # Panics
+///
+/// Panics if a path falls outside `root` or if two paths produce the same
+/// manifest key.
 pub fn sort_by_corpus_key(root: &Path, files: &mut [PathBuf]) {
+    // Sorting raw paths would put fsc~nix~case~hack~1 after fsc-x.
+    // Sorting joined strings would put Dir.fs before Dir/a.fs.
     files.sort_by_cached_key(|p| corpus_components(root, p));
     for w in files.windows(2) {
         assert_ne!(
@@ -77,18 +87,18 @@ pub fn sort_by_corpus_key(root: &Path, files: &mut [PathBuf]) {
     }
 }
 
-/// Byte offsets to `line:col` positions in one source text.
+/// Convert byte offsets in one source file to `line:column` strings.
+/// Lines and columns start at 1. Columns count Unicode scalar values.
 pub struct Positions<'a> {
     source: &'a str,
-    /// Byte offset of the start of each line (`starts[0]` is line 1). Line 1
-    /// starts after a leading byte-order mark, which neither an editor nor FCS
-    /// counts as a column, so an entry on line 1 reads the same with or
-    /// without one.
+    /// Byte offset of the first character on each line.
     starts: Vec<usize>,
 }
 
 impl<'a> Positions<'a> {
+    /// Index the line starts in `source` for repeated calls to [`Self::at`].
     pub fn new(source: &'a str) -> Self {
+        // FCS ignores a leading byte-order mark when counting columns.
         let line_one = if source.starts_with('\u{feff}') {
             '\u{feff}'.len_utf8()
         } else {
@@ -99,8 +109,8 @@ impl<'a> Positions<'a> {
         Positions { source, starts }
     }
 
-    /// `line:col` of byte `offset` (1-based; the column counts characters).
-    /// An offset inside a leading byte-order mark is line 1, column 1.
+    /// Return the position of a UTF-8 character boundary in the source.
+    /// An offset in a leading byte-order mark also gives `1:1`.
     pub fn at(&self, offset: usize) -> String {
         let line = self.starts.partition_point(|&s| s <= offset).max(1);
         let start = self.starts[line - 1];
@@ -117,9 +127,8 @@ mod tests {
     use super::*;
     use crate::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
-    /// Every sequence of one to three of these pieces: the suffix; counters
-    /// of each end of the ASCII digits and of two digits; the byte after `9`;
-    /// a digit that is not ASCII; a letter; a tilde; and text.
+    /// Generate names from one to three pieces. Include counters, characters
+    /// on either side of the ASCII digits, and non-ASCII lookalikes.
     fn names() -> Vec<String> {
         const PIECES: &[&str] = &[
             NIX_CASE_HACK,
@@ -146,24 +155,23 @@ mod tests {
         names
     }
 
-    /// [`decode_component`], spelt another way: the digits at the end
-    /// taken off, and the suffix before them, if there were digits and it
-    /// is there.
-    fn decode_model(name: &str) -> &str {
-        let undigited = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        match undigited.strip_suffix(NIX_CASE_HACK) {
-            Some(stem) if undigited.len() < name.len() => stem,
+    /// Decode a name independently by looking for trailing digits first
+    /// and checking for the marker immediately before them.
+    fn reference_decode(name: &str) -> &str {
+        let without_digits = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        match without_digits.strip_suffix(NIX_CASE_HACK) {
+            Some(stem) if without_digits.len() < name.len() => stem,
             _ => name,
         }
     }
 
     #[test]
-    fn every_component_decodes_as_the_model_does() {
+    fn path_components_match_the_reference_decoder() {
         let root = Path::new("/store/src");
         let names = names();
         assert_eq!(names.len(), 11 + 121 + 1331);
         for name in &names {
-            let decoded = decode_model(name);
+            let decoded = reference_decode(name);
             assert_eq!(decode_component(name), decoded, "{name:?}");
             // And through the path, as a directory and as the file, each
             // beside a plain component.
@@ -194,8 +202,7 @@ mod tests {
         }
     }
 
-    /// A component that is not UTF-8 is read lossily, and its suffix still
-    /// decoded.
+    /// Replace invalid UTF-8 and still recognise the Nix suffix.
     #[cfg(unix)]
     #[test]
     fn a_component_that_is_not_utf8_is_read_lossily() {
@@ -214,9 +221,8 @@ mod tests {
         corpus_relative(Path::new("/store/src"), Path::new("/store/src-other/a.fs"));
     }
 
-    /// Distinct source-tree paths, the files a corpus holds: names that
-    /// differ by case, a name and its extension, and a name beside a
-    /// directory it prefixes.
+    /// Include names that differ only in case and names that share a prefix
+    /// with a file or directory.
     const LINUX: &[&str] = &[
         "Fsc/a.fs",
         "fsc/a.fs",
@@ -229,25 +235,22 @@ mod tests {
         "Dir/Fsc/a.fs",
     ];
 
-    /// `path` with every component suffixed with counter `n`, as a macOS
-    /// store spells a name that collides with a sibling's by case.
-    fn as_mac(path: &str, n: usize) -> String {
+    /// Append the Nix suffix with counter `n` to every path component.
+    fn suffix_every_component(path: &str, n: usize) -> String {
         path.split('/')
             .map(|c| format!("{c}{NIX_CASE_HACK}{n}"))
             .collect::<Vec<_>>()
             .join("/")
     }
 
-    /// `path` as a store spells it under `spelling`: each component plain,
-    /// suffixed, or suffixed with a two-digit counter, chosen by the path to
-    /// it, so the files of one directory share its spelling and one path
-    /// may mix them.
-    fn spelt(path: &str, spelling: usize) -> String {
+    /// Give each component a one-digit suffix, a two-digit suffix or no
+    /// suffix. All files in a directory must use the same directory name.
+    fn vary_nix_suffixes(path: &str, spelling: usize) -> String {
         let parts: Vec<&str> = path.split('/').collect();
         (0..parts.len())
             .map(|i| {
-                let to_it = parts[..=i].join("/");
-                let choice = to_it.bytes().map(usize::from).sum::<usize>() + spelling;
+                let prefix = parts[..=i].join("/");
+                let choice = prefix.bytes().map(usize::from).sum::<usize>() + spelling;
                 match choice % 3 {
                     0 => parts[i].to_owned(),
                     1 => format!("{}{NIX_CASE_HACK}1", parts[i]),
@@ -258,9 +261,8 @@ mod tests {
             .join("/")
     }
 
-    /// Sorting the corpus under each spelling, every prefix of every rotation
-    /// of it, forward and reversed, gives back the spelt paths themselves in
-    /// the source tree's `PathBuf` order.
+    /// Sorting must preserve each path's spelling and restore the original
+    /// source order. Try every prefix of each rotation in both directions.
     #[test]
     fn corpus_keys_sort_as_the_source_tree_does() {
         let root = Path::new("/store/src");
@@ -268,7 +270,7 @@ mod tests {
         for spelling in 0..3 {
             let pairs: Vec<(PathBuf, PathBuf)> = LINUX
                 .iter()
-                .map(|p| (root.join(p), root.join(spelt(p, spelling))))
+                .map(|p| (root.join(p), root.join(vary_nix_suffixes(p, spelling))))
                 .collect();
             mixed += pairs
                 .iter()
@@ -304,18 +306,22 @@ mod tests {
         assert!(mixed > 0, "no path mixes plain and suffixed components");
         // The files of one directory share its spelling.
         for spelling in 0..3 {
-            let parent = |p: &str| Path::new(&spelt(p, spelling)).parent().unwrap().to_owned();
+            let parent = |p: &str| {
+                Path::new(&vary_nix_suffixes(p, spelling))
+                    .parent()
+                    .unwrap()
+                    .to_owned()
+            };
             assert_eq!(parent("fsc/a.fs"), parent("fsc/b.fs"));
         }
     }
 
-    /// A second spelling of any file of the corpus is refused, wherever it
-    /// sorts among the others.
+    /// Duplicate keys must fail regardless of where they sort.
     #[test]
-    fn two_files_on_one_key_are_refused_wherever_they_sort() {
+    fn duplicate_keys_fail_at_any_position() {
         let root = Path::new("/store/src");
         for twin in LINUX {
-            let mac = as_mac(twin, 1);
+            let mac = suffix_every_component(twin, 1);
             assert_ne!(&mac, twin, "{twin} has no second spelling");
             let mut files: Vec<PathBuf> = LINUX.iter().map(|p| root.join(p)).collect();
             files.push(root.join(&mac));
@@ -332,9 +338,8 @@ mod tests {
         }
     }
 
-    /// [`Positions::at`], spelt another way: a walk of the characters before
-    /// `offset`, a leading byte order mark skipped, and an offset inside it
-    /// at its start.
+    /// Compute a position by scanning from the start of the file. Skip
+    /// a leading byte-order mark, including when the offset falls inside it.
     fn position_model(source: &str, offset: usize) -> String {
         let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
         let (mut line, mut col) = (1, 1);
@@ -354,13 +359,11 @@ mod tests {
         format!("{line}:{col}")
     }
 
-    /// Every source of up to three of a letter, a line feed, a carriage
-    /// return, a two-byte, a four-byte character and a byte order mark, at
-    /// every character boundary from the start to the end and inside a
-    /// leading byte order mark. An offset inside another character or past
-    /// the end is outside the domain: callers take the bounds of tokens.
+    /// Try every string of up to three characters from this alphabet.
+    /// Check each character boundary and each byte of a leading byte-order
+    /// mark. Token boundaries never fall inside any other character.
     #[test]
-    fn every_position_is_the_model_s() {
+    fn positions_match_a_character_by_character_scan() {
         const CHARS: &[char] = &['a', '\n', '\r', '\u{e9}', '\u{1f600}', '\u{feff}'];
         let mut sources = vec![String::new()];
         let mut last = sources.clone();
@@ -418,7 +421,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "share a manifest key")]
-    fn two_files_on_one_key_are_refused() {
+    fn distinct_paths_must_have_distinct_keys() {
         let root = Path::new("/store/src");
         let mut files = vec![root.join("fsc~nix~case~hack~1/a.fs"), root.join("fsc/a.fs")];
         sort_by_corpus_key(root, &mut files);
@@ -435,8 +438,7 @@ mod tests {
         assert_eq!(p.at(7), "3:1");
     }
 
-    /// A byte-order mark is no column: FCS strips it before counting, and an
-    /// editor does not show it.
+    /// A leading byte-order mark occupies no column.
     #[test]
     fn line_one_columns_count_from_after_a_byte_order_mark() {
         let p = Positions::new("\u{feff}ab\ncd");
