@@ -1,28 +1,17 @@
-//! The exact text of every file the crate is compiled from, pinned.
+//! Check that a reviewer can see every change to the library.
 //!
-//! The crate exists to have no reading of an incomplete answer as a complete
-//! one, and such a reading can be added under any name, on any platform, in a
-//! signature, a nested item or a macro's arguments. No listing of the surface
-//! read off the source can be shown to see every one of those. So nothing is
-//! read off it: each file under `src` is pinned whole, by its SHA-1 and length,
-//! in `tests/src.pin`, together with the set of file names. Any edit, and any
-//! new or removed file, fails here until the pin is regenerated, and the
-//! regenerated pin is in the diff the reviewer reads.
+//! A new method could silently treat an incomplete search as proof that
+//! a value is absent. Checking for particular method names would miss
+//! other spellings, platform-specific code and methods defined by macros.
+//! Instead, `tests/src.pin` records the path, SHA-1 and length of every
+//! file under `src`. Adding, deleting or editing a file changes that list.
 //!
-//! The crate's `Cargo.toml` is pinned with them, since it could name a crate
-//! root outside `src` (`[lib] path`), and it is held to naming no library
-//! target at all, so that the root is Cargo's default, `src/lib.rs`.
+//! The list includes `Cargo.toml` because a `[lib]` table could point Cargo
+//! at source outside `src`. We check that Cargo uses the default crate root,
+//! `src/lib.rs`. CI needs to run this test by name so that disabling test
+//! discovery in the manifest can't silently skip the check (#1573).
 //!
-//! All of this holds while this target runs. A manifest that turns off test
-//! discovery (`autotests = false`) stops it from running at all, and no test
-//! in the crate can see that; CI selecting the target by name is what would
-//! (#1573).
-//!
-//! The bytes hashed are the ones rustc compiles: it reads a CRLF line end as
-//! LF, so a checkout under `core.autocrlf` compiles the same crate, and pins
-//! the same. A lone CR is kept.
-//!
-//! Regenerate with
+//! After reviewing the changes, regenerate the list with
 //! `BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-verdict --test pin`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,13 +22,13 @@ use sha1::{Digest, Sha1};
 
 const PIN: &str = include_str!("src.pin");
 
-/// Every file under `dir`, recursively, by its path relative to `root`,
-/// `/`-separated.
-fn files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+/// Appends every file under `dir` to `out`, including files in subdirectories.
+/// Each entry pairs the path relative to `root` (using `/`) with the full path.
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     for entry in std::fs::read_dir(dir).expect("a readable source directory") {
         let path = entry.expect("a readable directory entry").path();
         if path.is_dir() {
-            files(root, &path, out);
+            collect_files(root, &path, out);
         } else {
             let relative = path
                 .strip_prefix(root)
@@ -53,11 +42,10 @@ fn files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-/// The pin of the crate at `crate_dir` as it is on disk: its `Cargo.toml` and
-/// every file under its `src`, sorted by path.
+/// Builds a sorted list of checksums for `Cargo.toml` and every file under `src`.
 fn current_pin(crate_dir: &Path) -> String {
     let mut found = vec![("Cargo.toml".to_owned(), crate_dir.join("Cargo.toml"))];
-    files(crate_dir, &crate_dir.join("src"), &mut found);
+    collect_files(crate_dir, &crate_dir.join("src"), &mut found);
     found.sort();
     let mut pin = String::from(
         "# Every file crates/verdict is compiled from (Cargo.toml and each file under src):\n\
@@ -70,7 +58,7 @@ fn current_pin(crate_dir: &Path) -> String {
     pin
 }
 
-/// The bytes as rustc reads them: each CRLF as LF, a lone CR kept.
+/// Replaces CRLF with LF as rustc does. Leaves a lone CR intact.
 fn as_compiled(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -85,8 +73,8 @@ fn as_compiled(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One file's line of the pin: its path, and the SHA-1 and length of its
-/// bytes as compiled.
+/// Formats one entry with its path, SHA-1 and byte count after normalising
+/// line endings.
 fn pin_line(relative: &str, bytes: &[u8]) -> String {
     let compiled = as_compiled(bytes);
     let mut hex = String::new();
@@ -96,13 +84,12 @@ fn pin_line(relative: &str, bytes: &[u8]) -> String {
     format!("{relative}\t{hex}\t{}\n", compiled.len())
 }
 
-/// Writes the pin of the crate at `crate_dir` as it is on disk to `pin_path`.
+/// Writes the current list of checksums to `pin_path`.
 fn update_pin(crate_dir: &Path, pin_path: &Path) {
     std::fs::write(pin_path, current_pin(crate_dir)).expect("writing the pin");
 }
 
-/// Whether the `current` pin agrees with the `pinned` one: line by line, so
-/// a pin checked out with CRLF line ends reads the same.
+/// Compares entries line by line so a checkout with CRLF also works.
 fn agrees_with_pin(current: &str, pinned: &str) -> bool {
     current.lines().eq(pinned.lines())
 }
@@ -128,18 +115,16 @@ fn every_source_file_is_exactly_as_pinned() {
     assert!(
         agrees_with_pin(&current, PIN),
         "crates/verdict no longer matches tests/src.pin:\n{}\n\
-         Every change to this primitive is reviewed: check that it adds no reading of an \
-         incomplete answer as a complete one (crate docs), give any new operation its laws \
+         Check that callers can still distinguish an incomplete search from a missing \
+         value. Test the laws of any new operations \
          in tests/laws.rs, then regenerate with\n  \
          BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-verdict --test pin",
         moved.join("\n")
     );
 }
 
-/// The files of the fixture crate: what the walk must find (a file beside a
-/// directory of the same stem, files nested two deep, files of any name under
-/// `src`, `.rs` or not) and what it must not (files outside `src` other than
-/// the manifest).
+/// This crate includes nested directories, hidden files and files without a
+/// Rust extension. Only `Cargo.toml` and the files under `src` belong in the list.
 const FIXTURE: [(&str, &[u8]); 11] = [
     ("Cargo.toml", b"[package]\n"),
     ("src/lib.rs", b"mod a;\n"),
@@ -154,11 +139,10 @@ const FIXTURE: [(&str, &[u8]); 11] = [
     ("README.md", b"not compiled into the crate\n"),
 ];
 
-/// A fresh copy of [`FIXTURE`], with an empty directory under `src`, in a
-/// directory of its own: named `name` and this process's id, so that runs of
-/// this binary that overlap (on one target directory) do not share one. A
-/// directory left by an earlier process that had the same id is cleared.
+/// Creates a fresh copy of [`FIXTURE`] with an empty directory under `src`.
 fn fixture_crate(name: &str) -> PathBuf {
+    // Concurrent runs can share a target directory. Include the process ID
+    // and clear any fixture left by a previous process with the same ID.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).expect("clearing an earlier run's fixture");
@@ -173,7 +157,7 @@ fn fixture_crate(name: &str) -> PathBuf {
 }
 
 #[test]
-fn the_walk_pins_the_manifest_and_every_file_under_src_and_nothing_else() {
+fn the_pin_includes_only_the_manifest_and_all_files_under_src() {
     let dir = fixture_crate("verdict-pin-walk");
     let pinned: Vec<String> = current_pin(&dir)
         .lines()
@@ -223,8 +207,7 @@ fn regenerating_writes_the_pin_the_check_then_accepts() {
     std::fs::remove_dir_all(&dir).expect("removing the fixture");
 }
 
-/// Each CRLF as LF, by the definition: the two-byte sequence cannot overlap
-/// itself, so replacing its occurrences left to right is unambiguous.
+/// Normalises line endings by replacing each CRLF pair from left to right.
 fn reference_as_compiled(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = bytes;
@@ -238,7 +221,7 @@ fn reference_as_compiled(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn line_ends_pin_as_rustc_compiles_them() {
+fn the_pin_normalises_line_endings_like_rustc() {
     // Every string of up to six symbols over CR, LF, one ASCII byte and one
     // two-byte character, the empty and single-symbol ones included: each
     // place a CR can stand (first, last, before an LF, before a CR, before
@@ -347,24 +330,21 @@ fn the_pin_covers_at_least_the_manifest_and_the_crate_root() {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("a readable manifest");
     assert!(
-        names_no_library_target(&manifest),
+        uses_default_library_root(&manifest),
         "Cargo.toml may name a library target, so its root may not be src/lib.rs:\n{manifest}"
     );
 }
 
-/// Whether a manifest certainly names no library target: it opens with
-/// `[package]`, so it has no top-level key (`lib.path = ..`, `lib = { .. }`),
-/// and its only tables are `[package]` and `[dev-dependencies]`, so it has no
-/// `[lib]` table, however its name is spelled. A key inside either of those
-/// tables belongs to it (`package.lib` is not a target, a dev-dependency named
-/// `lib` is not one either). TOML opens a table only at the start of a line,
-/// after spaces or tabs; any other line that starts with `[`, a multi-line
-/// string's included, is refused, as is a header with a trailing comment.
-fn names_no_library_target(manifest: &str) -> bool {
+/// Checks that the manifest uses only the two tables this crate needs.
+/// Rejects unfamiliar headers even if they're harmless, for example a line
+/// starting with `[` inside a multiline string.
+fn uses_default_library_root(manifest: &str) -> bool {
     let mut lines = manifest
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    // Starting with [package] rules out top-level keys such as lib.path.
+    // Under either allowed table, a key named lib belongs to that table.
     lines.next() == Some("[package]")
         && lines.all(|line| {
             !line.starts_with('[') || line == "[package]" || line == "[dev-dependencies]"
@@ -374,8 +354,8 @@ fn names_no_library_target(manifest: &str) -> bool {
 #[test]
 fn a_manifest_naming_a_library_target_is_refused() {
     let shape = "[package]\nname = \"x\"\n\n[dev-dependencies]\nsha1.workspace = true\n";
-    assert!(names_no_library_target(shape));
-    assert!(names_no_library_target(&format!("# a comment\n{shape}")));
+    assert!(uses_default_library_root(shape));
+    assert!(uses_default_library_root(&format!("# a comment\n{shape}")));
     for lib in [
         "[lib]\npath = \"a.rs\"\n",
         "  [lib]\npath = \"a.rs\"\n",
@@ -387,15 +367,15 @@ fn a_manifest_naming_a_library_target_is_refused() {
         "[package] # trailing comment\n",
     ] {
         assert!(
-            !names_no_library_target(&format!("{shape}{lib}")),
+            !uses_default_library_root(&format!("{shape}{lib}")),
             "{lib:?}"
         );
     }
     for top in ["lib.path = \"a.rs\"\n", "lib = { path = \"a.rs\" }\n"] {
         assert!(
-            !names_no_library_target(&format!("{top}{shape}")),
+            !uses_default_library_root(&format!("{top}{shape}")),
             "{top:?}"
         );
     }
-    assert!(!names_no_library_target(""));
+    assert!(!uses_default_library_root(""));
 }
