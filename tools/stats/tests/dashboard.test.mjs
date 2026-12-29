@@ -21,7 +21,30 @@ class Element {
   }
 }
 
-const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
+// The generated page uses quoted attributes. Consume whole opening tags
+// and attribute values so embedded markup cannot supply a missing element.
+function pageIds(source) {
+  const ids = [];
+  const markup = /<!--.*?-->|<(script|style|title|textarea|template|noscript)\b.*?<\/\1\s*>|<([a-z][\w:-]*)(?:[^>"']|"[^"]*"|'[^']*')*>/gis;
+  for (const [tag, , name] of source.matchAll(markup)) {
+    if (!name) continue;
+    for (const [, attribute, , value] of tag.matchAll(/\s+([^\s="'<>]+)\s*=\s*(["'])(.*?)\2/gs)) {
+      if (attribute.toLowerCase() === 'id') {
+        ids.push(value);
+        break;
+      }
+    }
+  }
+  return ids;
+}
+
+assert.deepEqual(pageIds(`
+  <span data-id="alias" title='fake > <b id="quoted">' id="real">id="text"</span>
+  <!-- <span id="comment"> -->
+  <script>const sample = '<span id="script">'</script>
+`), ['real']);
+
+const elements = new Map(pageIds(html).map(id => [id, new Element()]));
 const get = id => elements.get(id);
 const document = {
   getElementById: get,
