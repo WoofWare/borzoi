@@ -134,9 +134,11 @@ fn open_project_file_is_classified() {
     else {
         panic!("expected a full token set");
     };
+    let toks = decode(&tokens.data);
+    let variable = token_type_index(SemanticTokenType::VARIABLE);
     assert!(
-        !tokens.data.is_empty(),
-        "an open project file with a keyword and a binding must yield tokens"
+        toks.contains(&(1, 4, 3, variable)),
+        "the declaration of `bar` should be a variable, got {toks:?}"
     );
 }
 
