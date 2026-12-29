@@ -45,17 +45,31 @@ mod tests {
         for path in rust_files(&src) {
             let rel = path.strip_prefix(&src).expect("under src");
             let rel = rel.to_string_lossy().replace('\\', "/");
-            if rel == "hash.rs" || EXEMPT.iter().any(|(f, _)| *f == rel) {
+            if rel == "hash.rs" {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("read a source file");
-            for spelling in std_hash_collection_sites(&text) {
-                offenders.push(format!("{rel}: {spelling}"));
+            let sites = scan(&text);
+            for namespace in sites.unsupported {
+                let namespace = match namespace {
+                    Namespace::Std => "std",
+                    Namespace::Collections => "std::collections",
+                };
+                offenders.push(format!(
+                    "{rel}: unsupported namespace import {namespace}, import individual items"
+                ));
+            }
+            if !EXEMPT.iter().any(|(f, _)| *f == rel) {
+                for collection in sites.collections {
+                    offenders.push(format!(
+                        "{rel}: use crate::hash::{collection} for std::collections::{collection}"
+                    ));
+                }
             }
         }
         assert!(
             offenders.is_empty(),
-            "use crate::hash::{{HashMap, HashSet}}, not std's default-hashed types, at:\n{}",
+            "hash policy violations\n{}",
             offenders.join("\n")
         );
     }
@@ -67,385 +81,209 @@ mod tests {
         for (file, why) in EXEMPT {
             let text = std::fs::read_to_string(src.join(file)).expect("read an exempt file");
             assert!(
-                !std_hash_collection_sites(&text).is_empty(),
+                !scan(&text).collections.is_empty(),
                 "{file} is exempt ({why}) but no longer names std's hash collections"
             );
         }
     }
 
     #[test]
+    fn qualifiers_cannot_hide_the_std_spelling() {
+        let cases = [
+            "type S<'a> = &'a ::std::collections::HashSet<u8>;",
+            "mod outer { use std; mod mid { mod inner { use super::super::std::collections::HashSet; } } }",
+            "mod common { pub use std; } type S = common::std::collections::HashSet<u8>;",
+        ];
+        assert_eq!(cases.map(|s| scan(s).collections.len()), [1; 3]);
+    }
+
+    #[test]
     fn the_scan_sees_each_spelling() {
-        for text in [
-            "use std::collections::HashMap;",
-            "use r#std::{r#collections::r#HashSet as Set};",
-            "type M = ::r#std::r#collections::r#HashMap<u8, u8>;",
-            "use std::{collections::HashMap};",
-            "use std::{fmt, collections::{HashSet as Set, BTreeSet}};",
-            "use std::collections as c; use c::HashMap;",
-            "use std::{collections::{self as maps}}; type T = maps::HashSet<u8>;",
-            "use std as lib; use lib::collections::HashSet;",
-            "use std::collections; type T = collections::HashMap<u8,u8>;",
-            "use ::std :: collections :: HashSet as Set;",
-            "use std::collections::{BTreeSet, HashSet};",
-            "fn f() { let m: std::collections::HashMap<u32, u32> = Default::default(); }",
-            "use std::collections::hash_map::Entry;\nuse std::collections::HashSet;",
-            "use std::collections::{\n    BTreeMap,\n    HashSet,\n};",
-            "use std::collections::{hash_map::{Entry, OccupiedEntry}, HashMap};",
-        ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
-        }
-        for text in [
-            "use std::collections::BTreeSet;",
-            "use std::collections::hash_map::Entry;",
-            "use std::collections::{hash_map::Entry, BTreeMap};",
-            "use crate::hash::{HashMap, HashSet};",
-            "use std::{collections::{hash_map::Entry, BTreeSet}};",
-            "use std::collections as c; use c::BTreeMap;",
-            "use other::collections::HashSet;",
-            "use std::collections::HashMapEntry;",
-            "const S: &str = \"std::collections::HashSet\";",
-        ] {
-            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
+        for leaf in ["HashMap", "HashSet", "r#HashMap", "r#HashSet"] {
+            for root in [
+                "std",
+                "::r#std",
+                "self::std",
+                "super::super::std",
+                "common::std",
+            ] {
+                for path in [
+                    format!("{root}::collections::{leaf}"),
+                    format!("{root} :: {{fmt, r#collections :: {leaf} as Local}}"),
+                    format!("{root}::collections::{{hash_map::Entry, {leaf}}}"),
+                    format!("{root}::{{collections::{{BTreeMap, {{{leaf} as Local}}}}}}"),
+                ] {
+                    for text in [
+                        format!("use {path};"),
+                        format!("pub use {{std::fmt, {{{path}, std::io}}}};"),
+                        format!("macro_rules! m {{ () => {{{{ use {path}; }}}} }}"),
+                        format!("foo!([bar!({path})]);"),
+                    ] {
+                        let sites = scan(&text);
+                        assert_eq!(sites.collections.len(), 1, "{text}");
+                        assert!(sites.unsupported.is_empty(), "{text}");
+                    }
+                }
+            }
         }
     }
 
     #[test]
-    fn the_scan_reads_paths_inside_macro_groups() {
+    fn expressions_inside_macros_are_scanned() {
         for text in [
             "fn f() { let sets = vec![std::collections::HashSet::<u8>::new()]; }",
             "thread_local! { static X: std::collections::HashMap<u8, u8> = Default::default(); }",
-            "macro_rules! set { () => { (std::collections::HashSet::<u8>::new()) } }",
-            "macro_rules! set { () => {{ use std::{collections::HashSet}; }} }",
-            "use std::collections as maps; foo!([bar!(maps::HashSet<u8>)]);",
-            "foo!(std::{collections::{HashMap as Map}});",
-        ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
-        }
-        for text in [
-            r#"foo!(["std::collections::HashSet", b"std::collections::HashMap"]);"#,
-            "foo!(other::std::collections::HashSet, std::collections::HashMapEntry);",
-            "foo!(other::{std::{collections::{HashMap as Map}}});",
-            "foo!({ use crate::hash as maps; maps::HashSet::default() });",
-        ] {
-            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
-        }
-    }
-
-    #[test]
-    fn aliases_belong_to_the_module_or_block_that_imports_them() {
-        for text in [
-            "mod a { use std::collections as maps; use maps::BTreeSet; }
-             mod b { use crate::hash as maps; use maps::HashSet; }",
-            "use std::collections as maps;
-             fn f() { let _: maps::HashSet<u8>; use crate::hash as maps; }",
-            "fn f() { use std as lib; use lib::collections::BTreeSet; }
-             fn g() { use other as lib; use lib::collections::HashMap; }",
-            "use std::collections as maps;
-             fn f() { use crate::hash as maps; foo!(maps::HashSet<u8>); }",
-        ] {
-            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
-        }
-        for text in [
-            "use std::collections as maps;
-             fn f() { { use crate::hash as maps; use maps::HashSet; } use maps::HashMap; }",
-            "use crate::hash as maps;
-             fn f() { { let _: maps::HashSet<u8>; } use std::collections as maps; }",
-            "mod m { fn f() { use maps::HashMap; } use lib::collections as maps; use std as lib; }",
-            "use std::collections as maps; mod m { use super::maps; use maps::HashSet; }",
-            "use std as lib; mod m { use super::*; use lib::collections::HashSet; }",
-            "use crate::hash as std; use ::std::collections::HashMap;",
-            "use crate::hash as std; type Map = ::std::collections::HashMap<u8,u8>;",
-            "use crate::hash as std; foo!(::std::collections::HashSet<u8>);",
-        ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
-        }
-    }
-
-    #[test]
-    fn grouped_imports_can_start_at_the_crate_root() {
-        for text in [
-            "use {::std::collections::HashSet, std::fmt};",
-            "use {std::fmt, {::std::{collections::{HashMap as M}}, std::io}};",
-            "pub use {::std::collections as maps, std::fmt}; type T = maps::HashSet<u8>;",
-            "foo! { use {::std::collections::{HashSet as S}, std::fmt}; }",
-        ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
-        }
-        for text in [
-            "use {::std::collections::{hash_map::Entry, BTreeMap}, crate::hash::HashSet};",
-            "use {::other::std::collections::HashMap, ::std::fmt};",
-        ] {
-            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
-        }
-    }
-
-    #[test]
-    fn self_uses_module_imports_even_in_a_block() {
-        for text in [
-            "use std; type S = self::std::collections::HashSet<u8>;",
-            "use std::collections as maps; type S = self::maps::HashSet<u8>;",
-            "use std::collections as maps; fn f() { use crate::hash as maps; use self::maps::HashMap; }",
-            "use std::collections as maps; fn f() { use crate::hash as maps; foo!(self::maps::HashSet); }",
-        ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
-        }
-        for text in [
-            "use crate::hash as maps; fn f() { use std::collections as maps; use self::maps::HashMap; }",
-            "use crate::hash as maps; fn f() { use std::collections as maps; foo!(self::maps::HashSet); }",
-        ] {
-            assert!(std_hash_collection_sites(text).is_empty(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_keyword_cannot_absorb_an_absolute_macro_path() {
-        for text in [
             "macro_rules! make { () => { return ::std::collections::HashSet::new() } }",
             "foo!(break ::std::collections::HashMap::<K, V>::new());",
+            "foo!(other::std::collections::HashSet::new());",
         ] {
-            assert_eq!(std_hash_collection_sites(text).len(), 1, "{text}");
+            assert_eq!(scan(text).collections.len(), 1, "{text}");
         }
-        assert!(
-            std_hash_collection_sites("foo!(return ::other::std::collections::HashSet::new());")
-                .is_empty()
-        );
     }
 
-    /// Check path spellings, including literal paths inside macros. Follow
-    /// explicit imports of std and collections within this file. This does
-    /// not expand macros, evaluate cfg or resolve names across files.
-    fn std_hash_collection_sites(text: &str) -> Vec<String> {
-        use proc_macro2::{TokenStream, TokenTree};
-        use std::collections::BTreeMap;
+    #[test]
+    fn namespace_imports_are_unsupported_and_cannot_justify_exemptions() {
+        for text in [
+            "use std;",
+            "use std as lib; use lib::collections::HashSet;",
+            "use std::{self as lib, fmt};",
+            "pub use ::std::collections; type T = collections::HashMap<u8,u8>;",
+            "pub use {::std::collections as maps, std::fmt};",
+            "use std::{collections::{self as maps}}; type T = maps::HashSet<u8>;",
+            "use std::collections as c; use c::BTreeMap;",
+            "foo! { use r#std::{r#collections as c}; }",
+            "pub extern crate std as lib;",
+            "use std::*;",
+            "use std::{collections::{BTreeSet, *}};",
+        ] {
+            let sites = scan(text);
+            assert_eq!(sites.unsupported.len(), 1, "{text}");
+            assert!(sites.collections.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn neighbors_literals_and_comments_are_clear() {
+        for text in [
+            "use {::std::collections::{hash_map::Entry, BTreeMap}, crate::hash::HashSet};",
+            "use std::{collections::{hash_map::Entry, BTreeSet}};",
+            "use crate::hash::{HashMap, HashSet};",
+            "use crate::hash as std;",
+            "use other::collections::HashSet;",
+            "use std::collections::HashMapEntry;",
+            "foo!({ use crate::hash as maps; maps::HashSet::default() });",
+            r#"foo!(["std::collections::HashSet", b"std::collections::HashMap"]);"#,
+            "// use std::{collections::HashMap};",
+            "/* use std::collections as maps; */",
+            "fn f(std: usize) -> usize { std }",
+            "fn f(std: usize) -> impl Copy + use<> { std }",
+        ] {
+            let sites = scan(text);
+            assert!(
+                sites.collections.is_empty() && sites.unsupported.is_empty(),
+                "{text}"
+            );
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Namespace {
+        Std,
+        Collections,
+    }
+
+    #[derive(Default)]
+    struct Sites {
+        collections: Vec<String>,
+        unsupported: Vec<Namespace>,
+    }
+
+    /// Lexical policy. Every literal std::collections::HashMap or HashSet
+    /// spelling counts, even with a prefix like common:: or inside a macro.
+    /// We neither expand macros nor resolve names. Importing a namespace
+    /// could hide either spelling behind an alias, so require leaf imports.
+    fn scan(text: &str) -> Sites {
+        use proc_macro2::{Delimiter, TokenStream, TokenTree};
         use syn::ext::IdentExt;
-        use syn::parse::{ParseStream, Parser, discouraged::Speculative};
-        use syn::{Token, UseTree};
 
-        #[derive(Clone, Copy)]
-        enum Kind {
-            Std,
-            Collections,
-            Forbidden,
-        }
-        type Names = BTreeMap<String, Kind>;
-
-        fn roots() -> Names {
-            BTreeMap::from([("std".to_owned(), Kind::Std)])
+        fn punct(token: &TokenTree, ch: char) -> bool {
+            matches!(token, TokenTree::Punct(p) if p.as_char() == ch)
         }
 
-        fn classify(
-            path: &str,
-            names: &Names,
-            module: Option<&Names>,
-            parent: &Names,
-        ) -> Option<Kind> {
-            let mut parts = path.split("::");
-            let mut kind = match parts.next()? {
-                "" if parts.next() == Some("std") => Kind::Std,
-                "self" => *module.unwrap_or(names).get(parts.next()?)?,
-                "super" => *parent.get(parts.next()?)?,
-                root => *names.get(root)?,
-            };
-            for part in parts {
-                match (kind, part) {
-                    (Kind::Std, "collections") => kind = Kind::Collections,
-                    (Kind::Collections, "HashMap" | "HashSet" | "*") => {
-                        return Some(Kind::Forbidden);
+        /// Follow only the two relevant prefixes. A brace branches the
+        /// prefix across its comma-separated members, including nested groups.
+        fn branch(tokens: &[TokenTree], prefix: Namespace, importing: bool, sites: &mut Sites) {
+            match tokens {
+                [TokenTree::Group(g), ..] if g.delimiter() == Delimiter::Brace => {
+                    let items: Vec<_> = g.stream().into_iter().collect();
+                    for item in items.split(|t| punct(t, ',')) {
+                        branch(item, prefix, importing, sites);
                     }
-                    _ => return None,
                 }
+                [TokenTree::Ident(id), rest @ ..] => {
+                    let id = id.unraw();
+                    if prefix == Namespace::Std && id == "collections" {
+                        suffix(rest, Namespace::Collections, importing, sites);
+                    } else if prefix == Namespace::Collections
+                        && (id == "HashMap" || id == "HashSet")
+                    {
+                        sites.collections.push(id.to_string());
+                    } else if importing && id == "self" {
+                        sites.unsupported.push(prefix);
+                    }
+                }
+                [star, ..] if punct(star, '*') => sites.unsupported.push(prefix),
+                _ => {}
             }
-            Some(kind)
         }
 
-        #[derive(Default)]
-        struct Paths {
-            imports: Vec<(String, String)>,
-            paths: Vec<String>,
-            blocks: Vec<Paths>,
-            modules: Vec<Paths>,
+        fn suffix(tokens: &[TokenTree], prefix: Namespace, importing: bool, sites: &mut Sites) {
+            if let [a, b, rest @ ..] = tokens
+                && punct(a, ':')
+                && punct(b, ':')
+            {
+                branch(rest, prefix, importing, sites);
+            } else if importing {
+                sites.unsupported.push(prefix);
+            }
         }
 
-        impl Paths {
-            fn import(&mut self, prefix: &str, tree: &UseTree) {
-                let join = |name: &str| match (prefix, name) {
-                    ("", _) => name.to_owned(),
-                    (_, "self") => prefix.to_owned(),
-                    ("::", _) => format!("::{name}"),
-                    _ => format!("{prefix}::{name}"),
-                };
-                match tree {
-                    UseTree::Path(p) => self.import(&join(&p.ident.unraw().to_string()), &p.tree),
-                    UseTree::Name(n) => {
-                        let path = join(&n.ident.unraw().to_string());
-                        let local = path.rsplit("::").next().unwrap().to_owned();
-                        self.imports.push((path, local));
+        // Advance one token at a time. A lifetime, keyword, or qualifier
+        // before ::std cannot consume the start of the spelling.
+        fn walk(stream: TokenStream, mut importing: bool, sites: &mut Sites) {
+            let tokens: Vec<_> = stream.into_iter().collect();
+            for (i, token) in tokens.iter().enumerate() {
+                match token {
+                    TokenTree::Group(g) => walk(g.stream(), importing, sites),
+                    TokenTree::Ident(id) if id == "use" => {
+                        // A precise capture bound (use<...>) imports nothing.
+                        importing = !tokens.get(i + 1).is_some_and(|t| punct(t, '<'));
                     }
-                    UseTree::Rename(r) => self.imports.push((
-                        join(&r.ident.unraw().to_string()),
-                        r.rename.unraw().to_string(),
-                    )),
-                    UseTree::Group(g) => {
-                        for item in &g.items {
-                            self.import(prefix, item);
-                        }
+                    TokenTree::Punct(p) if p.as_char() == ';' => importing = false,
+                    TokenTree::Ident(id) if id.unraw() == "std" => {
+                        let before = &tokens[..i];
+                        let renamed =
+                            matches!(before, [.., TokenTree::Ident(name)] if name == "as");
+                        let external = matches!(before, [.., TokenTree::Ident(a), TokenTree::Ident(b)] if a == "extern" && b == "crate");
+                        suffix(
+                            &tokens[i + 1..],
+                            Namespace::Std,
+                            external || (importing && !renamed),
+                            sites,
+                        );
                     }
-                    UseTree::Glob(_) => self.paths.push(join("*")),
-                }
-            }
-
-            /// At the root of a use tree each group member can have its
-            /// own leading `::`. syn leaves such an item verbatim, so read
-            /// the groups here and let syn parse each rooted tree.
-            fn use_roots(
-                input: ParseStream<'_>,
-                trees: &mut Vec<(bool, UseTree)>,
-            ) -> syn::Result<()> {
-                if input.peek(syn::token::Brace) {
-                    let items;
-                    syn::braced!(items in input);
-                    while !items.is_empty() {
-                        Self::use_roots(&items, trees)?;
-                        if !items.is_empty() {
-                            items.parse::<Token![,]>()?;
-                        }
-                    }
-                } else {
-                    let absolute = input.parse::<Option<Token![::]>>()?.is_some();
-                    trees.push((absolute, input.parse()?));
-                }
-                Ok(())
-            }
-
-            fn scan(input: ParseStream<'_>) -> syn::Result<Self> {
-                let mut found = Self::default();
-                while !input.is_empty() {
-                    if input.peek(Token![use]) {
-                        // Macro tokens need not form a complete Rust item.
-                        let fork = input.fork();
-                        fork.parse::<Token![use]>()?;
-                        let mut trees = Vec::new();
-                        if Self::use_roots(&fork, &mut trees).is_ok() && fork.peek(Token![;]) {
-                            input.advance_to(&fork);
-                            for (absolute, tree) in trees {
-                                found.import(if absolute { "::" } else { "" }, &tree);
-                            }
-                            continue;
-                        }
-                    }
-                    let module = input.peek(Token![mod])
-                        && input.peek2(syn::Ident)
-                        && input.peek3(syn::token::Brace);
-                    if module {
-                        input.parse::<Token![mod]>()?;
-                        input.parse::<syn::Ident>()?;
-                    }
-                    let absolute = input.peek(Token![::]) && input.peek3(syn::Ident);
-                    if absolute {
-                        input.parse::<Token![::]>()?;
-                    }
-                    // A keyword like `return` can precede an absolute path.
-                    let root = input.peek(syn::Ident)
-                        || input.peek(Token![self])
-                        || input.peek(Token![super])
-                        || input.peek(Token![crate])
-                        || input.peek(Token![Self]);
-                    match input.parse::<TokenTree>()? {
-                        TokenTree::Group(group) => {
-                            let child = Self::scan.parse2(group.stream())?;
-                            if module {
-                                found.modules.push(child);
-                            } else {
-                                found.blocks.push(child);
-                            }
-                        }
-                        TokenTree::Ident(ident) if root && input.peek(Token![::]) => {
-                            let mut path = if absolute {
-                                "::".to_owned()
-                            } else {
-                                String::new()
-                            };
-                            path.push_str(&ident.unraw().to_string());
-                            while input.peek(Token![::]) && input.peek3(syn::Ident) {
-                                input.parse::<Token![::]>()?;
-                                path.push_str("::");
-                                path.push_str(&input.parse::<syn::Ident>()?.unraw().to_string());
-                            }
-                            // A macro can take a grouped path without a use item.
-                            if input.peek(Token![::]) && input.peek3(syn::token::Brace) {
-                                let fork = input.fork();
-                                fork.parse::<Token![::]>()?;
-                                if let Ok(tree) = fork.parse::<UseTree>() {
-                                    input.advance_to(&fork);
-                                    found.import(&path, &tree);
-                                    continue;
-                                }
-                            }
-                            found.paths.push(path);
-                        }
-                        _ => {}
-                    }
-                }
-                Ok(found)
-            }
-
-            /// A block inherits imports. An inline module has its own scope.
-            /// Remove all local bindings before following aliases so even a
-            /// later import shadows a name throughout its block.
-            fn check(
-                &self,
-                mut names: Names,
-                module: Option<&Names>,
-                parent: &Names,
-                out: &mut Vec<String>,
-            ) {
-                if self.paths.iter().any(|p| p == "super::*") {
-                    names.extend(parent.clone());
-                }
-                for (path, local) in &self.imports {
-                    if path != local {
-                        names.remove(local);
-                    }
-                }
-                loop {
-                    let before = names.len();
-                    for (path, local) in &self.imports {
-                        if let Some(kind @ (Kind::Std | Kind::Collections)) =
-                            classify(path, &names, module, parent)
-                        {
-                            names.insert(local.clone(), kind);
-                        }
-                    }
-                    if names.len() == before {
-                        break;
-                    }
-                }
-                for path in self
-                    .paths
-                    .iter()
-                    .chain(self.imports.iter().map(|(path, _)| path))
-                {
-                    if matches!(
-                        classify(path, &names, module, parent),
-                        Some(Kind::Forbidden)
-                    ) {
-                        out.push(path.clone());
-                    }
-                }
-                for block in &self.blocks {
-                    block.check(names.clone(), Some(module.unwrap_or(&names)), parent, out);
-                }
-                for child in &self.modules {
-                    child.check(roots(), None, module.unwrap_or(&names), out);
+                    _ => {}
                 }
             }
         }
 
-        let tokens = text.parse::<TokenStream>().expect("tokenize Rust source");
-        let found = Paths::scan.parse2(tokens).expect("scan Rust tokens");
-        let mut out = Vec::new();
-        found.check(roots(), None, &Names::new(), &mut out);
-        out
+        let mut sites = Sites::default();
+        walk(
+            text.parse().expect("tokenize Rust source"),
+            false,
+            &mut sites,
+        );
+        sites
     }
 
     fn rust_files(dir: &Path) -> Vec<PathBuf> {
