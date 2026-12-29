@@ -2349,6 +2349,9 @@ impl<'a> Filter<'a> {
                 };
             };
 
+            #[cfg(test)]
+            undentation_tests::VISITS.set(undentation_tests::VISITS.get() + 1);
+
             // Fast-path (keeps this linear — see [`Self::undentation_skip`]): in
             // non-strict mode a pure-skip context and the whole run beneath it
             // are skipped without any arm firing, so jump straight to the first
