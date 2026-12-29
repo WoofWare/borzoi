@@ -1,9 +1,5 @@
-//! Writing a parse, through the facade of its language version.
-//!
-//! The nodes are written as the accessors reach them from the root, each after
-//! every node it refers to and once however many accessors reach it. What each
-//! node type's accessors are is generated from the facade's lock
-//! (`generated/write/`).
+//! Encode the tree that the parser exposes for the selected F# version.
+//! The generated code in `generated/write` lists the accessors for each node.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -12,23 +8,22 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{Facade, SyntaxNode, SyntaxToken, TextRange};
 
-/// Why a parse has no wire.
+/// Why the host couldn't encode a syntax tree for the generator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteError {
-    /// The parse has an error, so its tree is of what the parser made of a file
-    /// that is not F#, and is no answer to give a generator. The errors are
-    /// [`Parse::errors`] and those of [`Parse::preprocessor`].
+    /// The file has syntax or preprocessing errors. Check [`Parse::errors`]
+    /// and the errors in [`Parse::preprocessor`] for details.
     HasErrors,
-    /// No published facade is of the parse's language version.
+    /// This F# version has no published syntax tree format.
     NoFacade(LanguageVersion),
 }
 
 impl fmt::Display for WriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WriteError::HasErrors => write!(f, "the file does not parse"),
+            WriteError::HasErrors => write!(f, "the F# file has syntax or preprocessing errors"),
             WriteError::NoFacade(lang) => {
-                write!(f, "no published syntax tree is of F# {lang}")
+                write!(f, "F# {lang} has no published syntax tree format")
             }
         }
     }
@@ -36,13 +31,23 @@ impl fmt::Display for WriteError {
 
 impl std::error::Error for WriteError {}
 
-/// `parse` as a wire of the facade of its language version, for that facade's
-/// `File::read`.
+/// Encodes a parsed file so that a source generator can inspect its syntax tree.
+///
+/// Choose a published language version when parsing. For example, use
+/// [`parse_with_options`](borzoi_cst::parser::parse_with_options) with
+/// [`LanguageVersion::V11_0`] if the generator calls
+/// [`v11::File::read`](crate::v11::File::read). The shorthand
+/// [`parse`](borzoi_cst::parser::parse) selects [`LanguageVersion::Preview`],
+/// which has no published format.
 ///
 /// # Errors
 ///
-/// If the parse has an error, or is of a version with no published facade.
+/// Returns [`WriteError::HasErrors`] for syntax or preprocessing errors.
+/// Otherwise, returns [`WriteError::NoFacade`] if the language version
+/// has no published format.
 pub fn write(parse: &Parse) -> Result<Vec<u8>, WriteError> {
+    // After an error the parser can recover a partial tree. A generator
+    // might treat a declaration missing from that tree as absent in the file.
     if !parse.errors.is_empty() || !parse.preprocessor.errors.is_empty() {
         return Err(WriteError::HasErrors);
     }
@@ -50,22 +55,24 @@ pub fn write(parse: &Parse) -> Result<Vec<u8>, WriteError> {
         return Err(WriteError::NoFacade(parse.lang));
     };
     let mut out = schema.to_le_bytes().to_vec();
-    let table = Table::of(root);
-    uint(table.written.len() as u64, &mut out);
+    let table = Table::from_root(root);
+    write_uint(table.written.len() as u64, &mut out);
     out.extend(table.bytes);
     Ok(out)
 }
 
-/// The root of `parse`, as the facade of `V` reads it.
+/// Gets the root node using the syntax tree API for version `V`.
 pub(crate) fn root_of<V: Facade + Answer>(parse: &Parse) -> Child {
-    let root = parse.view::<V>().expect("a facade of the parse's version");
+    let root = parse
+        .view::<V>()
+        .expect("the selected syntax tree API must support the parsed F# version");
     match root.into_wire() {
         Value::Node(child) => child,
-        _ => unreachable!("a file's root is a node"),
+        _ => unreachable!("the root of a parsed file must be a node"),
     }
 }
 
-/// What an accessor answers.
+/// The result of calling an accessor on a parsed node.
 pub(crate) enum Value {
     Bool(bool),
     U32(u32),
@@ -75,89 +82,91 @@ pub(crate) enum Value {
     Node(Child),
     Option(Option<Box<Value>>),
     List(Vec<Value>),
-    /// A value enum's variant, by its tag, and what it carries.
+    /// An inline enum value with its variant tag and fields.
     Variant(u64, Vec<Value>),
 }
 
-/// A node, read as one of a facade's types.
+/// A syntax node and the information needed to encode it.
 #[derive(Clone)]
 pub(crate) struct Child {
     node: SyntaxNode,
-    /// The type's tag.
+    /// The numeric tag for this node type.
     ty: u64,
-    /// What the type's accessors answer on the node.
+    /// Reads the fields of this node in schema order.
     fields: fn(&SyntaxNode) -> Vec<Value>,
 }
 
-/// The nodes written so far.
+/// Encoded nodes and the indices used to refer to them.
 #[derive(Default)]
 struct Table {
-    /// Each node's place.
+    /// The index assigned to each node when we wrote it.
     written: HashMap<SyntaxNode, u64>,
     bytes: Vec<u8>,
 }
 
-/// A node some of whose fields' nodes are still to be written.
-struct Open {
+/// A node waiting for its children to be written.
+struct PendingNode {
     child: Child,
     fields: Vec<Value>,
-    /// The nodes the fields hold, the next last.
-    ahead: Vec<Child>,
+    /// Children still to visit. Pop the next child from the end.
+    remaining_children: Vec<Child>,
 }
 
-impl Open {
-    fn new(child: Child) -> Open {
+impl PendingNode {
+    fn new(child: Child) -> PendingNode {
         let fields = (child.fields)(&child.node);
-        let mut ahead = Vec::new();
+        let mut remaining_children = Vec::new();
         for field in &fields {
-            field.nodes(&mut ahead);
+            field.collect_children(&mut remaining_children);
         }
-        ahead.reverse();
-        Open {
+        // Pop children in the same order as their fields appear in the file.
+        remaining_children.reverse();
+        PendingNode {
             child,
             fields,
-            ahead,
+            remaining_children,
         }
     }
 }
 
 impl Table {
-    /// Every node `root` reaches, `root` last. The walk keeps its own stack, so a
-    /// deep tree needs no more of the thread's.
-    fn of(root: Child) -> Table {
+    /// Encodes each reachable node once, with the root last.
+    fn from_root(root: Child) -> Table {
+        // A reference points back to a child we've already written. Keep the
+        // parents on an explicit stack so nesting doesn't grow the call stack.
         let mut table = Table::default();
-        let mut open = vec![Open::new(root)];
-        while let Some(innermost) = open.last_mut() {
-            match innermost.ahead.pop() {
+        let mut pending = vec![PendingNode::new(root)];
+        while let Some(innermost) = pending.last_mut() {
+            match innermost.remaining_children.pop() {
                 Some(child) if table.written.contains_key(&child.node) => {}
-                Some(child) => open.push(Open::new(child)),
+                Some(child) => pending.push(PendingNode::new(child)),
                 None => {
-                    let done = open.pop().expect("the innermost");
-                    table.push(done);
+                    let done = pending.pop().expect("the current node is on the stack");
+                    table.write_node(done);
                 }
             }
         }
         table
     }
 
-    fn push(&mut self, done: Open) {
+    fn write_node(&mut self, done: PendingNode) {
         let here = self.written.len() as u64;
-        uint(done.child.ty, &mut self.bytes);
+        write_uint(done.child.ty, &mut self.bytes);
         for field in &done.fields {
-            field.write(here, &self.written, &mut self.bytes);
+            field.write_field(here, &self.written, &mut self.bytes);
         }
         self.written.insert(done.child.node, here);
     }
 }
 
 impl Value {
-    /// Adds the nodes this holds to `out`, in the order of the wire.
-    fn nodes(&self, out: &mut Vec<Child>) {
+    /// Appends the nodes referenced by this field in the order they appear.
+    fn collect_children(&self, out: &mut Vec<Child>) {
         match self {
             Value::Node(child) => out.push(child.clone()),
-            Value::Option(Some(value)) => value.nodes(out),
+            Value::Option(Some(value)) => value.collect_children(out),
             Value::List(values) | Value::Variant(_, values) => {
-                values.iter().for_each(|v| v.nodes(out));
+                values.iter().for_each(|v| v.collect_children(out));
             }
             Value::Option(None)
             | Value::Bool(_)
@@ -168,36 +177,42 @@ impl Value {
         }
     }
 
-    /// Writes this, in the node at `here`.
-    fn write(&self, here: u64, written: &HashMap<SyntaxNode, u64>, out: &mut Vec<u8>) {
+    /// Encodes a field of the node at index `here`.
+    fn write_field(&self, here: u64, written: &HashMap<SyntaxNode, u64>, out: &mut Vec<u8>) {
         match self {
-            Value::Bool(b) => uint(u64::from(*b), out),
-            Value::U32(n) => uint(u64::from(*n), out),
-            Value::I32(n) => uint(zigzag(i64::from(*n)), out),
-            Value::Token(token) => string(token.text(), out),
-            Value::Name(name) => string(name, out),
+            Value::Bool(b) => write_uint(u64::from(*b), out),
+            Value::U32(n) => write_uint(u64::from(*n), out),
+            Value::I32(n) => write_uint(zigzag(i64::from(*n)), out),
+            Value::Token(token) => write_string(token.text(), out),
+            Value::Name(name) => write_string(name, out),
             Value::Node(child) => {
-                let there = written.get(&child.node).expect("a node is after its own");
-                uint(here - there, out);
+                let there = written
+                    .get(&child.node)
+                    .expect("a child must be written before its parent");
+                write_uint(here - there, out);
             }
-            Value::Option(None) => uint(0, out),
+            Value::Option(None) => write_uint(0, out),
             Value::Option(Some(value)) => {
-                uint(1, out);
-                value.write(here, written, out);
+                write_uint(1, out);
+                value.write_field(here, written, out);
             }
             Value::List(values) => {
-                uint(values.len() as u64, out);
-                values.iter().for_each(|v| v.write(here, written, out));
+                write_uint(values.len() as u64, out);
+                values
+                    .iter()
+                    .for_each(|v| v.write_field(here, written, out));
             }
             Value::Variant(tag, values) => {
-                uint(*tag, out);
-                values.iter().for_each(|v| v.write(here, written, out));
+                write_uint(*tag, out);
+                values
+                    .iter()
+                    .for_each(|v| v.write_field(here, written, out));
             }
         }
     }
 }
 
-fn uint(mut n: u64, out: &mut Vec<u8>) {
+fn write_uint(mut n: u64, out: &mut Vec<u8>) {
     while n >= 0x80 {
         out.push((n & 0x7f) as u8 | 0x80);
         n >>= 7;
@@ -209,12 +224,12 @@ fn zigzag(n: i64) -> u64 {
     ((n << 1) ^ (n >> 63)) as u64
 }
 
-fn string(s: &str, out: &mut Vec<u8>) {
-    uint(s.len() as u64, out);
+fn write_string(s: &str, out: &mut Vec<u8>) {
+    write_uint(s.len() as u64, out);
     out.extend(s.as_bytes());
 }
 
-/// A type an accessor answers in.
+/// Converts the result of an accessor into a value the writer can encode.
 pub(crate) trait Answer {
     fn into_wire(self) -> Value;
 }
@@ -227,11 +242,8 @@ impl Answer for bool {
 
 impl Answer for usize {
     fn into_wire(self) -> Value {
-        // A count of something in a source file, whose length is a `u32`.
-        Value::U32(
-            self.try_into()
-                .expect("a file has fewer than 2^32 of these"),
-        )
+        // Counts cannot exceed the source file's byte length, which fits in u32.
+        Value::U32(self.try_into().expect("the count must fit in a u32"))
     }
 }
 
@@ -247,7 +259,7 @@ impl Answer for SyntaxToken {
     }
 }
 
-/// A name FCS makes up, beside the range it is for, which no wire holds.
+/// Encodes a compiler-generated name and omits its source range.
 impl Answer for (&'static str, TextRange) {
     fn into_wire(self) -> Value {
         Value::Name(self.0)
@@ -280,8 +292,7 @@ impl Child {
     }
 }
 
-/// A facade's node type, the one at `$ty` in its list, and its accessors in the
-/// order of the wire.
+/// Defines how to encode a node with tag `$ty` and read its fields in schema order.
 macro_rules! write_node {
     ($facade:ident::$name:ident = $ty:literal, |$node:ident| [$($field:expr),* $(,)?]) => {
         impl crate::write::Answer for ::borzoi_cst::syntax::$facade::$name {
@@ -292,7 +303,7 @@ macro_rules! write_node {
                     |node| {
                         let $node = <::borzoi_cst::syntax::$facade::$name as
                             ::borzoi_cst::syntax::AstNode>::cast(node.clone())
-                            .expect("a node casts as it did");
+                            .expect("the node must still have its original type");
                         vec![$($field),*]
                     },
                 ))
@@ -301,7 +312,7 @@ macro_rules! write_node {
     };
 }
 
-/// A facade's dispatch enum.
+/// Encodes each enum variant as the node it contains.
 macro_rules! write_enum {
     ($facade:ident::$name:ident { $($variant:ident),+ $(,)? }) => {
         impl crate::write::Answer for ::borzoi_cst::syntax::$facade::$name {

@@ -324,7 +324,7 @@ fn each_malformed_wire_is_refused_for_its_own_reason() {
     assert_eq!(error.why, Malformed::OutOfRange);
     assert_eq!(
         error.to_string(),
-        "no syntax tree: OutOfRange at byte 16, in node 0, a ArrayType, its `rank`"
+        "integer out of range at byte 16 (node 0, ArrayType.rank)"
     );
 }
 

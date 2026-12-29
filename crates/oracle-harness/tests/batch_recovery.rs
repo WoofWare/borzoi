@@ -247,25 +247,59 @@ fn finish_lets_a_child_exit_at_end_of_input() {
     );
 }
 
-/// Stop the child if it keeps running after the grace period.
+/// If a child keeps running, `finish` must wait out the grace period,
+/// then kill the child and wait for it to exit before returning `None`.
 #[test]
 fn finish_kills_a_child_that_outlives_its_grace() {
     let factory = || {
         let mut c = Command::new("sh");
         c.arg("-c")
-            .arg(r#"IFS= read -r line; printf 'ok:%s\n' "$line"; exec sleep 60"#);
+            .arg(r#"IFS= read -r line; printf '%s\n' "$$"; exec sleep 60"#);
         c
     };
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
-    assert_eq!(child.request("a").trim_end(), "ok:a");
+    let pid = child.request("a").trim().parse::<u32>().unwrap();
+    let alive = || {
+        borzoi_spawn::status_serialised(
+            Command::new("kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .stderr(std::process::Stdio::null()),
+        )
+        .expect("kill runs")
+        .success()
+    };
+    assert!(alive());
     let start = std::time::Instant::now();
-    assert_eq!(child.finish(Duration::from_millis(300)), None);
+    let grace = Duration::from_millis(300);
+    assert_eq!(child.finish(grace), None);
+    assert!(start.elapsed() >= grace);
+    assert!(!alive(), "the child {pid} still exists after finish");
     assert!(
         start.elapsed() < Duration::from_secs(30),
         "finish is bounded by its grace: {:?}",
         start.elapsed()
     );
+}
+
+/// A child takes a second to exit after `finish` closes its input.
+/// With a ten-second grace period, `finish` should return the child's
+/// successful exit status.
+#[test]
+fn finish_waits_for_a_delayed_success_within_the_grace_period() {
+    let factory = || {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(
+            r#"IFS= read -r line; printf 'ok:%s\n' "$line"; read more && exit 1; exec sleep 1"#,
+        );
+        c
+    };
+    let mut child =
+        BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
+    assert_eq!(child.request("a").trim_end(), "ok:a");
+    let status = child.finish(Duration::from_secs(10));
+    assert!(status.is_some_and(|s| s.success()), "{status:?}");
 }
 
 /// Calling `finish` before the first request returns `None`.

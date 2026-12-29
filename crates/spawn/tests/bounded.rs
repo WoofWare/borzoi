@@ -1,8 +1,5 @@
-//! [`BoundedCommand`]'s two guarantees: a child that never answers is killed and
-//! reported (rather than hanging the suite), and no size of input or output can
-//! deadlock the parent against the child.
-//!
-//! These drive fake `sh`/`cat` "oracles", never a real one.
+//! Exercise [`BoundedCommand`] with `sh` and `cat`. We can make the child
+//! block, exit early or fill its pipes without starting a real oracle.
 #![cfg(unix)]
 
 use std::process::Command;
@@ -16,9 +13,8 @@ fn sh(script: &str) -> Command {
     c
 }
 
-/// The plain case: run a command, get its output.
 #[test]
-fn runs_a_command_and_returns_its_output() {
+fn captures_stdout_and_stderr_separately() {
     let out = BoundedCommand::new(sh("printf 'hello\\n'; printf 'oops\\n' >&2"))
         .run()
         .expect("sh runs");
@@ -28,9 +24,8 @@ fn runs_a_command_and_returns_its_output() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "oops\n");
 }
 
-/// stdin lines are delivered, a blank one included, each with its newline,
-/// and the pipe is closed afterwards so the child's read loop terminates
-/// (otherwise `cat` would never exit and we'd time out).
+/// Include a blank line. If we leave stdin open after the last line,
+/// `cat` will keep waiting for more input.
 #[test]
 fn feeds_stdin_lines_and_closes_the_pipe() {
     let out = BoundedCommand::new(Command::new("cat"))
@@ -41,23 +36,16 @@ fn feeds_stdin_lines_and_closes_the_pipe() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "one\n\ntwo\n");
 }
 
-/// A child that exits non-zero has still *answered*: that's `Ok`, and judging the
-/// status is the caller's business. (Only the harness breaking is an
-/// `OracleFailure`.)
 #[test]
-fn a_nonzero_exit_is_an_answer_not_a_failure() {
+fn run_returns_the_nonzero_exit_status() {
     let out = BoundedCommand::new(sh("exit 3")).run().expect("sh runs");
 
     assert!(!out.status.success());
     assert_eq!(out.status.code(), Some(3));
 }
 
-/// The wedge — the failure this crate exists for. A child that never exits must
-/// be reported as wedged after its own budget: no sooner than that budget, and
-/// not waited on forever. That it is killed and reaped first is
-/// [`a_wedged_child_is_killed_and_reaped_before_run_returns`]'s.
 #[test]
-fn a_wedged_child_is_reported_no_sooner_than_its_budget() {
+fn run_waits_for_the_full_timeout_before_killing_a_sleeping_child() {
     let mut c = Command::new("sh");
     c.arg("-c").arg("sleep 600");
 
@@ -65,37 +53,31 @@ fn a_wedged_child_is_reported_no_sooner_than_its_budget() {
     let err = BoundedCommand::new(c)
         .timeout(Duration::from_millis(300))
         .run()
-        .expect_err("a child that never exits must not be waited on");
+        .expect_err("expected the sleeping child to time out");
     let waited = started.elapsed();
 
     assert!(
         matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(300)),
-        "expected a wedge, got {err:?}"
+        "expected a timeout, got {err:?}"
     );
     // The deadline is the budget on the monotonic clock, counted from after
     // `started`, so no wedge can be reported before the budget has passed.
     assert!(
         waited >= Duration::from_millis(300),
-        "gave up after {waited:?}, before the budget"
+        "stopped waiting after {waited:?}, before the timeout"
     );
     // Bounded, and loose enough not to flake on a loaded machine: the point is
     // that it returned at all rather than blocking for the child's full 600 s.
     assert!(waited < Duration::from_secs(60), "took {waited:?}");
 }
 
-/// The pipe deadlock, which is the parent's fault and therefore preventable.
-///
-/// A naive driver writes stdin synchronously while stdout sits piped and
-/// undrained: the child fills its stdout buffer, stops reading stdin, and both
-/// sides block forever. It needs an input bigger than a pipe buffer (~64 KiB) to
-/// show up — so sweep sizes from comfortably under one to comfortably over
-/// several, echoing each line straight back so stdin and stdout are both large.
-///
-/// `cat` is the harshest such child: it never drains stdin ahead of its output.
-/// Each size is echoed to stdout, and again to stderr ahead of a short stdout:
-/// a driver that drains stderr only once stdout has ended deadlocks there.
+/// If the parent writes all the input before reading stdout, `cat` can
+/// fill its output pipe and stop reading. The parent then fills its own
+/// pipe and both processes block. Try inputs smaller and larger than a
+/// pipe buffer. Repeat with `cat` writing to stderr to catch readers that
+/// wait for stdout to close before they start reading stderr.
 #[test]
-fn large_stdin_echoed_to_an_output_cannot_deadlock() {
+fn large_inputs_can_be_echoed_to_either_output_stream() {
     for lines in [0, 1, 1_000, 50_000, 200_000] {
         let input: Vec<String> = (0..lines)
             .map(|i| format!("line-{i}-{}", "x".repeat(40)))
@@ -131,34 +113,24 @@ fn large_stdin_echoed_to_an_output_cannot_deadlock() {
     }
 }
 
-/// `run_ok` is the "any failure is a harness bug" shorthand: it panics loudly,
-/// naming the child, rather than returning.
 #[test]
 #[should_panic(expected = "the-oracle exited with")]
-fn run_ok_panics_loudly_naming_the_child() {
+fn run_ok_names_the_command_on_a_nonzero_exit() {
     BoundedCommand::new(sh("exit 1")).run_ok("the-oracle");
 }
 
-/// ...and names it too when the child cannot be spawned at all, saying so.
 #[test]
 #[should_panic(expected = "the-missing-oracle failed (budget 7s): could not spawn the child")]
-fn run_ok_panics_naming_a_child_that_cannot_spawn() {
+fn run_ok_names_the_command_if_launch_fails() {
     BoundedCommand::new(Command::new("/nonexistent/borzoi-no-such-child"))
         .timeout(Duration::from_secs(7))
         .run_ok("the-missing-oracle");
 }
 
-/// The deadline must cover *collecting the output*, not just the child's exit.
-///
-/// A child can exit promptly while a surviving descendant still holds the
-/// inherited stdout — `dotnet build` does exactly this, leaving MSBuild worker
-/// nodes behind. The pipe then never reaches EOF, so a driver that waits for the
-/// child and only *then* joins its drain threads has an unbounded wait hiding
-/// behind a bounded one: the deadline passes, the child is long gone, and the
-/// read blocks on the descendant regardless. The same holds of stderr; each
-/// case leaves only the one pipe held.
+/// A shell can exit while its background job keeps stdout or stderr open.
+/// The timeout still applies when the parent waits for EOF on that pipe.
 #[test]
-fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
+fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
     for script in [
         // The parent exits immediately; the backgrounded child inherits the
         // one pipe and sits on it for far longer than the budget below.
@@ -174,7 +146,7 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
 
         assert!(
             matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(500)),
-            "{script}: expected a wedge, got {err:?}"
+            "{script}: expected a timeout, got {err:?}"
         );
         assert!(
             waited >= Duration::from_millis(500),
@@ -182,24 +154,13 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
         );
         assert!(
             waited < Duration::from_secs(60),
-            "{script}: waited {waited:?} — the deadline didn't cover the drain"
+            "{script}: waited {waited:?} — timed out too late while collecting output"
         );
     }
 }
 
-/// Undelivered stdin must not pass for a successful run.
-///
-/// If the child stops reading and exits *successfully* while input is still being
-/// written, the run is not a good one: the oracle answered about a prefix of what
-/// it was asked. Silently returning that `Output` would hand a truncated
-/// differential result to a caller that has no way to tell — so the write error is
-/// preserved and surfaced: the broken pipe itself.
-///
-/// (A child that exits *unsuccessfully* keeps reporting its exit status and
-/// stderr, which is the better diagnostic; the broken pipe there is a symptom,
-/// not the cause.)
 #[test]
-fn stdin_that_could_not_be_delivered_is_not_silently_dropped() {
+fn run_reports_a_write_error_even_if_the_child_exits_successfully() {
     // Reads one line of many, then exits 0 — so the rest of the input hits a
     // closed pipe. The input is far larger than a pipe buffer, so the write
     // genuinely fails rather than sitting in the kernel unread.
@@ -217,45 +178,39 @@ fn stdin_that_could_not_be_delivered_is_not_silently_dropped() {
             ChildFailure::Stdin(e)
                 if e.kind() == std::io::ErrorKind::BrokenPipe && e.raw_os_error().is_some()
         ),
-        "expected an undelivered-stdin failure, got {err:?}"
+        "expected a broken pipe while writing stdin, got {err:?}"
     );
 }
 
-/// ...but a child that exits non-zero still reports *that*, rather than the
-/// broken pipe its death caused. The exit status and stderr are the useful
-/// diagnostic; the failed write is a consequence of it.
 #[test]
-fn a_failing_child_reports_its_exit_status_not_the_broken_pipe() {
+fn run_preserves_the_exit_status_and_stderr_if_a_write_also_fails() {
     let lines: Vec<String> = (0..200_000).map(|i| format!("line-{i}")).collect();
 
     let out = BoundedCommand::new(sh("printf 'boom\\n' >&2; exit 7"))
         .stdin_lines(lines)
         .timeout(Duration::from_secs(30))
         .run()
-        .expect("a non-zero exit is an answer, not a harness failure");
+        .expect("expected the command to return its exit status");
 
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(String::from_utf8_lossy(&out.stderr), "boom\n");
 }
 
-/// Names the case that a [`copy_for`] runs in a child copy of this binary; a
-/// case runs its body only in that copy.
+/// Names the single test to run in a child copy of this binary.
 const CASE: &str = "BORZOI_SPAWN_TEST_CASE";
 
-/// The unreadable value of `BORZOI_CHILD_TIMEOUT_SECS` the copy runs under.
-const UNREADABLE: &str = "30s";
+/// Invalid timeout value to set in the child process.
+const INVALID_TIMEOUT: &str = "30s";
 
-/// Run the case `name` alone in a copy of this test binary, with
-/// `BORZOI_CHILD_TIMEOUT_SECS` unreadable: the variable is process-global, so
-/// a case that sets it in this process would set it for every case beside it.
-/// Returns whether the copy succeeded, and its stdout and stderr together.
-fn run_alone_under_an_unreadable_bound(name: &str) -> (bool, String) {
+/// Runs `name` in a child process with an invalid timeout. Setting the
+/// variable here would affect the other tests in this process.
+fn run_with_invalid_timeout(name: &str) -> (bool, String) {
     let mut cmd = copy_for(name);
-    cmd.env("BORZOI_CHILD_TIMEOUT_SECS", UNREADABLE);
+    cmd.env("BORZOI_CHILD_TIMEOUT_SECS", INVALID_TIMEOUT);
     run_copy(name, cmd, Duration::from_secs(60))
 }
 
-/// A copy of this test binary that runs the case `name` alone.
+/// Prepares a copy of this test binary that runs only `name`.
 fn copy_for(name: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().expect("this test binary's path"));
     cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
@@ -263,8 +218,8 @@ fn copy_for(name: &str) -> Command {
     cmd
 }
 
-/// Run `cmd`, the copy [`copy_for`] gave for `name`, within `bound`.
-/// Returns whether the copy succeeded, and its stdout and stderr together.
+/// Runs the isolated test and returns the result along with the
+/// combined stdout and stderr.
 fn run_copy(name: &str, cmd: Command, bound: Duration) -> (bool, String) {
     let out = BoundedCommand::new(cmd)
         .timeout(bound)
@@ -277,21 +232,19 @@ fn run_copy(name: &str, cmd: Command, bound: Duration) -> (bool, String) {
     );
     assert!(
         text.contains("running 1 test"),
-        "the copy ran no case named {name}:\n{text}"
+        "the child failed to run exactly one test named {name}:\n{text}"
     );
     (out.status.success(), text)
 }
 
-/// Whether this process is the copy [`copy_for`] gave for the case `name`.
+/// Checks whether this process is the child running `name`.
 fn is_the_copy_for(name: &str) -> bool {
     std::env::var_os(CASE).is_some_and(|case| case == name)
 }
 
-/// A command given its own bound does not read `BORZOI_CHILD_TIMEOUT_SECS`,
-/// so an unreadable value of it does not stop the command.
 #[test]
-fn an_explicit_bound_runs_under_an_unreadable_variable() {
-    const NAME: &str = "an_explicit_bound_runs_under_an_unreadable_variable";
+fn an_explicit_timeout_ignores_an_invalid_environment_variable() {
+    const NAME: &str = "an_explicit_timeout_ignores_an_invalid_environment_variable";
     if is_the_copy_for(NAME) {
         let out = BoundedCommand::new(sh("echo ran"))
             .timeout(Duration::from_secs(30))
@@ -299,33 +252,31 @@ fn an_explicit_bound_runs_under_an_unreadable_variable() {
         assert_eq!(out.stdout, b"ran\n");
         return;
     }
-    let (succeeded, text) = run_alone_under_an_unreadable_bound(NAME);
+    let (succeeded, text) = run_with_invalid_timeout(NAME);
     assert!(succeeded, "{text}");
 }
 
-/// A command that takes the default bound refuses an unreadable
-/// `BORZOI_CHILD_TIMEOUT_SECS`, naming it and its value, rather than run under
-/// a bound nobody chose.
 #[test]
-fn the_default_bound_refuses_an_unreadable_variable() {
-    const NAME: &str = "the_default_bound_refuses_an_unreadable_variable";
+fn an_invalid_default_timeout_reports_the_variable_and_its_value() {
+    const NAME: &str = "an_invalid_default_timeout_reports_the_variable_and_its_value";
     if is_the_copy_for(NAME) {
         let _ = BoundedCommand::new(sh("echo ran")).run();
         return;
     }
-    let (succeeded, text) = run_alone_under_an_unreadable_bound(NAME);
+    let (succeeded, text) = run_with_invalid_timeout(NAME);
     assert!(!succeeded, "{text}");
     assert!(
-        text.contains(&format!("BORZOI_CHILD_TIMEOUT_SECS is \"{UNREADABLE}\"")),
+        text.contains(&format!(
+            "BORZOI_CHILD_TIMEOUT_SECS is \"{INVALID_TIMEOUT}\""
+        )),
         "{text}"
     );
 }
 
-/// A run that reports a child wedged has killed and reaped it: the process
-/// that ran it has no child left, running or unreaped. Run alone in a copy of
-/// this binary, so that no other case's children are in the process, where
-/// `waitpid(-1, …, WNOHANG)` answers `ECHILD` only once every child has been
-/// reaped (POSIX): `0` while one runs, its id while it is a zombie.
+/// Run this test in its own process so there are no other children.
+/// After the timeout, `waitpid(-1, …, WNOHANG)` should report `ECHILD`.
+/// Zero means a child is still running. A positive ID means we left a
+/// child's exit status uncollected.
 #[test]
 fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
     const NAME: &str = "a_wedged_child_is_killed_and_reaped_before_run_returns";
@@ -333,10 +284,10 @@ fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
         let err = BoundedCommand::new(sh("exec sleep 600"))
             .timeout(Duration::from_millis(300))
             .run()
-            .expect_err("a child that never exits must not be waited on");
+            .expect_err("expected the sleeping child to time out");
         assert!(
             matches!(err, ChildFailure::Wedged { .. }),
-            "expected a wedge, got {err:?}"
+            "expected a timeout, got {err:?}"
         );
         // SAFETY: `waitpid` with a null status pointer writes nothing.
         let reaped = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
@@ -344,7 +295,7 @@ fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
         assert_eq!(
             (reaped, errno),
             (-1, Some(libc::ECHILD)),
-            "the wedged child was left running (0) or unreaped (its id)"
+            "the child was still running (0) or had an uncollected exit status (its ID)"
         );
         return;
     }
