@@ -188,6 +188,7 @@ fn diff_dot_index_spacing_matrix() {
 #[test]
 fn a_bracket_after_a_swallowed_closer_is_not_an_indexer() {
     use crate::common::recovery::recovered_verdict;
+    use borzoi_cst::syntax::{AstNode, ModuleDecl, NestedModuleDecl, SyntaxKind};
     let mut failures = Vec::new();
     // `Seq.|]` is spaced: glued, `.|` is not an access missing its name.
     for (open, close) in [
@@ -200,6 +201,40 @@ fn a_bracket_after_a_swallowed_closer_is_not_an_indexer() {
         for index in ["1", "2;2", "1..2"] {
             let src = format!(
                 "module M\nmodule N =\n    let f xs = xs\n    check \"a\" {open}f 1 |> Seq.{close} [{index}]\n    check \"b\" (f 2)\n    check \"c\" (f 3)\n"
+            );
+            let tree = parse(&src);
+            let offset = src.rfind('[').expect("index opener");
+            let bracket = tree
+                .root
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| usize::from(t.text_range().start()) == offset && t.text() == "[")
+                .unwrap_or_else(|| panic!("missing bracket at {offset} in {src:?}"));
+            assert!(
+                bracket
+                    .parent_ancestors()
+                    .all(|n| n.kind() != SyntaxKind::DOT_INDEXED_GET_EXPR),
+                "bracket at {offset} belongs to an indexer in {src:?}"
+            );
+            let nested = tree
+                .root
+                .descendants()
+                .find_map(NestedModuleDecl::cast)
+                .expect("module N");
+            let following: Vec<_> = nested
+                .decls()
+                .filter(|d| usize::from(d.syntax().text_range().start()) > offset)
+                .map(|d| {
+                    let ModuleDecl::Expr(e) = d else {
+                        panic!("unexpected sibling {d:?}")
+                    };
+                    e.syntax().text().to_string()
+                })
+                .collect();
+            assert_eq!(
+                following,
+                ["check \"b\" (f 2)", "check \"c\" (f 3)"],
+                "{src:?}"
             );
             let verdict = recovered_verdict(&src);
             if verdict.relation == Relation::Divergent {
