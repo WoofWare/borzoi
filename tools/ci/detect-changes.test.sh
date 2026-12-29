@@ -22,7 +22,7 @@ assert_eq() { # name expected actual
 # sorted/space-joined shape the runners below produce.
 expect() { # true-filters...
   local f out=""
-  for f in assembly astgen cst fcs lsp msbuild nuget sema sidecar stats workspace; do
+  for f in assembly astgen cst fcs generator lsp msbuild nuget sema sidecar stats workspace; do
     if [[ " $* " == *" $f "* ]]; then out+="$f=true "; else out+="$f=false "; fi
   done
   printf '%s' "$out"
@@ -66,9 +66,23 @@ assert_eq "print-wire routes to cst"  "$(expect cst)"           "$(classify 'cra
 assert_eq "its document routes to cst" "$(expect cst)"          "$(classify 'docs/print-wire.md')"
 assert_eq "syntax-wire routes to cst" "$(expect cst)"           "$(classify 'crates/syntax-wire/schemas/v11.txt')"
 assert_eq "its document routes to cst too" "$(expect cst)"      "$(classify 'docs/syntax-wire.md')"
-assert_eq "generator routes to cst"   "$(expect cst)"           "$(classify 'crates/generator/src/wire.rs')"
-assert_eq "manifest routes to cst"   "$(expect cst)"           "$(classify 'docs/generator-manifest.md')"
-assert_eq "its protocol routes to cst" "$(expect cst)"          "$(classify 'docs/generator-protocol.md')"
+# Doggerel's tests live under cst. Each path gets its own classification even
+# when a diff also changes the parser, the oracle or the workspace.
+for path in crates/generator/src/wire.rs crates/generator/command/src/disk.rs \
+            docs/generator-manifest.md docs/generator-protocol.md \
+            crates/cst/tests/all/generator/command.rs \
+            crates/cst/tests/manifests/hostile/generate_{command,step}.txt; do
+  assert_eq "$path is generator only" "$(expect generator)" "$(classify "$path")"
+  assert_eq "$path beside a parser change" "$(expect generator cst)" \
+    "$(classify "$path"$'\ncrates/cst/src/parser/mod.rs')"
+done
+assert_eq "a generator test beside a workspace change" "$(expect generator workspace)" \
+  "$(classify $'Cargo.lock\ncrates/cst/tests/all/generator/run.rs')"
+assert_eq "a generator change beside an oracle change" "$(expect generator fcs)" \
+  "$(classify $'crates/generator/src/lib.rs\ntools/fcs-dump/Program.fs')"
+assert_eq "a sibling of the generator tests" "$(expect cst)" "$(classify 'crates/cst/tests/all/generator_extra.rs')"
+assert_eq "an unrelated census" "$(expect cst)" "$(classify 'crates/cst/tests/manifests/hostile/generate_other.txt')"
+assert_eq "a sibling of the generator crate" "$(expect)" "$(classify 'crates/generator-extra/src/lib.rs')"
 assert_eq "sema crate"               "$(expect sema)"          "$(classify 'crates/sema/src/infer/mod.rs')"
 assert_eq "spawn is workspace"       "$(expect workspace)"     "$(classify 'crates/spawn/src/lib.rs')"
 assert_eq "oracle-harness is workspace" "$(expect workspace)"  "$(classify 'crates/oracle-harness/src/lib.rs')"
@@ -170,7 +184,7 @@ assert_eq "merge_group diff (base=c1)" "$(expect lsp)" \
   "$(run GITHUB_EVENT_NAME=merge_group GITHUB_MERGE_GROUP_BASE_SHA="$base")"
 assert_eq "pull_request diff (base=c1)" "$(expect lsp)" \
   "$(run GITHUB_EVENT_NAME=pull_request GITHUB_PR_BASE_SHA="$base")"
-everything="$(expect cst msbuild assembly lsp sema nuget astgen stats fcs sidecar workspace)"
+everything="$(expect cst generator msbuild assembly lsp sema nuget astgen stats fcs sidecar workspace)"
 assert_eq "fail-open: empty base" "$everything" \
   "$(run GITHUB_EVENT_NAME=merge_group GITHUB_MERGE_GROUP_BASE_SHA=)"
 assert_eq "fail-open: all-zeros base" "$everything" \
@@ -272,6 +286,10 @@ edit_table() { # sed-script
 
 ht_case "an added nuget row selects nuget's filters" "$(expect lsp msbuild nuget)" \
   add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'
+ht_case "a generator row selects only generator" "$(expect generator)" \
+  add_row $'crates/cst/tests/all/generator/step.rs\tdraws\tname'
+ht_case "moving a row into generator selects both owners" "$(expect cst generator)" \
+  edit_table 's|^crates/cst/tests/all/a_sweep.rs|crates/cst/tests/all/generator/step.rs|'
 ht_event merge_group GITHUB_MERGE_GROUP_BASE_SHA "a merge-queue diff reads the table too" "$(expect lsp msbuild nuget)" \
   add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'
 ht_case "an edited row selects its path's filter" "$(expect cst)" \
