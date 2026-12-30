@@ -19,8 +19,8 @@
 //! Every line also records what fsc was handed, so a case whose feature stops
 //! reaching fsc shows as movement too.
 //!
-//! **Each `wrong` line is a bug that we still have to fix.** Don't add any more.
-//! `docs/sdk-implicit-defines-plan.md` lists the changes that will remove them.
+//! **The test fails if any outcome is `wrong`**, even when it is updating the
+//! manifest.
 //!
 //! The cases change one thing at a time from a plain project, plus the pairs
 //! that act on each other. They run on the newest SDK 10 and on SDK 8.0.4xx,
@@ -29,7 +29,7 @@
 //! packs the devshell's offline package set holds, which net8.0's is not in;
 //! SDK 8 brings that pack itself. Combinations beyond those pairs, packages'
 //! props, and other SDKs are not covered. Nor are the builds that
-//! `docs/sdk-implicit-defines-plan.md` lists under "Builds we don't handle".
+//! `docs/completed/sdk-implicit-defines-plan.md` lists under "Builds we don't handle".
 //!
 //! What fsc is handed comes from `msbuild_oracle::fsc_args` on SDK 10. Its
 //! logger runs on .NET 10, so SDK 8's build cannot load it, and there the
@@ -310,6 +310,10 @@ fn write_cases() -> Vec<Case> {
         ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
+        ),
+        ten(
+            "write: unescaped spaces around a symbol",
+            property!("DefineConstants", "$(DefineConstants); MINE ;OTHER"),
         ),
         ten(
             "write: repeated and in two cases",
@@ -848,6 +852,14 @@ fn the_defines_fsc_is_handed() {
     });
     let lines = lines.into_inner().expect("no case panicked");
     assert_eq!(lines.len(), cases.len(), "every case has an outcome");
+    let wrong: Vec<_> = lines
+        .iter()
+        .filter(|(_, outcome)| outcome.starts_with("wrong "))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "our symbols differ from the compiler's: {wrong:#?}"
+    );
     manifest::check(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/fsc_defines_grid.txt"),
         &Manifest::from_keyed(lines).expect("case names are distinct"),

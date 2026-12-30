@@ -11037,6 +11037,27 @@ fn msbuild_project_extensions_path_normalises_the_obj_default() {
 mod escaped_leaf_boundaries {
     use super::*;
 
+    /// `fsc` receives an escaped space at the start of a symbol, but not one at the
+    /// end. It receives no unescaped spaces around a symbol. `fsc_defines_grid`
+    /// checks this against real builds.
+    #[test]
+    fn a_symbol_keeps_only_the_escaped_whitespace_at_its_start() {
+        for (list, symbols) in [
+            (" A ; B", vec!["A", "B"]),
+            ("%20A%20;B", vec![" A", "B"]),
+            ("A%09;B", vec!["A", "B"]),
+        ] {
+            let parsed = parse_with(
+                &format!(
+                    "<Project><PropertyGroup><DefineConstants>{list}</DefineConstants>\
+                     </PropertyGroup></Project>"
+                ),
+                &[],
+            );
+            assert_eq!(parsed.define_constants, symbols, "{list}");
+        }
+    }
+
     /// A `;`-delimited list splits on the semicolons of the *escaped* value, so
     /// `A%3bB` is the single define `A;B` (oracle: `<X Include="$(D)"/>` with
     /// `<D>A%3bB</D>` is one item, `A;B`). Decoding first would make it two.
