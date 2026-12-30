@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
-use borzoi_generator::{Input, Language, Output, Request};
+use borzoi_generator::{Input, Language, Output, Request, Table, Value};
 use borzoi_generator_author::{Given, Stop, step};
 use borzoi_print::tree::{Expr, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V11_0;
@@ -28,13 +28,13 @@ fn an_input_is_asked_for_until_it_is_given() {
         };
         let counts = both.iter().map(count);
         let counts: Vec<_> = counts.map(|n| n.to_string()).collect();
-        let parameters = String::from_utf8_lossy(given.parameters());
+        let parameters = format!("{:?}", given.parameters());
         Err::<ImplFile<V11_0>, _>(Stop::Refuse(format!("{parameters} {}", counts.join(" "))))
     };
     let answered = |answers: &[(&str, &[u8])]| {
         let answers = answers.iter();
         let input = Input {
-            parameters: b"p".to_vec(),
+            parameters: Table::from([("p".to_owned(), Value::Boolean(true))]),
             answers: answers
                 .map(|(input, answer)| (request(input), answer.to_vec()))
                 .collect::<BTreeMap<_, _>>(),
@@ -54,7 +54,10 @@ fn an_input_is_asked_for_until_it_is_given() {
     let first = answered(&[("a.fs", &one)]);
     assert_eq!(first, Output::Need(request("b.fs"), Vec::new()));
     let both = answered(&[("a.fs", &one), ("b.fs", &two)]);
-    assert_eq!(both, Output::Refuse("p 1 2".to_owned()));
+    assert_eq!(
+        both,
+        Output::Refuse("{\"p\": Boolean(true)} 1 2".to_owned())
+    );
 
     let Output::Refuse(why) = answered(&[("a.fs", &one), ("b.fs", b"no wire")]) else {
         panic!("a refusal");

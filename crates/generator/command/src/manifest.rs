@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use borzoi_generator::{MAX_VALUE_DEPTH, Table, Value};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -36,8 +38,8 @@ pub struct Output {
     pub generator: Source,
     /// Maps each name the generator may request to the corresponding input.
     pub inputs: BTreeMap<String, Input>,
-    /// Text to pass unchanged to the generator. Defaults to the empty string.
-    pub parameters: String,
+    /// Values to pass unchanged to the generator. Empty by default.
+    pub parameters: Table,
 }
 
 /// Where Doggerel gets the contents of a file that a generator can request.
@@ -57,7 +59,7 @@ pub enum Malformed {
     /// The TOML parser's description of a syntax error, a missing or unknown
     /// key, or a value of the wrong type.
     Toml(String),
-    /// Expected a TOML table for `symbols`, `inputs` or an entry in `output`.
+    /// Expected a TOML table for `symbols`, `inputs`, `parameters` or an entry in `output`.
     NoTable(&'static str),
     /// The manifest specifies a format version that Doggerel doesn't support.
     Version(i64),
@@ -72,6 +74,15 @@ pub enum Malformed {
     },
     /// This isn't a valid name for a NuGet package. See [`PackageName::new`].
     PackageName(String),
+    /// A generator can't take this parameter.
+    Parameter {
+        /// The output whose generator would get the parameter.
+        file: OutputName,
+        /// The path to the parameter, such as `"types"[0]`.
+        path: String,
+        /// What is wrong with the parameter.
+        why: &'static str,
+    },
     /// The manifest sets `COMPILED`, which F# always defines.
     GivesCompiled,
     /// Two outputs have the same file name.
@@ -119,6 +130,9 @@ impl fmt::Display for Malformed {
                 "invalid package name {name:?} (use ASCII letters, digits and `_`, with a single \
                  `.` or `-` between words, and at most 100 bytes)"
             ),
+            Malformed::Parameter { file, path, why } => {
+                write!(f, "the parameter {path} of {:?} {why}", file.as_str())
+            }
             Malformed::GivesCompiled => write!(
                 f,
                 "remove `{COMPILED}` from `symbols` because F# always defines it"
@@ -181,8 +195,9 @@ struct WrittenOutput {
     generator: WrittenGenerator,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
-    #[serde(default)]
-    parameters: String,
+    /// [`check_tables`] reads these.
+    #[serde(default, rename = "parameters")]
+    _parameters: IgnoredAny,
 }
 
 /// Either the path to a generator or a table such as `{ package = "Some.Plugin" }`.
@@ -247,7 +262,7 @@ impl Manifest {
         if version != VERSION {
             return Err(Malformed::Version(version));
         }
-        check_tables(text)?;
+        let mut parameters = check_tables(text)?.into_iter();
         let written: Written = toml::from_str(text).map_err(toml)?;
         let directory = parse_path("directory", written.directory, OutputName::directory)?;
         if written.symbols.contains_key(COMPILED) {
@@ -271,7 +286,13 @@ impl Manifest {
             let inputs = inputs
                 .map(|(name, input)| Ok((name, parse_path("inputs", input, SourcePath::new)?)))
                 .collect::<Result<BTreeMap<_, _>, Malformed>>()?;
-            let definition = (generator, inputs, output.parameters);
+            let parameters = parameters.next().expect("each output has parameters");
+            let parameters = parameters.map_err(|error| Malformed::Parameter {
+                file: file.clone(),
+                path: error.path(),
+                why: error.why,
+            })?;
+            let definition = (generator, inputs, parameters);
             if outputs.insert(file.clone(), definition).is_some() {
                 return Err(Malformed::Twice(file));
             }
@@ -339,10 +360,13 @@ impl Manifest {
     }
 }
 
-/// Checks that `symbols`, `inputs` and each `output` entry are TOML tables when present.
-fn check_tables(text: &str) -> Result<(), Malformed> {
+/// Checks that `symbols`, `inputs`, `parameters` and each `output` entry are TOML tables when
+/// present. Returns the parameters of each output, in the order of the manifest.
+fn check_tables(text: &str) -> Result<Vec<Result<Table, Unsupported>>, Malformed> {
     // Serde can fill in struct fields from an array in declaration order.
     // It can also treat a date as a table. Check the TOML types directly.
+    // Read the parameters here too: Serde would see a date as a table with a special key, and
+    // a project could use the same key.
     let manifest = DeTable::parse(text).map_err(|error| Malformed::Toml(error.to_string()))?;
     let is_table = |table: &DeTable<'_>, key| {
         let value = table.get(key).map(Spanned::get_ref);
@@ -354,8 +378,9 @@ fn check_tables(text: &str) -> Result<(), Malformed> {
     }
     let Some(DeValue::Array(outputs)) = manifest.get("output").map(Spanned::get_ref) else {
         // The output list is optional. Serde rejects non-array values.
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut all_parameters = Vec::new();
     for output in outputs.iter() {
         let DeValue::Table(output) = output.get_ref() else {
             return Err(Malformed::NoTable("output"));
@@ -363,8 +388,84 @@ fn check_tables(text: &str) -> Result<(), Malformed> {
         if !is_table(output, "inputs") {
             return Err(Malformed::NoTable("inputs"));
         }
+        all_parameters.push(match output.get("parameters").map(Spanned::get_ref) {
+            None => Ok(Table::new()),
+            Some(DeValue::Table(table)) => parameter_table(table, 0),
+            Some(_) => return Err(Malformed::NoTable("parameters")),
+        });
     }
-    Ok(())
+    Ok(all_parameters)
+}
+
+/// A parameter that a generator can't take.
+struct Unsupported {
+    /// The keys and indices that lead to the parameter, starting with the innermost one. Each caller
+    /// adds its own as the error propagates, so that a valid parameter costs nothing.
+    steps: Vec<Step>,
+    why: &'static str,
+}
+
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+impl Unsupported {
+    fn path(&self) -> String {
+        let mut path = String::new();
+        for step in self.steps.iter().rev() {
+            match step {
+                Step::Key(key) if path.is_empty() => path += &format!("{key:?}"),
+                Step::Key(key) => path += &format!(".{key:?}"),
+                Step::Index(i) => path += &format!("[{i}]"),
+            }
+        }
+        path
+    }
+
+    fn inside(mut self, step: Step) -> Unsupported {
+        self.steps.push(step);
+        self
+    }
+}
+
+/// Converts a TOML table that is part of a generator's parameters. Its values are inside `depth`
+/// lists and tables, not counting `parameters` itself.
+fn parameter_table(table: &DeTable<'_>, depth: usize) -> Result<Table, Unsupported> {
+    let entries = table.iter().map(|(key, value)| {
+        let key = key.get_ref().to_string();
+        match parameter(value.get_ref(), depth) {
+            Ok(value) => Ok((key, value)),
+            Err(error) => Err(error.inside(Step::Key(key))),
+        }
+    });
+    entries.collect()
+}
+
+fn parameter(value: &DeValue<'_>, depth: usize) -> Result<Value, Unsupported> {
+    let steps = Vec::new();
+    let refuse = |why| Err(Unsupported { steps, why });
+    if depth > MAX_VALUE_DEPTH {
+        return refuse("is inside too many lists and tables (the maximum is 64)");
+    }
+    Ok(match value {
+        DeValue::String(text) => Value::Text(text.to_string()),
+        DeValue::Boolean(value) => Value::Boolean(*value),
+        DeValue::Integer(number) => match i64::from_str_radix(number.as_str(), number.radix()) {
+            Ok(number) => Value::Integer(number),
+            Err(_) => return refuse("doesn't fit in a signed 64-bit integer"),
+        },
+        DeValue::Array(items) => {
+            let items = items.iter().enumerate().map(|(i, item)| {
+                let item = parameter(item.get_ref(), depth + 1);
+                item.map_err(|error| error.inside(Step::Index(i)))
+            });
+            Value::List(items.collect::<Result<_, _>>()?)
+        }
+        DeValue::Table(table) => Value::Table(parameter_table(table, depth + 1)?),
+        DeValue::Float(_) => return refuse("is a floating-point number. Use a string instead"),
+        DeValue::Datetime(_) => return refuse("is a date or time. Use a string instead"),
+    })
 }
 
 /// Returns the part of `path` after the directory name and slash, or `None`
