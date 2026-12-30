@@ -1,16 +1,6 @@
-//! `textDocument/documentSymbol` — the outline view in the editor sidebar.
-//!
-//! File-only: parses the buffer (with the active preprocessor symbols),
-//! reads its top-level exports from the parse's outline
-//! ([`crate::parses::SourceParse::outline`], [`crate::handlers::file_export_symbols`]),
-//! and emits one [`DocumentSymbol`] per binding. Cross-file and cross-assembly
-//! enrichment doesn't change the *outline* of this file — it changes what those
-//! names *resolve to*, which lives in the other handlers.
-//!
-//! Nested-module / type-definition members are not yet exported by sema, so
-//! they don't appear in the outline today. The [`DocumentSymbol`] hierarchy
-//! is wire-compatible with adding them as `children` later — no client-side
-//! change required.
+//! Build an outline of top-level declarations in the current buffer. The project's
+//! preprocessor symbols decide which declarations are active. Nested module and type
+//! members aren't listed.
 
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::SyntaxRecovery;
@@ -21,16 +11,8 @@ use lsp_types::{
 use crate::handlers::symbol_information;
 use crate::server::State;
 
-/// Run the documentSymbol handler. Returns `None` when there is nothing
-/// useful to show (no buffer, or the buffer doesn't parse to a recognisable
-/// implementation file) — never an error envelope, never a server crash on
-/// a parser-side panic.
-///
-/// The response shape (`DocumentSymbol[]` vs the deprecated
-/// `SymbolInformation[]`) is negotiated against the client's
-/// `hierarchicalDocumentSymbolSupport` capability. The spec default — when
-/// the client advertised nothing — is the flat shape; only a client that
-/// explicitly opted in gets the hierarchical one.
+/// Return the document's outline in the shape the client supports. Return `None` when
+/// the buffer or its parse is unavailable.
 pub fn handle(state: &mut State, params: DocumentSymbolParams) -> Option<DocumentSymbolResponse> {
     let uri = params.text_document.uri;
     #[expect(

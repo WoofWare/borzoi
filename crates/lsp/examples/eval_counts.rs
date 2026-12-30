@@ -1,17 +1,18 @@
-//! Deterministic per-phase counts for one `.fsproj` evaluation as the server
-//! runs it: retired instructions, heap allocations and bytes allocated, each
-//! the minimum over `EVAL_COUNTS_REPS` runs (default 5).
+//! Measure how much work it takes to evaluate one `.fsproj` and to check whether a
+//! cached evaluation is still current. The report gives retired instructions, heap
+//! allocations and bytes allocated. For each of those numbers it takes the minimum
+//! over five runs by default. Set `EVAL_COUNTS_REPS` to change the number of runs.
 //!
-//! The phases:
+//! # Reading the report
 //!
-//! - **lsp.evaluate**: what the server pays to evaluate the project again
-//!   after its cached evaluation is dropped: SDK discovery, every MSBuild
-//!   pass, and building the checks that confirm the result later
-//!   (`borzoi::workspace::Workspace::project`).
-//! - **lsp.revalidate**: what the server pays in a dispatch-loop generation
-//!   for a project whose cached evaluation is still current: confirming its
-//!   reads against the disk (`Workspace::begin_generation`, then
-//!   `Workspace::project`).
+//! Compare `lsp.evaluate` with `lsp.revalidate` to see what the server saves by
+//! reusing project settings. The first includes SDK discovery, all MSBuild passes and
+//! the work needed to check the result later. The second checks the cached inputs
+//! against the files on disk.
+//!
+//! The following measurements separate the cost of evaluating MSBuild settings from
+//! the rest of the server's work.
+//!
 //! - **msbuild.evaluate**: one `parse_fsproj_with_imports` call with the
 //!   server's resolvers, the server's first pass alone.
 //! - **msbuild.reusing**: the same call through

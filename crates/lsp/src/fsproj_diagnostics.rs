@@ -1,38 +1,12 @@
-//! `.fsproj`-buffer diagnostics for `textDocument/publishDiagnostics`.
+//! Diagnose an open F# project file. Report invalid XML and known build failures as
+//! errors. For example, an unsupported F# language version can prevent compilation.
+//! Report potential failures and gaps in evaluation as warnings.
 //!
-//! Parses the buffer with [`borzoi_msbuild::parse_fsproj_with_imports`], spliced with an
-//! [`SdkDiscovery`]-derived resolver (so `<Project Sdk="X">` references
-//! get resolved against the host's `$DOTNET_ROOT`/`$NUGET_PACKAGES` and
-//! any ancestor `global.json` pin), and translates every emitted
-//! [`borzoi_msbuild::Diagnostic`] into an LSP one.
+//! If SDK discovery fails, explain the problem at each affected SDK reference. A
+//! problem with `global.json` includes a link to that file. Projects that don't use
+//! an SDK need no such warning.
 //!
-//! On top of that it adds reference diagnostics: warnings for the buffer's
-//! own `<ProjectReference>` elements whose target is missing or is a project
-//! kind we don't model (consumer #3 stage 3.2).
-//!
-//! Severities are `WARNING` but for three cases: the parser is by-design
-//! best-effort and each diagnostic records a *divergence from MSBuild*, not a
-//! fatal error. Each `ERROR` fails the build: the compiler's refusal of the
-//! project's `<LangVersion>` ([`crate::sdk_language`]); a construct the
-//! evaluation claims makes MSBuild reject the project
-//! ([`DiagnosticKind::Rejected`]: an import of a missing file, a condition
-//! MSBuild cannot evaluate), where a construct that only may is a warning; and
-//! XML that doesn't parse, for which `parse_fsproj_with_imports` returns
-//! `Err(ParseError::Xml)`, surfaced as a single error at the document head
-//! with the roxmltree message.
-//!
-//! A discovery error ([`DiscoveryError`]: no `.NET` install found, or an
-//! unreadable/unparseable `global.json`) demotes us to evaluating without
-//! an SDK resolver, and each SDK reference the evaluation meets then
-//! reports [`DiagnosticKind::SdkResolverAbsent`]. That diagnostic carries
-//! the discovery error's text, at the SDK reference it blocked: the
-//! buffer's `<Project Sdk=…>`, or an `<Import Sdk=…>` site. A
-//! `global.json` failure also links the file as related information,
-//! since the fix lives there rather than in the buffer. A project that
-//! names no SDK reports nothing, as it evaluates the same either way.
-//!
-//! See [`crate::position::offset_to_position`] for how byte spans (from
-//! roxmltree, by way of the msbuild parser) become UTF-16 LSP positions.
+//! Use [`graph_diagnostics`] separately to check for project reference cycles.
 
 use borzoi_msbuild::observed::{self as msbuild_observed, ImportDocuments, Observer};
 use std::cell::RefCell;
@@ -58,20 +32,16 @@ use crate::tfm_policy;
 use crate::uri::UriExt as _;
 use crate::workspace::{SeededPass, ServedBuild, served_build};
 
-/// One `.fsproj` buffer's diagnostics, with everything computing them read
-/// and the SDK discovery they evaluated through: an open buffer's
-/// diagnostics are what its client shows until it is told otherwise, so the
-/// server confirms these reads in every generation and refreshes the
-/// diagnostics when one moves
-/// ([`crate::workspace::Workspace::buffer_reads`]).
+/// Diagnostics for one open project file and the inputs used to produce them. Check
+/// these inputs again before reusing the report.
 pub struct BufferDiagnostics {
     pub diagnostics: Vec<Diagnostic>,
     pub reads: DatedReads,
     pub discovery: Option<SdkDiscovery>,
 }
 
-/// Translate one fsproj buffer into LSP diagnostics: [`buffer_diagnostics`]
-/// without what it read, parsing every import afresh.
+/// Diagnose one project buffer without caching imported documents or returning its
+/// input paths.
 pub fn diagnostics_for(
     text: &str,
     project_path: &Path,
@@ -83,25 +53,10 @@ pub fn diagnostics_for(
     buffer_diagnostics(text, project_path, env, build_properties, began, &documents).diagnostics
 }
 
-/// Translate one fsproj buffer into LSP diagnostics, recording every
-/// file-system query it makes. See module-level docs for severity/surfacing
-/// conventions.
-///
-/// `project_path` must be the on-disk path to the fsproj being parsed:
-/// it seeds MSBuild's path-derived reserved properties, anchors relative
-/// `<Import Project="…">` resolution, and is the starting point for the
-/// `global.json` walk inside [`SdkDiscovery::for_project`].
-///
-/// `build_properties` is the workspace's build-global bag
-/// ([`crate::workspace::Workspace::build_properties`]), so the buffer is
-/// evaluated under the same `Configuration`/`Platform` the workspace resolves
-/// under. What it reads is dated by `began`.
-///
-/// `documents` is the store of parsed import documents every evaluation of
-/// the buffer reuses where an import's bytes have not moved
-/// ([`crate::workspace::Workspace::import_documents`], shared with the
-/// workspace's own evaluations); it never changes what an evaluation reads or
-/// answers, only what it parses again.
+/// Evaluate the unsaved text using the project's path on disk. Relative imports and
+/// SDK discovery start there. Pass the workspace's build properties, its cache of
+/// parsed imports and the time the reads began. The result includes the filesystem
+/// queries needed to tell when the report is stale.
 pub fn buffer_diagnostics(
     text: &str,
     project_path: &Path,
@@ -484,24 +439,9 @@ fn reference_problem(target: &Path, observer: &Observer) -> Option<String> {
     }
 }
 
-/// Graph-derived diagnostics for the **open** `.fsproj` buffer: a
-/// `ReferenceCycle` WARNING on each of the entry's own `<ProjectReference>`s that
-/// participates in a project-reference cycle (consumer #3 stage 3.2, Stage B).
-///
-/// **Entry-anchored** (`docs/completed/fsproj-project-graph-plan.md`): an edge `entry → d`
-/// participates in a cycle *through the entry* exactly when `d` can reach the
-/// entry again. We compute that by **reachability over the graph's node
-/// adjacency** — not from any single recorded cycle path — so an
-/// *unanchorable* edge (e.g. one contributed by an `<Import>`, whose span is
-/// remapped to the import site) can never hide an anchorable local edge into the
-/// same cycle. We anchor on the entry's **own** buffer `<ProjectReference>`,
-/// never on a back-edge in another file, so no cross-file publishing and no
-/// cross-entry dedup are needed.
-///
-/// `graph` is built from disk (the `Workspace` cache); we anchor a span only
-/// when it still selects a `<ProjectReference>` in *this* buffer's `text`, so an
-/// unsaved buffer that has diverged from disk degrades to no squiggle rather than
-/// a misplaced one (the caller additionally gates on buffer == disk).
+/// Warn about each `<ProjectReference>` in `entry` that can lead back to `entry`.
+/// Pass the same text used to build the graph. If a recorded range no longer selects
+/// a project reference in the buffer, omit the warning.
 pub fn graph_diagnostics(text: &str, entry: &Path, graph: &ProjectGraph) -> Vec<Diagnostic> {
     let entry_key = lexically_normalize(entry);
     let Some(entry_node) = graph.nodes.iter().find(|n| n.path == entry_key) else {
@@ -741,22 +681,9 @@ fn local_application_data(
     }
 }
 
-/// MSBuild's computed `MSBuildUserExtensionsPath` reserved property, in the
-/// **raw** form MSBuild stores it: `{LocalApplicationData}` joined with the
-/// single literal segment `Microsoft\MSBuild`. The backslash is part of that
-/// segment, not a separator, so on Unix the stored value genuinely contains a
-/// backslash (MSBuild converts it to `/` only when the value is later expanded
-/// into a path); handing the evaluator this verbatim value matches the property
-/// table the real MSBuild builds.
-///
-/// This is the seed a real editor evaluation needs to reach the same certainty
-/// the msbuild crate's differential fixtures do: without it,
-/// `Microsoft.Common.props`'s user-extension import gates read an undefined
-/// property, the SDK-chain walk turns opaque, and the whole PackageReference
-/// set degrades to uncertain (so the in-house NuGet resolver would decline).
-/// `None` (⇒ leave unseeded ⇒ degrade) when the `LocalApplicationData` base
-/// cannot be determined. Exposed so the integration test can pin it against
-/// `dotnet msbuild -getProperty:MSBuildUserExtensionsPath`.
+/// Return the raw `MSBuildUserExtensionsPath` property, or `None` if the user's local
+/// application data directory is unknown. Keep the backslash in `Microsoft\MSBuild`
+/// even on Unix. MSBuild converts it when it uses the value as a path.
 pub fn msbuild_user_extensions_path(
     home_dir: Option<&Path>,
     get_env: impl Fn(&str) -> Option<OsString>,

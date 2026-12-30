@@ -1,47 +1,14 @@
-//! Per-file project lookup + symbol-set resolution.
+//! Find the F# project that supplies a file's build settings.
 //!
-//! The LSP needs to know which preprocessor symbols are active for each
-//! open file so its diagnostics agree with what the F# compiler would
-//! produce. The symbol set comes from the file's owning `.fsproj`'s
-//! evaluated `$(DefineConstants)`, plus the default `COMPILED` (matching
-//! FCS's `Driver/fsc.fs:514`).
+//! Use [`Workspace::file_symbols`] to choose which branches of an `#if` to parse and
+//! [`Workspace::lang_version_for`] to choose the language version. If you already
+//! have a project that links to a file outside its directory, use the `_linked`
+//! methods. A search through the file's parent directories won't find that project.
 //!
-//! [`Workspace`] is the front door:
-//!
-//! - [`Workspace::symbols_for`] given a file path, returns the active
-//!   symbol set as a [`HashSet<String>`]. Lazily evaluates the owning
-//!   `.fsproj` on first lookup and caches the result.
-//! - [`Workspace::owning_project`] finds the project that owns a file: the
-//!   nearest ancestor project that lists it, else the first ancestor
-//!   directory holding a `.fsproj` (`find_owning_project`). Multiple
-//!   `.fsproj`s in the same directory are tie-broken alphabetically for
-//!   determinism.
-//!
-//! The cache needs no file watching: each evaluation keeps every file-system
-//! query it and the reads preparing it made, with the answers, and within a
-//! dispatch-loop generation the first lookup of a cached evaluation confirms
-//! them ([`Workspace::validate`], through [`crate::read_checks`]). One whose
-//! answers moved is evaluated afresh. Reads strictly inside an installed SDK,
-//! pack, workload manifest or package version are not confirmed: an installer
-//! never changes a version in place. A watch event is a hint
-//! ([`Workspace::hint`]): it names paths to ask again whatever their stamps
-//! say, and a structural one ([`Workspace::note_structural_event`]) makes the
-//! next confirmation of every evaluation cover the installed contents it
-//! trusts too. NuGet's settings, which choose the packages folder versioned
-//! SDKs resolve from, are read through the discovery's observer
-//! ([`SdkDiscovery::for_project`]) and confirmed like the rest.
-//!
-//! SDK resolution is wired through [`SdkDiscovery`]: each project gets
-//! its own discovery context (built from a [`SdkDiscoveryEnv`] held on
-//! the workspace) and the resulting resolver is handed to
-//! `parse_fsproj_with_imports`. When discovery fails — most commonly
-//! because `$DOTNET_ROOT` isn't set and no `dotnet` is on `$PATH` — we
-//! log to stderr and fall back to evaluating the project without an SDK
-//! resolver. The msbuild evaluator reports `SdkResolverAbsent` for
-//! `<Project Sdk="...">` in that case (which the `.fsproj` buffer's
-//! diagnostics render with the discovery error, see
-//! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
-//! body's own `<DefineConstants>` are still collected.
+//! A [`Workspace`] caches project evaluations. Call [`Workspace::begin_generation`]
+//! before handling a batch of requests and [`Workspace::end_generation`] afterwards.
+//! Within a batch, requests can share the work of checking whether a cached result is
+//! still current.
 
 use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan};
 use crate::inbox::{Superseded, Watch, never_superseded};
@@ -78,62 +45,47 @@ use borzoi_verdict::Verdict;
 const COMPILED: &str = "COMPILED";
 const INTERACTIVE: &str = "INTERACTIVE";
 
-/// The implicit preprocessor symbol the compiler defines for a file of the
-/// given kind, before any project `DefineConstants` are layered on:
+/// Return the symbols that the compiler defines even for a file with no project.
 ///
-/// - a compiled `.fs` / `.fsi` → `COMPILED` (fsc, `Driver/fsc.fs`)
-/// - a `.fsx` / `.fsscript`    → `INTERACTIVE` (fsi)
-///
-/// `EDITING` is in neither. FCS's editor-facing parse and per-file check
-/// define it, but fsc and fsi do not, so code under `#if EDITING` is code the
-/// build never compiles, and the LSP reads the branches the build reads.
-///
-/// Public so the server's non-`file:` buffer fallback and the FCS
-/// differentials share it rather than hand-building their own set.
+/// An interactive script starts with `INTERACTIVE`. A compiled file starts with
+/// `COMPILED`. Neither compiler defines `EDITING`, so the server leaves it out too.
 pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
     HashSet::from([if is_script { INTERACTIVE } else { COMPILED }.to_string()])
 }
 
-/// The `#if` symbols a file is parsed under, and which names that set decides
-/// of the build's ([`Workspace::file_symbols`]).
+/// The symbols to use when parsing a file and the names whose definitions we know.
+///
+/// For example, a compiled file always has `COMPILED`. If project evaluation failed,
+/// we can still parse `#if COMPILED` but we can't tell which branch of `#if
+/// FEATURE_X` the build would choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSymbols {
-    /// The set the single-file paths parse under: the implicit symbols, and
-    /// a `Certain` verdict's `DefineConstants`. Where the verdict decides
-    /// less, the implicit symbols alone: a parse that asked only about
-    /// [`Self::decided`] names is the same under every set the verdict
-    /// admits, and one that asked about another is declined whatever it was
-    /// parsed under.
+    /// Parse the file with these symbols. This includes the project's
+    /// `DefineConstants` only when we know the full list.
     pub symbols: HashSet<String>,
-    /// Which names [`Self::symbols`] holds as the build holds them.
+    /// Check the names the parser actually queried against this set before using the
+    /// parse.
     pub decided: DecidedSymbols,
 }
 
-/// Which `#if` symbol names a file's set decides of the build's, from its
-/// project's served defines verdict (#1176).
+/// Which symbols can we classify as defined or undefined for this file?
+///
+/// This covers the file kind and the project's `DefineConstants`. It excludes symbols
+/// that SDK targets add at build time, such as `NET8_0_OR_GREATER`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// Every name the evaluation decides: the file has no project, so its set
-    /// is its kind's implicit one, or the project's served defines are
-    /// `Certain`, read as the project fold reads them
-    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
-    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
-    /// which a `Certain` list does not cover and neither reader models
-    /// (#1250).
+    /// We know the status of every name covered by project evaluation, or the file is
+    /// standalone and uses only its implicit symbols.
     Every,
-    /// Only these names, the file kind's implicit symbols, which the build
-    /// defines whatever its `DefineConstants` hold: the served defines are
-    /// unknown, or the project does not evaluate, so the build may define any
-    /// other name or not.
+    /// We can rely only on the implicit symbols listed here. Project evaluation
+    /// couldn't establish the remaining definitions.
     Only(HashSet<String>),
 }
 
 impl DecidedSymbols {
-    /// Whether a parse that asked about exactly `queried`
-    /// (`borzoi_cst::directives::Preprocessed::queried_symbols`) is the same
-    /// under every symbol set this admits: every name it asked about is one
-    /// this decides. A parse with no record (the parser panicked) is decided
-    /// only where every name is.
+    /// Can we trust every `#if` choice in this parse? Pass the names the preprocessor
+    /// queried. If parsing panicked and there is no record of the names, pass `None`.
+    /// Only [`Self::Every`] accepts that case.
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
@@ -143,7 +95,7 @@ impl DecidedSymbols {
         }
     }
 
-    /// Whether this decides `name`.
+    /// Do we know whether `name` is defined?
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
@@ -166,14 +118,15 @@ fn is_script_path(file: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("fsx"))
 }
 
-/// Lazy cache mapping owning-`.fsproj` path → evaluated [`ParsedProject`]
-/// (or `None` if evaluation failed). One instance lives in the LSP server
-/// state; it grows as the user opens files from new projects.
-/// A generation of [`Workspace`]'s project-evaluation cache; see
+/// A version of the workspace's project cache. See
 /// [`Workspace::projects_generation`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ProjectsGeneration(u64);
 
+/// Find projects, evaluate them on demand and reuse the results across requests.
+///
+/// Use [`Self::new`] to discover SDKs on this machine. [`Self::default`] supplies an
+/// empty environment for tests.
 pub struct Workspace {
     /// Keyed by [`ProjectId`], whose spelling is what was evaluated. The
     /// evaluation is `None` when it failed for any reason (IO, malformed
@@ -522,10 +475,8 @@ struct CachedEvaluation {
     validated_in: Option<u64>,
 }
 
-/// The identity of one cached evaluation (`CachedEvaluation::id`): what a
-/// value derived from an evaluation records, so that it can tell whether the
-/// evaluation it was derived from is the one the workspace serves now
-/// ([`Workspace::evaluation_id`]).
+/// Identifies a particular evaluation of a project. Compare IDs to check whether a
+/// cached result and the current project settings came from the same evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvaluationId(u64);
 
@@ -774,9 +725,8 @@ fn partition_reads<'r>(
     }
 }
 
-/// A watch event that has reached the workspace's checkers
-/// ([`Workspace::watch_event`]), under which the paths it names are hinted
-/// ([`Workspace::hint`]).
+/// A file watcher notification registered with [`Workspace::watch_event`]. Pass it to
+/// [`Workspace::hint`] along with the paths the client reported.
 #[derive(Debug)]
 #[must_use = "an event names its paths through `Workspace::hint`"]
 pub struct WatchEvent {
@@ -784,9 +734,8 @@ pub struct WatchEvent {
     listings: crate::read_checks::Event,
 }
 
-/// What a cached assembly env confirms before it is served again
-/// ([`Workspace::env_checks`], [`Workspace::confirm_env`]), and what a
-/// watch event must name to drop it at once ([`EnvChecks::named_by`]).
+/// The files and directories to check before reusing a project's assembly references.
+/// See [`Workspace::confirm_env`].
 #[derive(Debug)]
 pub struct EnvChecks {
     /// The [`ReadChecks`] the checks' witnesses belong to.
@@ -815,31 +764,19 @@ impl EnvChecks {
         self.exempt.iter().map(|check| check.read().path.clone())
     }
 
-    /// The reads confirmed before the env is served again.
+    /// The reads to confirm before reusing the references.
     pub fn reads(&self) -> impl Iterator<Item = &Read> {
         self.checks.iter().map(Check::read)
     }
 
-    /// Whether a watch event naming `path`, as spelt, names a file whose
-    /// stamp the env's resolution read: a DLL. What drops the env at once,
-    /// inside a generation or out of one, rather than at its next
-    /// confirmation. Correctness rests on that confirmation, not on this
-    /// match of spellings: an event, whatever path it names, puts every
-    /// whole-file read's stamp outside the installed contents in doubt, and
-    /// the next confirmation reads its file ([`ReadChecks`]); every other
-    /// read an event names is asked again ([`Workspace::hint`]); and an event
-    /// widens the confirmation to the installed contents
-    /// ([`Workspace::confirm_env`]).
+    /// Did resolving the references read a DLL at this exact path?
     pub fn named_by(&self, path: &Path) -> bool {
         self.stamped.contains(&path_key(path))
     }
 }
 
-/// What a value cached from reads of referenced assemblies' files (a PDB
-/// image) confirms before it is served again ([`Workspace::cache_checks`],
-/// [`Workspace::confirm_cache`]): every read, on [`Basis::Content`], so a
-/// whole-file read's stamp speaks for its bytes only until a watch event,
-/// after which its file is read again. It trusts no installed contents.
+/// The reads to confirm before reusing a cached value such as the debug information
+/// for an assembly. See [`Workspace::confirm_cache`].
 #[derive(Debug)]
 pub struct CacheChecks {
     /// The [`ReadChecks`] the checks belong to.
@@ -847,20 +784,15 @@ pub struct CacheChecks {
     checks: Vec<Check>,
 }
 
-/// The DLLs an env build may serve from the assembly cache by their paths
-/// ([`Workspace::installed_dlls`]): those inside an installed version under
-/// the dotnet root, whose contents the env's checks trust (D3's axiom)
-/// whenever a read shows the version, with no verdict to take. A package
-/// version's DLLs are never among them: those are served as the files a handle
-/// on the version's directory opens (`semantic::DllCache`), and trusted or
-/// confirmed by their contents as reads of those files are.
+/// Assemblies that [`Workspace::installed_dlls`] identified as part of an installed
+/// SDK or package version. The assembly cache can look these up by path.
 #[derive(Debug)]
 pub struct InstalledDlls {
     dlls: HashSet<PathBuf>,
 }
 
 impl InstalledDlls {
-    /// The DLLs the build may serve from the assembly cache.
+    /// The assemblies the cache can look up by path.
     pub fn dlls(&self) -> &HashSet<PathBuf> {
         &self.dlls
     }
@@ -948,11 +880,8 @@ struct ImmutableRoots {
     nuget: Vec<PathBuf>,
 }
 
-/// What the diagnostics computed for one `.fsproj` buffer read
-/// ([`Workspace::buffer_reads`]), carried with them to the message that
-/// sends them to the client: the checks confirmed in every generation once
-/// the client shows them, the installed contents trusted until a watch
-/// event, and the project generation they were computed under.
+/// The inputs used to compute diagnostics for one open `.fsproj`. Keep these with the
+/// diagnostics so the workspace can tell when the client needs an update.
 #[derive(Debug)]
 pub struct BufferReads {
     checks: Vec<Check>,
@@ -960,24 +889,20 @@ pub struct BufferReads {
     generation: ProjectsGeneration,
 }
 
-/// What the diagnostics in one message to the client read, for each
-/// `.fsproj` buffer they cover. Carried from the computation to the place the
-/// message is sent, where the workspace is told the client shows them
-/// ([`Workspace::show_buffer_diagnostics`]): diagnostics computed and never
-/// sent, as a stopped or cancelled request's or an abandoned sweep's, never
-/// reach it.
+/// The inputs to all the `.fsproj` diagnostics in a message. Record them with
+/// [`Workspace::show_buffer_diagnostics`] when the message reaches the client.
 #[derive(Debug, Default)]
 #[must_use = "the workspace must be shown what the diagnostics sent read"]
 pub struct ShownBuffers(Vec<(lsp_types::Uri, BufferReads)>);
 
 impl ShownBuffers {
-    /// The buffer at `uri`'s diagnostics, which read `reads`.
+    /// Record the inputs to the diagnostics for `uri`.
     pub fn one(uri: lsp_types::Uri, reads: BufferReads) -> Self {
         ShownBuffers(vec![(uri, reads)])
     }
 
-    /// `self`, then `other`: of two entries for one buffer, `other`'s is the
-    /// one the client shows.
+    /// Combine two sets of diagnostics in the order the client receives them. If both
+    /// cover the same buffer, `other` takes precedence.
     pub fn and(mut self, other: ShownBuffers) -> Self {
         self.0.extend(other.0);
         self
@@ -1408,43 +1333,26 @@ fn below_spelt<'p>(path: &'p [u8], prefix: &[u8]) -> Option<&'p [u8]> {
     rest.strip_prefix(b"/")
 }
 
-/// The workspace's served-TFM verdict for an entry project
-/// ([`Workspace::served_tfm_for_project`], fsproj 3.3d round 19). The
-/// assembly-env layer keys its assets-target selection on this, and the
-/// three states degrade differently — which is why the env consumes the
-/// tri-state rather than the [`Option`] projection
-/// ([`Workspace::target_framework_for_project`]):
+/// Which target framework can we use to select assembly references?
 ///
-/// - [`ServedTfm::Tfm`]: a trustworthy chosen TFM (caller-owned global,
-///   trusted body singular, or first-declared) — select exactly that
-///   assets target; a restore without it errors into the empty env rather
-///   than serving a different TFM's assemblies (plan E6).
-/// - [`ServedTfm::NoneDeclared`]: the project declares no TFM (or failed to
-///   evaluate) — the restore is the *only* evidence, so requiring a
-///   single-target restore and serving its sole target is sound.
-/// - [`ServedTfm::Untrusted`]: the evaluation's TFM exists but its
-///   provenance is untrusted. The evidence *conflicts*: an evaluated value
-///   we declined to serve, and a restore that may lag it (assets files are
-///   explicitly allowed to be stale). Nothing proves the real build's
-///   target — the sole-target fallback could fold an unrelated TFM's
-///   assemblies precisely when the declined guess was right — so the env
-///   serves nothing (D5: under-resolve, never wrong).
+/// If a project declares no target framework, we can use a restore with just one
+/// target. If a condition might have selected a different framework, even a single
+/// target could belong to the wrong build. In that case, omit the references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ServedTfm {
-    /// A trustworthy chosen TFM: select its assets target (E3/E6).
+    /// Use the assets for this target framework.
     Tfm(String),
-    /// No TFM declared (or evaluation failed): single-target-restore
-    /// fallback.
+    /// The project declares no framework or evaluation failed. Use a restore only if
+    /// it has a single target.
     NoneDeclared,
-    /// A TFM whose provenance is untrusted: serve no assemblies at all.
+    /// We can't verify the choice of target framework. Don't supply assembly
+    /// references.
     Untrusted,
 }
 
 impl ServedTfm {
-    /// The TFM string when one is trustworthily chosen, else `None` — the
-    /// shape consumers outside the assets-target selection want (e.g. the
-    /// producer-TFM recovery, which is merely *absent* rather than
-    /// dangerous under both TFM-less states).
+    /// Return the selected framework, if known. To decide whether a single restore
+    /// target is a safe fallback, match on [`ServedTfm`] instead.
     pub fn as_deref(&self) -> Option<&str> {
         match self {
             ServedTfm::Tfm(tfm) => Some(tfm),
@@ -1466,15 +1374,13 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    /// Construct a workspace whose SDK discovery uses the current
-    /// process environment ([`SdkDiscoveryEnv::from_process_env`]).
+    /// Create an empty project cache and discover SDKs using the process environment.
+    /// Call [`Self::ask_hostfxr_in`] before evaluating SDK projects.
     pub fn new() -> Self {
         Self::with_env(SdkDiscoveryEnv::from_process_env())
     }
 
-    /// Construct a workspace with an explicit SDK discovery environment.
-    /// Used by tests to avoid leaking host env vars into project
-    /// evaluation; production code should use [`Workspace::new`].
+    /// Create an empty project cache with the supplied SDK search paths.
     pub fn with_env(env: SdkDiscoveryEnv) -> Self {
         Self::with_env_and_extra_build_properties(env, HashMap::new())
     }
@@ -1508,19 +1414,14 @@ impl Workspace {
         }
     }
 
-    /// This workspace, its ownership walks ([`Self::owning_project`]) climbing
-    /// no higher than `ceiling`: they list `ceiling` and stop there, never
-    /// reading the directories above it. For a test whose tree sits in a
-    /// directory it does not own, such as the shared temporary directory,
-    /// where any process may leave a `.fsproj`: with `ceiling` the tree's
-    /// root, what the walks find depends only on the tree.
+    /// Stop the search for an owning project after checking `ceiling`. A test can set
+    /// this to the root of its temporary tree to ignore unrelated projects higher up.
     ///
-    /// Every file later asked about must lie under `ceiling`, spelt as
-    /// `ceiling` followed by plain names (the comparison is by components, not
-    /// through the file system): a walk for any other file panics, since it
-    /// would otherwise climb past the ceiling unnoticed. It is set before the
-    /// first walk lists a directory (it panics otherwise), inside a
-    /// generation or out of one, so no answer was read above it.
+    /// # Panics
+    ///
+    /// Set the limit before the first directory search. Every subsequent file path
+    /// must start with `ceiling` followed by ordinary path components. A different
+    /// spelling of the same directory can cause a panic.
     pub fn with_ownership_ceiling(mut self, ceiling: &Path) -> Self {
         assert!(
             self.dir_listings.next == 0,
@@ -1530,24 +1431,14 @@ impl Workspace {
         self
     }
 
-    /// The SDK discovery environment in use. Borrowed by the fsproj-buffer
-    /// diagnostic path (which needs to build its own `SdkDiscovery` for
-    /// the entry project) so it sees the same `$DOTNET_ROOT`/`$PATH` the
-    /// workspace's symbol resolution does. Without this accessor the
-    /// two paths could diverge — a workspace constructed via
-    /// [`Workspace::with_env`] for tests would still hit the host env
-    /// when the fsproj diagnostics fired.
+    /// The SDK search settings used for project evaluation.
     pub fn env(&self) -> &SdkDiscoveryEnv {
         &self.env
     }
 
-    /// Ask hostfxr through `asker` ([`crate::sdk_discovery::HostfxrHelper`]):
-    /// its helper is a binary of this build that dispatches the helper's
-    /// subcommand, which passes its own path. Every route that names one runs
-    /// this build's helper code (listed on
-    /// [`crate::sdk_discovery::HostfxrHelper`]), so which one is named, and
-    /// when, changes no answer. The asker counts its own asks
-    /// ([`crate::sdk_host::HostfxrAsker::asks`]); its owner reads them.
+    /// Use `asker` to check SDK choices with the .NET host. Configure this before
+    /// evaluating any SDK project. The helper must be a binary of this build that
+    /// understands the SDK helper commands, such as `borzoi`.
     pub fn ask_hostfxr_in(&mut self, asker: crate::sdk_host::HostfxrAsker) {
         self.hostfxr_at_begin = asker.counts();
         self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(asker);
@@ -1624,12 +1515,8 @@ impl Workspace {
         self.projects_generation.0 += 1;
     }
 
-    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
-    /// evaluated through `discovery`, to carry with them to the client: every
-    /// read but the installed contents the discovery's roots hold, by the
-    /// rule a cached evaluation follows (`Evaluation::checks_and_exempt`), is
-    /// confirmed in each generation once the client shows them
-    /// ([`Self::show_buffer_diagnostics`], [`Self::moved_buffer_diagnostics`]).
+    /// Record the inputs to diagnostics for an edited `.fsproj`. Keep this record
+    /// with the diagnostics until the client receives them.
     pub fn buffer_reads(
         &self,
         reads: &DatedReads,
@@ -1649,14 +1536,8 @@ impl Workspace {
         }
     }
 
-    /// A message carrying the diagnostics `shown` covers has been sent to the
-    /// client: what they read is now what the client's buffers' diagnostics
-    /// rest on, confirmed in every generation while each buffer is open
-    /// ([`Self::moved_buffer_diagnostics`]). A buffer's diagnostics computed
-    /// under an earlier project generation, as a sweep's step computes its
-    /// report's, are confirmed with the installed contents they trust at the
-    /// next confirmation, as after a watch event: one may have arrived since
-    /// they were computed.
+    /// Remember the diagnostics the client received so we can detect changes to their
+    /// inputs.
     pub fn show_buffer_diagnostics(&mut self, shown: ShownBuffers) {
         for (uri, reads) in shown.0 {
             let BufferReads {
@@ -1675,22 +1556,17 @@ impl Workspace {
         }
     }
 
-    /// Whether the client is shown diagnostics for some `.fsproj` buffer
-    /// whose reads are still to be confirmed
-    /// ([`Self::moved_buffer_diagnostics`]): without one, there is nothing
-    /// to confirm.
+    /// Are we tracking any `.fsproj` diagnostics currently visible to the client?
     pub fn holds_buffer_diagnostics(&self) -> bool {
         !self.buffers.is_empty()
     }
 
-    /// The `.fsproj` buffers among `open` whose diagnostics, as last sent to
-    /// the client, read something that has since moved, as of the open
-    /// generation: what the client shows for them is stale, and they are
-    /// owed fresh diagnostics. Each one returned is forgotten until fresh
-    /// diagnostics reach the client, and so is every buffer not in `open`.
-    /// A watch event since a buffer was last confirmed makes its
-    /// confirmation cover the installed contents it trusts too, as for a
-    /// cached evaluation. Outside a generation nothing is confirmed.
+    /// Return the open `.fsproj` buffers whose last published diagnostics need
+    /// updating. Forget closed buffers and the ones returned here until we publish
+    /// diagnostics for them again.
+    ///
+    /// Outside a generation, this only forgets closed buffers and returns an empty
+    /// list.
     pub fn moved_buffer_diagnostics(
         &mut self,
         open: &HashSet<lsp_types::Uri>,
@@ -1717,17 +1593,9 @@ impl Workspace {
         moved
     }
 
-    /// A watch event has arrived, whatever it names: every stamp of a
-    /// whole-file read the workspace's checkers confirm, outside the
-    /// installed contents, is in doubt until the file's bytes are read
-    /// again ([`ReadChecks::event`]), and every env's next confirmation
-    /// covers the installed contents it trusts
-    /// ([`Self::epoch`], [`Self::confirm_env`]). Every text and witness that
-    /// rests on a mount that is not known is in doubt too, those of `docs`, the
-    /// server's sources, among them ([`crate::vfs::DiskCache::event`]): each
-    /// mount is asked about once. What the event names is hinted under the one
-    /// returned
-    /// ([`Self::hint`]).
+    /// Register a watcher notification with the workspace and open documents, even if
+    /// no paths are available. Use the result with [`Self::hint`] for any paths the
+    /// notification named.
     pub fn watch_event(&self, docs: &Vfs) -> WatchEvent {
         let mounts = Mounts::default();
         let event = WatchEvent {
@@ -1738,18 +1606,14 @@ impl Workspace {
         event
     }
 
-    /// How many watch events have reached the workspace
-    /// ([`Self::watch_event`]): a value confirmed at one epoch has seen an
-    /// event since when the workspace's is later.
+    /// How many file watcher notifications has this workspace received?
     pub fn epoch(&self) -> Epoch {
         self.checker.epoch()
     }
 
-    /// The watch event `event` named `paths`: ask what the evaluations, the
-    /// envs and the ownership walks read at each again, whatever the stamps
-    /// say ([`ReadChecks::hint`]). Returns what the look
-    /// at the paths found, for the other caches of what the disk holds to be
-    /// judged by ([`crate::vfs::Vfs::hint`]).
+    /// Force a fresh check of the paths named in `event` even if their timestamps
+    /// haven't changed. Pass the result to other caches that read the same files,
+    /// including [`Vfs::hint`].
     pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) -> Named {
         let named = self.checker.look(paths);
         self.checker.hint(&event.checker, &named);
@@ -1757,36 +1621,21 @@ impl Workspace {
         named
     }
 
-    /// The identity of the evaluation of `project` the workspace serves now,
-    /// as last confirmed, without confirming it: `None` when none is cached.
-    /// A value derived from an evaluation records the identity it was
-    /// derived from, and stands only while this is it.
+    /// Which evaluation of `project` did we last confirm? Returns `None` if none is
+    /// cached. This doesn't check for changes on disk.
     pub fn evaluation_id(&self, project: &ProjectId) -> Option<EvaluationId> {
         self.projects.get(project).map(|cached| cached.id)
     }
 
-    /// Which generation of the project-evaluation cache lookups are served
-    /// from now. Two lookups observed under one generation read the same
-    /// on-disk project state — the cache is the only path to an evaluation,
-    /// and a generation ends whenever an evaluation it served is dropped (a
-    /// validation that finds its reads moved), whenever a file's owner it served
-    /// moves ([`Self::owning_project`]), and whenever a structural watch
-    /// event arrives ([`Self::note_structural_event`]) — so a consumer
-    /// accumulating facts across many lookups (the stepped
-    /// `workspace/diagnostic` sweep) checks it to know its facts are
-    /// mutually consistent.
+    /// The version of the project cache used for lookups. Check it again before
+    /// reusing a result that depends on which project owns a file.
     pub fn projects_generation(&self) -> ProjectsGeneration {
         self.projects_generation
     }
 
-    /// Start a dispatch-loop generation at time `now`
-    /// ([`crate::vfs`]): from now until [`Self::end_generation`], the first
-    /// lookup of each cached evaluation confirms its reads against the disk,
-    /// and every later lookup in the generation trusts that answer.
-    ///
-    /// Outside a generation (the server's work before its loop starts, and
-    /// code that drives the workspace directly, as unit tests do) a cached
-    /// evaluation is served as it is.
+    /// Start a batch of requests at `now`. We check cached inputs the first time a
+    /// request needs them in this batch, then share the checks until
+    /// [`Self::end_generation`].
     pub fn begin_generation(&mut self, now: Nanos) {
         self.checker.begin_generation(now);
         self.dir_listings.checks.begin_generation(now);
@@ -1795,9 +1644,8 @@ impl Workspace {
         self.hostfxr_at_begin = hostfxr_counts(&self.env);
     }
 
-    /// End the generation, returning what reading evaluations, finding the
-    /// projects that own files, confirming assembly envs and asking hostfxr
-    /// cost it.
+    /// End the current batch and return the work spent evaluating projects,
+    /// identifying file owners and checking cached inputs.
     pub fn end_generation(&mut self) -> WorkspaceCounts {
         let envs = self.env_counts.take();
         let now = hostfxr_counts(&self.env);
@@ -1824,17 +1672,13 @@ impl Workspace {
         checks.checker == self.checker.id()
     }
 
-    /// The open generation's number, or `None` between generations: a
-    /// value confirmed in it ([`Self::confirm_env`]) need not be confirmed
-    /// again until the next.
+    /// The current dispatch generation, or `None` between batches of requests.
     pub fn generation(&self) -> Option<u64> {
         self.checker.generation()
     }
 
-    /// Reads begin: an observer, dated by now, for a computation to read
-    /// through. What it read is what the functions that make checks take
-    /// ([`Self::env_checks`], [`Self::contents_checks`],
-    /// [`Self::cache_checks`], [`Self::buffer_reads`]).
+    /// Start recording which inputs a computation reads so we can check them before
+    /// reusing the result.
     pub fn reads_begin(&self) -> DatedObserver {
         ReadsBegan::now(&self.checker).observer()
     }
@@ -2095,19 +1939,7 @@ impl Workspace {
         evaluation.with(dotnet_root, package_folders)
     }
 
-    /// Whether every read `checks` names still gets its recorded answer, as
-    /// of the open generation: confirmed through the checker the
-    /// evaluations' reads are, so what both read is asked once. Outside a
-    /// generation nothing is confirmed, and an env is served as it is, as a
-    /// cached evaluation is. Inside one, checks this workspace did not make
-    /// never hold.
-    ///
-    /// `after_event`: a watch event has arrived since the env was last
-    /// confirmed, so the installed contents it trusts are confirmed too. An
-    /// installer never changes an installed version in place (D3), and a
-    /// watch event is what covers one that does; confirming them, rather
-    /// than matching the event's path to them, leaves the spelling the
-    /// event used (another case, a symlink, a separator) out of it.
+    /// Do the inputs to this assembly index still match the ones it was built from?
     pub fn confirm_env(&self, checks: &EnvChecks, after_event: bool) -> bool {
         if self.checker.generation().is_none() {
             return true;
@@ -2127,8 +1959,7 @@ impl Workspace {
         holds
     }
 
-    /// What a value computed from `reads` confirms before it is served again
-    /// ([`Self::confirm_cache`]).
+    /// Record which reads to check before reusing a cached value.
     pub fn cache_checks(&self, reads: &DatedReads) -> CacheChecks {
         let epoch = reads.began().epoch_in(&self.checker);
         CacheChecks {
@@ -2142,11 +1973,7 @@ impl Workspace {
         }
     }
 
-    /// Whether every read `checks` names still gets its recorded answer,
-    /// confirmed through the checker the evaluations' reads are, inside a
-    /// generation or out of one. Checks this workspace did not make never
-    /// hold. What confirming them costs a generation counts as confirming
-    /// envs.
+    /// Do the files used to compute this cached result still give the same answers?
     pub fn confirm_cache(&self, checks: &CacheChecks) -> bool {
         if checks.checker != self.checker.id() {
             return false;
@@ -2195,20 +2022,9 @@ impl Workspace {
         }
     }
 
-    /// The target framework the project at `project_path` was evaluated
-    /// under, or `None` when it declares no TFM or failed to evaluate. This
-    /// is the **single source of truth** for the served-TFM policy (fsproj
-    /// 3.3c, plan E5): the parse side agrees by construction (the evaluation
-    /// itself was seeded with this value), and the assembly env must key its
-    /// assets-target selection on it so a project's files are never parsed
-    /// under one TFM's defines while its types resolve against another TFM's
-    /// assemblies.
-    ///
-    /// A TFM whose provenance is untrusted reads as `None` here; consumers
-    /// that must distinguish that decline from "no TFM declared" (the
-    /// assembly-env layer — the two degrade differently) use
-    /// [`Workspace::served_tfm_for_project`] instead, of which this is the
-    /// two-state projection.
+    /// Return the target framework if we know which one the build uses. Use
+    /// [`Self::served_tfm_for_project`] to decide what to do when this returns
+    /// `None`.
     pub fn target_framework_for_project(&mut self, project_path: &Path) -> Option<String> {
         match self.served_tfm_for_project(project_path) {
             ServedTfm::Tfm(tfm) => Some(tfm),
@@ -2216,44 +2032,20 @@ impl Workspace {
         }
     }
 
-    /// The target framework the project's evaluation actually **ran under** —
-    /// the one its `DefineConstants` and Compile items came from.
+    /// Which target framework did we use to evaluate `DefineConstants` and the list
+    /// of files to compile? Use this for diagnostics on a `.fsproj` buffer.
     ///
-    /// Distinct from [`Workspace::served_tfm_for_project`], and the distinction
-    /// is load-bearing. That one answers "may the *assembly env* key assets
-    /// selection on this?", and declines an untrusted TFM outright; this one
-    /// answers "which inner build did we parse?", which has an answer even
-    /// then, because the parse still had to pick something (the untrusted arm
-    /// keeps pass 1, with every TFM-derived conclusion withheld). The
-    /// two agree whenever the verdict is [`ServedTfm::Tfm`].
-    ///
-    /// This is the currency the *parse-side* coherence invariant is stated in
-    /// (plan E7): the `.fsproj`-buffer diagnostics must describe this
-    /// evaluation, not the publish-side verdict — see
-    /// `buffer_diagnostics_follow_the_workspace_parsed_tfm`.
+    /// A condition we couldn't evaluate can leave us unsure whether the real build
+    /// uses the same framework. For assembly references, use
+    /// [`Self::served_tfm_for_project`].
     pub fn parsed_tfm_for_project(&mut self, project_path: &Path) -> Option<String> {
         self.evaluated(project_path)
             .and_then(|e| e.chosen_tfm.clone())
     }
 
-    /// The full served-TFM verdict for the project at `project_path` — the
-    /// input the assembly-env layer keys its assets-target selection on
-    /// (fsproj 3.3d round 19). [`ServedTfm`] documents the three states and
-    /// their degradation semantics; the untrusted arm exists because the
-    /// real build may select a different TFM than the evaluated one
-    /// (`EvaluatedProject::tfm_untrusted` — a body `TargetFramework` written
-    /// under a gate the evaluator couldn't pin), so serving the evaluated
-    /// value would let the env pick that TFM's assets target on trust (and
-    /// seed the whole producer-TFM recovery from it). A caller-supplied
-    /// non-empty `TargetFramework` global is immune — the caller owns the
-    /// choice and its value needs no provenance, the same ordering
-    /// `resolve_node_uncached` applies to graph nodes.
-    ///
-    /// Coherence with the parses survives observably: any parse input that
-    /// leans on the untrusted `TargetFramework` has already flipped its own
-    /// uncertainty flag: `items_uncertain` refuses the fold outright, and
-    /// `define_constants_uncertain` refuses it where a file asks about a symbol
-    /// that leaves undecided, so a fold has the same parses either way.
+    /// Choose the target framework for looking up assembly references in
+    /// `project.assets.json`. If evaluating a condition could change that choice,
+    /// [`ServedTfm::Untrusted`] tells the caller to withhold references.
     pub fn served_tfm_for_project(&mut self, project_path: &Path) -> ServedTfm {
         let caller_owns_tfm = caller_owns_target_framework(&self.extra_build_properties);
         match self.evaluated(project_path) {
@@ -2279,28 +2071,13 @@ impl Workspace {
         }
     }
 
-    /// The dotnet **install root** (the directory containing `sdk/` and
-    /// `packs/`) that the SDK the fsproj evaluator resolved for this project
-    /// really lies in. The semantic layer's assembly env looks up framework
-    /// packs under it, so it must be the install the project really built
-    /// against: a build finds them beside its SDK (`$(NetCoreTargetingPackRoot)`),
-    /// which a link can lead to from the root the build is started from
-    /// ([`crate::sdk_discovery::HostLauncher`]).
+    /// Find the .NET installation containing the SDK used to evaluate this project.
+    /// Look for framework packs under its `packs/` directory. A `global.json` can
+    /// list several installations, so the first SDK on the machine may give the wrong
+    /// packs.
     ///
-    /// **Single source of truth.** Evaluating the project records the install
-    /// root of the SDK its `<Project Sdk=...>` resolved to (the cached
-    /// `EvaluatedProject::sdk_install_root`); we return that recorded root
-    /// rather than re-deriving one. Re-deriving — probing a bare
-    /// `Microsoft.NET.Sdk` — is what the old implementation did, and in a
-    /// multi-root `global.json` `sdk.paths` workspace it can land on a
-    /// *different* root than the project's actual SDK (a differently-named or
-    /// differently-versioned SDK living under another root), silently pointing
-    /// framework resolution at the wrong install.
-    ///
-    /// Falls back to `probe_dotnet_root` only when evaluation recorded no SDK
-    /// — a project with no `<Project Sdk=...>`, or one whose resolver was
-    /// disabled / failed (offline, no `$DOTNET_ROOT`). `None` when even the
-    /// fallback can't name a root.
+    /// If evaluation recorded no SDK, try the default SDK search. Return `None` if
+    /// that also fails.
     pub fn dotnet_root_for_project(&mut self, project_path: &Path) -> Option<PathBuf> {
         self.dotnet_root_and_reads_for_project(project_path).0
     }
@@ -2360,30 +2137,18 @@ impl Workspace {
         disc.roots().first().cloned()
     }
 
-    /// The active preprocessor symbol set for `file`.
+    /// Return the symbols to define when parsing `file`. A standalone script gets
+    /// `INTERACTIVE`. A project that explicitly compiles a script gives it `COMPILED`
+    /// and the project's defines, just like an `.fs` file.
     ///
-    /// - A script (`.fsx`) gets the script implicit set (`INTERACTIVE`) —
-    ///   FCS resolves scripts by extension and applies no sibling
-    ///   project's options — *unless* a project **conclusively** compiles it
-    ///   (an explicit `<Compile Include="…fsx">`, which the SDK never globs), in
-    ///   which case it gets that project's compiled set. Mere proximity to an
-    ///   `.fsproj` does not count: `owning_project`'s nearest-ancestor fallback
-    ///   would otherwise claim a standalone script.
-    /// - A compiled file (`.fs`/`.fsi`) under a project gets that project's set
-    ///   ([`Self::symbols_for_project`]): `COMPILED` plus its
-    ///   `$(DefineConstants)` (best-effort, so a not-yet-listed `.fs` still
-    ///   picks up the nearest project's defines). An orphan compiled file, or
-    ///   one whose owning `.fsproj` failed to evaluate, gets the compiled base.
+    /// If the project settings are uncertain, this only returns the implicit symbols.
+    /// Use [`Self::file_symbols`] to check which `#if` choices you can rely on.
     pub fn symbols_for(&mut self, file: &Path) -> HashSet<String> {
         self.file_symbols(file).symbols
     }
 
-    /// [`Self::symbols_for`], with which names it decides of the build's
-    /// ([`FileSymbols`]): one resolution, so the set and its decision come
-    /// from the same project. A file served standalone decides every name.
-    /// Which project a file is served under is this resolution's guess where
-    /// the ownership walk cannot conclude (#1248); the decision is that
-    /// project's defines verdict.
+    /// Get the symbols for parsing `file` and the names whose definitions we know,
+    /// both from the same evaluation.
     pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
             if let Some(project_path) = self.compiling_project(file) {
@@ -2403,21 +2168,9 @@ impl Workspace {
         }
     }
 
-    /// The project whose *declines* affect `file` — what
-    /// [`crate::project_deferral`] reports on.
-    ///
-    /// Looser than [`Self::compiling_project`], and deliberately: that one asks
-    /// "may I serve this script under the project's settings?", which needs a
-    /// conclusive `Member`. This asks "will the handlers try to serve this file
-    /// through that project, and could they fail?" — and they will, for anything
-    /// the ancestor walk selects. The one exclusion is a definite `NotMember`
-    /// for a script, which is a standalone `.fsx` sitting under an unrelated
-    /// `.fsproj`: telling it that project's problems would be nonsense.
-    ///
-    /// An *inconclusive* membership (`Unknown`, from an `items_uncertain`
-    /// project) therefore stays in scope. That is exactly the case where the
-    /// handlers do select the project and `build_parses` then refuses on the
-    /// same uncertainty, so it is the case that most needs explaining.
+    /// Which project's problems might explain why the server can't answer a request
+    /// about `file`? Include a project when we can't tell whether it compiles a
+    /// script. Exclude it when we know the script is standalone.
     pub fn reporting_project(&mut self, file: &Path) -> Option<PathBuf> {
         let project_path = self.owning_project(file)?;
         if is_script_path(file)
@@ -2428,21 +2181,9 @@ impl Workspace {
         Some(project_path)
     }
 
-    /// The project whose settings `file` is served under, or `None` when it is
-    /// served standalone.
-    ///
-    /// This is [`Self::owning_project`] with the **script guard**: a `.fsx` is
-    /// claimed only by a project that *conclusively* compiles it (an explicit
-    /// `<Compile Include="…fsx">`, which the SDK never globs). Mere proximity
-    /// does not count — `owning_project`'s nearest-ancestor fallback would
-    /// otherwise hand a standalone script to whichever `.fsproj` happens to sit
-    /// up-tree, and then serve it that project's defines, its language version,
-    /// and (via [`crate::project_deferral`]) *its* problems, none of which have
-    /// anything to do with the script.
-    ///
-    /// Every caller that answers "what does this file belong to?" should use
-    /// this rather than `owning_project`, which answers the narrower "which
-    /// project's directory encloses it?".
+    /// Find the project whose settings apply to `file`. A script uses project
+    /// settings only if we know the project compiles it. Return `None` for a
+    /// standalone file.
     pub fn compiling_project(&mut self, file: &Path) -> Option<PathBuf> {
         let project_path = self.owning_project(file)?;
         if is_script_path(file)
@@ -2453,30 +2194,16 @@ impl Workspace {
         Some(project_path)
     }
 
-    /// [`Self::symbols_for`], refined by a *linking project* the caller knows
-    /// enumerates `file` in its `<Compile>` list (the `workspace/diagnostic`
-    /// sweep reads each file out of a project it has just evaluated, so the
-    /// owner is in hand even when `file` sits outside the project's directory
-    /// and [`Self::owning_project`]'s ancestor walk cannot find it).
-    ///
-    /// Precedence:
-    ///
-    /// 1. A **conclusive ancestor owner** (a Member verdict from the walk)
-    ///    wins, so the answer agrees with plain [`Self::symbols_for`] — and
-    ///    with `textDocument/diagnostic` — wherever that already resolves
-    ///    ownership.
-    /// 2. Otherwise, a **conclusive membership in `linking_project`** wins:
-    ///    its evaluated `<Compile>` list contains `file` and is trustworthy
-    ///    (`!items_uncertain`), so its `DefineConstants` govern. An uncertain
-    ///    or failed evaluation proves nothing (the listed item may be stale
-    ///    under an unapplied `<Compile Remove>`) and donates nothing.
-    /// 3. Otherwise, fall back to [`Self::symbols_for`]'s heuristic exactly.
+    /// Choose symbols for a file a project may link to from another directory. A
+    /// project in an ancestor directory that definitely compiles the file takes
+    /// precedence. Otherwise use `linking_project` if it definitely compiles the
+    /// file, then fall back to [`Self::symbols_for`].
     pub fn symbols_for_linked(&mut self, file: &Path, linking_project: &Path) -> HashSet<String> {
         self.file_symbols_linked(file, linking_project).symbols
     }
 
-    /// [`Self::symbols_for_linked`], with which names it decides
-    /// ([`FileSymbols`]).
+    /// Like [`Self::symbols_for_linked`], but also report which symbol definitions we
+    /// know.
     pub fn file_symbols_linked(&mut self, file: &Path, linking_project: &Path) -> FileSymbols {
         match self.linked_owner(file, linking_project) {
             Some(project_path) => self.file_symbols_for_project(&project_path),
@@ -2484,10 +2211,8 @@ impl Workspace {
         }
     }
 
-    /// [`Self::lang_version_for`], refined by a linking project — the same
-    /// precedence as [`Self::symbols_for_linked`], so a linked file's `#if`
-    /// branches and its language-version feature gates come from the same
-    /// project.
+    /// Choose the language version for a linked file using the same project as
+    /// [`Self::symbols_for_linked`].
     pub fn lang_version_for_linked(
         &mut self,
         file: &Path,
@@ -2516,26 +2241,14 @@ impl Workspace {
             .then(|| linking_project.to_path_buf())
     }
 
-    /// The active preprocessor symbol set for the project at `project_path` —
-    /// `{COMPILED} ∪ DefineConstants`. Cached the same way
-    /// [`Self::symbols_for`] is. Returns the implicit `{COMPILED}` set
-    /// when the project failed to evaluate.
-    ///
-    /// `<Compile>` items are compiled `.fs`/`.fsi`, never scripts, so the base
-    /// is the non-script implicit set.
-    ///
-    /// Used by the single-file paths, which parse under the implicit symbols
-    /// alone where the verdict is unknown, and answer only for a parse that
-    /// asked about no name the verdict leaves undecided
-    /// ([`Self::file_symbols_for_project`]), as the project fold does
-    /// (`semantic::ParseInputs::of`).
+    /// Return `COMPILED` plus the project's `DefineConstants` if we know them. If the
+    /// list is uncertain or evaluation failed, return just `COMPILED`.
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
         self.file_symbols_for_project(project_path).symbols
     }
 
-    /// [`Self::symbols_for_project`], with which names it decides: every name
-    /// where the served defines are `Certain`, and otherwise only the implicit
-    /// ones ([`DecidedSymbols`]).
+    /// Return the project's symbols and which names we can rely on. When the
+    /// project's defines are uncertain, the only name we know is `COMPILED`.
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
@@ -2555,18 +2268,8 @@ impl Workspace {
         FileSymbols { symbols, decided }
     }
 
-    /// The F# language version for `file`, mirroring [`Self::symbols_for`]: a
-    /// file with an owning project gets that project's version
-    /// ([`Self::lang_version_for_project`]); an orphan — no owning project, or a
-    /// standalone script — gets [`LanguageVersion::Preview`] (every feature on).
-    ///
-    /// The orphan default is deliberately the *permissive* one: with no project
-    /// context we cannot know the intended version, so we decline to guess-flag
-    /// (e.g. report a spurious `#elif` feature error on a scratch buffer). A file
-    /// that *does* resolve to a project, by contrast, gets that project's version
-    /// — defaulting to its compiler's default when the project sets none (F# 10.0
-    /// for SDK 10), which correctly flags an `#elif` in a project that never
-    /// opted into F# 11.
+    /// Which F# language version should we use for `file`? Use its project's version
+    /// or [`LanguageVersion::Preview`] for a standalone file.
     pub fn lang_version_for(&mut self, file: &Path) -> LanguageVersion {
         if is_script_path(file) {
             if let Some(project_path) = self.owning_project(file)
@@ -2589,11 +2292,8 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
-    /// The SDK whose F# compiler builds the project at `project_path`
-    /// ([`crate::sdk_language::project_compiler`]), or `None` when it cannot be said
-    /// or the project failed to evaluate. With
-    /// [`SdkLanguageFacts::for_sdk`](crate::sdk_language::SdkLanguageFacts::for_sdk)
-    /// it says what that compiler makes of each language version.
+    /// Which SDK supplies the project's F# compiler? Return `None` if the project
+    /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
         self.evaluated(project_path)?
             .compiler
@@ -2601,13 +2301,7 @@ impl Workspace {
             .map(|c| c.sdk.clone())
     }
 
-    /// The oldest language version the compiler that builds the project at
-    /// `project_path` checks a file at
-    /// ([`checked_floor`](crate::sdk_language::checked_floor)):
-    /// [`LanguageVersion::MIN`] unless that compiler is known, has a graded row
-    /// and keeps its floor in the build's environment, and the build switches
-    /// no language feature apart from the version. A project that failed to
-    /// evaluate has no known compiler.
+    /// What's the oldest F# language version the project's compiler might use?
     pub fn compiler_floor_for_project(&mut self, project_path: &Path) -> LanguageVersion {
         self.evaluated(project_path)
             .map_or(LanguageVersion::MIN, |evaluated| {
@@ -2615,40 +2309,8 @@ impl Workspace {
             })
     }
 
-    /// The language version the project at `project_path` parses at, and
-    /// whether its compiler refuses it ([`LangVersionSelection::of`]). The
-    /// evaluated `<LangVersion>` is read the way the compiler of the project's
-    /// resolved SDK reads it ([`crate::sdk_language`]): an unset value is that
-    /// compiler's default, and a value it refuses (FS3880, FS0246) is a
-    /// [`LangVersionSelection::refusal`]. Where the compiler is unknown, the
-    /// value is read the pinned compiler's way, and an unset or unrecognised
-    /// value falls back to [`LanguageVersion::DEFAULT`] (an unrecognised one is
-    /// logged). A project that failed to evaluate also yields `DEFAULT`.
-    ///
-    /// **Provenance is deliberately not consulted here** (unlike
-    /// [`Workspace::served_tfm_for_project`], 3.3d round 19): an untrusted
-    /// `LangVersion` has no safe fallback to decline *to*. No version is
-    /// uniformly permissive — `Preview` raises the strict-indentation and
-    /// invalid-decls-in-types severities
-    /// (`StrictIndentation` / `ErrorOnInvalidDeclsInTypeDefinitions`, see
-    /// [`LanguageFeature`](borzoi_cst::language_version::LanguageFeature)), and
-    /// `DEFAULT` discards
-    /// an evaluated value that is still the best single guess (the gate the
-    /// walker couldn't pin usually *does* run). Untrusted provenance is the
-    /// exception rather than the rule: an ordinary SDK project's is trusted,
-    /// because the SDK's own `LangVersion` writes sit under gates the walker
-    /// decides (`sdk_project_fold_e2e::ordinary_sdk_projects_have_trusted_langversion_provenance`),
-    /// so it marks a project whose own (or imported) write sits under a gate
-    /// the walker cannot pin. The version does shape the *token
-    /// stream* (the lex-filter's `relaxWhitespace2` pops at F# 6 and its
-    /// strict-indentation push decision at F# 8); the cross-file fold
-    /// covers that exactly, refusing only a doubted version
-    /// ([`LangVersionDoubt`](crate::sdk_language::LangVersionDoubt): untrusted
-    /// provenance, a refusal or a feature switch) × a file
-    /// whose parse shape provably depends on the version
-    /// (`Parse::shape_depends_on_language_version` in `build_parses`), while
-    /// this accessor keeps serving the best-guess value to the single-file
-    /// surface.
+    /// Choose the version to parse with and report whether the compiler rejects the
+    /// project's `LangVersion`.
     pub fn lang_version_selection(&mut self, project_path: &Path) -> LangVersionSelection {
         let Some(evaluated) = self.evaluated(project_path) else {
             return LangVersionSelection {
@@ -2672,67 +2334,20 @@ impl Workspace {
         selection
     }
 
-    /// The `.fsproj` that owns `file`, preferring **membership over
-    /// proximity**. Climb `file`'s ancestor directories nearest-first; the
-    /// first project whose evaluated `<Compile>` list contains `file` wins, so
-    /// a project higher up that *links* a lower file (e.g.
-    /// `<Compile Include="src/sub/Foo.fs"/>` in a repo-root project) can claim
-    /// it when the nearer directory's project does not list it. When several
-    /// ancestor projects list `file` (rare), the closest one wins.
+    /// Search the file's parent directories for a project that compiles it. For
+    /// instance, if `src/App.fsproj` excludes `src/Shared.fs` but `Lib.fsproj` in the
+    /// parent directory includes it, choose `Lib.fsproj`.
     ///
-    /// Membership is only *conclusive* for a project that evaluated
-    /// **completely**. A project we could only evaluate partially (unresolved
-    /// SDK/imports, `TargetFramework`-gated items, …) or not at all yields
-    /// `Membership::Unknown`: its `items` list is unreliable in both directions
-    /// (a real item may have been dropped, and a listed one may be stale), so
-    /// it neither proves nor disproves ownership. We never climb past a
-    /// directory holding such a project to hand ownership to a farther one,
-    /// nor let its listed items claim the file — we stop and fall back to
-    /// `find_owning_project`'s nearest-ancestor, alphabetically-first rule,
-    /// exactly as the pre-refinement heuristic would.
-    ///
-    /// When no ancestor project conclusively lists `file` (e.g. a brand-new
-    /// file not yet added to its project), the same fallback applies. This
-    /// therefore only ever *refines* the heuristic's pick — it never returns
-    /// `None` where the heuristic returned `Some`.
-    ///
-    /// The climb stops at the first listing (or inconclusive) directory, so
-    /// the common case (a file its own project lists) reads no further than
-    /// that project; only a file every ancestor *completely* excludes pays the
-    /// full walk to the filesystem root. Evaluations populate the project
-    /// cache as a side effect, so the immediate `symbols_for` follow-up is a
-    /// cache hit.
-    ///
-    /// Inside a generation the answer is remembered per file, with the
-    /// listings the walk read and the evaluations it consulted
-    /// (`docs/incremental-lsp-plan.md`, D4). The first ask in each later
-    /// generation confirms it: every listing by its directory's stamp
-    /// ([`ReadChecks::list`]), and every consulted evaluation by its own
-    /// validation and its identity. One that moved is walked again, and a
-    /// walk that finds another owner than before ends the
-    /// [`Self::projects_generation`], since what was derived from the old
-    /// owner (what the client is shown for the file) is stale. Outside a
-    /// generation every ask walks.
-    ///
-    /// Out of scope: a project that links `file` but is *not* an ancestor
-    /// directory (a sibling linking a shared file). Closing it *in general*
-    /// needs a workspace-wide project index, which was explored and shelved
-    /// (`docs/workspace-index-plan.md` has the post-mortem and the current
-    /// status). Where a caller already holds the linking project in hand —
-    /// the `workspace/diagnostic` sweep, which enumerates each file from a
-    /// just-evaluated project — [`Self::symbols_for_linked`] refines the
-    /// answer; every other path degrades such a file to the implicit symbol
-    /// set for its kind.
+    /// If membership is uncertain or no project lists the file, choose the first
+    /// project alphabetically in the nearest directory with a project. Return `None`
+    /// if there is no such directory. To apply a project's settings to a script, use
+    /// [`Self::compiling_project`].
     pub fn owning_project(&mut self, file: &Path) -> Option<PathBuf> {
         never_superseded(self.owning_project_watched(file, &Watch::unwatched()))
     }
 
-    /// [`Self::owning_project`], stopping at a checkpoint before each
-    /// evaluation it may run (each project a remembered answer consulted,
-    /// each candidate the walk weighs) once `watch` sees a notification
-    /// ([`crate::inbox`]). The evaluations run by then stay cached; a
-    /// remembered answer the walk was replacing is kept, so the next walk
-    /// still notices the owner moved.
+    /// Look for an owning project, stopping before the next evaluation if `watch`
+    /// sees a notification. Evaluations already completed stay in the cache.
     pub fn owning_project_watched(
         &mut self,
         file: &Path,
@@ -2873,38 +2488,26 @@ impl Workspace {
         })
     }
 
-    /// The evaluated project at `project_path`, lazily computed and cached
-    /// (keyed by [`ProjectId`]). `None` when evaluation failed; the
-    /// failure is cached too, so we don't re-read on every keystroke.
+    /// Evaluate a project on demand and cache the result. Return `None` if evaluation
+    /// fails.
     pub fn project(&mut self, project_path: &Path) -> Option<&ParsedProject> {
         self.evaluated(project_path).map(|e| &e.parsed)
     }
 
-    /// Everything the LSP's per-project decline decisions read, as one value —
-    /// see [`ProjectEvaluation`]. This is the *only* supported way to build one:
-    /// assembling it by hand from [`Self::project`] loses `not_an_inner_build`,
-    /// and a capability declined on a fact the explainer cannot see is a
-    /// capability that goes away silently.
+    /// Return the evaluation together with any uncertainty that limits what the
+    /// server can answer about this project.
     pub fn project_evaluation(&mut self, project_path: &Path) -> ProjectEvaluation<'_> {
         self.project_evaluation_of(&ProjectId::new(project_path))
     }
 
-    /// [`Self::project_evaluation`] for a project already identified. The
-    /// deferral refresh runs after every dispatched message and already holds
-    /// [`ProjectId`]s, so re-deriving them would be pure cost there.
+    /// Like [`Self::project_evaluation`] when the caller already has the project's
+    /// ID.
     pub fn project_evaluation_of(&mut self, project: &ProjectId) -> ProjectEvaluation<'_> {
         self.validate(project);
         self.project_evaluation_as_last_confirmed(project)
     }
 
-    /// [`Self::project_evaluation_of`] without confirming a cached evaluation
-    /// for the open generation: what the last generation that read it found.
-    ///
-    /// For the deferral refresh, which runs after every dispatched message: a
-    /// message that read the project has confirmed it already, and one that
-    /// did not (a `didChange`, a refresh reply) would otherwise pay a
-    /// validation for a report. A report built on a project whose files moved
-    /// unwatched is corrected by the next message that reads the project.
+    /// Read the last confirmed evaluation without checking its inputs again.
     pub fn project_evaluation_as_last_confirmed(
         &mut self,
         project: &ProjectId,
@@ -2912,10 +2515,8 @@ impl Workspace {
         self.project_evaluation_and_id_as_last_confirmed(project).0
     }
 
-    /// [`Self::project_evaluation_as_last_confirmed`], with the identity of
-    /// the evaluation it describes ([`Self::evaluation_id`]): what a value
-    /// derived from an evaluation is checked against before it is reported
-    /// beside it.
+    /// Read the last confirmed evaluation and its ID without checking its inputs
+    /// again.
     pub fn project_evaluation_and_id_as_last_confirmed(
         &mut self,
         project: &ProjectId,
@@ -3030,34 +2631,9 @@ impl Workspace {
         }
     }
 
-    /// The transitive inter-project dependency graph rooted at `entry` (an F#
-    /// project), built from each project's resolved `<ProjectReference>` items.
-    /// See [`crate::project_graph`] for the graph shape and traversal rules
-    /// (recurse only through `.fsproj`; `.csproj` is a terminal boundary owned
-    /// by the C# sidecar).
-    ///
-    /// **Evaluates every node fresh and leaves the project cache untouched**,
-    /// except that the entry reads its cached evaluation when this
-    /// generation has confirmed it (the same evaluation, already shown
-    /// current). Unlike [`Workspace::project`], this does not populate
-    /// `Workspace.projects`; every other node is parsed from disk via
-    /// `evaluate_project`. That is load-bearing for its consumer, the `.fsproj`
-    /// reference-cycle diagnostics:
-    /// - **No pinning.** A `.fsproj` diagnostic must not pin the project cache —
-    ///   there is no file-watch guarantee, so a cached evaluation could later be
-    ///   served stale to `.fs` diagnostics (see
-    ///   `fsproj_sync_does_not_pin_the_project_cache`). Building the graph
-    ///   off-cache keeps that invariant.
-    /// - **Freshness.** The graph must reflect current disk so it can't disagree
-    ///   with the buffer-derived reference diagnostics. The consumer only builds
-    ///   it when the entry buffer matches disk, so a fresh disk read of the
-    ///   entry equals the buffer.
-    ///
-    /// Re-evaluating the closure on each call is acceptable: cycle diagnostics
-    /// fire only on `.fsproj` open/change/pull, not per source keystroke.
-    ///
-    /// Every query the walk makes is recorded in `observer`, which the
-    /// `.fsproj` buffer's diagnostics confirm while the buffer is open.
+    /// Find projects reachable from the F# project `entry` and record the inputs in
+    /// `observer`. Use this for project diagnostics before a restore. If a reference
+    /// depends on an unknown target framework, we can't safely follow it.
     pub fn project_graph(&self, entry: &Path, observer: &DatedObserver) -> ProjectGraph {
         self.project_graph_impl(
             entry,
@@ -3067,30 +2643,13 @@ impl Workspace {
         )
     }
 
-    /// [`Workspace::project_graph`] with each node's evaluation seeded by the
-    /// producer TFM NuGet's restore selected for it. `producer_tfms` is keyed
-    /// by **canonicalised** project path (the shape
-    /// [`crate::project_assets::resolve_transitive_project_tfms`] — and the
-    /// semantic layer's recovery on top of it — produces); the map is
-    /// best-effort (empty before a restore).
+    /// Follow project references using the target framework that restore selected for
+    /// each dependency. Key `producer_tfms` by canonical project path. It can be
+    /// empty before the first restore.
     ///
-    /// Seeding matters when a multi-targeted dependency gates a
-    /// `<ProjectReference>` on `$(TargetFramework)`: the real build evaluates
-    /// that condition in an inner pass under the TFM its *consumer* selected,
-    /// so walking the node under a guessed TFM could follow an edge the build
-    /// wouldn't (or miss one it would). This walk therefore maintains the
-    /// invariant that **no edge whose presence depends on an unknown TFM
-    /// choice is followed**: a multi-targeted node the map doesn't cover
-    /// keeps only its TFM-invariant edges
-    /// (`GraphWalkPurpose::CompileClosure`). The env fold — whose
-    /// reference set is pinned against MSBuild's — is the consumer; the
-    /// `.fsproj` cycle diagnostics walk [`Workspace::project_graph`], unseeded
-    /// (they predate any restore), which keeps the same TFM-invariant edges.
-    ///
-    /// Every query the walk makes is recorded in `observer`: its own probes,
-    /// the read set of each node it evaluates, and, for the entry when this
-    /// generation has confirmed its cached evaluation, the reads that
-    /// confirm it (its read set less the contents of installed versions).
+    /// For example, a library might reference a second library only when targeting
+    /// `net8.0`. If we don't know which target the build picked, omit that
+    /// conditional reference. Record the inputs to the walk in `observer`.
     pub fn project_graph_with_producer_tfms(
         &self,
         entry: &Path,
@@ -10299,8 +9858,7 @@ mod tests {
         ///   (`MSBuildSDKsPath`);
         /// - an `sdk` entry whose name the host reads as a version discovery
         ///   does not model;
-        /// - a `msbuild-sdks` pin where the global packages folder cannot be
-        ///   said (no home);
+        /// - a `msbuild-sdks` pin with no home directory to locate NuGet settings;
         /// - a `msbuild-sdks` pin the folder does not hold, under a root
         ///   whose SDK does not ship `Microsoft.NET.Sdk`, so NuGet's folder
         ///   is the only source.
@@ -10354,7 +9912,11 @@ mod tests {
             let tmp = TempDir::new().unwrap();
             let (dotnet, proj) = layout(tmp.path(), "Microsoft.NET.Sdk");
             pin(tmp.path());
-            declines(hermetic_env(dotnet), &proj, "cannot be said");
+            declines(
+                hermetic_env(dotnet),
+                &proj,
+                "cannot locate NuGet's global packages folder",
+            );
 
             let tmp = TempDir::new().unwrap();
             let (dotnet, proj) = layout(tmp.path(), "Other.Sdk");

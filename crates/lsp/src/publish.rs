@@ -1,30 +1,10 @@
-//! Pure planning for `textDocument/publishDiagnostics` across files.
+//! Plan the notifications to send to clients that receive push diagnostics. Each
+//! notification replaces all diagnostics for one URI. Send even an empty list to
+//! clear old errors.
 //!
-//! `publishDiagnostics` is per-URI and *stateful*: the client shows the last
-//! set the server published for each URI, so every URI we ever squiggle must
-//! later be cleared explicitly. When a `#line N "f"` directive relocates a
-//! diagnostic onto another file `f` (Stage 4 of
-//! `docs/completed/line-directive-remap-plan.md`), that diagnostic must be published
-//! under `f`'s URI — and erased there when the generating document stops
-//! producing it.
-//!
-//! [`PublishState`] turns the per-file [`FileDiagnostics`] partition
-//! ([`crate::diagnostics::syntactic_diagnostics`]) into the exact list of
-//! notifications to send, keeping enough state to clear targets that drop out
-//! and to publish the *union* when several documents target one file. It is a
-//! pure state machine: given the changed document's URI and its groups, it
-//! returns the notifications and updates its own bookkeeping — no IO, no
-//! connection — so the binary's only job is to send what it returns.
-//!
-//! ## The unified contribution model
-//!
-//! Every document `G` *contributes* a set of diagnostics to each *target*
-//! URI: its same-file diagnostics are its contribution to `T = G` itself, and
-//! each `#line N "f"` group is its contribution to `T = resolve(f)`. A
-//! publish for any URI `U` is then the union, over all documents, of their
-//! contribution to `U`. This single rule covers same-file publishing,
-//! clearing on edit/close, cross-file relocation, and the case where a file
-//! is simultaneously a generator and another document's target.
+//! For example, two generated files can both point at `Grammar.fsy` with `#line`. If
+//! one file becomes error-free, the next notification for `Grammar.fsy` must still
+//! include errors from the other.
 
 use crate::uri::UriExt as _;
 use std::collections::HashMap;
@@ -35,12 +15,7 @@ use lsp_types::{Diagnostic, PublishDiagnosticsParams, Uri};
 use crate::diagnostics::FileDiagnostics;
 use crate::paths::lexically_normalize;
 
-/// Per-document cross-file bookkeeping. For each generating document, the
-/// diagnostics it currently contributes to each target URI (including itself,
-/// under its own URI, for the same-file group). Lets [`plan`] clear targets a
-/// document drops and publish the union when several documents share a target.
-///
-/// [`plan`]: PublishState::plan
+/// Tracks how each open document contributes to the set of diagnostics for each URI.
 #[derive(Debug, Default)]
 pub struct PublishState {
     /// `generating URI -> (target URI -> that document's diagnostics for it)`.
@@ -55,15 +30,12 @@ impl PublishState {
         Self::default()
     }
 
-    /// Plan the publishes for `changed`, whose diagnostics partition into
-    /// `groups` (the same-file group `file: None`, plus one cross-file group
-    /// per `#line N "f"`). Returns every notification to send: the changed
-    /// document's own set first, then each affected target's recomputed union,
-    /// including empty sets that *clear* targets `changed` no longer feeds.
+    /// Replace the contributions from `changed` with `groups`. Send the returned
+    /// notifications in order, starting with the edited document. Each affected URI
+    /// gets the combined list from all documents.
     ///
-    /// Cross-file file strings are resolved per
-    /// `docs/completed/line-directive-remap-plan.md` Q1 (absolute as-is; relative
-    /// against `changed`'s directory; unresolvable ⇒ dropped with a warning).
+    /// Resolve relative `#line` paths from the edited file's directory. Ignore paths
+    /// that can't be resolved and log a warning.
     pub fn plan(
         &mut self,
         changed: &Uri,
@@ -113,11 +85,8 @@ impl PublishState {
         out
     }
 
-    /// Plan the publishes when `changed` is closed: it contributes nothing, so
-    /// every target it fed is recomputed (clearing where it was the only
-    /// contributor) and its own URI is cleared. Mirrors the LSP convention of
-    /// clearing a closed document's diagnostics, extended across the files it
-    /// had relocated diagnostics onto.
+    /// Remove the closed document's contributions. Send the updated lists, including
+    /// any empty lists that clear old errors.
     pub fn plan_close(&mut self, changed: &Uri) -> Vec<PublishDiagnosticsParams> {
         let old = self.contributions.remove(changed).unwrap_or_default();
         let targets = sorted_targets(old.keys(), changed);

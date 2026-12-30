@@ -1,92 +1,37 @@
-//! What the F# compiler a project builds with makes of its `<LangVersion>`.
+//! Interpret `<LangVersion>` using the compiler that ships with a project's SDK.
 //!
-//! The compiler that checks an SDK project is, by default, the `fsc.dll` in
-//! the .NET SDK the project resolves (honouring `global.json`, through
-//! [`SdkDiscovery`]): `Microsoft.FSharp.NetSdk.props` points
-//! `$(DotnetFscCompilerPath)` at the one beside itself, `<root>/sdk/<version>/FSharp/fsc.dll`.
-//! [`project_compiler`] names that SDK, and declines wherever something outside
-//! the SDK could choose another compiler. Four facts about `<LangVersion>` vary
-//! by compiler:
+//! For example, the default language version depends on which SDK builds a project.
+//! [`LangVersionSelection`] gives the parser a version to use even if the compiler
+//! would reject the setting. Check its `refusal` field before treating that choice as
+//! the build's answer.
 //!
-//! - the version an absent `<LangVersion>` (or `default`) selects;
-//! - the versions `latest` and `latestmajor` spell;
-//! - the newest numbered version it recognises (a newer one is FS0246);
-//! - the oldest it supports (an older one is FS3880). This varies within a
-//!   major: SDK 10.0.112's compiler checks at 4.6, SDK 10.0.401's refuses
-//!   everything below 8.0.
+//! Use [`project_compiler`] to find the compiler that ships with the selected SDK.
+//! The default, the meaning of `latest` and the range of supported versions can
+//! differ even within one SDK major version. For example, the compiler in SDK
+//! 10.0.112 accepts F# 4.6, but the compiler in 10.0.401 requires at least F# 8.0.
 //!
-//! [`SdkLanguageFacts::for_sdk`] holds them per SDK feature band, and only for
-//! bands a compiler has graded: `tests/all/sdk_language_diff.rs` runs every
-//! installed SDK's `fsc.dll` over every `<LangVersion>` spelling and holds each
-//! row to it exactly, and fails on a row no installed SDK grades. Any other
-//! SDK — unknown, prerelease, or unresolved — gets no row, and the reading
-//! falls back to the pinned compiler's
-//! ([`LanguageVersion::from_lang_version_text`], [`LanguageVersion::DEFAULT`])
-//! with no floor: claiming an unknown compiler refuses a version would report a
-//! build failure that may not happen.
+//! # Limits
 //!
-//! The floor also bounds what a guessed version must get right: a reading
-//! taken at a guess need only be invariant from the floor of the compiler that
-//! checks the file up ([`checked_floor`]), and only a graded row has a floor
-//! above [`LanguageVersion::MIN`]; no row means the full ladder.
+//! [`SdkLanguageFacts::for_sdk`] covers the SDK feature bands tested against their
+//! own compilers. For an unknown compiler, use the pinned compiler's interpretation
+//! for parsing and withhold diagnostics about versions the build would reject.
 //!
-//! # The boundary
+//! Project settings can select a different compiler or switch individual features
+//! such as strict indentation. When evaluation reveals one of these possibilities,
+//! check [`LangVersionDoubt`] before relying on syntax that varies by version. A
+//! target can also change a property after evaluation. That can prevent us from
+//! reporting a version error without changing the version used to parse the file.
 //!
-//! The LSP as a whole takes the project's compiler to be the one it models: it
-//! parses every file with the pinned compiler's grammar, whatever compiler the
-//! project builds with. This module refines that, and no more. The compiler is
-//! taken to be the resolved SDK's own unless a replacement is *visible outside
-//! the SDK* ([`project_compiler`]): a compiler selector written, or set in the
-//! environment or as a global; any target, task or target selection of a
-//! project's own; a reshaped target graph; an SDK file the project imports
-//! itself; content the walk could not see. Each of those declines, and a
-//! refusal is withheld wherever something visible may change the value the
-//! compiler is handed after evaluation ([`lang_version_untrusted_cause`]).
-//! The files themselves parse at the evaluated version unless the evaluated
-//! values show it may be another ([`lang_version_value_doubt`]): a target that
-//! rewrites the version at build time withholds the refusal but does not move
-//! the parse, as before this module. Packages commonly ship targets that write
-//! properties under computed names (Nerdbank.GitVersioning's
-//! `PropertyName="%(…)"`), and doubting every such project's version would
-//! cost its fold for a write that never names it.
-//!
-//! The compiler can also switch a language feature apart from the version
-//! (`--strict-indentation±`, `--disableLanguageFeature`), and then checks by a
-//! set of rules no version has. Where the evaluation shows the build may pass
-//! such a switch ([`feature_switch_evidence`]: a `$(OtherFlags)` that is not
-//! version-neutral switches alone, or that the walk may have wrong, or a
-//! `DisabledLanguageFeatures` item or a target writing `OtherFlags` that a
-//! document outside the SDK names), the version is doubted however well
-//! established it is ([`LangVersionDoubt::FeatureSwitch`]), and the fold reads
-//! no file whose tree the language rules may shape: the version ladder's
-//! shape bands do not bracket a rule set off the ladder. The switches are not
-//! mirrored into the parse; no project of either corpus passes one. A computed
-//! name and content the walk did not enter stay on the boundary above for the
-//! switches as for the version, and hold only a guessed version to the whole
-//! ladder ([`feature_switch_doubt`]).
-//!
-//! What stays **unmodelled**, by the same assumption the rest of the LSP makes:
-//!
-//! - a replacement hidden in an import the SDK performs that a project property
-//!   steers: `NuGetBuildTasksPackTargets` with
-//!   `ImportNuGetBuildTasksPackTargetsFromSdk`, pointed at
-//!   `Microsoft.CSharp.targets`, has the SDK itself import a different
-//!   `CoreCompile`;
-//! - arguments the build is given outside the project: a `Directory.Build.rsp`
-//!   response file, or a command line's `-p:` and `-t:`.
-//!
-//! A route of either kind is known and out of scope; closing one would need the
-//! evaluator to track which properties a foreign file wrote into each SDK
-//! import, not another case here.
-//!
-//! [`SdkDiscovery`]: crate::sdk_discovery::SdkDiscovery
+//! This analysis can't see every way to replace the compiler. A project may steer an
+//! SDK import through `NuGetBuildTasksPackTargets`, or pass arguments in
+//! `Directory.Build.rsp` or on the command line. These are outside the model.
 
 use std::collections::HashMap;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause};
 
-/// One SDK's F# compiler, as far as `<LangVersion>` goes. See the module docs.
+/// The language versions an SDK's F# compiler accepts and the defaults it uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SdkLanguageFacts {
     /// What an absent `<LangVersion>`, or `default`, selects.
@@ -105,7 +50,7 @@ pub struct SdkLanguageFacts {
     pub floor: LanguageVersion,
 }
 
-/// What one compiler does with one `<LangVersion>` value.
+/// How a particular F# compiler interprets one `<LangVersion>` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LangVersionReading {
     /// It checks the project at this version.
@@ -253,8 +198,7 @@ const TARGET_GRAPH_SUFFIX: &str = "dependson";
 const COMPILE_TARGET: &str = "CoreCompile";
 const COMPILE_TASK: &str = "Fsc";
 
-/// The compiler that builds a project, as far as reading its `<LangVersion>`
-/// goes.
+/// The compiler and settings that determine how a project interprets `<LangVersion>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCompiler {
     /// The SDK whose `FSharp/fsc.dll` it is.
@@ -288,19 +232,7 @@ impl ProjectCompiler {
     }
 }
 
-/// The oldest language version whose rules the build of `parsed` may parse a
-/// file by, where `compiler` is [`project_compiler`]'s answer: that compiler's
-/// [`ProjectCompiler::floor`], or [`LanguageVersion::MIN`] when it cannot be
-/// said. This is what a reading taken at a guessed version must be invariant
-/// from (`SyntaxRecovery::of_guessed_version`), so an unknown compiler, one
-/// with no graded row, and one with its floor lifted each leave the whole
-/// ladder to check.
-///
-/// So does a build that may switch a language feature apart from the version
-/// ([`feature_switch_doubt`]): `--strict-indentation-` restores the
-/// indentation rules of the versions below 8.0 at any version, and
-/// `--disableLanguageFeature` takes a feature away, so a rule from below the
-/// floor may still shape the parse.
+/// The oldest F# language version that could govern this build.
 pub fn checked_floor(
     parsed: &ParsedProject,
     compiler: Option<&ProjectCompiler>,
@@ -711,7 +643,7 @@ pub fn sdk_version_of_sdk_file(value: &str, tail: &[&str]) -> Option<SdkVersion>
     SdkVersion::parse(version)
 }
 
-/// Why the compiler will not build a project at its `<LangVersion>`.
+/// Why the project's compiler rejects its `<LangVersion>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LangVersionRefusal {
     /// The SDK whose compiler refuses.
@@ -760,8 +692,8 @@ impl LangVersionRefusal {
     }
 }
 
-/// The language version a project's files parse at, and whether that version
-/// is one the real build checks at.
+/// The language version to use for parsing and any error the compiler would report
+/// for that choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LangVersionSelection {
     /// The version every Compile item parses at. Under a refusal it is the
@@ -773,9 +705,8 @@ pub struct LangVersionSelection {
 }
 
 impl LangVersionSelection {
-    /// The selection for `parsed`, built by `compiler` ([`project_compiler`]'s
-    /// answer): that compiler's reading of its `$(LangVersion)` when its SDK
-    /// has a graded row, else the pinned compiler's.
+    /// Interpret the project's language version using its compiler. If we don't know
+    /// that compiler's rules, use the compiler pinned by Borzoi.
     pub fn of(parsed: &ParsedProject, compiler: Option<&ProjectCompiler>) -> LangVersionSelection {
         let text = parsed.lang_version.as_deref();
         let Some((compiler, facts)) =
@@ -822,12 +753,8 @@ impl LangVersionSelection {
     }
 }
 
-/// Why the version a project's files parse at may not be the version its build
-/// checks at. Wherever one is set, a file whose parse depends on the version
-/// is read only as far as the version cannot matter: the fold refuses a file
-/// whose tree differs across the version ladder, and a file's recovery is
-/// proven only where its diagnostics agree across it
-/// (`SyntaxRecovery::of_guessed_version`).
+/// Why the compiler may check a file under a different language version from the one
+/// we used to parse it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LangVersionDoubt {
     /// The evaluated values show the version may be another
@@ -935,16 +862,7 @@ fn evaluated_value_doubt(parsed: &ParsedProject, name: &str) -> Option<Untrusted
     }
 }
 
-/// Why the evaluated `$(LangVersion)` may not be the version the compiler is
-/// handed, or `None` when it is established well enough to claim the build
-/// fails on it. Besides [`lang_version_value_doubt`]: an untrusted
-/// `$(OtherFlags)`, a target outside the SDK (or in a workload manifest) that
-/// may write one of [`LANG_VERSION_CARRIERS`] before `CoreCompile` reads it
-/// ([`ForeignDefinitions`], whose computed names match every query), and
-/// content the walk did not enter. The SDK writes `LangVersion` only at
-/// evaluation.
-///
-/// [`ForeignDefinitions`]: borzoi_msbuild::ForeignDefinitions
+/// Why might the build use a different `LangVersion` from the one we evaluated?
 pub fn lang_version_untrusted_cause(parsed: &ParsedProject) -> Option<UntrustedCause> {
     if let Some(cause) = lang_version_value_doubt(parsed) {
         return Some(cause);

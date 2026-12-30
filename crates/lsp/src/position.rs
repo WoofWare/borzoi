@@ -1,40 +1,32 @@
-//! Byte offset → LSP `Position` translation shared by every diagnostic
-//! producer in the server. Lives in its own module so the lexer
-//! diagnostics ([`crate::diagnostics`]) and the fsproj diagnostics
-//! ([`crate::fsproj_diagnostics`]) agree on UTF-16 column counting and
-//! newline handling — divergence would mean two diagnostic sources
-//! pointing at different lines for the same byte offset.
+//! Convert between byte offsets in UTF-8 source text and LSP positions. Lines and
+//! columns start at zero. Columns count UTF-16 code units. A lone `\r`, a lone `\n`
+//! or the pair `\r\n` each start a new line.
+//!
+//! ```
+//! use borzoi::position::{LineIndex, position_to_offset};
+//! use lsp_types::Position;
+//!
+//! let text = "a😀b\r\nc";
+//! let index = LineIndex::new(text);
+//! // The emoji occupies four UTF-8 bytes and two UTF-16 code units.
+//! assert_eq!(index.position(5), Position::new(0, 3));
+//! assert_eq!(position_to_offset(text, Position::new(0, 3)), 5);
+//! assert_eq!(index.position(8), Position::new(1, 0));
+//! ```
 
 use lsp_types::Position;
 
-/// Byte offset → LSP `Position` (line, UTF-16 column).
+/// Convert one byte offset to a position. Round up to the next character boundary if
+/// `offset` splits a UTF-8 character or a `\r\n` pair. Offsets past the end of the
+/// text give the end position.
 ///
-/// All three forms LSP accepts as line breaks — `\n`, `\r`, and `\r\n` —
-/// bump the line counter (and a `\r\n` pair counts as one break, not
-/// two). This must agree with the F# lexer's own newline regex
-/// (`\r\n|\n|\r`), otherwise diagnostics in CR-terminated files would
-/// point at the wrong line. The same definition applies to the fsproj
-/// parser's spans, since they index into the same source string.
-///
-/// If `offset` falls inside a multi-byte UTF-8 sequence, it's rounded
-/// *up* to the next char boundary. Spans from the F# lexer and from
-/// roxmltree are produced over `&str` and should already be
-/// char-aligned, but we don't rely on it. The same snap-up applies if
-/// `offset` falls between the `\r` and `\n` of a `\r\n` pair — we treat
-/// the pair as one atomic line break, so a mid-pair offset is "inside"
-/// a multi-byte structure in the same sense.
-///
-/// `offset` is clamped to `text.len()` if it exceeds it; callers that
-/// would otherwise panic on an out-of-range span get the end-of-file
-/// position instead.
+/// Use [`LineIndex`] to convert many offsets in the same text.
 pub fn offset_to_position(text: &str, offset: usize) -> Position {
     LineIndex::new(text).position(offset)
 }
 
-/// `offset` clamped to `text.len()`, then moved up to the next char boundary
-/// and out of the middle of a `\r\n` pair: the snapping
-/// [`offset_to_position`] documents.
-fn snap(text: &str, offset: usize) -> usize {
+/// Clamp to the document and advance past a split UTF-8 character or CRLF pair.
+fn snap_to_cursor(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
     while offset < text.len() && !text.is_char_boundary(offset) {
         offset += 1;
@@ -53,25 +45,15 @@ fn snap(text: &str, offset: usize) -> usize {
     offset
 }
 
-/// Whether a request's cursor can be at byte `offset` of `text`: whether some
-/// LSP `Position` names it ([`position_to_offset`]). Those are the offsets
-/// at most `text.len()`, on a char boundary and not between the `\r` and `\n`
-/// of a pair: the ones [`offset_to_position`]'s snapping leaves where they
-/// are.
+/// Can a client place the cursor at this byte offset? It must lie on a character
+/// boundary, at or before the end of the text, and outside the middle of a `\r\n`
+/// pair.
 pub fn is_cursor_offset(text: &str, offset: usize) -> bool {
-    offset <= text.len() && snap(text, offset) == offset
+    offset <= text.len() && snap_to_cursor(text, offset) == offset
 }
 
-/// [`offset_to_position`] for many offsets into one text.
-///
-/// Finding an offset's line means counting the line breaks before it, which
-/// [`offset_to_position`] does by scanning the text from its start, so a
-/// caller converting every occurrence in a file pays for the file once per
-/// occurrence. The index records once where each line starts and how many
-/// UTF-16 units precede every `STRIDE`th byte. It finds an offset's line by
-/// binary search and its column by scanning under two strides, however long
-/// the line. It answers exactly what [`offset_to_position`] does, snapping
-/// included.
+/// Convert many offsets without rescanning the whole text for each one. Build a new
+/// index when the text changes.
 pub struct LineIndex<'a> {
     text: &'a str,
     /// The UTF-16 units of the characters that start before each multiple of
@@ -96,6 +78,7 @@ fn utf16_units(bytes: &[u8]) -> usize {
 }
 
 impl<'a> LineIndex<'a> {
+    /// Index the line breaks and UTF-16 columns in `text`.
     pub fn new(text: &'a str) -> LineIndex<'a> {
         let bytes = text.as_bytes();
         let mut line_starts = vec![0];
@@ -136,10 +119,9 @@ impl<'a> LineIndex<'a> {
         self.units_before_stride[stride] + utf16_units(rest)
     }
 
-    /// Byte `offset` of the indexed text as an LSP `Position`, as
-    /// [`offset_to_position`] computes it.
+    /// Convert a byte offset using the same rounding rules as [`offset_to_position`].
     pub fn position(&self, offset: usize) -> Position {
-        let offset = snap(self.text, offset);
+        let offset = snap_to_cursor(self.text, offset);
         // `line_starts[0] == 0 <= offset`, so the count is at least 1.
         let line = self.line_starts.partition_point(|&start| start <= offset) - 1;
         let start = self.line_starts[line];
@@ -153,24 +135,10 @@ impl<'a> LineIndex<'a> {
     }
 }
 
-/// LSP [`Position`] (line, UTF-16 column) → byte offset.
-///
-/// The exact inverse of [`offset_to_position`] for any in-range position: same
-/// `\n` / `\r` / `\r\n` line-break convention (a `\r\n` pair counts as one
-/// break, not two), same UTF-16 surrogate handling for characters above the
-/// BMP.
-///
-/// Clamping rules — both required by the LSP spec, where clients are free to
-/// send positions past EOL/EOF and the server must not panic:
-///
-/// - `line` beyond the last line clamps to the end of the input.
-/// - `character` beyond the line's UTF-16 length clamps to the line's EOL
-///   byte (the position of the line break, or the end of the input on the
-///   last line). It does NOT wrap to the next line.
-///
-/// If a character lands mid-surrogate (a `character` value that bisects a
-/// supplementary-plane character's surrogate pair), the offset rounds *up*
-/// to the next char boundary so the returned offset is always char-aligned.
+/// Convert a position to a UTF-8 byte offset. If the column runs past the line, stop
+/// just before its line break. If the line runs past the text, return `text.len()`. A
+/// column between two halves of a surrogate pair rounds up to the end of the
+/// character.
 pub fn position_to_offset(text: &str, pos: Position) -> usize {
     let mut line: u32 = 0;
     let mut byte: usize = 0;
@@ -469,7 +437,7 @@ mod tests {
     /// start, counting line breaks and the UTF-16 width of every character
     /// since the last one, after the same snapping of `offset`.
     fn scanned_position(text: &str, offset: usize) -> Position {
-        let offset = snap(text, offset);
+        let offset = snap_to_cursor(text, offset);
         let mut line: u32 = 0;
         let mut character: u32 = 0;
         let mut chars = text[..offset].chars().peekable();

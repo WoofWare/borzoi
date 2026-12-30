@@ -43,9 +43,8 @@ extern "C" fn keep(key: i32, value: *const libc::c_char) {
     recorder.record(key, value);
 }
 
-/// Where this process was started as the helper (its first argument is
-/// `HELPER_SUBCOMMAND`) or the server (`SERVE_SUBCOMMAND`), run as it and
-/// exit; otherwise return.
+/// If invoked as the SDK helper or its server, handle those requests and exit.
+/// Otherwise return so normal startup can continue.
 pub fn run_if_asked() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();

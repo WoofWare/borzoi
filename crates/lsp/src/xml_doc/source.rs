@@ -1,58 +1,14 @@
-//! The `///` documentation FCS attaches to a declaration in F# source — the
-//! project-local counterpart of [`super::lookup`], which reads a referenced
-//! assembly's `.xml`.
+//! Find the documentation the F# compiler associates with a declaration in project
+//! source.
 //!
-//! # How FCS attaches a doc comment
+//! For example, `/// Returns the current count.` can document the following binding.
+//! A fourth slash makes it an ordinary comment. A blank line alone needn't break the
+//! association.
 //!
-//! Attachment is decided in two halves, and both are reproduced here exactly
-//! or not at all (`XmlDoc.fs`, `LexerStore.fs`, `lex.fsl`, `LexFilter.fs`,
-//! `pars.fsy` in the F# compiler):
-//!
-//! 1. **Lexically** (`XmlDocCollector`). A `///` line comment — exactly three
-//!    slashes; `////` is an ordinary comment — is saved as the text after the
-//!    slashes, up to the end of the line. The lex filter calls `AddGrabPoint`
-//!    after *every* token the lexer returns, so the lines saved since the
-//!    previous token become a block keyed by the **start position of the next
-//!    token**, whatever that token is. Whitespace, newlines, conditional
-//!    directives and `#if`-dead regions are not tokens (the lexer runs with
-//!    `skip = true`), so they neither end nor break a block; blank lines do not
-//!    either. An ordinary comment (`//`, `////`, `(* … *)`) after some saved
-//!    lines arms a *delayed* grab point at itself; if another `///` line then
-//!    follows, the earlier lines are given to the comment's position — which no
-//!    declaration ever grabs — and the block restarts. So in
-//!    `/// a` `// c` `/// b` `let x`, `x` gets ` b` only, while in
-//!    `/// a` `// c` `let x` it gets ` a`. A `(*)` inside a block comment is an
-//!    immediate grab point (`lex.fsl`'s comment rule), which this module
-//!    declines rather than re-lexing comment interiors.
-//! 2. **Grammatically** (`grabXmlDoc` in the parser). A declaration takes the
-//!    block keyed at *one particular token*: its first attribute list's `[<`
-//!    when attributes precede the keyword, otherwise its leading token — `let`
-//!    / `use`, `type`, `exception`, `val`, the member's first modifier or
-//!    keyword, a union or enum case's `|`, or a bar-less first case's name. An
-//!    `and` binding or type takes the block before `and` when there is one
-//!    (even an all-blank one: the test is `HasComments`), and otherwise the
-//!    block before its first token after `and`. A block keyed at a token no
-//!    declaration grabs is dropped (FCS's FS3520 "XML comment is not placed on
-//!    a valid language element").
-//!
-//! The lines are what FCS calls `UnprocessedLines`; [`elaborate`] is its
-//! implicit-`<summary>` rule, and [`member_text`] the `<member>` element fsc
-//! writes them into, which the shared renderer reads exactly as it reads an
-//! entry of a referenced assembly's `.xml`.
-//!
-//! # What is not modelled
-//!
-//! Every declaration shape and trivia construct outside the list above is a
-//! typed [`SourceDocDecline`], never a guess: a doc shown must be the doc FCS
-//! attaches, and a neighbour's doc must never be shown. The differential
-//! against FCS (`xml_doc_source_diff`) holds every committed answer to that.
-//!
-//! A doc is only as right as the resolution that chose its declaration. One
-//! shape the differential found resolution getting wrong (#323) — a use
-//! whose type arguments do not match the declaration's — is declined here
-//! as well as by resolution ([`SourceDocDecline::ArityMismatch`]). The guard
-//! checks an invariant of the occurrence itself — the type arguments it
-//! supplies — rather than enumerate the declarations that could collide.
+//! Use [`SourceDocIndex`] for a single file or [`ProjectDocs`] to follow a name to
+//! its declaration across files. [`SourceDoc::Attached`] with an empty list means the
+//! declaration has no documentation. [`SourceDoc::Declined`] means we couldn't
+//! determine which comments the compiler would attach.
 
 use borzoi_sema::FcsRange as _;
 use std::collections::HashMap;
@@ -69,7 +25,8 @@ use super::depth::{BoundedParseError, parse_bounded};
 use super::pairing::{self, Declarations, Pairing};
 use super::tree::{DocElement, TooDeep};
 
-/// What FCS attaches to one source declaration, or why we will not say.
+/// The source lines attached to a declaration or the reason we couldn't identify
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceDoc {
     /// FCS attaches exactly these `UnprocessedLines` — the text after each
@@ -80,10 +37,8 @@ pub enum SourceDoc {
     Declined(SourceDocDecline),
 }
 
-/// A binder as the collector and signature pairing read it: how its name is
-/// spelled, where it is, and what kind of binder it is. A sema [`Def`] gives
-/// one against the env it was resolved against ([`Binder::of`]); pairing makes
-/// one from a signature declaration's name token.
+/// The declaration's name, location and kind. Use [`Self::of`] for a resolved
+/// definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binder {
     /// The name as the source spells it ([`Def::spelling`]).
@@ -199,8 +154,7 @@ enum GrabRule {
     },
 }
 
-/// One file's tokens in order, so many declarations' documentation can be read
-/// without re-walking the tree.
+/// An index of one source file for repeated documentation lookups.
 #[derive(Debug, Clone)]
 pub struct SourceDocIndex {
     root: SyntaxNode,
@@ -989,18 +943,8 @@ pub fn member_element(lines: &[String]) -> Result<DocElement, SourceRenderError>
     DocElement::from_roxmltree(doc.root_element()).map_err(|TooDeep| SourceRenderError::TooDeep)
 }
 
-/// The documentation of project-local resolutions across a project's files:
-/// the per-file token indexes, built on demand, and the signature pairing that
-/// decides whose doc FCS shows.
-///
-/// FCS keeps an implementation's and its signature's docs on two symbols. The
-/// implementation's `Val` shows its own doc, or the signature's when its own is
-/// blank; a use in another file binds the signature's `Val`, which shows the
-/// signature's doc only. So a resolution into a signature file is answered from
-/// the signature; one into its own (paired) implementation file from the
-/// implementation when that doc is not blank, and otherwise from the signature
-/// declaration FCS pairs it with (`xml_doc::pairing`); one from another file into
-/// such an implementation from that signature declaration alone.
+/// Look up documentation for names declared in this project, including declarations
+/// in earlier files.
 pub struct ProjectDocs<'a> {
     files: &'a [ProjectFile],
     resolved: &'a ResolvedProject,
@@ -1011,7 +955,8 @@ pub struct ProjectDocs<'a> {
 }
 
 impl<'a> ProjectDocs<'a> {
-    /// `resolved` must be a fold of (a prefix of) `files` against `env`.
+    /// Supply the files in compilation order. Resolve them, or a prefix of them,
+    /// against the same assembly index `env`.
     pub fn new(
         files: &'a [ProjectFile],
         resolved: &'a ResolvedProject,
@@ -1027,9 +972,8 @@ impl<'a> ProjectDocs<'a> {
         }
     }
 
-    /// The documentation of what `res`, the occurrence at `at` in Compile-order
-    /// file `from`, resolves to — `None` when it does not resolve to a binder
-    /// of the project's own sources.
+    /// Find the documentation for the name at `at` in file number `from`. Return
+    /// `None` if `res` doesn't point to a declaration in this project.
     pub fn doc(&mut self, from: usize, at: TextRange, res: Resolution) -> Option<SourceDoc> {
         let (file, def) = match res {
             Resolution::Local(id) => (from, self.resolved.file(from).def(id)),

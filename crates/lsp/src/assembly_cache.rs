@@ -1,54 +1,13 @@
-//! An on-disk cache of *projected* referenced assemblies, so a warm server
-//! restart skips the parse+project of every referenced DLL (the bulk of a cold
-//! project resolve — see `semantic::build_env_from_dll_paths`).
+//! Reuse the types read from installed packages and .NET reference packs across
+//! server runs.
 //!
-//! The cached value for a DLL is exactly what `semantic::project_dll`
-//! would compute for it: the projected `Vec<Entity>` (abbreviation markers
-//! included) plus the per-assembly abbreviation-visibility flag fed to
-//! [`borzoi_sema::AssemblyEnv`]. A hit returns that
-//! identically, so the cache is **correctness-preserving**: it never changes a
-//! resolution, only how fast the env is built.
+//! [`AssemblyCache::from_env`] reads `BORZOI_LSP_CACHE_DIR`. Leave it unset for the
+//! default location, set a directory to choose one, or set it to an empty string to
+//! disable the cache. The library starts with caching disabled.
 //!
-//! ## Keying
-//!
-//! The cache serves NuGet packages' DLLs and the reference packs' under a dotnet
-//! root (`semantic::DllCache`); every other DLL is read, parsed and projected on
-//! every build. An entry is found by the DLL's **path, by its exact bytes as
-//! the build spells it**, and serves only the file it was read from: it carries
-//! that file's **whole stamp** ([`SettledStamp`]: device, inode, size,
-//! modification and change time), and a DLL with any other is a miss. Size and
-//! modification time would not do. An archive gives its files their times, and
-//! a rewrite can put one back; the change time is the kernel's, and moves with
-//! every write.
-//!
-//! The stamp is the one the open file had before its bytes were read, and is
-//! *settled*: no write that follows can leave it as it is, so while a DLL has
-//! it, the DLL has those bytes. A racy stamp is neither asked under nor stored.
-//! A change that leaves the bytes alone (a `chmod`, a copy, another device
-//! number once a volume is mounted again) costs a projection, never an answer.
-//! Two spellings of one DLL have an entry each.
-//!
-//! So a hit is what a read of the DLL would give, and its reader records that
-//! read: the stamp, and the digest of the bytes the entry was computed from.
-//! What that rests on is a settled stamp standing for a file's bytes, from one
-//! server to the next. A watch event is what covers a change no stamp shows, and
-//! the DLLs it puts in doubt are served no entry again ([`DoubtedDlls`]).
-//!
-//! The invalidation that *does* matter is a **projector change**: a stale entry
-//! would then misrepresent the DLL. That is covered by the validity `tag` —
-//! `CACHE_SCHEMA` plus the running binary's identity (its path, size, and mtime,
-//! robust to reproducible-build mtime normalization), so a rebuilt LSP
-//! auto-invalidates without a manual bump, while a released binary keeps its
-//! cache across restarts.
-//!
-//! ## Disable / read-only
-//!
-//! Governed by `BORZOI_LSP_CACHE_DIR`: unset → a default under
-//! `$XDG_CACHE_HOME`/`~/.cache`; **empty → disabled** (no reads, no writes); a
-//! path → that directory. Everything is **best-effort**: a missing/corrupt entry
-//! is a miss, and any write failure (a read-only filesystem, a full disk) is
-//! silently skipped — the cache can never fail a request or crash the server, and
-//! a read-only deployment can leave it entirely untouched.
+//! A hit requires the same spelling of the path and a matching [`SettledStamp`]. If a
+//! file watcher reported a DLL that might have changed without a new timestamp,
+//! consult [`DoubtedDlls`] before reusing its entry.
 
 use crate::observed::Unobserved;
 use crate::paths::PathKey;
@@ -70,8 +29,7 @@ use serde::de::DeserializeOwned;
 /// changes to *this* module's framing.
 const CACHE_SCHEMA: u32 = 5;
 
-/// A file's stamp, taken once the file had settled ([`FileStamp::racy`]): a
-/// later write to the file moves it.
+/// A file stamp old enough to distinguish a later write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SettledStamp {
     dev: u64,
@@ -110,9 +68,8 @@ const PREFIX_LEN: u64 = 8;
 /// same variable so one knob governs both on-disk caches.
 pub(crate) const CACHE_DIR_ENV: &str = "BORZOI_LSP_CACHE_DIR";
 
-/// An on-disk cache of projected assemblies. Cheap to construct and clone-free;
-/// `dir == None` is the disabled state (the default, and what an empty
-/// `BORZOI_LSP_CACHE_DIR` selects).
+/// A disk cache of information extracted from DLLs. A missing or unreadable entry
+/// simply causes a fresh read.
 #[derive(Debug, Clone)]
 pub struct AssemblyCache {
     /// The directory holding one entry file per DLL, or `None` when disabled.
@@ -174,20 +131,7 @@ impl<T> Served<T> {
     }
 }
 
-/// The DLLs whose entries are served no more, for as long as a server runs: a
-/// watch event named the DLL, or came while an env confirmed the DLL by its
-/// bytes, or such an env did not hold. An entry stands on the DLL's stamp, and
-/// an event is what covers a change its stamp does not show
-/// (`docs/incremental-lsp-plan.md`, D3), so such a DLL is read.
-///
-/// A path is kept folded as an env's own match of an event's path is
-/// ([`crate::workspace::EnvChecks::named_by`]): in any case the platform folds,
-/// and with each `.` and `..` taken by name. An event that reaches the DLL by
-/// another path, through a link, or names a directory above it, is no match.
-///
-/// None is ever removed: storing the entry of a DLL read again can fail (a
-/// read-only cache), and leaves the old one there. The set is bounded by the
-/// distinct files that events name and the DLLs that envs confirm so.
+/// The DLLs whose cached entries we can no longer trust for the rest of this session.
 #[derive(Debug, Default)]
 pub struct DoubtedDlls {
     named: HashSet<PathKey>,
@@ -196,12 +140,12 @@ pub struct DoubtedDlls {
 }
 
 impl DoubtedDlls {
-    /// Serve no entry of any DLL from now on.
+    /// Stop reusing any cached DLL for the rest of this session.
     pub fn doubt_every(&mut self) {
         self.every = true;
     }
 
-    /// Serve no entry of `path` from now on.
+    /// Stop reusing the cached entry for `path` for the rest of this session.
     pub fn doubt(&mut self, path: &Path) {
         if is_compile_asset(path) {
             self.named.insert(path_key(path));
@@ -304,19 +248,9 @@ impl AssemblyCache {
         }
     }
 
-    /// Return the cached value for `dll`, a file whose stamp is `stamp`, with
-    /// the digest of the bytes it was computed from, or run `compute` to
-    /// produce it and (best-effort) persist it for the next warm start.
-    ///
-    /// What is persisted is under the stamp of the file `compute` read, not
-    /// under `stamp`: the DLL can have been replaced since that was taken. If
-    /// the file was racy nothing is persisted. If it is written while it is
-    /// read, its change time moves past the settled stamp for good, so nothing
-    /// asks for the entry that leaves. `compute` returning `None` (an
-    /// unreadable/unparseable DLL) is propagated and caches nothing.
-    ///
-    /// A disabled cache always misses and never writes, so this is exactly
-    /// `compute()` with an off-by-default fast path.
+    /// Look up `dll` at `stamp`. On a miss, call `compute` and try to cache the
+    /// result under the stamp of the file actually read. If `compute` returns `None`,
+    /// return `None` and cache nothing.
     pub fn get_or_populate<T: Serialize + DeserializeOwned>(
         &self,
         dll: &Path,
@@ -330,9 +264,8 @@ impl AssemblyCache {
         self.populate(dll, compute)
     }
 
-    /// [`Self::get_or_populate`] of a DLL whose entry, if it has one, is not to
-    /// be served ([`DoubtedDlls`]): what `compute` produces, which takes that
-    /// entry's place.
+    /// Run `compute` even if an entry exists, and try to cache the new result. Use
+    /// this when [`DoubtedDlls`] rules out trusting the entry.
     pub fn populate<T: Serialize>(
         &self,
         dll: &Path,

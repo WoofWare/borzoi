@@ -1,36 +1,8 @@
-//! Every file-system observation the server makes
-//! (`docs/incremental-lsp-plan.md`, D3).
+//! Track what the server reads from disk and how much work a batch of requests does.
 //!
-//! - **Source reads** go through [`crate::vfs::Vfs`], whose disk is a
-//!   [`HostDisk`]: the `stat`s and reads here, which the `Vfs` counts per
-//!   **generation**, the unit of work the dispatch loop does for one message
-//!   (or one step of a `workspace/diagnostic` sweep). The `Vfs` sends each
-//!   ended [`Generation`] to the log a caller attached
-//!   ([`crate::vfs::Vfs::log_generations`]) and emits it as the
-//!   [`GENERATION_EVENT`] `tracing` event. So "a comment keystroke opens no
-//!   file" can be asserted by a test on any platform, reading the log as
-//!   data, and `edit_counts` reports the same counts from the event.
-//! - **MSBuild evaluations** observe through `borzoi_msbuild::observed`, which
-//!   records each one's read set and counts in its `ParsedProject`; the
-//!   server emits the counts as the [`EVALUATION_EVENT`] `tracing` event. The
-//!   reads that prepare an evaluation (the `.fsproj` text, SDK discovery's
-//!   `global.json` walk and `dotnet` probes) record into an observer of their
-//!   own, and the [`crate::workspace::Workspace`] keeps all of them beside
-//!   the evaluation and confirms them once per generation that reads it,
-//!   counted in the generation's [`EvaluationCounts`].
-//! - **The ownership walk** ([`crate::workspace::Workspace::owning_project`])
-//!   lists the directories above a file through `borzoi_msbuild::observed`
-//!   too, and the [`crate::workspace::Workspace`] counts its listings in the
-//!   generation's [`Generation::ownership`].
-//! - **Every other observation** is a method of [`Unobserved`], whose variant
-//!   names the reader it belongs to and the plan stage that will route it.
-//!   Those are not counted.
-//!
-//! The crate's `clippy.toml` bans the `std::fs` and `std::path::Path` calls
-//! that observe the file system, so a new reader that skips this module is a
-//! lint error. The calls here are the only ones allowed outside test code,
-//! which reaches them through `host_fs` (and its integration-test twin) and
-//! `held_still`.
+//! A cached result needs a record of its inputs so the next request can tell if it's
+//! still valid. Use [`crate::dated_reads`] for those reads. Use [`Unobserved`] only
+//! when its reason explains why the caller can do without a record.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -107,7 +79,7 @@ pub fn report_env_resolution(
     );
 }
 
-/// What one generation observed.
+/// Filesystem work done in a single generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReadCounts {
     /// Files opened to read them, whether or not the open succeeded. Each
@@ -117,10 +89,8 @@ pub struct ReadCounts {
     pub stats: u64,
 }
 
-/// What reading project evaluations cost one generation: the evaluations it
-/// ran, and the queries it asked to confirm the evaluations it reused
-/// ([`crate::workspace::Workspace`] validates each cached evaluation's read
-/// set once per generation that reads it).
+/// How many projects we evaluated or checked again in one generation, and what we
+/// read in the process.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvaluationCounts {
     /// MSBuild evaluations run (each [`EVALUATION_EVENT`] reports one's own
@@ -134,7 +104,8 @@ pub struct EvaluationCounts {
     pub validation: borzoi_msbuild::observed::ReadCounts,
 }
 
-/// One ended generation: its number and what it observed.
+/// A completed batch of requests, identified by generation number, and the work it
+/// did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Generation {
     pub number: u64,
@@ -158,11 +129,7 @@ pub struct Generation {
     pub hostfxr: HostfxrCounts,
 }
 
-/// The hostfxr asks one generation made through the asker its workspace
-/// names ([`crate::sdk_host::HostfxrAsker`], counted by its own counters):
-/// how many, and how many of those the resident server answered in its own
-/// process rather than in a fork ([`crate::sdk_host::answered_in_server`]).
-/// What the server process itself executes is not counted here.
+/// Requests to the .NET host during one generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostfxrCounts {
     /// Asks put to hostfxr ([`crate::sdk_host::HostfxrAsker::asks`]).
@@ -171,11 +138,7 @@ pub struct HostfxrCounts {
     pub answered_in_server: u64,
 }
 
-/// What reading assembly envs cost one generation: the envs it built, and
-/// the queries it asked to decide what those trust and to confirm the cached
-/// envs it served
-/// (`crate::semantic::SemanticState` confirms each one's read set once per
-/// generation that reads it, through [`crate::workspace::Workspace::confirm_env`]).
+/// Work spent building and checking assembly references during one generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EnvCounts {
     /// Envs built: each a resolution of a project's references and a
@@ -380,15 +343,8 @@ impl crate::read_checks::Probe for HostDisk {
     }
 }
 
-/// A reason a file-system observation is **not** counted: the reader it
-/// belongs to, and so the plan stage that will route it through an observing
-/// module, or the fact that no stage does.
-///
-/// Every observation the crate makes outside [`crate::vfs::Vfs`] is one of these
-/// methods, called on the variant that names its reader, so the plan's
-/// worklist is this enum: routing a reader deletes its variant, and the
-/// compiler lists every call site left to route. The methods do exactly what
-/// the `std` call they wrap does, and count nothing.
+/// Why a read doesn't need to count towards a cached result's inputs. Choose the
+/// reason that applies at the call site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unobserved {
     /// The on-disk assembly cache: its entries, the stamps it keys and
@@ -515,9 +471,7 @@ impl Unobserved {
         path.as_ref().is_dir()
     }
 
-    /// An observer for a `borzoi-msbuild` function whose reads no check will
-    /// confirm: the function records into it, and its read set, being
-    /// undated, can be made into no check ([`crate::dated_reads`]).
+    /// Use an MSBuild reader when its observations won't be checked again.
     pub fn msbuild_observer(self) -> borzoi_msbuild::observed::Observer {
         borzoi_msbuild::observed::Observer::new()
     }

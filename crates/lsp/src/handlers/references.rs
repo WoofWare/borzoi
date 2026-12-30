@@ -1,38 +1,14 @@
-//! `textDocument/references` — every use of the cursor's symbol, project-wide.
+//! Look for uses of the symbol under the cursor. Choose the target as hover and
+//! go-to-definition do, then search the project for occurrences that lead back to
+//! that target. A local binding only needs a search of its own file.
 //!
-//! The target is the resolution hover and go-to-definition serve at the
-//! cursor ([`super::served_resolution_with_range`]: the resolver's answer,
-//! else inference's member resolution where it may stand in
-//! ([`super::inference_stands_in`]), else the deferral). The handler then
-//! iterates every file in the [`ResolvedProject`] and collects the ranges
-//! served as that same resolution ([`super::served_records`]), whichever
-//! of the resolver and inference recorded it: so every location is one at
-//! which a cursor is served the target. A range in the
-//! label position of a call argument shaped `name = value` or `?name = value`
-//! is omitted when `name` is a bare identifier. The former could also be an
-//! ordinary Boolean equality; the latter is unambiguously a label, but its
-//! parameter cannot be identified without the callee's type. In a file the
-//! project's folds serve, the left of `name = value` is kept where the
-//! application's head is one bare identifier the resolver records as a
-//! function or a value (`ProjectLabels::proves`): FCS applies such a head
-//! as a function, so the argument is an equality and `name` a use. For
-//! [`Resolution::Local`] only the cursor's file can contain references —
-//! locals are file-scoped by definition — so the iteration short-circuits.
+//! Set `include_declaration` to include the binding itself when it has a source
+//! declaration. An imported member needn't have one in the project.
 //!
-//! `include_declaration` excludes the binder's own self-range when `false`,
-//! per LSP spec. The definition's range is `def.range` from
-//! [`ResolvedFile::def`] (for `Local`) or [`ResolvedProject::item_def`]
-//! (for `Item`); `Entity`/`Member` have no source-side declaration, so
-//! `include_declaration` is a no-op there.
-//!
-//! A cursor at which no symbol is identified has no list: the handler returns
-//! why ([`UsesUnknown`]). Where hover explains the cursor, the reason is the
-//! one it explains ([`UsesUnknown::Symbol`]), read off the fold the answer
-//! read, or off the single-file analysis where the folds do not serve the
-//! cursor. The server answers every reason with the error `RequestFailed`
-//! ([`UsesUnknown::refusal`]), never with `null` or an empty list, which would
-//! read as "no uses": so a list asked for with the declaration is never empty,
-//! as it holds the target's own range.
+//! In `f(name = value)`, `name` can be a parameter label or part of a comparison.
+//! Only count it as a reference to a value when we can rule out a label. If we can't
+//! identify the cursor's symbol, [`UsesUnknown`] explains why. The server reports
+//! `RequestFailed` so clients can distinguish a failed search from an empty result.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -59,7 +35,7 @@ use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
 
-/// Why find-references has no list of a cursor's uses.
+/// Why find-references couldn't identify a list of uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsesUnknown {
     /// The cursor is on a name the analyzer did not identify, for the reason
@@ -85,18 +61,13 @@ pub enum UsesUnknown {
     PossibleLabel,
 }
 
-/// What the server says where the cursor's name is one the analyzer did not
-/// identify, before the reason hover explains there.
+/// Introduction to the message shown when the symbol at the cursor is unknown.
 pub const UNIDENTIFIED: &str = "Find-references can't tell which symbol this is, so it \
                                 doesn't know its uses. This doesn't mean it has none.";
 
 impl UsesUnknown {
-    /// The message the server refuses the request with: for
-    /// [`UsesUnknown::Symbol`], [`UNIDENTIFIED`], a blank line, then the reason
-    /// and note hover explains
-    /// ([`DefinitionUnavailable::explain_without_heading`]); for every other
-    /// reason, one sentence of its own. An operator is a name to FCS, so the
-    /// sentence for [`UsesUnknown::NoName`] does not say there is no name.
+    /// Explain why the server can't list uses. For an unidentified symbol, include
+    /// the same explanation as hover.
     pub fn refusal(&self) -> String {
         match self {
             UsesUnknown::Symbol(unavailable) => format!(
@@ -125,8 +96,7 @@ impl UsesUnknown {
     }
 }
 
-/// Run the find-references handler: every use of the cursor's symbol, or why
-/// there is no list.
+/// Find uses of the symbol at the cursor, or explain why the search couldn't run.
 pub fn handle(state: &mut State, params: ReferenceParams) -> Result<Vec<Location>, UsesUnknown> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }
@@ -403,7 +373,7 @@ fn project_references(
         }));
     }
     let mut labels = ProjectLabels::new(&fold);
-    if labels.of(idx).contains(&target_range) {
+    if labels.ambiguous_ranges_in(idx).contains(&target_range) {
         return Ok(ProjectAnswer::Answer(ReferencesAnswer {
             mode: "project",
             target_kind: resolution_kind(target_res),
@@ -538,7 +508,7 @@ fn collect_locations(
         resolutions_scanned += file.resolutions().len()
             + file.attribute_resolutions().len()
             + inferred.map_or(0, |inferred| inferred.member_resolutions().len());
-        let ambiguous_labels = labels.of(file_idx);
+        let ambiguous_labels = labels.ambiguous_ranges_in(file_idx);
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
         for range in matching_in_file(file, inferred, &parses.texts()[file_idx], is_target) {
             if ambiguous_labels.contains(&range) {
@@ -879,10 +849,8 @@ impl<'a> ProjectLabels<'a> {
         }
     }
 
-    /// [`ambiguous_argument_label_ranges`] for item `idx`, keeping the
-    /// arguments of every spine whose head [`Self::proves`] a function or a
-    /// value.
-    fn of(&mut self, idx: usize) -> &HashSet<TextRange> {
+    /// The ranges of ambiguous labels in file `idx`.
+    fn ambiguous_ranges_in(&mut self, idx: usize) -> &HashSet<TextRange> {
         if !self.ranges.contains_key(&idx) {
             let fold = self.fold;
             let mut steps = 0;

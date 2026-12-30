@@ -1,29 +1,11 @@
-//! Pure assembly for the LSP 3.17 **pull** diagnostic model
-//! (`textDocument/diagnostic`).
+//! Build responses for clients that request diagnostics. Include only diagnostics for
+//! the requested file. A `#line` directive can shift a diagnostic within the file or
+//! send it elsewhere. The [push path](crate::publish) handles diagnostics sent to
+//! other files.
 //!
-//! Where [`crate::publish`] turns a document's [`FileDiagnostics`] partition
-//! into the stateful per-URI *notifications* the push model needs, this module
-//! turns the *same* partition into the stateless *report* the pull model
-//! returns. The two share one diagnostic computation
-//! (`crate::server::grouped_for_uri`) and one `#line` target resolver
-//! (`crate::publish::resolve_target`); they differ only in packaging.
-//!
-//! ## Same-file only, by design (for now)
-//!
-//! A document-pull report's `related_documents[B]` is read by clients as **B's
-//! complete diagnostic set**. A single generating document only knows *its own*
-//! contribution to `B`, not the union across every generator (which is what the
-//! push planner accumulates and publishes). Emitting one document's slice as a
-//! `Full` report for `B` would let two files that both `#line`-relocate onto `B`
-//! clobber each other, and would never clear `B` when a generator goes clean.
-//!
-//! So this first cut reports **only the requested document's own diagnostics**:
-//! same-file groups, plus any `#line N "f"` group whose `f` resolves back to the
-//! requested document itself (its own contribution, possibly line-shifted).
-//! `#line` groups targeting *other* files are deferred to the push path — which
-//! is retained and computes the correct cross-file union/clear — until pull can
-//! produce that union too (see `docs/completed/pull-diagnostics-plan.md`, the deferred
-//! cross-file stage). Correctness over availability: omit rather than over-claim.
+//! For example, two generated files might report problems in `Grammar.fsy`. A request
+//! about just one generated file can't give the client a complete report for
+//! `Grammar.fsy`.
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -38,30 +20,10 @@ use lsp_types::{
 use crate::diagnostics::FileDiagnostics;
 use crate::publish::resolve_target;
 
-/// A 128-bit, deterministic `result_id` for a pulled F# source document: a hash
-/// of the *exact inputs* its diagnostics are computed from — the file's
-/// `source`, the active preprocessor symbols (its resolved `DefineConstants`)
-/// with which names they decide of the build's (`file_symbols`: whether the
-/// diagnostics are published at all), and the resolved language version
-/// `lang` (the feature-gate input, e.g. the `#elif` FS3350 check).
-///
-/// Hashing the inputs is what lets the handlers answer `Unchanged` (when this id
-/// matches what the client last received) **without** lexing or parsing the
-/// file. The diagnostics of a `.fs`/`.fsi`/`.fsx` file are a deterministic
-/// function of exactly `(source, file_symbols, lang)` — the lexer and the
-/// conditional-compilation-aware parser read nothing else, and which names the
-/// set decides chooses whether the parse's diagnostics are published — so
-/// identical inputs guarantee identical diagnostics. Crucially, `file_symbols`
-/// and `lang` are the values `crate::server::grouped_for_uri` itself would
-/// resolve (via `Workspace::file_symbols` / `lang_version_for`), so the fast
-/// path keys on the
-/// same project context the full recompute would discover from disk — including
-/// a `.fsproj` that has only just appeared, without waiting for a
-/// `didChangeWatchedFiles`, or one whose `<LangVersion>` alone changed.
-///
-/// The symbols are sorted before hashing (the set has no inherent order). Two
-/// fixed-seed [`DefaultHasher`] passes (discriminated by a salt byte) give 128
-/// bits, so a false `Unchanged` from a collision is ~1/2^128.
+/// Identify an F# report by the source text, preprocessor symbols, which symbols are
+/// known, and language version. Use the same project settings you would use to
+/// compute a fresh report. Even with no source edits, changing `LangVersion` can
+/// change the diagnostics.
 pub fn diagnostic_result_id(
     source: &str,
     file_symbols: &crate::workspace::FileSymbols,
@@ -92,16 +54,8 @@ pub fn diagnostic_result_id(
     format!("{:016x}{:016x}", hash_with(0), hash_with(1))
 }
 
-/// Assemble the full document-diagnostic report for `requested` from its
-/// [`FileDiagnostics`] partition (as produced by
-/// `crate::server::grouped_for_uri`).
-///
-/// The report's `items` are the requested document's own diagnostics: every
-/// same-file group, plus any `#line` group that resolves back to `requested`.
-/// `#line` groups targeting other files are dropped (deferred to the push path;
-/// see the module docs). `related_documents` is therefore always `None`, and
-/// `result_id` is always `None` — this first cut returns a `Full` report every
-/// time (no `Unchanged` caching; see `docs/completed/pull-diagnostics-plan.md` Stage 3).
+/// Collect this document's diagnostics into a full report. Include `#line` entries
+/// pointing back to this file. Leave `related_documents` and `result_id` unset.
 pub fn document_report(
     requested: &Uri,
     groups: Vec<FileDiagnostics>,
@@ -133,12 +87,8 @@ pub fn document_report(
     }
 }
 
-/// Assemble one **`Full`** `workspace/diagnostic` entry for `uri` from its
-/// [`FileDiagnostics`] partition, stamping `result_id` (present only for
-/// cacheable source files). The entry carries `uri`'s **own** diagnostics — the
-/// same set [`document_report`] produces as `items` (cross-file `#line` groups
-/// deferred per the module docs), so a workspace pull and a document pull agree
-/// on any one file. `version: None`: the server tracks no document versions.
+/// Build a full workspace entry with the same diagnostics as [`document_report`].
+/// Supply a result ID when the client can reuse the report.
 pub fn workspace_entry(
     uri: Uri,
     groups: Vec<FileDiagnostics>,
@@ -153,9 +103,7 @@ pub fn workspace_entry(
     })
 }
 
-/// Assemble one **`Unchanged`** `workspace/diagnostic` entry: the client's
-/// cached report for `uri` is still valid, so we only echo `result_id`.
-/// `version: None`, as for [`workspace_entry`].
+/// Tell the client to reuse the cached report for `uri` with this result ID.
 pub fn workspace_unchanged(uri: Uri, result_id: String) -> WorkspaceDocumentDiagnosticReport {
     WorkspaceDocumentDiagnosticReport::Unchanged(WorkspaceUnchangedDocumentDiagnosticReport {
         uri,

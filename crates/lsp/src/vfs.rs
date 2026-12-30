@@ -1,55 +1,13 @@
-//! The one owner of source text (`docs/incremental-lsp-plan.md`, D1): the
-//! client's open buffers, and what every other source held on disk when the
-//! server last looked.
+//! Read source files as the editor sees them, including unsaved changes.
 //!
-//! **Generations.** The dispatch loop does its work for one message (or one
-//! step of a `workspace/diagnostic` sweep) in a **generation**, which it opens
-//! with [`Vfs::begin_generation`] and closes with [`Vfs::end_generation`]. The
-//! first read of a disk file in a generation `stat`s it; it re-reads the file
-//! only if the stamp moved, or if the stamp is racy (below). Every later read
-//! in that generation returns the same `Arc<str>` without touching the disk.
-//! So within a generation every read of a path returns the same text, and an
-//! unchanged file costs one `stat` per generation and keeps its allocation,
-//! which is what lets the parse cache and the cached folds compare texts by
-//! pointer.
+//! Use [`Vfs::request_text`] for a request about an open document and
+//! [`Vfs::text_of`] to load a source file by path. That keeps the request's line and
+//! column numbers in sync with the text used to resolve names.
 //!
-//! Outside a generation (the server's work before its loop starts, and code
-//! that drives the semantic layer directly, as unit tests do) nothing is
-//! remembered: every read reads the file.
-//!
-//! **Stamp, then read.** A read opens the file, stamps the open file
-//! (`fstat`), and only then reads it. A write that lands after the stamp moves
-//! the file's stamp, so the next generation re-reads it. Stamping after the
-//! read could record a new stamp beside old text, which nothing would ever
-//! re-read.
-//!
-//! **Racy stamps.** A filesystem's timestamps tick at its own granularity, so
-//! two same-size writes within one tick can leave the stamp unchanged. Git's
-//! racy-timestamp rule closes that hole: each stamp records the generation's
-//! time, and a stamp whose mtime or ctime lies within [`RACY_WINDOW`] of it is
-//! **racy**, and is re-read in every generation until one more than the window
-//! past it. Any write after a non-racy stamp was taken then carries a
-//! timestamp after the stamp's, provided the filesystem's granularity is at
-//! most the window and its timestamps come from the server's clock. The time
-//! is a value the shell passes to [`Vfs::begin_generation`], read before any
-//! stamp of the generation, so the rule can be tested with a generated clock.
-//!
-//! **Guarantee.** The first read of a path in a generation returns the buffer
-//! if the client has the file open, and otherwise what the disk held when the
-//! read stamped it. It holds on local filesystems whose timestamp granularity
-//! is at most [`RACY_WINDOW`] and which move `ctime` on every write (Linux's
-//! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
-//! timestamps come from another machine's clock (NFS or SMB with skew past the
-//! window), or where `ctime` is not maintained; there any watch event puts
-//! every text in doubt, whatever it names and whatever their stamps say
-//! ([`DiskCache::event`]). Which mounts those are is [`Disk::mount_is_known`]'s
-//! to say.
-//!
-//! Every disk call is counted per generation ([`ReadCounts`]), and
-//! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
-//! attached ([`Vfs::log_generations`]) and emits it as the
-//! [`GENERATION_EVENT`] `tracing` event. The disk itself is a [`Disk`]: [`HostDisk`] in the server,
-//! and a model with a generated clock in the tests.
+//! A generation groups the reads for a batch of requests. Start it with
+//! [`Vfs::begin_generation`] and finish it with [`Vfs::end_generation`] or
+//! [`Vfs::end_generation_with`]. A later batch checks cached files again before using
+//! them.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
@@ -92,7 +50,7 @@ impl Nanos {
 /// use (FAT's).
 pub const RACY_WINDOW: Duration = Duration::from_secs(2);
 
-/// What identifies one version of a file without reading it.
+/// File metadata used to detect changes without reading the contents again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub dev: u64,
@@ -107,9 +65,8 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// Whether this stamp, taken at `taken`, could still be shared by a later
-    /// write: its mtime or ctime is within [`RACY_WINDOW`] of `taken`, or
-    /// after it, or it has no ctime.
+    /// Could another write share these timestamps? A recent modification, a future
+    /// timestamp or a missing change time makes the stamp unsafe to reuse on its own.
     pub fn is_racy(&self, taken: Nanos) -> bool {
         let window = RACY_WINDOW.as_nanos() as i128;
         let recent = |time: Nanos| time.0 + window >= taken.0;
@@ -282,11 +239,7 @@ impl DiskEntry {
     }
 }
 
-/// What files held on disk when a generation last looked, each stamped, so a
-/// later generation confirms an unchanged file with one `stat` (see the
-/// module docs). The [`Vfs`] reads unopened sources through one; the
-/// [`crate::workspace::Workspace`] confirms what its evaluations read through
-/// another.
+/// Cached file contents and metadata shared by requests in a generation.
 #[derive(Debug)]
 pub struct DiskCache<D: Disk = HostDisk> {
     disk: D,
@@ -548,11 +501,7 @@ fn file_key(uri: &Uri) -> Option<PathKey> {
     Some(path_dedup_key(&lexically_normalize(&path)))
 }
 
-/// Which document a URI names, as far as its text goes: two `file:` URIs
-/// share a key exactly when their paths are path-equal, which is when
-/// [`Vfs::text_of`] reads one buffer for both, and any other URI is a key of
-/// its own. A text sync of one URI can change the text a request on another
-/// reads only if the two share a key.
+/// Identifies documents that can supply text for the same path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DocumentKey {
     /// A `file:` URI, by its lexically normalised path under the platform's
@@ -571,7 +520,7 @@ impl DocumentKey {
     }
 }
 
-/// The client's open buffers, and what every other source held on disk.
+/// The client's open documents and a cache of files read from disk.
 #[derive(Debug, Default)]
 pub struct Vfs<D: Disk = HostDisk> {
     /// The client's text for each open document, keyed by the URI it was
@@ -601,6 +550,7 @@ impl FromIterator<(Uri, String)> for Vfs {
 }
 
 impl Vfs {
+    /// Start with no open documents and read files from the host's filesystem.
     pub fn new() -> Self {
         Self::default()
     }
@@ -641,25 +591,19 @@ impl<D: Disk> Vfs<D> {
         Some(text)
     }
 
-    /// The client's text for `uri`, if it has the document open under exactly
-    /// that URI. It need not be the text a project fold reads for the path
-    /// ([`Self::text_of`]), so `crates/lsp/clippy.toml` bans it outside this
-    /// module: a reader that parses this text alone carries an `#[expect]`
-    /// saying so, and every other reader takes [`Self::request_text`].
+    /// Look up an open buffer by exact URI. Use [`Self::request_text`] for positions
+    /// in a request because another spelling of the same path can have a different
+    /// buffer.
     pub fn get(&self, uri: &Uri) -> Option<&Arc<str>> {
         self.buffers.get(uri)
     }
 
-    /// The text a request on `uri` reads: the buffer open under exactly
-    /// `uri`, provided it is also the text every project fold reads for its
-    /// path ([`Self::text_of`]). A request's positions count in the buffer of
-    /// the URI it names, and a handler looks them up in trees a fold parsed,
-    /// so the two must be one text.
+    /// Return the text for an open `uri` if it agrees with the text used to resolve
+    /// names. Return `None` if the URI isn't open or the two buffers differ.
     ///
-    /// `None` when nothing is open under `uri`, or when a path-equal
-    /// document opened earlier under another spelling holds another text
-    /// (`A.fs` and `a.fs` on a case-insensitive file system): no answer is
-    /// in both texts' coordinates, so the request declines (#754).
+    /// For instance, on a case-insensitive filesystem a client can open `A.fs` and
+    /// `a.fs` and edit only one. A position in that buffer could point at a different
+    /// name in the other one. Decline the request until the texts agree.
     pub fn request_text(&self, uri: &Uri) -> Option<Arc<str>> {
         let text = self.buffers.get(uri)?;
         let folded = file_key(uri)
@@ -688,15 +632,8 @@ impl<D: Disk> Vfs<D> {
         self.buffers.keys()
     }
 
-    /// The text of the file at `path`: the open buffer whose path is
-    /// path-equal to it, else the file on disk ([`Self::disk_text`]).
-    ///
-    /// Buffer lookup is by **platform path equality**, not by exact `Uri`
-    /// match: on case-insensitive filesystems (Windows, macOS) the client may
-    /// open `lib.fs` while the project lists `Lib.fs`, and the buffer must
-    /// still win over disk. It is the rule
-    /// [`crate::workspace::Workspace::owning_project`] uses, so an open buffer
-    /// that decides project ownership also supplies the text that is folded.
+    /// Read a source file, preferring an open buffer to disk. Compare paths using the
+    /// platform's case rules. If several open buffers match, use the first opened.
     pub fn text_of(&self, path: &Path) -> Option<Arc<str>> {
         if let Some(text) = self.path_buffer(path) {
             return Some(Arc::clone(text));
@@ -712,12 +649,9 @@ impl<D: Disk> Vfs<D> {
         self.buffer_paths.get(&key).and_then(|uris| uris.first())
     }
 
-    /// A document's current text: the buffer the client has open under
-    /// exactly `uri`, else its path's text on disk ([`Self::disk_text`]).
-    /// `None` for a non-`file:` URI that is not open, or an unreadable path.
-    ///
-    /// Like [`Self::get`], it need not be the text a fold reads for the path,
-    /// and `crates/lsp/clippy.toml` bans it outside this module.
+    /// Return the buffer open under this exact URI, falling back to disk for a local
+    /// file. Return `None` if neither is available. Use [`Self::text_of`] when
+    /// matching a project's source paths.
     pub fn document_text(&self, uri: &Uri) -> Option<Arc<str>> {
         if let Some(text) = self.buffers.get(uri) {
             return Some(Arc::clone(text));
@@ -726,10 +660,9 @@ impl<D: Disk> Vfs<D> {
         self.disk_text(&path)
     }
 
-    /// `path`'s text on disk without a leading byte-order mark, the document
-    /// a client would hold for it ([`crate::disk_text`]); `None` if it is
-    /// absent, unreadable or not UTF-8. Within a generation, the same answer
-    /// every time (see the module docs).
+    /// Read the file from disk and strip any leading byte-order mark. Return `None`
+    /// if it is missing, unreadable or invalid UTF-8. Repeated reads in one
+    /// generation share the answer.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.disk.disk_text(path)
     }
@@ -741,9 +674,8 @@ impl<D: Disk> Vfs<D> {
         self.disk.event(mounts);
     }
 
-    /// A watch event named `named`: put in doubt what the disk held at every
-    /// path that `named` matches, so the next read re-reads it whatever its
-    /// stamp says ([`DiskCache::hint`]).
+    /// Check the paths named by a file watcher again, even if their metadata looks
+    /// unchanged.
     pub fn hint(&self, named: &Named) {
         self.disk.hint(named);
     }
@@ -755,12 +687,8 @@ impl<D: Disk> Vfs<D> {
         self.disk.begin_generation(now);
     }
 
-    /// Send every generation that ends from now on to `log`, replacing any
-    /// log attached before.
-    ///
-    /// The channel is unbounded, and the dispatch loop never waits on it: the
-    /// caller drains it, at one entry per message handled (and per sweep
-    /// step). A receiver that hangs up stops the logging.
+    /// Send a summary of each completed generation to `log`, replacing any previous
+    /// destination.
     pub fn log_generations(&mut self, log: Sender<Generation>) {
         self.log = Some(log);
     }

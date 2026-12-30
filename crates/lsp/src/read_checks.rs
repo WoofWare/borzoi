@@ -1,167 +1,13 @@
-//! Confirming recorded reads against the disk, once per generation, by
-//! stamps (`docs/incremental-lsp-plan.md`, D1 and D3).
+//! Check whether cached results still have the same inputs.
 //!
-//! A project evaluation records every file-system query it made with the
-//! answer it got ([`borzoi_msbuild::observed::ReadSet`]). Before a cached
-//! evaluation is served in a new generation, each of its reads must still get
-//! the answer recorded. Asking every query again costs a `realpath` or a
-//! directory listing apiece, which on a real project is most of a keystroke;
-//! so a [`Check`] remembers, the first time it is confirmed, a **witness**:
-//! what the entries that decide the answer were, taken before the query was
-//! asked. While every one of them is unchanged, the answer is too, and
-//! confirming it costs an `lstat` per entry, which reads that share an entry
-//! share within a generation.
+//! For example, a project might import a file only if it exists. The absence of that
+//! file matters just as much as its contents would. [`ReadChecks::holds`] checks
+//! whether asking the original question would still give the recorded answer.
 //!
-//! Why a directory's stamp decides what its entries are: creating, removing
-//! or renaming an entry moves its directory's mtime and ctime, and so does
-//! replacing a symlink (its target cannot be changed in place), and a `chmod`
-//! moves its ctime. So, while the stamp of `d` holds, **a listing** of `d`
-//! holds (its entries and their types), when it read every entry: a listing
-//! that failed at some entry can recover with no entry changing. A listing's
-//! witness is its directory's stamp, following every symlink in its path, and
-//! the walk to the directory (below), which enters it as any other: the walk's
-//! items are spelt as where the path leads, so a watch event above the
-//! directory distrusts them however the listing spells it, and the walk is
-//! born wide as every other.
-//!
-//! **What a path names**, following symlinks or not, whether it is there, and
-//! **its canonical spelling** are decided by the steps of its resolution,
-//! which `ReadChecks::resolution` walks as the kernel does (following
-//! symlinks, a link's target component by component, and taking each `..`
-//! from the directory reached). Each step looks one name up in the directory
-//! reached, and while every step finds what it found, the answer is the one
-//! recorded. A witness holds each step by
-//!
-//! - **the identity of a directory the path goes on below** (and of the
-//!   root, which every walk enters): what the name names now, not following
-//!   it (`lstat`), is a directory of the same device and inode, mode and
-//!   owners ([`Access`]: whether the walk may search it, and follow a symlink
-//!   in it). The directory the name is looked up in may gain, lose and
-//!   rename other entries without moving it, so a dotfile made in `$HOME`
-//!   asks nothing below `$HOME` again (#776). An identity has no timestamp,
-//!   so it is never racy. A watch event that names the directory, or one
-//!   above it, distrusts it ([`ReadChecks::hint`]). On a file system whose
-//!   stamps do not move, a directory moved into its place, with inodes
-//!   reused below it, is seen by nothing else, so there any event distrusts
-//!   it (below).
-//! - **the stamp of a symlink it follows** (`lstat`): a link replaced is a
-//!   new link, whose ctime is new even where its inode is reused.
-//! - **the stamp of the directory the last name is looked up in**: its
-//!   entries (and its search permission) decide the last lookup.
-//! - **the identity of `d/..` for a `.` or `..` looked up in `d`**: an
-//!   `lstat` finds it only with search permission in `d`, which the lookup
-//!   takes, and it is the directory a `..` returns to.
-//!
-//! These suffice by induction along the walk: while each identity holds, the
-//! path walked so far names, now, the directory the kernel's walk of the
-//! read's path is in, by the same steps (a directory where there was a
-//! directory, never a symlink to one, which would change the canonical
-//! spelling and the count of links followed), and the lookup of the name had
-//! search permission; a `..` leaves a directory its identity places under
-//! the one the walk returns to; and the last directory's stamp says the last
-//! lookup finds what it found. An absence stops the walk at the directory it
-//! was looked up in, and a listing that found its directory absent is
-//! witnessed the same way.
-//!
-//! **A witness is born wide, and narrows once confirmed.** An identity says
-//! what an entry is when it is looked at, and nothing about the time between:
-//! a directory renamed away and back has its identity again. A stamp moves
-//! for good. A witness must say what the disk held when the query was asked,
-//! which is after the walk took the witness, so it is born **wide**: it also
-//! holds the stamp of every directory the walk looked a name up in, each
-//! taken before the lookup. The first later generation that finds every one
-//! unchanged (and none racy) shows that no step changed from before the walk
-//! until then, so the walk is what the query saw; the witness then
-//! **narrows** to the identities and stamps above, and only those decide it.
-//!
-//! A canonicalisation narrows only where it spells each name as the read's
-//! path does ([`Probe::canonical_spells_as_asked`]). Where it spells a name
-//! as the directory holding it does (macOS's `realpath`, which reads each
-//! name back from the volume; Windows's final path name), a case-only
-//! rename of a directory the path enters moves the answer and leaves every
-//! identity on the walk unchanged, and only the stamp of the directory the
-//! name was looked up in sees it, so the witness stays wide.
-//!
-//! A relative path has no witness, and neither has an `lstat` of a path not
-//! spelt as its components: a trailing separator makes it follow a final
-//! symlink.
-//!
-//! Only a fact has a witness ([`a_fact`]): an answer, or an absence. A
-//! read that failed otherwise (a permission, an I/O error, a listing that
-//! failed at an entry) can recover with nothing on disk changing, and is
-//! asked in every generation.
-//!
-//! **A hostfxr answer** (`Observation::Hostfxr`, SDK discovery's host
-//! cross-check) is no file-system query and has no witness: it is asked
-//! again, of the same library about the same directories, in every
-//! generation that confirms it, once per question in the generation however
-//! many reads hold it, through the asker the checker is given
-//! ([`ReadChecks::ask_hostfxr_in`]). A checker with none confirms none.
-//!
-//! Whole-file reads are confirmed by the file's own stamp
-//! ([`DiskCache::text_answer`]), or by reading the file again after a watch
-//! event that put its text in doubt ([`Named::may_move`]). A read that failed
-//! for any reason but absence is asked again in every generation, as is one whose resolution
-//! met anything but an answer the walk understands.
-//!
-//! **Whole-file reads recorded as stamps** ([`Observation::Stamp`], the
-//! *bytes-stamps* of large binary files) rest on the bytes the read saw,
-//! which the stamp carries a digest of. A check of one is handed out with
-//! the count of watch events that had reached the checker when its read
-//! was taken, or fewer ([`ReadChecks::check`]), and holds in a generation
-//! only if the file its path leads to has the recorded device and inode,
-//! and either no watch event has reached the checker since and its stamp is
-//! the one recorded, or its bytes hash to the recorded digest. A file whose
-//! stamps do not move (D1's "not covered") is covered by its watch event,
-//! whatever path that names and whatever has become of the names since: an
-//! event puts every such stamp in doubt, and a stamp in doubt is confirmed
-//! by reading the file, which then stands for it at the event's count, to
-//! the checker that read it. Only the read's device and inode are held to
-//! the path. The stamp of
-//! installed contents ([`Basis::Installed`]) is trusted to stand for its
-//! bytes, by D3's axiom (`Evaluation::checks_and_exempt` in the workspace),
-//! so no event puts it in doubt. A racy stamp is in doubt always. A read
-//! recorded as the file's identity alone ([`Observation::Identity`]) holds
-//! while a `stat` finds that identity.
-//!
-//! **On a mount that is not known** ([`Disk::mount_is_known`]) a stamp may not
-//! move with a change (D1's "not covered"), so there a watch event is what says
-//! that something did. It need not name what changed, or be readable: any event
-//! puts in doubt every witness that holds anything of such a mount, one step of
-//! many included, and every text of a file on one ([`ReadChecks::event`]), and
-//! each such read is asked again. A mount is asked about at each event, by the
-//! first path a witness found on it, and its class is kept no longer: its device
-//! number can name another mount by the next.
-//!
-//! **Within a generation** an entry is `lstat`ed once, so a check holds as of
-//! the moment its entries were looked at in that generation, as a
-//! [`DiskCache`] read holds as of its file's stamp; a change after that
-//! moment moves a stamp or an identity, and the next generation asks again.
-//!
-//! **Racy stamps.** A witness any of whose stamps lies within
-//! [`crate::vfs::RACY_WINDOW`] of the generation that took it is not
-//! trusted: the read is asked again (and the witness taken again) in every
-//! generation until it is old, as [`crate::vfs`] does for files. The
-//! generated-clock model in this module's tests holds the witnesses to that,
-//! at timestamp granularities the host does not have.
-//!
-//! **A witness belongs to a read, not to the reader that recorded it.** It
-//! says that while its entries are unchanged, the query gets the answer it
-//! got when the witness was taken, and the witness is kept only if that
-//! answer was the recorded one. Nothing in that names the evaluation or
-//! the env that recorded the read: any read with the same path, spelt the
-//! same, and the same recorded answer is confirmed by it exactly as far as
-//! the read it was taken for. So a checker hands out one [`Check`] per
-//! distinct read ([`ReadChecks::check`]), shared by every holder of that
-//! read while any holds it: a project evaluated again, whose reads are
-//! mostly those of the evaluation it replaces, starts with that
-//! evaluation's witnesses, and an env whose resolution read the project's
-//! evaluation shares the evaluation's. A shared witness is the same value
-//! a fresh check would take, carried with its stamps, the time of the
-//! generation that took them and the watch events it had seen, so the racy
-//! rule and the hints judge it as they would have judged it for the read
-//! it was taken for; and it names its checker, so no other checker's
-//! entries can confirm it.
+//! Start a generation to share checks across requests. When a file watcher reports a
+//! change, call [`ReadChecks::event`] and pass the reported paths through
+//! [`ReadChecks::look`] and [`ReadChecks::hint`]. This also covers changes that leave
+//! timestamps unchanged.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -184,12 +30,9 @@ use crate::paths::{lexically_normalize, path_dedup_key};
 use crate::sdk_host::{HostfxrAsker, HostfxrPath};
 use crate::vfs::{Disk, DiskCache, Mounts, Nanos, Stamp};
 
-/// Whether a query's answer is a fact about what the disk holds: an answer
-/// with nothing in it that failed, or the absence of the path. Any other
-/// failure (a permission, an I/O error, a listing that failed at an entry)
-/// can clear with nothing on disk changing, so neither a witness nor the
-/// immutability of an installed version may speak for it. Nor may they for a
-/// hostfxr answer, which is no file-system query at all.
+/// Can we use a filesystem check to confirm this observation? A missing path counts.
+/// A temporary failure can clear without any change to the filesystem. Hostfxr
+/// answers and modification time queries also need separate checks.
 pub fn a_fact(observation: &Observation) -> bool {
     fn answered_or_absent<T>(answer: &Result<T, Failure>) -> bool {
         answer.as_ref().err().is_none_or(Failure::is_absent)
@@ -293,17 +136,14 @@ pub trait Probe: Disk {
     }
 }
 
-/// One recorded read, and the witness that confirmed it last: a handle to
-/// what its checker holds for that read ([`ReadChecks::check`]), shared with
-/// every other holder of an equal read.
+/// A recorded read that can be checked again with [`ReadChecks::holds`].
 #[derive(Clone, Debug)]
 pub struct Check {
     shared: Rc<Shared>,
     basis: Basis,
 }
 
-/// What confirms a check of a whole-file read's stamp beside the stamp
-/// itself (see the module docs).
+/// What lets us rely on a stamp when checking a whole-file read?
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Basis {
     /// The bytes the read saw, once a watch event has put the stamp in
@@ -449,7 +289,7 @@ impl Check {
         Rc::ptr_eq(&self.shared, &other.shared)
     }
 
-    /// Whether the check's witness is still wide (see the module docs).
+    /// Does the check still depend on every directory along the path?
     #[cfg(test)]
     pub fn wide(&self) -> Option<bool> {
         self.shared.witness.borrow().as_ref().map(|w| w.wide)
@@ -518,12 +358,18 @@ struct Item {
     seen: Seen,
     /// Held only while the witness is wide: the stamp of a directory the
     /// walk looked a name up in that decides nothing once the walk is shown
-    /// to be what the query saw (see the module docs).
+    /// to be what the query saw (see [`Witness`]).
     wide: bool,
 }
 
-/// What decides a read's answer, as it was before the query was asked, and
-/// the time of the generation that took it.
+/// The filesystem state that was enough to determine a query's answer.
+///
+/// We record directory metadata and the identity of each entry while following
+/// the path. At first the witness is wide. It needs every directory stamp to
+/// establish that the lookup and the query saw the same path. After confirming
+/// that, we can usually check just the identities and the final entry. A case-only
+/// rename is an exception on systems where canonicalisation returns the spelling
+/// from disk. See `ReadChecks::resolution`.
 #[derive(Clone, Debug)]
 struct Witness {
     /// The checker that took it ([`ReadChecks::id`]), whose entries
@@ -587,7 +433,7 @@ enum Missing {
 /// The identity the next [`ReadChecks`] gets.
 static NEXT_READ_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Confirms [`Check`]s for the open generation.
+/// Check recorded reads against disk, sharing work across a generation.
 #[derive(Debug)]
 pub struct ReadChecks<D: Probe = HostDisk> {
     /// No two checkers share one: a [`Check`]'s witness names paths by
@@ -667,25 +513,14 @@ impl<D: Probe> ReadChecks<D> {
         self.hostfxr = asker;
     }
 
-    /// How many watch events have reached the checker: what a reader takes
-    /// before its reads, to hand their checks out with ([`Self::check`]).
+    /// How many watcher notifications has this checker received?
     pub fn epoch(&self) -> Epoch {
         Epoch(self.hints.get())
     }
 
-    /// The check of `read`, confirmed on `basis`, as a read taken when
-    /// `epoch` watch events, or more, had reached the checker: the one this
-    /// checker already handed out for an equal read (the same path, spelt
-    /// the same, and the same answer), if something still holds it, and
-    /// otherwise a new one. A held check carries the witness its last
-    /// confirmation took, which confirms `read` exactly as far as it
-    /// confirms the read it was taken for (see the module docs), so a read
-    /// set recorded again starts with the witnesses of the reads it shares
-    /// with any read set still held; and, for a whole-file read's stamp,
-    /// the latest stamp known to stand for its bytes.
-    ///
-    /// `epoch` must be no later than the count when `read` was taken: an
-    /// event between the two is then one the check counts as since.
+    /// Create or reuse a check for a read with this path and answer. Supply the
+    /// watcher count from the start of the read, or an earlier count. A later value
+    /// can hide a change that happened while reading.
     pub fn check(&self, read: &Read, epoch: Epoch, basis: Basis) -> Check {
         assert!(
             epoch <= self.epoch(),
@@ -762,8 +597,7 @@ impl<D: Probe> ReadChecks<D> {
         self.id
     }
 
-    /// What confirming reads has cost the open generation so far, as
-    /// [`Self::end_generation`] will report it.
+    /// Work done to check reads since the current generation began.
     pub fn counts_so_far(&self) -> ReadCounts {
         let files = self.files.generation_counts();
         let counts = self.counts.get();
@@ -786,22 +620,20 @@ impl<D: Probe> ReadChecks<D> {
         self.files.now()
     }
 
-    /// The stamp of the file at `path` now (a counted `stat`), or `None`
-    /// when it has none.
+    /// Read and count the metadata for `path`. Return `None` if the lookup fails.
     pub fn stamp(&self, path: &Path) -> Option<Stamp> {
         self.count_stat();
         self.files.disk().stat(path).ok()
     }
 
-    /// The stamp of the regular file at `path` now (a counted `stat`), or `None`
-    /// where that is not what is there.
+    /// Read and count the metadata for `path` only if it resolves to a regular file.
     pub fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
         self.count_stat();
         self.files.disk().regular_stamp(path)
     }
 
-    /// Count `opens` opens and `stats` `stat`s the caller made: of directories
-    /// held open, and of files in them.
+    /// Include the caller's directory opens and metadata queries in this generation's
+    /// totals.
     pub fn count(&self, opens: u64, stats: u64) {
         let mut counts = self.counts.get();
         counts.opens += opens;
@@ -815,18 +647,16 @@ impl<D: Probe> ReadChecks<D> {
         self.counts.set(counts);
     }
 
-    /// A watch event has arrived: every stamp of a whole-file read outside
-    /// the installed contents is in doubt until the file's bytes are read
-    /// again ([`Basis::Content`]), whatever paths the event names, if any. So
-    /// is every text of a file on a mount that is not known, as `mounts` finds
-    /// them ([`DiskCache::event`]), and every witness that holds anything of
-    /// one: the next check of each such read asks its query again. On a known
-    /// mount the stamps show every change, so what a witness holds of it needs
-    /// no event. The checker's hostfxr asker answers from no server started
-    /// before the event for a library on a mount that is not known, and what it
-    /// answered in this generation serves nothing more. What the event names is
-    /// hinted under the one returned ([`Self::hint`]).
+    /// Register a watcher notification, even if we couldn't read the paths it names.
+    /// Then pass any known paths to [`Self::hint`] with the returned event.
+    ///
+    /// On a filesystem where metadata may miss changes, any event makes us check the
+    /// affected reads again. We also recheck the contents of files outside trusted
+    /// installations when their bytes matter.
     pub fn event(&self, mounts: &Mounts) -> Event {
+        // A device number can be reused after a remount. Recheck the mount on each
+        // event, even if the notification names an unrelated path. One lookup along a
+        // symlink chain on an unknown filesystem is enough to invalidate the chain.
         let count = self.hints.get() + 1;
         self.hints.set(count);
         let entries = self.entries.borrow();
@@ -856,32 +686,14 @@ impl<D: Probe> ReadChecks<D> {
         }
     }
 
-    /// Look at the paths a watch event names, on the checker's disk, now:
-    /// what every cache judges its answers by ([`Self::hint`],
-    /// [`DiskCache::hint`]).
+    /// Inspect the paths named by a watcher once so several caches can act on the
+    /// same observations.
     pub fn look<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Named {
         Named::look(self.files.disk(), paths, || self.count_stat())
     }
 
-    /// The watch event `event` named `named`: read again each text it puts
-    /// in doubt ([`DiskCache::hint`]), whatever its file's stamp says, and
-    /// stop trusting every witness taken before now that holds anything of
-    /// one of the paths or a path below one (a directory moved into place
-    /// moves everything below it), or the stamp of a directory holding one,
-    /// so the next check of each such read asks its query again. The
-    /// identity of a directory, or the stamp of a symlink, is not distrusted
-    /// by an event that names a sibling: the directory holding them does not
-    /// decide what they say.
-    ///
-    /// So a file at a path an event names is read again and compared, and what
-    /// the path names, whether it is there, its canonical spelling and its
-    /// directory's listing are asked again. A
-    /// witness names a path by the spelling its walk reached it by, and a
-    /// listing's by the spelling its read used, which may lead through a
-    /// symlink, so a path is matched by the device and inode its last look
-    /// found there or, through a final symlink, where it leads, as well as
-    /// by spelling ([`Named::names`]). A path that can no longer be
-    /// looked at under a witness's spelling fails that witness anyway.
+    /// Recheck reads that could depend on the paths named in `event`, even if those
+    /// paths still have the same timestamps.
     pub fn hint(&self, event: &Event, named: &Named) {
         assert_eq!(
             event.checker, self.id,
@@ -910,8 +722,8 @@ impl<D: Probe> ReadChecks<D> {
         }
     }
 
-    /// Whether `check`'s read gets the answer recorded, now. Outside a
-    /// generation, the query is asked.
+    /// Would this read still give the recorded answer? Outside a generation, repeat
+    /// the query.
     pub fn holds(&self, check: &Check) -> bool {
         let read = &check.shared.read;
         if let Observation::Hostfxr {
@@ -1010,7 +822,7 @@ impl<D: Probe> ReadChecks<D> {
 
     /// Whether the file a whole-file read took the stamp `recorded` of, the
     /// bytes of which hash to `digest`, is still where its path leads, with
-    /// those bytes (see the module docs): a `stat` finds its device and
+    /// those bytes. A `stat` finds its device and
     /// inode, and the stamp standing for its bytes, unless that stamp is in
     /// doubt (none this checker knows on the check's basis, racy, or, on
     /// [`Basis::Content`], with a watch event since it was known); a stamp
@@ -1196,7 +1008,7 @@ impl<D: Probe> ReadChecks<D> {
         }
     }
 
-    /// What decides `read`'s answer (see the module docs), for a read about
+    /// What decides `read`'s answer (see [`Witness`]), for a read about
     /// to be asked, as `generation` sees it; `None` when nothing does, and
     /// the read is asked in every generation.
     fn deciders(&self, read: &Read, generation: u64) -> Option<Vec<Item>> {
@@ -1263,6 +1075,11 @@ impl<D: Probe> ReadChecks<D> {
         enter_last: bool,
         generation: u64,
     ) -> Option<Vec<Item>> {
+        // Follow symlinks component by component. Resolving a `..` relative to a
+        // link's parent instead of its target can miss a directory that determined
+        // the result. A case-only rename can also change the canonical path without
+        // changing any inode, so on platforms that preserve the on-disk spelling we
+        // keep the parent directories' stamps too.
         if !path.is_absolute() {
             return None;
         }

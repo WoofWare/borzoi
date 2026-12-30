@@ -1,29 +1,9 @@
-//! `workspace/symbol` — project-wide symbol search.
+//! Search the top-level declarations of projects with open source files. Opening one
+//! file can make the whole project's symbols searchable. If we can't analyse a
+//! project, we can still search the individual open buffers.
 //!
-//! Folds the same top-level export extraction `textDocument/documentSymbol`
-//! uses ([`crate::handlers::file_export_symbols`]) over every file of every
-//! project that owns a currently-open source buffer, then keeps the symbols
-//! whose name contains the request's `query` (case-insensitive; an empty query
-//! matches everything). The result is always the flat [`SymbolInformation`]
-//! shape — we always have a concrete `Location`, so the lazy `WorkspaceSymbol`
-//! shape buys nothing.
-//!
-//! **Scope: the projects you're working in.** The search set is the owning
-//! projects of the open documents, not an eager whole-workspace crawl — the
-//! server discovers projects lazily (there's no workspace-folder scan or
-//! `didChangeWatchedFiles` wiring yet), so opening *one* file in a project
-//! makes *all* of that project's top-level symbols searchable, and the set
-//! grows as more files are opened. A whole-workspace file→project index would
-//! broaden this to the whole workspace, but it was explored and **shelved**
-//! (can't be made both sound and useful with the current msbuild diagnostics —
-//! see `docs/workspace-index-plan.md`), so this open-buffers scope stands.
-//!
-//! **Degradation (D5: under-resolve, never wrong, never panic).** A buffer whose
-//! project can't be folded — orphan (no `.fsproj`) or a partial evaluation —
-//! falls back to single-file extraction from its own buffer text, exactly as
-//! the references handler degrades; a `.fsi` buffer does the same (its Compile
-//! slot is inert in Stage 1 of `docs/fsi-signature-restriction-plan.md`). The CST parser runs under `catch_unwind`, so a buffer that
-//! panics the parser contributes nothing rather than crashing the server.
+//! Match a substring of the name without regard to case. An empty query matches every
+//! name.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -48,9 +28,7 @@ struct OpenSource {
     text: Arc<str>,
 }
 
-/// Run the workspace-symbol handler. Always returns `Some` (an empty list when
-/// nothing matches), so a stale client symbol panel clears rather than sticking
-/// with the previous answer.
+/// Return a flat list of matching symbols. An empty list clears the previous results.
 pub fn handle(state: &mut State, params: WorkspaceSymbolParams) -> Option<WorkspaceSymbolResponse> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }

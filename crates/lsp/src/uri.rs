@@ -1,25 +1,22 @@
-//! File-path and string conversions for [`lsp_types::Uri`].
+//! Convert file paths and URLs to [`Uri`] with [`UriExt`]. Use an absolute path for a
+//! local file. File names can contain characters such as spaces or brackets that need
+//! escaping in a URI.
 //!
-//! `lsp_types::Uri` wraps a strict RFC 3986 parser and offers no file-path
-//! conversion, so [`UriExt`] supplies one. Every conversion goes through the
-//! `url` crate (WHATWG URL semantics): a path maps to the URI `url` would give
-//! it, and a URI maps back to the path `url` would decode from it.
+//! ```
+//! # #[cfg(unix)] {
+//! use borzoi::uri::UriExt;
+//! use lsp_types::Uri;
+//! use std::path::Path;
 //!
-//! WHATWG and RFC 3986 disagree about which characters may appear unescaped.
-//! `url` leaves `[`, `]`, `^`, `|`, `` ` ``, `{`, `}` (and, in a query or
-//! fragment, a second `#`; anywhere, a malformed `%` escape) in a path, query
-//! or fragment, where RFC 3986 requires them percent-encoded. `Respelt`
-//! encodes exactly those, so a file named `A[1].fs` still has a URI.
-//! Percent-encoding a character does not change what a URI denotes once
-//! decoded, so [`UriExt::to_file_path`] returns the same path for the encoded
-//! spelling as `url` does for its own.
+//! let file = Path::new("/src/A[1].fs");
+//! let uri = Uri::from_file_path(file).unwrap();
+//! assert_eq!(uri.to_file_path().unwrap(), file);
+//! # }
+//! ```
 //!
-//! [`UriExt::parse`] refuses a string whose respelling `url` reads as another
-//! URL than the string. One such is a `file:` URL with a host whose first
-//! path segment became a Windows drive letter only once an empty or dot
-//! segment before it was removed (`file://h//C:`): `url` drops a host before
-//! a drive letter when it re-reads a spelling of those components, its own
-//! included (#766).
+//! [`UriExt::parse`] uses the `url` crate to normalise a URL and checks that escaping
+//! it for LSP preserves its meaning. For example, `file://h//C:` can lose the host
+//! when read back, so parsing it fails.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -58,10 +55,7 @@ impl fmt::Display for UriParseError {
 
 impl std::error::Error for UriParseError {}
 
-/// `url`-backed construction and file-path conversion for [`Uri`].
-///
-/// The file-path signatures are `url::Url`'s own, `Result<_, ()>` included:
-/// there is one way each can fail, and callers match on it as they did there.
+/// Construct LSP URIs and convert local file URIs back to paths.
 #[allow(clippy::result_unit_err)]
 pub trait UriExt: Sized {
     /// Parse `s` as an absolute URL with `url`'s (lenient, normalising)

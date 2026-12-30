@@ -1,3 +1,49 @@
+//! An F# language server. Use the `borzoi` binary to speak LSP over standard input
+//! and output, or embed the server with [`server::run`].
+//!
+//! # Embedding the server
+//!
+//! Configure the [SDK helper](workspace::Workspace::ask_hostfxr_in) before handling
+//! project requests. Supply the absolute path to `borzoi` from the same build. SDK
+//! discovery panics if it needs to confirm a choice without a helper.
+//!
+//! After the LSP handshake, pass the client's capabilities and workspace folders to
+//! [`server::State`]. Send the full document on each edit. Use
+//! [`server::SERVER_STACK_BYTES`] for the thread that handles requests.
+//!
+//! A client can request diagnostics for individual files or the workspace. For
+//! example, a client that advertises pull diagnostics can also opt into refresh
+//! requests when another file changes.
+//!
+//! ```
+//! use borzoi::server::{State, client_capabilities_from_initialize};
+//! use serde_json::json;
+//!
+//! let params = json!({
+//!     "capabilities": {
+//!         "textDocument": { "diagnostic": {} },
+//!         "workspace": { "diagnostics": { "refreshSupport": true } }
+//!     }
+//! });
+//! let mut state = State::new();
+//! let helper = borzoi::sdk_host::HostfxrAsker::new("/opt/borzoi/bin/borzoi".into());
+//! state.workspace.ask_hostfxr_in(helper);
+//! state.set_client_capabilities(client_capabilities_from_initialize(&params)?);
+//! assert!(state.supports_pull_diagnostics());
+//! assert!(state.supports_diagnostic_refresh());
+//! # Ok::<(), serde_json::Error>(())
+//! ```
+//!
+//! # Working with a project
+//!
+//! [`workspace::Workspace`] finds the project that compiles a source file and
+//! evaluates its build settings. [`semantic::SemanticState`] uses those settings,
+//! referenced assemblies and any open buffers to resolve names and infer types. See
+//! [`project_deferral`] for what you can still ask when a project is incomplete.
+//!
+//! Only enable [on-demand restore](server::State::apply_initialization_options) for a
+//! trusted workspace. A restore can run code from the project.
+
 pub mod assembly_cache;
 pub mod batch;
 pub mod built_from;
@@ -45,16 +91,9 @@ mod test_trace;
 #[cfg(test)]
 mod work;
 
-/// The `$(Configuration)` the LSP serves everything under
-/// (`docs/completed/fsproj-tfm-selection-plan.md` E4). One policy value, four
-/// consumers that must agree — the evaluator's global seed
-/// ([`workspace`]), the C# sidecar's build configuration and the
-/// Debug-first preference when locating F# project-reference output DLLs
-/// ([`semantic`]), and the `.fsproj`-buffer diagnostics seed
-/// ([`fsproj_diagnostics`]) — or a project's defines and its referenced
-/// assemblies drift apart. Hard-coded to `Debug`, the editor-flow default
-/// (FCS's `FSharpProjectOptions` does the same); an LSP initialisation
-/// option may surface it later.
+/// The MSBuild `Configuration` used for project evaluation, buffer diagnostics and
+/// referenced builds. Use this value consistently so the compiler symbols and
+/// assemblies match.
 pub const BUILD_CONFIGURATION: &str = "Debug";
 
 /// Fails, naming the file, if the temporary directory this run's test trees
