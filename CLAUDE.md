@@ -10,16 +10,19 @@ Only if the user then says that this particular change may go without the review
 If you think its findings should be addressed, address them and repeat, but be aware of whether you're entering a doom loop: after each review which has substantive comments, ask yourself whether the review or the sequence of reviews is indicating something wrong with the overall approach, and whether you need to step back.
 Additionally ask yourself whether you should have some *systematic* (e.g. exhaustive, property-based, or fuzzing) testing or structural change in place which would have avoided needing to apply intelligence to find the problem.
 Your own answer to these questions is anchored on your current framing, so don't rely on it alone. Stop and ask for an independent design review (one that hasn't seen your reasoning) when any of these holds:
-- round 5 still has a real defect;
+- round 5, or any later round, has a real defect;
 - two rounds in a row have findings that chain to the previous round's fix;
 - you are about to propose a structural redesign mid-review.
 
+A finding which is only about documentation, or only about how comprehensive the tests are, is not a real defect unless it identifies a bug.
+If a round finds nothing else, it's fine to go past round 5: address the findings and review again.
+
 The request goes to the coordinator if you were spawned by one, otherwise to the user. Give the reviewer the code and the review logs rather than your conclusion, and send nothing more to codex until it reports.
 
-When the trigger is a real defect at round 5 and the independent design review names a narrower claim, act on its answer without waiting for the user. A codex round's own advice to narrow is not that answer.
+When the trigger is a real defect at round 5 or later and the independent design review names a narrower claim, act on its answer without waiting for the user. A codex round's own advice to narrow is not that answer.
 Park the branch, file what the narrower claim leaves out as issues, and start again from `origin`'s `main` at round 1.
 The narrower claim must delete or decline something: an independent review that answers with a different list or a different design in place of the current one still goes to the user, as does one that finds nothing narrower.
-A piece of work restarts once. If the restarted change reaches round 5 with a real defect, stop and ask the user.
+A piece of work restarts once. If the restarted change has a real defect at round 5 or later, stop and ask the user.
 Say in the pull request's description that the change is a restart, which branch it restarts, and how many rounds each took.
 
 The review compares the current branch against `main`, so the script refuses to run on `main` itself — if you accidentally commit to `main` directly, create a branch from the current HEAD, reset `main` to its parent (`git reset --hard HEAD~1`), switch back to the branch, and then rerun the review.
