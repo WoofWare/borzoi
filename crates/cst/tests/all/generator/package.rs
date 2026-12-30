@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 use super::step::{COMMAND, GENERATOR, INPUT, ONE, THREE, USE, dotnet, succeeds, text_of};
 
-/// The only version that `WoofWare.Doggerel.csproj` will pack.
+/// The version of the package that the tests pack.
 const VERSION: &str = "0.0.1-test";
 /// The platforms that the package supports, as they are named in the package.
 const PLATFORMS: [&str; 3] = ["linux-x64", "linux-arm64", "osx-arm64"];
@@ -51,7 +51,12 @@ fn package_source() -> PathBuf {
 /// Runs a command, which must succeed, and returns its standard output.
 fn stdout_of(program: &str, arguments: &[&str]) -> String {
     let mut command = Command::new(program);
-    command.args(arguments).current_dir(package_source());
+    command
+        .args(arguments)
+        .current_dir(package_source())
+        // The standard library's `Cargo.toml` files use features of `cargo` that are otherwise only
+        // available in nightly versions.
+        .env("RUSTC_BOOTSTRAP", "1");
     let output = BoundedCommand::new(command).run().unwrap();
     assert!(
         output.status.success(),
@@ -451,6 +456,9 @@ fn the_package_has_the_expected_contents() {
         "LICENCE_fsharp.md",
         "LICENSE-APACHE",
         "LICENSE-MIT",
+        "LICENSE-compiler-rt",
+        "LICENSE-libunwind",
+        "LICENSE-musl",
         "README.md",
         "THIRD-PARTY-NOTICES.txt",
         "build/WoofWare.Doggerel.targets",
@@ -484,66 +492,52 @@ fn the_package_has_the_expected_contents() {
     assert!(!nuspec.contains("Doggerel"), "{nuspec}");
 }
 
-/// The package can't be packed with any other version, so it can't be published by accident before
-/// it includes all of the licence notices that it needs.
-#[test]
-fn a_release_version_is_refused() {
-    // NuGet uses `PackageVersion`, which has the value of `Version` unless it is set separately.
-    let test_version = format!("-p:Version={VERSION}");
-    for version in [
-        &["-p:Version=1.0.0"][..],
-        &[&test_version, "-p:PackageVersion=1.0.0"],
-    ] {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
-        let set = |name: &str, path: &str| format!("-p:{name}={}", root.join(path).display());
-        let paths = [
-            set("PackageOutputPath", "packages"),
-            set("BaseIntermediateOutputPath", "obj/"),
-            set("BaseOutputPath", "bin/"),
-        ];
-        let arguments: Vec<&str> = paths
-            .iter()
-            .map(String::as_str)
-            .chain(version.iter().copied())
-            .collect();
-        let project = package_source().join("WoofWare.Doggerel.csproj");
-        let output = dotnet("pack", &project, &arguments);
-        let text = text_of(&output);
-        assert!(!output.status.success(), "{text}");
-        assert!(text.contains("can't be released yet"), "{text}");
-        assert!(!root.join("packages/WoofWare.Doggerel.1.0.0.nupkg").exists());
-    }
-}
+/// The version of Rust that builds the package's programs.
+///
+/// The toolchain links some libraries into every program without including their licences. We keep
+/// copies of those licences (see `LICENCES_OF_TOOLCHAIN_LIBRARIES`), taken from the versions of
+/// the libraries that this version of Rust uses. `crates/generator/AGENTS.md` says what to do when
+/// the version changes.
+const RUST_VERSION: &str = "1.99.1";
+/// The libraries that come with the Rust toolchain without their licences, and the files of the
+/// package that contain those licences.
+const LICENCES_OF_TOOLCHAIN_LIBRARIES: [(&str, &str); 3] = [
+    ("LLVM compiler-rt", "LICENSE-compiler-rt"),
+    ("LLVM libunwind", "LICENSE-libunwind"),
+    ("musl 1.2.5", "LICENSE-musl"),
+];
 
-/// A third-party crate that is linked into `doggerel`.
-struct LinkedCrate {
+/// A third-party library that is linked into `doggerel`.
+struct Library {
     name: String,
     version: String,
+    /// The library's licence, as an SPDX expression.
     licence: String,
-    /// The contents of the crate's licence, copyright and notice files, by file name.
+    /// The contents of the library's licence, copyright and notice files, by file name.
     notices: BTreeMap<String, String>,
 }
 
-/// The third-party crates that are linked into `doggerel` on at least one platform. This leaves out
-/// crates that are only used while building, such as procedural macros.
-fn linked_crates() -> Vec<LinkedCrate> {
+/// The third-party crates that `package` is linked with on at least one platform. This leaves out
+/// crates that are only used while building, such as procedural macros, and crates that are in the
+/// same workspace as `package`.
+///
+/// `workspace` is the arguments that tell `cargo` which workspace to look in.
+fn linked_crates(package: &str, workspace: &[&str]) -> Vec<Library> {
     let mut linked = BTreeSet::new();
     for target in TARGETS {
-        let tree = stdout_of(
-            "cargo",
-            &[
-                "tree",
-                "--locked",
-                "--package=borzoi-generate",
-                "--edges=normal,no-proc-macro",
-                "--prefix=none",
-                "--no-dedupe",
-                "--format={p}",
-                "--target",
-                target,
-            ],
-        );
+        let package = format!("--package={package}");
+        let arguments = [
+            "tree",
+            "--locked",
+            &package,
+            "--edges=normal,no-proc-macro",
+            "--prefix=none",
+            "--no-dedupe",
+            "--format={p}",
+            "--target",
+            target,
+        ];
+        let tree = stdout_of("cargo", &[&arguments, workspace].concat());
         for package in tree.lines() {
             let mut words = package.split(' ');
             let name = words.next().unwrap().to_owned();
@@ -551,7 +545,8 @@ fn linked_crates() -> Vec<LinkedCrate> {
             linked.insert((name, version));
         }
     }
-    let metadata = stdout_of("cargo", &["metadata", "--locked", "--format-version=1"]);
+    let arguments = ["metadata", "--locked", "--format-version=1"];
+    let metadata = stdout_of("cargo", &[&arguments, workspace].concat());
     let metadata: Value = serde_json::from_str(&metadata).unwrap();
     let mut found = Vec::new();
     for package in metadata["packages"].as_array().unwrap() {
@@ -573,7 +568,7 @@ fn linked_crates() -> Vec<LinkedCrate> {
                 notices.insert(called, fs::read_to_string(file.path()).unwrap());
             }
         }
-        found.push(LinkedCrate {
+        found.push(Library {
             name,
             version,
             licence: text("license"),
@@ -584,40 +579,133 @@ fn linked_crates() -> Vec<LinkedCrate> {
         linked.is_empty(),
         "`cargo metadata` does not list {linked:?}"
     );
-    found.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     found
+}
+
+/// The parts of the Rust standard library, and the crates that it is linked with.
+///
+/// The toolchain has a file of the standard library's copyright notices,
+/// `COPYRIGHT-library.html`, but it leaves out some of these crates (in Rust 1.99.1, `addr2line`,
+/// `adler2`, `compiler_builtins`, `miniz_oxide` and `object`). So we ask `cargo` about the
+/// standard library's source, which the toolchain also includes, and only use that file to find
+/// out which licences apply to the source itself.
+fn standard_library() -> Vec<Library> {
+    let sysroot = PathBuf::from(stdout_of("rustc", &["--print=sysroot"]).trim_end());
+    let source = sysroot.join("lib/rustlib/src/rust/library");
+    let documents = sysroot.join("share/doc/rust");
+    let read = |path: PathBuf| {
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+
+    // The part of the file before this heading is about the standard library's own source.
+    let copyright = read(documents.join("COPYRIGHT-library.html"));
+    let (own_source, _) = copyright
+        .split_once("Out-of-tree dependencies</h2>")
+        .unwrap();
+    let licences: BTreeSet<&str> = own_source
+        .split("License:")
+        .skip(1)
+        // Each licence is in the form `<b>License:</b> MIT`, followed by another tag.
+        .map(|rest| rest.split(['<', '>']).nth(2).unwrap().trim())
+        .collect();
+    let expected = [
+        "Apache-2.0 OR MIT",
+        // This is only for `library/std/src/sys/sync/mutex/fuchsia.rs`. None of our platforms use
+        // that file.
+        "BSD-2-Clause AND (Apache-2.0 OR MIT)",
+        // This is for the tables in `library/core/src/unicode`.
+        "Unicode-3.0",
+    ];
+    assert_eq!(licences, expected.into());
+
+    let manifest = source.join("sysroot/Cargo.toml");
+    let vendored = format!(
+        "source.vendored.directory='{}'",
+        source.join("vendor").display()
+    );
+    let mut libraries = linked_crates(
+        "sysroot",
+        &[
+            "--offline",
+            // Rust's own build turns on some features that aren't on by default.
+            "--all-features",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--config=source.crates-io.replace-with='vendored'",
+            "--config",
+            &vendored,
+        ],
+    );
+    let builtins = source.join("compiler-builtins");
+    let part = |name: &str, licence: &str, notices: &[(&str, PathBuf)]| Library {
+        name: name.to_owned(),
+        version: RUST_VERSION.to_owned(),
+        licence: licence.to_owned(),
+        notices: notices
+            .iter()
+            .map(|(name, path)| ((*name).to_owned(), read(path.clone())))
+            .collect(),
+    };
+    libraries.extend([
+        part("Rust standard library", "MIT OR Apache-2.0", &[]),
+        part(
+            "Rust standard library's Unicode tables",
+            "Unicode-3.0",
+            &[(
+                "Unicode-3.0.txt",
+                documents.join("licenses/Unicode-3.0.txt"),
+            )],
+        ),
+        part(
+            "Rust compiler_builtins",
+            "MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)",
+            &[
+                ("LICENSE.txt", builtins.join("LICENSE.txt")),
+                ("libm/LICENSE.txt", builtins.join("libm/LICENSE.txt")),
+            ],
+        ),
+    ]);
+    libraries
+}
+
+/// Whether a library offers the Apache License 2.0, on its own, as one of its licences.
+fn offers_apache(library: &Library) -> bool {
+    // A licence that contains `AND` or `WITH` isn't only a list of choices.
+    !library.licence.contains(" AND ")
+        && library
+            .licence
+            .split(" OR ")
+            .flat_map(|some| some.split('/'))
+            .any(|choice| choice.trim() == "Apache-2.0")
 }
 
 /// The expected contents of `THIRD-PARTY-NOTICES.txt`.
 ///
-/// If a crate offers the Apache License 2.0, we use the crate under that licence. It only requires
-/// us to include the text of the licence, which is a separate file in the package, and the crate's
-/// `NOTICE` file if it has one. For any other crate, we include all of its licence files in full.
-fn third_party_notices(linked: &[LinkedCrate]) -> String {
-    let (apache, other): (Vec<&LinkedCrate>, Vec<&LinkedCrate>) =
-        linked.iter().partition(|library| {
-            let mut choices = library
-                .licence
-                .split(" OR ")
-                .flat_map(|some| some.split('/'));
-            choices.any(|choice| choice.trim() == "Apache-2.0")
-        });
+/// If a library offers the Apache License 2.0, we use the library under that licence. It only
+/// requires us to include the text of the licence, which is a separate file in the package, and the
+/// library's `NOTICE` file if it has one. For any other library, we include all of its licence
+/// files in full.
+fn third_party_notices(linked: &[Library]) -> String {
+    let (apache, other): (Vec<&Library>, Vec<&Library>) =
+        linked.iter().partition(|library| offers_apache(library));
     let mut text = String::from(
         "The programs in this package include code from the third-party libraries listed below.\n\n\
-         This file doesn't cover the libraries that come with the Rust toolchain, such as the\n\
-         Rust standard library.\n\n\
          These libraries are used under the Apache License, Version 2.0, which is in\n\
          LICENSE-APACHE:\n\n",
     );
     for library in &apache {
         writeln!(text, "- {} {}", library.name, library.version).unwrap();
     }
+    text += "\nThese libraries are used under their own licences, which are in separate files:\n\n";
+    for (name, file) in LICENCES_OF_TOOLCHAIN_LIBRARIES {
+        writeln!(text, "- {name}: {file}").unwrap();
+    }
     text += "\nThese libraries are used under their own licences, which are reproduced below:\n\n";
     for library in &other {
         writeln!(text, "- {} {}", library.name, library.version).unwrap();
     }
     for library in linked {
-        let is_apache = apache.iter().any(|other| std::ptr::eq(*other, library));
+        let is_apache = offers_apache(library);
         let mut has_terms = is_apache;
         for (file, notice) in &library.notices {
             if !is_apache || file.to_uppercase().starts_with("NOTICE") {
@@ -632,18 +720,38 @@ fn third_party_notices(linked: &[LinkedCrate]) -> String {
         let (name, licence) = (&library.name, &library.licence);
         assert!(
             has_terms,
-            "{name} has the licence {licence}, but its crate contains no licence file"
+            "{name} has the licence {licence}, but it contains no licence file"
         );
     }
     text
 }
 
-/// `THIRD-PARTY-NOTICES.txt` covers exactly the crates that are linked into `doggerel`.
+/// `THIRD-PARTY-NOTICES.txt` covers exactly the libraries that are linked into `doggerel`.
 #[test]
 fn third_party_notices_are_up_to_date() {
-    let linked = linked_crates();
-    assert!(linked.iter().any(|library| library.name == "wasmi"));
-    let notices = third_party_notices(&linked);
+    // Check this first, so that updating the file can't hide that the version has changed.
+    let version = stdout_of("rustc", &["--version"]);
+    let version = version.split(' ').nth(1).unwrap();
+    assert_eq!(
+        version,
+        RUST_VERSION,
+        "The toolchain's version of Rust has changed, so the licences in {} might be out of date. \
+         `crates/generator/AGENTS.md` says how to update them.",
+        package_source().display(),
+    );
+
+    let ours = linked_crates("borzoi-generate", &[]);
+    assert!(ours.iter().any(|library| library.name == "wasmi"));
+    let standard = standard_library();
+    // `COPYRIGHT-library.html` leaves this one out.
+    assert!(standard.iter().any(|library| library.name == "miniz_oxide"));
+    // The standard library may use the same version of a crate as we do.
+    let linked: BTreeMap<(String, String), Library> = ours
+        .into_iter()
+        .chain(standard)
+        .map(|library| ((library.name.clone(), library.version.clone()), library))
+        .collect();
+    let notices = third_party_notices(&linked.into_values().collect::<Vec<_>>());
     let path = package_source().join("THIRD-PARTY-NOTICES.txt");
     if update_requested() {
         fs::write(&path, &notices).unwrap();
