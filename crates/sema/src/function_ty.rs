@@ -71,31 +71,29 @@ fn is_fsharp_core(id: &AssemblyIdentity) -> bool {
     id.name == "FSharp.Core" && id.public_key_token == Some(FSHARP_CORE_PUBLIC_KEY_TOKEN)
 }
 
-/// Why a method's IL signature cannot be read as its F# type.
+/// Why the method signature in a referenced assembly didn't give us an F#
+/// function type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FunctionTyGap {
-    /// Not a plain function or value of an F# module: a member of a type, a
-    /// constructor, an extension or augmentation member.
+    /// The declaration isn't an ordinary module function or value. It could be
+    /// a constructor or extension member.
     NotAFunction,
-    /// The F# compiler rejects a use: `[<Obsolete(_, true)>]`, an error-level
-    /// `[<CompilerMessage>]`, `[<RequiresExplicitTypeArguments>]`, or a val
-    /// another assembly cannot access.
+    /// Access restrictions or an attribute such as `[<Obsolete(_, true)>]`
+    /// prevent this use.
     Rejected,
-    /// An F# method whose val the signature pickle did not describe, so neither
-    /// its use-checked attributes nor its units of measure are known.
+    /// The F# signature didn't describe the value, so its attributes and units
+    /// of measure are unknown.
     Unread,
-    /// A type parameter — the function's own, or one of a generic type its
-    /// signature applies — is constrained: by IL, by an F#-only constraint, or
-    /// by one the pickle was not read for.
+    /// A type parameter on the function or on a type it uses may have an
+    /// unsupported constraint.
     Constrained,
-    /// The F# type mentions a unit of measure the IL erased, or names a type
-    /// not proven free of one.
+    /// The F# type may include a unit of measure that the compiled signature
+    /// omits.
     Measures,
-    /// The parameters do not map onto argument groups in a way that is read:
-    /// groups the pickle did not supply or that do not account for the
-    /// parameters, a byref, an optional or a `params` parameter.
+    /// We couldn't reconstruct the F# argument groups. For example, the
+    /// metadata may be incomplete or a parameter may be optional.
     Groups,
-    /// A parameter or the return has a type this bridge does not carry.
+    /// A parameter type or the return type isn't supported.
     Type,
 }
 

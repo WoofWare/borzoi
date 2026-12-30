@@ -1,20 +1,7 @@
-//! A name-indexed, flattened view over the entities of referenced assemblies —
-//! the environment a name use resolves *into* when it names a type or member
-//! from a `.dll` rather than an in-project binding (`docs/type-checker-plan.md`
-//! D3, Phase 2.2).
-//!
-//! [`AssemblyEnv`] flattens each referenced assembly's [`Entity`] tree (top-
-//! level *and* nested types) into an interned arena addressed by
-//! [`EntityHandle`], so a member of a nested type can still be named by a stable
-//! handle. It builds a `(namespace, name) → EntityHandle` index over the
-//! top-level types and exposes descent helpers ([`AssemblyEnv::nested`],
-//! [`AssemblyEnv::member`]) for the segments below the first.
-//!
-//! This is the **flattened-interned-index** resolution of the design doc's open
-//! "`EntityHandle` identity" question, for this slice. It is pure: the caller
-//! (the LSP shell) parses the resolved `.dll` paths into [`EcmaView`]s and hands
-//! them in. Until the qualified-path / import slices consume it, it is unused by
-//! the resolver — built and tested ahead of its consumer.
+//! Look up F# declarations in referenced assemblies. [`AssemblyEnv`] indexes
+//! top-level types and modules by namespace, name and number of type
+//! parameters. Use [`AssemblyEnv::children`] and [`AssemblyEnv::member`] for
+//! the rest of a qualified path.
 
 use std::path::{Path, PathBuf};
 
@@ -282,9 +269,9 @@ enum AssemblyKey<'a> {
     Identity(&'a AssemblyIdentity),
 }
 
-/// A stable handle for one interned entity (a type/module) in an
-/// [`AssemblyEnv`], top-level or nested. A newtype over an arena index, per "no
-/// primitive obsession": a handle is meaningless against a different env.
+/// A type or module in a particular [`AssemblyEnv`], including a nested
+/// declaration. Use the same environment to [look it up](AssemblyEnv::entity).
+/// Handles from different environments aren't interchangeable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EntityHandle(u32);
 
@@ -298,8 +285,8 @@ impl EntityHandle {
     }
 }
 
-/// An index into an entity's `members` list. Pairs with the owning
-/// [`EntityHandle`] to name a member (the design doc's `Member { parent, idx }`).
+/// The position of a member in its declaring type or module. Pass both the
+/// parent [`EntityHandle`] and this index to [`AssemblyEnv::member_at`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MemberIndex(u32);
 
@@ -314,12 +301,8 @@ impl MemberIndex {
     }
 }
 
-/// An index into a union's [`UnionCases::Known`] list. Pairs with the owning
-/// union's [`EntityHandle`] to name one of its cases
-/// ([`Resolution::UnionCase`](crate::Resolution::UnionCase)); only
-/// [`AssemblyEnv::union_case_index`] makes one, so it never indexes a list
-/// that is [`UnionCases::Unknowable`] or a union whose signature is not
-/// authoritative.
+/// The position of a union case in its declaring union. Pass both the union's
+/// [`EntityHandle`] and this index to [`AssemblyEnv::union_case_name`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UnionCaseIndex(u32);
 
@@ -392,35 +375,19 @@ struct EntityNode {
     owning_namespace: Vec<String>,
 }
 
-/// The outcome of a **type/module-qualified** lookup (`Path.Member`) — the *whole*
-/// answer for the qualified `Channel`, selection and path-ownership together (see
-/// [`AssemblyEnv::static_lookup`]).
-///
-/// Three states, because "we cannot name a target" and "the name is not there" must
-/// not be confused: an occupied name still *owns the path*, so a lower-priority
-/// reading must not re-root it and resolve the same path somewhere else (review
-/// round 3), while a genuinely absent one *must* let it (review round 4). Those two
-/// review findings were the same defect twice — two predicates disagreeing about
-/// whether a member exists — which is why ownership is a state of this enum rather
-/// than a second predicate that could drift from it.
+/// The result of looking up `Member` in `Type.Member` or `Module.Member`. This
+/// tells the caller whether to keep searching if the resolver can't choose a
+/// member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaticLookup {
-    /// **No member of that name is reachable here at all** — not on the entity, not
-    /// through its base chain, counting only members FCS's qualified lookup can see
-    /// (so an F#-native augmentation, which it provably cannot, does not keep the name
-    /// occupied). The tail is genuinely absent, and *only* this lets a lower-priority
-    /// reading own the path instead.
+    /// F# can't find a member with this name here or on a base type. Try the
+    /// next possible meaning of the path.
     Absent,
-    /// Exactly one uniquely-selectable public static: this is it.
+    /// The index of the one public static member selected by this path.
     Resolved(MemberIndex),
-    /// The name **is** occupied, but we decline to name a target — defer, and keep the
-    /// path owned. Either it is not *selectable* through a qualified path (an
-    /// instance-only member, an inherited static, an unknowable base chain — FCS finds
-    /// the name and errors rather than re-rooting the path; for a *module* receiver
-    /// only its own contents count, never the compiled class's base chain — see
-    /// `module_qualified_occupied`), or it is selectable but not *uniquely* (an
-    /// overload set, a metadata ambiguity), or we cannot decide it at all (an
-    /// undecidable augmentation — an `Augmentation` of `Possible` certainty).
+    /// The name may be taken, but the resolver can't choose a member. For
+    /// example, overloads may require argument types. Stop here, since looking
+    /// in another scope could select the wrong declaration.
     Uncertain,
 }
 
@@ -453,69 +420,31 @@ pub(crate) enum AheadOfType {
     Possible,
 }
 
-/// The complete-or-opaque bare-name surface an `open <assembly module>` folds
-/// into scope — [`AssemblyEnv::open_fold_surface`], the fold's per-container
-/// unit (`docs/assembly-module-open-plan.md`, "the fold").
+/// What an `open` imports from one assembly module or namespace.
 ///
-/// `entries` lists **every** bare name the open imports, in FCS's fold order
-/// (`AddModuleOrNamespaceContentsToNameEnv`: exceptions → tycon tier → vals →
-/// `[<AutoOpen>]` submodules, recursively). A consumer pushes them in that
-/// order into a latest-wins scope, and FCS's precedence — a val beating its own
-/// module's union case, an auto-open child's value beating the parent's val —
-/// falls out of the order instead of being re-derived per pairing.
-///
-/// `residue` is the *name-unknown* remainder: `true` when the open imports
-/// names this surface cannot list at all (an unknowable pickle, an undecodable
-/// member, a union whose case names the pickle did not supply). A residue-free
-/// surface is **complete**: no name FCS folds is missing from `entries`, so
-/// nothing outside them needs shadowing. With residue, the consumer must both
-/// shadow every earlier open (the generation barrier) and demote this open's
-/// own entries to opaque — an unlisted name can outrank them and fold order
-/// within the container is no longer decidable.
+/// [`Self::entries`] alone can miss names. To check whether an expression could
+/// refer to an imported value, use [`Self::could_supply_value`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenFoldSurface {
-    /// Every enumerated bare name, in FCS fold order.
+    /// Names the resolver can list, in the order F# adds them to scope.
     pub entries: Vec<OpenFoldName>,
-    /// Whether names exist that `entries` cannot list (see type doc).
+    /// Could there be additional names that hide even the values declared in
+    /// this module?
     pub residue: bool,
-    /// A *weaker* residue: unlistable names exist, but all are confined to the
-    /// top container's own **tycon tier** (a case-nameless union child), which
-    /// FCS folds *before* the container's vals. They can shadow an earlier
-    /// open's names and this container's own tycon-tier entries (so the
-    /// consumer still bumps the barrier and demotes the case entries), but
-    /// they can never outrank the container's **vals**, which stay definite —
-    /// the round-10 `HiddenBelowVals` rule, now per fold position. The same
-    /// loss in an `[<AutoOpen>]` *descendant* escalates to [`Self::residue`]
-    /// instead: a child's tycon tier folds *after* the parent's vals, so its
-    /// hidden cases can contest them.
+    /// Are there additional names that can hide earlier imports but can't hide
+    /// this module's own values? For example, F# introduces the module's union
+    /// cases before adding its values.
     pub residue_below_vals: bool,
-    /// Names this surface contributes as **value-slot contestants** but not as
-    /// resolvable entries — a namespace half's constructible **type** names (see
-    /// [`AssemblyEnv::open_namespace_fold_surfaces`]). They take FCS's unqualified
-    /// constructor slot, so a same-named *value* from **another** surface (the
-    /// module half, or a different assembly) is a reference-order contest that
-    /// must defer; but a value from **this** surface (an `[<AutoOpen>]` module in
-    /// the same namespace, which FCS folds after the tycon tier) still wins, so a
-    /// contestant only ever demotes across surfaces, never within one. Not pushed
-    /// as an entry: the type takes its slot via the eviction/type-index channel,
-    /// which also serves qualified `Type.Member`, and a value entry here would
-    /// clobber it.
+    /// Constructible type names that may hide a value imported from another
+    /// source. They don't displace values from this same source and don't
+    /// appear as value entries here.
     pub contestant_names: Vec<String>,
 }
 
 impl OpenFoldSurface {
-    /// Whether this surface could put a **value** named `name` into bare
-    /// expression scope.
-    ///
-    /// Lives on the type so a caller cannot consult [`Self::entries`] while
-    /// forgetting [`Self::residue`] — the mistake that makes a name the surface
-    /// merely *could not list* read as a name it does not have. Either residue
-    /// flag counts. Only value-space entries do: a pattern-only entry (an
-    /// active-pattern tag) binds no expression.
-    ///
-    /// [`Self::contestant_names`] is deliberately excluded — those are
-    /// constructible *type* names taking the constructor slot, the type-namespace
-    /// contest `decide_type_path` arbitrates.
+    /// Could opening this module or namespace make `name` available as an
+    /// unqualified value? Returns `true` when the list is incomplete. Ignores
+    /// pattern-only names and the type names in [`Self::contestant_names`].
     pub fn could_supply_value(&self, name: &str) -> bool {
         if self.residue || self.residue_below_vals {
             return true;
@@ -547,23 +476,10 @@ struct BareValueIndex {
     names: crate::hash::HashSet<String>,
 }
 
-/// A container's bare-visible **value** surface, paired with the uncertainty its
-/// fold surfaces cannot encode.
-///
-/// Exists so the pairing is not a convention. `open_namespace_fold_surfaces`
-/// enumerates *surviving* entities, and the markers that say "there were others"
-/// — a dropped type, an undecodable pickle — are keyed by namespace in the env,
-/// not carried on the surface. Asking the surfaces alone therefore reads a name
-/// the projection *lost* as a name the container does not have, which for a
-/// certain-implies-exact guard is a wrong answer, not a missing one.
-///
-/// Both fields are private and the only accessor consults both, so that mistake
-/// is unavailable rather than merely documented. Construct with
+/// The values an `open` could bring into scope, including the possibility that
+/// some names are missing from the assembly index. Obtain this from
 /// [`AssemblyEnv::namespace_value_surface`] or
 /// [`AssemblyEnv::module_value_surface`].
-///
-/// A namespace's surfaces are borrowed from the env's memo; a module's are
-/// built for the query.
 #[derive(Debug, Clone)]
 pub struct ValueSurface<'a> {
     surfaces: std::borrow::Cow<'a, [OpenFoldSurface]>,
@@ -571,16 +487,14 @@ pub struct ValueSurface<'a> {
 }
 
 impl ValueSurface<'_> {
-    /// Whether this container could put a **value** named `name` into bare
-    /// expression scope. `true` when the container is uncertain at all — a
-    /// deferral, never a resolution, so over-approximating is sound.
+    /// Could an expression refer to `name` after this `open`? Returns `true` if
+    /// missing information prevents ruling out the name.
     pub fn could_supply(&self, name: &str) -> bool {
         self.uncertain || self.surfaces.iter().any(|s| s.could_supply_value(name))
     }
 
-    /// Whether this container is uncertain at all — either its namespace-scoped
-    /// markers or any surface's residue. A caller that intends to *enumerate*
-    /// must ask this first: the name list is only meaningful when it is `false`.
+    /// Could some value names be missing? Check this before relying on the list
+    /// from [`Self::collect_value_names`].
     pub fn is_uncertain(&self) -> bool {
         self.uncertain
             || self
@@ -589,8 +503,8 @@ impl ValueSurface<'_> {
                 .any(|s| s.residue || s.residue_below_vals)
     }
 
-    /// Add every value name this container definitely contributes to `out`.
-    /// Meaningful only when [`Self::is_uncertain`] is `false`.
+    /// Add the unqualified value names to `out`. Only use the result when
+    /// [`Self::is_uncertain`] is false.
     pub fn collect_value_names(&self, out: &mut crate::hash::HashSet<String>) {
         for surface in self.surfaces.iter() {
             for e in &surface.entries {
@@ -602,48 +516,33 @@ impl ValueSurface<'_> {
     }
 }
 
-/// One bare name of an [`OpenFoldSurface`].
+/// One unqualified name introduced by an `open`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenFoldName {
-    /// The F# source name a use site writes.
+    /// The name as written in F# source.
     pub name: String,
-    /// The definite target, or [`OpenFoldTarget::Opaque`] when the name is in
-    /// scope (it shadows by position) but names nothing we can commit to.
+    /// The declaration this name identifies, or [`OpenFoldTarget::Opaque`] when
+    /// it can hide another declaration but its own meaning is uncertain.
     pub target: OpenFoldTarget,
-    /// Which lookup namespace(s) the name occupies.
+    /// Whether expressions, patterns or both can use this name.
     pub space: OpenFoldSpace,
-    /// Whether the name is a constructor **case** — a union case, an exception
-    /// constructor, or an active-pattern tag. Pattern-position lookup
-    /// (`case_reference`) accepts these where it skips plain values.
+    /// Is this a union case, exception constructor or active pattern case?
     pub is_case: bool,
-    /// The recognizer shape when this entry is an **active-pattern tag** (a
-    /// `space: Pattern`, `is_case: true`, `target: Opaque` entry demangled from a
-    /// `|A|B|` val name); `None` for every other entry. Carried to the scope
-    /// entry so an applied assembly active-pattern head splits its arguments by
-    /// shape (`docs/export-decl-model-plan.md` Stage 3b) — the tag's `Deferred`
-    /// resolution has no identity to key the shape on.
+    /// For an active pattern case, the shape of the recogniser that defines it.
+    /// For example, the pattern `|A|B|` introduces two cases with the same
+    /// shape.
     pub ap_shape: Option<ActivePatternShape>,
-    /// Whether a **val** entry may be an FCS *constant pattern* — a CLI
-    /// `Literal`-flagged field, a `System.Decimal` field (a C# `const decimal`
-    /// carries `DecimalConstantAttribute` with NO `Literal` flag — Q17), or an
-    /// undecidable target ([`AssemblyEnv`]'s `value_may_be_constant_pattern`).
-    /// A literal enters FCS's pattern namespace (`ePatItems`, latest-wins), so
-    /// such a val met before a case in the bare pattern-position scan defers
-    /// the case rather than being skipped as a plain value. `false` for every
-    /// case / type-shadow entry.
+    /// Could this value be used as a constant pattern? For example, a literal
+    /// can hide an exception constructor in a pattern.
     pub constant_pattern: bool,
-    /// The type whose **tycon-tier** step pushed this entry: the type itself for
-    /// a type-name contestant, the union for one of its cases, the exception for
-    /// its constructor. `None` for a val and for an active-pattern tag, which the
-    /// vals step pushes. It is what lets a union case be told from an
-    /// exception constructor once both are opaque, and a union's own type-name
-    /// entry from a sibling type that happens to share a case's name.
+    /// The type that introduced this name, if any. For example, a union
+    /// introduces its cases and an exception type introduces its constructor.
     pub from_type: Option<EntityHandle>,
 }
 
 impl OpenFoldName {
-    /// Whether this entry is a case of a union (and not an exception
-    /// constructor or an active-pattern tag), whatever its target.
+    /// Is this a union case, even if its target is uncertain? Excludes
+    /// exception constructors and active pattern cases.
     pub fn is_union_case(&self, env: &AssemblyEnv) -> bool {
         self.is_case
             && self
@@ -669,43 +568,39 @@ pub(crate) struct ImplicitUnionCase {
     pub(crate) value_unordered: bool,
 }
 
-/// The target of an [`OpenFoldName`].
+/// What an imported name refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenFoldTarget {
-    /// A uniquely-selectable member (a module val).
+    /// A single member, such as a value declared by a module.
     Member {
+        /// The type or module declaring this member.
         parent: EntityHandle,
+        /// The member's index in that declaration.
         idx: MemberIndex,
     },
-    /// A whole entity — an exception's constructor *is* its type.
+    /// The declaration itself, as for an exception constructor.
     Entity(EntityHandle),
-    /// A case of an authoritative union ([`AssemblyEnv::union_case_index`]).
+    /// A case in a union with a reliable list of cases.
     UnionCase {
+        /// The union that declares the case.
         union: EntityHandle,
+        /// The case's index in the union.
         case: UnionCaseIndex,
     },
-    /// In scope, shadowing, but naming nothing (the consumer defers):
-    /// active-pattern tags (no member exists to point at), a union case the
-    /// fold cannot order against a same-named name or whose union is not
-    /// authoritative, nested type names (FCS's unqualified constructor slot —
-    /// modelled only as a contestant), an auto-open *type*'s statics, an
-    /// overload set, a cross-assembly collision. Carries why, for the decline
-    /// census ([`crate::ResolvedFile::decline_site`]) at the use the entry
-    /// declines.
+    /// The name can hide an earlier declaration, but the resolver can't choose
+    /// a target. The reason can be reported at a use of this name by
+    /// [`crate::ResolvedFile::decline_site`].
     Opaque(DeclineCause),
 }
 
-/// Which lookup namespace an [`OpenFoldName`] occupies. F# separates the
-/// expression **value** space from the pattern **constructor** space; union
-/// cases and exception constructors live in both, active-pattern tags in the
-/// constructor space only.
+/// Where an imported name can be used without a qualifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenFoldSpace {
-    /// Expression position only (vals, type names, auto-open statics).
+    /// In expressions, for example a module value.
     Value,
-    /// Pattern position only (active-pattern tags).
+    /// In patterns, for example an active pattern case.
     Pattern,
-    /// Both (union cases, exception constructors — a case is a value too).
+    /// In both, for example a union case or exception constructor.
     Both,
 }
 
@@ -935,8 +830,17 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
     }
 }
 
-/// A flattened, name-indexed view over referenced assemblies' entities. See the
-/// module docs.
+/// Types, modules and members from the DLLs a project references.
+///
+/// Pass the same environment to name resolution, type inference and any later
+/// lookups. A handle returned by one environment is meaningful only in that
+/// environment.
+///
+/// Use [`Self::default`] for a file with no references, [`Self::from_views`] to
+/// read assembly metadata, or
+/// [`Self::from_assemblies_with_projection_knowability`] when the host has
+/// already read the assemblies. If a DLL couldn't be read at all, call
+/// [`Self::mark_referenced_assemblies_incomplete`] before resolving names.
 #[derive(Debug, Default, Clone)]
 pub struct AssemblyEnv {
     nodes: Vec<EntityNode>,
@@ -1283,18 +1187,10 @@ type AbbreviationChaseCache =
 
 type MeasureVerdictCache = std::sync::Arc<std::sync::RwLock<HashMap<EntityHandle, bool>>>;
 
-/// The logical names of FSharp.Core's **intrinsic** type constructors in
-/// `Microsoft.FSharp.Core`: the ones its pickle declares with an IL-assembly
-/// representation (`type 'T ``[]`` = (# "!0[]" #)`) rather than as a TypeDef or
-/// an abbreviation — the pointer and byref kinds, and an array tycon per rank
-/// up to the CLR's 32. A member type can apply one (an array, a `byref` in a
-/// struct's generated `Equals`), and no entity in any env answers for it, so
-/// [`AssemblyEnv::member_types_keep_their_measures`] would otherwise decline
-/// every such type. None of them is an abbreviation or takes a measure.
-///
-/// Pinned against the shipped FSharp.Core's pickle, in both directions, by
-/// `fsharp_core_intrinsic_tycons_are_exactly_its_asm_reprs` (the
-/// `infer_measure_erasure_diff` case group).
+/// Names of FSharp.Core types built directly into the runtime representation,
+/// including pointers, byrefs and arrays of ranks 1 through 32. A member
+/// signature can use them even though no declaration in [`AssemblyEnv`] names
+/// them.
 pub fn fsharp_core_intrinsic_tycons() -> &'static HashSet<String> {
     static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
@@ -1313,41 +1209,46 @@ pub fn fsharp_core_intrinsic_tycons() -> &'static HashSet<String> {
 type MeasureHeadCache =
     std::sync::Arc<std::sync::RwLock<HashMap<(EntityHandle, NamedTypeHead), bool>>>;
 
-/// One referenced assembly as
-/// [`AssemblyEnv::from_assemblies_with_projection_knowability`] takes it.
+/// Information the host supplies for one DLL when building an [`AssemblyEnv`]
+/// from assemblies it has already read. Include any gaps in the reader's
+/// results so a missing entry can't be mistaken for an absent declaration.
 pub struct AssemblyProjectionInput {
-    /// What the assembly declares at every accessibility, for the extension
-    /// gate's existence questions ([`ExistenceInput`]).
+    /// Declarations at all access levels, used to check whether an extension
+    /// can exist.
     pub existence: ExistenceInput,
-    /// The source DLL path (for go-to-definition's `AssemblyId → path` map).
+    /// Path to the DLL. Navigation uses it to find the source location.
     pub path: PathBuf,
-    /// The projected top-level entities.
+    /// Top-level types and modules, including their nested declarations.
     pub roots: Vec<Entity>,
+    /// Whether the reader could identify all F# type abbreviations.
     pub abbreviation_visibility: AbbreviationVisibility,
-    /// [`fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable).
+    /// Could the reader have missed F# extension members? Copy [this
+    /// flag](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable)
+    /// from the assembly reader.
     pub extension_index_unknowable: bool,
-    /// [`fsharp_signature_non_authoritative`](borzoi_assembly::AssemblyProjectionSkips::fsharp_signature_non_authoritative).
+    /// Could the F# signature give a different view of declarations from the
+    /// one in `roots`? Copy [this
+    /// flag](borzoi_assembly::AssemblyProjectionSkips::fsharp_signature_non_authoritative)
+    /// from the reader.
     pub signature_non_authoritative: bool,
-    /// Assembly-level `[<assembly: AutoOpen("…")>]` paths (manifest order).
+    /// Dotted paths from assembly-level `AutoOpen` attributes in manifest
+    /// order.
     pub auto_opens: Vec<String>,
-    /// The manifest identity — supplied explicitly (the caller's `EcmaView`
-    /// knows it) so a **rootless** projection still registers a DLL name in
-    /// the env's per-DLL identity registry (`assembly_identities`); `None`
-    /// falls back to the first root (issue #150 / codex P2).
+    /// Assembly identity from the manifest. Supply it even for an assembly
+    /// without top-level declarations so its name still counts when checking
+    /// for duplicate references.
     pub manifest_identity: Option<AssemblyIdentity>,
-    /// The assembly's type forwarders
-    /// ([`borzoi_assembly::EcmaView::type_forwarders`]) — how an abbreviation
-    /// target chase continues out of a facade assembly (`netstandard`).
+    /// Where this assembly forwards types declared elsewhere. An abbreviation
+    /// can name a type through a forwarding assembly.
     pub type_forwarders: Vec<borzoi_assembly::TypeForwarder>,
-    /// [`borzoi_assembly::EcmaView::doc_id_dialect`]; `None` when it could not
-    /// be read, which [`AssemblyEnv::doc_id_dialect`] reports as unknown.
+    /// The format of the assembly's XML documentation IDs, or `None` if
+    /// unknown.
     pub doc_id_dialect: Option<DocIdDialect>,
-    /// Whether the manifest references other assemblies
-    /// ([`borzoi_assembly::EcmaView::assembly_refs`] non-empty); `None` when
-    /// not read.
+    /// Whether the manifest references other assemblies, or `None` if unread.
     pub has_assembly_references: Option<bool>,
-    /// [`borzoi_assembly::EcmaView::qualified_names`]; `None` when
-    /// not read.
+    /// Assembly names the manifest qualifies by culture or flags, including
+    /// references. Use [`borzoi_assembly::EcmaView::qualified_names`], or
+    /// `None` if unread.
     pub qualified_names: Option<Vec<String>>,
 }
 
@@ -1416,51 +1317,27 @@ fn seg_name_matches(e: &Entity, seg: &str) -> bool {
     false
 }
 
-/// Whether one referenced assembly's F# type abbreviations are fully
-/// represented in its projected entity tree.
-///
-/// The projection synthesises a name-only [`EntityKind::Abbreviation`] marker
-/// for every public metadata-invisible abbreviation it can decode from the
-/// assembly's signature pickle, so the common case is [`Self::Modelled`]:
-/// abbreviation shadows are ordinary name-keyed lookups. [`Self::Unknowable`]
-/// is the fallback for an assembly whose abbreviations could not be decoded
-/// ([`AssemblyProjectionSkips::fsharp_abbreviations_unknowable`][skips]): type-position
-/// lookup must then treat every namespace the assembly declares into as
-/// possibly shadowed (coarse and name-blind, but sound).
-///
-/// [skips]: borzoi_assembly::AssemblyProjectionSkips::fsharp_abbreviations_unknowable
+/// Can the assembly's list of declarations account for every F# type
+/// abbreviation? An abbreviation can be present in the F# signature even when
+/// there's no corresponding compiled type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbbreviationVisibility {
-    /// The entity tree (including synthesised abbreviation markers) is
-    /// abbreviation-complete for this assembly.
+    /// Every abbreviation has an entry, even if only its name is known.
     Modelled,
-    /// The assembly may export abbreviations nothing in the entity tree
-    /// witnesses — its signature pickle failed to decode, or it embeds
-    /// foreign CCU pickles that are never decoded.
+    /// An unreadable or incomplete signature could hide additional
+    /// abbreviations.
     Unknowable,
 }
 
-/// A module's F#-native **instance extension members**, as the overload
-/// resolution extension-absence gate (`docs/overload-resolution-plan.md`
-/// §4.1(4)) needs them — the answer to "does this opened module declare an
-/// instance extension member named `M`?".
-///
-/// Built by stage OV-0.5 from the pickle's `IsExtensionMember ∧ IsInstance` bit
-/// ([`Entity::extension_member_names`]), the *no-false-negative* signal that
-/// replaces the per-method [`is_extension_method`] flag OV-0 found unreliable.
-///
-/// [`is_extension_method`]: borzoi_assembly::MethodLike::is_extension_method
+/// F# instance extension members that opening a module could bring into scope.
+/// See [`AssemblyEnv::module_extension_members`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtensionMembers<'a> {
-    /// The module's instance extension member source names are fully known —
-    /// the gate checks membership of the queried name against this slice
-    /// (empty ⇒ the module declares none). Exhaustive because the owning
-    /// assembly's F# signature data is [`AbbreviationVisibility::Modelled`].
+    /// The complete list of source names. An empty slice means there are no
+    /// instance extensions here.
     Known(&'a [String]),
-    /// The owning assembly's F# signature data is
-    /// [`AbbreviationVisibility::Unknowable`] (its pickle failed to decode, or it
-    /// embeds foreign CCUs), so its extension members cannot be enumerated — the
-    /// gate must **defer** rather than trust a possibly-incomplete name set.
+    /// The signature couldn't establish the full list. An extension could still
+    /// exist even if its name is missing.
     Unknowable,
 }
 
@@ -1612,11 +1489,9 @@ impl AssemblyEnv {
         }
     }
 
-    /// How many names and paths this env's table holds beyond its seed (the
-    /// namespaces and type names its indexes are keyed by). The table only
-    /// grows, by each distinct name and path the walks against this env meet,
-    /// so a long-lived host bounds it by dropping the env once this passes a
-    /// cap.
+    /// Number of entries added to the name, path and type tables beyond the
+    /// initial assembly index. Use this to measure growth as more files are
+    /// analysed.
     pub fn interned_count(&self) -> usize {
         self.entry_count().saturating_sub(self.seeded_entries)
     }
@@ -1626,10 +1501,10 @@ impl AssemblyEnv {
         self.names.entry_count() + self.types.len()
     }
 
-    /// Build the env from already-enumerated top-level entities (the pure core).
-    /// On a `(namespace, name)` collision across assemblies the first-enumerated
-    /// wins — a deterministic, refine-later choice (real FCS resolution has
-    /// reference-order rules; this slice does not model multi-assembly shadowing).
+    /// Build an index from a complete set of top-level declarations, for
+    /// example in a test. No DLL paths are available. When multiple
+    /// declarations share a namespace, name and number of type parameters,
+    /// [`Self::lookup_type`] returns the first one.
     pub fn from_entities(roots: Vec<Entity>) -> Self {
         let mut env = AssemblyEnv::default();
         env.existence.add(&ExistenceInput::Synthetic, &roots);
@@ -1642,17 +1517,13 @@ impl AssemblyEnv {
         env
     }
 
-    /// Build the env from referenced assemblies, **tagging each assembly's
-    /// entities with its source DLL path** so a resolved member can name the
-    /// file it came from — go-to-definition reads that DLL's portable PDB for the
-    /// source location. Same name-index rules as [`Self::from_entities`]; on a
-    /// cross-assembly `(namespace, name, arity)` collision the assembly listed
-    /// first wins (deterministic, refine-later). It is handed no existence
-    /// index, and a projection cannot establish absence (it leaves out what
-    /// another assembly cannot name), so the extension gate's existence
-    /// questions answer "unknown" ([`ExistenceInput::Unread`]):
-    /// [`Self::from_views`] and
-    /// [`Self::from_assemblies_with_projection_knowability`] take the index.
+    /// Build an index from each DLL's path and top-level declarations. This
+    /// keeps the paths available for navigation.
+    ///
+    /// Public declarations alone can't rule out hidden extensions. For the
+    /// complete set of declarations and information about unreadable
+    /// signatures, use [`Self::from_views`] or
+    /// [`Self::from_assemblies_with_projection_knowability`].
     pub fn from_assemblies(assemblies: Vec<(PathBuf, Vec<Entity>)>) -> Self {
         Self::from_assemblies_with_abbreviation_visibility(
             assemblies
@@ -1662,31 +1533,22 @@ impl AssemblyEnv {
         )
     }
 
-    /// Build the env from referenced assemblies, with each assembly's
-    /// [`AbbreviationVisibility`] and its assembly-level
-    /// `[<assembly: AutoOpen("…")>]` path list
-    /// (`EcmaView::assembly_auto_opens`, dotted paths in manifest order). An
-    /// [`AbbreviationVisibility::Unknowable`] assembly's namespaces are
-    /// recorded so type-position lookup can treat bare names under them as
-    /// possibly shadowed by an abbreviation the entity tree does not witness;
-    /// the AutoOpen paths feed [`Self::implicit_open_namespace_paths`].
+    /// Like [`Self::from_assemblies`], with each assembly's
+    /// [`AbbreviationVisibility`] and dotted `AutoOpen` paths in manifest
+    /// order.
     ///
-    /// Assumes each assembly's F#-native extension index is **known** (its pickle
-    /// decoded). The runtime path — where a pickle can be absent or undecodable —
-    /// uses [`Self::from_assemblies_with_projection_knowability`], which also
-    /// carries the per-assembly
-    /// [`fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable) bit.
+    /// This assumes the F# extension index is complete. If signature data may
+    /// be missing, use [`Self::from_assemblies_with_projection_knowability`].
     pub fn from_assemblies_with_abbreviation_visibility(
         assemblies: Vec<(PathBuf, Vec<Entity>, AbbreviationVisibility, Vec<String>)>,
     ) -> Self {
         Self::from_assemblies_with_existence(assemblies, ExistenceInput::Unread)
     }
 
-    /// [`Self::from_assemblies_with_abbreviation_visibility`] for **synthetic**
-    /// assemblies, a test's hand-built entities, which are taken as
-    /// everything the assemblies declare ([`ExistenceInput::Synthetic`]). A real
-    /// assembly's projection leaves out what another assembly cannot name, so
-    /// it never goes through here.
+    /// Build a test environment from hand-written assemblies. Each tuple gives
+    /// a path, declarations, abbreviation visibility and `AutoOpen` paths. This
+    /// assumes the supplied declarations include everything, even members
+    /// hidden from other assemblies.
     pub fn from_synthetic_assemblies(
         assemblies: Vec<(PathBuf, Vec<Entity>, AbbreviationVisibility, Vec<String>)>,
     ) -> Self {
@@ -1726,12 +1588,9 @@ impl AssemblyEnv {
         )
     }
 
-    /// [`Self::from_assemblies_with_abbreviation_visibility`] plus, per assembly, its
-    /// [`fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable) bit (the `bool`)
-    /// — folded into each entity's extension-knowability so a broken FSharp.Core
-    /// pickle (abbreviation-exempt but extension-blind) still defers the name-keyed
-    /// gate. The runtime env-build ([`crate`]'s LSP host) uses this; tests that don't
-    /// exercise a broken pickle use the shorter constructor above.
+    /// Build the index from [`AssemblyProjectionInput`]s prepared by the host.
+    /// This keeps each DLL's path and records missing information separately
+    /// for type abbreviations, extension members and F# signatures.
     pub fn from_assemblies_with_projection_knowability(
         assemblies: Vec<AssemblyProjectionInput>,
     ) -> Self {
@@ -2049,11 +1908,13 @@ impl AssemblyEnv {
             .fill_first_slot(&self.names, &namespace, &name, arity, handle);
     }
 
-    /// Build the env from referenced-assembly views, enumerating each one's
-    /// type definitions and reading each one's assembly-level AutoOpen list.
-    /// Propagates the first [`ImportError`] from any view. Each view gets its
-    /// own `AssemblyId` (with no source path — [`Self::assembly_path`] stays
-    /// `None`) so the AutoOpen deref can tell same-named views apart.
+    /// Read declarations and assembly-level `AutoOpen` attributes from each
+    /// metadata view. The assemblies stay distinct, but [`Self::assembly_path`]
+    /// returns `None` because views don't supply paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`ImportError`] reported by a view.
     pub fn from_views<V: EcmaView>(views: &[V]) -> Result<Self, ImportError> {
         let mut env = AssemblyEnv::default();
         let mut qualified_read = true;
@@ -2631,13 +2492,10 @@ impl AssemblyEnv {
         })
     }
 
-    /// The namespace paths the referenced assemblies implicitly open via
-    /// assembly-level `[<assembly: AutoOpen("…")>]`, in application order —
-    /// see `record_assembly_auto_opens` (private, above) for what is (and is
-    /// not) included. This is the *manifest-derived* set; the resolver and the
-    /// extension gate both open the wider
-    /// [`Self::effective_implicit_open_namespace_paths`], which appends the
-    /// hardcoded FSharp.Core fallback.
+    /// Namespace paths that assembly-level `AutoOpen` attributes open
+    /// implicitly, in application order. Use
+    /// [`Self::effective_implicit_open_namespace_paths`] to include the
+    /// compiler's defaults.
     pub fn implicit_open_namespace_paths(&self) -> &[Vec<String>] {
         &self.implicit_open_namespace_paths
     }
@@ -2654,22 +2512,9 @@ impl AssemblyEnv {
         "Microsoft.FSharp.Control",
     ];
 
-    /// The **effective** implicit-open namespace set: the manifest-derived
-    /// [`Self::implicit_open_namespace_paths`] followed by the
-    /// `FSHARP_CORE_IMPLICIT_OPEN_FALLBACK` (deduped, in FCS's order). This
-    /// is the single source of truth for *what the resolver actually opens*, so both
-    /// the resolver's implicit-open seed (`resolve::state::implicit_open_namespaces`)
-    /// and the extension gate (`extension_named_in_scope`) read it — the namespaces
-    /// the gate proves a name absent from are then exactly the ones the resolver
-    /// opens. Without the fallback, an old/stand-in FSharp.Core (no manifest
-    /// auto-opens) still has these three opened, and an `[<AutoOpen>]` extension in
-    /// one of them would be missed (review, GPT-5.6).
-    ///
-    /// Computed on the fly (the fallback is three namespaces, appended to the
-    /// manifest set) so **every** construction path — including the derived
-    /// [`Default`] empty env — reports the same set with no cache to keep in sync.
-    /// The per-call cost is negligible now that the hot per-namespace queries hit
-    /// the `types_by_namespace` index rather than scanning all types.
+    /// The namespaces in scope before any source `open`. Includes the [assembly
+    /// attributes](Self::implicit_open_namespace_paths) followed by the
+    /// compiler's FSharp.Core defaults, with duplicates removed.
     pub fn effective_implicit_open_namespace_paths(&self) -> Vec<Vec<String>> {
         self.effective_implicit_opens()
             .into_iter()
@@ -2778,34 +2623,30 @@ impl AssemblyEnv {
         }
     }
 
-    /// The source DLL path the entity `handle` came from — `Some` only when the
-    /// env was built with source paths ([`Self::from_assemblies`]); `None` for one
-    /// built via [`Self::from_entities`] / [`Self::from_views`]. A nested type
-    /// reports its enclosing assembly. Go-to-definition reads this DLL's portable
-    /// PDB for the member's source location.
+    /// Path to the DLL that declares `handle`. Nested types have the same path
+    /// as their enclosing type. Returns `None` for an environment built without
+    /// paths, as with [`Self::from_entities`] or [`Self::from_views`].
     pub fn assembly_path(&self, handle: EntityHandle) -> Option<&Path> {
         self.assembly_provenance(handle)
             .and_then(|id| self.assemblies.get(id.0 as usize))
             .and_then(|p| p.as_deref())
     }
 
-    /// Which compiler's documentation-comment IDs the doc file of `handle`'s
-    /// assembly carries — `None` when the env was built without that fact
-    /// ([`Self::from_entities`], [`Self::from_assemblies`]) or could not read
-    /// it. A nested type reports its enclosing assembly's.
+    /// Which compiler's format to use for XML documentation IDs in the
+    /// declaring assembly. Returns `None` if the format wasn't supplied or
+    /// couldn't be determined.
     pub fn doc_id_dialect(&self, handle: EntityHandle) -> Option<DocIdDialect> {
         self.assembly_provenance(handle)
             .and_then(|id| self.assembly_doc_id_dialects.get(&id))
             .copied()
     }
 
-    /// Whether `handle`'s DLL is the reference set's core library as Roslyn
-    /// picks it: the one loaded DLL whose manifest references no other
-    /// assembly and that defines `System.Object` (of any accessibility, so
-    /// that every DLL Roslyn might count is counted). `Some(false)` when
-    /// another DLL is that one, or when none or several are; `None` when it
-    /// cannot be told — some DLL's references were not read, or a DLL the env
-    /// cannot name is present.
+    /// Would Roslyn choose the DLL declaring `handle` as the core library?
+    /// Exactly one DLL must define `System.Object` and reference no other
+    /// assembly.
+    ///
+    /// Returns `Some(false)` when another DLL qualifies or there's no unique
+    /// choice. Returns `None` when the reference information is incomplete.
     pub fn is_core_library(&self, handle: EntityHandle) -> Option<bool> {
         if self.assembly_identities_incomplete
             || self.assembly_has_references.len() != self.assemblies.len()
@@ -2835,12 +2676,9 @@ impl AssemblyEnv {
         Some(matches!(without.as_slice(), [only] if *only == id.0 as usize))
     }
 
-    /// Whether the primitive `p` binds as Roslyn's special types do: to a
-    /// public `System` type of the reference set's core library — the one
-    /// loaded DLL with no assembly references ([`Self::is_core_library`]),
-    /// which must also be the sole loaded assembly defining a public
-    /// `System.Object`. Without one, to Roslyn every primitive is an error
-    /// type, and so is one whose definition is not public.
+    /// Can Roslyn bind this primitive to a public `System` type in a unique
+    /// core library? Returns `false` if the available references don't
+    /// establish that binding.
     pub fn primitive_binds(&self, p: borzoi_assembly::Primitive) -> bool {
         use borzoi_assembly::Primitive;
         let name = match p {
@@ -2918,11 +2756,12 @@ impl AssemblyEnv {
         )
     }
 
-    /// The total number of interned entities (top-level + nested).
+    /// Total number of types and modules in the index, including nested ones.
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Is the index empty?
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -2965,29 +2804,24 @@ impl AssemblyEnv {
         })
     }
 
-    /// Every interned entity, top-level and nested alike, in interning order.
-    ///
-    /// [`EntityHandle`]'s constructor is private, so without this a caller
-    /// outside this crate can only reach the handles some *lookup* hands it —
-    /// which is exactly the wrong shape for a sweep asserting a property of
-    /// *all* of them (a lookup-driven sweep would silently skip whatever it
-    /// could not name, and the entities most likely to be mis-modelled are the
-    /// ones no ordinary lookup reaches, e.g. a compiler-generated nested type).
+    /// Visit all indexed entities, including nested ones, in the order they
+    /// were added.
     pub fn all_handles(&self) -> impl Iterator<Item = EntityHandle> + use<> {
         (0..self.nodes.len()).map(EntityHandle::new)
     }
 
-    /// The top-level types of every assembly in the env, in interning order —
-    /// the roots of the trees [`Self::children`] descends.
+    /// Top-level entities across all assemblies in the order they were added.
+    /// Use [`Self::children`] to visit nested declarations.
     pub fn top_level_handles(&self) -> &[EntityHandle] {
         &self.top_level_types
     }
 
-    /// Resolve a top-level type by its namespace, simple name, and generic
-    /// arity (the number of type arguments; `0` for a non-generic type). `None`
-    /// if no referenced assembly declares that type at that arity — never a
-    /// guess (D5). Arity is required because `` List`1 `` and a hypothetical
-    /// non-generic `List` are distinct types under one `(namespace, name)`.
+    /// Find the first top-level type matching this namespace, name and number
+    /// of type parameters. For example, pass arity 1 for `List<'T>` and 0 for a
+    /// non-generic `List`.
+    ///
+    /// Use [`Self::public_types_named_at_arity`] to check for competing
+    /// declarations across assemblies.
     pub fn lookup_type(
         &self,
         namespace: &[String],
@@ -3042,14 +2876,10 @@ impl AssemblyEnv {
             .flatten()
     }
 
-    /// Whether some referenced assembly declares a top-level entity named
-    /// `name` in `namespace` with fewer than `arity` generic parameters —
-    /// public or not, a module or not, so that `false` proves no such entity.
-    ///
-    /// FCS looks a qualifier written without type arguments (`T.M`, `T()`)
-    /// up among every same-named type in scope, fewest generic parameters
-    /// first, and binds the first that has the member. So a generic type is
-    /// only the first candidate when nothing of lower arity bears its name.
+    /// Is there a top-level declaration of `name` in this namespace with fewer
+    /// than `arity` type parameters? This includes modules and non-public
+    /// declarations. F# prefers fewer parameters when a qualifier has no
+    /// written type arguments.
     pub fn declares_type_below_arity(
         &self,
         namespace: &[String],
@@ -3059,8 +2889,8 @@ impl AssemblyEnv {
         self.type_arities_named(namespace, name).any(|a| a < arity)
     }
 
-    /// The generic arity of every top-level entity named `name` in
-    /// `namespace`, public or not, a module or not.
+    /// The number of type parameters on each top-level declaration of `name` in
+    /// this namespace. Includes modules and non-public declarations.
     pub fn type_arities_named(
         &self,
         namespace: &[String],
@@ -3071,26 +2901,8 @@ impl AssemblyEnv {
             .map(|&handle| self.entity(handle).generic_parameters.len())
     }
 
-    /// Whether some referenced assembly declares a **public** top-level type
-    /// named `name` in `namespace` at *any* generic arity.
-    ///
-    /// [`Self::lookup_type`]'s arity-blind counterpart, for the one question
-    /// FCS answers by arity *preference* rather than by filtering: with no
-    /// exact-arity occupant anywhere, it binds a wrong-arity one and reports
-    /// the use (with an arity error). So a walk that found no exact-arity match
-    /// cannot conclude the name resolves to nothing until this also says no.
-    /// Reads the **collision-preserving** population (`Self::types_named`)
-    /// rather than the first-wins per-arity slots: a
-    /// non-public type interned before a public same-`(namespace, name, arity)`
-    /// one from another DLL owns the slot, and answering from it would deny a
-    /// fallback FCS does make.
-    ///
-    /// An **authoritative** F# module is excluded. A module cannot occupy
-    /// terminal type position, so its arity-0 slot is not an occupant a written
-    /// `Ops<int>` could fall back to — FCS reports no type-symbol use there at
-    /// all. A *non*-authoritative `Module` kind stays in: that classification is
-    /// an IL heuristic FCS does not share, so excluding on it would be a guess
-    /// in the direction that manufactures denials.
+    /// Does a referenced assembly declare a public top-level type of this name
+    /// here, regardless of how many type parameters it takes?
     pub fn declares_type_at_any_arity(&self, namespace: &[String], name: &str) -> bool {
         let names = self.names();
         self.declares_type_at_any_arity_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -3107,41 +2919,16 @@ impl AssemblyEnv {
         })
     }
 
-    /// Whether `namespace` is a namespace any referenced assembly declares with a
-    /// **cross-assembly-accessible** (public) type — a public top-level type lives
-    /// in it (`["Demo", "Sub"]`) **or** in a nested namespace below it (`["Demo"]`,
-    /// a parent of `Demo.Sub`). Empty `namespace` is the global namespace, always
-    /// present (so callers should special-case it rather than ask).
-    ///
-    /// The **public** filter matches the accessibility the rest of resolution
-    /// enforces ([`Self::lookup_type`] + [`Self::is_public`]): a namespace
-    /// reachable only through `internal`/`private` types is not one F# can open or
-    /// resolve through from another assembly, so it must not drive
-    /// canonicalisation — else a relative `open Sub` would be rewritten to a
-    /// `Demo.Sub` that holds nothing accessible, shadowing a public root `Sub`.
-    /// Used to canonicalise a possibly-relative `open` against the enclosing
-    /// namespaces: a relative `open Sub` in `namespace Demo` names `Demo.Sub`
-    /// exactly when this returns `true` for it.
-    ///
-    /// `public_namespace_paths` is built from the **full top-level set**,
-    /// not the first-wins type-position slots. A slot keeps one handle per
-    /// `(namespace, name, arity)`, so an inaccessible type enumerated first must
-    /// not hide a public same-keyed type from another assembly and make its
-    /// namespace disappear.
+    /// Does this namespace or any of its descendants contain a public type? A
+    /// public type in `Demo.Sub` makes both `Demo` and `Demo.Sub` visible.
     pub fn has_namespace(&self, namespace: &[String]) -> bool {
         self.public_namespace_paths
             .contains(self.names(), PathKey::of(self.names(), namespace))
     }
 
-    /// The `(kind, is_struct)` of every **public** top-level type named `name`
-    /// directly in `namespace`, across all generic arities. The head-slot
-    /// eviction check (`docs/head-slot-assembly-eviction-plan.md`) consults
-    /// this: a class/struct/enum brought into scope by `open <namespace>`
-    /// enters FCS's unqualified-name slot and evicts a same-named local value.
-    /// Arity-agnostic because a bare head with no type args matches any arity
-    /// in FCS (`LookupTypeNameInEnvNoArity`) — a generic-only `Color<'T>`
-    /// evicts a bare `Color` too (probe Ageneric). Only *public* types are
-    /// cross-assembly reachable and so can occupy the slot.
+    /// For every public top-level type of this name directly in `namespace`,
+    /// return its kind and whether it's a struct. Includes types with any
+    /// number of type parameters.
     pub fn public_types_named(&self, namespace: &[String], name: &str) -> Vec<(EntityKind, bool)> {
         let names = self.names();
         self.public_types_named_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -3167,15 +2954,9 @@ impl AssemblyEnv {
             .collect()
     }
 
-    /// The number of **distinct loaded DLLs** that export a public top-level type
-    /// at exactly `(namespace, name, arity)` — matched by the F#-source name (as
-    /// [`Self::public_types_named`]) and grouped by per-DLL provenance. `> 1` is a
-    /// genuine cross-DLL collision at the key `lookup_type` selects from; a
-    /// same-assembly declaration cannot recur at one arity, and a *different*-arity
-    /// same-named type (a nullary abbreviation beside a generic `type Alias<'T>`)
-    /// is not counted — so resolve-through does not over-defer a legal overload
-    /// (codex review). Provenance-less envs ([`Self::from_entities`]) fall back to
-    /// distinct manifest identities.
+    /// Count distinct DLLs exporting this public top-level type, matching the
+    /// F# name and the number of type parameters. More than one means reference
+    /// order could matter.
     pub fn distinct_dlls_with_public_type(
         &self,
         namespace: &[String],
@@ -3185,14 +2966,12 @@ impl AssemblyEnv {
         self.distinct_dlls(&self.public_types_named_at_arity(namespace, name, arity))
     }
 
-    /// How many **distinct loaded DLLs** the given entities come from, by
-    /// per-DLL provenance (falling back to manifest identity for
-    /// provenance-less envs — [`Self::from_entities`]).
+    /// Count the DLLs that supplied these declarations.
     ///
-    /// The count [`Self::distinct_dlls_with_public_type`] is defined in terms
-    /// of, so a caller that first *narrows* the candidate set (a type-position
-    /// walk drops module candidates: a module cannot be a terminal type)
-    /// counts collisions by exactly the same rule over its narrowed set.
+    /// For example, if two views passed to [`Self::from_views`] each
+    /// supplied a declaration, both count even if their manifest identities
+    /// match. [`Self::from_entities`] doesn't group declarations by DLL,
+    /// so in that case we count distinct manifest identities instead.
     pub fn distinct_dlls(&self, handles: &[EntityHandle]) -> usize {
         let mut keys: Vec<AssemblyKey<'_>> = Vec::new();
         for &handle in handles {
@@ -3204,14 +2983,9 @@ impl AssemblyEnv {
         keys.len()
     }
 
-    /// Every public top-level type at exactly `(namespace, name, arity)` — the
-    /// **complete bucket** behind the first-wins slot [`Self::lookup_type`]
-    /// returns, in index order.
-    ///
-    /// The contestant set [`Self::distinct_dlls_with_public_type`] counts, so a
-    /// caller that must decide *which* of a merged rooting's contestants could
-    /// satisfy a path walks exactly the types the count declared contested —
-    /// the two cannot drift apart into disagreeing about what a collision is.
+    /// List every public top-level type matching the namespace, source name and
+    /// number of type parameters, in index order. [`Self::lookup_type`] alone
+    /// can hide duplicate names across assemblies.
     pub fn public_types_named_at_arity(
         &self,
         namespace: &[String],
@@ -3243,14 +3017,10 @@ impl AssemblyEnv {
             .collect()
     }
 
-    /// The public nested **module** named `name` (by its F# *source* name — a suffixed
-    /// companion module compiles to `TaggedModule` but is written `Tagged`).
-    ///
-    /// [`Self::nested`] deliberately prefers the *type* when a type and its companion
-    /// module share a name (`type Tagged` + `module Tagged`), which is right for a
-    /// type-position lookup and wrong for an `open`: `open Demo.Outer.Tagged` imports
-    /// the **module**'s values (fsi-verified against the fixture), so a module-path walk
-    /// needs this (review, Slice A round 6).
+    /// Find a public module directly inside `handle` by its F# name. For
+    /// example, a module compiled as `TaggedModule` may be written `Tagged`
+    /// alongside a type of the same name. [`Self::nested`] prefers the type in
+    /// that case.
     pub fn nested_module(&self, handle: EntityHandle, name: &str) -> Option<EntityHandle> {
         self.children(handle).iter().copied().find(|&child| {
             let e = self.entity(child);
@@ -3260,16 +3030,9 @@ impl AssemblyEnv {
         })
     }
 
-    /// **Every** public top-level entity at `(namespace, name)` — not just the first.
-    ///
-    /// Two referenced assemblies may expose the same FQN, and [`Self::lookup_type`]'s
-    /// index is first-wins. FCS **merges** them: with both assemblies referenced,
-    /// `open Dup.M` imports the unique values of each, and a colliding name binds the
-    /// *later-referenced* one (fsi-verified with two probe libraries). A consumer that
-    /// took only the first handle would silently lose the other's values and could bind
-    /// a collision to the wrong assembly — a wrong target (review, Slice A round 5).
-    /// Reads the same complete exact-name bucket as
-    /// [`Self::public_types_named`].
+    /// List every public top-level declaration with this name in this
+    /// namespace. For example, two assemblies can provide different members of
+    /// the same named module.
     pub fn public_entities_named(&self, namespace: &[String], name: &str) -> Vec<EntityHandle> {
         let names = self.names();
         self.public_entities_named_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -3859,9 +3622,9 @@ impl AssemblyEnv {
             })
     }
 
-    /// The bare-visible **value** surface of `namespace`: its fold surfaces plus
-    /// the namespace-scoped uncertainty they cannot encode. The only sanctioned
-    /// way to ask whether a namespace could supply a value.
+    /// Which unqualified values could opening this namespace bring into scope?
+    /// Includes uncertainty from declarations the assembly reader couldn't
+    /// recover.
     pub fn namespace_value_surface(&self, namespace: &[String]) -> ValueSurface<'_> {
         ValueSurface {
             surfaces: std::borrow::Cow::Borrowed(self.open_namespace_fold_surfaces(namespace)),
@@ -3869,9 +3632,8 @@ impl AssemblyEnv {
         }
     }
 
-    /// The same, for a module opened by a module-shaped manifest `AutoOpen`. Its
-    /// uncertainty is that of the namespace that *owns* it — the marker is
-    /// namespace-keyed, and forgetting it here was the audit's finding.
+    /// Which unqualified values could opening this module bring into scope?
+    /// Accounts for uncertainty in the enclosing namespace as well.
     pub fn module_value_surface(&self, handle: EntityHandle) -> ValueSurface<'static> {
         ValueSurface {
             surfaces: std::borrow::Cow::Owned(vec![self.open_fold_surface(handle)]),
@@ -3991,12 +3753,8 @@ impl AssemblyEnv {
         }
     }
 
-    /// Whether `handle` **is** `System.Runtime.CompilerServices.ExtensionAttribute`
-    /// — matched by metadata identity (namespace + name), in *any* referenced
-    /// assembly's copy, exactly as FCS recognises the marker. The gate's
-    /// question for a committed attribute resolution (EX-3 §2(d) stage 5): an
-    /// attribute resolving to this type makes its carrier an extension
-    /// declaration; one resolving to any other concrete type provably does not.
+    /// Is this `System.Runtime.CompilerServices.ExtensionAttribute`? F#
+    /// recognises this name in any referenced assembly.
     pub fn is_extension_attribute(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.name == "ExtensionAttribute"
@@ -4006,32 +3764,29 @@ impl AssemblyEnv {
             && e.namespace[2] == "CompilerServices"
     }
 
-    /// Whether `handle` **is** FSharp.Core's `AutoOpenAttribute`, matched by
-    /// metadata identity. On a type abbreviation it opens the abbreviated
-    /// type's static content, its C#-style extension members included,
-    /// wherever the abbreviation is in scope.
+    /// Is this FSharp.Core's `AutoOpenAttribute`? An automatically opened type
+    /// abbreviation can also bring the target's extension members into scope.
     pub fn is_auto_open_attribute(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.name == "AutoOpenAttribute" && e.namespace == ["Microsoft", "FSharp", "Core"]
     }
 
-    /// Whether `handle` **is** FSharp.Core's `EntryPointAttribute`, matched by
-    /// metadata identity. FCS unifies a binding carrying it with
-    /// `string[] -> int` before checking the binding's body.
+    /// Is this FSharp.Core's `EntryPointAttribute`? F# expects the annotated
+    /// binding to have type `string[] -> int`.
     pub fn is_entry_point_attribute(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.name == "EntryPointAttribute" && e.namespace == ["Microsoft", "FSharp", "Core"]
     }
 
-    /// Whether `handle` is FSharp.Core's `CompiledNameAttribute`, which renames
-    /// the entity it is on.
+    /// Is this FSharp.Core's `CompiledNameAttribute`, which supplies a
+    /// different compiled name for a declaration?
     pub fn is_compiled_name_attribute(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.name == "CompiledNameAttribute" && e.namespace == ["Microsoft", "FSharp", "Core"]
     }
 
-    /// Whether `handle` is FSharp.Core's `CompilationRepresentationAttribute`,
-    /// whose `ModuleSuffix` flag renames the module it is on.
+    /// Is this FSharp.Core's `CompilationRepresentationAttribute`? Its
+    /// `ModuleSuffix` flag changes the module's compiled name.
     pub fn is_compilation_representation_attribute(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.name == "CompilationRepresentationAttribute"
@@ -4054,34 +3809,16 @@ impl AssemblyEnv {
         })
     }
 
-    /// The entity a handle names. Its `nested_types` is empty (moved out during
-    /// interning); use [`Self::children`] / [`Self::nested`] for nesting.
+    /// Look up an entity by a handle from this environment. Its `nested_types`
+    /// field is empty here. Use [`Self::children`] or [`Self::nested`] for
+    /// nested types.
     pub fn entity(&self, handle: EntityHandle) -> &Entity {
         &self.nodes[handle.index()].entity
     }
 
-    /// Whether `handle` is a type FCS resolves to *itself* when its bare name is
-    /// used as an **expression-position constructor** (`StringBuilder ()`, `Thing
-    /// ()`) — the predicate the expression resolver's opened-type constructor
-    /// fallback gates on (`crates/sema/src/resolve/exprs.rs`). Deliberately
-    /// narrow: a wrong go-to-definition is worse than "no definition", so this
-    /// commits only where FCS certainly names the type entity.
-    ///
-    /// The conditions (verified against FCS over the `assembly_env` fixture's
-    /// type zoo by the constructor-fallback differential):
-    ///
-    /// - **[`EntityKind::Class`] only.** A struct union / record / enum /
-    ///   interface / delegate / module / measure / abbreviation is not exposed as
-    ///   a bare constructor (a struct union yields *no* symbol at the occurrence;
-    ///   an abbreviation would need chasing to its target). Plain **structs** are
-    ///   constructible but excluded until the fixture exercises one — sound
-    ///   under-resolution, not a wrong target.
-    /// - **non-generic.** The fallback does an arity-0 lookup, so a generic type
-    ///   (`Pair<'T>`) would be mis-identified as its non-generic sibling; the
-    ///   caller also suppresses the fallback under an explicit type application.
-    /// - **an accessible public instance constructor.** This is what separates a
-    ///   constructible class (`Thing`) from a C# *static* class (`Calc`, projected
-    ///   as a `Class` with only a `.cctor`), which FCS resolves to nothing.
+    /// Can this type supply an unqualified constructor such as `StringBuilder`
+    /// in `StringBuilder ()`? This check accepts only non-generic classes with
+    /// a public instance constructor.
     pub fn bare_expr_constructible(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         e.kind == EntityKind::Class
@@ -4135,32 +3872,23 @@ impl AssemblyEnv {
         self.nodes[handle.index()].signature_non_authoritative
     }
 
-    /// Whether `handle`'s assembly carries an **authoritative F# signature** —
-    /// so its entities and members are projected in F#'s source-level view
-    /// (record fields as fields, module values as methods, accessors folded
-    /// away) rather than as the IL a metadata consumer such as Roslyn reads.
-    /// `false` for a C#/VB/BCL assembly, and for an F# one whose pickle could
-    /// not be used (whose projection is then the IL one).
+    /// Can the resolver rely on the assembly's F# view of this declaration? If
+    /// signature information was lost, compiled classes and methods alone can
+    /// misidentify F# modules, values or union cases.
     pub fn has_authoritative_fsharp_signature(&self, handle: EntityHandle) -> bool {
         !self.fsharp_signature_unreliable(handle)
     }
 
-    /// Whether `handle` is an F# **module** we may rely on being one.
-    ///
-    /// A module's kind is trustworthy only from an authoritative F# pickle. A
-    /// non-authoritative assembly's `Module` is an IL heuristic for a pickle
-    /// FCS reads and the projection could not
-    /// (see [`Self::has_authoritative_fsharp_signature`]), so anything that *acts* on
-    /// module-ness must ask this rather than match `EntityKind::Module`
-    /// directly. [`Self::entity_class`] declines
-    /// such a kind for the same reason; the resolver's type-position
-    /// eligibility filter (a module cannot be a terminal type) must decline to
-    /// *exclude* it for the same reason, or it would drop a genuine
-    /// type-position contestant from a cross-DLL contest (codex review).
+    /// Can the resolver establish that this is an F# module? Use this when a
+    /// module would rule out a type of the same name. [`Self::is_module`] alone
+    /// can reflect a guess from compiled metadata.
     pub fn is_authoritative_module(&self, handle: EntityHandle) -> bool {
         self.entity(handle).kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle)
     }
 
+    /// How should a reference to this type, module or union case be
+    /// highlighted? Returns `None` if the available metadata doesn't establish
+    /// its F# meaning.
     pub fn entity_class(&self, handle: EntityHandle) -> Option<SemanticClass> {
         // A field-carrying union case is projected as an ordinary nested class;
         // only [`Self::union_case_carriers`] knows it is a case. When the F#
@@ -4197,32 +3925,9 @@ impl AssemblyEnv {
         }
     }
 
-    /// The [`SemanticClass`] of a referenced-assembly member — read with its
-    /// **parent** entity's kind, which changes the answer:
-    ///
-    /// - a member of an F# `module` is a `let`, not a C#-style method: a module
-    ///   *value* (`let x = …`) is a [`SemanticClass::Value`], while a module
-    ///   *function* (`let f x = …`) is a [`SemanticClass::Function`]. The value
-    ///   case is either the rebranded 0-parameter property tagged
-    ///   [`MethodLike::module_value`] or a generic value (`typeof<'T>`) fsc emits
-    ///   as a generic method, flagged [`MethodLike::is_module_value_binding`] —
-    ///   both are values; only a member with ≥1 argument group is a function. A
-    ///   method of any *other* entity (a class, struct, …) is a genuine
-    ///   [`SemanticClass::Method`].
-    /// - a field of an `enum` is one of its cases → [`SemanticClass::EnumCase`];
-    ///   a field of a `module` is a `[<Literal>] let` (fsc emits the literal as a
-    ///   static field, which the pickle merge claims) → [`SemanticClass::Value`],
-    ///   matching FCS's `IsValue`; a field of anything else is data →
-    ///   [`SemanticClass::Property`] (the standard token legend has no distinct field).
-    /// - a property is a [`SemanticClass::Property`]; an event a
-    ///   [`SemanticClass::Event`].
-    ///
-    /// Returns `None` (declines) for a member of a `module` whose assembly has a
-    /// non-authoritative F# signature (`fsharp_signature_unreliable`): its
-    /// module-member split is an IL heuristic FCS does not share — FCS imports such
-    /// an assembly through IL, where the `let`s are ordinary members — so a
-    /// committed `Value`/`Function` would mis-colour them. Only the module case is
-    /// gated; a class/struct member is projected the same way FCS imports it.
+    /// How should a reference to a member be highlighted? Pass its declaring
+    /// type or module. For example, F# module values and functions can both
+    /// compile to methods. Returns `None` if their classification is uncertain.
     pub fn member_class(&self, handle: EntityHandle, idx: MemberIndex) -> Option<SemanticClass> {
         let parent_kind = self.entity(handle).kind;
         if parent_kind == EntityKind::Module && self.fsharp_signature_unreliable(handle) {
@@ -4256,33 +3961,15 @@ impl AssemblyEnv {
         })
     }
 
-    /// The entities whose names [`Self::entity_full_name`] joins after the
-    /// namespace: the enclosing chain outermost-first, ending at `handle`.
-    ///
-    /// A consumer that has to line a *rendered* name up with the entities behind
-    /// it needs this — the segments of a full name are the outermost entity's
-    /// namespace followed by exactly one segment per chain entry, so a caller
-    /// can say which entity any given segment names. (The differential
-    /// harnesses use it to decide whether a generic-arity marker FCS wrote onto
-    /// a segment is one our own resolution vouches for.)
-    ///
-    /// A handle unreachable from any top-level type yields the one-entry chain
-    /// `[handle]`, the same fallback [`Self::entity_full_name`] takes; a caller
-    /// that must not mistake such a handle for a top-level one asks
-    /// [`Self::enclosing_chain_from_root`] instead.
+    /// The enclosing types or modules from outermost to innermost, ending with
+    /// `handle`. If no path can be found, returns just `handle`.
     pub fn enclosing_chain(&self, handle: EntityHandle) -> Vec<EntityHandle> {
         self.enclosing_chain_from_root(handle)
             .unwrap_or_else(|| vec![handle])
     }
 
-    /// As [`Self::enclosing_chain`], but `None` when `handle` is unreachable
-    /// from every top-level type — so the first entry, when there is one, is
-    /// provably top-level and its namespace provably the chain's.
-    ///
-    /// Every entity this env interned is reachable, since each nested type
-    /// records the entity it is nested in, so `None` means `handle` is not one
-    /// of this env's. The chain is read off those links, in time linear in
-    /// `handle`'s depth.
+    /// Like [`Self::enclosing_chain`], but returns `None` when there's no path
+    /// from a top-level declaration to `handle`.
     pub fn enclosing_chain_from_root(&self, handle: EntityHandle) -> Option<Vec<EntityHandle>> {
         let mut node = self.nodes.get(handle.index())?;
         let mut chain = vec![handle];
@@ -4498,9 +4185,9 @@ impl AssemblyEnv {
         }
     }
 
-    /// The F# source full name of `handle`: namespace segments, enclosing
-    /// entity names for nested types, and the entity's source name when metadata
-    /// records one (`List`, not `ListModule`).
+    /// The fully qualified F# name, including namespaces and enclosing types or
+    /// modules. Uses the source name when available, such as `List` for a
+    /// module compiled as `ListModule`.
     pub fn entity_full_name(&self, handle: EntityHandle) -> String {
         let source_name = |h: EntityHandle| {
             let entity = self.entity(h);
@@ -4522,48 +4209,25 @@ impl AssemblyEnv {
         name
     }
 
-    /// Whether the entity is `public` — the accessibility a *cross-assembly*
-    /// reference requires (internal/private types are not reachable from
-    /// another assembly via a qualified path).
+    /// Is the declaration public? A reference from another assembly requires
+    /// public access.
     pub fn is_public(&self, handle: EntityHandle) -> bool {
         self.entity(handle).access == Access::Public
     }
 
-    /// Whether the entity is an F# **module** (compiled to a class carrying
-    /// `CompilationMappingAttribute(SourceConstructFlags.Module)`). A plain
-    /// `open` imports an F# module's contents but not a plain class's statics, so
-    /// the distinction matters for classifying `open <path>`.
+    /// Does the assembly index describe this as an F# module? A plain `open`
+    /// can import a module's contents. Use [`Self::is_authoritative_module`] if
+    /// the distinction must be certain.
     pub fn is_module(&self, handle: EntityHandle) -> bool {
         self.entity(handle).kind == EntityKind::Module
     }
 
-    /// Whether an **expression-position path ending at `handle`** binds
-    /// anything — i.e. whether the entity has a value surface of its own.
+    /// Can an expression like `Ns.C` end at this declaration? F# accepts
+    /// exceptions, enums, delegates and classes with a public instance
+    /// constructor here. A struct with a public constructor doesn't qualify.
     ///
-    /// Measured per kind with `fcs-dump uses` on `Ns.<X>` (a probe library
-    /// declaring one of each), because the answer is not the one reasoning
-    /// suggests:
-    ///
-    /// | kind | `Ns.X` in expression position |
-    /// |---|---|
-    /// | class with a public instance ctor | binds — the constructor |
-    /// | exception | binds |
-    /// | enum | binds |
-    /// | delegate | binds |
-    /// | **struct** with a public ctor | **no symbol** |
-    /// | record, union | no symbol (`FS0800`) |
-    /// | interface, module, abbreviation | no symbol |
-    ///
-    /// So "has a constructor" is *not* the rule — a struct has one and binds
-    /// nothing — and neither is "is a class". Where FCS reports no symbol its
-    /// lookup goes on elsewhere, so a reading that ends on such an entity has
-    /// not captured the path.
-    ///
-    /// Distinct from [`Self::bare_expr_constructible`], which answers for an
-    /// *unqualified* name and is restricted to non-generic types because its
-    /// caller's fallback does an arity-0 lookup. A qualified path has no such
-    /// restriction: FCS infers a generic class's type arguments at `Ns.C`
-    /// exactly as it does its constructor's.
+    /// Unlike [`Self::bare_expr_constructible`], this also accepts generic
+    /// classes because F# can infer their type arguments.
     pub fn terminal_expression_value(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         match e.kind {
@@ -4581,14 +4245,9 @@ impl AssemblyEnv {
         }
     }
 
-    /// Whether an expression-position path ending at the class `handle` is
-    /// FCS's reading but names nothing we can commit to: the class has
-    /// instance constructors, none of them public. FCS takes the type, finds
-    /// no accessible constructor ("This type has no accessible object
-    /// constructors") and goes no further — it does not move on as it does
-    /// past a class with no instance constructor at all
-    /// ([`Self::terminal_expression_value`]). An F# union read through IL is
-    /// such a class (its constructor is `internal`).
+    /// Is this a class with instance constructors but no public one? If so, F#
+    /// can find the class and reject the construction without trying another
+    /// meaning of the path.
     pub fn terminal_constructor_inaccessible(&self, handle: EntityHandle) -> bool {
         let e = self.entity(handle);
         let instance_ctors = || {
@@ -4602,30 +4261,14 @@ impl AssemblyEnv {
             && instance_ctors().all(|access| access != Access::Public)
     }
 
-    /// Whether `handle` is a union we may rely on declaring a case named `name`.
-    ///
-    /// The same authority rule as [`Self::is_authoritative_module`], for the same
-    /// reason: on a **non-authoritative** assembly both the `Union` kind and the
-    /// case list are IL heuristics FCS does not share — it imports the type
-    /// through IL, where a union is a plain class with no cases — so a walk that
-    /// *acts* on a case (owning a path FCS would re-root elsewhere, say) must ask
-    /// this rather than read [`Entity::union_cases`] directly.
-    /// [`UnionCases::Unknowable`] is likewise no evidence: the accessible cases
-    /// could not be recovered, so it proves neither presence nor absence.
-    ///
-    /// [`Entity::union_cases`]: borzoi_assembly::Entity::union_cases
+    /// Can the assembly information establish that this union declares a case
+    /// named `name`?
     pub fn authoritative_union_case(&self, handle: EntityHandle, name: &str) -> bool {
         self.union_case_index(handle, name).is_some()
     }
 
-    /// The case of union `handle` named `name`, under exactly the authority
-    /// rule of [`Self::authoritative_union_case`] — the only way to make a
-    /// [`UnionCaseIndex`], so a [`Resolution::UnionCase`](crate::Resolution::UnionCase)
-    /// can only ever name a case the pickle published on an authoritative
-    /// assembly.
-    ///
-    /// A list naming `name` twice is malformed (F# rejects a duplicate case),
-    /// so it names nothing rather than whichever comes first.
+    /// Find a case by its F# name. Returns `None` if it's absent or the union's
+    /// case list can't be trusted.
     pub fn union_case_index(&self, handle: EntityHandle, name: &str) -> Option<UnionCaseIndex> {
         let entity = self.entity(handle);
         if entity.kind != EntityKind::Union || self.fsharp_signature_unreliable(handle) {
@@ -4641,7 +4284,7 @@ impl AssemblyEnv {
         }
     }
 
-    /// The source name of case `case` of union `union`.
+    /// Get the F# name of a case. Use a case index from this union.
     pub fn union_case_name(&self, union: EntityHandle, case: UnionCaseIndex) -> &str {
         match &self.entity(union).union_cases {
             UnionCases::Known(cases) => &cases[case.index()].name,
@@ -4651,22 +4294,16 @@ impl AssemblyEnv {
         }
     }
 
-    /// Whether the entity is `[<RequireQualifiedAccess>]`. Opening such a module is
-    /// an **error** in FCS (FS0892 — "This declaration opens the module …, which is
-    /// marked as 'RequireQualifiedAccess'") and imports nothing, so an `open` of it
-    /// contributes no bare names (fsi-verified; `docs/assembly-module-open-plan.md`
-    /// Q5).
+    /// Does this declaration require qualified access? F# rejects an `open` of
+    /// a module marked `[<RequireQualifiedAccess>]` and imports nothing from
+    /// it.
     pub fn is_require_qualified_access(&self, handle: EntityHandle) -> bool {
         self.entity(handle).is_require_qualified_access
     }
 
-    /// Whether an `open` of `handle` could hide a **nested module** from us — so a later
-    /// `open Sub` shortening through it may name a module we cannot see, which FCS binds
-    /// at a *higher* priority than any root `Sub` (review rounds 9/10).
-    ///
-    /// Only two signals can hide a whole nested module: a **dropped type** in the owning
-    /// namespace (the drop may *be* that module), and an **unknowable pickle**. A hidden
-    /// union case or auto-open child cannot conjure a nested module path.
+    /// Could this module contain nested modules missing from the index? For
+    /// example, after opening it, `open Sub` could refer to a nested `Sub`
+    /// before a top-level module of the same name.
     pub fn module_may_hide_nested_modules(&self, handle: EntityHandle) -> bool {
         matches!(
             self.module_extension_members(handle),
@@ -4674,37 +4311,14 @@ impl AssemblyEnv {
         ) || self.namespace_has_dropped_type(&self.nodes[handle.index()].owning_namespace)
     }
 
-    /// The complete-or-opaque bare-name surface an `open <handle>` folds into
-    /// scope — see [`OpenFoldSurface`]. Entries come out in FCS's fold order
-    /// (`AddModuleOrNamespaceContentsToNameEnv`):
+    /// List names that opening this module brings into scope, in F# lookup
+    /// order. Exception constructors come first, then types and cases, then
+    /// values, then automatically opened submodules. A value in an
+    /// automatically opened child can therefore hide a value in the parent.
     ///
-    /// 1. **exception constructors** (both spaces, target = the entity);
-    /// 2. the **tycon tier**, declaration-ordered per child: the type name as a
-    ///    value-space contestant (FCS's unqualified constructor slot — opaque:
-    ///    we model the *shadow*, not the construction), a non-RQA union's
-    ///    accessible **cases** (both spaces, opaque; an absent case list —
-    ///    `UnionCases::Unknowable`, the cases could not be recovered — is
-    ///    residue, while a knowably-empty list, a private representation,
-    ///    contributes nothing), and a non-generic `[<AutoOpen>]` **type**
-    ///    (residue — FCS adds its statics at the tycon tier, *below* the
-    ///    module's own vals, and the projection cannot list them; round 14);
-    /// 3. **vals** ([`Self::open_static_entries`] — the Slice-D extension rules
-    ///    ride along), each a definite [`OpenFoldTarget::Member`] when uniquely
-    ///    selectable; an **active pattern**'s val also emits its tags into the
-    ///    constructor space (a malformed banana name ⇒ residue);
-    /// 4. **`[<AutoOpen>]` submodules**, declaration-ordered, recursively —
-    ///    *after* the vals, so a child's value beats the parent's same-named
-    ///    val, exactly as FCS folds them.
-    ///
-    /// Residue (see [`OpenFoldSurface::residue`]) is set for the name-unknown
-    /// remainder only: an unknowable pickle (`ExtensionMembers::Unknowable` —
-    /// abbreviations and active patterns are then invisible wholesale), an
-    /// undecodable member ([`Entity::skipped_members`] — its *source* name may
-    /// differ from the recorded IL name), or a case-nameless union. Dropped
-    /// types are deliberately **not** consulted here: they are a property of a
-    /// *path* (a same-FQN merge partner we cannot see), not of this handle's
-    /// contents, and the caller owns that check
-    /// (`any_split_of_a_module_path_has_a_dropped_type`).
+    /// Check [`OpenFoldSurface::residue`] for names the resolver couldn't list.
+    /// This result describes one module. It doesn't rule out missing types in
+    /// other assemblies with the same path.
     pub fn open_fold_surface(&self, handle: EntityHandle) -> OpenFoldSurface {
         let mut out = OpenFoldSurface::default();
         self.fold_container_into(handle, &mut out, true);
@@ -4788,55 +4402,10 @@ impl AssemblyEnv {
         }
     }
 
-    /// The complete-or-opaque bare-name surfaces an `open <namespace>` folds into
-    /// scope from the **referenced assemblies** — the namespace half's own tycon
-    /// tier (`docs/assembly-module-open-plan.md`, "the namespace half joins the
-    /// fold"), the mirror of [`Self::open_fold_surface`] for a namespace rather
-    /// than a module. FCS's `AddModuleOrNamespaceContentsToNameEnv` adds a
-    /// namespace's direct **exception constructors** and **union cases** (the
-    /// tycon tier), the **constructible type names** as unqualified value-slot
-    /// contestants, and then, recursively, its `[<AutoOpen>]` submodules.
-    /// Consumed as extra surfaces of an open's fold group, so a name a surface
-    /// supplies collides per-name with the module half (a cross-kind FQN is a
-    /// merge FCS orders by reference and we do not — the contest defers) and its
-    /// name-unknown residue bumps the group's generation barrier.
-    ///
-    /// A namespace surface commits **no definite [`OpenFoldTarget::Entity`]
-    /// targets**: its exception constructors fold *opaque* (§8 of the plan,
-    /// option A). FCS can re-order the bare name after the fold — a later
-    /// open's constructible type evicts it from the unqualified constructor
-    /// slot, a same-surface `[<Literal>]` beats it as a constant pattern — and
-    /// sema's bare-name lookup models neither, so committing the exception
-    /// risks a wrong target where opaque merely defers.
-    ///
-    /// **One surface per contributing assembly** (like the module half's
-    /// `opened_assembly_modules`):
-    /// FCS folds different assemblies' namespace contributions in reference order,
-    /// which we do not model, so a name two assemblies both supply must collide
-    /// *across* surfaces and defer — lumping them into one surface would let the
-    /// writer treat a cross-assembly duplicate as declaration-ordered and commit
-    /// whichever it appended last.
-    ///
-    /// This does **not** push the direct types' *type-name* entries: a
-    /// namespace-level type in FCS's unqualified constructor slot is the head-slot
-    /// eviction machinery's channel (`assembly_slot_class`) for `Type.Member` and
-    /// value-eviction, and pushing it as a value entry here would clobber that
-    /// live qualified-access channel. Instead a constructible type's name goes in
-    /// the surface's [`OpenFoldSurface::contestant_names`], which demotes a
-    /// same-named value from *another* surface (the module half) without touching
-    /// its own assembly's later `[<AutoOpen>]` value. A namespace has no vals of
-    /// its own (F# forbids values at namespace scope); its `[<AutoOpen>]` modules
-    /// are the roots being opened, so they fold with `top = true` — a case-nameless
-    /// union / auto-open type in one of them is residue *below that module's own
-    /// vals* (round 10), not full residue that would demote them.
-    ///
-    /// An assembly whose F# **signature is unknowable** may hide erased type
-    /// abbreviations from the namespace entirely (they live only in the pickle),
-    /// so a residue-only surface is appended: an unseen constructible abbreviation
-    /// could contest the module half, which must therefore defer.
-    ///
-    /// Memoised per namespace: the surfaces are built once per env (and again
-    /// after a `mark_*` mutator) and borrowed from then on.
+    /// What does opening this namespace import from the referenced assemblies?
+    /// Each [`OpenFoldSurface`] describes one contribution, which can include
+    /// unknown names. To ask whether a particular value might be imported, use
+    /// [`Self::namespace_value_surface`].
     pub fn open_namespace_fold_surfaces(&self, namespace: &[String]) -> &[OpenFoldSurface] {
         let names = self.names();
         let key = PathKey::of(names, namespace);
@@ -5225,19 +4794,10 @@ impl AssemblyEnv {
         }
     }
 
-    /// The module's F#-native **instance extension members** — the overload
-    /// resolution extension-absence gate's input (see [`ExtensionMembers`]).
-    ///
-    /// Returns [`ExtensionMembers::Unknowable`] when `handle`'s assembly has
-    /// unknowable F# signature data (its pickle failed to decode, or it embeds
-    /// foreign CCUs — the [`AbbreviationVisibility::Unknowable`] signal, tracked
-    /// per interned entity): its extension members cannot be soundly enumerated,
-    /// so the gate must defer. Otherwise returns
-    /// [`ExtensionMembers::Known`] with the module's
-    /// [`Entity::extension_member_names`] — an empty slice for a module (or any
-    /// non-module entity) that declares none. The names are the F# *source* names
-    /// a use site writes (`recv.M`), so the gate compares the queried member name
-    /// directly.
+    /// Names of F# instance extension members declared by this module, as
+    /// written in `receiver.Member`. [`ExtensionMembers::Unknowable`] means the
+    /// signature couldn't rule out additional names. A known empty slice means
+    /// there are none.
     pub fn module_extension_members(&self, handle: EntityHandle) -> ExtensionMembers<'_> {
         if self.nodes[handle.index()].extensions_unknowable {
             return ExtensionMembers::Unknowable;
@@ -5395,12 +4955,10 @@ impl AssemblyEnv {
         }
     }
 
-    /// Mark the env's referenced-assembly **extension surface unknowable** — a
-    /// projection failure (an unreadable `[<AutoOpen>]` list, a dropped type that
-    /// may be a C#-style `[<Extension>]` class, or an entirely skipped assembly)
-    /// could hide an extension the gate cannot otherwise see. Forces the OV-6
-    /// extension-absence gate to defer wholesale. Called by the host (the LSP)
-    /// after building the env, since the projection happens outside this crate.
+    /// Record that the assembly reader may have missed extension members
+    /// anywhere in the references, for example after failing to read the list
+    /// of automatically opened modules. Call this before resolution so a
+    /// missing entry can't be mistaken for proof that an extension is absent.
     pub fn mark_extension_surface_unknowable(&mut self) {
         self.extension_surface_unknowable = true;
         // The extension universe is unknown too: an unread auto-open list
@@ -5410,10 +4968,9 @@ impl AssemblyEnv {
         self.invalidate_fold_surfaces();
     }
 
-    /// Record that a referenced assembly carries, in `namespace`, an attribute
-    /// whose owner its reader cannot name, so no extension-name answer in
-    /// that namespace is an absence proof. Called by the host
-    /// (the LSP), which reads the projection, and by [`Self::from_views`].
+    /// Record an attribute whose declaring type couldn't be read in
+    /// `namespace`. Missing extension names in this namespace can no longer be
+    /// taken as proof of absence.
     pub fn mark_namespace_unreadable_attribute(&mut self, namespace: Vec<String>) {
         self.namespaces_with_unreadable_attributes.insert(namespace);
     }
@@ -5440,23 +4997,18 @@ impl AssemblyEnv {
                 .contains(namespace)
     }
 
-    /// Whether the env's loaded-DLL **identity set is incomplete**: some DLL is
-    /// present that the env cannot name, so nothing read out of the assemblies
-    /// is provably unshadowed by it (see
-    /// [`Self::mark_referenced_assemblies_incomplete`]). `false` for every env
-    /// whose host supplied an identity for each DLL it read and skipped none it
-    /// could not name, which is the runtime case.
+    /// Was a referenced assembly unavailable to the index? If so, it could
+    /// define competing names. See
+    /// [`crate::DeferredReason::IncompleteAssemblies`] for the consequences for
+    /// resolution.
     pub fn identities_incomplete(&self) -> bool {
         self.assembly_identities_incomplete
     }
 
-    /// Mark the env's loaded-DLL **identity set incomplete** — the host skipped a
-    /// DLL it could not project at all, so its manifest name is unregistered.
-    /// That name could collide with a referenced CCU, so the abbreviation-target
-    /// resolver can no longer prove any referenced-CCU name unique and declines
-    /// every abbreviation target into a referenced CCU (correctness over
-    /// availability). Called by the host (the LSP) after building the env, since
-    /// which DLLs were skipped is known there.
+    /// Record that a DLL was skipped entirely. Call this before resolving names
+    /// whenever the host couldn't load a reference. Assembly identities may now
+    /// conflict, and the resolver withholds assembly references even if a
+    /// declaration appears unique.
     pub fn mark_referenced_assemblies_incomplete(&mut self) {
         self.assembly_identities_incomplete = true;
         // An assembly the env cannot name may declare anything.
@@ -5476,13 +5028,9 @@ impl AssemblyEnv {
         self.invalidate_fold_surfaces();
     }
 
-    /// Record that a referenced assembly **dropped an undecodable type** in
-    /// `namespace` (it may be a C#-style `[<Extension>]` class the entity tree no
-    /// longer shows). The OV-6 gate treats `namespace` as possibly-extension-bearing
-    /// — namespace-scoped, unlike [`Self::mark_extension_surface_unknowable`], so a
-    /// file whose in-scope namespaces had no drop still commits. Called by the host
-    /// (the LSP), which observes the drop. `namespace` is the dropped type's
-    /// enclosing namespace (empty for a root-namespace type).
+    /// Record a type the assembly reader couldn't decode in `namespace`. It
+    /// could declare extensions. Pass an empty path for a type in the root
+    /// namespace.
     pub fn mark_namespace_dropped_type(&mut self, namespace: Vec<String>) {
         for len in 0..=namespace.len() {
             self.dropped_type_namespace_prefixes
@@ -5552,21 +5100,15 @@ impl AssemblyEnv {
             .contains_path(self.names(), path)
     }
 
-    /// Whether any referenced assembly dropped an undecodable type, anywhere.
-    /// A consumer matching types by a spelling that does not tell nesting from
-    /// namespace (a documentation-comment ID: `T:A.B.C` is a `C` in `A.B`, a
-    /// `C` nested in `A.B`, or in `B` in `A`) cannot tell which namespace a
-    /// competitor's drop would have been recorded under, so cannot rule one
-    /// out by asking about a namespace.
+    /// Did the reader skip any type in any assembly? This matters for names
+    /// such as the documentation ID `T:A.B.C`, where `B` could be a namespace
+    /// or a containing type.
     pub fn dropped_any_type(&self) -> bool {
         !self.namespaces_with_dropped_types.is_empty()
     }
 
-    /// Whether every loaded DLL's identity was read and no two share a simple
-    /// name (compared ignoring case, as a binder compares them). A consumer
-    /// reproducing a compilation over the same references needs this: given
-    /// two DLLs of one identity, a compiler keeps one of them, and which one
-    /// is not modelled.
+    /// Are all assembly identities known and their simple names unique,
+    /// ignoring case?
     pub fn assembly_names_unique(&self) -> bool {
         if self.assembly_identities_incomplete || self.assembly_identities.is_empty() {
             return false;
@@ -5873,15 +5415,14 @@ impl AssemblyEnv {
             .any(|&c| self.entity_tree_has_extension_named(c, name, is_static))
     }
 
-    /// The handles of `handle`'s nested types, in declaration order.
+    /// Nested types and modules of `handle` in declaration order.
     pub fn children(&self, handle: EntityHandle) -> &[EntityHandle] {
         &self.nodes[handle.index()].children
     }
 
-    /// Descend to a nested type by simple name and generic arity (`Outer` →
-    /// `Inner`). Arity disambiguates same-named nested types as it does for
-    /// top-level ones (see [`Self::lookup_type`]). `None` if no nested type of
-    /// `handle` matches.
+    /// Find a type directly inside `handle` by its simple name and number of
+    /// type parameters. For example, to find `Outer.Inner<'T>`, pass the handle
+    /// for `Outer`, the name `"Inner"` and arity 1.
     pub fn nested(&self, handle: EntityHandle, name: &str, arity: usize) -> Option<EntityHandle> {
         let children = self.children(handle);
         let matches =
@@ -5919,16 +5460,11 @@ impl AssemblyEnv {
             })
     }
 
-    /// The handles of the top-level `[<AutoOpen>]` modules declared directly in
-    /// `namespace` — empty if none. The resolver opens these into unqualified
-    /// scope whenever the namespace is opened (implicitly or via `open`), so a
-    /// bare `printfn` resolves to `ExtraTopLevelOperators`'s static member.
-    /// The registered set includes the transitive closure of nested public
-    /// `[<AutoOpen>]` modules (FCS opens them recursively); assembly-level
-    /// `[<assembly: AutoOpen("…")>]` attributes drive
-    /// [`Self::implicit_open_namespace_paths`] instead — they decide *which*
-    /// namespaces are implicitly opened, and this index then supplies those
-    /// namespaces' auto-open modules.
+    /// Modules F# automatically opens when you open `namespace`. Includes
+    /// nested public modules marked `[<AutoOpen>]` that F# opens recursively.
+    ///
+    /// See [`Self::implicit_open_namespace_paths`] for namespaces opened
+    /// without an explicit `open`.
     pub fn auto_open_modules_in_namespace(&self, namespace: &[String]) -> &[EntityHandle] {
         self.auto_open_modules
             .get(self.names(), namespace)
@@ -6019,17 +5555,8 @@ impl AssemblyEnv {
         e.source_name.as_deref().unwrap_or(&e.name).to_string()
     }
 
-    /// Whether an `[<AutoOpen>]` module directly in `namespace` declares an
-    /// **accessible** nested type/module matching `name` (arity-agnostic —
-    /// F#'s in-scope type lookup for a bare annotation does not key on arity,
-    /// mirroring [`Self::nested`]'s two-tier IL-name/source-name match without
-    /// the arity filter). Only `public` children count: FSharp.Core's
-    /// auto-open modules (`Operators`, `ExtraTopLevelOperators`, …) carry many
-    /// `private` compiler-generated closure classes that can never be named
-    /// from source — counting them turned this into an "any children" check
-    /// that shadowed every bare annotation in every file, since those two
-    /// modules are always in scope via the implicit `Microsoft.FSharp.Core`
-    /// open (found by review; see `docs/completed/r2-annotation-typing-plan.md`).
+    /// Does this automatically opened module declare a public type or module
+    /// called `name`? Any number of type parameters counts.
     pub fn auto_open_module_shadows_type_named(&self, handle: EntityHandle, name: &str) -> bool {
         self.children(handle).iter().any(|child| {
             self.is_public(*child)
@@ -6040,8 +5567,8 @@ impl AssemblyEnv {
         })
     }
 
-    /// The [`Self::auto_open_module_shadows_type_named`] check over every
-    /// `[<AutoOpen>]` module directly in `namespace`.
+    /// Does any module automatically opened with `namespace` declare a public
+    /// type or module called `name`?
     pub fn auto_open_modules_in_namespace_shadow_type_named(
         &self,
         namespace: &[String],
@@ -6065,52 +5592,30 @@ impl AssemblyEnv {
             .any(|handle| self.auto_open_module_shadows_type_named(*handle, name))
     }
 
-    /// Whether an assembly whose abbreviations are
-    /// [unknowable](AbbreviationVisibility::Unknowable) could hold a
-    /// metadata-invisible type abbreviation **directly in** `namespace` — one
-    /// that shadows a primitive alias, or (for a cross-kind `open`) contests a
-    /// same-named value, despite nothing in the entity tree (not even a
-    /// synthesised marker) witnessing it.
+    /// Could this namespace contain a type abbreviation missing from the
+    /// assembly index?
     ///
-    /// A recorded namespace is the *exact* namespace of a surviving entity, but a
-    /// pickle-only abbreviation is erased from IL, so it may sit **directly in an
-    /// ancestor** of a namespace the assembly visibly declares into — an assembly
-    /// with a public type only in `Foo.Sub` can still hide a `type X = …` in
-    /// `Foo` itself. So `namespace` matches when it is a recorded namespace **or a
-    /// prefix of one** (`has_namespace` recognises the ancestor by the same
-    /// `starts_with`, and a false "no" there would commit a definite target for a
-    /// name the hidden abbreviation may bind — codex round 6).
+    /// For example, an assembly whose F# signature couldn't be read may have a
+    /// visible type only in `Foo.Sub` and still declare an abbreviation in
+    /// `Foo`. The compiled type metadata alone can't rule that out.
     pub fn unknowable_abbreviations_in_namespace(&self, namespace: &[String]) -> bool {
         self.unknowable_abbreviation_namespaces
             .iter()
             .any(|ns| ns.starts_with(namespace))
     }
 
-    /// Whether `handle` is a metadata-invisible type-abbreviation **marker**
-    /// (see `apply_abbreviation_markers` in `borzoi-assembly`): the name is real.
-    /// A lookup landing on one resolves *through* its target when
-    /// [`Self::resolve_abbreviation_target`] yields one, and otherwise defers.
+    /// Does `handle` represent a type abbreviation? Use
+    /// [`Self::resolve_abbreviation_target`] to follow it for member lookup.
     pub fn is_abbreviation(&self, handle: EntityHandle) -> bool {
         self.entity(handle).kind == EntityKind::Abbreviation
     }
 
-    /// Whether the abbreviation alias `alias` has a
-    /// `[<CompilationRepresentation(ModuleSuffix)>]` **companion module** — a
-    /// sibling module F# source writes under the same name (`type List` +
-    /// `module List`). `parent` is the alias's enclosing type when it is nested,
-    /// `None` when it is top-level (the siblings are then the top-level set).
+    /// Does this abbreviation have a companion module with the same F# name? In
+    /// `Alias.Member`, that module can take precedence over the type `Alias`
+    /// stands for.
     ///
-    /// Reached through an `open` of its namespace, FCS resolves a *member
-    /// access* `Alias.Member` to the companion module's member, not the
-    /// abbreviation *target*'s static — even when both define the name. Written
-    /// in full (`Ns.Alias.Member`) it reads the target's static instead: the
-    /// namespace is searched for a type of the name before a module of it
-    /// (both measured by `alias_resolve_through_diff` in the LSP's tests). We do
-    /// not model which of the two a walk is in, so a resolve-through must
-    /// **defer** a member access through an alias that has a companion module
-    /// rather than commit the target's member (codex review); the fully
-    /// written form is a gap, not a wrong answer. Matched by the F#-source name (a suffixed module's
-    /// `source_name`) and namespace, public only — the surface a consumer sees.
+    /// Pass the enclosing type as `parent` for a nested abbreviation, or `None`
+    /// for a top-level one.
     pub fn alias_has_companion_module(
         &self,
         alias: EntityHandle,
@@ -6138,44 +5643,30 @@ impl AssemblyEnv {
         }
     }
 
-    /// Resolve an abbreviation marker to the entity its target *names*, so a
-    /// consumer can resolve *through* the alias (`type S = System.String` lets
-    /// `S.Format` bind the member on `System.String`) instead of deferring.
+    /// Follow a type abbreviation to the type that can supply its members. For
+    /// example, after `type S = System.String`, look up `S.Format` on
+    /// `System.String`.
     ///
-    /// Returns `Some(handle)` only for a **nullary `Named`** target that resolves
-    /// to a loaded entity — chasing a chained alias (`type A = B` where `B` is
-    /// itself a marker) with a fuel bound against a pathological cycle. `None` for
-    /// every shape that does not name a single entity whose members a path can
-    /// walk (a type parameter, a function, a tuple, a *generic instantiation*), a
-    /// target whose CCU is not loaded, or one that does not resolve — the consumer
-    /// then keeps deferring, so this can only turn a defer into a *correct*
-    /// resolution, never a wrong one.
+    /// Returns `None` when the chain doesn't lead to a known named type without
+    /// type arguments. For type annotations,
+    /// [`Self::resolve_abbreviation_tycon`] can also follow generic targets.
     pub fn resolve_abbreviation_target(&self, marker: EntityHandle) -> Option<EntityHandle> {
         self.resolve_abbreviation_cached(marker, false)
     }
 
-    /// [`Self::resolve_abbreviation_target`]'s **tycon** sibling for
-    /// *type-position* consumers: additionally follows a target carrying type
-    /// arguments (`type 'T option = Option<'T>` — a type path names the head
-    /// tycon; the instantiation stays unmodelled), whose head arrives as the
-    /// backtick-mangled logical name (`Option`1`) carrying its own arity. The
-    /// value-path fn above keeps its nullary contract: a generic alias cannot
-    /// qualify a member path, and committing a member through one would risk
-    /// a wrong target.
+    /// Follow an abbreviation to the named type used in a type annotation,
+    /// ignoring its arguments. For example, `type Maybe<'T> = Option<'T>` leads
+    /// to `Option`. Returns `None` if the resolver can't identify the type.
+    ///
+    /// For a path like `Alias.Member`, use
+    /// [`Self::resolve_abbreviation_target`].
     pub fn resolve_abbreviation_tycon(&self, marker: EntityHandle) -> Option<EntityHandle> {
         self.resolve_abbreviation_cached(marker, true)
     }
 
-    /// Whether the abbreviation `marker`'s **decoded** target is structural —
-    /// a type variable, a function, a tuple, or FSharp.Core's array tycon
-    /// (`'T array = 'T[]`) — and so names no entity at all: nothing the
-    /// abbreviation stands for could be an attribute, carry members, or be a
-    /// type another reading supplies. A target that was not decoded, or names
-    /// a tycon (resolvable or not), is `false`: it may stand for anything.
-    ///
-    /// The type walk reads this only for a path that ends on the abbreviation
-    /// (`Resolver::assembly_type_path_from_root`), where FCS binds the
-    /// abbreviation itself and where its target leads does not matter.
+    /// Does the decoded abbreviation stand for a type variable, function, tuple
+    /// or F# array? These have no named target to look up here. A `false`
+    /// result also covers an abbreviation whose target couldn't be decoded.
     pub fn abbreviation_target_is_structural(&self, marker: EntityHandle) -> bool {
         match self.entity(marker).abbreviation_target.as_ref() {
             Some(AbbreviationTarget::Var(_) | AbbreviationTarget::Fun(..)) => true,
@@ -6185,11 +5676,9 @@ impl AssemblyEnv {
         }
     }
 
-    /// The entity the abbreviation `marker`'s target names when that is one
-    /// step away and not itself an abbreviation — a tycon applied to anything,
-    /// resolved as [`Self::resolve_abbreviation_tycon`] resolves it — so a
-    /// caller reading the target's arguments reads the only hop there is.
-    /// `None` for a chained alias, and for every target the chase declines.
+    /// Get the type named directly by the abbreviation, ignoring any type
+    /// arguments. Unlike [`Self::resolve_abbreviation_tycon`], returns `None`
+    /// if the target is another abbreviation.
     pub fn abbreviation_direct_tycon(&self, marker: EntityHandle) -> Option<EntityHandle> {
         let AbbreviationTarget::Named { ccu, path, .. } =
             self.entity(marker).abbreviation_target.as_ref()?
@@ -6267,22 +5756,13 @@ impl AssemblyEnv {
         }
     }
 
-    /// Whether the IL signatures of the members `handle` **declares** are those
-    /// members' F# types as far as units of measure go — no measure was erased
-    /// from any of them. Only then may a member's IL type be published as the
-    /// type of an access, or rendered as the member's signature: `float<m>`
-    /// compiles to `float64`, and FCS types the access `float<m>`.
+    /// Can you rely on the compiled signatures of members declared here to
+    /// preserve F# units of measure?
     ///
-    /// `true` for an entity of a non-F# assembly ([`MemberMeasures::NotFSharp`]),
-    /// and for an F# type or module whose pickle found no measure directly
-    /// ([`MemberMeasures::NoDirectMeasure`]) when every named head it lists is
-    /// cleared — it resolves to a type that is not an abbreviation, or to an
-    /// abbreviation whose decoded target hides none in turn. Everything else is
-    /// `false`.
-    ///
-    /// The fact is per declaring entity, so a member inherited from a base is
-    /// asked about on the base, and an entity with one measure-typed member
-    /// declines for all of them.
+    /// For example, `float<m>` compiles to `float64`. If even one member may
+    /// have lost its unit, this returns `false` for the whole declaring type or
+    /// module. For an inherited member, ask about the base type that declares
+    /// it.
     pub fn member_types_keep_their_measures(&self, handle: EntityHandle) -> bool {
         if let Some(&hit) = self
             .measure_verdict_cache
@@ -6619,15 +6099,10 @@ impl AssemblyEnv {
         self.forwarded_target_at_path(assembly, &path, ABBREV_CHASE_FUEL) == Some(handle)
     }
 
-    /// Whether the **top-level rooting FQN above `handle`** is exported by
-    /// more than one loaded DLL — the reference-order collision guard for a
-    /// chase that starts at `handle`. FCS merges same-FQN roots by reference
-    /// order, which sema does not model: a merged rooting means the
-    /// first-indexed subtree's `children` may miss the other DLL's
-    /// contribution, so any chase decision at or below it could name the
-    /// wrong DLL's tree and must defer instead. `handle` itself when
-    /// top-level; found by tree search otherwise (entities carry no parent
-    /// pointer) — an unfindable ancestor conservatively counts as colliding.
+    /// Do several referenced DLLs export the same fully qualified name as the
+    /// top-level declaration containing `handle`? If so, reference order can
+    /// affect which declaration an abbreviation leads to, even for nested
+    /// names.
     pub fn alias_rooting_collides_across_dlls(&self, handle: EntityHandle) -> bool {
         fn subtree_contains(env: &AssemblyEnv, root: EntityHandle, target: EntityHandle) -> bool {
             root == target
@@ -6703,22 +6178,9 @@ impl AssemblyEnv {
         found
     }
 
-    /// Whether `handle` has a **public type-abbreviation child** named `name`, at
-    /// **any** arity — the generic-arity gap the arity-0 [`Self::nested`] walk
-    /// misses. A qualified path landing on such a child must defer: the
-    /// abbreviation's target is unmodelled, and FCS *chases* it before deciding
-    /// ownership — a record/union target falls through to a lower reading, a
-    /// class target keeps this module (probed) — so we can commit neither
-    /// direction and decline instead (D5, correctness over availability). Mirrors
-    /// the [`Self::is_abbreviation`] defer the arity-0 `nested` branch of
-    /// `assembly_path_records` already applies; this closes it for a *generic*
-    /// abbreviation, which `nested(.., 0)` skips on arity.
-    ///
-    /// `assembly_path_records` consults this only in the `Uncertain` arm of its
-    /// `static_lookup` — *after* a resolvable module value would have won (a
-    /// module legally declaring both `let X` and `type X<'a>` resolves to the
-    /// val, codex review 4) — and returns its `AbbreviationOpaque` reading so the
-    /// defer is tier-local rather than a preemptive lexical shadow.
+    /// Does `handle` contain a public abbreviation called `name`, with any
+    /// number of type parameters? A lookup for a non-generic nested type can
+    /// miss a generic abbreviation.
     pub fn has_public_abbreviation_child(&self, handle: EntityHandle, name: &str) -> bool {
         self.children(handle).iter().copied().any(|c| {
             self.is_public(c) && self.is_abbreviation(c) && {
@@ -6728,10 +6190,8 @@ impl AssemblyEnv {
         })
     }
 
-    /// Find a member of `handle` by its display name, returning its
-    /// [`MemberIndex`]. The first member with that name wins (overloads share a
-    /// name; disambiguating them needs signatures, a later concern). `None` if
-    /// the entity has no member with that name.
+    /// Find the first member with this F# display name. Overloads share a name,
+    /// so this alone can't identify which overload a call uses.
     pub fn member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
         self.member_where(handle, name, |_| true)
     }
@@ -6804,46 +6264,21 @@ impl AssemblyEnv {
         presence(self.extension_kind(handle, m), channel)
     }
 
-    /// Whether `m` is an F#-native augmentation the *qualified* lookups must skip —
-    /// The **whole** answer for a type/module-qualified path (`Type.Member`,
-    /// `Module.value`): both *which member the path selects* and *whether the path is
-    /// occupied at all* — the two questions a tiered qualified walk must ask, answered
-    /// by one traversal over one candidate set so they cannot disagree.
+    /// What does `Type.Member` or `Module.value` select?
     ///
-    /// That single-traversal shape is the point. They used to be two predicates —
-    /// this one, and an inheritance-aware ownership probe — and review rounds 3 and 4
-    /// were both the same defect: the two disagreeing about whether a member exists,
-    /// so a path FCS resolves elsewhere was silently swallowed (round 4: a hidden
-    /// augmentation the selection dropped but the probe still counted) or a path FCS
-    /// resolves *here* was re-rooted onto a lower tier (round 3). With one candidate
-    /// set, [`StaticLookup::Absent`] *means* "no candidate anywhere", and the
-    /// fall-through rule reads off it directly.
+    /// Only [`StaticLookup::Absent`] allows lookup to continue in another
+    /// scope. An overloaded name, an inherited member or even an inaccessible
+    /// use of an instance member can keep F# from trying another
+    /// interpretation.
     ///
-    /// A **candidate** is a public member of the name that FCS's qualified lookup can
-    /// see — i.e. one the `presence` table does not call absent on the qualified `Channel`. So an F#-native augmentation is *not* a candidate (fsi:
-    /// `LazyExtensions.Force l` is FS0039 — the path is genuinely not there, and a
-    /// lower-priority `open` may own it), while a C#-style `[<Extension>]` static *is*
-    /// (fsi: `System.Linq.Enumerable.Select(xs, f)` compiles).
-    ///
-    /// The three outcomes:
-    ///
-    /// - exactly one candidate at `handle`'s own level, **static** and decidably
-    ///   present, beside no base's member of the name
-    ///   (`own_static_is_the_whole_group`) ⇒ [`StaticLookup::Resolved`];
-    /// - one or more own-level static candidates that do not meet that bar — an
-    ///   overload set, a lone static beside a base's member of the name, a
-    ///   metadata ambiguity, or an undecidable augmentation (whose
-    ///   name is *occupied*, we simply cannot say by what) ⇒ [`StaticLookup::Uncertain`];
-    /// - no own-level static candidate, but the name is still reachable by FCS's
-    ///   qualified lookup (`qualified_path_occupied` — for a *type*, the
-    ///   inheritance-aware, kind-agnostic member lookup; for a *module*, the
-    ///   in-module search over its own contents, which never sees the compiled
-    ///   class's base chain) ⇒ [`StaticLookup::Uncertain`] as well: FCS finds it
-    ///   and errors (or resolves) rather than re-rooting the path, so falling
-    ///   through would hand the path to a reading FCS never consults;
-    /// - nothing anywhere ⇒ [`StaticLookup::Absent`], and only then may a lower tier
-    ///   own the path.
+    /// Qualified lookup can see C# extension methods such as
+    /// `System.Linq.Enumerable.Select`. F# extension members aren't available
+    /// this way.
     pub fn static_lookup(&self, handle: EntityHandle, name: &str) -> StaticLookup {
+        // Use the same candidates to decide whether the name is taken and
+        // which member it selects. If those checks disagree about a hidden
+        // extension, we can skip the scope F# would search or choose a
+        // member from a lower-priority scope that F# never reaches.
         let mut candidates = self
             .entity(handle)
             .members
@@ -6929,10 +6364,9 @@ impl AssemblyEnv {
             })
     }
 
-    /// The uniquely-selectable public static named `name`, or `None` when the lookup
-    /// is [`StaticLookup::Absent`] or [`StaticLookup::Uncertain`]. Callers that must
-    /// distinguish those two — a qualified-path walk deciding whether a lower tier
-    /// may own the path — want [`Self::static_lookup`] instead.
+    /// Return a public static member only when [`Self::static_lookup`] selects
+    /// it unambiguously. Use that method to distinguish an absent name from an
+    /// uncertain match.
     pub fn static_member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
         match self.static_lookup(handle, name) {
             StaticLookup::Resolved(idx) => Some(idx),
@@ -6940,29 +6374,14 @@ impl AssemblyEnv {
         }
     }
 
-    /// The bare names an `open type T` / an `open` of a module — including the
-    /// implicit auto-open fold — brings into unqualified scope, each paired with
-    /// its unique [`MemberIndex`] or `None` when the name is not uniquely
-    /// selectable (an overload set, or a metadata ambiguity: the caller records a
-    /// [`Resolution::Deferred`](crate::Resolution::Deferred) — the name is in scope
-    /// and shadows by position, but choosing among the candidates is the type
-    /// checker's job). Distinct names, in member-list order, first occurrence kept.
+    /// List static names that `open type T` or opening a module can bring into
+    /// scope. Each name appears once in member order. An index of `None` means
+    /// the name can hide earlier bindings even though no single member can be
+    /// chosen, for example for an overload set.
     ///
-    /// Public statics, minus **every extension member** — FCS admits none of them
-    /// to the unqualified environment, and both exclusions below are fsi-verified
-    /// FS0039 against the real compiler:
-    ///
-    /// - **F#-native** augmentations, instance and static: bare `Force`/`Create` out
-    ///   of FSharp.Core's auto-open `LazyExtensions`. FCS filters them with
-    ///   `AddValRefsToItems`'s `not vref.IsMember`. Unlike the C#-style case these
-    ///   are not reachable qualified either, so [`Self::static_member`] drops them.
-    /// - **C#-style** `[<Extension>]` statics: bare `Select` after
-    ///   `open type System.Linq.Enumerable`. FCS filters them with
-    ///   `ChooseMethInfosForNameEnv`.
-    ///
-    /// See `extension_kind` for the exact predicates and the `presence` table for the
-    /// rule — including the two shapes we cannot decide, which enter scope as
-    /// deferrals rather than as a guess in either direction.
+    /// Extension members aren't available as bare names. For example, `open
+    /// type System.Linq.Enumerable` doesn't make `Select` callable without a
+    /// qualifier.
     pub fn open_static_entries(&self, handle: EntityHandle) -> Vec<(&str, Option<MemberIndex>)> {
         let entity = self.entity(handle);
         let openable: Vec<(usize, &Member, Presence)> = entity
@@ -7374,53 +6793,22 @@ impl AssemblyEnv {
         !matches!(entity.kind, EntityKind::Record | EntityKind::Union)
     }
 
-    /// The type of the **single unambiguous public instance field / non-indexer
-    /// property** named `name` on `handle` — the one member kind a member-access
-    /// (`recv.Name`) discharges in Stage 3.3a. `None` (defer) whenever the lookup
-    /// is not that exact shape:
-    ///
-    /// - **no** public instance member named `name` anywhere in the receiver's base
-    ///   chain (the member is absent, static, or non-public);
-    /// - **more than one** public instance member named `name` (a property + a
-    ///   method group, two data members — an ambiguity F# resolves by member-kind
-    ///   precedence we do not model, so we decline per correctness-over-
-    ///   availability rather than guess);
-    /// - the unique member is a **method**, an **event**, an **indexer** property
-    ///   (non-empty index parameters), or a **write-only** property (no getter) —
-    ///   none is a *readable* plain data member this stage types (`recv.Name` is a
-    ///   read, so a setter-only property cannot be read).
-    ///
-    /// Returns the member's signature [`TypeRef`] (borrowed), which the caller
-    /// (Stage 3.3a's `HasMember` wake) bridges into a [`Ty`](crate::Ty); that
-    /// bridge may itself decline (a generic member type), in which case the access
-    /// still defers. A method group of the same name is deliberately caught by the
-    /// count check, so `s.ToString` (an overloaded method) defers here, not in the
-    /// bridge.
+    /// Get the declared type of a readable instance field or property such as
+    /// `s.Length`. Returns `None` for ambiguous names, methods, events,
+    /// indexers or properties without a public getter. See
+    /// [`Self::instance_data_member`] to find the declaration as well.
     pub fn instance_data_member_ty(&self, handle: EntityHandle, name: &str) -> Option<&TypeRef> {
         self.instance_data_member(handle, name).map(|(_, _, ty)| ty)
     }
 
-    /// The **declaring [`EntityHandle`], [`MemberIndex`], and type** of the single
-    /// unambiguous public instance field / non-indexer property named `name`
-    /// reachable from `handle` — exactly the member [`Self::instance_data_member_ty`]
-    /// selects, but also returning *which* member it is, on *which* (possibly base)
-    /// entity, so a consumer can name it (`Resolution::Member { parent, idx }` — the
-    /// LSP member-resolution enrichment in Stage 3.3b renders/navigates it). The
-    /// selection rules (single unambiguous public instance readable non-indexer data
-    /// member) are identical; see [`Self::instance_data_member_ty`].
+    /// Find the declaring type, member index and declared type of the public
+    /// field or readable, non-indexed property in `receiver.Name`.
     ///
-    /// **Inheritance (Stage 3.x-inh).** The lookup walks `handle`'s base-type chain
-    /// nearest first (`base_chain`), so an *inherited* field / property
-    /// resolves (returned under its **declaring** base's handle). A derived member of
-    /// the name *shadows* any inherited one, so the first level that declares `name`
-    /// wins — later (base) levels are never consulted for it, matching C#/F# name
-    /// hiding. The **receiver's own** level is checked *before* the base chain: a
-    /// member it declares hides inherited ones, so it resolves even when the chain
-    /// cannot be completed (a class deriving from a closed generic base, `List<int>`).
-    /// `System.Object` declares no data members, so an Object-capped chain (its only
-    /// unresolved link an absent `Object`) is *complete* here; an inherited member on a
-    /// truly incomplete chain (a generic / absent non-`Object` base) defers — but only
-    /// when the name is *not* found on the receiver itself.
+    /// The nearest declaration hides inherited names. For an inherited field,
+    /// the returned index belongs to the base type that declares it. If the
+    /// base types are unknown, a declaration on the receiver itself can still
+    /// resolve. Returns `None` when the lookup is ambiguous or no readable
+    /// field or property can be established.
     pub fn instance_data_member(
         &self,
         handle: EntityHandle,
@@ -7542,65 +6930,14 @@ impl AssemblyEnv {
             .any(|skipped| skipped.name == name)
     }
 
-    /// The **[`MemberIndex`], return type, and parameter count** of the single
-    /// **non-overloaded, non-generic public instance method** named `name` on
-    /// `handle` — the target of a Stage-3.3d method call `recv.Method(args)`, whose
-    /// *type* is the method's return type (independent of how the arguments *type*,
-    /// but only when the argument list is well-formed — see the parameter count).
-    /// The selection mirrors [`Self::instance_data_member`]'s ambiguity rule —
-    /// exactly **one** public instance member of that name (so an overloaded method
-    /// group, or a data-member/method name clash, defers) — and additionally
-    /// requires that the one member is a **non-constructor, non-generic**
-    /// [`Member::Method`]:
+    /// Find one public, non-generic instance method. Returns its declaring
+    /// type, member index, return type and parameter count. Constructors and
+    /// overload sets give `None`. To handle overloads, use
+    /// [`Self::instance_method_group`].
     ///
-    /// - **Overloaded** (≥ 2 public instance members of the name) ⇒ `None` (F#
-    ///   would need overload resolution — the B3 hard pile, deferred).
-    /// - **Generic** (`generic_parameters` non-empty) ⇒ `None`: instantiation is a
-    ///   later slice, and the return type would generally mention a method typar
-    ///   the bridge cannot render anyway.
-    /// - A **constructor** (`is_constructor`) ⇒ `None` (`.ctor` is not a member
-    ///   expression on a value receiver).
-    /// - A **field / property / event** of the name (or a **static** / non-public
-    ///   method) ⇒ `None` (a data member is [`Self::instance_data_member`]'s job; a
-    ///   static needs a type-qualified path; a non-public method is unreferenceable
-    ///   cross-assembly).
-    ///
-    /// The returned [`TypeRef`] is the method's **return type**, which the caller
-    /// bridges to a [`Ty`](crate::ty::Ty). A **`void`** return is returned as-is (the caller — the
-    /// `HasMember` wake — records the method's identity but defers the `unit` type
-    /// it cannot yet model); every other undecodable/unmodelled return likewise
-    /// defers at the *bridge*, not here, so the member's identity is still recorded.
-    ///
-    /// **Inheritance (Stage 3.x-inh).** The method group is collected across
-    /// `handle`'s whole base chain (`base_chain`), not just its own members, so an
-    /// *inherited* single method resolves (`s.GetType()` ⇒ the `System.Object.GetType`
-    /// return, returned under `Object`'s handle). Name hiding is by nearest declaring
-    /// level: the level that first declares the name owns it, and must offer a public
-    /// *instance method* — a same-name **static** or non-method there hides the
-    /// inherited instance member but is unreachable through a value receiver, so the
-    /// call defers. The group is collected from the owning level down (statics ignored)
-    /// and **deduplicated by partial signature (OV-3)**: an override / covariant-return
-    /// override / `new` re-declaration of the same name+params on a nearer level hides
-    /// the inherited copy, so it collapses to the nearest member and an *overridden
-    /// single method now resolves* (relaxing 3.x-inh's "no cross-level dedup"). The
-    /// signature keys resolve each level's `assembly: None` references against that
-    /// level's declaring assembly (`type_sig_key`) — the cross-assembly identity that
-    /// makes the comparison sound. After dedup, ≥ 2 *distinct* members (a genuine
-    /// overload set) is the B3 overload-resolution hard pile and defers. When the chain
-    /// is *Object-capped* —
-    /// `System.Object` absent from the env (a single-assembly view) — a call naming an
-    /// `Object` method (`Equals`/`GetHashCode`/`GetType`/`ToString`) defers, since the
-    /// inherited-but-invisible `Object` overload would make the group incomplete; every
-    /// other name is unaffected. A generic / absent / wrong-assembly non-`Object` base
-    /// defers the whole lookup.
-    ///
-    /// The trailing `usize` is the method's **parameter count**. The return type is
-    /// the call's type only when the call is *well-formed*: an ill-arity call
-    /// (`s.ToLowerInvariant(1)`, `s.Insert()`) is not typed by FCS as the method
-    /// return but falls back to `obj`, so the caller gates on the supplied argument
-    /// count matching this parameter count exactly (a conservative check — it also
-    /// defers calls that omit `[<Optional>]` / `params` arguments, whose modelling is
-    /// a later slice, but never emits a wrong type).
+    /// Check the argument count before using the return type for a call. For
+    /// example, `s.ToLowerInvariant(1)` has too many arguments, so the method's
+    /// return type doesn't tell you how F# types that expression.
     pub fn instance_method(
         &self,
         handle: EntityHandle,
@@ -7630,37 +6967,15 @@ impl AssemblyEnv {
         ))
     }
 
-    /// The **complete, deduplicated public-instance method group** named `name`
-    /// on a value receiver of `handle` — the OV-6 overload engine's candidate
-    /// set (`docs/overload-resolution-plan.md` §4.1(1)(2)(3)(5)) — or `None`
-    /// when the group is not provably complete, in which case the call must
-    /// defer:
+    /// List the public instance methods to consider for
+    /// `receiver.Method(args)`. Each entry gives the declaring type, the index
+    /// in that type and the signature. An override replaces the inherited copy.
+    /// Distinct overloads remain, and callers still need to check for generic
+    /// methods and constructors.
     ///
-    /// - the base chain is `BaseChain::Incomplete` (a generic / absent /
-    ///   wrong-assembly base makes the inherited group unknowable), or it is
-    ///   `BaseChain::ObjectCapped` and `name` is an `Object` method (the
-    ///   invisible `Object` overload would make the group incomplete) — both
-    ///   private to the crate, hence the un-linked names;
-    /// - an **undecodable** member of the name sits anywhere in the chain
-    ///   (`Self::has_skipped_member`);
-    /// - the nearest level declaring the name offers no usable public *instance
-    ///   method* of it (only statics / a non-method — a member-kind clash we do
-    ///   not model).
-    ///
-    /// Otherwise the returned group is non-empty and every element is a public
-    /// instance method, deduplicated by partial signature (OV-3) so an override
-    /// / covariant-return override / `new` re-declaration collapses to the
-    /// nearest level. It may still contain a constructor or generic method (the
-    /// engine's own [`AssemblyEnv::may_apply`] / [`AssemblyEnv::must_apply`]
-    /// handle those), and — the whole point — may be a genuine overload set of
-    /// **≥ 2** distinct members. See [`Self::instance_method`] for the
-    /// single-candidate typing wrapper and the semantics prose the two share.
-    ///
-    /// Public because the group *is* the overload engine's input, and the OV-9
-    /// coverage report (`crates/sema/tests/all/overload_corpus_diff.rs`) classifies a
-    /// deferral by re-running the same primitives the engine does — the group,
-    /// then [`Self::may_apply`] / [`Self::must_apply`] — rather than by
-    /// re-deriving them.
+    /// Returns `None` for an empty or uncertain group. For example, a missing
+    /// base type could hide an overload, or a nearer declaration of a different
+    /// kind could hide the inherited method.
     pub fn instance_method_group(
         &self,
         handle: EntityHandle,
@@ -7669,17 +6984,11 @@ impl AssemblyEnv {
         self.method_group(handle, name, false)
     }
 
-    /// The **static** sibling of [`Self::instance_method_group`] (stage OV-7): the
-    /// complete, deduplicated public-**static** method group named `name` on a
-    /// type-qualified receiver `handle` (`Type.Method(args)`). Statics share the
-    /// instance machinery end-to-end — FCS resolves a qualified static call through
-    /// the same hierarchy walk (probed 2026-07-10: `D.M 3` with `M` static on base
-    /// `B` resolves to `B.M`, and an inherited static *competes in betterness*, so
-    /// a derived-only scan would wrongly commit) — differing only in which members
-    /// participate: a type-qualified path reaches only statics, so the group filter
-    /// and the owning-level usability check flip to `is_static`.
-    ///
-    /// Public for the same reason as [`Self::instance_method_group`].
+    /// List public static methods to consider for `Type.Method(args)`.
+    /// Inherited methods can compete with methods on `Type`. As with
+    /// [`Self::instance_method_group`], each entry names the declaring type,
+    /// its member index and the signature. An empty or uncertain group gives
+    /// `None`.
     pub fn static_method_group(
         &self,
         handle: EntityHandle,
@@ -8262,23 +7571,10 @@ impl AssemblyEnv {
         out
     }
 
-    /// The **distinct display names of `handle`'s public instance members** —
-    /// fields, non-indexer properties, **and** methods — the candidate set
-    /// dot-completion offers on a value receiver of this type (Stage 3.3b). A
-    /// completion list is a set of genuinely-callable candidates, not a type
-    /// assertion, so methods belong even though [`Self::instance_data_member`]
-    /// (which *types* an access) admits only data members. Static members are
-    /// excluded (they need a type-qualified path, not a value receiver); an
-    /// overloaded name appears once (deduplicated, first occurrence kept).
-    /// Exact-entity only — unlike the *typing* path ([`Self::instance_method`] /
-    /// [`Self::instance_data_member`], which walk the base chain), completion does
-    /// not yet offer inherited members; a follow-up slice can reuse
-    /// `base_chain` here.
-    ///
-    /// Accessibility: a member is included only when public; a property gates on
-    /// its **getter** being public (a `private get`-only or write-only property is
-    /// not readably completable from another assembly), reusing the same
-    /// getter-accessibility rule as [`Self::instance_data_member`].
+    /// Suggest names after `value.` for a value of this type. Includes public
+    /// fields, readable non-indexed properties and methods declared on the type
+    /// itself. Each overloaded name appears once. Inherited and static members
+    /// are omitted.
     pub fn public_instance_member_names(&self, handle: EntityHandle) -> Vec<&str> {
         let mut seen = HashSet::default();
         self.entity(handle)
@@ -8303,9 +7599,7 @@ impl AssemblyEnv {
             .map(MemberIndex::new)
     }
 
-    /// Every member index of `handle`, in member order — for a sweep over all
-    /// of an entity's members ([`MemberIndex`]'s constructor is private, as
-    /// [`EntityHandle`]'s is; see [`Self::all_handles`]).
+    /// Visit the indices of members declared by `handle` in declaration order.
     pub fn member_indices(
         &self,
         handle: EntityHandle,
@@ -8313,17 +7607,15 @@ impl AssemblyEnv {
         (0..self.entity(handle).members.len()).map(MemberIndex::new)
     }
 
-    /// The member an [`EntityHandle`] + [`MemberIndex`] names.
+    /// Get the member at `idx`. Use an index from this same entity and
+    /// environment.
     pub fn member_at(&self, handle: EntityHandle, idx: MemberIndex) -> &Member {
         &self.entity(handle).members[idx.index()]
     }
 
-    /// The **F# source name** the member at `(handle, idx)` is referenced by —
-    /// the counterpart to [`Self::member`], which looks a member up *by* that
-    /// name. For a method this is its `[<CompiledName>]`/`CompilationSourceName`
-    /// when the IL name was rewritten (`printfn`, not the compiled
-    /// `PrintFormatLine`); for fields, properties, and events the IL name *is*
-    /// the source name. The LSP renders this in hovers.
+    /// Get the member's F# source name. For example, a method compiled as
+    /// `PrintFormatLine` is written `printfn` in F# source. Use
+    /// [`Self::member`] to look up a member by this name.
     pub fn member_display_name(&self, handle: EntityHandle, idx: MemberIndex) -> &str {
         member_name(self.member_at(handle, idx))
     }

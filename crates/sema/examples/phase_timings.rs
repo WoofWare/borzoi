@@ -1,31 +1,31 @@
-//! Wall-clock phase timings of the analysis pipeline over a corpus: parse,
-//! two syntax-tree walks, `resolve_file` and `infer_file`, each file analysed
-//! on its own against the BCL. Each phase prints its time, nanoseconds per
-//! source byte and throughput; the syntax tables' heap size prints per source
-//! byte too.
+//! Time parsing, two syntax tree traversals, name resolution and type
+//! inference. The example analyses each file separately against the .NET base
+//! class library.
 //!
-//! A measurement, not a gate: shared machines make wall time noisy, so nothing
-//! asserts on it. Each phase reports the minimum over `PHASE_TIMINGS_REPS`
-//! runs (default 3). It is an example rather than a test because the test
-//! binaries install `borzoi_oracle_harness::alloc_limit`'s counting allocator,
-//! and this should time what the LSP runs, on the system allocator.
+//! Build `tools/fcs-dump` first to put `FSharp.Core.dll` beside the executable,
+//! or set `PHASE_TIMINGS_FSHARP_CORE` to another copy. The example reads
+//! `System.Runtime.dll` and `netstandard.dll` from the reference pack under
+//! `DOTNET_ROOT`.
 //!
 //! ```sh
 //! nix develop -c sh -c 'PHASE_TIMINGS_FSHARP_CORE=$PWD/tools/fcs-dump/bin/Release/net10.0/FSharp.Core.dll \
 //!   cargo run --release -p borzoi-sema --example phase_timings'
 //! ```
 //!
-//! * `BORZOI_CORPUS` (set by `nix develop`): the corpus root.
-//! * `PHASE_TIMINGS_SUBDIR` (default `src`): the subtree of it to time; the
-//!   compiler's own sources are large real files. `.` times the whole corpus.
-//! * `PHASE_TIMINGS_FSHARP_CORE`: an `FSharp.Core.dll` (building
-//!   `tools/fcs-dump` puts one beside it). `System.Runtime.dll` and
-//!   `netstandard.dll` come from the reference pack under `DOTNET_ROOT`.
+//! `nix develop` sets `BORZOI_CORPUS` to the corpus root. The example reads its
+//! `src` directory by default. Set `PHASE_TIMINGS_SUBDIR=.` to include the
+//! whole corpus, or give it a directory relative to the root. Each measurement
+//! shows the minimum over three runs. Set `PHASE_TIMINGS_REPS` to change the
+//! number of runs.
 //!
-//! To profile a phase, run the built binary under a sampling profiler (on
-//! macOS, `xcrun xctrace record --template 'Time Profiler' --launch -- …`;
-//! copy the binary out of `~/Documents` first, or macOS asks for folder
-//! access).
+//! Each phase reports elapsed time, nanoseconds per source byte and throughput.
+//! The report also shows the syntax tables' heap usage per source byte. The
+//! example uses the system allocator, as the language server does. Machine load
+//! affects these timings.
+//!
+//! To investigate a phase on macOS, run the built binary under `xcrun xctrace
+//! record --template 'Time Profiler' --launch -- …`. Copy it out of
+//! `~/Documents` first to avoid a folder access prompt.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

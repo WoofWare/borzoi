@@ -1,32 +1,6 @@
-//! The type representation for semantic analysis (Phase 3 inference).
-//!
-//! A [`Ty`] is a closed, structured description of an F# type — a data value,
-//! not a string (per "data descriptions over behavioural abstractions") —
-//! held as an id into a [`TyTable`] that interns each distinct type once
-//! (`docs/sema-interning-plan.md`, D4 and Stage 8). Its node is a [`TyKind`]:
-//! a named type applied to arguments, a project type, an array, a tuple, a
-//! function, a quantified parameter, or an inference variable. Two types are
-//! equal exactly when their ids are, and a type is `Copy`.
-//!
-//! [`TyKind::Var`], the unknown the unification substrate ([`crate::unify`])
-//! solves for, is an *internal* shape: it appears in the terms the solver
-//! manipulates, never in [`crate::infer_file`]'s output, which emits only
-//! **ground** types — the D5 "say nothing when unsure" contract, enforced at
-//! read-off by code rather than convention. So the terms one file's inference
-//! builds live in a table of its own, and what it publishes is copied into
-//! the env's table ([`AssemblyEnv::types`]), which holds ground types only.
-//!
-//! A named type's path is a [`TyPath`]: an id in the env's name table, so a
-//! `Ty` means something only next to the env it was built against, as an
-//! [`EntityHandle`](crate::EntityHandle) does, and reading or rendering one
-//! takes that env.
-//!
-//! The canonical rendering ([`Ty::render`]) is the **differential currency**: it
-//! emits the abbreviation-resolved BCL FQN convention (`System.Int32`,
-//! `System.Byte[]`) that the FCS oracle's `TypeCanon` field also emits
-//! (`tools/fcs-dump` `renderTypeCanonical`), so the two sides compare by string
-//! equality — the same projection-to-a-shared-form discipline the parser
-//! differential uses.
+//! Inspect and display the types that inference found. Every [`Ty`] and
+//! [`TyPath`] belongs to an [`AssemblyEnv`]. Keep that environment with the
+//! results.
 
 use crate::AssemblyEnv;
 use crate::names::{NameTable, PathId};
@@ -37,51 +11,20 @@ mod table;
 
 pub(crate) use table::TyTable;
 
-/// The most nodes a type inference builds or walks may have, counting every
-/// [`TyKind`] node of its tree as one, with its variables resolved.
+/// Maximum number of nodes in a type. Repeated parts count each time they
+/// occur. Even a short program can exceed this limit. For example, if each
+/// function returns a pair of its predecessor's results, the type can double at
+/// every step.
 ///
-/// Inferred types are not bounded by the tree they are inferred from: each
-/// line of `let g0 x = (x, 0)`, `let g1 x = g0 (g0 x)`, …, doubles the type,
-/// and the unification table shares structure through variables that
-/// resolving a type expands (`let a = (x, x) in let b = (a, a) in …`). So
-/// the unification table's walks count what they visit and stop here, and a file
-/// whose inference reaches this bound publishes nothing
-/// ([`InferredFile::type_budget_exceeded`](crate::InferredFile::type_budget_exceeded)).
-///
-/// A type is a tree even where its table holds a subterm once: the bound
-/// counts the tree, since the walks that render, resolve and unify a type
-/// visit each place a subterm occurs.
-///
-/// The bound is 75 times the largest type inference walks in the pinned
-/// corpora: 54 nodes over every `.fs` file of the F# compiler corpus, each
-/// inferred alone against the reference pack and FSharp.Core, and 42 over
-/// the whole-project corpus (measured with this budget in place, which
-/// none of them reached). `infer_corpus_diff` holds its sample to an eighth
-/// of it.
+/// If inference exceeds either size limit, it returns no types for the file.
+/// See [`crate::InferredFile::type_budget_exceeded`].
 pub const MAX_TYPE_NODES: usize = 1 << 12;
 
-/// The deepest a type inference builds or walks may be, the root counting as
-/// depth 1: the depth bound beside [`MAX_TYPE_NODES`].
-///
-/// Every walk of a [`Ty`] — resolution, the occurs check, unification,
-/// instantiation, rendering, and copying one between tables — recurses once
-/// per level, so this is what bounds the stack they use on an inferred type
-/// (`tests/all/infer_type_budget.rs` walks one at this depth under the
-/// tallest expression, on half of [`WALK_STACK_BYTES`](crate::WALK_STACK_BYTES)).
-///
-/// It is the tree's own height bound,
-/// [`MAX_TREE_HEIGHT`](borzoi_cst::parser::MAX_TREE_HEIGHT): a type built a
-/// level per level of the tree — an annotation, the chain of results a long
-/// curried application unifies its callee with — never passes it, so the
-/// budget bites only on types that outgrow the tree. The one construct that
-/// builds depth from the tree's width, a function's curried parameters, is
-/// checked where its type is built. The deepest type inference walks in the
-/// pinned corpora is 20 levels deep (a long curried function in the F#
-/// compiler corpus; 10 in the whole-project corpus).
+/// Maximum depth of a type, counting the root as depth one. This limits nesting
+/// independently of [`MAX_TYPE_NODES`].
 pub const MAX_TYPE_DEPTH: usize = borzoi_cst::parser::MAX_TREE_HEIGHT;
 
-/// Which of the type budget's bounds a file's inference reached:
-/// [`MAX_TYPE_NODES`] or [`MAX_TYPE_DEPTH`].
+/// The type size limit that stopped inference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TypeBudgetExceeded {
     /// A type with more than [`MAX_TYPE_NODES`] nodes.
@@ -90,16 +33,17 @@ pub enum TypeBudgetExceeded {
     Depth,
 }
 
-/// The node count and depth of a type, as [`MAX_TYPE_NODES`] and
-/// [`MAX_TYPE_DEPTH`] count them.
+/// The size of a type after expanding shared parts at every occurrence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TySize {
+    /// Number of nodes, including the root.
     pub nodes: usize,
+    /// Number of nodes along the longest path from the root.
     pub depth: usize,
 }
 
 impl TySize {
-    /// The larger of two sizes in each dimension.
+    /// Take the larger node count and the larger depth independently.
     pub fn max_each(self, other: TySize) -> TySize {
         TySize {
             nodes: self.nodes.max(other.nodes),
@@ -108,11 +52,8 @@ impl TySize {
     }
 }
 
-/// An inference variable: a placeholder the unification substrate (the
-/// crate-internal `unify` module) solves for. A newtype over the `ena`
-/// [`UnifyKey`] index, not a bare `u32`, per "no primitive obsession".
-///
-/// [`UnifyKey`]: ena::unify::UnifyKey
+/// An unknown type during inference. The final types in [`crate::InferredFile`]
+/// contain no such variables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TyVid(pub(crate) u32);
 
@@ -123,13 +64,9 @@ impl TyVid {
     }
 }
 
-/// The path of a named type ([`TyKind::Named`], [`TyKind::Project`]): its
-/// segments, held by their id in the env's name table, so a clone copies an
-/// integer and equality compares one.
-///
-/// A path names a type only next to the env whose table issued it; read it
-/// back with [`Self::segments`]. Like the table's ids it has no `Ord`, since
-/// ids are handed out in interning order: ordered output sorts by text.
+/// The segments of a [named](TyKind::Named) or [project](TyKind::Project)
+/// type's path. Read and compare paths only within the [`AssemblyEnv`] that
+/// created them. For sorted output, sort by the text from [`Self::segments`].
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TyPath {
     id: PathId,
@@ -156,13 +93,13 @@ impl TyPath {
         TyPath::new(names, &dotted.split('.').collect::<Vec<_>>())
     }
 
-    /// `path`, interned in `env`'s table.
+    /// Build a path from individual segments such as `["System", "Int32"]`.
     pub fn of<S: AsRef<str>>(env: &AssemblyEnv, path: &[S]) -> TyPath {
         TyPath::new(env.names(), path)
     }
 
-    /// The path's segments, outermost first, as `env` spells them; `env` is
-    /// the one the path was built against.
+    /// Return the segments of this path in order. Use the environment that
+    /// created it.
     pub fn segments<'e>(&self, env: &'e AssemblyEnv) -> Vec<&'e str> {
         self.segments_in(env.names())
     }
@@ -194,15 +131,21 @@ impl TyPath {
     }
 }
 
-/// A best-effort F# type, as far as the current inference phase models it:
-/// an id into the type table that interned it, whose node is a [`TyKind`].
+/// A handle to an F# type. Use [`Self::kind`] to inspect it and
+/// [`Self::render_fsharp`] to display it. Always use the [`AssemblyEnv`] that
+/// produced the type. Comparing handles from different environments can panic
+/// in debug builds and give incorrect results in release builds.
 ///
-/// A type the env publishes ([`crate::InferredFile::types`] and the rest)
-/// is an id into the env's type table: read it with
-/// [`Self::kind`] and render it with [`Self::render`], against that env.
-/// Like the name table's ids it implements `Eq` and `Hash` and not `Ord`, and
-/// in a debug build it carries its table's tag, so comparing ids of two
-/// tables panics.
+/// ```
+/// use borzoi_sema::{AssemblyEnv, Ty};
+///
+/// let env = AssemblyEnv::default();
+/// let number = Ty::named(&env, "System.Int32");
+/// assert_eq!(number.render(&env), "System.Int32");
+/// assert_eq!(number.render_fsharp(&env), "int");
+/// let vector = Ty::array(&env, number, 1);
+/// assert_eq!(vector.render_fsharp(&env), "int[]");
+/// ```
 #[derive(Clone, Copy)]
 pub struct Ty {
     index: u32,
@@ -236,139 +179,91 @@ impl std::fmt::Debug for Ty {
     }
 }
 
-/// A [`Ty`]'s node: closed, so every variant corresponds to an actual type
-/// shape and illegal states (an array of nothing) are unrepresentable. Its
-/// children are ids of the same table.
+/// The shape of a [`Ty`]. Its child types belong to the same environment.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TyKind {
-    /// A named type by its canonical, abbreviation-resolved path (a
-    /// [`TyPath`]) — the segments `System`, `Int32` for `int`, `System`,
-    /// `String` for `string` — applied to `args`.
-    ///
-    /// `args` is empty for a nullary type, and a *generic application* carries
-    /// its arguments in source order: `int option` is
-    /// `{ path: ["Microsoft", "FSharp", "Core", "FSharpOption"], args: [int] }`.
-    /// The two surface spellings — postfix `int option` and prefix
-    /// `Option<int>` — are already normalised by the CST
-    /// ([`borzoi_cst::syntax::AppType`]), so only one shape reaches here.
-    ///
-    /// A nullary type is `args: []` and never a separate variant, so a type has
-    /// exactly one representation and structural equality is the type equality
-    /// the unifier needs. Build one with [`Ty::named`].
+    /// A named type after expanding abbreviations. For example, `int` has the
+    /// path `System.Int32` and no arguments. Generic arguments appear in source
+    /// order.
     Named { path: TyPath, args: Box<[Ty]> },
-    /// A type the **project** declares, by the path FCS names it with —
-    /// namespace, each enclosing module's compiled name, the type's own
-    /// (`["N", "Inner", "G"]`) — applied to `args`.
-    ///
-    /// A type is its path and its arity (`args.len()`): F# rejects two project
-    /// types at one path and arity in a single assembly (FS0249, private ones
-    /// included), whichever files declare them, so the path names one type
-    /// project-wide, from its own file or any other, and a signature and its
-    /// implementation agree on it. Never a referenced assembly's type, even
-    /// one at the same path: that is a [`TyKind::Named`], and the two never
-    /// unify.
+    /// A type declared by this project. Its path includes the namespace,
+    /// compiled names of enclosing modules, and type name. A project type is
+    /// distinct from a referenced type with the same path and number of type
+    /// arguments.
     Project { path: TyPath, args: Box<[Ty]> },
-    /// An array type. `elem` is the element type, `rank` the dimensionality
-    /// (1 for `T[]`, 2 for `T[,]`, …).
+    /// An array of `elem`. The rank is 1 for `T[]`, 2 for `T[,]` and so on.
     Array { elem: Ty, rank: u32 },
-    /// A reference tuple type (`int * string`), the element types in source
-    /// order. Always arity ≥ 2 (a 1-element "tuple" is just the element; F# has
-    /// no 0-tuple — `unit` is its own type).
+    /// A reference tuple, such as `int * string`, with its element types in
+    /// source order.
     Tuple(Box<[Ty]>),
-    /// A function type `arg -> ret`. Currying is nested to the right, matching
-    /// FCS: `a -> b -> c` is `Fun(a, Fun(b, c))`. Emitted on a monomorphic
-    /// function binder (`let f c = if c then 1 else 2` ⇒ `bool -> int`); a
-    /// polymorphic function is generalised over [`TyKind::Param`]s.
+    /// A function from `arg` to `ret`. A curried type `a -> b -> c` returns
+    /// another function of type `b -> c`.
     Fun { arg: Ty, ret: Ty },
-    /// A **bound** (quantified) type parameter of a `let`-generalised scheme,
-    /// numbered by first appearance (`Param(0)` renders `'a`, `Param(1)` `'b`,
-    /// …). Distinct from [`TyKind::Var`]: a `Var` is an *unsolved* unknown (not
-    /// ground), whereas a `Param` is a *resolved* quantifier standing for "any
-    /// type" — so it **is** ground and reaches read-off.
-    /// Introduced at generalisation: a walk-complete, unpoisoned function
-    /// binding whose resolved type still has open variables created in that
-    /// binding has those variables replaced by `Param`s to form its scheme;
-    /// each use instantiates the scheme with fresh [`TyKind::Var`]s (see
-    /// [`crate::infer_file`]).
-    /// A `Param` is never bound *into* the unification table — schemes are
-    /// instantiated before their bodies touch the solver — so the unify arms that
-    /// treat it as a rigid constant (equal only to the same index) are, in
-    /// practice, unreachable; they are kept total and property-tested regardless.
+    /// A generalised type parameter, numbered by first appearance. For example,
+    /// both occurrences of `'a` in `'a -> 'a` refer to `Param(0)`. Different
+    /// calls may choose different types for it.
     Param(u32),
-    /// An inference variable, solved by the unification substrate. Internal to
-    /// inference: it appears in the terms the solver manipulates but never in
-    /// [`crate::infer_file`]'s output (which emits only ground types), and the
-    /// env's table cannot hold one.
+    /// A type variable the solver hasn't determined yet. Inference results
+    /// never contain this variant.
     Var(TyVid),
 }
 
 impl Ty {
-    /// This type's node; `env` is the one the type was published against.
+    /// Inspect the type using the same environment that created it.
     pub fn kind(self, env: &AssemblyEnv) -> &TyKind {
         env.types().kind(self)
     }
 
-    /// A nullary [`TyKind::Named`] from a dotted canonical path
-    /// (`"System.Int32"`), interned in `env`'s tables.
+    /// Build a named type with no type arguments, for example `System.Int32`.
     pub fn named(env: &AssemblyEnv, path: &str) -> Ty {
         env.types().named(env.names(), path)
     }
 
-    /// The named type `path` applied to `args`, in `env`'s table.
+    /// Apply a named type to `args` in source order.
     pub fn app(env: &AssemblyEnv, path: TyPath, args: Vec<Ty>) -> Ty {
         env.types().app(path, args)
     }
 
-    /// The project type `path` applied to `args`, in `env`'s table.
+    /// Build the type of a project declaration with the given type arguments.
     pub fn project(env: &AssemblyEnv, path: TyPath, args: Vec<Ty>) -> Ty {
         env.types().project(path, args)
     }
 
-    /// The array of `elem` of rank `rank`, in `env`'s table.
+    /// Build an array with `rank` dimensions and elements of type `elem`.
     pub fn array(env: &AssemblyEnv, elem: Ty, rank: u32) -> Ty {
         env.types().array(elem, rank)
     }
 
-    /// The tuple of `elems`, in `env`'s table.
+    /// Build a reference tuple with the given element types.
     pub fn tuple(env: &AssemblyEnv, elems: Vec<Ty>) -> Ty {
         env.types().tuple(elems)
     }
 
-    /// The function `arg -> ret`, in `env`'s table.
+    /// Build the function type `arg -> ret`.
     pub fn fun(env: &AssemblyEnv, arg: Ty, ret: Ty) -> Ty {
         env.types().fun(arg, ret)
     }
 
-    /// The quantified parameter `i`, in `env`'s table.
+    /// Build a generalised type parameter. Counting starts at zero.
     pub fn param(env: &AssemblyEnv, i: u32) -> Ty {
         env.types().param(i)
     }
 
-    /// This type's node count and depth, as the type budget counts them
-    /// ([`MAX_TYPE_NODES`], [`MAX_TYPE_DEPTH`]).
+    /// Measure the type using the same rules as [`MAX_TYPE_NODES`] and
+    /// [`MAX_TYPE_DEPTH`].
     pub fn size(self, env: &AssemblyEnv) -> TySize {
         env.types().size(self)
     }
 
-    /// Render to the canonical string the FCS oracle's `TypeCanon` emits:
-    /// `.`-joined segments for a named type and `Elem[,…]` for an array (rank
-    /// commas, as ECMA-335 / FCS render them). The currency the inference
-    /// differential (`crates/sema/tests/all/infer_literals_diff.rs`) compares.
-    /// `env` is the one the type was published against.
+    /// Render the type in the form used for comparisons with F# Compiler
+    /// Service, for example `System.Int32`. Use [`Self::render_fsharp`] for
+    /// hover text.
     pub fn render(self, env: &AssemblyEnv) -> String {
         env.types().render(env.names(), self)
     }
 
-    /// Render to the **F# display form** an editor shows — `int`, `float`,
-    /// `byte[]` — rather than the canonical BCL FQN [`Self::render`] emits. The
-    /// hover/completion currency; the canonical form stays the oracle currency.
-    /// `env` is the one the type was published against.
-    ///
-    /// The BCL-primitive ↔ F#-alias map is **not** restated here: it defers to
-    /// [`borzoi_assembly::fsharp_alias`], the single source of truth this
-    /// crate already uses to render referenced-assembly members — so a hovered
-    /// literal and a hovered member agree (`uint`, not `uint32`). A named type
-    /// with no alias falls back to its canonical dotted string, so this is total.
+    /// Render the F# spelling of a type, such as `int`, `float` or `byte[]`. A
+    /// named type without a known F# alias keeps its dotted name.
     pub fn render_fsharp(self, env: &AssemblyEnv) -> String {
         env.types().render_fsharp(env.names(), self)
     }

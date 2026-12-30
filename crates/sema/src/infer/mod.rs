@@ -1,44 +1,31 @@
-//! Best-effort type inference over the parsed CST (Phase 3).
+//! Infer types for expressions and bindings whose meaning can be established
+//! from the file and its dependencies. See [`infer_file`] for the inputs.
 //!
-//! **Literal typing in soundness-safe positions.** A literal's
-//! *displayed* F# type is not fixed by its lexical kind: F# retargets literals
-//! by the **expected type** that reaches them. `let x: int64 = 42` makes `42` an
-//! `int64`; `printfn "%d"` makes `"%d"` a `PrintfFormat`; `1.0<kg>` makes the
-//! `1.0` measured; an `op_Implicit` target makes `"ab"B` a `ReadOnlySpan<byte>`.
-//! Typing a literal by kind alone would therefore be *wrong* in those contexts —
-//! a D5 soundness violation, the one thing this layer must never do.
+//! # Why the position of a literal matters
 //!
-//! The sound observation is about **position, not kind**: a literal that is the
-//! *immediate right-hand side of an unannotated, simple-name `let` binding* has
-//! **no expected type reaching it** — the binding's type is whatever the literal
-//! is. Nothing downstream can retarget it either: F# binds the literal's own
-//! type at the `let`, so a later conflicting use is a *type error*, not a
-//! retype (verified against FCS). In that position every literal keeps its
-//! natural type, so typing it is sound — including the common unsuffixed
-//! `let n = 42` / `let s = "hi"` that a kind-based rule would have to defer.
+//! In `let n = 42`, F# infers `int` from the literal. A later use of `n`
+//! can't change that choice. In `let n: int64 = 42`, the annotation gives
+//! the same literal an expected type of `int64`. Even a string literal
+//! can have a different type in context, as in `printfn "%d"`.
 //!
-//! Everything else is left absent — the D5 "Deferred, say nothing" contract:
-//! literals in argument / annotated / measure / collection positions (where an
-//! expected type may retarget them) and the few whose type is not fixed even in
-//! isolation (`USER_NUM_LIT` like `1I`/`1G`, source-location identifiers).
+//! We can use the natural type of a literal on the right of a simple,
+//! unannotated binding. In argument lists, annotated bindings, measures
+//! and collections, we need more information. Some literals such as `1I`
+//! also need more information in isolation. The tests in
+//! `tests/all/infer_literals_diff.rs` check both when we answer and when
+//! we withhold the type.
 //!
-//! Pure (no IO): a binding-RHS literal's type is syntactically determined.
-//! Differentially tested against FCS's typed tree
-//! (`crates/sema/tests/all/infer_literals_diff.rs`), which exercises both the sound
-//! positions (must agree) and the unsound ones (must stay silent).
+//! # When to resolve a constraint
 //!
-//! **Unification as the walk goes, decisions where FCS takes them.** Per
-//! the plan's [D8], a fold over each binding unifies every equality it
-//! generates in the [`InferTable`] substrate at the point it generates it
-//! ([`Gen::eq`]), and takes each order-dependent decision — an expression's
-//! relation to its expected type, a condition, a pattern of structure — at the
-//! point in FCS's checking order where FCS takes it ([`Gen::decide`]), while
-//! the binding's prefix is faithful (*The faithful prefix and taint*, below).
-//! A member access is decided at its dot ([`Gen::decide_data_access`],
-//! [`Gen::infer_method_call`]).
-//! Each expression's type is read back by resolving its variable — emitted
-//! only when it is fully [`ground`](TyTable::is_ground) (D5: silence
-//! otherwise).
+//! [`Gen::eq`] unifies types as soon as a binding imposes an equality.
+//! For decisions where order matters, [`Gen::decide`] follows the F#
+//! compiler's checking order. For example, member lookup needs the type
+//! of the receiver at the dot. See [`Gen::decide_data_access`] and
+//! [`Gen::infer_method_call`]. A later expression can reveal more about
+//! the receiver, but using that information here could change the answer.
+//!
+//! We publish an expression's type only once all its variables have been
+//! resolved. See [`TyTable::is_ground`].
 //!
 //! **Value-reference propagation.** Generation consults name resolution
 //! ([`crate::resolve_file`]) to connect a value *use* to its binder:
@@ -575,19 +562,12 @@ pub(crate) use builtins::is_conversion_target;
 pub(crate) use project_types::rekey_records;
 pub(crate) use project_types::{ProjectCase, ProjectRecord, ProjectRecords};
 
-/// Per-file inference result. Two views, both populated only when a type can be
-/// assigned *soundly* (absence means "Deferred", D5 — the consumer shows
-/// nothing):
+/// Types and member lookups for one implementation file. Missing entries mean
+/// inference couldn't establish an answer.
 ///
-/// - [`types`](Self::types): each *expression*'s source range → its inferred
-///   type (a literal, or a value use in a coercion-free position). The
-///   expression-node view — the type *at this spot* — which a hover on a bare
-///   literal uses.
-/// - [`def_type`](Self::def_type): each *binder*'s [`DefId`] → its inferred
-///   type. The symbol view — the type *of this value* — which a hover on a
-///   resolved name uses, and which (unlike an expression-node type) is the same
-///   at every occurrence of the binder, so it is unaffected by subsumption
-///   coercions at any individual use site.
+/// - For the type of an expression such as `42`, call [`Self::type_at`] with its range.
+/// - For the type of a named value, call [`Self::def_type`] with its definition ID. A use of the value can have a different type after a coercion.
+/// - For completion after a dot, call [`Self::receiver_type_at`] with the dot's range.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct InferredFile {
     types: HashMap<TextRange, Ty>,
@@ -699,46 +679,27 @@ impl InferredFile {
         }
     }
 
-    /// How deeply the walk nested expressions at its deepest: the most
-    /// expression levels it had open at once. The walk recurses once per
-    /// level, so this is what its stack grows with; the stack-bound test
-    /// (`tests/all/walk_stack_bound.rs`) reads it to know the walk reached
-    /// the depth it is measuring, since a walk that declines at the top of a
-    /// tall expression survives any stack.
+    /// Maximum number of nested expressions visited at once. Use this to
+    /// measure how deep the recursion went.
     pub fn deepest_expression_walk(&self) -> usize {
         self.deepest_expr_depth
     }
 
-    /// Which bound of the type budget ([`MAX_TYPE_NODES`],
-    /// [`MAX_TYPE_DEPTH`]) the file's inference reached, if it reached one.
-    ///
-    /// A file that reaches the budget publishes no inferred type at all: no
-    /// expression type, binder type, member resolution or receiver type, and
-    /// every module-level value declines with
-    /// [`PrecedingGap::TypeBudget`] for the files after it. Inference stops
-    /// walking at the first type past the budget, having built at most the
-    /// budget's worth of it, and what it worked out before that point is
-    /// discarded with the rest: a type it never finished may feed any of it.
-    /// What the file declares — its types, union cases and records, which
-    /// inference reads off declarations rather than infers — is published as
-    /// usual.
-    ///
-    /// [`MAX_TYPE_NODES`]: crate::MAX_TYPE_NODES
-    /// [`MAX_TYPE_DEPTH`]: crate::MAX_TYPE_DEPTH
+    /// Which size limit the file reached, if any. When a type exceeds
+    /// [`crate::MAX_TYPE_NODES`] or [`MAX_TYPE_DEPTH`], inference withholds all
+    /// inferred types in the file.
     pub fn type_budget_exceeded(&self) -> Option<TypeBudgetExceeded> {
         self.type_budget_exceeded
     }
 
-    /// The largest type walks the file's inference made: a measurement, for
-    /// how far real code sits below the type budget.
+    /// Largest types examined during inference. Compare these sizes with
+    /// [`crate::MAX_TYPE_NODES`] and [`MAX_TYPE_DEPTH`].
     pub fn type_walks(&self) -> TypeWalks {
         self.type_walks
     }
 
-    /// How many equalities the walk did not apply because each would have
-    /// bound a variable whose type FCS may know and inference does not (a
-    /// tainted one) to a term: a measurement of the invariant that only a
-    /// decision binds such a variable, which expects none.
+    /// Number of equalities inference skipped because applying them could give
+    /// a variable a different type from the one F# assigns.
     pub fn refused_equalities(&self) -> usize {
         self.refused_equalities
     }
@@ -748,68 +709,55 @@ impl InferredFile {
         self.types.get(&range)
     }
 
-    /// All `(range, type)` pairs this file inferred.
+    /// The expressions whose types we know, indexed by source range.
     pub fn types(&self) -> &HashMap<TextRange, Ty> {
         &self.types
     }
 
-    /// The inferred type of the binder `def`, if one was assigned — the type of
-    /// the value itself, valid at every occurrence (definition and uses alike).
+    /// The type of the value defined by `def`, if known. This describes the
+    /// value itself, even if F# converts it at a particular use.
     pub fn def_type(&self, def: DefId) -> Option<&Ty> {
         self.def_types.get(&def)
     }
 
-    /// All `(binder, type)` pairs this file inferred — the symbol view, each
-    /// keyed by its [`DefId`] (whose defining range is
-    /// [`ResolvedFile::def`](crate::ResolvedFile::def)`(id).range`). Used by the
-    /// binder-type differential.
+    /// Types of definitions in this file. Use [`crate::ResolvedFile::def`] with
+    /// the same [`DefId`] to find the declaration.
     pub fn def_types(&self) -> &HashMap<DefId, Ty> {
         &self.def_types
     }
 
-    /// The member a member-access resolved to at the member-name `range`, if a
-    /// `HasMember` wake produced one (Stage 3.3b). Always a
-    /// [`Resolution::Member`] — the same shape the resolver records for a static
-    /// path — so the LSP can hand it to the identical hover / go-to-definition
-    /// path. `None` when nothing was resolved at that range (deferred / ambiguous
-    /// / open receiver): D5 silence.
+    /// Look up a member that inference could identify from the receiver's type.
+    /// For `s.Length`, pass the range of `Length`. Returns
+    /// [`Resolution::Member`] if successful and `None` if the member is
+    /// missing, ambiguous or unknown.
     pub fn member_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.member_resolutions.get(&range).copied()
     }
 
-    /// All `(member-name range, member resolution)` pairs inference resolved — the
-    /// side-table the LSP layers over the resolver's `Deferred(QualifiedAccess)`
-    /// records (Stage 3.3b).
+    /// Members identified during type inference, indexed by the range of the
+    /// member name. These can fill gaps left by name resolution.
     pub fn member_resolutions(&self) -> &HashMap<TextRange, Resolution> {
         &self.member_resolutions
     }
 
-    /// The type of a member access's receiver **at the access**, keyed by the
-    /// range of the dot after the receiver, whether or not the access
-    /// resolves: `s` before the dot of `s.Length`, `s.Length` before the
-    /// second dot of `s.Length.CompareTo`, `"hi"` in `"hi".Le`, and `s` in a
-    /// recovered `s.` whose member is not written yet (inferred only where
-    /// that is the file's first recovery, and then nothing else of its
-    /// declaration is published).
+    /// What was the receiver's type at this dot? For example, in
+    /// `s.Length.CompareTo` the first dot asks about `s` and the second about
+    /// `s.Length`.
     ///
-    /// This is dot-completion's question — what does FCS know of the receiver
-    /// where it looks the member up — and it is answered from what was known
-    /// there, never from what a later use makes of the receiver: FCS reports
-    /// FS0072 on a receiver it does not know at the access (`(x.Le, g x)`),
-    /// so `None` there, though `g x` fixes `x` afterwards. It is deliberately
-    /// not an expression node: FCS keeps no node inside the receiver of an
-    /// access it rejects, so [`Self::type_at`] withholds the receiver until
-    /// the access resolves. A receiver is never coerced, so its synthesized
-    /// type is its type either way.
+    /// Use this for completion even when the member is incomplete. In `s.` you
+    /// can still get the type of `s` if the missing member caused the file's
+    /// first parse error requiring recovery.
+    ///
+    /// A later use can establish the type too late for this lookup. For
+    /// example, in `(x.Le, g x)`, knowing what `g` accepts doesn't establish
+    /// the type of `x` at the earlier dot.
     pub fn receiver_type_at(&self, dot: TextRange) -> Option<&Ty> {
         self.receiver_types.get(&dot)
     }
 
-    /// The type of the parameter `def` when it is its annotation, which FCS
-    /// knows at every use in the function's body, whatever the body does:
-    /// it checks the parameters' patterns before the body. `None` for a
-    /// parameter with no annotation, whose published type is its variable's
-    /// at the binding's end, where its function's type is published.
+    /// Return a parameter's type if its annotation established the type before
+    /// the body was checked. A parameter whose type was inferred from the body
+    /// may have a [`Self::def_type`] but no annotation.
     pub fn parameter_annotation(&self, def: DefId) -> Option<&Ty> {
         if self.annotated_params.contains(&def) {
             self.def_types.get(&def)
@@ -818,23 +766,19 @@ impl InferredFile {
         }
     }
 
-    /// Every `(dot range, receiver type)` pair of [`Self::receiver_type_at`].
+    /// All receiver types known at the point of access, indexed by the range of
+    /// each dot.
     pub fn receiver_types(&self) -> impl Iterator<Item = (TextRange, &Ty)> + '_ {
         self.receiver_types.iter().map(|(&dot, ty)| (dot, ty))
     }
 
-    /// Why each counted binding was incomplete, one entry per binding in walk
-    /// order (empty for a complete binding; a reason repeats if it was met
-    /// more than once). A measurement, not a result: it is what the corpus
-    /// sweep reads to say which unmodelled construct is holding real code back.
+    /// Why inference stopped short for each binding it examined, in traversal
+    /// order. A complete binding has an empty list. A reason can appear several
+    /// times.
     ///
-    /// Counted means walked, or declined for its own annotation
-    /// ([`Incomplete::BindingAnnotation`]), which is the one reason the walk
-    /// declines a whole binding for that a later stage of inference is meant
-    /// to remove — so the bindings it stops stay in the denominator. Other
-    /// whole-binding declines are not counted: a `let rec` group, a binding
-    /// that may be `[<EntryPoint>]`, a `let mutable` function, a pattern shape
-    /// the walk does not read.
+    /// These counts include bindings skipped because of their annotations. They
+    /// exclude other bindings skipped entirely, such as `let rec` groups. Use
+    /// this to measure coverage, not to report errors to users.
     pub fn incompleteness(&self) -> &[Vec<Incomplete>] {
         &self.incompleteness
     }
@@ -869,228 +813,180 @@ impl InferredFile {
         &self.project_records
     }
 
+    /// Number of expressions with a known type. This excludes the separate maps
+    /// for definitions and receivers.
     pub fn len(&self) -> usize {
         self.types.len()
     }
 
+    /// Whether [`Self::types`] is empty.
     pub fn is_empty(&self) -> bool {
         self.types.is_empty()
     }
 }
 
-/// Why a binding was marked walk-incomplete: the census behind
-/// [`InferredFile::incompleteness`].
-///
-/// An incomplete binding fires no argument check and never generalises, so one
-/// unmodelled construct anywhere in a function body switches most of inference
-/// off for the whole body. The variants are coarse on purpose — one per *kind*
-/// of thing inference does not model — so that "the bindings whose only
-/// observed reason is X" ranks what modelling X could unlock. It is a
-/// heuristic, not a bound in either direction: the walk does not descend into
-/// what it does not model, so a reason beneath an unmodelled construct goes
-/// unrecorded; and a failure's effect elsewhere (a local aliasing an open
-/// local) can surface as a reason of its own.
+/// Why inference couldn't finish checking a binding. An incomplete binding can
+/// still have known types for some expressions.
+/// [`InferredFile::incompleteness`] lists the reasons for each binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Incomplete {
-    /// An expression form inference does not model at all, by its syntax kind:
-    /// a `match`, a record, a bang or `use`/`rec` `let`, …
+    /// The expression has a syntax kind that inference doesn't handle.
     Unmodelled(SyntaxKind),
-    /// A value reference the resolver resolved to none of an in-file binder,
-    /// a referenced assembly's member, or a preceding file's top-level value:
-    /// a name it deferred, a case, a type.
+    /// The name didn't resolve to a local value, a member of an assembly or a
+    /// top-level value from an earlier file.
     NotInFileValue,
-    /// A use of a preceding Compile-order file's top-level value whose type
-    /// that file did not publish, and why.
+    /// An earlier file didn't supply the type of its top-level value.
     PrecedingValue(PrecedingGap),
-    /// A use of a referenced assembly's member (`List.map`, a bare `id`) whose
-    /// F# type is not read off its signature, and why.
+    /// We couldn't recover the F# type of a referenced member such as
+    /// `List.map`.
     AssemblyValue(FunctionTyGap),
-    /// A member access or call rooted at a qualified path rather than a value:
-    /// a static member (`String.Join`), or a member of a module value
-    /// (`M.v.Length`).
+    /// The access starts with a qualified path, for example `String.Join` or
+    /// `M.v.Length`.
     QualifiedPath,
-    /// A literal whose type is not fixed in isolation (`1I`, `__LINE__`).
+    /// A literal such as `1I` or `__LINE__` needs more context.
     DeferredLiteral,
-    /// A lambda parameter whose pattern is not modelled, by its syntax kind:
-    /// a tuple, a constructor, an attribute, …
+    /// The lambda has an unsupported parameter pattern.
     LambdaParameter(SyntaxKind),
-    /// A lambda checked against an expected type that is not a function
-    /// type: FCS reports it and checks nothing inside the lambda.
+    /// F# expected a non-function type and stopped before checking the lambda
+    /// body.
     LambdaNotAFunction,
-    /// A lambda parameter whose annotation, or `()`'s `unit`, does not fit
-    /// its domain: FCS reports it and checks nothing further inside the
-    /// lambda.
+    /// The parameter annotation or the `()` pattern didn't match the expected
+    /// argument type.
     LambdaParameterMismatch,
-    /// A `while` loop: its `unit` type is not modelled.
+    /// Inference doesn't handle the `unit` result of this `while` loop.
     While,
-    /// An `if` without a final `else`, whose result is `unit`.
+    /// An `if` without a final `else` must return `unit`.
     ElselessIf,
     /// A struct tuple.
     StructTuple,
-    /// An expression-level `let` that is not `let pat = rhs`: a local
-    /// function, a return annotation, an attribute that may be `EntryPoint`.
+    /// A local `let` goes beyond a simple pattern and right-hand side, for
+    /// example by declaring a function.
     LocalBindingShape,
-    /// A local whose RHS is not ground when it is bound.
+    /// The type of a local value still had unknown parts when the value was
+    /// bound.
     OpenLocal,
-    /// A statement whose type is not ground when it is walked.
+    /// The statement's type still had unknown parts when checked.
     OpenStatement,
-    /// A condition whose shape is not modelled: `x && y`, a call, a member.
+    /// Unsupported condition, such as `x && y` or a call.
     ConditionShape,
-    /// A condition on a name that is not a parameter of the binding.
+    /// The condition names something other than a parameter of this binding.
     ConditionNotParameter,
-    /// A condition on a parameter that is not decided: once the prefix has
-    /// ended, on a tainted binder, or on a parameter whose annotation names an
-    /// implicitly scoped type variable.
+    /// Inference couldn't establish whether the parameter in the condition is a
+    /// boolean.
     ConditionUndecided,
-    /// A pattern annotation outside the modelled set, or around anything but
+    /// Unsupported pattern annotation or an annotation on a pattern other than
     /// a name.
     PatternAnnotation,
-    /// A member access on a value of a project type, whose members are not
-    /// modelled: the access is left untyped.
+    /// Inference doesn't look up members on this project-defined type.
     ProjectTypeMember,
-    /// A module-level binding whose own annotation — `let x : T = …`,
-    /// `let f x : T = …`, `let (x : T) = …`, or one inside a `let` pattern —
-    /// is outside the modelled set. The binding is not walked at all: the
-    /// annotation fixes the binder's type, and nothing else may be read in its
-    /// place. Unlike [`Self::PatternAnnotation`] on a parameter, which leaves
-    /// the rest of the body walked, this is the only reason such a binding can
-    /// have.
+    /// An unsupported annotation prevented inference for the entire
+    /// module-level binding, for example a return type in `let f x : T = …`.
     BindingAnnotation,
-    /// A function whose head declares a type variable (`let f<'a> …`) the
-    /// body fixes or merges with another: FCS rejects it (a declared variable
-    /// is rigid), so its binder is not published and its uses are not typed.
+    /// The body of a function such as `let f<'a> …` fixes or merges an
+    /// explicitly declared type variable, which F# rejects.
     RigidTypeVariable,
-    /// A use of a value whose type, as solved, takes a parameter FCS loosens
-    /// at a use (`obj`, an interface, an unsealed class) where the use was not
-    /// typed through that loosening: `let f (g: obj -> 'a) = g` is
-    /// `(obj -> 'a) -> 'b -> 'a` in FCS. Its variables are poisoned.
+    /// F# may accept a subtype at this use, but inference didn't allow for that
+    /// conversion.
     LoosenedUse,
-    /// A member access whose receiver's type is a variable at the access.
-    /// FCS decides the access there — FS0072, or a lookup on `obj` after
-    /// solving what it can of the receiver — so the access is declined and
-    /// records nothing.
+    /// The type of the receiver was still unknown at the point of the member
+    /// access.
     IndeterminateReceiver,
-    /// A member access whose receiver is a generic type at the access, which
-    /// the member lookup (by name, at arity 0) cannot tell from a non-generic
-    /// one of the same name: declined.
+    /// The receiver was generic. Looking up its type by name alone could select
+    /// a different, non-generic type.
     GenericReceiver,
-    /// A member access whose receiver is an array, a tuple, a function or a
-    /// generalised type parameter at the access, which has no assembly entity
-    /// to look a member up on (an array's `.Length` is intrinsic): declined.
+    /// The receiver was an array, tuple, function or type parameter. Inference
+    /// couldn't use it for a member lookup in an assembly.
     ReceiverShape,
-    /// A member access on an assembly type no member of whose name is
-    /// identified there: there is none, the receiver's type or its group of
-    /// that name is not provably complete, or the receiver type is not
-    /// certainly the one FCS binds. Declined.
+    /// No single member could be identified. The member may be absent or the
+    /// information about the receiver or its members may be incomplete.
     NoSuchMember,
-    /// A method call whose name an extension member in scope may also have,
-    /// which would join FCS's method group: the intrinsic group is not
-    /// provably FCS's, so the call is declined.
+    /// An extension member with this name could join the candidate methods in
+    /// scope.
     ExtensionInScope,
-    /// A method call whose group is known but which no single candidate is
-    /// committed for: its arguments are not known at the call, no candidate
-    /// or more than one applies, the one candidate is of a shape not modelled
-    /// (generic, byref, curried, measured), or its arguments are not a plain
-    /// positional list. Declined.
+    /// Inference found the candidate methods but couldn't choose an overload.
+    /// For example, two candidates might accept the arguments.
     OverloadUnresolved,
-    /// A unification that failed with an open variable on one side: FCS's
-    /// error path may bind part of it, so what FCS knows afterwards is not
-    /// known here.
+    /// Unification failed with an unknown type on one side. F# might still have
+    /// solved some of the variables.
     OpenUnifyFailure,
-    /// A relation that would fix a loosened variable standing for a subtype
-    /// of a type other than `obj`, a constraint inference does not check.
+    /// Solving the constraint would require checking a subtype relationship
+    /// with a type other than `obj`.
     BoundedFlex,
-    /// A use of a referenced assembly's union case whose F# type is not read
-    /// off its maker, and why (`function_ty::union_case_scheme`).
+    /// We couldn't determine the F# type of a union case from a referenced
+    /// assembly.
     AssemblyCase(FunctionTyGap),
-    /// A `match` pattern that does not fit its scrutinee's type.
+    /// A pattern doesn't match the type of the value being tested.
     PatternMismatch,
-    /// A `match` clause no value may reach, which FCS's decision compiler
-    /// keeps no node of (decided by the private `match_reach` module).
+    /// The compiler can omit this unreachable match clause.
     UnreachableClause,
-    /// A `let` pattern holding an annotation, whose relation to the RHS is a
-    /// coercion.
+    /// A type annotation in a `let` pattern requires a conversion of the value
+    /// being bound.
     CoercedPattern,
     /// A name bound twice in one binding's parameters or pattern.
     DuplicateBinder,
-    /// A `let` pattern whose RHS type holds an earlier binding's open
-    /// variable, on which the pattern would impose structure.
+    /// The pattern would constrain a type variable left open by an earlier
+    /// binding.
     InheritedOpen,
-    /// Any other pattern, by its syntax kind: a constructor, a record, a
-    /// literal, …
+    /// An unsupported pattern, identified by its syntax kind.
     PatternShape(SyntaxKind),
-    /// A callee that is not a value, a curried application or a lambda, by
-    /// its syntax kind: an operator that is not a plain name, a type
-    /// application, …
+    /// The expression being called has an unsupported syntax kind, for example
+    /// an explicit type application.
     CalleeShape(SyntaxKind),
-    /// A method call whose callee is not modelled, by the callee's syntax kind
-    /// (a receiver that is not an in-file value, …).
+    /// A method call has an unsupported receiver or method expression.
     MethodCallee(SyntaxKind),
-    /// A member access whose path is not modelled (an active-pattern segment).
+    /// Unsupported member path, for example one containing an active pattern.
     MemberAccessShape,
-    /// A method call whose arguments are not a plain positional list.
+    /// The method arguments aren't a simple positional list.
     MethodArgShape,
-    /// A syntax-recovery hole: a missing sub-expression, an empty paren.
+    /// The parser had to recover, for example from a missing expression.
     Recovery,
-    /// A use of an in-file binder whose attributes may make F# reject it (an
-    /// `[<Obsolete>]`, a `[<CompilerMessage>]`), which FCS then types as its
-    /// error type rather than by the definition.
+    /// An attribute such as `[<Obsolete>]` could make F# reject this use of a
+    /// value in the same file.
     RejectedUse,
-    /// An infix application whose operator inference does not type, and why.
+    /// We couldn't determine the type of the infix operator.
     Operator(OperatorGap),
-    /// A use whose type parameter carries `equality` or `comparison`, solved
-    /// to a type that does not satisfy it or is not known to.
+    /// An `equality` or `comparison` constraint failed or couldn't be checked.
     Constraint(ConstraintGap),
-    /// An application of one of FSharp.Core's statically resolved operators
-    /// or conversion functions whose solution F# builds in (`a + b`, `-a`,
-    /// `int a`), not typed, and why.
+    /// We couldn't determine the result of a built-in operation such as `a +
+    /// b`, `-a` or `int a`.
     Builtin(BuiltinGap),
 }
 
-/// Why an application of a statically resolved operator or conversion was
-/// not typed: the census's split of [`Incomplete::Builtin`].
+/// Why inference couldn't type a built-in operator or conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BuiltinGap {
-    /// An operand's type is not known where the operator is applied. FCS
-    /// then leaves the constraint pending, and may solve it later by weak
-    /// resolution — which defaults an operand to `int` — so what it settles
-    /// on is not knowable from here.
+    /// An operand type is still unknown. F# may solve it later or supply a
+    /// default.
     OpenOperand,
-    /// The operand types are known and F# provably rejects them (FS0001):
-    /// two different types, one of which the operator's rule solves over.
+    /// The operand types are incompatible. F# rejects this operation with
+    /// FS0001.
     Violated,
-    /// The operand types are known but are not on the closed list the rule
-    /// is modelled over: a type whose own operator members, enum underlying
-    /// type or unit of measure would decide it.
+    /// Inference lacks the rules for these types. The result may depend on
+    /// user-defined operators, an enum's underlying type or a unit of measure.
     Undecided,
 }
 
-/// Why a constrained instantiation left its binding incomplete: the
-/// census's split of [`Incomplete::Constraint`].
+/// Why inference couldn't satisfy a type parameter constraint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ConstraintGap {
-    /// The type provably does not satisfy the constraint (a function type
-    /// compared, `obj` ordered): F# rejects the use with FS0001.
+    /// The type violates the constraint. For example, functions don't support
+    /// equality.
     Violated,
-    /// The type is not on the closed list of those known to satisfy it, nor
-    /// provably outside it: an in-file type, an F# generic, a type whose
-    /// interfaces would decide comparison.
+    /// We don't know whether the type satisfies the constraint. For example,
+    /// comparison may depend on the interfaces it implements.
     Undecided,
 }
 
-/// Why an infix operator was not typed: the census's split of
-/// [`Incomplete::Operator`].
+/// Why inference couldn't type an infix operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OperatorGap {
-    /// The resolver named no value for the operator: a deferred lookup.
+    /// Name resolution couldn't identify the operator.
     Unresolved,
-    /// A referenced assembly's operator with a constraint on a type parameter
-    /// — an F#-only one (`=` needs `equality`, `+` is statically resolved) or
-    /// an IL one — or whose constraints were not read.
+    /// A referenced operator has a type parameter constraint we can't apply or
+    /// rule out.
     Constrained,
-    /// A referenced assembly's operator whose signature does not carry over as
-    /// its F# type: a type the bridge does not carry (`@` over `'T list`), a
-    /// unit of measure, or an obsolete-as-error marker (`^`).
+    /// The assembly signature doesn't give us a usable F# type for the
+    /// operator.
     Signature,
 }
 
@@ -1105,35 +1001,16 @@ struct ModuleBinder {
     header_rejects: bool,
 }
 
-/// Infer best-effort types for `file`, given its name resolution `resolved` and
-/// the project's `env` (the flattened referenced-assembly view). Types each
-/// literal in a soundness-safe position (the immediate RHS of an unannotated,
-/// simple-name `let`), each *use* of an in-file binder whose type that propagates
-/// to, and (Stage 3.3a) a member access `recv.Name` whose receiver is a
-/// non-generic assembly type with a single public instance field / non-indexer
-/// property named `Name`; leaves all other expressions absent (Deferred). Pure:
-/// a function of the parsed file, its resolution, and the assembly env (values
-/// in — the env is read, never mutated).
+/// Infer expression and definition types in one implementation file. Use the
+/// resolution for `file` and the same assembly environment `env`.
 ///
-/// Structured per the plan's D8: the `walk` unifies each equality where it
-/// generates it and takes each decision, member accesses among them, where
-/// FCS takes it; each binding's `solve` checks the solution at the binding's
-/// end; and each recorded expression's type is read back from its variable,
-/// emitted only when fully ground (no inference variable left in it).
+/// Pass [`PrecedingTypes::default`] for a file on its own. Use
+/// [`crate::infer_project()`] to make types from earlier files available.
 ///
-/// `preceding` is what the files before this one in Compile order published
-/// for their top-level values ([`crate::infer_project()`] folds it): a use the
-/// resolver resolves to one of them instantiates its published type. A single
-/// file inferred on its own passes [`PrecedingTypes::default`], and every such
-/// use declines.
-///
-/// Its cost is bounded whatever the file: every walk of a type counts against
-/// the type budget ([`crate::MAX_TYPE_NODES`], [`crate::MAX_TYPE_DEPTH`]) and
-/// stops at it, and a file whose inference reaches it publishes no inferred
-/// type ([`InferredFile::type_budget_exceeded`]), never a truncated one.
-///
-/// The file's name is unknown here, so the types a headerless file declares,
-/// which FCS names after the file ([`infer_named_file`]), are not bridged.
+/// A file without a `module` or `namespace` header can declare types in an
+/// implicit module. Use [`infer_named_file`] to identify them. If the file
+/// reaches a type size limit, [`InferredFile::type_budget_exceeded`] explains
+/// why it has no inferred types.
 pub fn infer_file(
     file: &ImplFile,
     resolved: &ResolvedFile,
@@ -1143,13 +1020,11 @@ pub fn infer_file(
     infer_file_in(file, resolved, env, preceding, None)
 }
 
-/// [`infer_file`] for a file whose [`QualifiedNameOfFile`] is `name`. A
-/// file with no `module` or `namespace` header puts its contents in an
-/// implicit module FCS names after the file (`Program.fs` is `Program`), so
-/// the types it declares are named under that module. Only a name whose
-/// every dot-separated segment is ASCII letters, digits and `_` is read; a
-/// headerless file of any other name bridges none of its types. For any other
-/// file the name changes nothing.
+/// Run [`infer_file`] with the file name from [`crate::qualified_names`]. For
+/// example, a headerless `Program.fs` declares its types under the implicit
+/// module `Program`. Inference can use this name if each dotted segment
+/// contains only ASCII letters, digits or underscores. Explicit module and
+/// namespace headers take precedence.
 pub fn infer_named_file(
     file: &ImplFile,
     resolved: &ResolvedFile,

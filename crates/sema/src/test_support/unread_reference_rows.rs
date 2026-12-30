@@ -227,34 +227,36 @@ impl Place {
     }
 }
 
-/// A probe: a use whose resolution is compared, or a pattern identifier
-/// whose binding is.
+/// What to compare at a marked position in a program.
 #[derive(Clone, Copy, Debug)]
 pub enum ProbeKind {
-    /// Written `«label:name»`.
+    /// How a reference written `«label:name»` resolves.
     Use,
-    /// Written `‹label:name›`: whether the walk interns a binder there.
+    /// Whether the resolver records a definition for a pattern written
+    /// `‹label:name›`.
     Binder,
 }
 
+/// One position to check in a generated program.
 pub struct Probe {
-    /// Names the probe within its row.
+    /// Name of this check within the program.
     pub label: String,
-    /// The probed file's index in Compile order.
+    /// File index in compilation order.
     pub file: usize,
-    /// The probed range.
+    /// Range in the source after removing the markers.
     pub range: TextRange,
-    /// What is compared there.
+    /// Which result to compare at this range.
     pub kind: ProbeKind,
 }
 
-/// A table row: its files with the markers stripped, and its probes.
+/// A test program and the positions at which to compare results.
 pub struct Program {
-    /// Names the row: its kind, place and use, or `extra/<name>`.
+    /// Identifier for the combination of declaration, position and use, or
+    /// `extra/<name>` for a hand-written example.
     pub id: String,
-    /// The sources, in Compile order.
+    /// Source files in compilation order, with markers removed.
     pub files: Vec<String>,
-    /// What the row compares.
+    /// Checks to make in these files.
     pub probes: Vec<Probe>,
 }
 
@@ -374,7 +376,7 @@ fn extra_rows() -> Vec<Program> {
     .collect()
 }
 
-/// Every row of the table.
+/// Generate the programs used to check the effect of an unreadable reference.
 pub fn programs() -> Vec<Program> {
     let mut rows = Vec::new();
     for kind in KINDS {

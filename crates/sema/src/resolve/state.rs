@@ -1055,32 +1055,20 @@ pub(super) enum SameFileQualified {
     Miss,
 }
 
-/// The **shape** of an active-pattern recognizer, computed at its definition
-/// and keyed (in `Resolver::active_pattern_shape`) by each per-case *use def
-/// id* — the identity `case_reference` returns for a same-file case. The shape
-/// a use looks up is therefore exactly the shape of the recognizer the head
-/// actually resolves to (it inherits `case_reference`'s scoping / shadowing for
-/// free).
-///
-/// Its purpose is to drive FCS's split of an applied active-pattern use's
-/// arguments into *parameters* (expressions, evaluated in the enclosing scope)
-/// and the *result sub-pattern* (a binder) — see
-/// `docs/parameterized-active-pattern-args-plan.md`. No consumer reads it yet
-/// (Stage 1 only stores it); the split lands in Stage 2.
+/// How to interpret arguments to an active pattern. For example, in `DivBy d
+/// result`, the definition determines whether `d` is a parameter supplied to
+/// the recogniser or part of the pattern matching its result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActivePatternShape {
-    /// No trailing `|_|` case — a *total* recognizer (`(|Even|Odd|)`,
-    /// `(|Scale|)`). A partial one (`(|Parse|_|)`) is `false`.
+    /// Does the pattern always match one of its named cases? `(|Even|Odd|)` is
+    /// total. `(|Parse|_|)` is partial because of the trailing `_|`.
     pub total: bool,
-    /// Exactly one case ident (`(|Scale|)`, `(|Parse|_|)`). A multi-case
-    /// recognizer (`(|Even|Odd|)`) is `false`.
+    /// Does the recogniser have exactly one named case? `(|Parse|_|)` has one
+    /// and `(|Even|Odd|)` has two.
     pub single_case: bool,
-    /// Curried-parameter count of the **function form** (`args().count() − 1`,
-    /// the last curried arg being the matched value): `let (|DivBy|_|) d n = …`
-    /// → `Some(1)`, `let (|P|_|) a b n = …` → `Some(2)`. `None` for the
-    /// bare-name (point-free) form `let (|P|_|) = …`, whose parameter count is
-    /// syntactically invisible (FCS derives it from the inferred type) — *not*
-    /// `Some(0)`.
+    /// Number of curried parameters before the value being matched. For `let
+    /// (|DivBy|_|) d n = …` this is `Some(1)`. For `let (|P|_|) = …` the syntax
+    /// doesn't tell us the number, so this is `None`.
     pub arity: Option<usize>,
 }
 

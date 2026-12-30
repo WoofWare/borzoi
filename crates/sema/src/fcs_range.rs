@@ -1,28 +1,14 @@
-//! The range a token stands for in what sema and the LSP report.
-//!
-//! Every range sema records or looks up is FCS's: a definition's, a use's, a
-//! decline's. FCS ranges a name over its token, except the glued `(*)`, which
-//! the tree spells as three tokens and FCS names over all three
-//! ([`borzoi_cst::syntax::fcs_ident_range`]). So a token's range is read through
-//! [`FcsRange::fcs_range`], never `text_range`, which the crate's
-//! `clippy.toml` bans (and the LSP's). Were one site to read the raw range, a
-//! glued `(*)` would be keyed apart at it: a binder its uses could not find, a
-//! doc comment hover could not pair.
-//!
-//! The way back, from a recorded range to its token, is [`ident_at`]: a glued
-//! `(*)`'s range starts at its `(`, not at its `*`.
+//! Convert syntax tokens to the byte ranges used by name resolution and
+//! inference.
 
 use borzoi_cst::syntax::{
     NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, fcs_ident_range,
 };
 
-/// A token's range as FCS reports it: the range every definition, use and
-/// decline sema records is keyed by. It is the token's own range except for
-/// the `*` of a glued `(*)` ([`fcs_ident_range`]); `clippy.toml` bans
-/// `text_range` in sema and the LSP so that no site keys that `*` apart.
+/// Use [`Self::fcs_range`] to look up a token in semantic results.
 pub trait FcsRange {
-    /// The range FCS gives this token: its own, except the `*` of a glued
-    /// `(*)`, which spans the parentheses.
+    /// Return the source range F# Compiler Service uses for this name. Usually
+    /// it's the token's range. The `*` in `(*)` includes both parentheses.
     fn fcs_range(&self) -> TextRange;
 }
 

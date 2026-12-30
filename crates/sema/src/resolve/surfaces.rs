@@ -1,18 +1,6 @@
-//! The surface fold and the target fold (D4 of
-//! `docs/resolve-what-a-request-reads-plan.md`).
-//!
-//! A later file reads only the surfaces of the files before it, so the state
-//! entering any file is the fold's bookkeeping ([`FoldState::advance`])
-//! replayed over those surfaces. [`ProjectSurfaces`] is that fold, and a full
-//! walk of one file is asked of it ([`ProjectSurfaces::resolve_file`]): the
-//! walks of the other files are never needed. [`resolve_target`] is the fold
-//! to a file and the full walk of it.
-//!
-//! What each answers is what the cold full fold answers: a property over
-//! generated projects (`tests/all/resolve_target_fold.rs`) holds every target,
-//! every replayed walk and every `item_def` to it, and under the
-//! `surface-reference` feature every cold full fold checks its own files
-//! against the surface fold.
+//! Resolve a file without analysing expressions in every earlier file. Use
+//! [`resolve_target`] for one query, or keep [`ProjectSurfaces`] if you need to
+//! resolve several files.
 
 use std::sync::Arc;
 
@@ -23,48 +11,45 @@ use crate::def::Def;
 
 use super::model::Resolution;
 
-/// The surfaces of a prefix of a project's Compile items, as the fold
-/// computes them: each file's [`FileSurface`] against the state the files
-/// before it leave.
-///
-/// The [`ProjectFile`] list is the caller's, as for [`ResolvedProject`]:
-/// every method that takes `files` must be handed the list the fold folded.
-///
-/// [`ResolvedProject`]: super::ResolvedProject
+/// The information later files can use from the first part of a project. Keep
+/// the full list of [`ProjectFile`]s and the [`AssemblyEnv`] alongside it. When
+/// you query these results, pass the same inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSurfaces {
     files: Vec<Arc<FileSurface>>,
 }
 
 impl ProjectSurfaces {
-    /// How many Compile items the fold covered.
+    /// Number of files covered, including signatures.
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
-    /// Whether the fold covered no Compile item.
+    /// Whether the result covers no files.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
-    /// The surface of the Compile item at `index`, if the fold covered it.
+    /// What the file at `index` contributes to later files. Returns `None` if
+    /// this result doesn't cover that index.
     pub fn surface(&self, index: usize) -> Option<&FileSurface> {
         self.files.get(index).map(|surface| &**surface)
     }
 
-    /// [`ResolvedProject::item_def`](super::ResolvedProject::item_def), for
-    /// the files this fold covered.
+    /// Find the declaration of a project item in the files covered here. See
+    /// [`super::ResolvedProject::item_def`].
     pub fn item_def(&self, res: Resolution) -> Option<(usize, &Def)> {
         item_def_in(&self.files, res)
     }
 
-    /// The full walk of `files[index]` against the state the surfaces before
-    /// it leave: what the full fold of `files` publishes at `index`.
+    /// Resolve names in `files[index]` using the declarations from earlier
+    /// files. You can resolve a file covered by these results or the file
+    /// immediately after them. Pass the original full file list and assembly
+    /// environment.
     ///
     /// # Panics
     ///
-    /// Panics when `index` is past the fold's horizon (`index > self.len()`)
-    /// or past `files`.
+    /// Panics if `index > self.len()` or `index >= files.len()`.
     pub fn resolve_file(
         &self,
         files: &[ProjectFile],
@@ -151,13 +136,14 @@ fn walk_at(
     rf
 }
 
-/// Fold the surfaces of `files[..horizon]`, with pairing from the whole
-/// `files` list as [`resolve_project_files_prefix`](super::resolve_project_files_prefix)
-/// pairs.
+/// Collect what later files can see from the first `horizon` files. Pass the
+/// whole project in compilation order so a signature can still pair with a
+/// later implementation. To include expressions, see
+/// [`super::resolve_project_files_prefix`].
 ///
 /// # Panics
 ///
-/// Panics when `horizon > files.len()`.
+/// Panics if `horizon > files.len()`.
 pub fn resolve_project_surfaces(
     files: &[ProjectFile],
     horizon: usize,
@@ -168,15 +154,16 @@ pub fn resolve_project_surfaces(
     }
 }
 
-/// [`resolve_project_surfaces`] reusing an earlier surface fold (`prev`, of
-/// `prev_files`) wherever an edit cannot have changed a surface, under the
-/// cutoff [`resolve_project_files_prefix_incremental`](super::resolve_project_files_prefix_incremental)
-/// uses. Returns exactly what a cold surface fold of `new_files` would, and
-/// which items were reused.
+/// Update [`resolve_project_surfaces`] after an edit. The second result tells
+/// you which entries were reused (`true`) or recomputed (`false`).
+///
+/// Pass both complete file lists. Use the previous result for `prev_files` and
+/// the same `assemblies`. If references changed, call
+/// [`resolve_project_surfaces`] again.
 ///
 /// # Panics
 ///
-/// Panics when `horizon > new_files.len()`.
+/// Panics if `horizon > new_files.len()`.
 pub fn resolve_project_surfaces_incremental(
     prev_files: &[ProjectFile],
     prev: &ProjectSurfaces,
@@ -199,8 +186,8 @@ pub fn resolve_project_surfaces_incremental(
     )
 }
 
-/// What a request on one file needs from the project: the surfaces of the
-/// files before it, and its own full walk.
+/// Name resolution for one file and the declarations it can use from earlier
+/// files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetResolution {
     surfaces: ProjectSurfaces,
@@ -208,24 +195,25 @@ pub struct TargetResolution {
 }
 
 impl TargetResolution {
-    /// The surfaces of the files before the target.
+    /// What the files before the target contribute.
     pub fn surfaces(&self) -> &ProjectSurfaces {
         &self.surfaces
     }
 
-    /// The target's full walk.
+    /// The target file's name resolution, including names in expressions.
     pub fn target(&self) -> &ResolvedFile {
         &self.target
     }
 }
 
-/// The surfaces of `files[..index]` and the full walk of `files[index]`:
-/// what the full fold of `files` publishes at `index`, without the full
-/// walks of the files before it.
+/// Resolve names in `files[index]`. For example, to look up a name in the third
+/// file, pass the full list in compilation order and set `index` to 2. The
+/// resolver reads declarations from the first two files and resolves
+/// expressions in the third.
 ///
 /// # Panics
 ///
-/// Panics when `index >= files.len()`.
+/// Panics if `index >= files.len()`.
 pub fn resolve_target(
     files: &[ProjectFile],
     index: usize,

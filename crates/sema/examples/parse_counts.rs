@@ -1,30 +1,23 @@
-//! Deterministic per-phase counts for the parser's token pipeline over a
-//! corpus: lexing, the lexer-level diagnostic scans, the lex-filter, and the
-//! whole parse, each reported as retired instructions, heap allocations and
-//! bytes allocated, all per source byte, beside the wall time.
-//! `docs/token-pipeline-soa-plan.md` states each of its stages' gains in these
-//! units.
-//!
-//! Instruction and allocation counts, unlike wall time, barely move with
-//! machine load, so they are what a claimed gain is measured in; the wall time
-//! is printed for orientation only. Instructions come from the kernel's
-//! per-process counter (`proc_pid_rusage`, macOS only; elsewhere the column
-//! reads `n/a`). Allocations come from a counting wrapper around the system
-//! allocator. Each phase reports the minimum over `PARSE_COUNTS_REPS` runs
-//! (default 3).
-//!
-//! It lives in `borzoi-sema` rather than `borzoi-cst` because an example sees
-//! its crate's dev-dependencies, and `borzoi-cst`'s turn on the test-only
-//! `rowan-reference` feature, which runs a second tree builder inside every
-//! parse.
+//! Measure how much work the parser does per byte of F# source. Compare lexing,
+//! lexical diagnostics, indentation handling and a complete parse.
 //!
 //! ```sh
 //! nix develop -c cargo run --release -p borzoi-sema --example parse_counts
 //! ```
 //!
-//! * `BORZOI_CORPUS` (set by `nix develop`): the corpus root.
-//! * `PARSE_COUNTS_SUBDIR` (default `src`): the subtree of it to measure;
-//!   `.` measures the whole corpus.
+//! `nix develop` sets `BORZOI_CORPUS` to the corpus root. The example reads its
+//! `src` directory by default. Set `PARSE_COUNTS_SUBDIR=.` to include the whole
+//! corpus, or give it a directory relative to the root.
+//!
+//! Each row shows heap allocations, bytes allocated and retired instructions
+//! per source byte. Only macOS reports instructions. Other systems show `n/a`.
+//! The minimum of three runs is reported for each measurement. Set
+//! `PARSE_COUNTS_REPS` to change the number of runs. Use the counts for
+//! comparisons because elapsed time varies with machine load.
+//!
+//! This example runs in `borzoi-sema` because the parser crate's test
+//! dependencies enable `rowan-reference`, which would build a second tree
+//! during every parse.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashSet;

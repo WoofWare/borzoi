@@ -1,20 +1,15 @@
-//! The hash maps and sets sema builds.
+//! Hash maps and sets used by the resolver and type inference.
 //!
-//! Resolution and inference hash short keys at a high rate (names, name
-//! paths, text ranges, ids), and std's default SipHash-1-3 spends a tenth of
-//! the analysis's CPU doing it. `foldhash`'s fast hasher takes resolution
-//! over the compiler's own sources (`examples/phase_timings.rs`) about 10%
-//! faster, as fast as the unseeded FxHash.
+//! Create them with `default()` or `collect()`. The aliases use a different
+//! hasher from the standard library's default. Iteration order can change
+//! between runs, so sort entries before displaying or comparing their order.
 //!
-//! It keeps the two properties of std's `RandomState` that matter here. Each
-//! process draws a random seed, so a workspace cannot pick identifiers that
-//! all collide and make every lookup linear; and iteration order still varies
-//! from run to run, so no output can come to depend on it unnoticed.
+//! ```
+//! use borzoi_sema::hash::HashSet;
 //!
-//! Every map and set in the crate uses these aliases; mixing them with std's
-//! default-hashed types is a type error wherever the two meet. Build one with
-//! `default()` (or `collect`, `from_iter`), not `new()`, which std defines only
-//! for `RandomState`.
+//! let names: HashSet<_> = ["A", "B", "A"].into_iter().collect();
+//! assert_eq!(names.len(), 2);
+//! ```
 
 /// The hasher factory behind [`HashMap`] and [`HashSet`].
 pub type BuildHasher = foldhash::fast::RandomState;

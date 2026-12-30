@@ -1,5 +1,5 @@
-//! Pure extraction of the name occurrences a pattern contributes: the binders
-//! it introduces, and the or-pattern *aliases* that re-spell one of them.
+//! Find the names a pattern binds and the occurrences that repeat those
+//! bindings in an or-pattern.
 
 use crate::AssemblyEnv;
 use crate::def::{Def, DefKind};
@@ -8,73 +8,32 @@ use crate::names::{Name, NameTable};
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, LongIdentPat, Pat, SyntaxNode, SyntaxToken};
 
-/// The role a pattern plays where it appears, which fixes the [`DefKind`] of
-/// the names it introduces.
-///
-/// This is necessary because the pattern alone cannot tell you what it binds:
-/// the same `Named` pattern `x` is a *value* in `let x = …` but a *parameter*
-/// in `fun x -> …`. The caller, which knows the syntactic context, supplies
-/// the role.
+/// Where a pattern appears. The same `x` introduces a value in `let x = …` and
+/// a parameter in `fun x -> …`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinderRole {
-    /// The head pattern of a `let` (or module-level) value/function binding.
+    /// The pattern at the head of a `let` binding.
     Let,
-    /// A parameter pattern: a lambda argument, or a function-binding argument.
+    /// A parameter of a lambda or function.
     Param,
-    /// A refutable matching pattern that is not a parameter — a `match`
-    /// clause's pattern. Structurally identical to [`BinderRole::Param`]
-    /// (constructor heads are references; leaves bind), but its leaf binders
-    /// are [`DefKind::PatternLocal`] rather than [`DefKind::Parameter`].
+    /// A pattern such as a `match` clause. Its names become
+    /// [`DefKind::PatternLocal`] definitions.
     Pattern,
 }
 
-/// Every name occurrence `pat` contributes, in source order.
+/// List the names introduced by `pat` in source order. Pass the pattern's
+/// syntactic [`BinderRole`] and the environment you'll use to read the
+/// resulting definitions.
 ///
-/// Each is a [`PatternName::Binder`] except in an or-pattern, which binds one
-/// name **once**: the earliest alternative's occurrence binds and every later
-/// alternative's spelling of that name is a [`PatternName::Alias`] of it. That
-/// is also FCS's identity for an or-pattern, so a consumer that interns only the
-/// binders and records the aliases as uses agrees with the oracle by
-/// construction.
+/// - In `let f x = …`, `f` is the function and `x` is a parameter.
+/// - In `let (Some x) = …`, only `x` is bound. An uppercase name without arguments, such as `None`, can be [provisional](Def::provisional) until name resolution identifies a constructor or literal.
+/// - In `A x | B x`, the first `x` binds and the second is an [alias](PatternName::Alias) of that binding.
 ///
-/// `argument_expressions` names the ranges that only *look* like binders: a
-/// parameterised active pattern's arguments (`x` in `DivBy x n`) are
-/// expressions evaluated in the enclosing scope, and which of an application's
-/// arguments those are is an arity question this walk cannot answer. The caller
-/// — which has already run the split — supplies the answer, and or-pattern
-/// pairing skips them, so `DivBy x x | Any x` lines the two *payloads* up
-/// rather than pairing the right payload with the left's argument. Pass an
-/// empty set when you only want the occurrence ranges and not the pairing.
-///
-/// Pure and structural: it recurses through `Paren` / `Typed` (the type
-/// annotation contributes no binders) / `Tuple`, and `Wildcard` / `Const` /
-/// `Null` bind nothing.
-///
-/// A `LongIdent` head is read by two orthogonal facts: whether it is *applied*
-/// (has argument patterns) and whether it sits at the **direct** head of a
-/// `let` binding.
-///
-/// - **Applied at the direct `let` head** (`let f a b = …`): the
-///   function-binding form. The head identifier is the bound function
-///   ([`DefKind::Value`] with `is_function = true`) and each argument recurses
-///   as a [`BinderRole::Param`].
-/// - **Applied anywhere else** (`let (Some x) = …`, `fun (Some x) -> …`): a
-///   constructor / active-pattern *application*. The head is a reference, not a
-///   binder, so only the arguments bind — as values in a `let` deconstruction,
-///   as parameters under [`BinderRole::Param`].
-/// - **Nullary, single-segment** (`let Foo = …`, `let (X) = …`, `let X, y = …`,
-///   `fun X -> …`): the *maybe-var* reading (FCS's `mkSynPatMaybeVar`). The
-///   head binds — a value in `let` positions, a parameter under
-///   [`BinderRole::Param`]. Whether the name is *really* a nullary constructor
-///   / literal (e.g. `None`) is a resolution question, deferred: such a binder
-///   is provisional and Stage C drops it once the name resolves to a
-///   constructor.
-/// - **Nullary, multi-segment** (`A.B`): a qualified reference; binds nothing.
-///
-/// The remaining shapes are structural: it recurses through `Paren` / `Typed`
-/// (the type annotation contributes no binders) / `Tuple` / `As` (both
-/// operands of `p1 as p2` bind, in source order), and `Wildcard` / `Const` /
-/// `Null` bind nothing.
+/// For a parameterised active pattern, put the ranges of its argument
+/// expressions in `argument_expressions`. For example, in `DivBy x n`, `x` can
+/// refer to a value in the enclosing scope while `n` binds the result. Without
+/// that information, or-patterns can pair the wrong occurrences. Pass an empty
+/// set if you only need their ranges.
 pub fn pattern_names(
     pat: &Pat,
     role: BinderRole,
@@ -122,14 +81,8 @@ pub fn every_let_pattern_binder_name(root: &SyntaxNode, names: &NameTable) -> Ha
         .collect()
 }
 
-/// One name occurrence a pattern contributes.
-///
-/// Most patterns contribute only [`PatternName::Binder`]s — one per name they
-/// introduce. An *or*-pattern is the exception: `A v | B v` binds a single `v`,
-/// spelled twice, so only the first spelling is a binder and the second is an
-/// [`PatternName::Alias`] of it. Splitting the two here rather than returning a
-/// flat `Vec<Def>` is what stops a consumer from interning the same binding
-/// twice and giving one name two identities.
+/// A name in a pattern. An or-pattern can refer to one binding at several
+/// positions in the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatternName {
     /// A binding occurrence: this range *introduces* the name.
@@ -147,7 +100,7 @@ pub enum PatternName {
 }
 
 impl PatternName {
-    /// The ident-token range of this occurrence, whichever kind it is.
+    /// Byte range of this occurrence, including when it's an alias.
     pub fn range(&self) -> TextRange {
         match self {
             PatternName::Binder(def) => def.range,

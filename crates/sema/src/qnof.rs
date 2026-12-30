@@ -1,42 +1,15 @@
-//! Faithful port of FCS's `QualifiedNameOfFile` derivation — the key that
-//! pairs an `.fsi` signature file with the implementation it constrains
-//! (`docs/fsi-signature-restriction-plan.md`, §pairing).
-//!
-//! FCS derives the name in `ParseAndCheckInputs.fs`:
-//!
-//! - **module-headed file** (`QualFileNameOfImpls` / `QualFileNameOfSpecs`):
-//!   a file whose parse is exactly one `module M.N` fragment is named by the
-//!   dotted module path (`"M.N"`);
-//! - **anything else** (anonymous, namespace-headed, multi-fragment):
-//!   `CanonicalizeFilename` — the filename's last component, extension
-//!   chopped with .NET `Path` semantics, first character upper-cased with the
-//!   invariant *simple* (1:1) mapping;
-//! - then every input, in Compile order, is threaded through
-//!   `DeduplicateParsedInputModuleName`: per raw name, the first file from
-//!   each *directory* keeps (or, from the second directory on, suffixes
-//!   `___<count>` onto) the name, and later files from an already-seen
-//!   directory reuse that directory's deduped name. This is what pairs
-//!   `d1/Pair.fsi` with `d1/Pair.fs` while keeping a same-named
-//!   `d2/Extra.fs` a separate `M___2` fragment (probe X3).
-//!
-//! A mismatch here is not cosmetic: over-pairing suppresses an unrelated
-//! implementation's exports (under-resolution — sound but lossy), while
-//! under-pairing leaks signature-hidden exports (a wrong commit). The
-//! FCS-differential fixtures in `crates/sema/tests/all/resolve_signatures.rs`
-//! pin the port against observable pairing behaviour.
+//! Compute the file names F# uses when matching signatures to implementations.
+//! A wrong pairing can hide a declaration a later file needs, or expose
+//! something a signature hides.
 
 use std::path::{Component, Path, PathBuf};
 
 use crate::hash::HashMap;
 use crate::resolve::SourceFile;
 
-/// A file's FCS `QualifiedNameOfFile`: the deduplicated text (the pairing
-/// key — FCS's `qnameOrder` compares it ordinally) plus the raw
-/// pre-deduplication name (the implicit anonymous-module name a headerless
-/// file's contents live under — FCS's `ComputeAnonModuleName` uses the
-/// canonicalised stem; only the QNOF itself is deduplicated, and reversing
-/// the deduped text is ambiguous for a file genuinely named `Foo___2.fs`,
-/// codex round 4).
+/// The name F# assigns to a file in this project. Use [`Self::text`] to compare
+/// files for signature pairing. A file without a module header also has an
+/// implicit module name, which can differ from the pairing name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QualifiedNameOfFile {
     deduped: String,
@@ -44,7 +17,7 @@ pub struct QualifiedNameOfFile {
 }
 
 impl QualifiedNameOfFile {
-    /// The deduplicated name text — the sig ↔ impl pairing key.
+    /// Name used by [`crate::signature_partners`] to match files.
     pub fn text(&self) -> &str {
         &self.deduped
     }
@@ -79,14 +52,18 @@ impl QualifiedNameOfFile {
     }
 }
 
-/// Derive each file's [`QualifiedNameOfFile`], in Compile order. `files` and
-/// `paths` are parallel; the paths feed both the filename-derived case and
-/// the per-directory deduplication, so they should be the real (absolute)
-/// Compile-item paths.
+/// Compute file names for the whole project in compilation order. Pass the
+/// actual absolute path of each file in `paths` at the corresponding index.
+///
+/// A file with a single named module takes the module's dotted name. Other
+/// files use their filename without the extension, with the first character
+/// capitalised. Files with the same name in different directories get distinct
+/// pairing names. For example, `a/Pair.fsi` and `a/Pair.fs` can share `Pair`
+/// while `b/Pair.fs` gets `Pair___2`.
 ///
 /// # Panics
 ///
-/// Panics when `files` and `paths` have different lengths.
+/// Panics if `files` and `paths` have different lengths.
 pub fn qualified_names(files: &[SourceFile], paths: &[PathBuf]) -> Vec<QualifiedNameOfFile> {
     assert_eq!(
         files.len(),
@@ -101,7 +78,7 @@ pub fn qualified_names(files: &[SourceFile], paths: &[PathBuf]) -> Vec<Qualified
         .iter()
         .zip(paths)
         .map(|(file, path)| {
-            let raw = raw_name(file, path);
+            let raw = module_or_file_name(file, path);
             let dir = directory_key(path);
             let seen = dict.entry(raw.clone()).or_default();
             if let Some((_, deduped)) = seen.iter().find(|(d, _)| *d == dir) {
@@ -122,10 +99,10 @@ pub fn qualified_names(files: &[SourceFile], paths: &[PathBuf]) -> Vec<Qualified
         .collect()
 }
 
-/// The pre-deduplication name: the dotted module path for a module-headed
-/// file, else [`canonicalize_filename`]. (The `$fsx` script suffix is not
-/// modelled — Compile items are `.fs`/`.fsi`.)
-fn raw_name(file: &SourceFile, path: &Path) -> String {
+/// Use the dotted name of an explicit module, falling back to the file name for
+/// an anonymous module or namespace. Compilation inputs here are `.fs` or
+/// `.fsi` files, so F#'s `$fsx` script suffix doesn't apply.
+fn module_or_file_name(file: &SourceFile, path: &Path) -> String {
     match file.module_header_path() {
         Some(segments) => segments.join("."),
         None => canonicalize_filename(path),
@@ -141,16 +118,13 @@ fn canonicalize_filename(path: &Path) -> String {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    capitalize_first_invariant(&chop_extension(&basic))
+    capitalize_first_invariant(&strip_last_extension(&basic))
 }
 
-/// .NET-faithful extension chop of a bare filename (no directory part):
-/// `FileSystemUtils.chopExtension` — `"."` maps to the empty string; a name
-/// with no extension (per `hasExtensionWithValidate`: a trailing dot other
-/// than `"."`/`".."` counts, otherwise a dot with at least one character
-/// after it) is returned whole; otherwise everything from the last dot is
-/// dropped (`".gitignore"` → `""`, `"a.b.fs"` → `"a.b"`, `"foo."` → `"foo"`).
-fn chop_extension(basic: &str) -> String {
+/// Remove the last extension as F#'s `FileSystemUtils.chopExtension` does. For
+/// example, `a.b.fs` becomes `a.b`, `foo.` becomes `foo` and `.gitignore`
+/// becomes the empty string. Rust's `Path::file_stem` would keep `.gitignore`.
+fn strip_last_extension(basic: &str) -> String {
     if basic == "." {
         return String::new();
     }
