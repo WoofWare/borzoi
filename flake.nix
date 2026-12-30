@@ -245,9 +245,37 @@
               "CARGO_TARGET_${variable}_LINKER" = "rust-lld";
               "CARGO_TARGET_${variable}_RUSTFLAGS" = "-C link-self-contained=yes";
             };
+            # The toolchain's object files and static libraries for this target,
+            # by the library that they come from. The package contains a licence
+            # for each library that is linked into a program.
+            # `crates/generator/AGENTS.md` ("Updating Rust") says what to do if
+            # this list needs to change.
+            selfContained = map (file: "self-contained/${file}");
+            native = lib.concatLists (lib.attrValues
+              (lib.optionalAttrs (lib.hasSuffix "-musl" target) {
+                musl = selfContained [ "Scrt1.o" "crt1.o" "crti.o" "crtn.o" "libc.a" "rcrt1.o" ];
+                compiler-rt = selfContained [ "crtbegin.o" "crtbeginS.o" "crtend.o" "crtendS.o" ];
+                libunwind = selfContained [ "libunwind.a" ];
+              } // lib.optionalAttrs (target == "x86_64-unknown-linux-musl") {
+                # These are only linked into programs that are built with a
+                # sanitizer. Ours aren't, so the package has no licence for them.
+                sanitizers = map (name: "librustc-stable_rt.${name}.a") [ "asan" "lsan" "msan" "tsan" ];
+              }));
           in
           doggerelLib.buildPackage (args // {
             cargoArtifacts = doggerelLib.buildDepsOnly args;
+            preBuild = ''
+              directory=${toolchain}/lib/rustlib/${target}/lib
+              found=$(cd "$directory" && find -L . -name '*.[ao]' | sed 's|^\./||' | LC_ALL=C sort)
+              expected=${lib.escapeShellArg (lib.concatStringsSep "\n" (lib.sort lib.lessThan native))}
+              if [ "$found" != "$expected" ]; then
+                echo "The Rust toolchain has these object files and static libraries in $directory:"
+                echo "$found"
+                echo "but flake.nix expects these:"
+                echo "$expected"
+                exit 1
+              fi
+            '';
           });
 
         # The .NET SDK every dotnet-driven test shells out to. Pinned once

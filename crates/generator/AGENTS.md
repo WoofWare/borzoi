@@ -128,20 +128,37 @@ crates keep its name, which no project sees.
   project gets it from the NuGet package `WoofWare.Doggerel` (`package/`), or by importing the
   file directly. It passes `doggerel` the path of the manifest and nothing else about the
   project, so building a project generates the same files as running `doggerel` by hand.
-- **The package includes the licence notices of the crates in `Cargo.lock` that are linked into
-  `doggerel`, of the F# compiler, and of this repository.** The crates' notices are in
-  `package/THIRD-PARTY-NOTICES.txt`. The test `third_party_notices_are_up_to_date` generates the
-  expected text from `cargo tree`, and fails if a change to `Cargo.lock` means the file needs
-  updating.
-- **The package isn't ready to publish.** It doesn't include notices for the libraries that come
-  with the Rust toolchain, such as the standard library and musl (#2432). Until it does, the
-  project refuses to pack any version except the one that the tests use.
+- **The package includes the licence notices of everything that is linked into `doggerel`, of the
+  F# compiler, and of this repository.** `package/THIRD-PARTY-NOTICES.txt` covers the crates in
+  `Cargo.lock` and the Rust standard library. The test `third_party_notices_are_up_to_date`
+  generates the expected text from `cargo tree` and the toolchain's copy of the standard library's
+  source, and fails if the file needs updating. The Linux programs also contain musl and LLVM's
+  libunwind and compiler-rt, whose licences the toolchain doesn't include, so we keep copies of
+  them in `package/LICENSE-*`. "Updating Rust" below says how to update those.
 
 ## Changing the format
 
 A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
 places in `src/wire.rs`, an answer in `src/host.rs`, a place in the tests'
 `request_of`, and `SCHEMA` set to what the failing test names.
+
+## Updating Rust
+
+`third_party_notices_are_up_to_date` fails when the devshell's version of Rust changes, because
+`package/LICENSE-*` might then be out of date. To update them, find the new version's commit in
+`rust-lang/rust` (`rustc -vV` prints it). Then:
+
+1. `src/ci/docker/scripts/musl.sh` at that commit names the version of musl. `LICENSE-musl` is the
+   file `COPYRIGHT` from that release.
+2. `src/llvm-project` at that commit is a submodule, whose commit is in `rust-lang/llvm-project`.
+   `LICENSE-libunwind` and `LICENSE-compiler-rt` are `libunwind/LICENSE.TXT` and
+   `compiler-rt/LICENSE.TXT` from there.
+3. In `package.rs`, set `RUST_VERSION`, and the version of musl if it has changed. Then run the
+   test with `BORZOI_UPDATE_MANIFESTS=1` to update `THIRD-PARTY-NOTICES.txt`.
+4. On a Mac, run `nix build .#doggerel-linux-x64 .#doggerel-linux-arm64 .#doggerel-osx-arm64`. A
+   build fails if the toolchain has gained or lost an object file or a static library for that
+   target. If that happens, find out which library the file belongs to, and whether it is linked
+   into `doggerel`. Then update the list in `flake.nix` and the package's licences.
 
 ## Its tests
 
