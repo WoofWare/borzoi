@@ -103,6 +103,58 @@ impl fmt::Display for SourcePath {
     }
 }
 
+/// The longest package name that NuGet allows.
+const MAX_PACKAGE_BYTES: usize = 100;
+
+/// The name of a NuGet package, such as `WoofWare.Doggerel`. NuGet ignores the case of package
+/// names, but comparing two `PackageName`s doesn't.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PackageName(String);
+
+impl PackageName {
+    /// Validates a package name and preserves its spelling.
+    ///
+    /// Returns `None` if the name is longer than 100 bytes, or isn't a sequence of words separated
+    /// by a single `.` or `-`. A word contains one or more ASCII letters, digits and underscores.
+    /// NuGet also allows other letters, but we don't support them.
+    pub fn new(text: &str) -> Option<PackageName> {
+        let is_word = |word: &str| {
+            !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        let is_name = text.len() <= MAX_PACKAGE_BYTES && text.split(['.', '-']).all(is_word);
+        is_name.then(|| PackageName(text.to_owned()))
+    }
+
+    /// Returns the name exactly as supplied to [`Self::new`].
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PackageName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Where Doggerel finds a file that it reads. Only a generator can come from a package.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// The file at this path, relative to the manifest.
+    Path(SourcePath),
+    /// The generator in this NuGet package.
+    Package(PackageName),
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Source::Path(path) => write!(f, "{path}"),
+            Source::Package(name) => write!(f, "the package {name}"),
+        }
+    }
+}
+
 /// The name of the output directory or of a file in it. For example,
 /// `Generated/Types.fs` consists of two names, `Generated` and `Types.fs`.
 ///

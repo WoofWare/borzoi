@@ -8,19 +8,19 @@ use borzoi_cst::parser::FileKind;
 use borzoi_generator::{Declared, Module, NotAGenerator, Refusal, SourceFile, run};
 
 use crate::manifest::{Input, Manifest, Output};
-use crate::path::{OutputName, SourcePath};
+use crate::path::{OutputName, Source, SourcePath};
 
 /// A manifest and the bytes of its WebAssembly modules and source files.
 /// Pass these to [`generate()`] to produce the project's outputs.
 #[derive(Debug)]
 pub struct Contents<'m> {
     manifest: &'m Manifest,
-    files: BTreeMap<&'m SourcePath, Vec<u8>>,
+    files: BTreeMap<Source, Vec<u8>>,
 }
 
 impl<'m> Contents<'m> {
-    /// Calls `read` once per distinct path, even when several outputs use the
-    /// same generator or source file. Paths are relative to the manifest.
+    /// Calls `read` once per distinct [`Source`], even when several outputs use the
+    /// same generator or source file.
     ///
     /// If an input is itself an output, [`generate()`] supplies its contents.
     /// The callback never has to read a generated file.
@@ -28,25 +28,25 @@ impl<'m> Contents<'m> {
     /// # Errors
     ///
     /// If a read fails, we still try the remaining paths. For each file we
-    /// couldn't read, we return its path and the error from `read`.
+    /// couldn't read, we return its [`Source`] and the error from `read`.
     pub fn read<E>(
         manifest: &'m Manifest,
-        mut read: impl FnMut(&SourcePath) -> Result<Vec<u8>, E>,
-    ) -> Result<Contents<'m>, Vec<(&'m SourcePath, E)>> {
+        mut read: impl FnMut(&Source) -> Result<Vec<u8>, E>,
+    ) -> Result<Contents<'m>, Vec<(Source, E)>> {
         let mut files = BTreeMap::new();
         for output in manifest.outputs() {
-            files.insert(&output.generator, Vec::new());
+            files.insert(output.generator.clone(), Vec::new());
             for input in output.inputs.values() {
                 if let Input::Source(path) = input {
-                    files.insert(path, Vec::new());
+                    files.insert(Source::Path(path.clone()), Vec::new());
                 }
             }
         }
         let mut errors = Vec::new();
-        for (path, contents) in &mut files {
-            match read(path) {
+        for (source, contents) in &mut files {
+            match read(source) {
                 Ok(read) => *contents = read,
-                Err(error) => errors.push((*path, error)),
+                Err(error) => errors.push((source.clone(), error)),
             }
         }
         if errors.is_empty() {
@@ -62,8 +62,8 @@ impl<'m> Contents<'m> {
 pub struct Failure {
     /// The file name in the project's output directory.
     pub file: OutputName,
-    /// The path to the generator, relative to the manifest.
-    pub generator: SourcePath,
+    /// The generator, as named in the manifest.
+    pub generator: Source,
     /// Why generation failed for this file.
     pub why: Why,
 }
@@ -226,7 +226,7 @@ fn prepare_inputs(
             Input::Source(path) => {
                 let kind = fsharp_file_kind(path);
                 let kind = kind.ok_or_else(|| Why::NotFSharp(name.clone(), path.clone()))?;
-                let text = String::from_utf8(contents.files[path].clone());
+                let text = String::from_utf8(contents.files[&Source::Path(path.clone())].clone());
                 let text = text.map_err(|_| Why::NotUtf8(name.clone(), path.clone()))?;
                 SourceFile { text, kind }
             }

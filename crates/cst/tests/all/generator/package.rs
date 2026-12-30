@@ -126,6 +126,7 @@ fn pack() -> Packed {
         }
         succeeds("pack", &project, &arguments);
     }
+    pack_generator(&root);
     let devshell_packages =
         std::env::var_os("NUGET_PACKAGES").expect("run the tests under `nix develop`");
     for package in fs::read_dir(devshell_packages).unwrap() {
@@ -146,6 +147,28 @@ fn pack() -> Packed {
         root,
         _directory: directory,
     }
+}
+
+/// Packs `Some.Plugin`, a package that only contains a generator, next to `WoofWare.Doggerel`.
+fn pack_generator(root: &Path) {
+    let source = root.join("generator");
+    fs::create_dir_all(source.join("doggerel")).unwrap();
+    fs::write(source.join("doggerel/generator.wasm"), &*GENERATOR).unwrap();
+    let project = source.join("Some.Plugin.csproj");
+    fs::write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>\
+         <TargetFramework>netstandard2.0</TargetFramework>\
+         <IncludeBuildOutput>false</IncludeBuildOutput>\
+         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>\
+         </PropertyGroup>\n<ItemGroup>\
+         <None Include=\"doggerel/generator.wasm\" Pack=\"true\" PackagePath=\"doggerel/\" />\
+         </ItemGroup>\n</Project>\n",
+    )
+    .unwrap();
+    let output = format!("-p:PackageOutputPath={}", root.join("packages").display());
+    let version = format!("-p:Version={VERSION}");
+    succeeds("pack", &project, &[&output, &version]);
 }
 
 /// A project that references the package. `R.fs` is the generator's input, `Generated/Record.fs`
@@ -281,6 +304,50 @@ fn an_unsupported_platform_needs_doggerel_command() {
         &consumer.project(),
         &["--no-restore", elsewhere, &own],
     );
+}
+
+/// A project can get its generator from a NuGet package. A clean checkout builds, whether the
+/// project has one target framework or several, and `doggerel --check` then passes.
+#[test]
+fn a_generator_can_come_from_another_package() {
+    for frameworks in [ONE, THREE] {
+        let by_path = Consumer::new(frameworks);
+        succeeds("build", &by_path.project(), &[]);
+        let expected = fs::read(by_path.path("Generated/Record.fs")).unwrap();
+
+        let consumer = Consumer::new(frameworks);
+        fs::remove_file(consumer.path("g.wasm")).unwrap();
+        let replace = |file: &str, from: &str, to: &str| {
+            let old = fs::read_to_string(consumer.path(file)).unwrap();
+            let new = old.replace(from, to);
+            assert_ne!(old, new);
+            consumer.put(file, new.as_bytes());
+        };
+        replace(
+            "P.fsproj.doggerel.toml",
+            "\"g.wasm\"",
+            "{ package = \"Some.Plugin\" }",
+        );
+        let output = consumer.failed_build(&[]);
+        assert!(
+            output.contains("has not restored the package Some.Plugin"),
+            "{output}"
+        );
+
+        let reference = format!(
+            "<ItemGroup><PackageReference Include=\"Some.Plugin\" Version=\"{VERSION}\" \
+             PrivateAssets=\"all\" /></ItemGroup></Project>"
+        );
+        replace("P.fsproj", "</Project>", &reference);
+        succeeds("build", &consumer.project(), &[]);
+        let generated = fs::read(consumer.path("Generated/Record.fs")).unwrap();
+        assert!(generated == expected);
+        let check = borzoi_generate::execute(&borzoi_generate::Run {
+            check: true,
+            manifest: consumer.path("P.fsproj.doggerel.toml"),
+        });
+        assert_eq!(check, borzoi_generate::Done::default());
+    }
 }
 
 /// If a project sets `DoggerelCommand`, the build runs that program and not the package's.

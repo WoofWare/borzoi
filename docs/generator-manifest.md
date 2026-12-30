@@ -42,22 +42,60 @@ Of each `output`:
 | Key | What it is |
 | --- | --- |
 | `file` | What it is called, in `directory`. No two outputs are one file |
-| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`) |
+| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`). This is either the path of the module, or `{ package = "…" }` to use the generator from a NuGet package (see [below](#a-generator-from-a-package)) |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
 | `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
 
 ## Paths
 
-`generator` and `inputs` are paths, relative to the manifest. The parts of one are separated
-by `/`, and none is empty or `.`. It may start with `..`, any number of times, and holds `..`
-nowhere else. It holds no `\` and no control character. One longer than 1024 bytes is refused,
-and a system may not open one that is shorter. The systems this is for are Linux and macOS.
+`inputs` are paths, relative to the manifest, and so is `generator` unless it names a package. The
+parts of one are separated by `/`, and none is empty or `.`. It may start with `..`, any number of
+times, and holds `..` nowhere else. It holds no `\` and no control character. One longer than 1024
+bytes is refused, and a system may not open one that is shorter. The systems this is for are Linux
+and macOS.
 
 `directory` and `file` are names, and not paths: **every generated file is in one directory
 beside the manifest, and in none within it.** A name is made of ASCII letters and digits, `_`,
 `-` and `.`, does not start with `-` or `.`, and is of at most 255 bytes. A `file` ends in
 `.fs`. The names of two outputs differ by more than the case of a letter, since some systems
 take those to be one.
+
+## A generator from a package
+
+A generator can come from a NuGet package that the project references:
+
+```toml
+[[output]]
+file = "Json.fs"
+generator = { package = "Some.Plugin" }
+```
+
+The package must contain the generator at `doggerel/generator.wasm`, so a package can only
+contain one generator.
+
+The manifest doesn't say which version of the package to use. Doggerel uses the version that
+`dotnet restore` chose, which it reads from `obj/project.assets.json` in the project's directory.
+If you change the version in the project file and then run `doggerel` by hand, restore the
+project first. `dotnet build` does this for you.
+
+For Doggerel to find the package:
+
+- **The manifest must be named after the project.** The manifest of `Foo.fsproj` must be called
+  `Foo.fsproj.doggerel.toml`.
+- **The project must have been restored**, and its `obj` directory must be next to the project
+  file. Doggerel doesn't support projects that move `obj`, for example by setting
+  `BaseIntermediateOutputPath` or by using the artifacts output layout.
+- **The project must be the last one restored in its directory.** If two projects are in the same
+  directory, restoring one overwrites the `project.assets.json` of the other.
+- **The project must use the package**, either directly or because another package depends on it.
+  If the project has several target frameworks, they must all use the same version.
+
+If any of these isn't the case, Doggerel reports an error. There is one exception: if you move
+`obj` but the old directory is still next to the project, Doggerel can't tell that it's out of
+date, and uses the versions in it. Delete the old directory to avoid this.
+
+A package's name can contain ASCII letters, digits and `_`, with a single `.` or `-` between
+words, and can be at most 100 bytes long. As in NuGet, the case of the letters doesn't matter.
 
 ## An output made from another
 
