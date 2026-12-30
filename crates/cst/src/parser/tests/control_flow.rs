@@ -177,6 +177,142 @@ IMPL_FILE@0..10
     assert_lossless(source, &parse);
 }
 
+/// FCS's `recdExprCore: appExpr EQUALS …` shifts an `=` directly after a brace
+/// body's first `appExpr` into a record field binding, and raises FS0609 at
+/// the `=` when that `appExpr` is not a long identifier. The head is an
+/// application or a nested brace here.
+#[test]
+fn brace_body_app_expr_before_equals_is_a_field_binding_error() {
+    for (source, eq) in [
+        ("let x = seq { f x = b }\n", 18..19),
+        ("let x = seq { { a } = b }\n", 20..21),
+        ("let x = { f x = b }\n", 14..15),
+        ("let x = seq { f x = b; C = 1 }\n", 18..19),
+    ] {
+        let parse = parse(source);
+        let errors: Vec<_> = parse
+            .errors
+            .iter()
+            .map(|e| (e.message.as_str(), e.span.clone()))
+            .collect();
+        assert_eq!(
+            errors,
+            [("Field bindings must have the form 'id = expr;'", eq)],
+            "{source:?}",
+        );
+        assert_eq!(&source[parse.errors[0].span.clone()], "=");
+        assert_lossless(source, &parse);
+    }
+}
+
+/// A record's first field named by a long identifier with an operator or
+/// active-pattern segment, or rooted at `base`: FCS's `recdExprCore: appExpr
+/// EQUALS …` takes any `LongOrSingleIdent` as the name (`{ (+) = b }` is
+/// `Record [op_Addition = b]`). The name is a `LONG_IDENT` under the field.
+#[test]
+fn record_first_field_named_by_operator_or_base() {
+    use crate::syntax::{AstNode, Expr, ModuleDecl};
+    for (source, idents, active) in [
+        ("{ (+) = b }\n", &["+"][..], 0),
+        ("{ (*) = b }\n", &["*"][..], 0),
+        ("{ base.X = b }\n", &["base", "X"][..], 0),
+        ("{ M.(+) = b }\n", &["M", "+"][..], 0),
+        ("{ a.( * ) = b }\n", &["a", "*"][..], 0),
+        ("{ (|A|_|) = b }\n", &[][..], 1),
+        ("{ M.(|A|_|) = b; C = 1 }\n", &["M"][..], 1),
+    ] {
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        assert_lossless(source, &parse);
+        let file = crate::syntax::ImplFile::cast(parse.root.clone()).expect("ImplFile");
+        let module = file.modules().next().expect("module");
+        let ModuleDecl::Expr(expr_decl) = module.decls().next().expect("decl") else {
+            panic!("expected Expr decl");
+        };
+        let Some(Expr::Record(r)) = expr_decl.expr() else {
+            panic!(
+                "{source:?}: expected RecordExpr, got {:?}",
+                expr_decl.expr()
+            );
+        };
+        let field = r.fields().next().expect("a first field");
+        let name = field.field_name().expect("the field is named");
+        let texts: Vec<String> = name.idents().map(|t| t.text().to_string()).collect();
+        assert_eq!(texts, idents, "{source:?}");
+        assert_eq!(name.active_pat_names().count(), active, "{source:?}");
+        assert!(
+            matches!(field.value(), Some(Expr::Ident(_))),
+            "{source:?}: value is `b`, got {:?}",
+            field.value(),
+        );
+    }
+}
+
+/// Only a record's first field takes an operator name: FCS's later bindings
+/// are `recdBinding: pathOrUnderscore EQUALS …`, a plain path, which a bare
+/// `base` is not either.
+#[test]
+fn record_later_field_named_by_operator_is_an_error() {
+    for source in [
+        "{ a = 1; (+) = b }\n",
+        "{ r with (+) = b }\n",
+        "{ a = 1; base = b }\n",
+    ] {
+        let parse = parse(source);
+        assert!(!parse.errors.is_empty(), "{source:?}");
+        assert_lossless(source, &parse);
+    }
+}
+
+/// FS0609 changes no tree: the brace is the computation expression it is
+/// without the error, holding an equality.
+#[test]
+fn brace_body_field_binding_error_keeps_the_computation_expression() {
+    let source = "seq { f x = b; C = 1 }\n";
+    let parse = parse(source);
+    assert_eq!(parse.errors.len(), 1, "{:?}", parse.errors);
+    let kinds: Vec<SyntaxKind> = parse.root.descendants().map(|n| n.kind()).collect();
+    assert!(kinds.contains(&SyntaxKind::COMPUTATION_EXPR), "{kinds:?}");
+    assert!(!kinds.contains(&SyntaxKind::RECORD_EXPR), "{kinds:?}");
+    assert!(!kinds.contains(&SyntaxKind::RECORD_FIELD), "{kinds:?}");
+    assert_lossless(source, &parse);
+}
+
+/// An `=` that does not directly follow the brace body's first `appExpr` is an
+/// equality inside a computation expression, with no error.
+#[test]
+fn brace_body_equals_not_after_first_app_expr_stays_clean() {
+    for source in [
+        "let x = seq { a + c = b }\n",
+        "let x = seq { a; f x = b }\n",
+        "let x = seq { (f x) + c = b }\n",
+    ] {
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+    }
+}
+
+/// When something else in the brace reports an error, FS0609 is not added:
+/// FCS reports only the other error.
+#[test]
+fn brace_body_field_binding_error_yields_to_another_error() {
+    for source in [
+        "let x = seq { f x = let y }\n",
+        "let x = seq { f x = b; B = let y }\n",
+    ] {
+        let parse = parse(source);
+        assert!(!parse.errors.is_empty(), "{source:?}");
+        assert!(
+            parse
+                .errors
+                .iter()
+                .all(|e| !e.message.starts_with("Field bindings")),
+            "{source:?}: {:?}",
+            parse.errors,
+        );
+    }
+}
+
 /// Multi-field record `{ F = 1; G = 2 }` via the facade — `fields()` yields two
 /// `RecordField`s, each with a `field_name()` longident and a `value()`; no
 /// `copy_source()`.

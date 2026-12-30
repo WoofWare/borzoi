@@ -1206,19 +1206,10 @@ fn recover_rhs_leftovers_past_a_mismatched_closer_keep_a_later_module() {
     );
 }
 
-/// Every opener FCS's lex filter balances (`parenTokensBalance`,
-/// `LexFilter.fs:408-426`), left open in a block `let`'s right-hand side
-/// after an error, then a closer of each kind or none, then a later module or
-/// binding. FCS ends an open bracket at the lex filter's `*_COMING_SOON`
-/// tokens, not by the binding terminator's panic mode, so recovery that
-/// discards an RHS's leftovers must tell every opener and every mismatched
-/// closer apart. Each declaration FCS keeps that we lose is pinned in
-/// `tests/manifests/bracket_leftovers_grid.txt` and must be one `main`'s
-/// parser loses too (`bracket_leftovers_grid.base.txt`).
-#[test]
-fn recover_bracket_leftovers_grid_loses_no_declaration() {
-    use crate::common::recovery::{fcs_units, our_units};
-    use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV};
+/// The bracket-leftovers grid's cells: each opener left open in a block
+/// `let`'s right-hand side after an error, then each closer or none, then
+/// each follower, with its opener, closer and follower's label.
+pub fn bracket_leftover_cells() -> Vec<(String, &'static str, &'static str, &'static str)> {
     const OPENERS: &[&str] = &[
         "(",
         "[",
@@ -1245,29 +1236,50 @@ fn recover_bracket_leftovers_grid_loses_no_declaration() {
         ),
         ("binding", "\n    let x = 1\n    type T = int\n"),
     ];
-    let mut lost = Vec::new();
+    let mut out = Vec::new();
     for opener in OPENERS {
         for closer in CLOSERS {
             for (label, follower) in FOLLOWERS {
-                let src = format!(
-                    "module M\nmodule A =\n    let a = {opener} 0 else 1 {closer}{follower}let z = 3\n"
-                );
-                let json = {
-                    let mut tmp =
-                        tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
-                    std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
-                    crate::common::fcs_ast_batch(tmp.path())
-                };
-                let ours = our_units(&borzoi_cst::parser::parse(&src));
-                for unit in fcs_units(&json, &src) {
-                    let kept = ours
-                        .iter()
-                        .any(|o| o.key.start == unit.key.start && o.key.kind == unit.key.kind);
-                    if !kept {
-                        let name = src[unit.key.start..].lines().next().unwrap_or("");
-                        lost.push(format!("{opener} … {closer} | {label} | loses `{name}`"));
-                    }
-                }
+                out.push((
+                    format!("module M\nmodule A =\n    let a = {opener} 0 else 1 {closer}{follower}let z = 3\n"),
+                    *opener,
+                    *closer,
+                    *label,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Every opener FCS's lex filter balances (`parenTokensBalance`,
+/// `LexFilter.fs:408-426`), left open in a block `let`'s right-hand side
+/// after an error, then a closer of each kind or none, then a later module or
+/// binding. FCS ends an open bracket at the lex filter's `*_COMING_SOON`
+/// tokens, not by the binding terminator's panic mode, so recovery that
+/// discards an RHS's leftovers must tell every opener and every mismatched
+/// closer apart. Each declaration FCS keeps that we lose is pinned in
+/// `tests/manifests/bracket_leftovers_grid.txt` and must be one `main`'s
+/// parser loses too (`bracket_leftovers_grid.base.txt`).
+#[test]
+fn recover_bracket_leftovers_grid_loses_no_declaration() {
+    use crate::common::recovery::{fcs_units, our_units};
+    use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV};
+    let mut lost = Vec::new();
+    for (src, opener, closer, label) in bracket_leftover_cells() {
+        let json = {
+            let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+            std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
+            crate::common::fcs_ast_batch(tmp.path())
+        };
+        let ours = our_units(&borzoi_cst::parser::parse(&src));
+        for unit in fcs_units(&json, &src) {
+            let kept = ours
+                .iter()
+                .any(|o| o.key.start == unit.key.start && o.key.kind == unit.key.kind);
+            if !kept {
+                let name = src[unit.key.start..].lines().next().unwrap_or("");
+                lost.push(format!("{opener} … {closer} | {label} | loses `{name}`"));
             }
         }
     }

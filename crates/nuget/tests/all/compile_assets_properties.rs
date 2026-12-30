@@ -1,15 +1,11 @@
-//! Property tests for compile-asset selection, pure Rust side (no oracle).
+//! Check properties of compile assets without running NuGet.
 //!
-//! NuGet fidelity is `compile_assets_diff.rs`'s and `compile_assets_restore.rs`'
-//! job. These pin the oracle-independent invariants — the things that must hold
-//! of *any* answer we give, whatever the compatibility tables say — so a
-//! regression is caught even with the oracle unavailable.
+//! For example, reordering the files in a package must give the same
+//! selection or the same decision to decline. NuGet itself can pick a
+//! different folder when two folders tie, so we must detect those ties.
 //!
-//! The load-bearing one is order-independence. NuGet's own selection is *not*
-//! order-independent (it reads a hash dictionary, so a tie resolves by
-//! insertion order), and the entire justification for answering at all is that
-//! we decline precisely where that happens. Ours must therefore be a function
-//! of the file *set*, not the file list.
+//! `compile_assets_diff.rs` and `compile_assets_restore.rs` separately
+//! check which files NuGet picks.
 
 use borzoi_nuget::{
     AssetSelectionDecline, CompileAssets, NuGetFramework, PackageNuspec, parse_nuspec,
@@ -262,20 +258,15 @@ proptest! {
             return Ok(());
         };
 
-        let dropped = assets.items.len() - assets.assemblies().count();
-        let placeholders = assets
-            .items
-            .iter()
-            .filter(|item| item.ends_with("/_._"))
-            .count();
-        prop_assert_eq!(dropped, placeholders);
-        prop_assert!(assets.assemblies().all(|item| !item.ends_with("_._")));
+        let expected: Vec<_> = assets.items.iter()
+            .map(String::as_str)
+            .filter(|item| item.rsplit('/').next() != Some("_._"))
+            .collect();
+        prop_assert_eq!(assets.assemblies().collect::<Vec<_>>(), expected.as_slice());
 
-        // And the paths handed out resolve under the package directory.
         let package_dir = std::path::Path::new("/packages/pkg/1.0.0");
-        let resolved: Vec<_> = assets.assembly_paths(package_dir);
-        prop_assert_eq!(resolved.len(), assets.assemblies().count());
-        prop_assert!(resolved.iter().all(|path| path.starts_with(package_dir)));
+        let paths: Vec<_> = expected.iter().map(|item| package_dir.join(item)).collect();
+        prop_assert_eq!(assets.assembly_paths(package_dir), paths);
     }
 }
 
@@ -284,15 +275,22 @@ proptest! {
 #[test]
 fn compile_assets_accessors_agree() {
     let assets = CompileAssets {
-        items: vec!["lib/net8.0/_._".to_owned(), "lib/net8.0/A.dll".to_owned()],
+        items: vec![
+            "lib/net8.0/Beta.dll".to_owned(),
+            "lib/net8.0/_._".to_owned(),
+            "lib/net8.0/A.dll".to_owned(),
+        ],
     };
 
     assert_eq!(
         assets.assemblies().collect::<Vec<_>>(),
-        ["lib/net8.0/A.dll"]
+        ["lib/net8.0/Beta.dll", "lib/net8.0/A.dll"]
     );
     assert_eq!(
         assets.assembly_paths(std::path::Path::new("/pkg")),
-        [std::path::Path::new("/pkg/lib/net8.0/A.dll")]
+        [
+            std::path::Path::new("/pkg/lib/net8.0/Beta.dll"),
+            std::path::Path::new("/pkg/lib/net8.0/A.dll")
+        ]
     );
 }

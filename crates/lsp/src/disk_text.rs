@@ -1,12 +1,9 @@
-//! A file's text read from disk, as the document a client would hold for it.
+//! Keep the positions in a file the same whether the client has opened it or we read
+//! it from disk. Editors normally remove the leading UTF-8 byte-order mark, so we
+//! strip it from files read from disk too.
 //!
-//! Editors decode a leading UTF-8 byte-order mark away: the document VS Code
-//! or Neovim sends in `didOpen` has no U+FEFF, and FCS strips it too, so
-//! neither counts it as a column. A file the client has not opened is read
-//! from disk instead ([`crate::vfs::Vfs::disk_text`]), and must have
-//! the same positions as when it is open, so the mark is dropped. Text from
-//! `didOpen`/`didChange` is the client's own and is never touched: whatever it
-//! holds is what its positions count.
+//! Leave text from `didOpen` and `didChange` exactly as the client supplied it. Its
+//! positions count every character in that text.
 
 /// The UTF-8 byte-order mark.
 const BOM: char = '\u{feff}';
@@ -19,8 +16,8 @@ pub fn without_bom(mut text: String) -> String {
     text
 }
 
-/// `text` without a leading byte-order mark: the content two spellings of one
-/// document share, for comparing a buffer with what is on disk.
+/// Ignore a leading byte-order mark when comparing an open document with a file on
+/// disk.
 pub fn content(text: &str) -> &str {
     text.strip_prefix(BOM).unwrap_or(text)
 }

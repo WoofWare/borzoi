@@ -6,11 +6,14 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use proptest::prelude::*;
 
 use super::*;
+use crate::named::{Found, LeadsTo, Look};
+use crate::observed::host_fs;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
@@ -520,9 +523,10 @@ fn a_disk_read_drops_a_leading_mark() {
 }
 
 /// A watch event's hint makes the next read re-read, even in the same
-/// generation and behind an unchanged stamp.
+/// generation and behind an unchanged stamp, and unchanged text keeps its
+/// allocation.
 #[test]
-fn a_hint_forgets_what_was_read() {
+fn a_hint_reads_a_text_again() {
     let model = Rc::new(RefCell::new(Model::new(1)));
     let a = path(0);
     model.borrow_mut().write(&a, b"let a = 1\n");
@@ -532,8 +536,22 @@ fn a_hint_forgets_what_was_read() {
     // Rewritten behind an identical stamp, as a remote clock could.
     model.borrow_mut().files.get_mut(&a).unwrap().bytes = b"let b = 1\n".to_vec();
     assert_eq!(vfs.text_of(&a).as_deref(), Some("let a = 1\n"));
-    vfs.hint([Path::new("/w/./A.fs")]);
-    assert_eq!(vfs.text_of(&a).as_deref(), Some("let b = 1\n"));
+    let file = EntryId::of(&model.stat(&a).unwrap());
+    let named = Named::of([(
+        a.clone(),
+        Look {
+            entry: Found::Entry(file),
+            leads_to: LeadsTo::File(file),
+            holding: Found::Nothing,
+        },
+    )]);
+    vfs.hint(&named);
+    let reread = vfs.text_of(&a).unwrap();
+    assert_eq!(&*reread, "let b = 1\n");
+    vfs.hint(&named);
+    let opens = vfs.generation_counts().opens;
+    assert!(Arc::ptr_eq(&vfs.text_of(&a).unwrap(), &reread));
+    assert_eq!(vfs.generation_counts().opens, opens + 1);
 }
 
 /// A file open under two spellings reads the first-opened buffer, and
@@ -559,6 +577,31 @@ fn text_and_uri_agree_on_which_spelling_is_read() {
     assert_eq!(vfs.text_of(&path(0)).as_deref(), Some("let second = 2\n"));
     vfs.remove(&second);
     assert_eq!(vfs.buffer_uri(&path(0)), None);
+}
+
+/// A path is read as it is spelt: `A.fs/` is no file, whatever `A.fs` holds, and
+/// neither answers for the other, whichever a generation reads first.
+#[test]
+fn each_spelling_of_a_path_is_read_as_the_host_reads_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    std::fs::write(tmp.path().join("A.fs"), "module A").unwrap();
+    let spellings =
+        ["A.fs", "A.fs/", "A.fs/.", "/A.fs", "./A.fs"].map(|name| format!("{dir}/{name}"));
+    for first in &spellings {
+        for then in &spellings {
+            let mut vfs = Vfs::new();
+            vfs.begin_generation(Nanos(i128::MAX / 2));
+            for path in [first, then] {
+                let path = Path::new(path);
+                assert_eq!(
+                    vfs.disk_text(path).as_deref(),
+                    host_fs::read_to_string(path).ok().as_deref(),
+                    "{then} after {first}: {path:?}"
+                );
+            }
+        }
+    }
 }
 
 /// A buffer under another scheme whose path is a file's (a diff view's

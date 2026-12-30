@@ -609,7 +609,7 @@ pub fn lift_order_target(oracle: &mut Oracle) -> (String, bool) {
     let doc = borzoi_msbuild::document::parse(&text)
         .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
     let target = doc.descendants().find(|n| {
-        n.has_tag_name("Target")
+        (borzoi_msbuild::document::element_name(n) == "Target")
             && borzoi_msbuild::document::attribute(*n, "Name").as_deref()
                 == Some("FSharpSourceCodeCompileOrder")
     });
@@ -618,7 +618,7 @@ pub fn lift_order_target(oracle: &mut Oracle) -> (String, bool) {
     }
     let sources = doc
         .descendants()
-        .filter(|n| n.has_tag_name("Fsc"))
+        .filter(|n| borzoi_msbuild::document::element_name(n) == "Fsc")
         .find_map(|fsc| borzoi_msbuild::document::attribute(fsc, "Sources"))
         .unwrap_or_else(|| panic!("{} hands the compiler no Sources", path.display()));
     let gathered = format!(

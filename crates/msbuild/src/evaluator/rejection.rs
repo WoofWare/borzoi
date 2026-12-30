@@ -1,25 +1,16 @@
-//! What makes MSBuild reject the whole project, where the walk claims it:
-//! [`crate::ParsedProject::rejection`].
+//! Decide when to report that MSBuild will reject the project.
 //!
-//! A project MSBuild rejects has no value for anything, so nothing the walk
-//! publishes of one is wrong (#1779), and that MSBuild *may* reject a project is
-//! no reason to withdraw anything. The walk claims only a rejection that rests
-//! on no judgement of a value, for the error it puts on the `.fsproj`:
+//! For example, an unconditional import of a missing file prevents a build.
+//! If the import has a condition we couldn't evaluate, the file might never
+//! be needed. In that case we record the content we may have missed and
+//! leave [`crate::ParsedProject::rejection`] unset.
 //!
-//! - a file MSBuild loads breaks its loader's schema ([`judge_load_time`],
-//!   #888, #917);
-//! - an import MSBuild makes, whose path the walk names from certain values,
-//!   names no file ([`import_failure_is_certain`],
-//!   [`State::note_import_of_nothing`]).
-//!
-//! Each needs MSBuild to reach the construct for certain
-//! ([`reach_is_certain`]). [`State::into_project`] withdraws what it publishes
-//! of such a project.
-//!
-//! What may stand beside a construct MSBuild might reject is a doubt of its own,
-//! marked where it is met: an import whose path the walk cannot compute, or
-//! whose gate it cannot decide, may load a file it never saw
-//! ([`State::latch_walk_opaque`]).
+//! Check [`reach_is_certain`] before reporting either a violation of the
+//! loader's rules ([`judge_load_time`]) or a missing or empty import path
+//! ([`import_failure_is_certain`], [`State::note_import_of_nothing`]).
+//! [`State::into_project`] marks the results of a rejected project as
+//! unreliable. [`State::latch_walk_opaque`] records unseen content even when
+//! we can't establish a rejection.
 
 use std::ops::Range;
 use std::path::Path;

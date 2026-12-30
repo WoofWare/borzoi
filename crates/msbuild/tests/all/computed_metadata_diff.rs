@@ -1,15 +1,14 @@
-//! Computed item metadata, held to MSBuild certain-implies-exact where the walk
-//! reads a metadatum by value: the `<PackageReference>` and
-//! `<ProjectReference>` metadata it publishes.
+//! Check the metadata Borzoi reports for `<PackageReference>` and
+//! `<ProjectReference>` against MSBuild. Even spaces at either end of a
+//! value count. MSBuild keeps them after it expands property references.
 //!
-//! MSBuild keeps a metadatum as its text expands, padding included, so every
-//! value the walk publishes must be the one MSBuild holds, exactly. The grid
-//! writes each metadatum the walk publishes with every text of [`TEXTS`], and
-//! reading a property that holds each hostile value
-//! (`borzoi_oracle_harness::hostile`), as an attribute, as an element, and as an
-//! element that overrides an attribute. `CompileOrder` and the generic item tables
-//! have graders of their own (`fsproj_compile_order_generative_diff`,
-//! `fsproj_generic_items_generative_diff`).
+//! For each metadata field, try each string in [`TEXTS`] and a reference
+//! to a property holding each value from `borzoi_oracle_harness::hostile`.
+//! Write each as an attribute, a child element, and a child element that
+//! overrides an attribute. Every value Borzoi reports must match exactly.
+//!
+//! `fsproj_compile_order_generative_diff` checks `CompileOrder`, and
+//! `fsproj_generic_items_generative_diff` checks the generic item tables.
 
 use crate::common;
 
@@ -83,13 +82,25 @@ const PACKAGE: &[&str] = &[
     "PrivateAssets",
 ];
 
-/// The metadata a `<ProjectReference>` publishes.
-const REFERENCE: &[&str] = &[
-    "ReferenceOutputAssembly",
-    "IncludeAssets",
-    "ExcludeAssets",
-    "PrivateAssets",
-];
+/// The metadata a `<ProjectReference>` publishes, as the item lists them
+/// (`ResolvedItem::published_metadata`), so none it publishes is left out.
+fn reference_metadata() -> Vec<&'static str> {
+    let item = borzoi_msbuild::ResolvedItem {
+        kind: borzoi_msbuild::ItemKind::ProjectReference,
+        include: PathBuf::new(),
+        reference_output_assembly: ItemMetadataValue::ABSENT,
+        exclude_assets: ItemMetadataValue::ABSENT,
+        include_assets: ItemMetadataValue::ABSENT,
+        private_assets: ItemMetadataValue::ABSENT,
+        output_item_type: ItemMetadataValue::ABSENT,
+        unmodelled_reference_metadata: false,
+        span: 0..0,
+    };
+    item.published_metadata()
+        .iter()
+        .map(|(name, _)| *name)
+        .collect()
+}
 
 /// What the walk publishes of the metadatum `name` of the project's one item of
 /// `item_type`: `None` where it claims nothing, else the value, an absent and
@@ -114,12 +125,9 @@ fn published(parsed: &ParsedProject, item_type: &str, name: &str) -> Option<Opti
     }
     let (_, references) = common::reference_claim(parsed);
     let reference = references.first()?;
-    let value = match name {
-        "ReferenceOutputAssembly" => &reference.reference_output_assembly,
-        "IncludeAssets" => &reference.include_assets,
-        "ExcludeAssets" => &reference.exclude_assets,
-        "PrivateAssets" => &reference.private_assets,
-        other => unreachable!("{other}"),
+    let published = reference.published_metadata();
+    let Some((_, value)) = published.iter().find(|(published, _)| *published == name) else {
+        unreachable!("{name}")
     };
     match value {
         ItemMetadataValue::Known(value) => Some(value.clone().filter(|value| !value.is_empty())),
@@ -235,7 +243,11 @@ fn published_metadata_are_msbuilds_or_declined() {
     let metadata: Vec<(&str, &str)> = PACKAGE
         .iter()
         .map(|name| ("PackageReference", *name))
-        .chain(REFERENCE.iter().map(|name| ("ProjectReference", *name)))
+        .chain(
+            reference_metadata()
+                .into_iter()
+                .map(|name| ("ProjectReference", name)),
+        )
         .collect();
     let hostile_values = value::alphabet()
         .entries()

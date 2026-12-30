@@ -1,55 +1,34 @@
-//! The unwind tables of a Mach-O image, read for one fault: an entry that
-//! sends the unwinder to the wrong place in the DWARF table.
+//! Diagnose a linker error that can crash a test while it handles a panic.
 //!
-//! A Mach-O image carries two unwind tables. `__TEXT,__unwind_info` (compact
-//! unwind) gives each function 32 bits, and `__TEXT,__eh_frame` holds a DWARF
-//! FDE for each function those bits cannot describe. The compact entry of
-//! such a function is in DWARF mode, and its low 24 bits are the offset of
-//! the function's FDE in `__eh_frame`: libunwind starts reading there. An
-//! offset of zero names no place, and libunwind then scans the section from
-//! its start.
+//! On macOS, a large arm64 test binary can crash with `SIGSEGV` inside
+//! `libunwind`. Which test crashes can change when you rebuild. Run
+//! `cargo test -p <crate> --test all this_binary_unwinds` on its own to
+//! check the binary, especially if another test crashes before this one runs.
+//! [`assert_this_binary_unwinds`] checks the running executable. To check
+//! an image you already have in memory, use [`dwarf_entries`].
 //!
-//! So an FDE more than 16 MiB into `__eh_frame` has no offset that fits. A
-//! linker has to write zero for it: LLVM's lld does, and Apple's own linker
-//! does with a warning. ld64 through 956.6, the linker of nixpkgs' Darwin
-//! toolchain, writes the offset's low 24 bits instead, with no range check.
-//! libunwind then reads from the wrong place. Mostly that is the middle of a
-//! record, which reads as nonsense, and libunwind falls back to the scan from
-//! the start. Sometimes the nonsense passes for an FDE that covers the
-//! function, and libunwind runs the unwind program it finds there: a panic
-//! that unwinds through the function dies of `SIGSEGV` inside libunwind, or
-//! unwinds by rules that are not the function's. Which functions those are
-//! moves with every change to the image's layout.
+//! # What the check detects
 //!
-//! rustc makes this reachable on `aarch64-apple-darwin`. It asks for
-//! asynchronous unwind tables, whose epilogue rules compact unwind cannot
-//! hold, so nearly every function of an unoptimised build has an FDE, and the
-//! `__eh_frame` of a large test binary passes 16 MiB.
+//! The unwinder needs rules for restoring the caller's stack frame. For
+//! some functions, the compact unwind table points to a frame description
+//! entry (FDE) in the DWARF section `__eh_frame`. An FDE can share settings
+//! with other functions through a common information entry (CIE).
 //!
-//! [`dwarf_entries`] reads the two tables and returns every DWARF-mode entry
-//! whose offset is neither zero nor the start of its own function's FDE.
-//! [`assert_this_binary_unwinds`] is the check a test binary runs on itself:
-//! on the image it is running, as dyld mapped it, so no file is read that a
-//! build could have replaced since the process started.
+//! The pointer is a 24-bit offset. A large debug build can put an FDE
+//! 16 MiB or more into the section, beyond that range. The linker should
+//! write zero so the unwinder searches the section. Versions of ld64 through
+//! 956.6 write the low 24 bits instead. If those bits point into an unrelated
+//! record, the unwinder can apply the wrong rules.
 //!
-//! Not claimed:
-//!
-//! - That the check speaks before the fault does. It is a test among the
-//!   binary's tests, and one of the others can catch a panic and die first,
-//!   leaving a bare `SIGSEGV`. Run alone
-//!   (`cargo test -p <crate> --test all this_binary_unwinds`) it is the only
-//!   test, and names the cause.
-//! - That an entry with no offset has an FDE for the scan to find. Linkers
-//!   merge neighbouring entries of one encoding, so such an entry may stand
-//!   for several functions, which the compact table no longer tells apart.
-//! - Anything of a binary that does not run the check: a crate's unit-test
-//!   binary, or a test target outside `tests/all`.
+//! This check reports nonzero offsets that don't point to the expected
+//! FDE. It doesn't establish that a search from offset zero will succeed.
+//! It covers only the binary that runs it.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Write;
 
-/// The most a compact unwind entry's offset field holds.
+/// Largest byte offset the compact unwind table can store.
 pub const LARGEST_OFFSET: u32 = 0x00FF_FFFF;
 
 const MH_MAGIC_64: u32 = 0xFEED_FACF;
@@ -62,37 +41,34 @@ const MODE_DWARF: u32 = 0x0300_0000;
 const SECOND_LEVEL_REGULAR: u32 = 2;
 const SECOND_LEVEL_COMPRESSED: u32 = 3;
 
-/// Why an image's unwind tables were not read.
+/// Why [`dwarf_entries`] could not read the unwind tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreadable {
     /// Not a 64-bit little-endian Mach-O file.
     NotMachO64 { magic: u32 },
-    /// A Mach-O file for a processor whose compact encodings this does not
-    /// know.
+    /// The reader only supports arm64 unwind encodings.
     NotArm64 { cputype: u32 },
-    /// The image ends before something it says it holds.
+    /// The image ends before the requested data.
     CutShort { what: &'static str, at: u64 },
     /// It has no `__TEXT` segment.
     NoTextSegment,
-    /// Its `__TEXT` segment does not start the file, so the header and the
-    /// load commands are not the segment's first bytes.
+    /// The `__TEXT` segment starts after the beginning of the file.
     TextNotFirst { file_offset: u64 },
     /// It has no `__TEXT,__unwind_info` section.
     NoCompactUnwind,
     /// `__unwind_info` is not version 1.
     CompactUnwindVersion(u32),
-    /// A second-level page of a kind that is neither regular nor compressed.
+    /// The second-level page has an unsupported format.
     PageKind(u32),
     /// A compressed entry names an encoding its page does not list.
     NoSuchEncoding { index: u32 },
-    /// An FDE names, as its CIE, a place where no CIE starts.
+    /// The FDE refers to a location where no CIE starts.
     NoSuchCie { fde: u64 },
-    /// A CIE gives its FDEs' addresses an encoding this does not read.
+    /// The CIE specifies an unsupported address encoding.
     PointerEncoding { cie: u64, encoding: u8 },
-    /// A CIE this cannot read as far as its FDEs' address encoding.
+    /// The reader could not determine the address encoding from the CIE.
     Cie { cie: u64, what: &'static str },
-    /// A record of `__eh_frame` in the 64-bit form, which no section under
-    /// 4 GiB needs.
+    /// The reader does not support 64-bit record lengths in `__eh_frame`.
     LongRecord { at: u64 },
 }
 
@@ -104,16 +80,18 @@ impl fmt::Display for Unreadable {
             }
             Unreadable::NotArm64 { cputype } => write!(
                 f,
-                "a Mach-O file for processor type {cputype:#x}, and only arm64's unwind \
-                 encodings are known here"
+                "unsupported Mach-O processor type {cputype:#x}. Expected arm64"
             ),
             Unreadable::CutShort { what, at } => {
-                write!(f, "{what} ends before what it holds at {at:#x}")
+                write!(
+                    f,
+                    "{what} ends before the data at offset {at:#x} is complete"
+                )
             }
             Unreadable::NoTextSegment => write!(f, "no __TEXT segment"),
             Unreadable::TextNotFirst { file_offset } => write!(
                 f,
-                "a __TEXT segment at {file_offset:#x} of its file, not at its start"
+                "expected __TEXT at the start of the file, found it at {file_offset:#x}"
             ),
             Unreadable::NoCompactUnwind => write!(f, "no __TEXT,__unwind_info section"),
             Unreadable::CompactUnwindVersion(version) => {
@@ -124,16 +102,15 @@ impl fmt::Display for Unreadable {
             }
             Unreadable::NoSuchEncoding { index } => write!(
                 f,
-                "a compressed entry of __unwind_info names encoding {index}, which its page \
-                 does not list"
+                "encoding {index} is missing from the compressed page in __unwind_info"
             ),
             Unreadable::NoSuchCie { fde } => write!(
                 f,
-                "the FDE at {fde:#x} of __eh_frame names a CIE that is not there"
+                "the FDE at offset {fde:#x} in __eh_frame refers to a missing CIE"
             ),
             Unreadable::PointerEncoding { cie, encoding } => write!(
                 f,
-                "the CIE at {cie:#x} of __eh_frame encodes addresses as {encoding:#x}"
+                "the CIE at offset {cie:#x} in __eh_frame uses unsupported address encoding {encoding:#x}"
             ),
             Unreadable::Cie { cie, what } => {
                 write!(f, "the CIE at {cie:#x} of __eh_frame has {what}")
@@ -145,53 +122,48 @@ impl fmt::Display for Unreadable {
     }
 }
 
-/// A DWARF-mode entry whose offset is not where its function's FDE starts.
+/// A compact unwind entry with an incorrect nonzero offset into `__eh_frame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Misdirected {
     /// The function's address.
     pub function: u64,
-    /// The offset in `__eh_frame` the entry names.
+    /// The offset stored in the compact entry.
     pub named: u32,
-    /// The offset in `__eh_frame` of the FDE that starts at the function, if
-    /// there is one.
+    /// The actual offset of the function's FDE, if the reader found one.
     pub fde: Option<u64>,
 }
 
-/// What an image's compact unwind table says of the functions it leaves to
-/// the DWARF table.
+/// Results of checking the compact unwind table against `__eh_frame`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DwarfEntries {
-    /// The compact unwind table's entries, of every mode.
+    /// Total number of compact unwind entries, including all encoding modes.
     pub entries: usize,
-    /// The DWARF-mode entries that name the start of their function's FDE.
+    /// Number of DWARF entries that point to the correct FDE.
     pub by_offset: usize,
-    /// The DWARF-mode entries that name no place: offset zero, from which
-    /// the unwinder scans the whole table.
+    /// Number with a zero offset, which tells the unwinder to search.
     pub by_scan: usize,
-    /// The DWARF-mode entries that name any other place, by address.
+    /// Entries with incorrect offsets, sorted by function address.
     pub misdirected: Vec<Misdirected>,
     /// The size of `__eh_frame`, zero when the image has none.
     pub eh_frame_len: u64,
 }
 
 impl DwarfEntries {
-    /// What is wrong with these entries for an unwinder, if anything, in
-    /// words that name the cause.
+    /// Return a diagnostic with the first incorrect offset and advice on
+    /// relinking the binary. Returns `None` if all nonzero offsets match.
     pub fn fault(&self) -> Option<String> {
         let example = self.misdirected.first()?;
         let own = match example.fde {
             Some(fde) => format!("its FDE is at {fde:#x}"),
-            None => "no FDE starts at it".to_owned(),
+            None => "the function has no matching FDE".to_owned(),
         };
         Some(format!(
-            "{} of the {} functions whose unwind information is in __eh_frame have a compact \
-             unwind entry that names the wrong place in it (the function at {:#x}: the entry \
-             names {:#x}, and {own}). __eh_frame is {:#x} bytes and an entry's offset holds 24 \
-             bits ({LARGEST_OFFSET:#x}): a linker has to leave out an offset past that, and ld64 \
-             through 956.6 writes its low 24 bits instead. A panic that unwinds through such a \
-             function can die of SIGSEGV inside libunwind, so a test that catches a panic \
-             passes or dies with the binary's layout. Link with a linker that leaves the offset \
-             out: LLVM's lld, which the devshell links with, or Apple's own.",
+            "Incorrect offsets affect {} of {} DWARF entries in the compact unwind table. \
+             For the function at {:#x}, the entry points to {:#x}, and {own}. \
+             This can cause a SIGSEGV inside libunwind during a panic. \
+             __eh_frame is {:#x} bytes. Offsets larger than {LARGEST_OFFSET:#x} \
+             need more than 24 bits. ld64 through 956.6 truncates them. \
+             Relink with LLVM's lld (used in the dev shell) or Apple's linker.",
             self.misdirected.len(),
             self.misdirected.len() + self.by_offset + self.by_scan,
             example.function,
@@ -304,10 +276,8 @@ fn segments(image: Bytes<'_>) -> Result<Vec<u64>, Unreadable> {
     Ok(segments)
 }
 
-/// How many bytes of its file the image's `__TEXT` segment is. The segment
-/// starts the file, so those bytes begin with the header and the load
-/// commands, and hold every `__TEXT` section at the offset its header gives.
-/// Only a loaded image is measured so, and only macOS loads one.
+/// Read the size of the loaded image's `__TEXT` segment. The file must
+/// start with this segment so we can read its header and load commands.
 #[cfg(any(target_os = "macos", test))]
 fn text_segment_len(image: Bytes<'_>) -> Result<u64, Unreadable> {
     for segment in segments(image)? {
@@ -324,8 +294,7 @@ fn text_segment_len(image: Bytes<'_>) -> Result<u64, Unreadable> {
     Err(Unreadable::NoTextSegment)
 }
 
-/// The image's first `__TEXT` section of each of the two names, where it has
-/// one.
+/// Find the first `__TEXT` section matching each requested name.
 fn text_sections(image: Bytes<'_>, names: [&[u8]; 2]) -> Result<[Option<Section>; 2], Unreadable> {
     let mut found = [None, None];
     for segment in segments(image)? {
@@ -407,9 +376,7 @@ fn compact_entries(table: Bytes<'_>, image_base: u64) -> Result<Vec<(u64, u32)>,
     Ok(entries)
 }
 
-/// The size of a pointer in the DWARF encoding (`DW_EH_PE_*`) `encoding`,
-/// whose low four bits are the format: an absolute pointer, or four or eight
-/// bytes signed or not.
+/// Size in bytes of a pointer with this DWARF encoding, if supported.
 fn encoded_len(encoding: u8) -> Option<u64> {
     match encoding & 0x0F {
         0x00 | 0x04 | 0x0C => Some(8),
@@ -418,8 +385,7 @@ fn encoded_len(encoding: u8) -> Option<u64> {
     }
 }
 
-/// The address encoded at `at`, a field whose own address is
-/// `address_of_field`: absolute, or relative to the field.
+/// Read an absolute address or one relative to `address_of_field`.
 fn encoded_address(
     section: Bytes<'_>,
     at: u64,
@@ -442,8 +408,8 @@ fn encoded_address(
     }
 }
 
-/// The encoding the CIE at `cie`, whose fields after its id start at `body`,
-/// gives the addresses of its FDEs.
+/// Read the address encoding that the CIE at `cie` specifies for its
+/// FDEs. Pass the offset after the CIE identifier as `body`.
 fn fde_address_encoding(section: Bytes<'_>, cie: u64, body: u64) -> Result<u8, Unreadable> {
     // A version, the augmentation string, the code and data alignment
     // factors, and the return address register (a byte in version 1, a
@@ -503,8 +469,8 @@ fn fde_address_encoding(section: Bytes<'_>, cie: u64, body: u64) -> Result<u8, U
     Ok(0x00)
 }
 
-/// Every FDE of `__eh_frame`: the address its function starts at, to the
-/// FDE's offset in the section. Of two FDEs for one address, the first.
+/// Map each function's starting address to the offset of its first
+/// FDE in `__eh_frame`.
 fn fde_offsets(section: Bytes<'_>, section_address: u64) -> Result<HashMap<u64, u64>, Unreadable> {
     let len = section.bytes.len() as u64;
     let mut encodings: HashMap<u64, u8> = HashMap::new();
@@ -537,9 +503,15 @@ fn fde_offsets(section: Bytes<'_>, section_address: u64) -> Result<HashMap<u64, 
     Ok(by_function)
 }
 
-/// What the compact unwind table of the Mach-O `image` says of the functions
-/// it leaves to the DWARF table. `image` is a Mach-O file, or as much of one
-/// as its `__TEXT` segment: the tables are that segment's.
+/// Check nonzero DWARF offsets in the compact unwind table of a 64-bit
+/// little-endian arm64 Mach-O image. Pass the whole file or just the
+/// initial `__TEXT` segment, including the Mach-O header.
+///
+/// # Errors
+///
+/// Returns [`Unreadable`] if the reader can't interpret the image or its
+/// tables. If it can read them, check [`DwarfEntries::fault`] for incorrect
+/// offsets.
 pub fn dwarf_entries(image: &[u8]) -> Result<DwarfEntries, Unreadable> {
     let image = Bytes {
         bytes: image,
@@ -568,6 +540,9 @@ pub fn dwarf_entries(image: &[u8]) -> Result<DwarfEntries, Unreadable> {
         }
         let named = encoding & LARGEST_OFFSET;
         let fde = fdes.get(&function).copied();
+        // Linkers can merge adjacent entries with identical encodings.
+        // With a zero offset we can't tell which individual functions
+        // would need to find their FDE by scanning.
         if named == 0 {
             read.by_scan += 1;
         } else if fde == Some(u64::from(named)) {
@@ -584,18 +559,15 @@ pub fn dwarf_entries(image: &[u8]) -> Result<DwarfEntries, Unreadable> {
     Ok(read)
 }
 
-/// What is wrong for an unwinder with the unwind tables of the Mach-O
-/// `image`, if anything. Panics on an image it cannot read, or one whose
-/// compact unwind table is empty, which no test binary's is.
-fn fault_of(image: &[u8]) -> Option<String> {
+/// Diagnose incorrect offsets in a test binary. Panic if the tables
+/// are unreadable or the compact table is empty.
+fn diagnose_test_image(image: &[u8]) -> Option<String> {
     let read = dwarf_entries(image).unwrap_or_else(|e| panic!("the unwind tables: {e}"));
     assert!(read.entries > 0, "an empty compact unwind table");
     read.fault()
 }
 
-/// The `__TEXT` segment of the executable this process runs, as dyld mapped
-/// it: the first bytes of the file the process was started from, as they
-/// were then.
+/// Return the running executable's `__TEXT` segment as mapped by dyld.
 #[cfg(target_os = "macos")]
 fn loaded_text() -> Option<&'static [u8]> {
     unsafe extern "C" {
@@ -603,6 +575,8 @@ fn loaded_text() -> Option<&'static [u8]> {
         /// in each executable it writes (`<mach-o/ldsyms.h>`).
         static _mh_execute_header: u8;
     }
+    // Another build can replace the executable on disk after this
+    // test starts. Inspect the image actually running in this process.
     let header = &raw const _mh_execute_header;
     let loaded = |len: u64| {
         let len = usize::try_from(len).expect("a segment's length fits a usize");
@@ -629,18 +603,19 @@ fn loaded_text() -> Option<&'static [u8]> {
     None
 }
 
-/// Panics unless the binary this process runs is one a panic can unwind
-/// through: on macOS, unless no entry of its compact unwind table sends the
-/// unwinder to the wrong place in `__eh_frame` (the module says how one comes
-/// to). Elsewhere it checks nothing: the fault is Mach-O's.
+/// Check the running test binary for incorrect DWARF offsets on macOS.
+/// Does nothing on other platforms.
+///
+/// # Panics
+///
+/// Panics if the reader finds an incorrect offset, can't read the
+/// tables, or finds an empty compact table.
 pub fn assert_this_binary_unwinds() {
-    let Some(fault) = loaded_text().and_then(fault_of) else {
+    let Some(fault) = loaded_text().and_then(diagnose_test_image) else {
         return;
     };
-    // The panic below unwinds through the binary just found wanting, and may
-    // be the one that dies. So the cause goes first to the process's own
-    // stderr, which the test harness does not capture and so cannot lose
-    // with the process.
+    // This panic could itself crash while unwinding. Write directly to
+    // stderr first so the message survives a crash during test capture.
     let _ = writeln!(std::io::stderr().lock(), "this test binary: {fault}");
     panic!("{fault}");
 }

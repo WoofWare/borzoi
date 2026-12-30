@@ -1,36 +1,22 @@
-//! Exhaustive framework differential against `NuGet.Frameworks`, enumerating
-//! a large cross-product of canonical TFMs rather than a hand-picked zoo.
-//! This exists because the hand-curated `framework_diff.rs` corpus, however
-//! broad, only tests what someone thought to list — and code review kept
-//! surfacing legacy-TFM gaps it missed (portable-versioned names, `.NETCore`,
-//! WinRT/UAP nuances, CompactFramework). This test front-loads that
-//! discovery: it sweeps the whole canonical space in one pass.
+//! Check combinations of framework names, versions, platforms and
+//! profiles against NuGet.
 //!
-//! It encodes the resolver's **correctness envelope** precisely:
+//! A name is canonical when NuGet prints it back unchanged, ignoring
+//! case. We check parsing for every canonical name in the generated set
+//! whose platform name, if present, uses only ASCII letters.
 //!
-//! - **Parse** must be *exact* on every canonical input (an input equal to
-//!   its own `GetShortFolderName`, minus the documented platform-grammar
-//!   deviation). Zero tolerance, all frameworks.
-//! - **Compatibility** must be *exact in both directions* — never
-//!   over-resolve (a false positive selects an incompatible asset:
-//!   corruption) and never under-resolve (skips a valid asset) — whenever
-//!   the **project** is a *live* framework: `.NETFramework`, `.NETCoreApp`
-//!   (including its net5.0+ platform TFMs), or `.NETStandard`. These are
-//!   the only frameworks an F# project targets, and they resolve exactly.
-//! - When the project is a *dead* framework (Windows Phone, Silverlight,
-//!   WinRT, UAP, `.NETPlatform`/dotnet, DNX/ASP.NET, `.NETCore`, old
-//!   Xamarin…) compatibility may diverge either way — those frameworks are
-//!   never resolved against, and their byzantine legacy compat graph is
-//!   deliberately left unmodelled rather than reverse-engineered. A
-//!   broadened proactive sweep confirmed the split: every over- or
-//!   under-resolution falls on a dead *project*; no live project diverges.
+//! For each concrete framework the offline resolver accepts as a project
+//! target, check every concrete candidate in that set. The resolver must
+//! accept every library NuGet would allow and reject every library NuGet
+//! would reject. Windows Phone, for instance, can occur as a library
+//! target in this test even though we never resolve a Windows Phone
+//! project.
 
 use crate::common::Oracle;
 use borzoi_nuget::NuGetFramework;
 
-/// Enumerate a broad cross-product of TFM strings across every framework
-/// family, at a spread of versions/platforms/profiles/portable forms.
-fn gen_tfms() -> Vec<String> {
+/// Generate short and long framework names, including portable libraries.
+fn framework_names() -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let fams: &[(&str, &[&str])] = &[
         (
@@ -131,9 +117,8 @@ fn gen_tfms() -> Vec<String> {
         }
     }
     out.push("portable85-wp8+win81".to_owned());
-    // Every real PCL profile (the full PCL_PROFILES table), so the compat
-    // cross-product exercises each one against Xamarin/android projects —
-    // the class a sparse profile list let slip past review.
+    // Try every portable class library profile. Some profiles with
+    // similar names differ in whether a .NET Android project can use them.
     let profiles = [
         2u32, 3, 4, 5, 6, 7, 14, 18, 19, 23, 24, 31, 32, 36, 37, 41, 42, 44, 46, 47, 49, 78, 84,
         88, 92, 95, 96, 102, 104, 111, 136, 143, 147, 151, 154, 157, 158, 225, 240, 255, 259, 328,
@@ -207,23 +192,22 @@ fn gen_tfms() -> Vec<String> {
     out
 }
 
-/// The frameworks F# projects actually target — the ones whose
-/// compatibility must be *exact*. Everything else is a dead framework
-/// whose compat graph is left unmodelled (never resolved against).
-fn is_live_framework(f: &NuGetFramework) -> bool {
+/// Which project targets must we check? Keep this list independent of
+/// the resolver so a change there cannot silently narrow this test.
+fn is_resolver_target(f: &NuGetFramework) -> bool {
     matches!(
         f.framework(),
         ".NETFramework" | ".NETCoreApp" | ".NETStandard"
     )
 }
 
-fn s(resp: &serde_json::Value, field: &str) -> String {
+fn oracle_text(resp: &serde_json::Value, field: &str) -> String {
     resp[field].as_str().unwrap_or("").to_owned()
 }
 
 #[test]
 fn parse_and_compat_are_within_envelope() {
-    let tfms = gen_tfms();
+    let tfms = framework_names();
     let mut oracle = Oracle::spawn();
     let mut parse_fail: Vec<String> = Vec::new();
     // Frameworks both sides accept as canonical specifics — the compat pool.
@@ -238,8 +222,8 @@ fn parse_and_compat_are_within_envelope() {
             };
             let resp = oracle.request(&serde_json::json!({"op": op, "input": t}));
             let ok = resp["ok"].as_bool().expect("ok");
-            let oshort = s(&resp, "shortFolderName");
-            let plat = s(&resp, "platform");
+            let oshort = oracle_text(&resp, "shortFolderName");
+            let plat = oracle_text(&resp, "platform");
             // Canonical envelope: input equals its own short name, and the
             // platform (if any) is within our letters-only grammar.
             let canonical_input = oshort.eq_ignore_ascii_case(t)
@@ -248,14 +232,14 @@ fn parse_and_compat_are_within_envelope() {
             match (&ours, ok) {
                 (Ok(f), true) if canonical_input => {
                     if f.short_folder_name().unwrap_or_default() != oshort
-                        || f.framework() != s(&resp, "framework")
-                        || f.version_string() != s(&resp, "version")
-                        || f.profile().unwrap_or("") != s(&resp, "profile")
+                        || f.framework() != oracle_text(&resp, "framework")
+                        || f.version_string() != oracle_text(&resp, "version")
+                        || f.profile().unwrap_or("") != oracle_text(&resp, "profile")
                     {
                         parse_fail.push(format!(
                             "[{op}] {t:?}: ours(short={:?} fw={} v={} prof={:?}) oracle(short={:?} fw={} v={} prof={:?})",
                             f.short_folder_name(), f.framework(), f.version_string(), f.profile().unwrap_or(""),
-                            oshort, s(&resp, "framework"), s(&resp, "version"), s(&resp, "profile"),
+                            oshort, oracle_text(&resp, "framework"), oracle_text(&resp, "version"), oracle_text(&resp, "profile"),
                         ));
                     }
                     if op == "parseFramework" && f.is_specific_framework() {
@@ -294,22 +278,16 @@ fn parse_and_compat_are_within_envelope() {
         canonical.len()
     );
 
-    // Compat cross-product: when the project is a live framework, require
-    // exact agreement in both directions. Dead-framework projects (never
-    // resolved against) may diverge.
+    // Restrict the project side only. Packages can contain builds for
+    // any framework, including ones we never target as a project.
     let mut divergences: Vec<String> = Vec::new();
+    let mut checks = crate::common::CompatibilityChecks::default();
     for (ps, pf) in &canonical {
-        if !is_live_framework(pf) {
+        if !is_resolver_target(pf) {
             continue;
         }
         for (cs, cf) in &canonical {
-            let resp = oracle.request(&serde_json::json!({
-                "op": "isCompatible", "project": ps, "candidate": cs,
-            }));
-            if !resp["ok"].as_bool().expect("ok") {
-                continue;
-            }
-            let theirs = resp["compatible"].as_bool().expect("compatible");
+            let theirs = checks.ask(&mut oracle, ps, cs);
             let mine = NuGetFramework::is_compatible(pf, cf);
             if mine != theirs {
                 let dir = if mine { "OVER" } else { "UNDER" };
@@ -317,6 +295,11 @@ fn parse_and_compat_are_within_envelope() {
             }
         }
     }
+    let live = canonical
+        .iter()
+        .filter(|(_, f)| is_resolver_target(f))
+        .count();
+    checks.assert_coverage(live * canonical.len());
 
     assert!(
         divergences.is_empty(),

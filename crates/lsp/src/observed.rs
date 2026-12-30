@@ -1,36 +1,8 @@
-//! Every file-system observation the server makes
-//! (`docs/incremental-lsp-plan.md`, D3).
+//! Track what the server reads from disk and how much work it does in each dispatch step.
 //!
-//! - **Source reads** go through [`crate::vfs::Vfs`], whose disk is a
-//!   [`HostDisk`]: the `stat`s and reads here, which the `Vfs` counts per
-//!   **generation**, the unit of work the dispatch loop does for one message
-//!   (or one step of a `workspace/diagnostic` sweep). The `Vfs` sends each
-//!   ended [`Generation`] to the log a caller attached
-//!   ([`crate::vfs::Vfs::log_generations`]) and emits it as the
-//!   [`GENERATION_EVENT`] `tracing` event. So "a comment keystroke opens no
-//!   file" can be asserted by a test on any platform, reading the log as
-//!   data, and `edit_counts` reports the same counts from the event.
-//! - **MSBuild evaluations** observe through `borzoi_msbuild::observed`, which
-//!   records each one's read set and counts in its `ParsedProject`; the
-//!   server emits the counts as the [`EVALUATION_EVENT`] `tracing` event. The
-//!   reads that prepare an evaluation (the `.fsproj` text, SDK discovery's
-//!   `global.json` walk and `dotnet` probes) record into an observer of their
-//!   own, and the [`crate::workspace::Workspace`] keeps all of them beside
-//!   the evaluation and confirms them once per generation that reads it,
-//!   counted in the generation's [`EvaluationCounts`].
-//! - **The ownership walk** ([`crate::workspace::Workspace::owning_project`])
-//!   lists the directories above a file through `borzoi_msbuild::observed`
-//!   too, and the [`crate::workspace::Workspace`] counts its listings in the
-//!   generation's [`Generation::ownership`].
-//! - **Every other observation** is a method of [`Unobserved`], whose variant
-//!   names the reader it belongs to and the plan stage that will route it.
-//!   Those are not counted.
-//!
-//! The crate's `clippy.toml` bans the `std::fs` and `std::path::Path` calls
-//! that observe the file system, so a new reader that skips this module is a
-//! lint error. The calls here are the only ones allowed outside test code,
-//! which reaches them through `host_fs` (and its integration-test twin) and
-//! `held_still`.
+//! A cached result needs a record of its inputs so the next request can tell if it's
+//! still valid. Use [`crate::dated_reads`] for those reads. Use [`Unobserved`] only
+//! when its reason explains why the caller can do without a record.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -39,6 +11,8 @@ use crate::vfs::{Disk, Nanos, Stamp};
 
 mod directory;
 pub use directory::{Calls, Directory};
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) mod mounts;
 
 /// The name of the event [`crate::vfs::Vfs::end_generation_with`] emits, whose
 /// fields are the generation's number (`generation`), its source reads'
@@ -105,7 +79,7 @@ pub fn report_env_resolution(
     );
 }
 
-/// What one generation observed.
+/// Filesystem work done in a single generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReadCounts {
     /// Files opened to read them, whether or not the open succeeded. Each
@@ -115,10 +89,8 @@ pub struct ReadCounts {
     pub stats: u64,
 }
 
-/// What reading project evaluations cost one generation: the evaluations it
-/// ran, and the queries it asked to confirm the evaluations it reused
-/// ([`crate::workspace::Workspace`] validates each cached evaluation's read
-/// set once per generation that reads it).
+/// How many projects we evaluated or checked again in one generation, and what we
+/// read in the process.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvaluationCounts {
     /// MSBuild evaluations run (each [`EVALUATION_EVENT`] reports one's own
@@ -132,7 +104,7 @@ pub struct EvaluationCounts {
     pub validation: borzoi_msbuild::observed::ReadCounts,
 }
 
-/// One ended generation: its number and what it observed.
+/// The generation number and counts for one completed dispatch step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Generation {
     pub number: u64,
@@ -156,11 +128,7 @@ pub struct Generation {
     pub hostfxr: HostfxrCounts,
 }
 
-/// The hostfxr asks one generation made through the asker its workspace
-/// names ([`crate::sdk_host::HostfxrAsker`], counted by its own counters):
-/// how many, and how many of those the resident server answered in its own
-/// process rather than in a fork ([`crate::sdk_host::answered_in_server`]).
-/// What the server process itself executes is not counted here.
+/// Requests to the .NET host during one generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostfxrCounts {
     /// Asks put to hostfxr ([`crate::sdk_host::HostfxrAsker::asks`]).
@@ -169,11 +137,7 @@ pub struct HostfxrCounts {
     pub answered_in_server: u64,
 }
 
-/// What reading assembly envs cost one generation: the envs it built, and
-/// the queries it asked to decide what those trust and to confirm the cached
-/// envs it served
-/// (`crate::semantic::SemanticState` confirms each one's read set once per
-/// generation that reads it, through [`crate::workspace::Workspace::confirm_env`]).
+/// Work spent building and checking assembly references during one generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EnvCounts {
     /// Envs built: each a resolution of a project's references and a
@@ -194,6 +158,11 @@ pub struct EnvCounts {
     /// own open ([`ENV_RESOLUTION_EVENT`] reports that). Files and directories
     /// opened, paths `stat`ed, directories listed and paths canonicalised.
     pub validation: borzoi_msbuild::observed::ReadCounts,
+    /// Files the resolutions counted in `resolutions` opened to read them.
+    pub resolution_opens: u64,
+    /// Files opened to be read whole, of the DLLs of the envs built
+    /// (`crate::semantic::SemanticCounts::env_contents_opens`).
+    pub contents_opens: u64,
 }
 
 /// The host's file system, as the [`crate::vfs::Vfs`] reads it.
@@ -212,6 +181,11 @@ pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
         mtime: nanos(meta.mtime(), meta.mtime_nsec()),
         ctime: Some(nanos(meta.ctime(), meta.ctime_nsec())),
     }
+}
+
+/// The stamp of a file whose metadata is `meta`, if that is a regular file.
+pub(crate) fn regular_stamp_of(meta: &std::fs::Metadata) -> Option<Stamp> {
+    meta.is_file().then(|| stamp_of(meta))
 }
 
 /// The mode and owners of the entry whose metadata is `meta`.
@@ -256,6 +230,8 @@ impl Disk for HostDisk {
         if let Some(stamp) = held_still::held_stamp(path) {
             return Ok(stamp);
         }
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path)?;
         std::fs::metadata(path).map(|meta| stamp_of(&meta))
     }
 
@@ -272,13 +248,35 @@ impl Disk for HostDisk {
         file.read_to_end(&mut bytes)?;
         Ok((stamp, bytes))
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn mount_is_known(&self, path: &Path, dev: u64) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(known) = held_still::held_class() {
+            return known;
+        }
+        mounts::is_known(path, dev, mounts::look)
+    }
 }
 
 // The project evaluations' reads are confirmed through the same host.
 #[allow(clippy::disallowed_methods)]
 impl crate::read_checks::Probe for HostDisk {
+    fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path).ok()?;
+        let stamp = regular_stamp_of(&std::fs::metadata(path).ok()?)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(held) = held_still::held_stamp(path) {
+            return Some(held);
+        }
+        Some(stamp)
+    }
+
     fn lstat(&self, path: &Path) -> std::io::Result<crate::read_checks::Lstat> {
         use crate::read_checks::{Kind, Lstat};
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check_entry(path)?;
         let meta = std::fs::symlink_metadata(path)?;
         #[cfg(any(test, feature = "test-support"))]
         if let Some(stamp) = held_still::held_stamp(path) {
@@ -303,6 +301,8 @@ impl crate::read_checks::Probe for HostDisk {
     }
 
     fn read_link(&self, path: &Path) -> std::io::Result<std::path::PathBuf> {
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check_entry(path)?;
         std::fs::read_link(path)
     }
 
@@ -342,21 +342,14 @@ impl crate::read_checks::Probe for HostDisk {
     }
 }
 
-/// A reason a file-system observation is **not** counted: the reader it
-/// belongs to, and so the plan stage that will route it through an observing
-/// module, or the fact that no stage does.
-///
-/// Every observation the crate makes outside [`crate::vfs::Vfs`] is one of these
-/// methods, called on the variant that names its reader, so the plan's
-/// worklist is this enum: routing a reader deletes its variant, and the
-/// compiler lists every call site left to route. The methods do exactly what
-/// the `std` call they wrap does, and count nothing.
+/// Why a read doesn't need to count towards a cached result's inputs. Choose the
+/// reason that applies at the call site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unobserved {
     /// The on-disk assembly cache: its entries, the stamps it keys and
     /// brackets them with, and the running binary's. No stage routes it: an
     /// entry answers for the DLL stamp the env's resolution records
-    /// (`semantic::enumerate_dll_type_defs_cached`), so it is never an input
+    /// (`semantic::DllCache::serve`), so it is never an input
     /// of its own.
     AssemblyCache,
     /// The C# sidecar's own binaries: where borzoi's install keeps the
@@ -381,9 +374,9 @@ pub enum Unobserved {
     /// referenced DLL and its sidecar PDB are read through the read set that
     /// confirms the cached image (`semantic::SemanticState::pdb_image`).
     GoToDefinition,
-    /// Hover's `.xml` documentation files, which carry their own
-    /// `(size, mtime)` witness (`xml_doc::lookup::DocFileCache`). No stage
-    /// routes them.
+    /// Hover's `.xml` documentation files, each parsed again when its own stamp
+    /// moves: device, inode, size and times
+    /// (`xml_doc::lookup::DocFileCache`). No stage routes them.
     XmlDoc,
     /// On-demand restore: the files a `dotnet restore` child wrote to its
     /// scratch directory, and what reading its assets file there probes. The
@@ -446,6 +439,12 @@ impl Unobserved {
         std::fs::metadata(path)
     }
 
+    /// The stamp of the file `path` leads to, as [`HostDisk`] takes it.
+    #[cfg(unix)]
+    pub(crate) fn stat(self, path: &Path) -> std::io::Result<Stamp> {
+        HostDisk.stat(path)
+    }
+
     /// [`std::fs::canonicalize`].
     pub fn canonicalize(self, path: impl AsRef<Path>) -> std::io::Result<std::path::PathBuf> {
         std::fs::canonicalize(path)
@@ -471,9 +470,7 @@ impl Unobserved {
         path.as_ref().is_dir()
     }
 
-    /// An observer for a `borzoi-msbuild` function whose reads no check will
-    /// confirm: the function records into it, and its read set, being
-    /// undated, can be made into no check ([`crate::dated_reads`]).
+    /// Use an MSBuild reader when its observations won't be checked again.
     pub fn msbuild_observer(self) -> borzoi_msbuild::observed::Observer {
         borzoi_msbuild::observed::Observer::new()
     }
@@ -612,6 +609,38 @@ pub mod held_still {
         /// with the stamps they keep, while a [`HeldStill`] lives.
         static HELD: std::cell::RefCell<Option<Vec<(PathBuf, crate::vfs::Stamp)>>> =
             const { std::cell::RefCell::new(None) };
+
+        /// What [`hold_every_mount`] has [`super::HostDisk`] answer of every
+        /// mount on this thread, while a [`HeldClass`] lives.
+        static CLASS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn held_class() -> Option<bool> {
+        CLASS.get()
+    }
+
+    /// Have [`super::HostDisk`] answer that every mount is known, or that none
+    /// is, on the calling thread while the guard lives: for a test of what an
+    /// event costs, or puts in doubt, on a mount the host may not have.
+    pub fn hold_every_mount(known: bool) -> HeldClass {
+        assert_eq!(CLASS.replace(Some(known)), None, "a thread holds one class");
+        HeldClass {
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Holds every mount's class on the thread that made it
+    /// ([`hold_every_mount`]) until it is dropped.
+    #[must_use]
+    pub struct HeldClass {
+        /// Not `Send`: what it holds is the making thread's.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
+
+    impl Drop for HeldClass {
+        fn drop(&mut self) {
+            CLASS.set(None);
+        }
     }
 
     /// The stamp [`super::HostDisk`]'s `stat` and `lstat` answer for `path`
@@ -815,5 +844,97 @@ mod tests {
             assert_eq!(failure.kind(), std::io::ErrorKind::InvalidInput, "{name}");
             assert_eq!(failure, recorded, "{name}");
         }
+    }
+
+    /// Every look of [`HostDisk`] by a path, and of [`Directory::open`],
+    /// refuses a path that leads through more links than a test's own limit as
+    /// it does one past the kernel's, and answers one at the limit.
+    ///
+    /// [`Disk::mount_is_known`] alone asks the kernel whatever the limit: only a
+    /// watch event asks it, and no test with a limit delivers one.
+    #[cfg(unix)]
+    #[test]
+    fn every_look_refuses_past_a_link_limit_as_past_the_kernels() {
+        use crate::read_checks::Probe as _;
+        use borzoi_msbuild::observed::{Observation, bytes_digest, link_limit};
+        type Look = fn(&Path) -> String;
+        let looks: [(&str, Look); 9] = [
+            ("stat", |p| format!("{:?}", HostDisk.stat(p))),
+            ("read", |p| format!("{:?}", HostDisk.read(p))),
+            ("regular_stamp", |p| {
+                format!("{:?}", HostDisk.regular_stamp(p))
+            }),
+            ("lstat", |p| format!("{:?}", HostDisk.lstat(p))),
+            ("read_link", |p| {
+                format!("{:?}", HostDisk.read_link(&p.with_file_name("link")))
+            }),
+            ("answer", |p| {
+                let kind = borzoi_msbuild::observed::EntryKind::File;
+                format!("{:?}", HostDisk.answer(p, &Observation::Kind(Ok(kind))))
+            }),
+            ("read_stamped", |p| {
+                let kind = borzoi_msbuild::observed::EntryKind::File;
+                format!(
+                    "{:?}",
+                    HostDisk.read_stamped(p, &Observation::Kind(Ok(kind)))
+                )
+            }),
+            ("file_stamp", |p| format!("{:?}", HostDisk.file_stamp(p))),
+            ("racy_content", |p| {
+                format!("{:?}", HostDisk.racy_content(p, bytes_digest(b"text")))
+            }),
+        ];
+        let source = include_str!("observed.rs");
+        let methods = |of: &str| -> Vec<&str> {
+            let block = source
+                .split_once(of)
+                .unwrap()
+                .1
+                .split_once("\n}\n")
+                .unwrap()
+                .0;
+            let methods = block.split("\n    fn ").skip(1);
+            methods.map(|m| m.split('(').next().unwrap()).collect()
+        };
+        let mut named = methods("\nimpl Disk for HostDisk {");
+        named.extend(methods("\nimpl crate::read_checks::Probe for HostDisk {"));
+        named.retain(|name| *name != "mount_is_known");
+        assert_eq!(named, looks.map(|(name, _)| name), "a look is missed");
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let real = root.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("file"), "text").unwrap();
+        std::os::unix::fs::symlink("file", real.join("link")).unwrap();
+        // Ways of so many links, each below a directory of its own. No kernel
+        // follows 45.
+        let way = |links: usize| {
+            let dir = root.join(links.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let mut to = real.clone();
+            for i in 1..=links {
+                let next = dir.join(i.to_string());
+                std::os::unix::fs::symlink(&to, &next).unwrap();
+                to = next;
+            }
+            (dir, to)
+        };
+        let ((at, at_limit), (past, past_limit)) = (way(8), way(9));
+        let (_, past_kernel) = way(45);
+        let _limits = [at, past].map(|dir| link_limit::limit_links_below(&dir, 8));
+        let shown = |text: String| text.replace("racy: true", "racy: false");
+        for (name, look) in looks {
+            let refused = shown(look(&past_limit.join("file")));
+            assert_eq!(refused, shown(look(&past_kernel.join("file"))), "{name}");
+            let direct = shown(look(&real.join("file")));
+            assert_eq!(shown(look(&at_limit.join("file"))), direct, "{name}");
+            assert_ne!(refused, direct, "{name}");
+        }
+        let opens = |path: &Path| Directory::open(path, &mut Calls::default()).is_some();
+        assert_eq!(
+            [&at_limit, &past_limit, &past_kernel].map(|path| opens(path)),
+            [true, false, false]
+        );
     }
 }

@@ -1,15 +1,23 @@
-//! Hostile file and directory names ([`Kind::FileName`]).
+//! Generate unusual file and directory names ([`Kind::FileName`]).
 //!
-//! A name here is a *template* over the stem and extension a harness would
-//! have used (`Lib` and `.fs`), so that a hostile name still has the
-//! extension the subject dispatches on, and a failure names a file a reader
-//! recognises. Rendering gives bytes: a name need not be UTF-8, and
-//! [`Rendered`] says whether a string, or a file system, can hold it.
+//! Supply a stem and extension that fit the test. For example, a test
+//! of F# source files can start with `Lib.fs` and try names like `-Lib.fs`.
+//! A tool might interpret the leading dash as the start of an option.
 //!
-//! The same alphabet serves wherever a name is *written*: an item spec, a
-//! reference path, a property value used as a file name. A place that cannot
-//! carry some byte (XML has no NUL, JSON no invalid UTF-8) filters those
-//! entries out and excludes any dimension left empty, with that reason.
+//! ```
+//! use borzoi_oracle_harness::hostile::{Dimension, name};
+//!
+//! let names = name::as_text("Lib", ".fs");
+//! assert!(names.iter().any(|entry| {
+//!     entry.dimension == Dimension::SwitchShaped && entry.value == "-Lib.fs"
+//! }));
+//! ```
+//!
+//! Use [`as_text`] for a test that needs UTF-8. For raw bytes, pick a
+//! template from [`alphabet`] and call [`Name::render`]. Check the result
+//! against the format you are testing. For example, a Rust string can
+//! contain a NUL byte but an XML document cannot. If a format rules out
+//! every example in a dimension, explain the exclusion in the census.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -22,35 +30,35 @@ use super::{Alphabet, Dimension, Entry, Kind};
 pub enum Part {
     /// The stem the harness supplies.
     Stem,
-    /// The stem, each ASCII letter in its other case.
+    /// The stem with the case of each ASCII letter reversed.
     StemRecased,
     /// The extension the harness supplies, with its dot.
     Ext,
-    /// The extension, each ASCII letter in its other case.
+    /// The extension with the case of each ASCII letter reversed.
     ExtRecased,
-    /// These bytes.
+    /// Literal bytes.
     Lit(&'static [u8]),
-    /// As many `x` as bring the whole name to this many bytes: none where it
-    /// is that long already.
+    /// Insert enough `x` characters to reach this length in bytes.
+    /// Longer names stay unchanged.
     PadTo(usize),
 }
 
-/// A hostile name, as a template.
+/// A template for a file or directory name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Name {
-    /// The name.
+    /// Parts to join in order when rendering the name.
     pub parts: &'static [Part],
-    /// A second name that some comparison takes for this one (another case,
-    /// another normal form, the same without an ignorable character). A
-    /// fixture holding both asks which of the two a reader means.
+    /// A second name that might compare equal to the first, for example
+    /// after case folding or Unicode normalisation. Put both in a fixture
+    /// to check which one a tool selects.
     pub twin: Option<&'static [Part]>,
 }
 
-/// The plain name: the stem and the extension.
+/// The unmodified stem followed by the extension.
 pub const PLAIN: &[Part] = &[Part::Stem, Part::Ext];
 
-/// `text` with each ASCII letter in its other case.
-fn recased(text: &str) -> String {
+/// Reverses the case of every ASCII letter.
+fn swap_ascii_case(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_ascii_lowercase() {
@@ -66,9 +74,9 @@ fn render_parts(parts: &[Part], stem: &str, ext: &str) -> Rendered {
     let fixed = |part: &Part| -> Vec<u8> {
         match part {
             Part::Stem => stem.as_bytes().to_vec(),
-            Part::StemRecased => recased(stem).into_bytes(),
+            Part::StemRecased => swap_ascii_case(stem).into_bytes(),
             Part::Ext => ext.as_bytes().to_vec(),
-            Part::ExtRecased => recased(ext).into_bytes(),
+            Part::ExtRecased => swap_ascii_case(ext).into_bytes(),
             Part::Lit(bytes) => bytes.to_vec(),
             Part::PadTo(_) => Vec::new(),
         }
@@ -89,41 +97,40 @@ fn render_parts(parts: &[Part], stem: &str, ext: &str) -> Rendered {
 }
 
 impl Name {
-    /// The name for `stem` and `ext` (`ext` with its dot, or empty for a
-    /// directory).
+    /// Builds a name from the template. Include the dot in `ext`, as
+    /// in `render("Lib", ".fs")`. Use an empty extension for a directory.
     pub fn render(&self, stem: &str, ext: &str) -> Rendered {
         render_parts(self.parts, stem, ext)
     }
 
-    /// Whether the name is hostile for `stem` and `ext`: whether it differs
-    /// from the plain name and from its twin. A template over a part that is
-    /// empty or has no letter to recase renders the plain name, which is no
-    /// draw of its dimension.
+    /// Returns `true` if the result differs from the plain name and any
+    /// twin. For example, changing the case of a numeric stem has no
+    /// effect and wouldn't test how a reader handles differences in case.
     pub fn varies(&self, stem: &str, ext: &str) -> bool {
         let rendered = self.render(stem, ext);
         rendered != render_parts(PLAIN, stem, ext) && self.twin(stem, ext) != Some(rendered)
     }
 
-    /// The twin for `stem` and `ext`, if the name has one.
+    /// Renders the second name if the template has a twin.
     pub fn twin(&self, stem: &str, ext: &str) -> Option<Rendered> {
         self.twin.map(|parts| render_parts(parts, stem, ext))
     }
 }
 
-/// A rendered name: bytes.
+/// A name as raw bytes. It needn't be valid UTF-8 or usable as a file name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Rendered(Vec<u8>);
 
-/// Why a rendered name is not one path component.
+/// Why you can't use a name as a single path component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotAComponent {
     /// It is empty.
     Empty,
-    /// It holds a NUL, which ends a path.
+    /// A NUL byte would terminate the path.
     Nul,
-    /// It holds a `/`, so it is several components.
+    /// A slash separates path components.
     Separator,
-    /// It is `.` or `..`, which name directories that exist already.
+    /// The names `.` and `..` refer to existing directories.
     Dots,
 }
 
@@ -139,8 +146,7 @@ impl std::fmt::Display for NotAComponent {
 }
 
 impl Rendered {
-    /// A name of exactly these bytes, for a harness's own name beside the
-    /// alphabet's.
+    /// Wraps an arbitrary sequence of bytes as a name without checking it.
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
         Rendered(bytes.into())
     }
@@ -155,14 +161,18 @@ impl Rendered {
         std::str::from_utf8(&self.0).ok()
     }
 
-    /// The name as the operating system holds one.
+    /// Returns an owned copy of the name, preserving non-UTF-8 bytes.
     pub fn to_os_string(&self) -> OsString {
         OsString::from_vec(self.0.clone())
     }
 
-    /// The name as one path component, or why it cannot be one. A component
-    /// the file system then refuses (too long, not UTF-8 on a file system
-    /// that requires it) is the file system's to report:
+    /// Borrows the name as a single path component.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotAComponent`] for empty names, `.`, `..` or names that
+    /// contain a slash or a NUL byte. The file system can still reject
+    /// a component, for example if it's too long. See
     /// [`super::fs::HostileFs::place`].
     pub fn component(&self) -> Result<&OsStr, NotAComponent> {
         if self.0.is_empty() {
@@ -192,7 +202,7 @@ const fn twinned(parts: &'static [Part], twin: &'static [Part]) -> Name {
     }
 }
 
-/// The table: dimension, name, reason.
+/// Each row gives a dimension, a name template and the reason to test it.
 const TABLE: &[(Dimension, Name, &str)] = &[
     // Switch-shaped.
     (
@@ -736,7 +746,7 @@ const TABLE: &[(Dimension, Name, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile names.
+/// All the file and directory name templates.
 pub fn alphabet() -> &'static Alphabet<Name> {
     static ALPHABET: OnceLock<Alphabet<Name>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -754,10 +764,12 @@ pub fn alphabet() -> &'static Alphabet<Name> {
     })
 }
 
-/// Every entry that [varies](Name::varies) rendered for `stem` and `ext` as
-/// text, without the names no string holds: the alphabet for a place that carries text (an item spec, a
-/// property value). [`Dimension::NonUtf8`] has no such name, so a harness
-/// that draws only these excludes it, with that reason.
+/// Renders the templates that [vary](Name::varies) the supplied name
+/// and produce valid UTF-8. Pass the extension with its dot, as in
+/// `as_text("Lib", ".fs")`.
+///
+/// A test that uses only these strings must exclude [`Dimension::NonUtf8`]
+/// from its census and explain why.
 pub fn as_text(stem: &str, ext: &str) -> Vec<Entry<String>> {
     alphabet()
         .entries()
@@ -784,11 +796,10 @@ mod tests {
         assert_eq!(alphabet().kind(), Kind::FileName);
     }
 
-    /// A place that carries text takes a name of any length: a template
-    /// that pads to fewer bytes than the name has does not vary it, and is
-    /// left out, and the others render.
+    /// If the original name is already longer than the padding target,
+    /// padding can't produce a distinct input.
     #[test]
-    fn a_name_longer_than_a_padding_asks_for_is_not_padded() {
+    fn as_text_skips_padding_that_would_leave_the_name_unchanged() {
         let stem = "s".repeat(300);
         let entries = as_text(&stem, ".fs");
         assert!(!entries.is_empty());
@@ -863,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn a_component_is_refused_for_the_reason_it_cannot_exist() {
+    fn component_reports_why_a_name_is_invalid() {
         let component = |bytes: &[u8]| Rendered(bytes.to_vec()).component().map(|_| ());
         assert_eq!(component(b""), Err(NotAComponent::Empty));
         assert_eq!(component(b"a\0b"), Err(NotAComponent::Nul));

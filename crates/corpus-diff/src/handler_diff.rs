@@ -1,114 +1,69 @@
-//! The **handler-level** differential: the real request handlers, asked as an
-//! LSP client asks them, graded against FCS.
+//! Check what an LSP client sees when it asks about a symbol.
 //!
-//! [`crate::compare_project_uses`] grades what the LSP's serving rule
-//! ([`borzoi::handlers::served_resolution_with_range`]) answers at a byte
-//! offset. That rule sits below the handlers, so it cannot see what the
-//! handlers do around it: turn a `(line, UTF-16 column)` position into a byte,
-//! choose a resolution, render a range back, pick the URI a location names,
-//! decide what a hover says. This module drives the server over the protocol
-//! ([`crate::lsp_client`]) and reads its JSON answers back, with positions
-//! converted by an independent implementation ([`crate::utf16`]), so a defect
-//! in any of those steps is a wrong answer here.
+//! [`crate::compare_project_uses`] checks which symbol Borzoi finds at a byte
+//! offset. Even if that answer is right, a user might jump to the wrong file
+//! or see the wrong type on hover. [`compare_handlers`] sends JSON requests to
+//! the server and compares the replies with F# Compiler Service (FCS). It uses
+//! [an independent implementation](crate::utf16) to convert between byte
+//! offsets and LSP positions.
 //!
-//! # What is asked
+//! # Where we put the cursor
 //!
-//! For an oracle record the comparator graded (a match or a deferral), the
-//! client asks `textDocument/definition`, `textDocument/hover` and
-//! `textDocument/references` at the start of the use's first, middle and last
-//! character. A probe is skipped where another record no longer than this one
-//! also contains its byte — the oracle then has two answers for one cursor —
-//! which is the comparator's ownership rule applied at each probe rather than
-//! only at the last byte.
+//! A full check asks for a definition, hover and references at the first,
+//! middle and last character of a use. For example, if FCS reports a use
+//! of `count`, we put the cursor on `c`, `u` and `t`. We skip positions
+//! where another symbol could own the cursor.
 //!
-//! Every record the comparator matched in the project is asked
-//! go-to-definition at its last character, which is cheap. Everything else is
-//! asked of a deterministic sample of records ([`SAMPLE_STRIDE`], [`sample`]):
-//! a hover, or a definition the resolver declined, costs the server a
-//! whole-file inference today, and asking every record everything would take
-//! the better part of an hour on the pinned corpus.
+//! Some requests require type inference for the whole file. To keep the run
+//! practical, we do the full check on a [sample] of uses and on uses affected
+//! by edits. We also ask for the definition at the last character whenever
+//! Borzoi found the right declaration in the project.
 //!
-//! # What must hold
+//! # Which answers fail the run
 //!
-//! Hard — a violation is a [`HandlerDivergence`], and the run fails:
+//! * **Definition.** A jump within the project must use the URI the client
+//!   opened and select exactly the declaration FCS found. A symbol from a
+//!   referenced assembly can only lead outside the project. If Borzoi found
+//!   the right project declaration, the last-character request must return it.
+//! * **Hover.** The range must contain the cursor. For a project symbol the
+//!   range must also end where FCS's use ends. We check the symbol's name and
+//!   kind and, where available, its qualified name in a referenced assembly.
+//!   We [check displayed types](hover_type) for project values too. If a use
+//!   shows no type, we may also check the declaration in an earlier file.
+//!   The server must recognise that the file belongs to an evaluated project.
+//! * **References.** We request references including the declaration. A list
+//!   must be non-empty and contain no duplicates. Each location must match
+//!   the declaration or a use of the same symbol. For example, if FCS reports
+//!   `A.b`, the server may highlight just `b`. The reference must end at the
+//!   same position and stay within the range FCS reported.
+//! * **Protocol.** Positions in project files must correspond to byte offsets.
+//!   The server can decline a references request with `RequestFailed`.
+//!   Every other protocol error fails the check.
 //!
-//! - **definition**: a location is FCS's declaration exactly — in the file
-//!   under the URI the client opened it by, at the declaration's byte range; a
-//!   referenced-assembly symbol is never located in a project source, and a
-//!   project symbol never outside one.
-//! - **hover**: its range contains the cursor. A hover describing a symbol
-//!   names FCS's symbol: its name and kind, and for a referenced-assembly
-//!   symbol its qualified name; a project symbol's hover range ends where FCS's
-//!   use ends. A type it shows for a project value is FCS's type for it
-//!   ([`hover_type`]) — and so is the one shown at the declaration of an
-//!   earlier file's value whose use shows none. A comparable project is never
-//!   served the degraded single-file note.
-//! - **references**: every location is a use of the same symbol according to
-//!   FCS — ending where FCS's use ends and within it, since FCS spans `A.b`
-//!   from `A` where the handler marks `b` — and no location twice.
-//! - **the comparator's word**: where the comparator matched a record in the
-//!   project, go-to-definition at its last character serves that match. If it
-//!   did not, the comparator would be grading an answer no user is shown.
-//! - Every returned position names a byte of the file it is in.
+//! # What the manifest records
 //!
-//! Recorded — in the exact manifest, so every movement is visible: per file
-//! and copy, how many records were chosen to be asked everything
-//! ([`Selected`]); and, item by item, every probe whose answer is not the one
-//! the comparator's verdict implies ([`consistent`]): a handler declining where the comparator matched,
-//! answering where it declined, or answering a references request for a symbol
-//! with a different set of (correct) uses than it gave for the same symbol
-//! from another of its uses. A use in the perturbed run's appended code has no
-//! comparator verdict, so every probe of one that is not answered is listed.
-//! And for every hover, what it showed of its symbol's type
-//! ([`hover_type::TypeVerdict`]), listed record by record where it is not what
-//! its kind of symbol is expected to show — so a type a hover stops showing
-//! moves a line. Answers are not counted: a consistent probe's answer follows
-//! from its record's verdict, and a count would move with every probe in the
-//! file.
+//! A handler can give a correct answer even when project resolution found
+//! nothing. For example, the references handler can fall back to analysing
+//! just the cursor's file. Asking from another file might then return a
+//! different set of valid references.
 //!
-//! The second and third are what the handlers' **single-file fallback** looks
-//! like from outside. Go-to-definition and hover resolve a signature item of
-//! a project on its own, since the project's folds leave one inert, and
-//! find-references resolves the cursor's file on its own wherever the folds
-//! serve nothing at the cursor (neither the resolver nor inference recorded
-//! anything); and that analysis can answer a cursor the project's resolver
-//! did not — so the comparator, which grades the project's answer, says
-//! "declined" where the user is shown a target. Those answers are graded here
-//! against FCS like any other, and they are right on the pinned corpus; but a
-//! references answer from such a cursor names the uses the *single-file*
-//! resolution found, not the project's, so it differs from the answer at
-//! another use of the same symbol.
+//! The manifest lists each request that differed from its
+//! [expected outcome](expected_outcome). It also records unexpected
+//! [hover type results](hover_type::TypeVerdict) and the
+//! [number of records selected](Selected) in each file. A wrong answer
+//! is a [failure](HandlerDivergence) even when regenerating the manifest.
 //!
-//! # The perturbed run
+//! # Checking non-ASCII text
 //!
-//! The same questions are asked again of a copy of the project with non-ASCII
-//! text substituted into comments and strings and a module of non-ASCII names
-//! appended to each implementation file ([`crate::perturb`]). FCS type-checks
-//! the copy, and three more things must hold:
+//! In a [copy of the project](crate::perturb), we replace text in comments and
+//! strings without changing the UTF-16 columns of the surrounding code. FCS
+//! checks the copy too. If it finds different uses or declarations after we
+//! adjust their byte offsets, the comparison fails.
 //!
-//! - **Inertness.** FCS's records on the copy are its records on the original,
-//!   each at its mapped place with its declaration mapped, plus the appended
-//!   code's. Otherwise the edits changed meaning, and the next check would not
-//!   be a metamorphic one.
-//! - **Invariance.** The substitutions keep every LSP position where it was,
-//!   so at every probe of an original record the server must send the
-//!   *identical* answer it sent for the original text. A server that counts
-//!   bytes or characters rather than UTF-16 units answers differently.
-//! - Everything above, against FCS's answer on the copy — the only oracle the
-//!   appended code has.
-//!
-//! The perturbed run asks every record on a line with a substitution before it
-//! (or whose declaration is on one), and every use in the appended code. A
-//! record anywhere else has the same bytes before it on its line in both
-//! copies, so asking it again would test nothing the plain run did not.
-//!
-//! Why FCS on the copy, rather than the metamorphic relation alone: invariance
-//! is only evidence if the copy means what the original means, and that is a
-//! claim about F#'s lexer, not about this module. The perturbation is chosen by
-//! *our* lexer's idea of where comments and strings are; if it were wrong, the
-//! copy would differ in meaning, and both servers' answers might move together
-//! or apart for reasons that are not a position bug. Inertness asks the
-//! compiler.
+//! We repeat the full check wherever a substitution precedes a use or its
+//! declaration on the same line. Replies must agree across copies, ignoring
+//! the order of references and locations in added code. We check new uses in
+//! any appended modules directly against FCS.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
@@ -118,7 +73,7 @@ use std::sync::Arc;
 use borzoi::uri::UriExt as _;
 use serde_json::{Value, json};
 
-use crate::lsp_client::{LspClient, file_uri};
+use crate::lsp_client::{LspClient, ServerError, file_uri};
 use crate::perturb::Perturbed;
 use crate::utf16::{line_starts, offset_of, position_of};
 use crate::{
@@ -132,19 +87,21 @@ pub use hover_type::{
     HoverType, HoverTypeCensus, SymbolClass, TypeVerdict, ValueLabel, Withheld, parse_canonical,
 };
 
-/// One record in this many is asked everything; the rest only what is cheap.
-/// See the module docs. Whether a record is sampled is a function of its own
-/// offsets, so the sample is the same on every host.
+/// By default, [`sample`] selects roughly one in seven uses for all three
+/// requests at all three positions. A stride of one selects every use.
 pub const SAMPLE_STRIDE: NonZeroUsize = NonZeroUsize::new(7).expect("non-zero");
 
-/// Which copy of the project a probe asked about.
+/// The version of the project the server received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Variant {
+    /// The original sources.
     Plain,
+    /// The [edited sources](crate::perturb) containing non-ASCII text.
     Perturbed,
 }
 
 impl Variant {
+    /// The name used for this version in the manifest.
     pub fn label(self) -> &'static str {
         match self {
             Variant::Plain => "plain",
@@ -153,8 +110,9 @@ impl Variant {
     }
 }
 
-/// Where in a use a probe asks: the start of its first, middle or last
-/// character.
+/// The cursor position within a use. Each position points to the start of a
+/// character. For even lengths, `Middle` selects the second of the two central
+/// characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Probe {
     First,
@@ -165,6 +123,7 @@ pub enum Probe {
 impl Probe {
     const ALL: [Probe; 3] = [Probe::First, Probe::Middle, Probe::Last];
 
+    /// The name used for this position in the manifest.
     pub fn label(self) -> &'static str {
         match self {
             Probe::First => "first",
@@ -174,6 +133,7 @@ impl Probe {
     }
 }
 
+/// The LSP request sent at a [`Probe`] position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Handler {
     Definition,
@@ -184,6 +144,7 @@ pub enum Handler {
 impl Handler {
     const ALL: [Handler; 3] = [Handler::Definition, Handler::Hover, Handler::References];
 
+    /// The name used for this request in the manifest.
     pub fn label(self) -> &'static str {
         match self {
             Handler::Definition => "definition",
@@ -201,19 +162,21 @@ impl Handler {
     }
 }
 
-/// What the comparator said about the record a probe asks at.
+/// What we know about a use before sending a request to the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expectation {
-    /// The comparator matched the served answer against the oracle.
+    /// Borzoi resolved the name and agreed with FCS. Records where the
+    /// symbol was declared and how Borzoi found it.
     Served(Graded, AnswerSurface),
-    /// The comparator found the LSP serving no claim.
+    /// FCS identified the symbol, but Borzoi's project analysis didn't.
     Declined(Graded),
-    /// No comparator verdict: a use in the perturbed run's appended code,
-    /// declared in the project or in a referenced assembly.
+    /// The use is in code added to the copy, so we only have FCS's answer.
     Fresh(Graded),
 }
 
 impl Expectation {
+    /// The manifest label, including whether the symbol came from this
+    /// project or a referenced assembly.
     pub fn label(self) -> String {
         let graded = |g: Graded| match g {
             Graded::Project => "project",
@@ -235,35 +198,37 @@ impl Expectation {
     }
 }
 
-/// What a probe's answer came to.
+/// How the handler responded to one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Outcome {
-    /// Nothing: `null`, or an empty list.
+    /// The server returned no definition or hover, or it declined to list
+    /// references with `RequestFailed`.
     Declined,
-    /// definition: FCS's declaration.
+    /// Go-to-definition found the declaration FCS reported.
     Located,
-    /// definition: a place outside the project, for a referenced-assembly
-    /// symbol (its PDB source or SourceLink URL), which FCS does not locate.
+    /// Go-to-definition pointed outside the project for a symbol from
+    /// a referenced assembly. FCS doesn't verify that location.
     LocatedElsewhere,
-    /// hover: a description naming FCS's symbol.
+    /// Hover described the symbol FCS reported.
     Described,
-    /// hover: a referenced-assembly description whose head this module does not
-    /// read, so only its range was checked.
+    /// We couldn't read the heading of a hover for a referenced assembly,
+    /// so we only checked its range.
     DescribedUnread,
-    /// hover: "No definition available", with the reason.
+    /// Hover explained why no definition was available.
     Explained,
-    /// hover: something that describes no symbol, such as an expression's type.
+    /// Hover gave other information, such as the type of an expression.
     Other,
-    /// references: a non-empty answer, every location confirmed by FCS.
+    /// The server returned one or more references and FCS confirmed each one.
     Referenced,
-    /// references: as [`Self::Referenced`], but a different answer from the
-    /// one an earlier probe got for the same symbol.
+    /// FCS confirmed each reference, but an earlier request for the same
+    /// symbol returned a different set.
     ReferencedDifferently,
-    /// A wrong answer; its detail is a [`HandlerDivergence`].
+    /// The answer failed a check. See [`HandlerDivergence`] for details.
     Wrong,
 }
 
 impl Outcome {
+    /// The name used for this result in the manifest.
     pub fn label(self) -> &'static str {
         match self {
             Outcome::Declined => "declined",
@@ -280,14 +245,13 @@ impl Outcome {
     }
 }
 
-/// The one outcome the comparator's verdict on a record implies the handler
-/// gives there. Every other outcome is listed in the manifest probe by probe.
-///
-/// One outcome, not a set: where two outcomes were both "as expected", two
-/// records could trade them and leave every count the same, so a lost answer
-/// would pass the exact gate offset by a gained one. With one expected outcome,
-/// any trade moves a listed line.
+/// Predict how this handler should respond given what we know about a use.
+/// For example, if project analysis declined to resolve it, we expect hover to
+/// [explain why](Outcome::Explained). The manifest records each exception.
 pub fn expected_outcome(handler: Handler, expectation: Expectation) -> Outcome {
+    // Keep one expected answer per case. If two answers both counted
+    // as expected, two records could exchange answers without changing
+    // a line in the manifest.
     use Outcome as O;
     let answered = |graded| match (handler, graded) {
         (Handler::Definition, Graded::Project) => O::Located,
@@ -306,41 +270,43 @@ pub fn expected_outcome(handler: Handler, expectation: Expectation) -> Outcome {
     }
 }
 
-/// Whether `outcome` is [`expected_outcome`].
+/// Does this reply match the [`expected_outcome`] for the request?
 pub fn consistent(handler: Handler, expectation: Expectation, outcome: Outcome) -> bool {
     outcome == expected_outcome(handler, expectation)
 }
 
-/// One probe and what it came to.
+/// A request at one position, the expected result and the actual outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeItem {
     pub variant: Variant,
-    /// The source the record is in, as the loaded project spells it.
+    /// The source path as it appears in the loaded project.
     pub file: PathBuf,
-    /// The record's range in the probed copy's text.
+    /// The half-open byte range of the use in this copy of the file.
     pub range: (usize, usize),
     pub name: String,
     pub handler: Handler,
     pub probe: Probe,
     pub expectation: Expectation,
     pub outcome: Outcome,
-    /// For a hover, what it showed of the symbol's type ([`hover_type`]).
+    /// How the hover described the symbol's type. `None` for other requests.
     pub hover_type: Option<HoverType>,
 }
 
-/// A wrong answer from a handler, or a perturbed copy that is not a copy.
+/// A handler returned a wrong answer, or the edits changed what FCS resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlerDivergence {
     pub variant: Variant,
     pub file: PathBuf,
     pub range: (usize, usize),
     pub name: String,
-    /// The request, where one was asked.
+    /// The request and cursor position. `None` if the two sets of FCS
+    /// records disagreed before we could query the server.
     pub asked: Option<(Handler, Probe)>,
     pub detail: String,
 }
 
 impl HandlerDivergence {
+    /// Describe the failure and identify the file, byte range and symbol.
     pub fn render(&self) -> String {
         let asked = match self.asked {
             Some((handler, probe)) => format!(" {} at {}", handler.label(), probe.label()),
@@ -358,62 +324,58 @@ impl HandlerDivergence {
     }
 }
 
-/// Why the perturbed run of a project did not happen.
+/// Why we couldn't check the handlers on the edited project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PerturbedSkip {
-    /// FCS could not be asked about the copy, or its answer was unreadable.
+    /// We couldn't run FCS on the copy or read its response.
     Fcs(String),
-    /// FCS type-checked the copy with errors, so it is not a copy with the
-    /// original's meaning: each error, once.
+    /// FCS found errors in the copy. Each distinct error appears once.
     FcsErrors(Vec<PerturbedError>),
 }
 
-/// One error FCS reported checking a perturbed copy.
+/// An error FCS reported while checking the edited project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PerturbedError {
-    /// In `file`, at one-based `col` of `line`.
+    /// FCS identified the file, line and column. Both numbers start at one.
     Located {
         file: PathBuf,
         line: u32,
         col: u32,
         number: i32,
     },
-    /// In no file (`crate::FcsDiagnostic::in_no_file`).
+    /// FCS reported an error without a source file.
     InNoFile { number: i32 },
 }
 
-/// The handler differential's verdict on one project.
+/// Results of checking the LSP handlers on one project and its edited copy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HandlerReport {
     pub probes: Vec<ProbeItem>,
     pub divergences: Vec<HandlerDivergence>,
-    /// Set when the perturbed run could not be made.
+    /// Why we skipped requests on the edited copy, if FCS couldn't check it.
     pub perturbed_skip: Option<PerturbedSkip>,
-    /// The perturbed copy's texts, which its probes' ranges index.
+    /// Source texts for interpreting byte ranges in the edited copy.
     pub perturbed_texts: Vec<Arc<str>>,
-    /// Sources the server answers as another project's, so not probed.
+    /// Files skipped because the server treats them as part of another project.
     pub owned_elsewhere: Vec<PathBuf>,
-    /// Per probed source, how many of its gradable oracle records each copy
-    /// asks everything of by a rule that reads only the oracle and the text.
+    /// How many FCS records we selected in each file for a full check.
     pub selected: BTreeMap<PathBuf, Selected>,
 }
 
-/// How many of one source's gradable oracle records each copy asks
-/// everything of, by the rules that read only the oracle and the text: the
-/// plain copy's [`sample`], and the perturbed copy's records on a line with a
-/// substitution plus its appended code's. Counted whether or not the
-/// comparator graded the record. These are the manifest's pin on what was
-/// asked; what each probe answered is listed probe by probe where it is not
-/// what the comparator's verdict implies.
+/// Counts used to check that each run selects the same number of records in
+/// a file. Selection uses only the source text and FCS results. It includes
+/// records the subsequent comparison may skip, so the counts can exceed the
+/// number of uses we actually check.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Selected {
+    /// The size of the [sample] in the original file.
     pub plain: usize,
-    /// Zero when the perturbed run was not made.
+    /// Uses affected by substitutions, plus eligible uses in appended
+    /// code. Zero when FCS couldn't check the edited project.
     pub perturbed: usize,
 }
 
-/// A record's identity across the two copies: the original file, its range in
-/// the original text, and the oracle's name for it.
+/// Identify a use in both copies by its original file, byte range and FCS name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct RecordKey {
     file: usize,
@@ -425,14 +387,13 @@ struct RecordKey {
 /// One copy of the project as the client sees it.
 struct Copy<'a> {
     variant: Variant,
-    /// The loaded project's spelling of each source path, in Compile order.
+    /// The source paths from the project, in compilation order.
     paths: &'a [PathBuf],
     texts: Vec<Arc<str>>,
     starts: Vec<Vec<usize>>,
     /// The URI each source was opened under.
     uris: Vec<String>,
-    /// FCS's records per source; `None` for a file FCS did not report on or
-    /// did not check cleanly.
+    /// FCS records for each source, or `None` if FCS skipped it or reported errors.
     fcs: Vec<Option<&'a FileUses>>,
 }
 
@@ -471,8 +432,7 @@ impl<'a> Copy<'a> {
         self.uris.iter().position(|u| u == uri)
     }
 
-    /// The byte range a JSON `Range` names in source `file`, if both ends name
-    /// a byte.
+    /// Convert both ends of a JSON `Range` to byte offsets in `file`.
     fn byte_range(&self, file: usize, range: &Value) -> Option<(usize, usize)> {
         let at = |p: &Value| -> Option<usize> {
             let line = u32::try_from(p["line"].as_u64()?).ok()?;
@@ -483,8 +443,7 @@ impl<'a> Copy<'a> {
     }
 }
 
-/// A location read back: a byte range in a source the client opened, or
-/// somewhere else.
+/// A location returned by the server, either in an open file or elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Located {
     Source {
@@ -510,13 +469,10 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
             match copy.file_of_uri(uri) {
                 Some(file) => match copy.byte_range(file, &loc["range"]) {
                     Some((start, end)) if start <= end => Ok(Located::Source { file, start, end }),
-                    _ => Err(format!(
-                        "a range that names no bytes of {uri}: {}",
-                        loc["range"]
-                    )),
+                    _ => Err(format!("invalid range for {uri}: {}", loc["range"])),
                 },
                 None if names_an_open_source(copy, uri) => Err(format!(
-                    "{uri} names an open source by a URI the client did not open it under"
+                    "{uri} points to a file the client already opened with a different URI"
                 )),
                 None => Ok(Located::Elsewhere(uri.to_string())),
             }
@@ -524,8 +480,8 @@ fn read_locations(copy: &Copy<'_>, value: &Value) -> Result<Vec<Located>, String
         .collect()
 }
 
-/// Whether `uri` names one of the project's sources under another spelling —
-/// an answer that would make the client open a second buffer for the file.
+/// Does this URI refer to a file the client already has open?
+/// A second URI for the same file could open a second buffer.
 fn names_an_open_source(copy: &Copy<'_>, uri: &str) -> bool {
     lsp_types::Uri::parse(uri)
         .ok()
@@ -551,10 +507,10 @@ fn probe_byte(text: &str, u: &ProjectUse, probe: Probe) -> Option<usize> {
     })
 }
 
-/// Whether another record no longer than `u` contains `byte`, its end
-/// included — the comparator's ownership rule (see `served_answer`), applied
-/// at any byte of the use.
-fn contested(file: &FileUses, u: &ProjectUse, byte: usize) -> bool {
+/// Does another FCS record cover this position with an equally short
+/// or shorter range? Ignore constructors and identical ranges. Include
+/// both endpoints when checking for overlap.
+fn has_competing_use(file: &FileUses, u: &ProjectUse, byte: usize) -> bool {
     let len = u.end - u.start;
     file.uses.iter().any(|other| {
         (other.start, other.end) != (u.start, u.end)
@@ -580,7 +536,7 @@ impl Ask {
         }
     }
 
-    fn definition_at_last() -> Self {
+    fn definition_at_last_character() -> Self {
         Self {
             handlers: [Handler::Definition].into(),
             probes: [Probe::Last].into(),
@@ -593,7 +549,7 @@ impl Ask {
     }
 }
 
-/// One record to ask about, in the probed copy's coordinates.
+/// A use to check, with byte offsets in the copy being tested.
 struct Target<'a> {
     file: usize,
     use_: &'a ProjectUse,
@@ -605,17 +561,14 @@ struct Target<'a> {
 /// Each request's exact answer, kept to compare the two runs.
 type Answers = HashMap<(RecordKey, Handler, Probe), Value>;
 
-/// The records of one file that are in the sample, out of `records` (each a
-/// `(start, end, name)`); `file` is the file's name within its project
-/// ([`sample_key`]).
+/// Select roughly one record in `stride` from a single file. Supply the file's
+/// [`sample_key`] and each use's start byte, end byte and name.
 ///
-/// A record is named by what it says rather than where it is: its name, and
-/// which of that name's spans in the file it is, counted from the start. So
-/// the sample does not depend on a byte offset, and an edit that moves text
-/// without changing its records — a byte-order mark, a line added above —
-/// cannot reselect it. Which records a sample holds decides which probe lines
-/// the manifest lists, so a reselection would move lines no answer moved, and
-/// every manifest change touching the file would conflict with it.
+/// For example, if `count` appears three times, the choice for its second
+/// occurrence depends on the file, the name `count` and its place in that
+/// sequence. Adding a blank line above it shifts byte offsets but selects
+/// the same occurrences. Duplicate records at one range with the same name
+/// are always selected together.
 pub fn sample<'a>(
     file: &str,
     records: impl IntoIterator<Item = (usize, usize, &'a str)>,
@@ -642,10 +595,10 @@ pub fn sample<'a>(
     out
 }
 
-/// The 64-bit FNV-1a hash of `parts`, each followed by a zero byte. Spelled out
-/// rather than taken from `std`, whose hashers may change between releases: the
-/// sample, and so the manifest, must be the same on every toolchain.
+/// Hash each part followed by a zero byte using 64-bit FNV-1a.
 fn fnv1a<const N: usize>(parts: [&[u8]; N]) -> u64 {
+    // Rust's default hash can change across releases. Fix the algorithm
+    // here so a toolchain update can't change the sample in the manifest.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in parts.into_iter().flat_map(|p| p.iter().copied().chain([0])) {
         hash ^= u64::from(byte);
@@ -654,9 +607,9 @@ fn fnv1a<const N: usize>(parts: [&[u8]; N]) -> u64 {
     hash
 }
 
-/// A source's name for [`sample`]: its path relative to the project's
-/// directory, or its file name if it is outside it. The same on every host the
-/// corpus is checked out on.
+/// Return a name for [`sample`] that stays the same across checkouts.
+/// Pass the project file and the source file. Sources under the project
+/// directory use a relative path. Other sources use only the file name.
 pub fn sample_key(project: &Path, path: &Path) -> String {
     match project.parent() {
         Some(dir) if path.starts_with(dir) => {
@@ -668,13 +621,12 @@ pub fn sample_key(project: &Path, path: &Path) -> String {
     }
 }
 
-/// The records the comparator grades: uses, not definitions, that the author
-/// wrote and that span something.
-fn gradable(u: &ProjectUse) -> bool {
+/// Exclude definitions, empty ranges and compiler-generated uses.
+fn is_source_use(u: &ProjectUse) -> bool {
     !u.is_from_definition && u.start < u.end && !u.is_compiler_generated
 }
 
-/// Ask the server about every target in `copy`, grading each answer.
+/// Send each planned request to the server and check the response.
 fn run_copy(
     copy: &Copy<'_>,
     client: &mut LspClient,
@@ -703,7 +655,7 @@ fn run_copy(
             let Some(byte) = probe_byte(text, u, probe) else {
                 continue;
             };
-            if contested(file, u, byte) {
+            if has_competing_use(file, u, byte) {
                 continue;
             }
             let (line, character) = position_of(text, &copy.starts[target.file], byte)
@@ -717,36 +669,39 @@ fn run_copy(
                 if handler == Handler::References {
                     params["context"] = json!({ "includeDeclaration": true });
                 }
-                let value = match client.request(handler.method(), params) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        report.divergences.push(divergence(
-                            (handler, probe),
-                            format!("the server answered with an error: {error}"),
-                        ));
-                        continue;
-                    }
-                };
                 let mut type_grade = None;
-                let graded = match handler {
-                    Handler::Definition => grade_definition(copy, u, &value),
-                    Handler::Hover => {
-                        grade_hover(copy, target.file, u, byte, &value).map(|(outcome, grade)| {
-                            type_grade = Some(grade);
-                            outcome
-                        })
-                    }
-                    Handler::References => {
-                        grade_references(copy, u, &value).map(|(outcome, locations)| {
-                            if locations.is_empty()
-                                || same_as_first_answer(&mut references_by_symbol, u, locations)
-                            {
-                                outcome
-                            } else {
-                                Outcome::ReferencedDifferently
+                let (graded, answer) = match client.request(handler.method(), params) {
+                    Ok(value) => {
+                        let graded = match handler {
+                            Handler::Definition => grade_definition(copy, u, &value),
+                            Handler::Hover => grade_hover(copy, target.file, u, byte, &value).map(
+                                |(outcome, grade)| {
+                                    type_grade = Some(grade);
+                                    outcome
+                                },
+                            ),
+                            Handler::References => {
+                                grade_references(copy, u, &value).map(|(outcome, locations)| {
+                                    if same_as_first_answer(&mut references_by_symbol, u, locations)
+                                    {
+                                        outcome
+                                    } else {
+                                        Outcome::ReferencedDifferently
+                                    }
+                                })
                             }
-                        })
+                        };
+                        (graded, normalise(handler, value))
                     }
+                    Err(error) => match grade_error(handler, &error) {
+                        Ok(outcome) => (Ok(outcome), error_answer(&error)),
+                        Err(detail) => {
+                            report
+                                .divergences
+                                .push(divergence((handler, probe), detail));
+                            continue;
+                        }
+                    },
                 };
                 let outcome = graded.unwrap_or_else(|detail| {
                     report
@@ -791,15 +746,12 @@ fn run_copy(
                 {
                     report.divergences.push(divergence(
                         (handler, probe),
-                        "the comparator matched this record, but go-to-definition at its last \
-                         character serves nothing"
+                        "Borzoi resolved this use correctly, but go-to-definition returned \
+                         nothing at its last character"
                             .to_string(),
                     ));
                 }
-                answers.insert(
-                    (target.key.clone(), handler, probe),
-                    normalise(handler, value),
-                );
+                answers.insert((target.key.clone(), handler, probe), answer);
                 report.probes.push(ProbeItem {
                     variant: copy.variant,
                     file: copy.paths[target.file].clone(),
@@ -816,12 +768,8 @@ fn run_copy(
     }
 }
 
-/// Whether hovering `site`, the declaration in an earlier file of the value
-/// `u` uses, shows the value's type — graded against FCS's like the use's own
-/// would be. Asked once per declaration.
-///
-/// `Err` for a type there that is not FCS's: a wrong answer at the
-/// declaration, reported against the use that led to it.
+/// Check whether hover shows the right type at a declaration in an earlier
+/// file. Report a wrong type against the use that led us to the declaration.
 fn definition_shows_type(
     copy: &Copy<'_>,
     client: &mut LspClient,
@@ -861,8 +809,8 @@ fn definition_shows_type(
     }
 }
 
-/// The type a project hover body's head shows for a value-like binder
-/// (`` `x : int` — value `` shows `int`), if it shows one.
+/// Extract the type from the first line of a project hover, if present.
+/// For example, `` `x : int` — value `` gives `int`.
 fn shown_project_type(body: &str) -> Option<&str> {
     let first = body.split("\n\n").next()?;
     let (content, after) = code_span(first)?;
@@ -870,17 +818,15 @@ fn shown_project_type(body: &str) -> Option<&str> {
     content[hovered_name(content).len()..].strip_prefix(" : ")
 }
 
-/// What [`grade_hover`] found of a hover's type: a verdict, or — for an earlier
-/// file's binder shown without one — the declaration whose own hover decides
-/// which [`Withheld`] it is.
+/// The result of checking a hover's type, or the earlier declaration
+/// we need to check to explain why this use shows no type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TypeGrade {
     Final(TypeVerdict),
     AtDefinition(DeclSite),
 }
 
-/// An answer in a form two runs can be compared in: a references list sorted,
-/// since its order is not part of its meaning.
+/// Make two replies comparable by ignoring the order of references.
 fn normalise(handler: Handler, value: Value) -> Value {
     match (handler, value) {
         (Handler::References, Value::Array(mut items)) => {
@@ -891,21 +837,11 @@ fn normalise(handler: Handler, value: Value) -> Value {
     }
 }
 
-/// The oracle's identity for a symbol: what two records must share to be uses
-/// of one symbol.
-///
-/// Read from FCS's structural facts, not its rendering. `FullName` prints a
-/// member's declaring type *as instantiated at the use*
-/// (`ImmutableArray<(int -> string)>.Empty`), so two uses of one member carry
-/// two spellings of it; the declaring entity's compiled names and arities name
-/// it once. Where there is no declaring entity (a top-level type, a module, a
-/// project symbol) the full name stands in, and its kind and generic arity keep
-/// apart what the name alone does not: `IComparable` and `IComparable<'T>`, a
-/// type and its companion module.
-/// A declaring entity as a hashable value: namespace, the path of compiled names
-/// and arities, and whether the use is a constructor.
+/// A declaring entity's namespace, compiled names, generic arities and
+/// whether the use calls a constructor.
 type DeclaringKey = (Vec<String>, Vec<(String, usize)>, bool);
 
+/// The facts FCS must report in common for us to count two uses of one symbol.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct SymbolId {
     name: String,
@@ -919,23 +855,17 @@ struct SymbolId {
     overload: Overload,
 }
 
-/// Which overload of a referenced member a use bound, for [`SymbolId`].
-///
-/// A member declared outside the project is otherwise named by its name, kind,
-/// arity and declaring entity, which two overloads share; FCS's documentation
-/// signature tells apart two that differ in their parameter types. It encodes
-/// no return type, so two overloads differing only in it (`op_Explicit`,
-/// `op_Implicit`) share one signature and stay one symbol. A project member
-/// is told apart by its declaration site already, and a constructor record is
-/// identified as its type on purpose, so neither is graded by signature.
+/// Which overload a use of a member in a referenced assembly refers to.
+/// The documentation signature distinguishes parameter types but omits the
+/// return type. Two conversions differing only in return type therefore count
+/// as uses of the same symbol.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Overload {
-    /// Not a member declared outside the project, or a constructor.
+    /// This use doesn't require an overload check.
     NotGraded,
-    /// FCS's documentation signature of the overload the use bound.
+    /// FCS reported the documentation signature of the chosen overload.
     Signature(String),
-    /// A referenced member FCS gave no signature for: equal only to another
-    /// such, never to a member whose signature is known.
+    /// FCS supplied no signature. This can only match another use without one.
     Unsigned,
 }
 
@@ -951,13 +881,16 @@ fn overload(u: &ProjectUse) -> Overload {
 }
 
 fn symbol_id(u: &ProjectUse) -> SymbolId {
+    // FCS's FullName includes the type arguments at the use site, so
+    // ImmutableArray<int>.Empty and ImmutableArray<string>.Empty have
+    // different names. The declaring type's compiled name and arity
+    // identify the same member in both cases. When we use the full name
+    // instead, kind and arity distinguish a type from its companion
+    // module and IComparable from IComparable<'T>.
     let (kind, arity, declaring) = match &u.declaring {
-        // A constructor record names the type the author wrote (`T(x)`), and
-        // find-references lists it among the type's uses, so it is identified
-        // as that type, by the type's full name — which is what FCS reports
-        // for it — and arity. Not by the declaring path: the constructor's
-        // runs through the type, and how far up it reaches is not the type's
-        // own path (a BCL type's carries a namespace segment).
+        // Find-references treats T(x) as a use of T. Match constructors
+        // and types by full name and arity because FCS can report
+        // different declaring paths for the two uses.
         Some(d) if u.is_constructor => (
             Some("type".to_string()),
             d.path.last().map(|(_, arity)| *arity),
@@ -1021,7 +954,7 @@ fn grade_definition(copy: &Copy<'_>, u: &ProjectUse, value: &Value) -> Result<Ou
     }
 }
 
-/// The FCS symbol kinds a project definition's hover label may name.
+/// Which FCS symbol kinds are compatible with this project hover label?
 fn project_label_kinds(label: &str) -> Option<&'static [&'static str]> {
     Some(match label {
         "function" | "value" | "parameter" | "pattern local" | "static member" => &["member"],
@@ -1038,9 +971,8 @@ fn project_label_kinds(label: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// A name with its quoting removed: FCS's display name keeps the backticks a
-/// name needs and parenthesises an operator, and a hover shows a type
-/// parameter with its tick.
+/// Strip a type parameter's leading tick, an identifier's backticks
+/// or the parentheses around an operator.
 fn bare_name(name: &str) -> &str {
     let name = name.strip_prefix('\'').unwrap_or(name);
     let name = name
@@ -1053,11 +985,8 @@ fn bare_name(name: &str) -> &str {
     }
 }
 
-/// A qualified name with generic arguments and quoting removed, for comparing
-/// a hover's rendering with FCS's.
-///
-/// The `>` of a function type's `->` closes nothing: `Holder<int -> string>`
-/// is one argument.
+/// Remove quoting and generic arguments before comparing the qualified
+/// names in a hover and an FCS record.
 fn bare_qualified(name: &str) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
@@ -1065,6 +994,7 @@ fn bare_qualified(name: &str) -> String {
     for c in name.replace("``", "").chars() {
         match c {
             '<' => depth += 1,
+            // In Holder<int -> string>, the arrow doesn't end the argument.
             '>' if depth > 0 && previous != Some('-') => depth -= 1,
             c if depth == 0 => out.push(c),
             _ => {}
@@ -1074,8 +1004,8 @@ fn bare_qualified(name: &str) -> String {
     out
 }
 
-/// The name a project definition's hover head names: `name` or `name : type`,
-/// where a quoted name may itself contain ` : `.
+/// Extract the identifier from `name` or `name : type`. A quoted name
+/// can itself contain ` : `.
 fn hovered_name(head: &str) -> &str {
     if let Some(quoted) = head.strip_prefix("``")
         && let Some(close) = quoted.find("``")
@@ -1085,7 +1015,7 @@ fn hovered_name(head: &str) -> &str {
     head.split(" : ").next().unwrap_or(head)
 }
 
-/// The leading Markdown code span of `text`, unfenced, and what follows it.
+/// Split off the first Markdown code span, removing its delimiters.
 fn code_span(text: &str) -> Option<(&str, &str)> {
     let fence = text.len() - text.trim_start_matches('`').len();
     if fence == 0 {
@@ -1101,8 +1031,8 @@ fn code_span(text: &str) -> Option<(&str, &str)> {
     Some((content, &rest[close + fence..]))
 }
 
-/// What a referenced-assembly hover's head declares: the FCS symbol kinds it
-/// may be, and its name.
+/// Read the name and possible FCS symbol kinds from the heading of a hover
+/// for a symbol in a referenced assembly.
 fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     let mut head = head;
     while let Some(rest) = head.strip_prefix("[<") {
@@ -1134,8 +1064,7 @@ fn assembly_head(head: &str) -> Option<(&'static [&'static str], &str)> {
     (!name.is_empty()).then_some((kinds, name))
 }
 
-/// Grade a hover: whether it names FCS's symbol ([`Outcome`]) and what it shows
-/// of the symbol's type ([`TypeGrade`]).
+/// Check which symbol the hover describes and what type it shows.
 fn grade_hover(
     copy: &Copy<'_>,
     file: usize,
@@ -1152,7 +1081,7 @@ fn grade_hover(
         .ok_or_else(|| format!("a hover without Markdown contents: {value}"))?;
     let (start, end) = copy
         .byte_range(file, &value["range"])
-        .ok_or_else(|| format!("a hover range that names no bytes: {}", value["range"]))?;
+        .ok_or_else(|| format!("invalid hover range: {}", value["range"]))?;
     if !(start <= byte && byte <= end) {
         return Err(format!(
             "the hover's range {start}..{end} does not contain the cursor at {byte}"
@@ -1163,7 +1092,7 @@ fn grade_hover(
         // is a Compile item of a project that evaluated.
         if body.contains("didn't evaluate") {
             return Err(
-                "the note for a file outside any evaluated project, in a comparable project"
+                "hover says the project failed to load even though it loaded successfully"
                     .to_string(),
             );
         }
@@ -1176,7 +1105,7 @@ fn grade_hover(
     let check = |name: &str, kinds: &[&str]| -> Result<(), String> {
         if bare_name(name) != bare_name(&u.name) {
             return Err(format!(
-                "the hover {first:?} names another symbol than FCS's {:?}",
+                "hover returned {first:?} for a symbol FCS calls {:?}",
                 u.name
             ));
         }
@@ -1189,7 +1118,7 @@ fn grade_hover(
         };
         match kind {
             Some(kind) if !kinds.contains(&kind) => Err(format!(
-                "the hover {first:?} describes a {kinds:?}; FCS's {:?} is a {kind}",
+                "hover returned {first:?} ({kinds:?}), but FCS identified {:?} as a {kind}",
                 u.name
             )),
             _ => Ok(()),
@@ -1202,7 +1131,8 @@ fn grade_hover(
         check(hovered_name(content), kinds)?;
         if !(u.start <= start && end == u.end) {
             return Err(format!(
-                "the hover's range {start}..{end} does not end FCS's use {}..{}",
+                "hover range {start}..{end} must end at the same byte as FCS's range \
+                 {}..{} and start within it",
                 u.start, u.end
             ));
         }
@@ -1255,23 +1185,45 @@ fn grade_hover(
         };
         if ours != theirs {
             return Err(format!(
-                "the hover {first:?} in {context:?} names {ours}; FCS's is {theirs}"
+                "hover returned {first:?} in {context:?}, naming {ours} where FCS found {theirs}"
             ));
         }
     }
     final_(Outcome::Described, verdict)
 }
 
-/// Grade a references answer, returning its locations for the
-/// cursor-independence check.
+/// Only `RequestFailed` on a references request means the server declined
+/// to answer. Report every other protocol error as a failure.
+fn grade_error(handler: Handler, error: &ServerError) -> Result<Outcome, String> {
+    match handler {
+        Handler::References if error.code == lsp_server::ErrorCode::RequestFailed as i32 => {
+            Ok(Outcome::Declined)
+        }
+        Handler::Definition | Handler::Hover | Handler::References => {
+            Err(format!("the server answered with an error: {error}"))
+        }
+    }
+}
+
+/// Keep the error code and message for comparison across the two copies.
+fn error_answer(error: &ServerError) -> Value {
+    json!({ "error": { "code": error.code, "message": error.message } })
+}
+
+/// Check each reference against FCS and return the set of locations so
+/// we can compare it with requests at other uses of the same symbol.
 fn grade_references(
     copy: &Copy<'_>,
     u: &ProjectUse,
     value: &Value,
 ) -> Result<(Outcome, BTreeSet<Located>), String> {
     let locations = read_locations(copy, value)?;
+    // The request includes the declaration. If the server can't list
+    // references, it must decline explicitly with RequestFailed.
     if locations.is_empty() {
-        return Ok((Outcome::Declined, BTreeSet::new()));
+        return Err(format!(
+            "references returned {value}. Expected at least the declaration or a RequestFailed error"
+        ));
     }
     let id = symbol_id(u);
     let mut seen = BTreeSet::new();
@@ -1312,10 +1264,8 @@ fn grade_references(
     Ok((Outcome::Referenced, seen))
 }
 
-/// Whether a non-empty references answer for `u`'s symbol is the first one this
-/// copy got for that symbol, or the same as it. Two different answers for one
-/// symbol are each confirmed by FCS by now, so neither is wrong; but which uses
-/// the user is shown depends on where they asked, and that is recorded.
+/// Does this set of references match the first one we saw for the symbol?
+/// Store the first set and return `true` if we haven't seen the symbol yet.
 fn same_as_first_answer(
     first_answers: &mut HashMap<SymbolId, BTreeSet<Located>>,
     u: &ProjectUse,
@@ -1330,7 +1280,7 @@ fn same_as_first_answer(
     }
 }
 
-/// The comparator's verdict on each record it graded.
+/// Index project matches and deferrals by their original source ranges and names.
 fn expectations(comparison: &Comparison, paths: &[PathBuf]) -> HashMap<RecordKey, Expectation> {
     let index: HashMap<&Path, usize> = paths
         .iter()
@@ -1358,23 +1308,29 @@ fn expectations(comparison: &Comparison, paths: &[PathBuf]) -> HashMap<RecordKey
     out
 }
 
-/// The perturbed copy of a project, and FCS's answer on it.
+/// An [edited copy](crate::perturb) of the project and the result of checking
+/// that copy with FCS.
 pub struct PerturbedProject {
-    /// One per source, in Compile order.
+    /// One edited file per source, in compilation order.
     pub files: Vec<Perturbed>,
-    /// FCS's records on the copy, in the copy's offsets, with every path
-    /// spelled as the original project spells it.
+    /// FCS results with byte offsets in the edited files and paths from
+    /// the original project, or the reason we couldn't check the copy.
     pub fcs: Result<Vec<FileUses>, PerturbedSkip>,
 }
 
-/// Run the differential over one comparable project: `paths` and `texts` are
-/// its sources in Compile order, `fcs` the oracle's records on them and
-/// `comparison` the comparator's verdict. `owned` says, per source, whether the
-/// server answers it as this project's: a source another project also compiles
-/// may be answered as that one's, and is then not probed. One record in
-/// `sample_stride` is asked everything ([`SAMPLE_STRIDE`]), chosen by
-/// [`sample`] under each source's `sample_keys` entry ([`sample_key`]).
-/// `start_server` starts a server for the project; it is called once per copy.
+/// Check definition, hover and references requests for one project that FCS
+/// successfully checked. Pass the original FCS records as `fcs` and the result
+/// of [`crate::compare_project_uses`] as `comparison`.
+///
+/// Supply `paths`, `texts`, `owned` and `sample_keys` in compilation order, with
+/// one entry per source file. If the server treats a shared file as belonging
+/// to another project, set its `owned` entry to `false` to skip requests there.
+/// Use [`sample_key`] for each file and [`SAMPLE_STRIDE`] for the default sample.
+///
+/// `start_server` must create a fresh server for this project. We call it once
+/// for the original sources and again if we can check the edited copy. See
+/// the [module documentation](crate::handler_diff) for how we choose positions
+/// and compare replies.
 #[allow(clippy::too_many_arguments)]
 pub fn compare_handlers(
     paths: &[PathBuf],
@@ -1428,12 +1384,12 @@ pub fn compare_handlers(
             &sample_keys[file],
             uses.uses
                 .iter()
-                .filter(|u| gradable(u))
+                .filter(|u| is_source_use(u))
                 .map(|u| (u.start, u.end, u.name.as_str())),
             sample_stride,
         );
         let mut selected = Selected::default();
-        for u in uses.uses.iter().filter(|u| gradable(u)) {
+        for u in uses.uses.iter().filter(|u| is_source_use(u)) {
             let is_sampled = sampled.contains(&(u.start, u.end, u.name.as_str()));
             let is_rerun = perturbed_fcs.is_some() && affected(file, u);
             selected.plain += usize::from(is_sampled);
@@ -1452,7 +1408,7 @@ pub fn compare_handlers(
                 ask.merge(Ask::everything());
             }
             if matches!(expectation, Expectation::Served(Graded::Project, _)) {
-                ask.merge(Ask::definition_at_last());
+                ask.merge(Ask::definition_at_last_character());
             }
             if is_rerun {
                 ask.merge(Ask::everything());
@@ -1498,7 +1454,7 @@ pub fn compare_handlers(
     report.perturbed_texts = perturbed_texts.clone();
     let copy = Copy::new(Variant::Perturbed, paths, perturbed_texts, perturbed_fcs);
     let before = report.divergences.len();
-    check_inertness(&plain, &copy, perturbed, &index, &mut report);
+    check_mapped_uses(&plain, &copy, perturbed, &index, &mut report);
     if report.divergences.len() > before {
         return report;
     }
@@ -1532,7 +1488,11 @@ pub fn compare_handlers(
         else {
             continue;
         };
-        for u in uses.uses.iter().filter(|u| gradable(u) && u.start >= at) {
+        for u in uses
+            .uses
+            .iter()
+            .filter(|u| is_source_use(u) && u.start >= at)
+        {
             report
                 .selected
                 .entry(paths[file].clone())
@@ -1570,17 +1530,16 @@ pub fn compare_handlers(
         );
     }
 
-    // Invariance: the substitutions moved no LSP position, so an original
-    // record's answers must be exactly what the original text got — but for
-    // the uses the appended code adds, which a references answer for a symbol
-    // it also uses (`String.length`) rightly gains.
+    // The original positions stayed the same. Compare replies after
+    // removing any extra references from the appended code. For example,
+    // an appended module can add a use of String.length.
     let mut keys: Vec<_> = perturbed_answers.keys().collect();
     keys.sort();
     for key in keys {
         let Some(before) = plain_answers.get(key) else {
             continue;
         };
-        let after = &without_appended(&copy, perturbed, &perturbed_answers[key]);
+        let after = &without_appended_locations(&copy, perturbed, &perturbed_answers[key]);
         if before != after {
             let (record, handler, probe) = key;
             report.divergences.push(HandlerDivergence {
@@ -1590,8 +1549,8 @@ pub fn compare_handlers(
                 name: record.name.clone(),
                 asked: Some((*handler, *probe)),
                 detail: format!(
-                    "the answer moved under substitutions that move no position: {before} \
-                     became {after}"
+                    "the reply changed from {before} to {after} even though the edits \
+                     preserved the LSP positions"
                 ),
             });
         }
@@ -1599,9 +1558,13 @@ pub fn compare_handlers(
     report
 }
 
-/// A references answer on the perturbed copy without the locations in the
-/// appended code; any other answer as it is.
-fn without_appended(copy: &Copy<'_>, perturbed: &PerturbedProject, value: &Value) -> Value {
+/// Remove locations in appended code before comparing the replies.
+/// Leave other answers unchanged.
+fn without_appended_locations(
+    copy: &Copy<'_>,
+    perturbed: &PerturbedProject,
+    value: &Value,
+) -> Value {
     let Value::Array(items) = value else {
         return value.clone();
     };
@@ -1622,17 +1585,16 @@ fn without_appended(copy: &Copy<'_>, perturbed: &PerturbedProject, value: &Value
     )
 }
 
-/// Check that FCS's answer on the copy is its answer on the original, mapped:
-/// every original record at its mapped place with its declaration mapped, and
-/// nothing else outside the appended code.
-fn check_inertness(
+/// Check that FCS still finds the same uses and declarations at their
+/// new byte offsets. Only appended code can introduce extra records.
+fn check_mapped_uses(
     plain: &Copy<'_>,
     copy: &Copy<'_>,
     perturbed: &PerturbedProject,
     index: &HashMap<&Path, usize>,
     report: &mut HandlerReport,
 ) {
-    /// What must survive the perturbation of one record, in the copy's offsets.
+    /// Fields to compare after mapping byte offsets into the edited copy.
     type Shape = (
         String,
         (usize, usize),
@@ -1709,8 +1671,8 @@ fn check_inertness(
                 .take(3)
                 .collect();
             report.divergences.push(not_inert(format!(
-                "the substitutions are not inert: FCS's records moved (expected but not found: \
-                 {missing:?}; found but not expected: {extra:?})"
+                "FCS reported different symbol uses after the edits. Examples of changed counts \
+                 (expected {missing:?}, got {extra:?})"
             )));
         }
     }
@@ -1721,7 +1683,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Records over a small name alphabet, so names repeat, with distinct spans.
+    /// Use a small alphabet so several ranges can have the same name.
     fn records() -> impl Strategy<Value = Vec<(usize, usize, String)>> {
         prop::collection::btree_map((0usize..400, 1usize..6), "[a-e]", 0..60).prop_map(|m| {
             m.into_iter()
@@ -1731,11 +1693,9 @@ mod tests {
     }
 
     proptest! {
-        /// Whether a record is sampled does not depend on where its file's
-        /// text sits: shifting every record by the same number of bytes — a
-        /// byte-order mark, a line added above — samples the same records. So
-        /// an unrelated edit to a file cannot reselect which of its records the
-        /// manifest lists probes for.
+        /// A blank line or a byte-order mark at the start of a file moves
+        /// every record by the same number of bytes. The sample should still
+        /// contain the same uses.
         #[test]
         fn the_sample_survives_a_shift(records in records(), shift in 1usize..64) {
             let stride = NonZeroUsize::new(3).expect("non-zero");
@@ -1748,8 +1708,8 @@ mod tests {
             prop_assert_eq!(at(&records, 0), at(&records, shift));
         }
 
-        /// Duplicated records — FCS reports an attribute's name and its
-        /// constructor at one range — are sampled together.
+        /// FCS may report both an attribute and its constructor at one
+        /// range. Include both records in the sample or neither.
         #[test]
         fn a_record_and_its_duplicate_are_sampled_together(records in records()) {
             let stride = NonZeroUsize::new(3).expect("non-zero");
@@ -1759,7 +1719,39 @@ mod tests {
         }
     }
 
-    /// The sample is the stride's share of the records — not none, not all.
+    /// Only a references request can decline with `RequestFailed`.
+    #[test]
+    fn only_a_references_request_failed_is_a_decline() {
+        let error = |code: lsp_server::ErrorCode| ServerError {
+            code: code as i32,
+            message: "no list".to_string(),
+        };
+        let request_failed = error(lsp_server::ErrorCode::RequestFailed);
+        assert_eq!(
+            grade_error(Handler::References, &request_failed),
+            Ok(Outcome::Declined)
+        );
+        for code in [
+            lsp_server::ErrorCode::InternalError,
+            lsp_server::ErrorCode::InvalidParams,
+            lsp_server::ErrorCode::ContentModified,
+            lsp_server::ErrorCode::RequestCanceled,
+            lsp_server::ErrorCode::ServerCancelled,
+        ] {
+            assert!(
+                grade_error(Handler::References, &error(code)).is_err(),
+                "references refused with {code:?}"
+            );
+        }
+        for handler in [Handler::Hover, Handler::Definition] {
+            assert!(
+                grade_error(handler, &request_failed).is_err(),
+                "{handler:?} refused with RequestFailed"
+            );
+        }
+    }
+
+    /// Check that the fraction of records selected is close to one in seven.
     #[test]
     fn the_sample_is_about_one_in_stride() {
         let names: Vec<String> = (0..2000).map(|i| format!("n{}", i % 50)).collect();
@@ -1772,13 +1764,10 @@ mod tests {
         assert_eq!(sample("Teq.fs", records, NonZeroUsize::MIN).len(), 2000);
     }
 
-    /// The type grading is not vacuous: an oracle whose type for a value is
-    /// planted wrong makes the real handler's (right) hover a divergence —
-    /// at a use in the value's own file or a later one, where the hover shows
-    /// the type, and, for an earlier file's value whose use withholds it (an
-    /// `inline` one), at the declaration the withheld verdict asks about. The
-    /// unplanted oracle is the control: no divergence, and the probes it plants
-    /// on agree or are withheld as the planted ones are not.
+    /// Deliberately give FCS's record the wrong type. The comparison must
+    /// detect the disagreement at a use in the same or a later file. If
+    /// hover omits the type at a later use, it must detect the disagreement
+    /// at the declaration instead. Check the unmodified records first.
     #[test]
     #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
     fn a_planted_wrong_type_is_a_divergence() {
@@ -1913,10 +1902,8 @@ mod tests {
         }
     }
 
-    /// Two overloads of a referenced method share name, kind, arity and
-    /// declaring entity; FCS's documentation signature tells these two
-    /// (`Substring`'s, which differ in parameter types) apart, so a references
-    /// answer for one that lists the other is wrong.
+    /// The two overloads of `Substring` have different parameter types.
+    /// Reporting a reference to one as a use of the other must fail.
     #[test]
     fn two_overloads_of_a_referenced_member_are_two_symbols() {
         let text = "s.Substring(1) + s.Substring(1, 2)";
@@ -1997,9 +1984,47 @@ mod tests {
         assert_eq!(first_answers.len(), 2);
     }
 
-    /// Grade `body` as the hover over all of `text`'s one-line source, for a
-    /// record of the whole line named `name`, of FCS kind `kind`, declared in
-    /// a referenced assembly.
+    /// The request includes the declaration. Returning `null` or `[]`
+    /// would tell the client that there are no uses.
+    #[test]
+    fn an_empty_references_answer_is_wrong() {
+        let path = PathBuf::from("/p/A.fs");
+        let text = "let x = 1\n";
+        let u = ProjectUse {
+            name: "x".to_string(),
+            logical_name: None,
+            xml_doc_sig: None,
+            value: None,
+            start: 4,
+            end: 5,
+            is_from_definition: false,
+            is_compiler_generated: false,
+            decl: UseDecl::Unlocated,
+            symbol_kind: None,
+            assembly: None,
+            full_name: None,
+            declaring: None,
+            generic_arity: None,
+            is_constructor: false,
+        };
+        let fcs = [FileUses {
+            in_no_file: std::sync::Arc::default(),
+            path: path.clone(),
+            diagnostics: Vec::new(),
+            uses: vec![u.clone()],
+        }];
+        let paths = [path];
+        let copy = Copy::new(Variant::Plain, &paths, vec![Arc::from(text)], &fcs);
+        for empty in [json!([]), Value::Null] {
+            assert!(
+                grade_references(&copy, &u, &empty).is_err(),
+                "{empty} is graded as a decline"
+            );
+        }
+    }
+
+    /// Check a hover over a single line that uses one symbol from a
+    /// referenced assembly. The FCS record spans the entire line.
     fn grade_assembly_hover(text: &str, name: &str, kind: &str, body: &str) -> TypeVerdict {
         let path = PathBuf::from("/p/A.fs");
         let u = ProjectUse {

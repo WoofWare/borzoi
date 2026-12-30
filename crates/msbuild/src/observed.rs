@@ -1,45 +1,22 @@
-//! Every file-system observation an evaluation makes
-//! (`docs/incremental-lsp-plan.md`, D3).
+//! Record which files and directories influenced an evaluation.
 //!
-//! Each function here performs one `std` call, counts it in the [`Observer`]
-//! it is handed, and records what it saw as a [`Read`]: the path and the
-//! [`Observation`], which is the query together with its answer. When the
-//! evaluation ends, the observer's reads become the [`ReadSet`] that
-//! [`crate::ParsedProject::read_set`] carries, and its counts become
-//! [`crate::ParsedProject::read_counts`].
+//! For example, suppose the evaluator looks for `Directory.Build.props` in
+//! a project's parent directory and finds no file. Adding that file later
+//! could change the result just as editing an existing import could. A
+//! [`ReadSet`] records both successful queries and failures.
 //!
-//! An evaluation is a deterministic function of its inputs and of the answers
-//! to the queries it makes. So while every query in its read set would get
-//! the same answer again, the evaluation would come out the same:
-//! [`ReadSet::first_stale`] asks each query again and reports the first whose
-//! answer moved. That holds only if every query is recorded, which is why the
-//! crate's `clippy.toml` bans the `std` calls everywhere but here.
+//! If you supply an SDK or glob resolver, pass the [`Observer`] you receive
+//! to the functions here. A direct call to `std::fs` won't appear in the
+//! project's [read set](crate::ParsedProject::read_set).
 //!
-//! An evaluation asks each query at most once: the observer remembers every
-//! answer it recorded, and a query asked again takes that answer
-//! ([`Observer::new`]). The read set is what it would be had the query been
-//! asked again and got the same answer, which is one read; a file that moves
-//! during the evaluation is seen by the next validation, which asks again.
-//! A file read whole as text ([`read_to_string`]) and as XML
-//! ([`read_document`]) is one query, so one read serves both.
-//! An imported file's parsed document is kept across evaluations in
-//! [`ImportDocuments`], found by the file's path and reused only when the
-//! file's bytes, read again, are the bytes it was parsed from.
+//! To check a previous evaluation, keep the other inputs fixed and call
+//! [`ReadSet::first_stale`]. A stale read means you may need to evaluate
+//! again. An SDK lookup through [`hostfxr`] needs a separate check by the
+//! caller.
 //!
-//! Absence is an answer like any other. An evaluation that found no
-//! `Directory.Build.props` in some ancestor depends on that file staying
-//! absent, so a failed query is recorded with its [`Failure`], whose kind is
-//! [`std::io::ErrorKind::NotFound`] for a path that is not there.
-//!
-//! A whole-file read opens only a regular file ([`open_regular`]): a path
-//! that names a FIFO, a socket, a device or a directory fails unopened, since
-//! opening a FIFO waits for a writer that may never come. The `stat` that
-//! decides it is part of the read's query, asked again whenever the read is.
-//!
-//! Test code, which builds fixtures rather than observing a project, reaches
-//! the banned calls through `host_fs` (which the integration tests reach
-//! through the `test-support` feature), because allowing the lint wholesale in
-//! a test module would also lift the child-process spawn bans it carries.
+//! A new observer shares the results of repeated queries such as reading
+//! a file as [text](read_to_string) and as [XML](read_document). Use
+//! [`ImportDocuments`] to reuse a parsed file across evaluations.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -51,14 +28,9 @@ use std::sync::Arc;
 
 use crate::document::ParsedDocument;
 
-/// Where an evaluation's observations go: the reads it made, and how many
-/// calls of each kind it made.
-///
-/// It is shared by reference through the walk, and handed to the caller's
-/// [`crate::SdkResolver`] and (inside [`crate::GlobRequest`]) its
-/// [`crate::GlobResolver`], so it records through interior mutability. One
-/// evaluation is single-threaded and owns its observer, so nothing else sees
-/// the cells change.
+/// Record reads and count filesystem operations for one evaluation.
+/// Share this observer with the resolvers you call. Use [`Self::finish`]
+/// to collect the results.
 #[derive(Debug)]
 pub struct Observer {
     reads: RefCell<Vec<Read>>,
@@ -91,10 +63,14 @@ struct Memo {
     /// Every hostfxr answer ([`hostfxr`]), by the library, `exe_dir` and
     /// `working_dir` it was asked of.
     hostfxr: HashMap<(OsString, OsString, OsString), Option<HostfxrResolved>>,
+    /// Every modification time asked ([`modified_at`]).
+    modified_at: HashMap<OsString, Result<i128, Failure>>,
+    /// Every comparison of a modification time with an instant
+    /// ([`modified_after`]), by path and then by the instant.
+    modified_after: HashMap<(OsString, i128), Result<bool, Failure>>,
 }
 
-/// A whole-file read parsed as XML ([`read_document`]): the document, or why
-/// the text does not parse.
+/// The result of parsing a file as XML after reading its text successfully.
 pub type Parsed = Result<Arc<ParsedDocument>, roxmltree::Error>;
 
 /// The text of a file read whole, as far as its readers have taken it: parsed
@@ -155,14 +131,11 @@ struct Malformed {
     error: roxmltree::Error,
 }
 
-/// Parsed documents of imported files, kept from one evaluation to the next:
-/// at most one per path, the last one parsed.
+/// The last document parsed successfully at each import path.
 ///
-/// An entry is reused only when the file's bytes, read again, equal the text
-/// it was parsed from ([`read_document`]): the file is still read, so the
-/// read set records what it records without the entry, and parsing is a
-/// function of the text. So an entry is never stale; it is only a parse
-/// saved.
+/// Each evaluation reads the file again. If the bytes are unchanged,
+/// [`read_document`] reuses the parsed XML. That saves parsing time while
+/// still recording the file in the new read set.
 #[derive(Debug, Default)]
 pub struct ImportDocuments {
     by_path: HashMap<OsString, Arc<ParsedDocument>>,
@@ -173,7 +146,7 @@ pub struct ImportDocuments {
 }
 
 impl ImportDocuments {
-    /// How many documents are kept.
+    /// Number of documents kept for reuse.
     pub fn len(&self) -> usize {
         self.by_path.len()
     }
@@ -182,13 +155,13 @@ impl ImportDocuments {
         self.by_path.is_empty()
     }
 
-    /// How many documents the evaluations it was handed to parsed.
+    /// Number of successful new parses stored in this cache across all
+    /// evaluations, including replacements.
     pub fn parsed(&self) -> u64 {
         self.parsed
     }
 
-    /// How many reads by the evaluations it was handed to reused a kept
-    /// document rather than parse.
+    /// Total number of times evaluations used a cached document.
     pub fn reused(&self) -> u64 {
         self.reused
     }
@@ -201,8 +174,7 @@ impl ImportDocuments {
 }
 
 impl Observer {
-    /// An observer that asks each query once per evaluation, with no
-    /// documents to reuse.
+    /// Start a fresh evaluation with no saved imports.
     #[expect(
         clippy::new_without_default,
         reason = "a caller that bans making an observer by this path would be passed by through `Default`"
@@ -211,9 +183,8 @@ impl Observer {
         Self::with_documents(ImportDocuments::default())
     }
 
-    /// [`Observer::new`], reusing `documents`' parses;
-    /// [`Self::finish_with_documents`] hands them back with the evaluation's
-    /// own added.
+    /// Start an evaluation with XML documents saved by an earlier call to
+    /// [`Self::finish_with_documents`].
     pub fn with_documents(documents: ImportDocuments) -> Self {
         Self {
             reads: RefCell::new(Vec::new()),
@@ -223,9 +194,8 @@ impl Observer {
         }
     }
 
-    /// An observer that asks the file system every query it is asked, however
-    /// often, and parses every document it reads: the reference that
-    /// [`Observer::new`]'s memo and [`ImportDocuments`] are held to.
+    /// For tests, repeat filesystem queries and parse documents afresh.
+    /// Compare the results with [`Self::new`] to check that reuse is safe.
     #[cfg(any(test, feature = "test-support"))]
     pub fn asking_every_time() -> Self {
         Self {
@@ -234,8 +204,8 @@ impl Observer {
         }
     }
 
-    /// The read set, the counts, and the documents: those the observer was
-    /// made with, and those its evaluation parsed.
+    /// Return this evaluation's read set and counts, plus the updated
+    /// collection of parsed imports for [`Self::with_documents`].
     pub fn finish_with_documents(self) -> (ReadSet, ReadCounts, ImportDocuments) {
         let documents = self.documents.take();
         let (reads, counts) = self.finish();
@@ -265,13 +235,10 @@ impl Observer {
         }
     }
 
-    /// The read set and the counts. A query asked twice with the same answer
-    /// is one read. Asked twice with different answers (the file moved during
-    /// the evaluation), it is two, and the read set can never validate again.
-    ///
-    /// The reads are sorted, so the read set is a set: the order an
-    /// evaluation happened to ask its queries in (a walk over a `HashMap`,
-    /// say) does not tell two equal read sets apart.
+    /// Return the read set and operation counts. The set includes each
+    /// distinct combination of query and answer once, in a stable order.
+    /// For example, reading a file twice with different results records
+    /// both answers.
     pub fn finish(self) -> (ReadSet, ReadCounts) {
         let Self { reads, counts, .. } = self;
         let mut reads = reads.into_inner();
@@ -280,11 +247,9 @@ impl Observer {
         (ReadSet { reads }, counts.get())
     }
 
-    /// Another observer's reads and counts, as if this one had made them:
-    /// what a caller that observes on several threads, each through an
-    /// observer of its own, joins them with. It takes the observer
-    /// exclusively, so a reader lent a shared one cannot join a read set to
-    /// it.
+    /// Add another observer's reads and counts. For example, if each worker
+    /// thread has its own observer, call [`Self::finish`] on each worker and
+    /// pass the results here.
     pub fn absorb(&mut self, (reads, counts): (ReadSet, ReadCounts)) {
         self.reads.get_mut().extend(reads.reads);
         self.counts.set(self.counts.get() + counts);
@@ -298,6 +263,7 @@ impl Observer {
                 counts.stats += 1;
             }
             Observation::Stamp(_) => counts.opens += 1,
+            Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => counts.stats += 1,
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
             // No file-system call: its asker counts its asks.
@@ -324,15 +290,12 @@ impl Observer {
     }
 }
 
-/// How many file-system calls of each kind an evaluation made, counting
-/// repeats.
+/// How many operations the observer counted, including repeated calls
+/// that went to the filesystem.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ReadCounts {
-    /// Files opened to read them whole, or to read their leading bytes
-    /// ([`read_prefix`]), whether or not the open succeeded.
-    /// Each is preceded by a `stat` of the path, which declines a path that
-    /// names no regular file without opening it ([`open_regular`]), and each
-    /// successful open is followed by one `fstat` of the open file.
+    /// Attempts to read a whole file or a prefix, including failed attempts.
+    /// The regular-file checks in [`open_regular`] are part of each attempt.
     pub opens: u64,
     /// Paths `stat`ed or `lstat`ed.
     pub stats: u64,
@@ -354,8 +317,8 @@ impl std::ops::Add for ReadCounts {
     }
 }
 
-/// The distinct queries an evaluation made, each with the answer it got,
-/// sorted by path and then by query.
+/// The queries an evaluation depended on and their answers, sorted by path
+/// and query. This includes failures such as missing files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadSet {
     reads: Vec<Read>,
@@ -374,18 +337,17 @@ impl ReadSet {
         self.reads.is_empty()
     }
 
-    /// The first read whose query, asked of the host's file system now, gets
-    /// a different answer. `None` when every answer stands, and then the
-    /// evaluation that recorded this read set would come out the same.
+    /// Return the first recorded read that [`Read::still_holds`] cannot
+    /// confirm. If all other inputs are unchanged, `None` means the previous
+    /// evaluation can be reused.
+    ///
+    /// A [`hostfxr`] lookup always needs a separate check by the caller.
     pub fn first_stale(&self) -> Option<&Read> {
         self.reads.iter().find(|read| !read.still_holds())
     }
 
-    /// Both read sets' reads, as one set: what a value computed from both
-    /// evaluations (or from an evaluation and the reads that prepared it)
-    /// depends on. A query the two answered differently keeps both answers,
-    /// so the union can never validate, as for a file that moved during one
-    /// evaluation.
+    /// Combine the dependencies of two evaluations. If a query produced
+    /// different answers in the two evaluations, the result keeps both.
     pub fn union(self, other: ReadSet) -> ReadSet {
         let mut reads = self.reads;
         reads.extend(other.reads);
@@ -405,11 +367,9 @@ impl FromIterator<Read> for ReadSet {
     }
 }
 
-/// One query and its answer.
-///
-/// Reads compare by the path's raw spelling, not by `Path`'s equality, which
-/// ignores a trailing separator: `p/child/` demands a directory and
-/// `p/child` does not, so they are different queries.
+/// One query and its recorded answer. The exact spelling of the path
+/// matters. For example, `p/child/` requires a directory even though
+/// `p/child` can also name a file.
 #[derive(Clone, Debug)]
 pub struct Read {
     pub path: PathBuf,
@@ -421,21 +381,16 @@ impl Read {
         (self.path.as_os_str(), &self.observation)
     }
 
-    /// Whether the query, asked of the host's file system now, gets the
-    /// answer recorded.
+    /// Can the filesystem still confirm this answer?
     ///
-    /// A whole-file read's stamp ([`Observation::Stamp`]) holds while the
-    /// file, the same device and inode, holds the bytes the read saw, read
-    /// again: with no record of the watch events since the read, nothing
-    /// lets a stamp speak for the bytes, since a change may leave it where
-    /// it was (within the same timestamp tick, or on a volume whose stamps
-    /// do not move). A caller that knows the events confirms through its
-    /// own checker instead. The stamp of a file a whole-file read could not read
-    /// ([`StampedRead::Unreadable`]) is asked again as that read
-    /// ([`read_stamped_now`]): asked as a `stat`, it would succeed, and never
-    /// hold. A hostfxr answer ([`Observation::Hostfxr`]) is no file-system
-    /// query, so it never holds here: only the caller that asked hostfxr can
-    /// ask it again.
+    /// For a successful [`read_stamped`], this reads the file again and
+    /// checks its identity and the digest of its contents. If the file
+    /// was unreadable, this retries the read. Matching timestamps alone
+    /// can't establish that a file still has the same contents or that a
+    /// read will still fail.
+    ///
+    /// Always returns `false` for [`Observation::Hostfxr`]. The caller
+    /// must repeat that lookup using the original library.
     pub fn still_holds(&self) -> bool {
         match &self.observation {
             Observation::Stamp(Ok(recorded)) => match recorded.read {
@@ -479,7 +434,7 @@ impl Ord for Read {
     }
 }
 
-/// A query, with everything its asker could learn from the answer.
+/// A recorded result, including the information needed to repeat its query.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Observation {
     /// The file read whole as UTF-8 (`std::fs::read_to_string`).
@@ -493,33 +448,29 @@ pub enum Observation {
     Listing(Result<Vec<Listed>, Failure>),
     /// The path with every symlink resolved (`realpath`).
     Canonical(Result<PathBuf, Failure>),
-    /// A whole-file read, for a reader of a large binary file that keeps
-    /// neither its bytes nor its text ([`read_stamped`]), or that reads it
-    /// through a cache of what such a read computed
-    /// ([`CacheStat::record_cached_read`]):
-    /// the stamp the open file had before it was read, and the digest of the
-    /// bytes read, or that they could not be read.
+    /// The file's stamp and the outcome of reading it in full.
+    /// See [`read_stamped`] and [`CacheStat::record_cached_read`].
     Stamp(Result<ReadStamp, Failure>),
-    /// The device and inode of the file the path leads to, following
-    /// symlinks (`stat`), for a reader that keeps nothing else of the file
-    /// ([`identity`]).
+    /// The device and inode after following symlinks. See [`identity`].
     Identity(Result<FileId, Failure>),
-    /// The file's first `limit` bytes, or all of them when it is shorter
-    /// ([`read_prefix`]), for a reader of a binary header: what it learns is
-    /// those bytes, so the answer is their digest. A file written again with
-    /// the same leading bytes, or changed only past them, answers the same.
+    /// A digest of up to `limit` leading bytes. Changes beyond this
+    /// prefix don't affect the result. See [`read_prefix`].
     Prefix {
         limit: u64,
         answer: Result<BytesDigest, Failure>,
     },
-    /// What the hostfxr library at the read's path answered when asked which
-    /// SDK `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, or that
-    /// it gave no answer ([`hostfxr`]). No file-system call answers it, so
-    /// [`answer_now`] cannot ask it again and [`Read::still_holds`] never
-    /// confirms it: the caller that recorded it confirms it by asking that
-    /// hostfxr again. The directories are kept as their raw spellings, as
-    /// hostfxr is handed them: its answer depends on the spelling (`R` and
-    /// `R/.` are two questions).
+    /// The exact modification time of a regular file in nanoseconds
+    /// since the Unix epoch. See [`modified_at`].
+    ModifiedAt(Result<i128, Failure>),
+    /// Whether the regular file changed after `instant`. Only the result
+    /// of the comparison matters. See [`modified_after`].
+    ModifiedAfter {
+        instant: i128,
+        answer: Result<bool, Failure>,
+    },
+    /// The SDK chosen by `hostfxr_resolve_sdk2` or the absence of an
+    /// answer. When repeating the query, pass both directories exactly
+    /// as recorded. `R` and `R/.` can give different results.
     Hostfxr {
         exe_dir: OsString,
         working_dir: OsString,
@@ -527,9 +478,8 @@ pub enum Observation {
     },
 }
 
-/// What `hostfxr_resolve_sdk2` handed back that an SDK resolver reads: its
-/// return code, and the values of `resolved_sdk_dir` (key 0) in the order
-/// its callback was handed them.
+/// The return code from `hostfxr_resolve_sdk2` and the `resolved_sdk_dir`
+/// values in the order the callback received them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HostfxrResolved {
     pub returned: i32,
@@ -537,19 +487,18 @@ pub struct HostfxrResolved {
 }
 
 impl Observation {
-    /// Whether this is a stamp taken within [`STAMP_RACY_WINDOW`] of the
-    /// file's last change, which no later observation can confirm.
+    /// Does this observation contain a stamp whose timestamps alone
+    /// cannot rule out a change? See [`FileStamp::racy`].
     pub fn is_racy_stamp(&self) -> bool {
         matches!(self, Observation::Stamp(Ok(recorded)) if recorded.stamp.racy)
     }
 }
 
-/// `query`'s query (its answer is ignored) asked of the host's file system
-/// now, at `path`, with its answer: what the query function would record,
-/// without recording it. A caller that validates a read set through its own
-/// counters asks here, so that its answers are the query functions' own.
-/// `None` for a hostfxr answer ([`Observation::Hostfxr`]), which no
-/// file-system call answers.
+/// Repeat the query at `path` and return its current answer without
+/// recording it. The answer stored in `query` is ignored.
+///
+/// Returns `None` for [`Observation::Hostfxr`] because only the caller can
+/// repeat that lookup.
 pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
     Some(match query {
         Observation::Text(_) => Observation::Text(text_digest(&read_text(path))),
@@ -563,17 +512,17 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
         },
+        Observation::ModifiedAt(_) => Observation::ModifiedAt(modified_now(path)),
+        Observation::ModifiedAfter { instant, .. } => Observation::ModifiedAfter {
+            instant: *instant,
+            answer: modified_now(path).map(|at| at > *instant),
+        },
         Observation::Hostfxr { .. } => return None,
     })
 }
 
-/// The identity of a text: its length and a 128-bit hash of its bytes.
-///
-/// A digest rather than the text, so that a read set does not keep every file
-/// of the SDK chain alive. A collision between a file's old and new text would
-/// let a stale read validate; over accidental edits, at 128 bits, that is not
-/// worth the memory of the texts. The hash is `std`'s, which is stable within
-/// a process, and a read set is never persisted.
+/// A text's length in bytes and a 128-bit hash. Compare these only within
+/// one process. A hash collision could hide an edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextDigest {
     pub len: u64,
@@ -595,8 +544,7 @@ impl TextDigest {
     }
 }
 
-/// The identity of some bytes that are not text: their length and a 128-bit
-/// hash ([`bytes_digest`]), for the reasons [`TextDigest`] is a digest.
+/// The number of bytes read and their 128-bit [`bytes_digest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BytesDigest {
     pub len: u64,
@@ -612,36 +560,29 @@ impl BytesDigest {
     }
 }
 
-/// How close to the time a stamp is taken a file's last change may lie for
-/// the stamp to be racy: the coarsest local timestamp granularity in common
-/// use (HFS+'s second, FAT's two), as the LSP's `Vfs` rules (git's
-/// racy-timestamp rule).
+/// Treat a stamp taken within this interval of a change as unreliable.
+/// Two writes may fit in a single filesystem timestamp interval.
 pub const STAMP_RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A file's identity and its last changes, as `stat` reports them: the
-/// device and inode, the size, and the modification and change times in
-/// nanoseconds. The change time cannot be set from user space, so a rewrite
-/// that keeps the size and resets the modification time still moves it;
-/// it is `None` on a host whose `std` exposes none.
+/// A file's identity, size and timestamps at the time of a query.
+/// Timestamps count nanoseconds since the Unix epoch.
 ///
-/// Two writes of the same size within one timestamp tick leave every field
-/// the same, so a stamp taken within [`STAMP_RACY_WINDOW`] of the file's
-/// last change, or on a host with no change time, is `racy`: it speaks for
-/// the file only at the moment it was taken. A whole-file read's stamp
-/// ([`ReadStamp`]) carries a digest of the bytes the read saw, and a racy
-/// one holds again exactly while the file's bytes are those (git's rule for
-/// a racy index entry: compare the contents). [`Read::still_holds`], which
-/// knows no watch events, confirms every whole-file read so.
+/// Two writes of the same size can have identical timestamps. When
+/// [`Self::racy`] is true, check the contents before reusing a result.
+/// [`Read::still_holds`] checks the contents of every successful stamped read.
 ///
-/// Off Unix, `std` exposes no device, inode or change time: every stamp
-/// there is `(0, 0)` and racy.
+/// On non-Unix hosts, the device and inode are zero, the change time is
+/// unavailable and every stamp is racy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FileStamp {
     pub dev: u64,
     pub ino: u64,
     pub len: u64,
     pub mtime_ns: i128,
+    /// When the file's metadata last changed, if available.
     pub ctime_ns: Option<i128>,
+    /// True when a timestamp is too recent, lies in the future or the
+    /// change time is missing. See [`STAMP_RACY_WINDOW`].
     pub racy: bool,
 }
 
@@ -652,23 +593,21 @@ pub struct FileId {
     pub ino: u64,
 }
 
-/// What a whole-file read records ([`Observation::Stamp`]): the stamp the
-/// open file had before it was read, and what the read found.
+/// A file's stamp and the result of trying to read its contents.
+/// For successful reads the stamp was taken before reading the bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ReadStamp {
     pub stamp: FileStamp,
     pub read: StampedRead,
 }
 
-/// What a whole-file read under a [`ReadStamp`] found.
+/// What happened when the reader tried to read the whole file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StampedRead {
     /// The bytes it read, as their digest ([`bytes_digest`]).
     Bytes(u128),
-    /// The file could be `stat`ed and not opened or read. Such a read
-    /// depends on the file staying unreadable, which only that read can say:
-    /// a permission is no stamp field, and an I/O error can clear with none
-    /// moving.
+    /// The metadata was available but the open or read failed.
+    /// Only another read can tell whether the file is still unreadable.
     Unreadable,
 }
 
@@ -717,8 +656,8 @@ impl FileStamp {
     }
 }
 
-/// A 128-bit hash of `bytes`, as [`TextDigest`] hashes a text: what a
-/// whole-file read saw ([`StampedRead::Bytes`]).
+/// Compute the 128-bit hash used by [`StampedRead::Bytes`].
+/// Compare hashes only within the same process.
 pub fn bytes_digest(bytes: &[u8]) -> u128 {
     let half = |salt: u8| {
         let mut hasher = std::hash::DefaultHasher::new();
@@ -729,19 +668,15 @@ pub fn bytes_digest(bytes: &[u8]) -> u128 {
     (u128::from(half(0)) << 64) | u128::from(half(1))
 }
 
-/// What [`read_stamped`] would record for `path` now, without recording it:
-/// the stamp the open file had before it was read, and a digest of the
-/// bytes, or that the read failed after that.
+/// Repeat [`read_stamped`] without recording a new observation.
+/// Return the result that would appear in the read set.
 pub fn read_stamped_now(path: &Path) -> Observation {
     let (stamp, bytes) = stamped_bytes(path);
     Observation::Stamp(recorded_stamp(path, stamp, bytes.as_deref()).0)
 }
 
-/// Whether `now`, a whole-file read's record ([`read_stamped_now`]), is the
-/// file `recorded` was, still unreadable: the same stamp fields bar
-/// raciness. The failing read is what an unreadable stamp rests on, as the
-/// digest is for a readable racy one, so a stamp racy then or now holds
-/// while the read keeps failing.
+/// Does [`read_stamped_now`] still report an unreadable file with the
+/// recorded metadata? A change to [`FileStamp::racy`] alone doesn't matter.
 pub fn same_unreadable(recorded: &FileStamp, now: &Observation) -> bool {
     let Observation::Stamp(Ok(ReadStamp {
         stamp: now,
@@ -786,24 +721,65 @@ fn recorded_stamp(
     }
 }
 
-/// Whether the file at `path`, read whole now, holds the bytes a
-/// whole-file read recorded as `digest` ([`StampedRead::Bytes`]), and the
-/// stamp the open file had before it was read: what such a read is
-/// confirmed by when its stamp cannot speak for it.
+/// Read the file again and compare its contents with the recorded digest.
+/// Return `false` for a mismatch or a failed read. The second result gives
+/// the stamp taken before reading, or the failure that prevented it.
 pub fn racy_content_now(path: &Path, digest: u128) -> (bool, Result<FileStamp, Failure>) {
     let (stamp, bytes) = stamped_bytes(path);
     let same = bytes.is_ok_and(|bytes| bytes_digest(&bytes) == digest);
     (same, stamp)
 }
 
+/// Settings to pass to worker threads. Call [`Self::here`] on the thread
+/// starting the work and [`Self::enter`] on each worker.
+///
+/// With `test-support` this shares the test's chosen timestamp window.
+/// Other builds have no settings to share.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReaderContext {
+    #[cfg(feature = "test-support")]
+    racy_window: Option<std::time::Duration>,
+}
+
+impl ReaderContext {
+    /// This thread's context.
+    pub fn here() -> ReaderContext {
+        ReaderContext {
+            #[cfg(feature = "test-support")]
+            racy_window: crate::test_support::chosen_racy_window(),
+        }
+    }
+
+    /// Run `f` in this context, on the thread that calls it.
+    pub fn enter<T>(self, f: impl FnOnce() -> T) -> T {
+        #[cfg(feature = "test-support")]
+        if let Some(window) = self.racy_window {
+            return crate::test_support::with_racy_window(window, f);
+        }
+        f()
+    }
+}
+
+/// The window [`racy`] judges by, the one place it is read:
+/// [`STAMP_RACY_WINDOW`], unless a test has chosen another for its own
+/// thread (`test_support::with_racy_window`, with the `test-support`
+/// feature).
+fn racy_window() -> std::time::Duration {
+    #[cfg(feature = "test-support")]
+    if let Some(window) = crate::test_support::chosen_racy_window() {
+        return window;
+    }
+    STAMP_RACY_WINDOW
+}
+
 /// Whether a file last changed at `mtime_ns` and `ctime_ns` is racy now:
-/// either time within [`STAMP_RACY_WINDOW`] of the wall clock, or after it,
-/// or no change time at all.
+/// either time within the racy window ([`racy_window`]) of the wall clock,
+/// or after it, or no change time at all.
 fn racy(mtime_ns: i128, ctime_ns: Option<i128>) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as i128);
-    let window = STAMP_RACY_WINDOW.as_nanos() as i128;
+    let window = i128::try_from(racy_window().as_nanos()).unwrap_or(i128::MAX);
     match ctime_ns {
         Some(ctime) => now - mtime_ns < window || now - ctime < window,
         None => true,
@@ -835,9 +811,8 @@ impl EntryKind {
     }
 }
 
-/// A failed query: everything its asker can learn from the `std::io::Error`,
-/// which is its kind and its message (an OS error's message carries its
-/// code). A path that is not there fails with [`ErrorKind::NotFound`].
+/// The kind and message of a failed filesystem query. Displaying a failure
+/// shows the original I/O error message.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Failure {
     kind: ErrorKind,
@@ -845,7 +820,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    /// What its asker can learn from `error`.
+    /// Keep the error kind and the message, including any OS error code.
     pub fn of(error: &std::io::Error) -> Self {
         Self {
             kind: error.kind(),
@@ -857,7 +832,7 @@ impl Failure {
         self.kind
     }
 
-    /// Whether the path was not there.
+    /// Did the query fail with [`ErrorKind::NotFound`]?
     pub fn is_absent(&self) -> bool {
         self.kind == ErrorKind::NotFound
     }
@@ -897,14 +872,9 @@ pub struct DirEntry {
 // everywhere else. They are public so that a caller's own `SdkResolver` or
 // `GlobResolver` can query through the observer it is handed.
 
-/// The answer a whole-file read gets from `bytes`, the result of reading the
-/// file: its text, or why there is none. A file that is not UTF-8 fails as
-/// [`ErrorKind::InvalidData`].
-///
-/// [`read_to_string`] answers through this function, so a caller that reads
-/// a file in its own way (stamping it first, say, after opening it with
-/// [`open_regular`]) and hands the bytes here gets the answer the query
-/// function would have recorded.
+/// Interpret a read as UTF-8, just as [`read_to_string`] does. This lets
+/// callers that read a file themselves obtain the same result. Invalid UTF-8
+/// gives [`ErrorKind::InvalidData`].
 pub fn text_answer(bytes: std::io::Result<Vec<u8>>) -> Result<String, Failure> {
     text_of(bytes.map_err(|e| Failure::of(&e)))
 }
@@ -919,7 +889,8 @@ fn text_of(bytes: Result<Vec<u8>, Failure>) -> Result<String, Failure> {
     })
 }
 
-/// What a [`Observation::Text`] records of a whole-file read's answer.
+/// Convert the result of a text read to the digest or failure recorded by
+/// [`Observation::Text`].
 pub fn text_digest(answer: &Result<String, Failure>) -> Result<TextDigest, Failure> {
     answer.as_deref().map(TextDigest::of).map_err(Clone::clone)
 }
@@ -928,15 +899,26 @@ fn read_text(path: &Path) -> Result<String, Failure> {
     text_of(stamped_bytes(path).1)
 }
 
+/// [`std::fs::metadata`], which a test can have refuse a path for its links
+/// (`link_limit`).
+#[allow(clippy::disallowed_methods)]
+fn metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path)?;
+    std::fs::metadata(path)
+}
+
 #[allow(clippy::disallowed_methods)]
 fn kind_of(path: &Path) -> Result<EntryKind, Failure> {
-    std::fs::metadata(path)
+    metadata(path)
         .map(|meta| EntryKind::of(meta.file_type()))
         .map_err(|e| Failure::of(&e))
 }
 
 #[allow(clippy::disallowed_methods)]
 fn link_kind_of(path: &Path) -> Result<EntryKind, Failure> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check_entry(path).map_err(|e| Failure::of(&e))?;
     std::fs::symlink_metadata(path)
         .map(|meta| EntryKind::of(meta.file_type()))
         .map_err(|e| Failure::of(&e))
@@ -944,6 +926,8 @@ fn link_kind_of(path: &Path) -> Result<EntryKind, Failure> {
 
 #[allow(clippy::disallowed_methods)]
 fn listing_of(path: &Path) -> Result<Vec<Result<DirEntry, Failure>>, Failure> {
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path).map_err(|e| Failure::of(&e))?;
     std::fs::read_dir(path)
         .map_err(|e| Failure::of(&e))
         .map(|entries| {
@@ -1008,6 +992,8 @@ fn canonical_of(path: &Path) -> Result<PathBuf, Failure> {
     if has_dot_or_empty_component(path) {
         kind_of(path)?;
     }
+    #[cfg(any(test, feature = "test-support"))]
+    link_limit::check(path).map_err(|e| Failure::of(&e))?;
     std::fs::canonicalize(path).map_err(|e| Failure::of(&e))
 }
 
@@ -1024,37 +1010,50 @@ fn has_dot_or_empty_component(path: &Path) -> bool {
 
 #[allow(clippy::disallowed_methods)]
 fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
-    std::fs::metadata(path)
+    metadata(path)
         .map(|meta| FileStamp::of(&meta))
         .map_err(|e| Failure::of(&e))
 }
 
-/// `path` opened for reading, with the open file's metadata, when it names a
-/// regular file, following symlinks: the open every whole-file read here
-/// makes. A caller that reads files through a counted disk of its own (the
-/// LSP's source cache) opens them here too, so that its reads fail as these
-/// do, and [`text_answer`] of what it reads is what [`read_to_string`]
-/// records.
+/// The modification time a `stat` of `path`, following symlinks, finds now
+/// for a regular file, in nanoseconds since the Unix epoch, negative before
+/// it. Anything else is refused: a directory's time moves with its children's
+/// comings and goings, which its listing says better.
+#[allow(clippy::disallowed_methods)]
+fn modified_now(path: &Path) -> Result<i128, Failure> {
+    let time = || {
+        let meta = metadata(path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        meta.modified()
+    };
+    let nanos = |d: std::time::Duration| {
+        i128::try_from(d.as_nanos()).expect("a `Duration` holds under 2^94 nanoseconds")
+    };
+    time()
+        .map(|at| match at.duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => nanos(after),
+            Err(before) => -nanos(before.duration()),
+        })
+        .map_err(|e| Failure::of(&e))
+}
+
+/// Follow symlinks and open a regular file for reading. Return the file
+/// and its metadata together. This doesn't record a read.
 ///
-/// A path that names anything else fails, unopened, as
-/// [`ErrorKind::InvalidInput`]. The open of a FIFO blocks until a writer
-/// arrives, which may be never (MSBuild waits too, so there is no build to be
-/// exact with), and a device such as `/dev/zero` reads without end; a
-/// directory reads as no text either. So an import, a `Directory.Build.props`
-/// or any other file the walk reads that is one of these fails its read,
-/// which the walk declines as it does any unreadable file. A path that cannot
-/// be `stat`ed fails as its open would: absent, a loop of links, a component
-/// that is no directory or cannot be searched.
-///
-/// The check is a `stat` of the path before the open, so a regular file
-/// replaced by a FIFO between the two still blocks the open: `std` offers no
-/// portable way to open without blocking (`O_NONBLOCK`), and the crate takes
-/// no dependency for one. The open file is checked again (`fstat`), so
-/// whatever was swapped in is never read.
+/// Directories, devices, sockets and named pipes give [`ErrorKind::InvalidInput`].
+/// A named pipe can still block the open if it replaces a regular file
+/// between the initial metadata check and the open.
 #[allow(clippy::disallowed_methods)]
 pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    // Check before opening to avoid waiting on a FIFO, and again on the
+    // open handle in case the path changed between those operations.
     let not_regular = || std::io::Error::new(ErrorKind::InvalidInput, "not a regular file");
-    if !std::fs::metadata(path)?.is_file() {
+    if !metadata(path)?.is_file() {
         return Err(not_regular());
     }
     let file = std::fs::File::open(path)?;
@@ -1070,28 +1069,27 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
 /// moves the stamp.
 fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
     match open_regular(path) {
-        Ok((file, meta)) => stamped_bytes_of(file, &meta),
+        Ok((file, meta)) => {
+            let stamp = FileStamp::of(&meta);
+            (Ok(stamp), bytes_of(&file, &stamp))
+        }
         Err(e) => (Err(Failure::of(&e)), Err(Failure::of(&e))),
     }
 }
 
-/// [`stamped_bytes`] of a file already open, whose metadata is `meta`.
-fn stamped_bytes_of(
-    mut file: std::fs::File,
-    meta: &std::fs::Metadata,
-) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+/// The bytes of `file`, from where it stands, whose stamp is `stamp`.
+fn bytes_of(mut file: &std::fs::File, stamp: &FileStamp) -> Result<Vec<u8>, Failure> {
     use std::io::Read as _;
-    let stamp = FileStamp::of(meta);
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
     if let Err(e) = bytes.try_reserve_exact(usize::try_from(stamp.len).unwrap_or(0)) {
         let e = std::io::Error::new(ErrorKind::OutOfMemory, e);
-        return (Ok(stamp), Err(Failure::of(&e)));
+        return Err(Failure::of(&e));
     }
     match file.read_to_end(&mut bytes) {
-        Ok(_) => (Ok(stamp), Ok(bytes)),
-        Err(e) => (Ok(stamp), Err(Failure::of(&e))),
+        Ok(_) => Ok(bytes),
+        Err(e) => Err(Failure::of(&e)),
     }
 }
 
@@ -1112,7 +1110,9 @@ fn bytes_answer(answer: &Result<Vec<u8>, Failure>) -> Result<BytesDigest, Failur
     answer.as_deref().map(BytesDigest::of).map_err(Clone::clone)
 }
 
-/// [`std::fs::read_to_string`].
+/// Read a regular file as UTF-8 and record a digest of the text or the
+/// failure. Calls with the same path share a read with [`read_document`]
+/// when using [`Observer::new`].
 pub fn read_to_string(observer: &Observer, path: &Path) -> Result<String, Failure> {
     if let Some(answer) = observer.recall_file(path, |file| file.text().to_owned()) {
         return answer;
@@ -1125,13 +1125,12 @@ pub fn read_to_string(observer: &Observer, path: &Path) -> Result<String, Failur
     result
 }
 
-/// [`read_to_string`], parsed as XML: the read [`read_to_string`] records,
-/// and the document `roxmltree` parses from its text. A file both read and
-/// read as XML is read once, and parsed once.
+/// Read a regular file as XML. The outer error means the file couldn't
+/// be read as UTF-8. The inner error means the XML didn't parse.
 ///
-/// The document is the observer's [`ImportDocuments`] entry for `path` when
-/// that was parsed from exactly the bytes read, and is parsed (and kept
-/// there, replacing any other) otherwise.
+/// With [`Observer::new`], asking for text and XML at the same path reads
+/// the file once. Across evaluations [`Observer::with_documents`] can
+/// reuse a parse if the bytes still match.
 pub fn read_document(observer: &Observer, path: &Path) -> Result<Parsed, Failure> {
     if let Some(answer) = observer.recall_file(path, |file| file.document(observer, path)) {
         return answer;
@@ -1213,7 +1212,7 @@ impl Observer {
     }
 }
 
-/// What `path` names, following symlinks: [`std::fs::metadata`].
+/// Return the kind of file at this path, following symlinks.
 pub fn kind(observer: &Observer, path: &Path) -> Result<EntryKind, Failure> {
     if let Some(answer) = observer.recall(|m| &m.kinds, path) {
         return answer;
@@ -1224,7 +1223,8 @@ pub fn kind(observer: &Observer, path: &Path) -> Result<EntryKind, Failure> {
     result
 }
 
-/// What `path` itself is: [`std::fs::symlink_metadata`].
+/// Return the kind of the final directory entry. If it's a symlink,
+/// identify it as such without following it.
 pub fn link_kind(observer: &Observer, path: &Path) -> Result<EntryKind, Failure> {
     if let Some(answer) = observer.recall(|m| &m.link_kinds, path) {
         return answer;
@@ -1235,28 +1235,27 @@ pub fn link_kind(observer: &Observer, path: &Path) -> Result<EntryKind, Failure>
     result
 }
 
-/// [`Path::is_file`].
+/// Does the path lead to a regular file? Returns `false` on error.
+/// Use [`kind`] if you need to distinguish errors.
 pub fn is_file(observer: &Observer, path: &Path) -> bool {
     kind(observer, path) == Ok(EntryKind::File)
 }
 
-/// [`Path::is_dir`].
+/// Does the path lead to a directory? Returns `false` on error.
 pub fn is_dir(observer: &Observer, path: &Path) -> bool {
     kind(observer, path) == Ok(EntryKind::Dir)
 }
 
-/// [`Path::exists`].
+/// Can the filesystem resolve the path, following symlinks? Returns
+/// `false` for a missing path, a dangling link or any other query failure.
 pub fn exists(observer: &Observer, path: &Path) -> bool {
     kind(observer, path).is_ok()
 }
 
-/// [`std::fs::read_dir`], read to the end, with the entries sorted by name and
-/// any the listing could not read after them, as `Err`s.
-///
-/// Sorted because the host's order is not a property of the directory's
-/// contents: tmpfs lists in creation order, so deleting a file and writing it
-/// back moves it. An evaluation that read the host's order could change with
-/// no entry changing, and its read set would have to record that order.
+/// List the directory in name order. A failure to open the directory gives
+/// an outer error. Each error encountered while listing entries appears
+/// at the end of the returned list. Check [`DirEntry::kind`] separately
+/// if you need each entry's type.
 pub fn read_dir(
     observer: &Observer,
     path: &Path,
@@ -1270,9 +1269,8 @@ pub fn read_dir(
     result
 }
 
-/// [`std::fs::canonicalize`], failing on every host where the kernel fails to
-/// resolve the path: a file followed by a separator, `/.` or `/..` fails, as
-/// it does on Linux, though macOS's `realpath` resolves it.
+/// Resolve symlinks and return the canonical path. If `file` is a regular
+/// file, `file/`, `file/.` and `file/..` all fail, including on macOS.
 pub fn canonicalize(observer: &Observer, path: &Path) -> Result<PathBuf, Failure> {
     if let Some(answer) = observer.recall(|m| &m.canonicals, path) {
         return answer;
@@ -1283,18 +1281,53 @@ pub fn canonicalize(observer: &Observer, path: &Path) -> Result<PathBuf, Failure
     result
 }
 
-/// The device and inode of the file at `path` ([`std::fs::metadata`]), for
-/// a reader that keeps nothing else of it.
+/// Record just the device and inode of the file reached after following
+/// symlinks. A change to the file's contents can leave this result unchanged.
 pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
     let result = stamp_of(path).map(|stamp| stamp.id());
     observer.record(path, Observation::Identity(result.clone()));
     result
 }
 
-/// The file's [`FileStamp`] ([`std::fs::metadata`]), counted as a `stat`
-/// and recorded as nothing: for a reader that no read set observes, which
-/// keys a cache of its own by the stamp. One whose reads are recorded takes
-/// the stamp by [`stat_for_cache`].
+/// Return and record a regular file's modification time in nanoseconds
+/// since the Unix epoch. Follows symlinks.
+pub fn modified_at(observer: &Observer, path: &Path) -> Result<i128, Failure> {
+    if let Some(answer) = observer.recall(|m| &m.modified_at, path) {
+        return answer;
+    }
+    let result = modified_now(path);
+    observer.record(path, Observation::ModifiedAt(result.clone()));
+    observer.remember(|m| &mut m.modified_at, path, &result);
+    result
+}
+
+/// Was the regular file last modified after `instant`, in nanoseconds since
+/// the Unix epoch? The read set records only the comparison. For example,
+/// two successive writes after `instant` both give `true`. Use [`modified_at`]
+/// if you depend on the exact time.
+pub fn modified_after(observer: &Observer, path: &Path, instant: i128) -> Result<bool, Failure> {
+    let key = (path.as_os_str().to_owned(), instant);
+    if let Some(memo) = &observer.memo
+        && let Some(answer) = memo.borrow().modified_after.get(&key)
+    {
+        return answer.clone();
+    }
+    let result = modified_now(path).map(|at| at > instant);
+    observer.record(
+        path,
+        Observation::ModifiedAfter {
+            instant,
+            answer: result.clone(),
+        },
+    );
+    if let Some(memo) = &observer.memo {
+        memo.borrow_mut().modified_after.insert(key, result.clone());
+    }
+    result
+}
+
+/// Get the current stamp and count the query. This adds no entry to the
+/// read set. To record a read served from a cache, use [`stat_for_cache`].
 pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
     let mut counts = observer.counts.get();
     counts.stats += 1;
@@ -1302,9 +1335,9 @@ pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
     stamp_of(path)
 }
 
-/// [`stat`] for a reader that may then serve what a whole-file read of
-/// `path` computed from a cache keyed by the stamp
-/// ([`CacheStat::record_cached_read`]).
+/// Get a stamp for a cache lookup. On a cache hit, call
+/// [`CacheStat::record_cached_read`] with the digest of the original bytes.
+/// On a miss, read the file through [`read_stamped_whole`].
 pub fn stat_for_cache<'a>(
     observer: &'a Observer,
     path: &'a Path,
@@ -1317,9 +1350,8 @@ pub fn stat_for_cache<'a>(
     })
 }
 
-/// A file's stamp, taken through an observer and recorded as nothing yet
-/// ([`stat_for_cache`]). It keeps its observer, so the stamp a cached read is
-/// recorded with is always one that observer took.
+/// A file stamp from [`stat_for_cache`]. The observer counted the query
+/// but won't record a read until you call [`Self::record_cached_read`].
 #[derive(Debug)]
 pub struct CacheStat<'a> {
     observer: &'a Observer,
@@ -1332,14 +1364,12 @@ impl CacheStat<'_> {
         &self.stamp
     }
 
-    /// Record that a whole-file read of the file at this stamp read bytes
-    /// whose digest is `digest`, as [`read_stamped`] would: for a reader that
-    /// serves what such a read computed from a cache keyed by the stamp,
-    /// which kept the digest of the bytes it was computed from. The stamp
-    /// speaks for those bytes only where the file is trusted to keep its
-    /// bytes while its stamp stands; the read recorded holds only while the
-    /// file holds them ([`Read::still_holds`]). Nothing is counted: the
-    /// `stat` was.
+    /// Record the dependency on a cached file without counting a new open.
+    /// Supply the digest from the read that produced the cached result.
+    ///
+    /// Only reuse the result if you can tell that the stamp still identifies
+    /// those bytes. [`Read::still_holds`] will check the bytes when you later
+    /// validate this record.
     pub fn record_cached_read(self, digest: u128) {
         self.observer.push(
             self.path,
@@ -1351,16 +1381,15 @@ impl CacheStat<'_> {
     }
 }
 
-/// [`std::fs::read`], recorded as the stamp the open file had before it was
-/// read and a digest of the bytes ([`ReadStamp`]): for a large binary file
-/// that a caller reads whole and does not keep. A write that lands after the
-/// stamp moves it, so the stamp never speaks for bytes the read did not
-/// see. A read that fails after the stamp is recorded with its failure.
+/// Read the whole file and record the stamp taken before the read and
+/// a digest of the bytes. This lets you discard the bytes while retaining
+/// enough information to check for changes. A failed read is recorded too.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
     read_stamped_whole(observer, path).map(|read| read.bytes)
 }
 
-/// A whole file read ([`read_stamped_whole`]).
+/// The contents of a file and the information recorded by
+/// [`read_stamped_whole`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WholeRead {
     pub bytes: Vec<u8>,
@@ -1370,7 +1399,8 @@ pub struct WholeRead {
     pub digest: u128,
 }
 
-/// [`read_stamped`], with the stamp and the digest it recorded.
+/// Read the file as [`read_stamped`] does and also return the stamp and
+/// digest, for example to keep with a cached result.
 pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead, Failure> {
     let (stamp, bytes) = stamped_bytes(path);
     let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
@@ -1385,58 +1415,80 @@ pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead,
     })
 }
 
-/// [`read_stamped_whole`] of the file at `path` that the caller has open as
-/// `file`, however it opened it, with the metadata `file` had once open, as
-/// [`open_regular`] gives them: what the read records is what a read of `path`
-/// that opened that file would, from its start wherever `file` stands. The
-/// metadata is from before the read, so a write landing after it moves the
-/// stamp.
-///
-/// The stamp recorded is from when the file was opened, which `observer` did
-/// not see: a caller that dates its read set by when `observer` was made must
-/// have opened the file since.
-///
-/// `None`, recording nothing, where `file` is no regular file or cannot be
-/// read whole.
-pub fn read_opened_digest(
-    observer: &Observer,
-    path: &Path,
-    (mut file, meta): (std::fs::File, std::fs::Metadata),
-) -> Option<(Vec<u8>, u128)> {
-    use std::io::Seek as _;
-    if !meta.is_file() {
-        return None;
-    }
-    file.rewind().ok()?;
-    let (stamp, bytes) = stamped_bytes_of(file, &meta);
-    let bytes = bytes.ok()?;
-    let digest = bytes_digest(&bytes);
-    observer.record_open(
-        path,
-        Observation::Stamp(Ok(ReadStamp {
-            stamp: stamp.ok()?,
-            read: StampedRead::Bytes(digest),
-        })),
-    );
-    Some((bytes, digest))
+/// An open file awaiting a cache decision. Call [`Self::read`] to load it
+/// or [`Self::record_cached_read`] to record a cache hit. Either operation
+/// consumes the handle.
+#[derive(Debug)]
+pub struct OpenedFile<'a> {
+    stat: CacheStat<'a>,
+    file: std::fs::File,
 }
 
-/// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording
-/// or counting it: what a caller that counts its own queries asks a
-/// whole-file read's stamp again with.
+/// Prepare to record a read from an already open file. Pass its original
+/// path and the file and metadata returned by [`open_regular`]. Returns
+/// `None` for a non-regular file. No read is recorded or counted yet.
+///
+/// The stamp dates from when you opened the file. If the observer's creation
+/// time is the start of your observation period, open the file after creating
+/// the observer.
+pub fn opened_for_cache<'a>(
+    observer: &'a Observer,
+    path: &'a Path,
+    (file, meta): (std::fs::File, std::fs::Metadata),
+) -> Option<OpenedFile<'a>> {
+    meta.is_file().then(|| OpenedFile {
+        stat: CacheStat {
+            observer,
+            path,
+            stamp: FileStamp::of(&meta),
+        },
+        file,
+    })
+}
+
+impl OpenedFile<'_> {
+    /// The stamp the file had when it was opened.
+    pub fn stamp(&self) -> &FileStamp {
+        self.stat.stamp()
+    }
+
+    /// Rewind the file and read it in full. A successful read counts as one
+    /// open and records the stamp and digest. Failure returns `None` without
+    /// recording a read.
+    pub fn read(mut self) -> Option<WholeRead> {
+        use std::io::Seek as _;
+        self.file.rewind().ok()?;
+        let stamp = self.stat.stamp;
+        let bytes = bytes_of(&self.file, &stamp).ok()?;
+        let digest = bytes_digest(&bytes);
+        self.stat.observer.record_open(
+            self.stat.path,
+            Observation::Stamp(Ok(ReadStamp {
+                stamp,
+                read: StampedRead::Bytes(digest),
+            })),
+        );
+        Some(WholeRead {
+            bytes,
+            stamp,
+            digest,
+        })
+    }
+
+    /// [`CacheStat::record_cached_read`] of the file opened.
+    pub fn record_cached_read(self, digest: u128) {
+        self.stat.record_cached_read(digest);
+    }
+}
+
+/// Get the current stamp without recording or counting the query.
 pub fn stamp_now(path: &Path) -> Result<FileStamp, Failure> {
     stamp_of(path)
 }
 
-/// The first `limit` bytes of the file at `path`, or all of them when it is
-/// shorter: for a reader of a binary header, such as an executable's, that
-/// needs neither the rest of the file nor its text. The file is opened as a
-/// whole-file read opens it ([`open_regular`]), so a FIFO is never opened.
-///
-/// Recorded as a digest of the bytes read ([`Observation::Prefix`]), so the
-/// read holds while they do: a file written again with the same leading bytes
-/// still validates, and the next evaluation records the same read, which a
-/// stamp would not.
+/// Read up to `limit` bytes from the start of a regular file. For example,
+/// use this when only a binary header affects the result. Changing bytes
+/// beyond the prefix won't invalidate this read.
 pub fn read_prefix(observer: &Observer, path: &Path, limit: u64) -> Result<Vec<u8>, Failure> {
     let key = (path.as_os_str().to_owned(), limit);
     if let Some(memo) = &observer.memo
@@ -1458,13 +1510,12 @@ pub fn read_prefix(observer: &Observer, path: &Path, limit: u64) -> Result<Vec<u
     result
 }
 
-/// What the hostfxr library at `library` answers when asked which SDK
-/// `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, as `ask` asks it
-/// (`None` where it gave no answer), recorded as an
-/// [`Observation::Hostfxr`] read of `library`. The observer asks it once:
-/// asked again, it takes the answer it recorded, as for every query. The
-/// crate cannot ask hostfxr itself, so the caller asks; and the caller that
-/// validates the read set asks again, since [`Read::still_holds`] cannot.
+/// Record the answer from `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)`
+/// or `None` if the library gave no answer. Supply the lookup as `ask`.
+/// [`Observer::new`] reuses that answer for identical requests.
+///
+/// To validate the read later, repeat the lookup yourself. The filesystem
+/// alone can't confirm which SDK hostfxr would choose.
 pub fn hostfxr(
     observer: &Observer,
     library: &Path,
@@ -1503,12 +1554,11 @@ pub mod soundness;
 #[cfg(any(test, feature = "test-support"))]
 pub mod reuse;
 
-/// The file-system reads of the crate's inline test modules, which set up and
-/// inspect fixtures rather than observe a project. The crate's `clippy.toml`
-/// bans the `std` calls, and allowing that lint wholesale in a test module
-/// would also allow the child-process spawns it bans, so tests reach the `std`
-/// calls here instead. The integration tests reach it through the
-/// `test-support` feature.
+#[cfg(any(test, feature = "test-support"))]
+pub mod link_limit;
+
+/// Filesystem operations for tests that set up and inspect fixtures.
+/// These calls bypass the observer, so keep them outside project evaluation.
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::disallowed_methods)]
 pub mod host_fs {
@@ -1595,25 +1645,61 @@ mod tests {
     use super::*;
 
     /// A file the caller has already read some of is read whole all the same,
-    /// so what is recorded is what a read of its path records.
+    /// so what is recorded is what a read of its path records; and so is what is
+    /// recorded of one served from a cache, which reads and counts nothing.
     #[test]
-    fn an_opened_file_is_read_from_its_start() {
+    fn an_opened_file_is_recorded_as_a_read_of_its_path() {
         use std::io::Read as _;
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("file");
         std::fs::write(&path, b"header and body").unwrap();
+        // Ahead of the clock, so that the stamp is as racy however long this
+        // takes.
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        open_regular(&path).unwrap().0.set_modified(ahead).unwrap();
+        let observer = Observer::new();
+        let by_path = read_stamped_whole(&observer, &path).unwrap();
+        let recorded = observer.finish().0;
         for already in [0, 7, 15] {
             let (mut file, meta) = open_regular(&path).unwrap();
             file.read_exact(&mut vec![0; already]).unwrap();
             let observer = Observer::new();
-            let read = read_opened_digest(&observer, &path, (file, meta));
-            let opened = (read, observer.finish().0);
-            let observer = Observer::new();
-            let read = read_stamped_whole(&observer, &path)
-                .ok()
-                .map(|read| (read.bytes, read.digest));
-            assert_eq!(opened, (read, observer.finish().0), "{already} bytes read");
+            let opened = opened_for_cache(&observer, &path, (file, meta)).unwrap();
+            assert_eq!(opened.read().as_ref(), Some(&by_path), "{already}");
+            let (reads, counts) = observer.finish();
+            assert_eq!((&reads, counts.opens), (&recorded, 1), "{already}");
         }
+        let observer = Observer::new();
+        let opened = opened_for_cache(&observer, &path, open_regular(&path).unwrap()).unwrap();
+        assert_eq!(*opened.stamp(), by_path.stamp);
+        opened.record_cached_read(by_path.digest);
+        let (reads, counts) = observer.finish();
+        assert_eq!((reads, counts), (recorded, ReadCounts::default()));
+    }
+
+    /// The stamp an opened file is read under is the one it was opened with,
+    /// though it is written before it is read: so that stamp stands for no other
+    /// bytes, once the file has the stamp the write left it.
+    #[test]
+    fn an_opened_file_is_read_under_the_stamp_it_was_opened_with() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, b"before").unwrap();
+        let observer = Observer::new();
+        let opened = opened_for_cache(&observer, &path, open_regular(&path).unwrap()).unwrap();
+        let stamp = *opened.stamp();
+        std::fs::write(&path, b"written since").unwrap();
+        let read = opened.read().unwrap();
+        assert_eq!(
+            (&read.bytes[..], read.stamp),
+            (&b"written since"[..], stamp)
+        );
+        assert_ne!(stamp_now(&path).unwrap().len, stamp.len);
+        let recorded = Observation::Stamp(Ok(ReadStamp {
+            stamp,
+            read: StampedRead::Bytes(read.digest),
+        }));
+        assert_eq!(observer.finish().0.reads()[0].observation, recorded);
     }
 
     /// A stamped read records the stamp the file had when it was read, with
@@ -1907,13 +1993,19 @@ mod tests {
         std::fs::write(&file, "<B/>").unwrap();
         let (changed, documents) = evaluate(documents);
         assert!(!Arc::ptr_eq(&first, &changed));
-        assert_eq!(changed.document().root_element().tag_name().name(), "B");
+        assert_eq!(
+            crate::document::element_name(changed.document().root_element()),
+            "B"
+        );
         assert_eq!(documents.len(), 1, "the new parse replaces the old");
         assert_eq!((documents.parsed(), documents.reused()), (2, 1));
         std::fs::write(&file, "<A/>").unwrap();
         let (back, _) = evaluate(documents);
         assert!(!Arc::ptr_eq(&first, &back), "only the last parse is kept");
-        assert_eq!(back.document().root_element().tag_name().name(), "A");
+        assert_eq!(
+            crate::document::element_name(back.document().root_element()),
+            "A"
+        );
     }
 
     /// A query function an evaluation calls. [`identity`], [`stat`] and
@@ -1931,10 +2023,15 @@ mod tests {
         /// different queries.
         Prefix2,
         Prefix8,
+        ModifiedAt,
+        /// [`modified_after`] the Unix epoch, and after the instant a second
+        /// later: one path's two different comparisons.
+        ModifiedAfterEpoch,
+        ModifiedAfterSecond,
     }
 
     impl Query {
-        const ALL: [Query; 8] = [
+        const ALL: [Query; 11] = [
             Query::Text,
             Query::Document,
             Query::Kind,
@@ -1943,6 +2040,9 @@ mod tests {
             Query::Canonical,
             Query::Prefix2,
             Query::Prefix8,
+            Query::ModifiedAt,
+            Query::ModifiedAfterEpoch,
+            Query::ModifiedAfterSecond,
         ];
 
         /// The query's answer, in a form two answers compare in.
@@ -1959,6 +2059,11 @@ mod tests {
                 Query::Canonical => format!("{:?}", canonicalize(observer, path)),
                 Query::Prefix2 => format!("{:?}", read_prefix(observer, path, 2)),
                 Query::Prefix8 => format!("{:?}", read_prefix(observer, path, 8)),
+                Query::ModifiedAt => format!("{:?}", modified_at(observer, path)),
+                Query::ModifiedAfterEpoch => format!("{:?}", modified_after(observer, path, 0)),
+                Query::ModifiedAfterSecond => {
+                    format!("{:?}", modified_after(observer, path, 1_000_000_000))
+                }
             }
         }
 
@@ -1969,10 +2074,62 @@ mod tests {
                 Query::Text | Query::Document | Query::Prefix2 | Query::Prefix8 => {
                     &mut counts.opens
                 }
-                Query::Kind | Query::LinkKind => &mut counts.stats,
+                Query::Kind
+                | Query::LinkKind
+                | Query::ModifiedAt
+                | Query::ModifiedAfterEpoch
+                | Query::ModifiedAfterSecond => &mut counts.stats,
                 Query::Listing => &mut counts.listings,
                 Query::Canonical => &mut counts.canonicalizations,
             }
+        }
+    }
+
+    /// A time read of a file through `f` and through `f/` is two reads, as
+    /// every read is by its path's spelling: `f/` fails as no directory where
+    /// `f` holds a time, and once a directory takes the file's place both
+    /// refuse it as no regular file, and the read set sees the change.
+    #[test]
+    fn a_time_read_keeps_its_paths_spelling() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().host_canonicalize().unwrap();
+        let f = dir.join("f");
+        std::fs::write(&f, "a file").unwrap();
+        let slashed = PathBuf::from(format!("{}/", f.display()));
+        let observer = Observer::new();
+        modified_at(&observer, &f).unwrap();
+        modified_at(&observer, &slashed).unwrap_err();
+        modified_after(&observer, &f, 0).unwrap();
+        modified_after(&observer, &slashed, 0).unwrap_err();
+        let (reads, counts) = observer.finish();
+        assert_eq!(reads.len(), 4, "{reads:?}");
+        assert_eq!(counts, reuse::one_query_per_read(&reads));
+        assert!(reads.first_stale().is_none(), "{reads:?}");
+        std::fs::remove_file(&f).unwrap();
+        std::fs::create_dir(&f).unwrap();
+        modified_at(&Observer::new(), &f).unwrap_err();
+        assert!(reads.first_stale().is_some(), "{reads:?}");
+    }
+
+    /// A time before the Unix epoch is itself, not the epoch, so two such
+    /// times are two answers.
+    #[test]
+    fn a_time_before_the_epoch_is_its_own() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let f = tmp.path().join("f");
+        std::fs::write(&f, "a file").unwrap();
+        let set = |seconds| {
+            let at = std::time::UNIX_EPOCH - std::time::Duration::from_secs(seconds);
+            host_fs::open_for_writing(&f)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        for seconds in [1, 86_400] {
+            set(seconds);
+            let at = modified_at(&Observer::new(), &f).unwrap();
+            assert_eq!(at, -i128::from(seconds) * 1_000_000_000);
+            assert!(!modified_after(&Observer::new(), &f, 0).unwrap());
         }
     }
 

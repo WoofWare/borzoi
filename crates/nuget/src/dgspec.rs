@@ -1,36 +1,22 @@
-//! NuGet's dependency-graph spec (the "dgspec"): the document MSBuild's
-//! restore-input targets hand to NuGet's restore, and the boundary
-//! `docs/nuget-dgspec-boundary-plan.md` splits restore at.
+//! Read and write the dependency graph that MSBuild gives NuGet for a restore.
 //!
-//! [`parse_dgspec`] reads a dgspec into the values NuGet's own reader
-//! (`DependencyGraphSpec.Load`) would hold, or declines. Every type here is
-//! NuGet's *interpretation*, not the document's spelling: defaults are filled
-//! in, `exclude` is folded into `include`, a `framework` field overrides the
-//! alias it sits under. `tests/all/dgspec_diff.rs` holds the parse to
-//! certain-implies-exact against the real reader: whenever we return a spec,
-//! NuGet loads the same document to the same values.
+//! MSBuild lists the projects to restore and the dependencies of each target
+//! framework in a JSON file called a *dependency graph spec* (often
+//! `obj/<project>.nuget.dgspec.json`). Choose an entry point according to
+//! what you already have.
 //!
-//! The reader is lenient where we are strict, and the strictness is what
-//! keeps the claim cheap to make:
+//! - Given the JSON text, call [`parse_dgspec`] to get a [`DependencyGraphSpec`].
+//! - Given the MSBuild items for `WriteRestoreGraphTask`, call
+//!   [`write_restore_graph`] to get both the JSON text and the parsed graph.
+//! - Given a parsed graph, call [`resolve_dgspec`] to find the package versions
+//!   that an offline restore would select for one project.
 //!
-//! - **Only the modelled vocabulary is accepted.** NuGet ignores a key it does
-//!   not read and silently drops what it cannot parse (a misspelt include flag,
-//!   a lower-case warning code, `"true"` where a boolean belongs). A key we do
-//!   not model, or a value outside the spellings we model, declines, naming the
-//!   JSON path. So drift in the SDK's dgspec schema shows up as a decline, never
-//!   as a value we read differently.
-//! - **Repetition declines.** A repeated JSON key, two package ids or other
-//!   names equal up to case, a project keyed by anything but its unique name: NuGet keeps the last, keeps both,
-//!   or merges, depending on where they sit. None of it occurs in a dgspec the
-//!   SDK writes, so it is not worth modelling.
-//! - **Only `format: 1` is accepted.** NuGet does not check `format` at all.
-//! - **Anything holding `$(` declines.** The reader's reading of such a value
-//!   depends on the environment (`NUGET_ENABLE_EXPERIMENTAL_MACROS`), which the
-//!   document does not carry.
-//! - **An unsupported framework declines**, since this crate's framework parser
-//!   reads some of NuGet's irregular spellings as unsupported on purpose.
-//! - Comments and trailing commas, which NuGet accepts, are a syntax decline.
-//!   A leading byte-order mark, which NuGet also accepts, is skipped.
+//! Parsing can succeed even if resolution fails. For example, a project can
+//! request a package version that isn't installed. Parsing tells you what
+//! the project requested without checking the packages folder.
+//!
+//! Each function returns an error if Borzoi can't reproduce NuGet's answer.
+//! NuGet itself may still accept the input.
 
 mod environment;
 mod json;
@@ -66,46 +52,52 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
-/// A parsed dependency-graph spec.
+/// The projects NuGet knows about and which ones it should restore.
 #[derive(Debug, Clone)]
 pub struct DependencyGraphSpec {
-    /// The projects to restore, by unique name, in document order. NuGet keeps
-    /// a name here even when no project in [`Self::projects`] carries it.
+    /// Unique names of the projects to restore, in document order. A name
+    /// can appear here even when [`Self::projects`] has no matching entry.
     pub restore: Vec<String>,
-    /// Every project in the graph, in document order. Each is keyed by its
-    /// unique name, so unique names are distinct.
+    /// All projects in document order, including referenced projects.
+    /// Look up each project's name in [`ProjectRestoreMetadata::project_unique_name`].
     pub projects: Vec<PackageSpec>,
 }
 
-/// One project (NuGet's `PackageSpec`). Its name and file path are its
-/// restore metadata's `projectName` and `projectPath`.
+/// One project. [`Self::restore`] gives its name, path and restore settings.
+/// [`Self::frameworks`] lists the dependencies for each target framework.
 #[derive(Debug, Clone)]
 pub struct PackageSpec {
-    /// The project's package version; `1.0.0` when the document gives none.
+    /// The project's package version. Defaults to `1.0.0`.
     pub version: NuGetVersion,
-    /// Whether [`Self::version`] is that default rather than a written value.
+    /// True if the document omitted `version`. An explicit `1.0.0` gives `false`.
     pub is_default_version: bool,
     pub restore: ProjectRestoreMetadata,
     pub frameworks: Vec<TargetFrameworkInformation>,
 }
 
-/// A project's restore metadata (`ProjectRestoreMetadata`).
+/// The settings and project references in a project's `restore` object.
 ///
-/// Every property NuGet's type has that is not a field here is one whose
-/// dgspec key declines, so on an accepted spec it holds NuGet's default.
+/// When NuGet supports a property that Borzoi doesn't recognise, the parser
+/// accepts the document only if that property is absent.
 #[derive(Debug, Clone)]
 pub struct ProjectRestoreMetadata {
+    /// The key that identifies this project in [`DependencyGraphSpec::projects`],
+    /// usually the absolute path to the project file.
     pub project_unique_name: String,
     pub project_name: Option<String>,
     pub project_path: Option<String>,
     pub output_path: Option<String>,
+    /// The global packages folder from which [`resolve_dgspec`] reads packages.
     pub packages_path: Option<String>,
-    /// Package sources in document order (the source string is also its name).
+    /// Package sources in document order. NuGet uses each source as its own name.
     pub sources: Vec<String>,
     /// Fallback package folders in document order.
     pub fallback_folders: Vec<String>,
     pub config_file_paths: Vec<String>,
+    /// Project references for each target. See [`PackageSpec::frameworks`]
+    /// for the packages each target needs.
     pub frameworks: Vec<RestoreFrameworkInfo>,
+    /// Target names as listed by the project, for example `net8.0` and `net10.0`.
     pub original_target_frameworks: Vec<String>,
     pub cross_targeting: bool,
     pub skip_content_file_write: bool,
@@ -116,25 +108,26 @@ pub struct ProjectRestoreMetadata {
     /// `None` when the document has no `restoreAuditProperties`.
     pub restore_audit_properties: Option<RestoreAuditProperties>,
     pub sdk_analysis_level: Option<NuGetVersion>,
-    /// `true` unless the document says otherwise.
+    /// Defaults to `true` if the document omits `UsingMicrosoftNETSdk`.
     pub using_microsoft_net_sdk: bool,
 }
 
-/// One target framework's entry in the restore metadata: its project
-/// references.
+/// The projects referenced when building for one target framework.
 #[derive(Debug, Clone)]
 pub struct RestoreFrameworkInfo {
-    /// Empty when the document gives none.
+    /// The explicit `targetAlias`, or the empty string if the field is absent.
     pub target_alias: String,
-    /// The `framework` field when present, else the alias it is keyed by.
-    /// Never unsupported.
+    /// The framework named by `framework`, or by the enclosing JSON key if
+    /// that field is absent. [`parse_dgspec`] rejects unsupported frameworks.
     pub framework: NuGetFramework,
     pub project_references: Vec<ProjectRestoreReference>,
 }
 
-/// A `ProjectReference` as restore sees it.
+/// A `ProjectReference` and the settings that control which assets it shares.
 #[derive(Debug, Clone)]
 pub struct ProjectRestoreReference {
+    /// The key that identifies this project in [`DependencyGraphSpec::projects`],
+    /// usually the absolute path to the project file.
     pub project_unique_name: String,
     pub project_path: Option<String>,
     pub include_assets: LibraryIncludeFlags,
@@ -142,8 +135,8 @@ pub struct ProjectRestoreReference {
     pub private_assets: LibraryIncludeFlags,
 }
 
-/// The project-wide warning policy (`WarningProperties`). Each set is in
-/// ascending order.
+/// How NuGet handles warnings across the project. Each set lists warning
+/// codes in ascending order.
 #[derive(Debug, Clone, Default)]
 pub struct WarningProperties {
     pub all_warnings_as_errors: bool,
@@ -152,6 +145,7 @@ pub struct WarningProperties {
     pub warnings_not_as_errors: BTreeSet<NuGetLogCode>,
 }
 
+/// Settings that control whether NuGet reads or writes a package lock file.
 #[derive(Debug, Clone, Default)]
 pub struct RestoreLockProperties {
     pub restore_packages_with_lock_file: Option<String>,
@@ -159,47 +153,51 @@ pub struct RestoreLockProperties {
     pub restore_locked_mode: bool,
 }
 
+/// Settings that control which package vulnerabilities NuGet reports.
 #[derive(Debug, Clone)]
 pub struct RestoreAuditProperties {
     pub enable_audit: Option<String>,
     pub audit_level: Option<String>,
     pub audit_mode: Option<String>,
-    /// Advisory URLs in document order; `None` when the key is absent or its
-    /// object is empty.
+    /// Advisory URLs in document order. An empty or absent object gives `None`.
     pub suppressed_advisories: Option<Vec<String>>,
 }
 
-/// One target framework of a project (`TargetFrameworkInformation`).
+/// What the project needs when building for a particular target framework.
 #[derive(Debug, Clone)]
 pub struct TargetFrameworkInformation {
-    /// Empty when the document gives none.
+    /// The explicit `targetAlias`, or the empty string if the field is absent.
     pub target_alias: String,
-    /// The `framework` field when present, else the alias it is keyed by.
-    /// Never unsupported.
+    /// The framework named by `framework`, or by the enclosing JSON key if
+    /// that field is absent. [`parse_dgspec`] rejects unsupported frameworks.
     pub framework: NuGetFramework,
     pub dependencies: Vec<LibraryDependency>,
+    /// Other frameworks to try for dependencies or assets, in order.
     pub imports: Vec<NuGetFramework>,
+    /// Whether `imports` uses the `AssetTargetFallback` rules.
     pub asset_target_fallback: bool,
     pub warn: bool,
-    /// One per range, in document order: an entry whose `version` lists
-    /// several ranges gives one for each.
+    /// One entry per package to download, in document order. An entry can
+    /// request several versions of the same package.
     pub download_dependencies: Vec<DownloadDependency>,
     pub central_package_versions: Vec<PackageRangeEntry>,
     pub framework_references: Vec<FrameworkReference>,
+    /// Packages NuGet can omit from the project's transitive dependencies.
     pub packages_to_prune: Vec<PackageRangeEntry>,
     pub runtime_identifier_graph_path: Option<String>,
 }
 
-/// A direct dependency (`LibraryDependency`) as the dgspec declares it.
+/// A dependency that the project requests directly for one target framework.
 #[derive(Debug, Clone)]
 pub struct LibraryDependency {
     pub id: PackageId,
     pub range: VersionRange,
     pub target: LibraryDependencyTarget,
-    /// The `include` flags less the `exclude` flags.
+    /// The assets to include after removing any that `exclude` names.
     pub include: LibraryIncludeFlags,
+    /// Assets to keep private when another project references this one.
     pub suppress_parent: LibraryIncludeFlags,
-    /// In document order.
+    /// Warning codes suppressed for this dependency, in document order.
     pub no_warn: Vec<NuGetLogCode>,
     pub auto_referenced: bool,
     pub version_centrally_managed: bool,
@@ -208,33 +206,33 @@ pub struct LibraryDependency {
     pub version_override: Option<VersionRange>,
 }
 
-/// A `PackageDownload`: a package restore fetches but does not reference, in
-/// each of several versions. NuGet reads one download per range; the id is held
-/// once here, since an entry may name many ranges, and a copy of it for each
-/// would take memory quadratic in the document's length.
+/// A `PackageDownload` requests one or more versions of a package without
+/// adding a reference to it. For example, a project might need to download
+/// a targeting pack before it can build.
 #[derive(Debug, Clone)]
 pub struct DownloadDependency {
     pub id: PackageId,
-    /// In the order written. None is no download at all.
+    /// Version ranges in document order. For example, `[1.0.0];[2.0.0]`
+    /// requests two downloads. An empty list requests none.
     pub ranges: Vec<VersionRange>,
 }
 
-/// A package id paired with a range: a central package version, or a package
-/// to prune.
+/// The version range for a centrally managed package or a package to prune.
 #[derive(Debug, Clone)]
 pub struct PackageRangeEntry {
     pub id: PackageId,
     pub range: VersionRange,
 }
 
-/// A `FrameworkReference`.
+/// A shared framework the project uses, such as `Microsoft.AspNetCore.App`.
 #[derive(Debug, Clone)]
 pub struct FrameworkReference {
     pub name: String,
     pub private_assets: FrameworkDependencyFlags,
 }
 
-/// NuGet's `LibraryIncludeFlags`: which asset kinds a dependency contributes.
+/// Which kinds of assets a dependency supplies. In any flags field, the
+/// name `BuildTransitive` sets both [`Self::BUILD_TRANSITIVE`] and [`Self::BUILD`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LibraryIncludeFlags(u8);
 
@@ -248,10 +246,12 @@ impl LibraryIncludeFlags {
     pub const ANALYZERS: LibraryIncludeFlags = LibraryIncludeFlags(32);
     pub const BUILD_TRANSITIVE: LibraryIncludeFlags = LibraryIncludeFlags(64);
     pub const ALL: LibraryIncludeFlags = LibraryIncludeFlags(127);
-    /// What `suppressParent` means when the document omits it.
+    /// By default a dependency's build files, content files and analyzers
+    /// stay private to the project.
     pub const DEFAULT_SUPPRESS_PARENT: LibraryIncludeFlags =
         LibraryIncludeFlags(Self::BUILD.0 | Self::CONTENT_FILES.0 | Self::ANALYZERS.0);
 
+    /// Return NuGet's numeric bit mask for these flags.
     pub fn bits(self) -> u8 {
         self.0
     }
@@ -291,25 +291,25 @@ impl LibraryIncludeFlags {
     }
 }
 
-/// NuGet's `LibraryDependencyTarget`: which kinds of library may satisfy a
-/// dependency.
+/// Which kinds of library can satisfy a dependency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LibraryDependencyTarget(u8);
 
 impl LibraryDependencyTarget {
     pub const PACKAGE: LibraryDependencyTarget = LibraryDependencyTarget(1);
     pub const PROJECT: LibraryDependencyTarget = LibraryDependencyTarget(2);
-    /// What the reader assigns a dependency whose `target` is absent:
-    /// `PackageProjectExternal | Assembly | WinMD`, which is not `All` (63)
-    /// because it leaves out `Reference`.
+    /// The default when a dependency omits `target`. NuGet allows a package,
+    /// a project, an external project, an assembly or a Windows metadata file.
+    /// The mask leaves out `Reference`.
     pub const UNSPECIFIED: LibraryDependencyTarget = LibraryDependencyTarget(47);
 
+    /// Return NuGet's numeric bit mask for these flags.
     pub fn bits(self) -> u8 {
         self.0
     }
 }
 
-/// NuGet's `FrameworkDependencyFlags`.
+/// NuGet's asset flags for a framework reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FrameworkDependencyFlags(u16);
 
@@ -317,15 +317,18 @@ impl FrameworkDependencyFlags {
     pub const NONE: FrameworkDependencyFlags = FrameworkDependencyFlags(0);
     pub const ALL: FrameworkDependencyFlags = FrameworkDependencyFlags(65535);
 
+    /// Return NuGet's numeric bit mask for these flags.
     pub fn bits(self) -> u16 {
         self.0
     }
 }
 
-/// Where in the document a decline arose.
+/// The location of a value in the spec. For example, `$["projects"]["App"]`
+/// identifies the project whose unique name is `App`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct JsonPath(Vec<PathSegment>);
 
+/// One step from the document root to a JSON value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathSegment {
     Key(String),
@@ -333,6 +336,7 @@ pub enum PathSegment {
 }
 
 impl JsonPath {
+    /// Return the keys and zero-based array indices in order from the root.
     pub fn segments(&self) -> &[PathSegment] {
         &self.0
     }
@@ -363,24 +367,26 @@ impl fmt::Display for JsonPath {
     }
 }
 
-/// Why [`parse_dgspec`] declined, and where.
+/// Where [`parse_dgspec`] stopped and why it couldn't read the document.
 #[derive(Debug, Clone)]
 pub struct DgSpecDecline {
     pub path: JsonPath,
     pub reason: DgSpecDeclineReason,
 }
 
+/// Why Borzoi couldn't determine how NuGet would read the spec.
 #[derive(Debug, Clone)]
 pub enum DgSpecDeclineReason {
-    /// Not a JSON document `serde_json` accepts (this includes comments and
-    /// trailing commas, which NuGet's reader allows).
+    /// The input isn't valid JSON. This includes comments and trailing
+    /// commas, which NuGet permits.
     Syntax(String),
-    /// A key outside the modelled vocabulary; `path` ends with it.
+    /// Borzoi doesn't recognise the last key in the path.
     UnmodelledKey,
-    /// An object repeats a key; `path` ends with it.
+    /// An object repeats the last key in the path.
     DuplicateKey,
     /// A required key is missing from the object at `path`.
     MissingKey(&'static str),
+    /// The JSON value has the wrong type.
     WrongType {
         expected: JsonKind,
         found: JsonKind,
@@ -389,35 +395,32 @@ pub enum DgSpecDeclineReason {
     UnsupportedFormat,
     /// `projectStyle` is not `PackageReference`.
     UnsupportedProjectStyle(String),
-    /// A project's key is not its `projectUniqueName`, which is the name NuGet
-    /// uses (it ignores the key).
+    /// The project's key differs from its `projectUniqueName`. NuGet
+    /// identifies the project by `projectUniqueName`.
     ProjectKeyMismatch {
         unique_name: String,
     },
-    /// Two package ids at one level are equal ignoring case; `path` is the
-    /// second.
+    /// Two package IDs at the same level differ only in case or are
+    /// identical. The path identifies the second occurrence.
     DuplicatePackageId,
-    /// A name the reader may not keep distinct from a sibling's (see
-    /// `Fields::into_named_members`).
+    /// NuGet might treat two names in this object as the same name.
     AmbiguousName,
-    /// A key or string holding `$(`, which the reader may expand as a macro
-    /// depending on the environment.
+    /// A key or string contains `$(`. Depending on the environment, NuGet
+    /// may expand a macro such as `$(User)`.
     MacroLike,
-    /// A framework this crate parses as unsupported. Where NuGet's parser
-    /// salvages an irregular platform suffix (`net8.0-1`), ours deliberately
-    /// does not (see [`NuGetFramework`]), so an unsupported framework here
-    /// may not be NuGet's reading.
+    /// Borzoi couldn't identify the framework. NuGet accepts some unusual
+    /// forms such as `net8.0-1` that Borzoi can't interpret reliably.
     UnsupportedFramework,
     Version(VersionParseError),
     Range(RangeParseError),
     Framework(FrameworkParseError),
     PackageId(PackageIdParseError),
-    /// A package id with surrounding whitespace, which [`PackageId::parse`]
-    /// would trim and NuGet keeps.
+    /// The package ID has leading or trailing whitespace. NuGet retains it
+    /// and [`PackageId::parse`] would remove it.
     UntrimmedPackageId,
-    /// A flags string containing a token outside the modelled vocabulary.
+    /// The list of flags includes a name Borzoi doesn't recognise.
     UnrecognisedFlag(String),
-    /// A `target` outside the modelled vocabulary.
+    /// Borzoi doesn't recognise this dependency's `target`.
     UnrecognisedTarget(String),
     /// A warning code not spelled exactly as one of [`NuGetLogCode`]'s names.
     UnrecognisedLogCode(String),
@@ -432,13 +435,17 @@ impl fmt::Display for DgSpecDecline {
         let path = &self.path;
         match &self.reason {
             DgSpecDeclineReason::Syntax(message) => write!(f, "not JSON: {message}"),
-            DgSpecDeclineReason::UnmodelledKey => write!(f, "{path}: key is not modelled"),
+            DgSpecDeclineReason::UnmodelledKey => {
+                write!(f, "{path}: Borzoi doesn't recognise this key")
+            }
             DgSpecDeclineReason::DuplicateKey => write!(f, "{path}: key appears more than once"),
             DgSpecDeclineReason::MissingKey(key) => write!(f, "{path}: missing {key:?}"),
             DgSpecDeclineReason::WrongType { expected, found } => {
                 write!(f, "{path}: expected {expected}, found {found}")
             }
-            DgSpecDeclineReason::UnsupportedFormat => write!(f, "{path}: only format 1 is read"),
+            DgSpecDeclineReason::UnsupportedFormat => {
+                write!(f, "{path}: Borzoi supports only format 1")
+            }
             DgSpecDeclineReason::UnsupportedProjectStyle(style) => {
                 write!(f, "{path}: project style {style:?} is not PackageReference")
             }
@@ -449,13 +456,19 @@ impl fmt::Display for DgSpecDecline {
                 )
             }
             DgSpecDeclineReason::DuplicatePackageId => {
-                write!(f, "{path}: package id repeats, ignoring case")
+                write!(f, "{path}: duplicate package ID (ignoring case)")
             }
             DgSpecDeclineReason::MacroLike => {
-                write!(f, "{path}: holds `$(`, which NuGet may expand as a macro")
+                write!(
+                    f,
+                    "{path}: contains `$(`, which NuGet may expand as a macro"
+                )
             }
             DgSpecDeclineReason::AmbiguousName => {
-                write!(f, "{path}: name may be merged with a sibling's")
+                write!(
+                    f,
+                    "{path}: NuGet might merge this name with another in the same object"
+                )
             }
             DgSpecDeclineReason::UnsupportedFramework => {
                 write!(f, "{path}: framework is unsupported")
@@ -494,8 +507,44 @@ fn decline<T>(path: JsonPath, reason: DgSpecDeclineReason) -> Parsed<T> {
     Err(DgSpecDecline { path, reason })
 }
 
-/// Read a dependency-graph spec, as NuGet's `DependencyGraphSpec.Load` would,
-/// or decline (see the module docs for what declines).
+/// Read NuGet's format 1 JSON and apply its defaults. Each project must use
+/// `PackageReference` and its key must match its `projectUniqueName`.
+///
+/// Pass the original JSON text, including any leading byte-order mark.
+/// Converting the document to a map first can hide duplicate keys. This
+/// parser rejects duplicates and unknown fields even when NuGet ignores
+/// them. [`DgSpecDecline`] identifies the problem and its location.
+///
+/// For example, a project can ask to download two versions of a package
+/// in one entry. Both ranges belong to that package.
+///
+/// ```
+/// use borzoi_nuget::dgspec::parse_dgspec;
+///
+/// let spec = parse_dgspec(r#"{
+///     "format": 1,
+///     "restore": {"/src/App.fsproj": {}},
+///     "projects": {
+///         "/src/App.fsproj": {
+///             "restore": {
+///                 "projectUniqueName": "/src/App.fsproj",
+///                 "projectStyle": "PackageReference"
+///             },
+///             "frameworks": {
+///                 "net8.0": {
+///                     "downloadDependencies": [
+///                         {"name": "Tools", "version": "[1.0.0];[2.0.0]"}
+///                     ]
+///                 }
+///             }
+///         }
+///     }
+/// }"#).unwrap();
+///
+/// let downloads = &spec.projects[0].frameworks[0].download_dependencies;
+/// assert_eq!(downloads.len(), 1);
+/// assert_eq!(downloads[0].ranges.len(), 2);
+/// ```
 pub fn parse_dgspec(text: &str) -> Result<DependencyGraphSpec, DgSpecDecline> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let root = match json::parse(text) {
@@ -508,7 +557,7 @@ pub fn parse_dgspec(text: &str) -> Result<DependencyGraphSpec, DgSpecDecline> {
         }
     };
     let path = JsonPath::default();
-    decline_macros(&path, &root)?;
+    reject_possible_macros(&path, &root)?;
     let mut fields = Fields::new(&path, &root)?;
 
     match fields.take("format") {
@@ -551,12 +600,10 @@ pub fn parse_dgspec(text: &str) -> Result<DependencyGraphSpec, DgSpecDecline> {
     Ok(DependencyGraphSpec { restore, projects })
 }
 
-/// Decline on any key or string holding `$(`. With
-/// `NUGET_ENABLE_EXPERIMENTAL_MACROS` set, the reader expands `$(User)` in
-/// paths, so such a value's reading depends on the caller's environment and
-/// user directory; MSBuild expands its own properties before writing a dgspec,
-/// so a real one never holds the sequence.
-fn decline_macros(path: &JsonPath, value: &Json) -> Parsed<()> {
+/// Reject keys and strings whose meaning can depend on NuGet's macro settings.
+fn reject_possible_macros(path: &JsonPath, value: &Json) -> Parsed<()> {
+    // With NUGET_ENABLE_EXPERIMENTAL_MACROS set, NuGet can expand
+    // `$(User)` in paths. The JSON alone can't tell us which value to use.
     const MACRO: &str = "$(";
     match value {
         Json::String(s) if s.contains(MACRO) => {
@@ -565,13 +612,13 @@ fn decline_macros(path: &JsonPath, value: &Json) -> Parsed<()> {
         Json::Array(items) => items
             .iter()
             .enumerate()
-            .try_for_each(|(index, item)| decline_macros(&path.index(index), item)),
+            .try_for_each(|(index, item)| reject_possible_macros(&path.index(index), item)),
         Json::Object(members) => members.iter().try_for_each(|(key, item)| {
             let member_path = path.key(key);
             if key.contains(MACRO) {
                 return decline(member_path, DgSpecDeclineReason::MacroLike);
             }
-            decline_macros(&member_path, item)
+            reject_possible_macros(&member_path, item)
         }),
         _ => Ok(()),
     }
@@ -844,6 +891,8 @@ fn target_framework(
                 None => return decline(p, DgSpecDeclineReason::MissingKey("version")),
             };
             item_fields.finish()?;
+            // Keep one copy of the package ID. Copying a long ID for each
+            // range could use memory quadratic in the input size.
             download_dependencies.push(DownloadDependency { id, ranges });
         }
     }
@@ -943,9 +992,8 @@ fn effective_framework(
     }
 }
 
-/// One `imports` entry. The reader skips an empty one and refuses the whole
-/// document over one that is not a specific framework (unsupported, `any`,
-/// `agnostic`); both decline here.
+/// Read a specific framework to use as a fallback. Borzoi rejects both
+/// empty entries and non-specific frameworks such as `any`.
 fn import(path: &JsonPath, value: &Json) -> Parsed<NuGetFramework> {
     let framework = framework_value(path, value)?;
     if !framework.is_specific_framework() {
@@ -1061,10 +1109,8 @@ fn version(path: &JsonPath, value: &Json) -> Parsed<NuGetVersion> {
         .or_else(|error| decline(path.clone(), DgSpecDeclineReason::Version(error)))
 }
 
-/// A download entry's `version`, as NuGet reads it: it throws on an empty
-/// string, and otherwise splits it on `;`, skips the empty pieces and parses
-/// each other piece, untrimmed, as a range of its own. So `;` is no download
-/// at all, and `[1.0.0];[2.0.0]` two.
+/// Read the ranges in a `PackageDownload` entry. A blank `version` string
+/// is an error. A string containing only `;` requests no downloads.
 fn download_ranges(path: &JsonPath, value: &Json) -> Parsed<Vec<VersionRange>> {
     let text = string(path, value)?;
     if text.is_empty() {
@@ -1148,8 +1194,7 @@ fn wrong_type<T>(path: &JsonPath, expected: JsonKind, found: &Json) -> Parsed<T>
     )
 }
 
-/// The members of one JSON object, read key by key. [`Self::finish`] declines
-/// on any member nothing took, so every object's vocabulary is closed.
+/// Read one JSON object. [`Self::finish`] checks that every key was handled.
 struct Fields<'a> {
     path: JsonPath,
     members: &'a [(String, Json)],
@@ -1157,8 +1202,7 @@ struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
-    /// The object at `path`, having declined if it is not an object or repeats
-    /// a key.
+    /// Check that the value is an object with no repeated keys.
     fn new(path: &JsonPath, value: &'a Json) -> Parsed<Fields<'a>> {
         let Json::Object(members) = value else {
             return wrong_type(path, JsonKind::Object, value);
@@ -1195,14 +1239,11 @@ impl<'a> Fields<'a> {
         Ok(self.optional(key, boolean)?.unwrap_or(false))
     }
 
-    /// [`Self::into_members`], having declined if two keys could be one name to
-    /// the reader. NuGet compares many free-form names (project paths, aliases,
-    /// framework references) ignoring case, some only on a case-insensitive
-    /// file system, and merges or drops a repeat. So a repeat ignoring ASCII
-    /// case declines; and since .NET's case-insensitive comparison and Rust's
-    /// case mapping differ outside ASCII, so does any name with a non-ASCII
-    /// cased letter once there are two names to confuse.
+    /// Read entries keyed by name. Reject keys NuGet might merge or overwrite.
     fn into_named_members(self) -> Parsed<impl Iterator<Item = (JsonPath, &'a str, &'a Json)>> {
+        // NuGet compares some names ignoring case, including project paths
+        // on case-insensitive file systems. Rust's case conversions may differ
+        // from .NET's outside ASCII, so we can't rule out a collision there.
         let has_cased_non_ascii = |key: &str| {
             key.chars().any(|c| {
                 !c.is_ascii()

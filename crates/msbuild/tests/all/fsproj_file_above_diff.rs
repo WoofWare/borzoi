@@ -1,24 +1,18 @@
-//! Differential test: the two **filesystem-probing** path intrinsics,
-//! `$([MSBuild]::GetPathOfFileAbove(...))` and
-//! `$([MSBuild]::GetDirectoryNameOfFileAbove(...))`, swept over real directory
-//! trees against the real evaluator.
+//! Compare Borzoi's and MSBuild's searches for a file in a parent directory.
+//! Test both `$([MSBuild]::GetPathOfFileAbove(...))` and
+//! `$([MSBuild]::GetDirectoryNameOfFileAbove(...))`.
 //!
-//! ## Why this needs its own harness
+//! ## Why the project has to be on disk
 //!
-//! Every other property differential here is structurally blind to these two
-//! functions. `property_expr_diff` and `condition_diff` drive the oracle's
-//! `eval`/`expand` ops, which build an *in-memory* stub with no path — so
-//! `MSBuildThisFileDirectory` is not anchored to a directory anyone controls,
-//! and there is nothing on disk to probe. `fsproj_property_table_diff` does hand
-//! MSBuild a document, but through `parse_fsproj` — the **pure** surface, whose
-//! documented contract is "no filesystem access", so our side declines both
-//! functions unconditionally and every row would agree vacuously.
+//! `property_expr_diff` and `condition_diff` use the oracle's `eval` and
+//! `expand` operations. Those build a project in memory with no path, so
+//! we can't set up files relative to `MSBuildThisFileDirectory`.
+//! `fsproj_property_table_diff` uses `parse_fsproj`, which never reads
+//! the filesystem and always declines both functions.
 //!
-//! What is left is this shape: materialise a real multi-level tree, evaluate it
-//! through `parse_fsproj_with_imports` (the fs-enabled surface the LSP actually
-//! uses), and ask MSBuild for the same document at the same path. Both sides
-//! then walk the same filesystem, so host semantics — symlinks, case folding —
-//! are shared by construction rather than modelled.
+//! Here we create nested directories and give the same project at the
+//! same path to MSBuild and [`parse_fsproj_with_imports`]. Both searches
+//! then follow the host's rules for symlinks and case.
 //!
 //! ## The axes
 //!

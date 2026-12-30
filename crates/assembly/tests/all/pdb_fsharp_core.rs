@@ -1,16 +1,10 @@
-//! Slice 1 of offline go-to-definition: pull the **embedded** portable PDB out
-//! of a managed DLL's PE debug directory and inflate it to a portable-PDB
-//! metadata image.
+//! Read the portable PDB embedded in `FSharp.Core.dll`. Check that method
+//! locations lead to source documents and that we can read embedded text
+//! and the SourceLink map. Also distinguish a DLL with no embedded PDB
+//! from a file that isn't a valid executable.
 //!
-//! The shipped `FSharp.Core.dll` carries its PDB *embedded* (an
-//! `IMAGE_DEBUG_TYPE_EMBEDDEDPORTABLEPDB` entry, magic `MPDB`), not as a
-//! sidecar `.pdb` or in the nuget package — so this is what makes go-to-FSharp.Core
-//! source possible with zero network and no separate symbol file. Later slices
-//! parse the inflated image's tables (documents, sequence points, embedded
-//! source); this one only pins that we recover a well-formed metadata image.
-//!
-//! Requires the .NET 10 SDK on PATH (to build `tools/fcs-dump` once, which drops
-//! the `FSharp.Core.dll` this reads); the Nix devShell provides it.
+//! The .NET 10 SDK in the Nix development shell builds `tools/fcs-dump`.
+//! We use the copy of `FSharp.Core.dll` in its output directory.
 
 use borzoi_assembly::pdb::{PdbError, PortablePdb, embedded_portable_pdb};
 
@@ -225,15 +219,39 @@ fn fsharp_core_sourcelink_json_maps_to_github() {
         .expect("sourcelink lookup succeeds")
         .expect("FSharp.Core's PDB carries a SourceLink record");
 
-    // The SourceLink document is a JSON `{ "documents": { "<prefix>*": "<url>*" } }`
-    // mapping; FSharp.Core's points at the dotnet source on GitHub.
+    let document = (1..=pdb.document_count())
+        .map(|rid| pdb.document_name(rid).expect("document name decodes"))
+        .find(|name| name.replace('\\', "/").ends_with("/FSharp.Core/printf.fs"))
+        .expect("FSharp.Core has a printf.fs document");
+    let url = resolve_document(&json, &document).expect("SourceLink must map the PDB's printf.fs");
     assert!(
-        json.contains("\"documents\""),
-        "SourceLink JSON should have a documents map; got: {}",
-        &json[..json.len().min(120)]
+        url.starts_with("https://raw.githubusercontent.com/dotnet/")
+            && url.ends_with("/src/FSharp.Core/printf.fs"),
+        "unexpected SourceLink target for {document:?} at {url}"
     );
-    assert!(
-        json.contains("raw.githubusercontent.com"),
-        "FSharp.Core SourceLink should map to GitHub raw URLs"
-    );
+}
+
+/// The SDK fixture uses trailing wildcards on both sides of its build-root rule.
+fn resolve_document(json: &str, document: &str) -> Option<String> {
+    let map: serde_json::Value = serde_json::from_str(json).ok()?;
+    let (prefix, target) = map["documents"]
+        .as_object()?
+        .iter()
+        .filter_map(|(pattern, target)| Some((pattern.strip_suffix('*')?, target)))
+        .filter(|(prefix, _)| document.starts_with(prefix))
+        .max_by_key(|(prefix, _)| prefix.len())?;
+    let base = target.as_str()?.strip_suffix('*')?;
+    let relative = document.strip_prefix(prefix)?.replace('\\', "/");
+    Some(format!("{base}{relative}"))
+}
+
+#[test]
+fn github_text_outside_a_matching_document_rule_does_not_resolve() {
+    let document = "/build/src/FSharp.Core/printf.fs";
+    for json in [
+        r#"{"documents":{},"comment":"raw.githubusercontent.com"}"#,
+        r#"{"documents":{"/other/*":"https://raw.githubusercontent.com/dotnet/fsharp/main/*"}}"#,
+    ] {
+        assert_eq!(resolve_document(json, document), None);
+    }
 }

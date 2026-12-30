@@ -1,6 +1,9 @@
-//! LSP request handlers — one module per request method, plus shared helpers
-//! that map between sema's byte-offset world and LSP's
-//! (line, UTF-16 column) world.
+//! Handle individual LSP requests. Each module takes its parameters from `lsp_types`.
+//! A handler that supports interruption offers both `handle` and `handle_watched`.
+//!
+//! Use [`served_resolution_with_range`] to identify the symbol at a cursor the same
+//! way as hover and go-to-definition. To find every occurrence a cursor can reach,
+//! use [`served_records`].
 
 use crate::uri::UriExt as _;
 use std::cmp::Reverse;
@@ -29,16 +32,9 @@ pub mod semantic_tokens;
 pub mod workspace_diagnostic;
 pub mod workspace_symbol;
 
-/// The env a buffer analysed alone resolves against: it read no reference,
-/// and says so. An empty env that claimed to be complete would let a use
-/// commit to the file's own declaration where a later `open` brings in a
-/// namesake from an assembly or file the analysis never read
-/// (`borzoi_sema::DeferredReason::IncompleteAssemblies`).
-///
-/// Hover, its explanation, go-to-definition, find-references and semantic
-/// tokens use it whenever they analyse a buffer alone; the outline
-/// ([`file_export_symbols`]), which lists declarations and resolves no use,
-/// does not.
+/// Use this when resolving one buffer in isolation. It records that no references
+/// were read, so missing assemblies can't be mistaken for evidence that a name
+/// doesn't exist.
 pub fn single_file_env() -> AssemblyEnv {
     let mut env = AssemblyEnv::default();
     // Both marks, as `crate::semantic::build_env` applies them to a
@@ -48,13 +44,27 @@ pub fn single_file_env() -> AssemblyEnv {
     env
 }
 
+/// `file` resolved on its own: no project's items, against
+/// [`single_file_env`], without inference, as hover, references and
+/// go-to-definition read a file no project's folds serve. Each call is one
+/// `single_file.resolve` span, so a request's resolutions can be counted.
+pub(crate) fn resolve_alone(file: &ImplFile) -> ResolvedFile {
+    let _span = tracing::info_span!("single_file.resolve").entered();
+    resolve_file(
+        file,
+        &ProjectItems::default(),
+        &single_file_env(),
+        &SyntaxRecovery::without_inference(),
+    )
+}
+
 /// A byte range as an LSP [`Range`] over `text`.
 pub fn range_to_lsp(text: &str, range: TextRange) -> Range {
     indexed_range_to_lsp(&LineIndex::new(text), range)
 }
 
-/// [`range_to_lsp`] over the text `index` indexes: what a caller converting
-/// many ranges of one text uses, paying for the text once.
+/// Convert a byte range using a [`LineIndex`]. Reuse the index when converting many
+/// ranges in one document.
 pub fn indexed_range_to_lsp(index: &LineIndex, range: TextRange) -> Range {
     Range {
         start: index.position(usize::from(range.start())),
@@ -62,16 +72,8 @@ pub fn indexed_range_to_lsp(index: &LineIndex, range: TextRange) -> Range {
     }
 }
 
-/// The top-level exported symbols of one parsed file ([`OutlineEntry`]), in
-/// source order. Shared by `textDocument/documentSymbol` and
-/// `workspace/symbol` so both surface exactly the same set: every export sema
-/// records whose [`DefKind`] maps to a listable [`SymbolKind`] (parameters and
-/// pattern-locals are dropped via [`symbol_kind_for`]).
-///
-/// Resolution runs with an empty [`ProjectItems`] and a default [`AssemblyEnv`]
-/// because a file's *outline* — the names it declares and where — does not
-/// depend on what those names resolve to elsewhere. Cross-file / cross-assembly
-/// enrichment changes resolution, not the outline.
+/// List the file's top-level exports in source order for document outlines and
+/// workspace searches.
 pub fn file_export_symbols(
     text: &str,
     file: &ImplFile,
@@ -110,11 +112,8 @@ pub fn file_export_symbols(
         .collect()
 }
 
-/// One listed export of a file's outline ([`file_export_symbols`]): a pure
-/// function of the parse and the recovery reading, so a parse keeps its
-/// outline ([`crate::parses::SourceParse::outline`]). The URI it is reported
-/// under is not part of it: which spelling of a path a client holds open
-/// moves with the buffers.
+/// One top-level export. Use the name for display and the search key for matching
+/// queries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutlineEntry {
     /// The name as declared.
@@ -128,8 +127,7 @@ pub struct OutlineEntry {
     pub range: Range,
 }
 
-/// The outlines [`file_export_symbols`] computed on the calling thread, for a
-/// test that counts the work a request does.
+/// Count the outlines computed on this thread during a test.
 #[cfg(any(test, feature = "test-support"))]
 pub mod outline_counts {
     use std::cell::Cell;
@@ -221,34 +219,20 @@ pub fn symbol_information(
     }
 }
 
-/// The resolution recorded at `byte` in `file`, under the rule the v1 handlers
-/// (definition / references / hover) share:
+/// Which name did the resolver record at `byte`? Consider both ends of each range and
+/// choose the smallest containing range, even if resolution there was inconclusive.
+/// Return `None` if no range contains the cursor.
 ///
-/// 1. **Containment is inclusive at both ends.** A cursor at the very end of
-///    an identifier's range (a frequent click pattern) should still resolve.
-/// 2. **The smallest containing range wins, deferral or not.** The smallest
-///    range is the name actually under the cursor; anything larger is an
-///    enclosing construct that names something else. A dotted path
-///    `Shared.foo` records the *whole path* as `Item(foo)` and the qualifier
-///    `Shared` as `Deferred(QualifiedAccess)`, and a cursor on `Shared` is on
-///    the module, not on `foo`: FCS reports the module there. Passing over the
-///    deferral to the enclosing answer would serve `foo`'s definition for the
-///    module — a wrong target, where the deferral is an honest "nothing".
-/// 3. **Ties go to the range the cursor is strictly inside.** At a boundary
-///    between two adjacent equal-length ranges (`a+b`, cursor before `b`), the
-///    range starting there beats the one ending there, so the answer does not
-///    depend on hash-map iteration order. Remaining ties fall to the earlier
-///    start, which makes the choice total.
+/// For example, with the cursor on `Shared` in `Shared.foo`, keep the result for
+/// `Shared` even when only `foo` has a known definition.
 ///
-/// Returns `None` when no recorded range contains `byte` at all.
+/// For equal lengths, prefer the range that contains the cursor before its end, then
+/// the earlier start.
 pub fn smallest_resolution_at(file: &ResolvedFile, byte: usize) -> Option<Resolution> {
     smallest_resolution_with_range(file, byte).map(|(_, r)| r)
 }
 
-/// Same containment rule as [`smallest_resolution_at`], but also returns the
-/// matching `TextRange`: step 1 of the serving precedence
-/// ([`resolver_verdict`]) reads it, and hover scopes its tooltip to the range
-/// served.
+/// Like [`smallest_resolution_at`], also returning the range to highlight.
 pub fn smallest_resolution_with_range(
     file: &ResolvedFile,
     byte: usize,
@@ -299,41 +283,19 @@ fn precedence(
     }
 }
 
-/// Whether inference's member record at `member`, the smallest it holds at a
-/// cursor, may stand in for the resolver there, where the resolver's smallest
-/// record at the cursor is a deferral over `deferral`, or `None` where it
-/// recorded nothing: only where it recorded nothing, or where the
-/// deferral's range holds `member`.
-///
-/// The deferral is the name under the cursor (rule 2 of
-/// [`smallest_resolution_with_range`]). Inference's record inside it
-/// resolves that name, or a part of it; a record reaching outside it names
-/// something else, which the cursor is on only at a byte the two share: a
-/// static member's last name (`KeepAlive` in `System.GC.KeepAlive(*)`)
-/// ending where an operator the resolver defers starts. There FCS's own
-/// record is the operator's, so the deferral, a decline, is served.
+/// Can the inferred member identify the name the resolver couldn't resolve? Its range
+/// must fit entirely inside the unresolved range. If the resolver recorded nothing,
+/// any member covering the cursor qualifies.
 pub fn inference_stands_in(deferral: Option<TextRange>, member: TextRange) -> bool {
     deferral.is_none_or(|deferral| deferral.contains_range(member))
 }
 
-/// The resolution go-to-definition **serves** for a cursor at `byte`, with the
-/// range it was recorded at: the resolver's answer
-/// ([`smallest_resolution_with_range`]) unless it deferred or recorded nothing
-/// there, in which case inference's member resolution
-/// ([`smallest_member_resolution_with_range`]) stands in where the resolver
-/// recorded nothing or the deferral's range holds it
-/// ([`inference_stands_in`]), and failing that the resolver's deferral (or
-/// nothing) is the verdict.
+/// Identify the symbol at `byte` and the range to highlight. Use the resolver's
+/// answer unless it deferred or recorded nothing. In that case, use the inferred
+/// member if [`inference_stands_in`] allows it. Otherwise retain the original result,
+/// even if it was `None`.
 ///
-/// The composition of that precedence's two steps, [`resolver_verdict`] and
-/// [`Undecided::with_inference`], which are its one definition.
-/// Go-to-definition (which takes the steps apart, to run inference only where
-/// the resolver left something to decide), hover, find-references, the "no
-/// definition available" explanation, and the whole-project differential
-/// against FCS all read them, so what the user is shown and what the oracle
-/// grades cannot drift apart.
-/// `inferred` is `None` where there is no inference to consult (a signature
-/// buffer, or the single-file fallback).
+/// Pass `None` for `inferred` if you only have name resolution.
 pub fn served_resolution_with_range(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -347,38 +309,12 @@ pub fn served_resolution_with_range(
     }
 }
 
-/// What some request's cursor in `text` is served
-/// ([`served_resolution_with_range`] at a byte [`is_cursor_offset`] holds
-/// for): the occurrences under the precedence hover and go-to-definition
-/// answer by, which a reader of a symbol's uses (find-references) keeps.
-/// Each is a record of `file`'s resolver maps or of `inferred`'s member
-/// table, and a record that is not here is one every cursor in its range is
-/// served something else at.
+/// Return the records that [`served_resolution_with_range`] can select at some valid
+/// cursor position. Supply the exact `text` used for resolution and inference. For
+/// example, find-references uses this set to avoid counting a record that a more
+/// specific name hides everywhere.
 ///
-/// `text` is the text `file` and `inferred` were folded from. One ordered
-/// sweep over the records' ends, so the cost is `O(n log n)` in the records
-/// and linear in `text`, however many of them name one symbol. The answer is
-/// constant at each end and on each open stretch between consecutive ends,
-/// since no record starts or ends inside one, so the sweep asks once at each
-/// end and once on each stretch, where some cursor is.
-///
-/// Of its answers (records other than a deferral or
-/// [`Resolution::Unresolved`]), no two share a range and no two of one
-/// resolution nest, so a reader keeping one resolution's ranges keeps each of
-/// its occurrences once; this asserts both. The first holds of the precedence
-/// alone: each map holds a range once, at a range in both of the resolver's
-/// maps the first wins at every cursor, and inference's record is served only
-/// where the resolver's smallest record is a deferral holding it or absent,
-/// so never at a range the resolver answers at. The second holds of the
-/// records the folds make. Inference records a member at its name's token, so
-/// its records never nest. The resolver records a name at its token, or a long
-/// identifier at its whole range for what the path ends at (a value, a static
-/// member, a union case), with its segments, and any type arguments inside
-/// it, at their tokens as the deferrals, modules and types the path passes
-/// through, none of which is what it ends at. And inference stands in only
-/// over a deferral holding its record ([`inference_stands_in`]), which inside
-/// a path the resolver answers is a qualifier, never the name the path ends
-/// at.
+/// The cost is linear in the text length plus `O(n log n)` for `n` records.
 pub fn served_records(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -445,6 +381,9 @@ fn served_by_sweep(
     members: &[(TextRange, Resolution)],
     text: &str,
 ) -> HashSet<(TextRange, Resolution)> {
+    // The set of ranges under the cursor can change only at an endpoint.
+    // Check each endpoint and the interval between consecutive endpoints. A
+    // gap inside a UTF-8 character or a CRLF pair can have no valid cursor.
     let mut points: Vec<usize> = resolver
         .iter()
         .chain(members)
@@ -550,8 +489,7 @@ impl<'a> Smallest<'a> {
     }
 }
 
-/// Step 1 of the serving precedence ([`served_resolution_with_range`]): what
-/// the resolver alone decides at a byte ([`resolver_verdict`]).
+/// The resolver's answer at the cursor, or a request to check inference.
 #[derive(Debug)]
 pub enum ResolverVerdict {
     /// The resolver's own answer, not a deferral: served as it is, with the
@@ -562,9 +500,8 @@ pub enum ResolverVerdict {
     Undecided(Undecided),
 }
 
-/// The resolver's deferral at a byte, or its silence there: what
-/// [`ResolverVerdict::Undecided`] holds. Its fields are private, so the only
-/// way to an answer from it is step 2, [`Undecided::with_inference`].
+/// The resolver left the name open. Call [`Self::with_inference`] to try the inferred
+/// member at the same cursor.
 #[derive(Debug)]
 pub struct Undecided {
     /// The resolver's smallest containing record at `byte`, which is a
@@ -574,14 +511,9 @@ pub struct Undecided {
     byte: usize,
 }
 
-/// Which fold recorded a served resolution. A resolution's handles index into
-/// the env of the fold that recorded it and no other, so this says which env
-/// they are read through.
-///
-/// `E` is whatever the caller paired with the inference it consulted
-/// ([`Undecided::with_inference`]), handed back only when inference's answer
-/// is the one served: go-to-definition pairs the inference fold's env, which
-/// so travels with the answer whose handles index into it.
+/// Which analysis identified the symbol? Look up its handles in the corresponding
+/// assembly environment. [`Self::Inference`] carries the value you supplied with the
+/// inferred file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServedBy<E> {
     /// The resolver recorded it: its own answer, or its deferral.
@@ -590,9 +522,8 @@ pub enum ServedBy<E> {
     Inference(E),
 }
 
-/// Step 1 of the serving precedence: the resolver's answer at `byte`
-/// ([`smallest_resolution_with_range`]) when it is not a deferral, else
-/// [`ResolverVerdict::Undecided`], which only step 2 can finish.
+/// Check the resolver first. Only [`ResolverVerdict::Undecided`] needs a second look
+/// with inference.
 pub fn resolver_verdict(file: &ResolvedFile, byte: usize) -> ResolverVerdict {
     match smallest_resolution_with_range(file, byte) {
         Some((range, res)) if !matches!(res, Resolution::Deferred(_)) => {
@@ -603,12 +534,9 @@ pub fn resolver_verdict(file: &ResolvedFile, byte: usize) -> ResolverVerdict {
 }
 
 impl Undecided {
-    /// Step 2 of the serving precedence: inference's member resolution at the
-    /// cursor ([`smallest_member_resolution_with_range`]) if `inference` is
-    /// given and has one that may stand in for the resolver there
-    /// ([`inference_stands_in`]), else the resolver's deferral (or nothing).
-    /// The answer says which fold recorded it, and an inference answer
-    /// carries back the value the caller paired with the [`InferredFile`].
+    /// Try the inferred member at the cursor. If it identifies the right name, return
+    /// it with the value paired with its file. Otherwise keep the resolver's
+    /// deferral, or return `None` if neither analysis identified a name.
     pub fn with_inference<E>(
         self,
         inference: Option<(&InferredFile, E)>,
@@ -623,16 +551,8 @@ impl Undecided {
     }
 }
 
-/// The inferred type of the **innermost expression at the cursor**, if
-/// inference recorded one — the type-side analogue of
-/// [`smallest_resolution_with_range`]. Hover uses it to surface an
-/// expression's inferred type (a literal, a tuple) where no name resolution
-/// applies.
-///
-/// Only that expression: when a smaller expression around the cursor has no
-/// recorded type — an unresolved name, say — the answer is `None`, not the
-/// type of whatever encloses it. A hover on `Unknown` in `let seen = Unknown
-/// ()` inside a typed block is not a hover on the block.
+/// Return the type and range of the smallest expression covering the cursor for which
+/// inference recorded a type.
 pub fn innermost_inferred_type_with_range<'a>(
     inferred: &'a InferredFile,
     root: &SyntaxNode,
@@ -659,14 +579,7 @@ pub fn innermost_inferred_type_with_range<'a>(
     (!untyped_inner).then_some((*range, ty))
 }
 
-/// The smallest inference-recorded **member resolution** whose range contains
-/// `byte`, if any (Stage 3.3b). Where the resolver only records
-/// [`Resolution::Deferred`]`(QualifiedAccess)` at a member-name (`recv.Name`)
-/// range, inference may have resolved the member against the receiver's type; the
-/// LSP layers this over the resolver's answer so hover / go-to-definition on the
-/// member name behave like a resolver-resolved [`Resolution::Member`]. Returns
-/// the member's own `TextRange` (for scoping the hover tooltip) and the
-/// resolution.
+/// Return the inferred member with the smallest range covering `byte`, if any.
 pub fn smallest_member_resolution_with_range(
     inferred: &InferredFile,
     byte: usize,
@@ -675,20 +588,8 @@ pub fn smallest_member_resolution_with_range(
     smallest_containing(inferred.member_resolutions().iter(), byte)
 }
 
-/// The URI the LSP client almost certainly knows `target_path` by: prefer an
-/// open document whose path is path-equal (case-insensitive on
-/// Windows/macOS, lexically-normalised) to `target_path` over a freshly-
-/// constructed `Uri::from_file_path(target_path)`. Used by every handler
-/// that surfaces a `Location` pointing at a project file the editor may
-/// already have open under a different spelling.
-///
-/// When the file is open under several spellings, it is the one whose text
-/// [`Vfs::text_of`] reads ([`Vfs::buffer_uri`]).
-///
-/// Falls back to building a `file://` URI from `target_path` when no open
-/// buffer matches. Returns `None` only when the path can't be turned into
-/// any URI at all (a non-absolute path on platforms `Uri::from_file_path`
-/// rejects, or a path with no representation).
+/// Prefer the URI of an open document for this path, so navigation returns to the
+/// buffer the client already knows.
 pub fn preferred_uri(target_path: &Path, docs: &Vfs) -> Option<Uri> {
     // The buffer `Vfs::text_of` reads for this path: a location's ranges were
     // computed from that buffer's text, so they must carry its URI.

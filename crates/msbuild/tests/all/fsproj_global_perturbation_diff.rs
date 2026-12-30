@@ -1715,6 +1715,9 @@ fn sdk_chain_properties_are_exact_or_declined_under_every_global_set() {
         // What the swept `MSBuildUserExtensionsPath`'s `ImportBefore` file
         // writes, through `Microsoft.Common.props`'s wildcard import.
         "SeenUserExtension",
+        // An overridable toolset name a refused write filled before the SDK
+        // resolved, copied after it (#1049).
+        "SeenExtensionsPath32",
     ];
 
     let tmp = TempDir::new().unwrap();
@@ -1792,6 +1795,17 @@ fn sdk_chain_properties_are_exact_or_declined_under_every_global_set() {
             xml: "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <SeenVisualStudioVersion>$(VisualStudioVersion)</SeenVisualStudioVersion>\n  </PropertyGroup>\n</Project>\n",
             files: &[],
             pins: &[],
+            startup_moves: &[],
+        },
+        // An overridable toolset name the project writes before the SDK
+        // resolves, by a body the walk refuses: the build holds the project's
+        // value, which moves with `Configuration`, and the toolset seeds
+        // nothing over it (#1049).
+        Case {
+            name: "sdk-refused-toolset-seed",
+            xml: "<Project>\n  <PropertyGroup>\n    <MSBuildExtensionsPath32>$([System.String]::Copy('x$(Configuration)'))</MSBuildExtensionsPath32>\n  </PropertyGroup>\n  <Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk\" />\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <SeenExtensionsPath32>$(MSBuildExtensionsPath32)</SeenExtensionsPath32>\n  </PropertyGroup>\n  <Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk\" />\n</Project>\n",
+            files: &[],
+            pins: &[("SeenExtensionsPath32", "xDebug")],
             startup_moves: &[],
         },
         // `DefineConstants` is a value the LSP feeds straight into the lexer's

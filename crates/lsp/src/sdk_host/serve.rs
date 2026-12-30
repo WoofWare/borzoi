@@ -89,8 +89,8 @@ pub fn encode_request(exe_dir: &HostfxrPath, working_dir: &HostfxrPath) -> Vec<u
     out
 }
 
-/// `bytes` read as a request [`encode_request`] produced: `exe_dir` and
-/// `working_dir`; or why not.
+/// Decode the executable and working directories in a request produced by
+/// [`encode_request`].
 pub fn parse_request(mut bytes: &[u8]) -> Result<(HostfxrPath, HostfxrPath), String> {
     let exe_dir = take_field(&mut bytes)?;
     let working_dir = take_field(&mut bytes)?;
@@ -140,9 +140,7 @@ pub fn encode_reason(why: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `bytes` read as a response [`encode_answer`] or [`encode_reason`]
-/// produced; or why not. An answer must read as one ([`parse_answer`]), and
-/// a reason is at most [`REASON_LIMIT`] bytes.
+/// Decode the answer or error from a running SDK helper.
 pub fn parse_response(bytes: &[u8]) -> Result<Reply, String> {
     let Some((&tag, mut rest)) = bytes.split_first() else {
         return Err("the response is empty".to_owned());

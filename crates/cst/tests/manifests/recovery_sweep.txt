@@ -567,7 +567,7 @@ tests/service/data/SyntaxTree/Expression/While 05.fs@35 token	outside-damage 1/1
 tests/service/data/SyntaxTree/LeadingKeyword/StaticAbstractMemberKeyword.fs@8 token	exact 1/1/2
 tests/service/data/SyntaxTree/MatchClause/RangeOfBarInMultipleSynMatchClausesInSynExprMatch.fs@26 token	exact 2/2/2
 tests/service/data/SyntaxTree/Measure/Constant - 07.fs@18 token	outside-damage 1/1/2
-tests/service/data/SyntaxTree/Member/MemberWithInlineKeyword.fs@37 token	outside-damage 1/1/2
+tests/service/data/SyntaxTree/Member/MemberWithInlineKeyword.fs@37 token	exact 1/1/2
 tests/service/data/SyntaxTree/Member/ReadwritePropertyInSynMemberDefnMemberContainsTheRangeOfTheWithKeyword.fs@144 token	outside-damage 1/1/1
 tests/service/data/SyntaxTree/MemberFlag/SynMemberDefnAbstractSlotHasCorrectKeyword.fs@27 token	exact 1/1/2
 tests/service/data/SyntaxTree/ModuleMember/Let 01.fs@21 token	exact 2/2/3

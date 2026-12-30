@@ -1,51 +1,18 @@
-//! An on-disk cache of *projected* referenced assemblies, so a warm server
-//! restart skips the parse+project of every referenced DLL (the bulk of a cold
-//! project resolve — see `semantic::build_env_from_dll_paths`).
+//! Reuse the types read from installed packages and .NET reference packs across
+//! server runs.
 //!
-//! The cached value for a DLL is exactly what `semantic::project_dll`
-//! would compute for it: the projected `Vec<Entity>` (abbreviation markers
-//! included) plus the per-assembly abbreviation-visibility flag fed to
-//! [`borzoi_sema::AssemblyEnv`]. A hit returns that
-//! identically, so the cache is **correctness-preserving**: it never changes a
-//! resolution, only how fast the env is built.
+//! [`AssemblyCache::from_env`] reads `BORZOI_LSP_CACHE_DIR`. Leave it unset for the
+//! default location, set a directory to choose one, or set it to an empty string to
+//! disable the cache. The library starts with caching disabled.
 //!
-//! ## Keying
-//!
-//! The cache serves only installed contents, the reference-pack DLLs under a
-//! dotnet root that an env's checks trust by D3's axiom
-//! (`semantic::DllCache`); every other DLL is read, parsed and projected on
-//! every build. An entry is found by the DLL's **path, by its exact bytes as
-//! the build spells it**, and serves only the file it was read from: it carries
-//! that file's **whole stamp** ([`SettledStamp`]: device, inode, size,
-//! modification and change time), and a DLL with any other is a miss. Size and
-//! modification time would not do. An archive gives its files their times, and
-//! a rewrite can put one back; the change time is the kernel's, and moves with
-//! every write.
-//!
-//! The stamp is the one the open file had before its bytes were read, and is
-//! *settled*: no write that follows can leave it as it is, so while a DLL has
-//! it, the DLL has those bytes. A racy stamp is neither asked under nor stored.
-//! A change that leaves the bytes alone (a `chmod`, a copy, another device
-//! number once a volume is mounted again) costs a projection, never an answer.
-//! Two spellings of one DLL have an entry each.
-//!
-//! The invalidation that *does* matter is a **projector change**: a stale entry
-//! would then misrepresent the DLL. That is covered by the validity `tag` —
-//! `CACHE_SCHEMA` plus the running binary's identity (its path, size, and mtime,
-//! robust to reproducible-build mtime normalization), so a rebuilt LSP
-//! auto-invalidates without a manual bump, while a released binary keeps its
-//! cache across restarts.
-//!
-//! ## Disable / read-only
-//!
-//! Governed by `BORZOI_LSP_CACHE_DIR`: unset → a default under
-//! `$XDG_CACHE_HOME`/`~/.cache`; **empty → disabled** (no reads, no writes); a
-//! path → that directory. Everything is **best-effort**: a missing/corrupt entry
-//! is a miss, and any write failure (a read-only filesystem, a full disk) is
-//! silently skipped — the cache can never fail a request or crash the server, and
-//! a read-only deployment can leave it entirely untouched.
+//! A hit requires the same spelling of the path and a matching [`SettledStamp`]. If a
+//! file watcher reported a DLL that might have changed without a new timestamp,
+//! consult [`DoubtedDlls`] before reusing its entry.
 
 use crate::observed::Unobserved;
+use crate::paths::PathKey;
+use crate::workspace::path_key;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -62,8 +29,7 @@ use serde::de::DeserializeOwned;
 /// changes to *this* module's framing.
 const CACHE_SCHEMA: u32 = 5;
 
-/// A file's stamp, taken once the file had settled ([`FileStamp::racy`]): a
-/// later write to the file moves it.
+/// A file stamp old enough to distinguish a later write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SettledStamp {
     dev: u64,
@@ -102,9 +68,8 @@ const PREFIX_LEN: u64 = 8;
 /// same variable so one knob governs both on-disk caches.
 pub(crate) const CACHE_DIR_ENV: &str = "BORZOI_LSP_CACHE_DIR";
 
-/// An on-disk cache of projected assemblies. Cheap to construct and clone-free;
-/// `dir == None` is the disabled state (the default, and what an empty
-/// `BORZOI_LSP_CACHE_DIR` selects).
+/// A disk cache of information extracted from DLLs. A missing or unreadable entry
+/// simply causes a fresh read.
 #[derive(Debug, Clone)]
 pub struct AssemblyCache {
     /// The directory holding one entry file per DLL, or `None` when disabled.
@@ -164,6 +129,62 @@ impl<T> Served<T> {
             Served::Cached { value, .. } | Served::Computed(value) => value,
         }
     }
+}
+
+/// The DLLs whose cached entries we can no longer trust for the rest of this session.
+#[derive(Debug, Default)]
+pub struct DoubtedDlls {
+    named: HashSet<PathKey>,
+    /// Every DLL is in doubt.
+    every: bool,
+}
+
+impl DoubtedDlls {
+    /// Stop reusing any cached DLL for the rest of this session.
+    pub fn doubt_every(&mut self) {
+        self.every = true;
+    }
+
+    /// Stop reusing the cached entry for `path` for the rest of this session.
+    pub fn doubt(&mut self, path: &Path) {
+        if is_compile_asset(path) {
+            self.named.insert(path_key(path));
+        }
+    }
+
+    /// What a build may do with the entry of `dll`.
+    pub fn entry_use(&self, dll: &Path) -> EntryUse {
+        if !is_compile_asset(dll) {
+            EntryUse::Never
+        } else if self.every || self.named.contains(&path_key(dll)) {
+            EntryUse::WriteOnly
+        } else {
+            EntryUse::Serve
+        }
+    }
+}
+
+/// What a build may do with a DLL's entry ([`DoubtedDlls::entry_use`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryUse {
+    /// Serve it, or write one where there is none that serves.
+    Serve,
+    /// Read the DLL, whatever entry it has, and write that entry over: the DLL
+    /// is in doubt.
+    WriteOnly,
+    /// Read the DLL and write no entry, as none is ever served: the file is not
+    /// named as a compile asset. An assets file can name any file as one, and
+    /// [`DoubtedDlls::doubt`] keeps no event that names such a file.
+    Never,
+}
+
+/// Whether `path` is named as NuGet names a compile asset.
+fn is_compile_asset(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["dll", "exe", "winmd"]
+            .iter()
+            .any(|asset| extension.eq_ignore_ascii_case(asset))
+    })
 }
 
 impl Default for AssemblyCache {
@@ -227,19 +248,9 @@ impl AssemblyCache {
         }
     }
 
-    /// Return the cached value for `dll`, a file whose stamp is `stamp`, with
-    /// the digest of the bytes it was computed from, or run `compute` to
-    /// produce it and (best-effort) persist it for the next warm start.
-    ///
-    /// What is persisted is under the stamp of the file `compute` read, not
-    /// under `stamp`: the DLL can have been replaced since that was taken. If
-    /// the file was racy nothing is persisted. If it is written while it is
-    /// read, its change time moves past the settled stamp for good, so nothing
-    /// asks for the entry that leaves. `compute` returning `None` (an
-    /// unreadable/unparseable DLL) is propagated and caches nothing.
-    ///
-    /// A disabled cache always misses and never writes, so this is exactly
-    /// `compute()` with an off-by-default fast path.
+    /// Look up `dll` at `stamp`. On a miss, call `compute` and try to cache the
+    /// result under the stamp of the file actually read. If `compute` returns `None`,
+    /// return `None` and cache nothing.
     pub fn get_or_populate<T: Serialize + DeserializeOwned>(
         &self,
         dll: &Path,
@@ -250,6 +261,16 @@ impl AssemblyCache {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
             return Some(Served::Cached { value, digest });
         }
+        self.populate(dll, compute)
+    }
+
+    /// Run `compute` even if an entry exists, and try to cache the new result. Use
+    /// this when [`DoubtedDlls`] rules out trusting the entry.
+    pub fn populate<T: Serialize>(
+        &self,
+        dll: &Path,
+        compute: impl FnOnce() -> Option<ComputedFrom<T>>,
+    ) -> Option<Served<T>> {
         let computed = compute()?;
         if let Some(read) = SettledStamp::of(&computed.stamp) {
             self.write_entry(dll, read, &computed.value, computed.digest);
@@ -502,6 +523,48 @@ mod tests {
     /// disabled cache on such a host.
     fn enabled_cache(dir: PathBuf) -> AssemblyCache {
         AssemblyCache::enabled_when(dir, true)
+    }
+
+    /// A DLL is doubted once an event has named it, whatever `.`, `..` or case
+    /// the event spells its path with, and no other is with it; and a file not
+    /// named as a compile asset, which an event leaves no trace of, has no entry
+    /// to doubt.
+    #[test]
+    fn a_dll_is_doubted_under_every_spelling_of_its_path() {
+        let dlls = ["/p/foo/1.0.0/F.dll", "/p/foo/1.0.0/F.EXE", "/p/f.winmd"];
+        let mut spellings = vec![
+            "/p/foo/1.0.0/F.dll",
+            "/p/./foo//1.0.0/F.dll",
+            "/p/bar/../foo/1.0.0/F.dll",
+        ];
+        if crate::paths::paths_equal(Path::new("a"), Path::new("A")) {
+            spellings.push("/P/FOO/1.0.0/f.DLL");
+        }
+        for spelling in &spellings {
+            let mut doubted = DoubtedDlls::default();
+            let uses = |doubted: &DoubtedDlls| dlls.map(|dll| doubted.entry_use(Path::new(dll)));
+            assert_eq!(uses(&doubted), [EntryUse::Serve; 3]);
+            doubted.doubt(Path::new(spelling));
+            assert_eq!(
+                uses(&doubted),
+                [EntryUse::WriteOnly, EntryUse::Serve, EntryUse::Serve],
+                "{spelling}"
+            );
+            for of_dll in &spellings {
+                let of_dll = Path::new(of_dll);
+                assert_eq!(doubted.entry_use(of_dll), EntryUse::WriteOnly, "{spelling}");
+            }
+        }
+        let mut doubted = DoubtedDlls::default();
+        for path in ["/p/foo/1.0.0/F.bin", "/p/foo/1.0.0/F", "/p/foo/1.0.0/.dll"] {
+            assert_eq!(
+                doubted.entry_use(Path::new(path)),
+                EntryUse::Never,
+                "{path}"
+            );
+            doubted.doubt(Path::new(path));
+        }
+        assert!(doubted.named.is_empty());
     }
 
     #[test]

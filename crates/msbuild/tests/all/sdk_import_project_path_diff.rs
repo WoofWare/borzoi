@@ -1,5 +1,5 @@
-//! Differential: how `<Import Sdk="X" Project="P"/>` resolves `P`, against
-//! real `dotnet msbuild`.
+//! Check that we find the same file as `dotnet msbuild` when we evaluate
+//! `<Import Sdk="X" Project="P"/>`.
 //!
 //! MSBuild imports `Path.Combine(sdkResult.Path, P)` of `P` as written, then
 //! expands and normalises it (`FileUtilities.NormalizePath`, Evaluator.cs). So

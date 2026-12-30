@@ -1,40 +1,16 @@
-//! Generative source-level differential test for the assembly reader.
+//! Generate F# declarations, compile them and compare the DLL's declarations
+//! as read by Borzoi and `fcs-dump entities`.
 //!
-//! The per-construct diff tests (`assembly_diff.rs`) pin hand-picked
-//! shapes; this harness *searches* the shape space instead. Each case:
+//! A compilation failure is also a test failure because the generator should
+//! produce valid F#. On failure, proptest tries to reduce the example. The
+//! message includes the source so you can turn it into a regression test.
 //!
-//! 1. generates a random list of F# declarations (a [`Decl`] AST that is
-//!    valid-by-construction — the strategy cannot produce source that
-//!    fails to compile);
-//! 2. pretty-prints it to an F# source file and compiles it with the
-//!    real `fsc` (`dotnet build` of a temp project under
-//!    `CARGO_TARGET_TMPDIR`);
-//! 3. projects the resulting DLL through our `Ecma335Assembly` reader
-//!    (including the F# signature-pickle overlay) and through FCS
-//!    (`fcs-dump entities`);
-//! 4. asserts the two [`NormalisedAssembly`] projections are equal.
-//!
-//! Because the compiler is in the loop, this differentially exercises the
-//! whole pipeline — ECMA-335 tables, signature blobs, the
-//! `CompilationMapping` kind decoder, the F# pickle decode and its merge
-//! overlays — against fresh combinations no fixture pins.
-//!
-//! A compile *failure* is a test failure too: it means the generator
-//! escaped its valid-by-construction envelope, and the failure message
-//! carries the offending source.
-//!
-//! Cost model: each case is one `dotnet build` (~1-2 s warm) plus one
-//! `fcs-dump` run, so the default case count is deliberately small.
-//! Override with `BORZOI_GENERATIVE_CASES` for a deep local sweep:
+//! Each case runs `dotnet build` and `fcs-dump`. To try more programs locally,
+//! increase `BORZOI_GENERATIVE_CASES`.
 //!
 //! ```text
-//! BORZOI_GENERATIVE_CASES=50 cargo test -p borzoi-assembly \
-//!     --test all generative_source_diff::
+//! BORZOI_GENERATIVE_CASES=50 cargo test -p borzoi-assembly --test all generative_source_diff::
 //! ```
-//!
-//! On failure, proptest shrinks the declaration list to a minimal
-//! divergent program and the panic message includes the full F# source —
-//! paste it into a fixture to turn any find into a pinned regression.
 
 use std::fmt::Write as _;
 

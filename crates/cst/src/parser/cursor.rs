@@ -21,6 +21,10 @@ impl<'src> Parser<'src> {
             }
             block_depth_prefix.push(depth);
         }
+        // The tree holds the source verbatim. Allow a leaf and a node
+        // per raw token, plus the root. The compiler sources average
+        // 1.67 elements per raw token, and the table can grow.
+        let builder = TreeBuilder::with_capacity(source.len(), 2 * raw_tokens.len() + 1);
         Self {
             source,
             raw_tokens,
@@ -28,7 +32,8 @@ impl<'src> Parser<'src> {
             filtered: FilteredCursor::new(filtered_tokens),
             block_depth_prefix,
             raw_consumed_end: 0,
-            builder: TreeBuilder::new(),
+            in_member_head: false,
+            builder,
             errors: Vec::new(),
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
@@ -630,6 +635,15 @@ impl<'src> Parser<'src> {
             .filter(|&i| !raw.kind(i).is_trivia())
             .nth(n - shift)
             .and_then(|i| raw.token(i))
+    }
+
+    /// [`Self::next_non_trivia_raw_after`], paired with the token's span.
+    pub(super) fn next_significant_raw_span_after(
+        &self,
+        byte: usize,
+    ) -> Option<(Token<'src>, Range<usize>)> {
+        let start = self.raw_tokens.count_starting_before(byte);
+        self.significant_raw_from(start, 0)
     }
 
     /// First non-trivia raw token at-or-after `raw_pos`, paired with its

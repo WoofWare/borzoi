@@ -576,7 +576,30 @@ fn check(world: &World, reached: &mut Reached) {
         let mut semantic = SemanticState::new();
         let (dlls, reads) =
             semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
-        ((tfm, dlls, reads.unrecorded), reads.reads)
+        // Reading a sibling's build (`borzoi::built_from`) reads its DLL as a
+        // whole file, recorded by stamp, whose inode change time a restore
+        // moves however it restores the bytes and times, so this sweep cannot
+        // hold that read; `a_library_build_read_is_in_the_env_read_set` holds
+        // the reading's reads directly. A stamped read here is only ever a
+        // sibling DLL the resolution returns: the reading reads no source by
+        // stamp, and the generated builds have no debug file, so it reads no
+        // source here at all.
+        let (builds, kept): (Vec<_>, Vec<_>) = reads
+            .reads
+            .reads()
+            .iter()
+            .cloned()
+            .partition(|read| matches!(read.observation, Observation::Stamp(_)));
+        for read in &builds {
+            assert!(
+                dlls.contains(&read.path),
+                "a whole-file read of something but a resolved DLL: {read:?}"
+            );
+        }
+        (
+            (tfm, dlls, reads.unrecorded),
+            kept.into_iter().collect::<ReadSet>(),
+        )
     };
     let ((_, dlls, unrecorded), reads) = compute();
     assert!(unrecorded.is_empty(), "{unrecorded:?}");
@@ -913,11 +936,10 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
         assert_eq!(reads.reads.first_stale(), None);
         if cached {
             // The same bytes written again with their modification time put
-            // back (as an extraction that keeps an archive's times does):
-            // the cache keys on size and modification time, so it holds a
-            // projection for them, but the change time is new and the stamp
-            // racy. The DLL is read whatever the cache holds, and its stamp
-            // carries the digest of what was read.
+            // back (as an extraction that keeps an archive's times does): the
+            // change time is new, so no entry carries the DLL's stamp, and the
+            // stamp is racy, so none would be asked for. The DLL is read, and
+            // its stamp carries the digest of what was read.
             let before = host_fs::metadata(&pack_dll).unwrap();
             let mtime = before.modified().unwrap();
             std::fs::write(&pack_dll, &system_runtime).unwrap();
@@ -926,7 +948,7 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             assert_eq!(
                 (after.len(), after.modified().unwrap()),
                 (before.len(), mtime),
-                "precondition: the size and modification time the cache keys on are kept"
+                "precondition: the size and modification time are kept"
             );
             let (_, again, again_opens) = run();
             assert_eq!(
@@ -959,24 +981,24 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
     }
 }
 
-/// Only the dotnet root's installed contents touch the assembly cache, and
-/// an entry, once written, serves every later build untouched. A package's
-/// DLL never does, inside a generation or out of one, even where its
-/// version was committed long before.
+/// Only a reference pack's DLLs and a committed package's touch the assembly
+/// cache, and an entry, once written, serves every later build untouched. A
+/// pack's always does; a package's only inside a generation, whose start its
+/// version's commit marker must be seen to precede.
 ///
 /// The fixture's reference set holds a reference pack's
 /// `System.Runtime.dll`, a committed package's DLL in the NuGet folder and a
 /// sibling project's built output, each a real assembly of its own (its
 /// entities differ from every other's) whose stamp has settled. For each of
 /// a build inside a generation and one outside, a cold build writes one
-/// entry, the pack's, and opens every DLL; a warm build by a fresh state
-/// over the same cache directory opens every DLL but the pack's, so it
-/// serves the pack's from its entry, and leaves the entry as it was, the
+/// entry per DLL of the first two kinds and reads every DLL; a warm build by a
+/// fresh state over the same cache directory reads every DLL but those, so it
+/// serves them from their entries, and leaves each entry as it was, the
 /// same file (inode) with the same modification time. Which DLL each entry
-/// serves is then probed one DLL at a time: the pack's is a hit that opens
-/// nothing and builds its own entities, and every other is a miss.
+/// serves is then probed one DLL at a time: one of those is a hit that
+/// reads nothing and builds its own entities, and every other is a miss.
 #[test]
-fn only_pack_dlls_touch_the_assembly_cache() {
+fn only_installed_dlls_touch_the_assembly_cache() {
     use std::os::unix::fs::MetadataExt as _;
     let world = World {
         packages: vec![Folder::Primary],
@@ -1012,7 +1034,7 @@ fn only_pack_dlls_touch_the_assembly_cache() {
         )
     };
     // One build by a fresh workspace and state: the DLLs the references
-    // resolved to, and how many files reading them opened.
+    // resolved to, and how many of them it read whole.
     let run = |cache: Option<&Path>, generation: bool| {
         let mut ws = crate::common::workspace(SdkDiscoveryEnv {
             dotnet_root: Some(root.join("no-dotnet")),
@@ -1066,15 +1088,16 @@ fn only_pack_dlls_touch_the_assembly_cache() {
         std::fs::write(dll, &bytes).unwrap();
     }
     // The entities a build of `dll` alone builds through `cache`, and how
-    // many files it opened: through no cache, they are the DLL's own.
+    // many files it read whole: through no cache, they are the DLL's own.
     let alone = |dll: &PathBuf, cache: &AssemblyCache| {
         let observer = Unobserved::Harness.dated_observer();
         let installed = std::collections::HashSet::from([dll.clone()]);
         let (env, _) = borzoi::semantic::build_env_from_dll_paths(
             std::iter::once(dll.as_path()),
-            borzoi::semantic::DllCache::Installed {
+            borzoi::semantic::DllCache::Used {
                 cache,
                 installed: &installed,
+                doubted: &borzoi::assembly_cache::DoubtedDlls::default(),
             },
             &observer,
         );
@@ -1122,14 +1145,14 @@ fn only_pack_dlls_touch_the_assembly_cache() {
     );
 
     for generation in [false, true] {
-        let installed = packs;
+        let installed = packs + if generation { package_dlls } else { 0 };
         let cache_dir = root.join(format!("cache-{generation}"));
-        let (cold_dlls, cold_opens) = run(Some(&cache_dir), generation);
+        let (cold_dlls, cold_reads) = run(Some(&cache_dir), generation);
         assert_eq!(cold_dlls, dlls);
         assert_eq!(
-            cold_opens,
+            cold_reads,
             dlls.len() as u64,
-            "a cold build (generation: {generation}) opens every DLL"
+            "a cold build (generation: {generation}) reads every DLL"
         );
         let written = entries(&cache_dir);
         assert_eq!(
@@ -1137,12 +1160,12 @@ fn only_pack_dlls_touch_the_assembly_cache() {
             installed,
             "a cold build (generation: {generation}) writes one entry per installed DLL: {dlls:?}"
         );
-        let (warm_dlls, warm_opens) = run(Some(&cache_dir), generation);
+        let (warm_dlls, warm_reads) = run(Some(&cache_dir), generation);
         assert_eq!(warm_dlls, dlls);
         assert_eq!(
-            warm_opens,
+            warm_reads,
             (dlls.len() - installed) as u64,
-            "a warm build (generation: {generation}) opens the DLLs not installed, and no other"
+            "a warm build (generation: {generation}) reads the DLLs not installed, and no other"
         );
         assert_eq!(
             entries(&cache_dir),
@@ -1150,9 +1173,10 @@ fn only_pack_dlls_touch_the_assembly_cache() {
             "a warm build (generation: {generation}) wrote an entry"
         );
         // Which DLL each entry serves: each installed DLL, alone, is a hit
-        // that opens nothing and builds its own entities; every other is a
+        // that reads nothing and builds its own entities; every other is a
         // miss. The misses come last, as each writes an entry.
-        let is_installed = |dll: &PathBuf| dll.starts_with(&pack);
+        let is_installed =
+            |dll: &PathBuf| dll.starts_with(&pack) || (generation && dll.starts_with(&nuget));
         let probe = AssemblyCache::at(cache_dir.clone());
         let order: Vec<usize> = (0..dlls.len())
             .filter(|&i| is_installed(&dlls[i]))
@@ -1269,4 +1293,216 @@ fn a_link_retargeted_to_an_identical_copy_fails_validation() {
             );
         }
     }
+}
+
+/// The env's read set holds what reading its F# libraries' builds read: a
+/// sibling compiling `Q.fs`, whose DLL and debug file record it with the
+/// checksum of its bytes. Each perturbation of a file the reading reads (the
+/// source edited or deleted, the debug file replaced by another build's or
+/// deleted, the DLL rewritten) that moves whether the sibling is left out
+/// of the env as changed since its build must leave some read of the env's
+/// read set stale: a read set without the reading's reads would still
+/// validate. The DLL's read is a whole-file read, recorded by stamp, which
+/// every restore moves, so the sweep that compares read sets ([`sweep_with`])
+/// cannot hold it, and this holds the same rule over the reading's reads
+/// directly.
+///
+/// A stamp's record says whether it was racy, so a stamp that settled between
+/// the read and the check would look stale whatever else held, and the
+/// assertion below could pass with the read set missing what it names. The
+/// test's racy window is none (`borzoi_msbuild::test_support::with_racy_window`),
+/// so no stamp is racy, and staleness is a moved file's alone, whatever the
+/// clock.
+#[test]
+fn a_library_build_read_is_in_the_env_read_set() {
+    borzoi_msbuild::test_support::with_racy_window(
+        std::time::Duration::ZERO,
+        a_library_build_read_is_in_the_env_read_set_unraced,
+    );
+}
+
+fn a_library_build_read_is_in_the_env_read_set_unraced() {
+    use borzoi::semantic::ReferenceShortfall;
+    use borzoi_assembly::test_support::debug_file::{
+        WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+    };
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    // A real framework assembly, so that the env lacks nothing the sibling
+    // does not make it lack.
+    let runtime = root
+        .join("dotnet/packs/Microsoft.NETCore.App.Ref/8.0.0/ref")
+        .join(TFM)
+        .join("System.Runtime.dll");
+    write(&runtime, "");
+    std::fs::write(
+        &runtime,
+        host_fs::read(crate::common::ensure_system_runtime_dll()).unwrap(),
+    )
+    .unwrap();
+    let q = root.join("ws/Q");
+    write(
+        &q.join("Q.fsproj"),
+        &format!(
+            "<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework><TargetName>Q</TargetName></PropertyGroup><ItemGroup><Compile Include=\"Q.fs\" /></ItemGroup></Project>\n"
+        ),
+    );
+    let source = q.join("Q.fs");
+    write(&source, "module Q\n");
+    let out = q.join("bin/Debug").join(TFM);
+    let pdb = out.join("Q.pdb");
+    let id = [5u8; 20];
+    write(&pdb, "");
+    std::fs::write(
+        &pdb,
+        portable_pdb(
+            id,
+            &[WrittenDocument {
+                name: source.display().to_string(),
+                checksum: Some(sha256_of(b"module Q\n")),
+            }],
+        ),
+    )
+    .unwrap();
+    write(&out.join("Q.dll"), "");
+    std::fs::write(
+        out.join("Q.dll"),
+        pe_naming_pdb(&pdb.display().to_string(), id),
+    )
+    .unwrap();
+    // Built a minute ago, so that any edit the test makes is later.
+    let built = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    let set_built = |dll: &Path| crate::common::host_fs::set_modified(dll, built).unwrap();
+    set_built(&out.join("Q.dll"));
+    let entry = root.join("ws/P/P.fsproj");
+    write(
+        &entry,
+        &format!(
+            "<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Q/Q.fsproj\" /></ItemGroup></Project>\n"
+        ),
+    );
+    let assets = serde_json::json!({
+        "version": 3,
+        "targets": { TFM: {
+            "Q/1.0.0": {
+                "type": "project",
+                "framework": ".NETCoreApp,Version=v8.0",
+                "compile": { "bin/placeholder/Q.dll": {} },
+            }
+        } },
+        "libraries": {
+            "Q/1.0.0": {
+                "type": "project",
+                "path": "../Q/Q.fsproj",
+                "msbuildProject": "../Q/Q.fsproj",
+            }
+        },
+        "packageFolders": { root.join("nuget").to_str().unwrap(): {} },
+        "project": { "frameworks": { TFM: { "frameworkReferences": { "Microsoft.NETCore.App": {} } } } },
+    });
+    write(
+        &root.join("ws/P/obj/project.assets.json"),
+        &serde_json::to_string(&assets).unwrap(),
+    );
+    let dotnet = root.join("dotnet");
+    let compute = || {
+        let mut ws = workspace(&root);
+        let tfm = ws.served_tfm_for_project(&entry);
+        let mut semantic = SemanticState::new();
+        let (dlls, _) = semantic.env_reference_dlls_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        let shortfall =
+            semantic.env_reference_shortfall_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        ((dlls, shortfall), reads.reads.clone())
+    };
+    let ((_, shortfall), reads) = compute();
+    assert_eq!(
+        shortfall, None,
+        "the sibling is served while its source is as its build recorded"
+    );
+    assert!(
+        reads.reads().iter().any(|read| read.path == source),
+        "the env read the sibling's source"
+    );
+    write(&source, "module Q\n\n");
+    assert_eq!(compute().0.1, Some(ReferenceShortfall::NotBuilt));
+    write(&source, "module Q\n");
+    let other_build = portable_pdb(
+        [6u8; 20],
+        &[WrittenDocument {
+            name: source.display().to_string(),
+            checksum: Some(sha256_of(b"other\n")),
+        }],
+    );
+    let dll = out.join("Q.dll");
+    type Perturb<'a> = Box<dyn Fn() + 'a>;
+    let perturbations: Vec<(&str, Perturb)> = vec![
+        (
+            "the source edited",
+            Box::new(|| write(&source, "module Q\n\n")),
+        ),
+        (
+            "the source deleted",
+            Box::new(|| std::fs::remove_file(&source).unwrap()),
+        ),
+        (
+            "the debug file another build's",
+            Box::new(|| std::fs::write(&pdb, &other_build).unwrap()),
+        ),
+        (
+            "the debug file deleted",
+            Box::new(|| std::fs::remove_file(&pdb).unwrap()),
+        ),
+        (
+            "the DLL naming another debug file",
+            Box::new(|| {
+                std::fs::write(&dll, pe_naming_pdb(&pdb.display().to_string(), [6u8; 20])).unwrap();
+                set_built(&dll);
+            }),
+        ),
+    ];
+    let saved: Vec<(PathBuf, Vec<u8>)> = [&source, &pdb, &dll]
+        .into_iter()
+        .map(|path| (path.clone(), host_fs::read(path).unwrap()))
+        .collect();
+    // Each perturbation from the source as built, and again from it edited,
+    // where losing the evidence (the source, the debug file, the DLL's
+    // claim to it) serves the sibling again.
+    let mut moved: Vec<(&str, &str)> = Vec::new();
+    for (from, edited) in [("as built", false), ("edited", true)] {
+        for (what, perturb) in &perturbations {
+            if edited {
+                write(&source, "module Q\n\n\n");
+            }
+            let (base, reads) = compute();
+            perturb();
+            let (after, _) = compute();
+            let stale = reads.first_stale().is_some();
+            assert!(
+                after == base || stale,
+                "{what}, from the source {from}, moved the env ({base:?} to {after:?}) and left every read standing"
+            );
+            if after != base {
+                moved.push((from, *what));
+            }
+            for (path, bytes) in &saved {
+                std::fs::write(path, bytes).unwrap();
+            }
+            set_built(&dll);
+        }
+    }
+    // As built, only an edit is evidence. Edited, every loss of the evidence
+    // (another build's debug file, or none, or a recorded source that names
+    // nothing now) serves the sibling again; editing it once more does not.
+    assert_eq!(
+        moved,
+        [
+            ("as built", "the source edited"),
+            ("edited", "the source deleted"),
+            ("edited", "the debug file another build's"),
+            ("edited", "the debug file deleted"),
+            ("edited", "the DLL naming another debug file"),
+        ],
+        "what moves the env"
+    );
 }

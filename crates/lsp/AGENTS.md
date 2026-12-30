@@ -5,10 +5,13 @@ Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository 
 The package id is `borzoi`, *not* `borzoi-lsp`: use `cargo test -p borzoi`.
 
 The LSP server (binary + library):
-diagnostics, project-assets resolution, the C# sidecar (run only for a host
-that sets the `enableCSharpProjectReferences` initialization option, as
-on-demand restore needs `enableOnDemandRestore`: both execute the workspace's
-MSBuild targets). One native call needs no opt-in: `sdk_host` asks the
+diagnostics, project-assets resolution, and the C# sidecar, which the server
+runs for no host yet: the `enableCSharpProjectReferences` initialization option
+is ignored, and every C# reference is unread, until the sidecar reads the
+builds MSBuild chooses (#2279); only tests and library embeddings switch it on
+(`SemanticState::set_csharp_project_references_enabled`). On-demand restore
+runs only for a host that sets `enableOnDemandRestore`, as it executes the
+workspace's MSBuild targets. One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,
 loading that library in a helper child (or in a resident one,
 `__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps one of, asking a
@@ -112,6 +115,19 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A referenced F# library is left out of its consumer's env once a saved
+source has changed since its build (`crates/lsp/src/built_from.rs`). What
+that promises: in any generation that begins after the library's files
+(its DLL, its debug file and its sources) stop changing, the answer is a
+fresh server's. A request during which they are written may miss the
+change, or serve the build before it; the next one does not. A build writes
+those files with no common snapshot, so nothing stronger can hold, and a
+write during a request is out of scope, as it is for an installed package
+(`docs/incremental-lsp-plan.md`, D3's limits): a review finding that needs
+one is known. A later request that is wrong, or that says nothing of a
+change, is in scope; `semantic::stale_build_tests` lands every kind of
+write at every point a request can be at and holds the next two
+generations to a fresh server.
 Hover's XML documentation lives in `crates/lsp/src/xml_doc/`. Its
 `<inheritdoc>` work is held to Roslyn's IDE through
 `tools/inheritdoc-oracle`, a test-only C# JSONL batch tool (the

@@ -1,14 +1,10 @@
-//! Tests for [`super::parse_fsproj_with_imports`] — the
-//! filesystem-touching variant that follows explicit `<Import>`, the SDK's
-//! `Directory.Build.props` / `.targets` import points among them.
+//! Test [`super::parse_fsproj_with_imports`] on small projects with real files.
+//! Each test writes the project and its imports to a temporary directory,
+//! then checks the resulting [`ParsedProject`].
 //!
-//! Each test builds a fresh [`tempfile::TempDir`], writes a small
-//! cluster of fsproj/props files into it, and asserts on the merged
-//! [`ParsedProject`]. The harness canonicalises every path it
-//! constructs because on macOS `tempdir()` returns `/var/folders/...`
-//! while [`std::fs::canonicalize`] (which the walker uses for
-//! walked-file identity) returns `/private/var/folders/...` —
-//! comparing the two directly would spuriously fail.
+//! Use canonical paths for comparisons. For example, a temporary path
+//! starting with `/var/folders` on macOS can appear in the result as
+//! `/private/var/folders`.
 
 use crate::observed::host_fs;
 use std::cell::RefCell;

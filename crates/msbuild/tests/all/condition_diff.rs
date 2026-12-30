@@ -1,24 +1,10 @@
-//! Differential tests: our `Condition` evaluator (`condition.rs`) vs the real
-//! MSBuild evaluator via `tools/msbuild-condition-oracle`.
+//! Compare Borzoi's condition evaluator with the MSBuild in the installed
+//! SDK. Whenever Borzoi returns a boolean, MSBuild must return the same
+//! one. An unsupported condition can be legal or illegal in MSBuild.
 //!
-//! The asserted property is *certain-implies-exact*, not equality: our
-//! [`Outcome::Unsupported`](borzoi_msbuild::test_support::Outcome) is a
-//! deliberate fail-safe superset (it fires both when MSBuild would *reject* a
-//! condition as illegal and when the condition is legal-but-uses-grammar we
-//! don't model). So the sound contract is one-directional — whenever we commit
-//! to a boolean, MSBuild must agree with that exact boolean; when we say
-//! `Unsupported` we make no claim. See
-//! [`check_certain_implies_exact`](common::check_certain_implies_exact).
-//!
-//! Inputs here are deterministic (fixed-seed SplitMix64 plus a hand-written
-//! corner list) so a failure reproduces exactly and the oracle batch stays
-//! stable run-to-run; the *random-input* exploration lives in
-//! `condition_properties.rs`.
-//!
-//! Each case spawns nothing per-eval — the oracle evaluates conditions
-//! in-process against the SDK's MSBuild — but the harness does `dotnet build`
-//! the oracle once, so this runs under `nix develop` like the sibling
-//! `dotnet`-driven differentials.
+//! Run under `nix develop`. The tests build `tools/msbuild-condition-oracle`
+//! once and send it a repeatable set of hand-written and generated cases.
+//! For random inputs that shrink on failure, see `condition_properties.rs`.
 
 use crate::common;
 

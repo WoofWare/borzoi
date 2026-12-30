@@ -1,21 +1,19 @@
-//! Per-project parsing and (later stages) name resolution against
-//! `borzoi-sema`. The `docs`-aware companion of
-//! [`crate::workspace::Workspace`]: the workspace owns the `.fsproj` cache,
-//! [`SemanticState`] owns whatever needs to see editor-buffer overlays on top.
+//! Resolve F# names and infer types using open buffers and project settings.
 //!
-//! Stage 2 surfaces only [`SemanticState::parses_for_project`] — the
-//! Compile-ordered `Vec<ImplFile>` for a project, preferring the in-memory
-//! buffer of each member file over its on-disk text. Stage 3 adds an
-//! `AssemblyEnv` cache; Stage 4 the orchestrator that runs
-//! [`borzoi_sema::resolve_project`] and caches the result. Every cache is
-//! confirmed against its inputs when read (`docs/incremental-lsp-plan.md`,
-//! Stage 7), so nothing here is told when an input changes.
+//! For a request about one file, [`SemanticState::resolved_prefix_and_env_for`]
+//! checks that file and those that precede it in compilation order. A later file
+//! can't introduce a name visible in an earlier one. To find all uses of a name, ask
+//! for the [whole project](SemanticState::resolved_project_and_env_for) instead.
+//!
+//! Keep the assembly index returned alongside a result. For example, assembly number
+//! 3 can refer to a different DLL after a restore.
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
 use crate::vfs::Vfs;
 use borzoi_cst::parser::FileKind;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,13 +23,15 @@ use borzoi_assembly::{AssemblyIdentity, Ecma335Assembly, EcmaView, Entity, Impor
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_msbuild::ItemKind;
-use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, Observer, ReadSet};
+use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, FileStamp, Observer, ReadSet};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, InferredFile, InferredProject, ItemId, PrecedingGap,
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use crate::assembly_cache::{
+    AssemblyCache, ComputedFrom, DoubtedDlls, EntryUse, Served, SettledStamp,
+};
 use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
@@ -46,8 +46,8 @@ use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
-    CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, PackageDirs, PackageReader,
-    ProjectsGeneration, ReadThrough, ServedTfm, Workspace,
+    CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, OpenedDll, PackageDirs,
+    PackageReader, ProjectsGeneration, ReadThrough, ServedTfm, Workspace,
 };
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
@@ -58,10 +58,14 @@ pub(crate) mod build_points;
 #[cfg(test)]
 mod commit_marker_tests;
 mod file_folds;
+#[cfg(all(test, unix))]
+mod package_cache_tests;
 #[cfg(test)]
 mod package_swap_tests;
 #[cfg(all(test, unix))]
 mod project_id_tests;
+#[cfg(all(test, unix))]
+mod stale_build_tests;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -146,7 +150,7 @@ struct ReferencedAssemblyProjection {
 /// Why one referenced DLL contributed nothing to the [`AssemblyEnv`]. The two
 /// grades cost *different* things, which is the whole reason to distinguish
 /// them: only one of them makes the rest of the env unsafe to read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SkipCause {
     /// The file provably holds no ECMA-335 metadata — its PE header declares no
     /// CLI data directory ([`ImportError::NotAManagedAssembly`]). Native DLLs
@@ -161,9 +165,15 @@ enum SkipCause {
     /// not read it, so this DLL's manifest name and types are **unknown** — it
     /// could be the assembly a referenced CCU names, could declare a type that
     /// shadows one we did read, and could carry an assembly-level
-    /// `[<AutoOpen>]`. Marks the env's identity set incomplete.
-    UnknownIdentity,
+    /// `[<AutoOpen>]`. Marks the env's identity set incomplete. Carries what
+    /// went wrong, for the line that names the DLL
+    /// ([`report_reference_shortfall`]).
+    UnknownIdentity(String),
 }
+
+/// The reference DLLs an env could not read the identity of, each with what
+/// went wrong ([`SkipCause::UnknownIdentity`]), in the order they were handed.
+type UnreadDlls = Vec<(PathBuf, String)>;
 
 impl ReferencedAssemblyProjection {
     fn abbreviation_visibility(&self) -> AbbreviationVisibility {
@@ -175,32 +185,11 @@ impl ReferencedAssemblyProjection {
     }
 }
 
-/// The per-project parses sema folds over. One entry per `<Compile>` file the
-/// project lists, in source order; `paths[i]` is the file's absolute path
-/// (matching `ParsedProject.items[i].include`) and `texts[i]` is whatever
-/// text the parser saw — buffer if open, disk otherwise. A `.fs` item parses
-/// under the implementation grammar, a `.fsi` under the signature grammar
-/// ([`SourceFile`]), and each entry carries its
-/// [`QualifiedNameOfFile`](borzoi_sema::QualifiedNameOfFile) (the sig ↔ impl
-/// pairing key, computed over the whole Compile order). No item is omitted:
-/// `build_parses` pushes one entry per item or refuses the whole project
-/// with a [`FoldRefusal`] (an unreadable item, a parser panic, a parse whose
-/// root is not its grammar's, a tree a doubted language version may change),
-/// so an item's index in `files`/`paths`/`texts` is its index in
-/// `ParsedProject.items`.
+/// The project's parsed source files in compilation order. The same index into
+/// [`Self::files`], [`Self::texts`], [`Self::sources`] and [`Self::paths`] always
+/// describes the same file. Use [`Self::index_of`] to look up a file by path.
 ///
-/// `texts` is also what makes a cached `ProjectParses` checkable: each is the
-/// [`Vfs`]'s own allocation for its item, so
-/// `SemanticState::validate_cached_fold` can ask the `Vfs` for every item
-/// again and compare by pointer, falling back to the bytes.
-///
-/// The four are private and built together, one [`ParsedItem`] per entry
-/// ([`Self::new`]), so `files()[i]`, `paths()[i]`, `texts()[i]` and
-/// `sources()[i]` are always the same Compile item. [`Self::index_of`] is the
-/// one answer to which entry a path names.
-///
-/// One build's entries are shared behind one [`Arc`], so a clone is a handle
-/// onto the same parses, not a copy of them.
+/// Cloning this value shares the parses.
 #[derive(Debug, Clone)]
 pub struct ProjectParses(Arc<ParsedEntries>);
 
@@ -213,8 +202,8 @@ struct ParsedEntries {
     sources: Vec<Arc<SourceParse>>,
 }
 
-/// One Compile item's entry in a [`ProjectParses`]: its parse, its absolute
-/// path, and the text the parser saw.
+/// One file in a project's compilation order, including its absolute path and the
+/// exact text the parser saw.
 #[derive(Debug, Clone)]
 pub struct ParsedItem {
     pub file: ProjectFile,
@@ -245,7 +234,7 @@ struct CachedParses {
 }
 
 impl ProjectParses {
-    /// The parses of `items`, in Compile order.
+    /// Group parsed files in the compilation order supplied by the caller.
     pub fn new(items: Vec<ParsedItem>) -> Self {
         let mut files = Vec::with_capacity(items.len());
         let mut paths = Vec::with_capacity(items.len());
@@ -271,10 +260,12 @@ impl ProjectParses {
         }))
     }
 
+    /// Is the list of parsed files empty?
     pub fn is_empty(&self) -> bool {
         self.0.files.is_empty()
     }
 
+    /// The number of parsed files.
     pub fn len(&self) -> usize {
         self.0.files.len()
     }
@@ -294,24 +285,19 @@ impl ProjectParses {
         &self.0.texts
     }
 
-    /// Each entry's parse, which `files()[i]` is a handle onto, in Compile
-    /// order.
+    /// The underlying source parses in the same order as [`Self::files`].
     pub fn sources(&self) -> &[Arc<SourceParse>] {
         &self.0.sources
     }
 
-    /// Whether `self` and `other` are handles onto one build of the parses
-    /// ([`Self::new`]), not merely equal ones: parses rebuilt from the same
-    /// inputs are another build.
+    /// Do both handles share the same set of parses? Building twice from identical
+    /// inputs gives two distinct sets.
     pub fn is_same_build(&self, other: &ProjectParses) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// The first entry whose path names `path`: both sides normalised
-    /// lexically and compared under the platform's filesystem case
-    /// sensitivity ([`paths_equal`], the rule
-    /// [`crate::workspace::Workspace::owning_project`] uses), so a `lib.fs`
-    /// request finds a project's `Lib.fs` entry on macOS and Windows.
+    /// Find the first occurrence of `path`, normalizing path components and following
+    /// the platform's case rules.
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         let target = lexically_normalize(path);
         self.paths()
@@ -401,10 +387,8 @@ struct PrevFold {
     env: Arc<AssemblyEnv>,
 }
 
-/// The semantic-layer caches that depend on editor-buffer overlays. Held on
-/// [`crate::server::State`] alongside the [`Workspace`] so handlers can
-/// thread the docs map through. Mutation is single-threaded — same
-/// assumption the request loop already makes.
+/// Caches parses, name resolution, inferred types and assembly references for a
+/// server. Keep one instance across requests to reuse work after an edit.
 #[derive(Debug, Default)]
 pub struct SemanticState {
     /// Per-project compile-ordered parses, keyed by [`ProjectId`].
@@ -600,8 +584,8 @@ pub struct SemanticState {
     /// from an evaluation records the evaluation it was derived from.
     evaluations_seen: Option<ProjectsGeneration>,
     /// The portable-PDB *metadata image* (embedded, or a validated sidecar) for
-    /// each referenced DLL go-to-definition has navigated into, keyed by DLL
-    /// path, beside the DLL's stamp when the image was read. `None` caches the
+    /// each referenced DLL go-to-definition has navigated into, keyed by the DLL's
+    /// path as it is spelt, beside the DLL's stamp when the image was read. `None` caches the
     /// negative result (a DLL with no usable PDB) so a repeat lookup doesn't
     /// re-read it. Wrapped in [`Arc`] so a cache hit is a refcount bump, not a
     /// copy of the (multi-hundred-KB) image.
@@ -611,7 +595,7 @@ pub struct SemanticState {
     /// An entry answers only while what finding it read still holds,
     /// confirmed through the workspace's checker ([`Self::pdb_image`]): the
     /// DLL's bytes, and the sidecar `.pdb` beside it, present or absent.
-    pdb_images: HashMap<PathBuf, PdbImage>,
+    pdb_images: HashMap<OsString, PdbImage>,
     /// What XML-documentation lookup caches: the parsed sidecar `.xml` files
     /// hover has read, each validated against the file's `(size, mtime)` on
     /// every use (see [`DocFileCache`](crate::xml_doc::lookup::DocFileCache)),
@@ -624,9 +608,13 @@ pub struct SemanticState {
     /// **Disabled by default** (so tests and un-opted consumers stay off-disk);
     /// the server enables it from the environment via
     /// [`Self::set_assembly_cache`]. Consulted by `build_env_from_dll_paths`
-    /// for installed DLLs only ([`DllCache`]); orthogonal to the in-memory
+    /// for packages' and packs' DLLs ([`DllCache`]); orthogonal to the in-memory
     /// `assembly_envs` memoisation (which it feeds on the first, cold build).
     assembly_cache: AssemblyCache,
+    /// The DLLs the assembly cache serves no more
+    /// ([`Self::hint_assembly_paths`], [`Self::doubt_every_dll`],
+    /// [`Self::confirmed_env`]).
+    doubted: DoubtedDlls,
     /// The single reused C# sidecar process, lazily spawned the first time a
     /// project's assembly env needs a `.csproj` reference's metadata (see
     /// `build_assembly_env`). Never spawned unless
@@ -650,10 +638,9 @@ pub struct SemanticState {
     /// design-time build, which executes that project's MSBuild targets (its
     /// `Directory.Build.targets` included) and loads its analyzers and source
     /// generators in-process, and it writes its output under
-    /// `obj/borzoi/csharp-sidecar/`. Like on-demand restore, that is a
-    /// *workspace trust* decision the host opts into explicitly (the server
-    /// reads it from the `enableCSharpProjectReferences` initialization
-    /// option), and only a host that trusts the workspace should set it. When
+    /// `obj/borzoi/csharp-sidecar/`. The server never sets it: borzoi does not
+    /// read C# project references yet (WoofWare/borzoi#2279), so only tests
+    /// and library embeddings turn it on. When
     /// off, the sidecar is never spawned and every C# edge grades as
     /// [`ReferenceOutcome::Unread`] with [`CSHARP_REFERENCES_DISABLED`], so the
     /// env is marked incomplete rather than silently missing the reference.
@@ -665,6 +652,8 @@ pub struct SemanticState {
     envs_built: u64,
     /// What [`SemanticCounts::env_contents_opens`] counts.
     env_contents_opens: u64,
+    /// What [`SemanticCounts::env_resolution_opens`] counts.
+    env_resolution_opens: u64,
     /// Cached envs kept in the open generation by resolving their
     /// references again to the inputs they were built from
     /// ([`Self::keep_if_resolved_alike`]).
@@ -680,23 +669,36 @@ pub struct SemanticState {
     /// compares them with what it read, to decide whether the change owes a
     /// refresh (`Self::owe_refresh_for_unannounced`).
     superseded: HashMap<ProjectId, CachedParses>,
+    /// What the standard-error lines last said about each env's references,
+    /// by the key its env is cached under ([`Self::report_reference_shortfall`]).
+    /// Kept apart from the env, which may be kept, dropped or rebuilt without
+    /// its references changing, so a line is written once per change.
+    reported_shortfalls: HashMap<(ProjectId, Option<PathBuf>, ServedTfm), ReportedShortfall>,
 }
 
-/// What the semantic layer did in one generation
-/// ([`SemanticState::end_generation`]).
+/// Work done between [`SemanticState::begin_generation`] and
+/// [`SemanticState::end_generation`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SemanticCounts {
     /// What the parse memo did.
     pub parses: crate::parses::ParseCounts,
     /// Assembly envs built.
     pub envs_built: u64,
-    /// Files opened reading the DLLs of the envs built (a cache hit opens
-    /// none).
+    /// Files opened to be read whole, of the DLLs of the envs built. One served
+    /// from the assembly cache is not among them, though a package's is opened to
+    /// be stamped: that open is counted with what confirming envs cost
+    /// ([`Workspace::count_read_through`]).
     pub env_contents_opens: u64,
+    /// Files opened to read them by the resolutions of
+    /// [`Self::env_resolutions`]: what resolving a project's references read,
+    /// a library's build that judging it read among them
+    /// ([`crate::built_from::changed_source`]).
+    pub env_resolution_opens: u64,
     /// Cached assembly envs kept by resolving their references again to the
     /// inputs they were built from.
     pub envs_resolved_again: u64,
-    /// Resolutions of a project's references, for an env built or kept.
+    /// Resolutions of a project's references: for an env built or kept, or
+    /// asked for by themselves ([`SemanticState::reference_dlls_for_project`]).
     pub env_resolutions: u64,
     /// Compile-order folds computed, cold or incremental.
     pub folds: u64,
@@ -722,37 +724,28 @@ impl Default for NameTableCap {
 }
 
 impl SemanticState {
+    /// Create empty caches with automatic restore and C# project references disabled.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// How many folds have taken the incremental path so far (the
-    /// `incremental_folds` tally). A telemetry / test hook: after an edit and
-    /// a re-fold this rises, confirming the reuse machinery is engaged rather
-    /// than silently falling back to a cold fold.
+    /// How many times has name resolution started from a previous result?
     pub fn incremental_fold_count(&self) -> usize {
         self.incremental_folds
     }
 
-    /// How many files the most recent fold reused verbatim (see
-    /// [`Self::last_fold_reused_files`]). Zero for a cold fold; for an
-    /// incremental fold after a localized edit it should be nearly the whole
-    /// project. Not tracked under the `otel` feature.
+    /// How many files did the last name resolution reuse unchanged?
     pub fn last_fold_reused_files(&self) -> usize {
         self.last_fold_reused_files
     }
 
-    /// How many files the most recent inference fold reused (see
-    /// [`Self::last_inference_reused_files`]).
+    /// How many files did the last type inference reuse unchanged?
     pub fn last_inference_reused_files(&self) -> usize {
         self.last_inference_reused_files
     }
 
-    /// Take (and clear) the pending `workspace/semanticTokens/refresh` flag — a
-    /// fold since the last check found an edit that changed cross-file state, so
-    /// the client should re-request tokens for its open buffers. Called by the
-    /// dispatch loop after each request; the caller still gates on the client
-    /// advertising `refreshSupport`.
+    /// Return whether the client needs to refresh its semantic tokens and clear the
+    /// pending request.
     pub fn take_wants_refresh(&mut self) -> bool {
         std::mem::take(&mut self.wants_refresh)
     }
@@ -764,14 +757,11 @@ impl SemanticState {
         self.assembly_cache = cache;
     }
 
-    /// Opt into on-demand `dotnet restore` for assets-absent projects (the
-    /// `enableOnDemandRestore` initialization option). Off by [`Self::new`], so
-    /// tests, library embeddings, and un-opted hosts never execute a project's
-    /// restore targets; the assets-absent path then declines to an empty,
-    /// incomplete env ([`ReferencesDeclined::NotRestored`]).
+    /// Allow `dotnet restore` when a project has no assets file. Enable this only for
+    /// trusted workspaces. A restore can execute code from the project.
     ///
-    /// The assembly envs are not keyed on this flag, so changing it drops
-    /// them, as [`Self::set_csharp_project_references_enabled`] does.
+    /// By default a missing assets file leaves assembly references incomplete.
+    /// Changing this setting clears cached references and results that used them.
     pub fn set_on_demand_restore_enabled(&mut self, enabled: bool) {
         if self.on_demand_restore_enabled != enabled {
             self.on_demand_restore_enabled = enabled;
@@ -779,41 +769,38 @@ impl SemanticState {
         }
     }
 
-    /// Start a dispatch-loop generation: the parse memo's counts, the envs
-    /// built and the folds computed start again from zero.
+    /// Start counting the work done in one dispatch step.
     pub fn begin_generation(&mut self) {
         self.parses.begin_generation();
         self.envs_built = 0;
         self.env_contents_opens = 0;
+        self.env_resolution_opens = 0;
         self.envs_resolved_again = 0;
         self.env_resolutions = 0;
         self.folds = 0;
     }
 
-    /// End the generation, returning what the parse memo did, and how many
-    /// envs were built and folds computed in it.
+    /// Return the counts for this dispatch step.
     pub fn end_generation(&mut self) -> SemanticCounts {
         SemanticCounts {
             parses: self.parses.end_generation(),
             envs_built: std::mem::take(&mut self.envs_built),
             env_contents_opens: std::mem::take(&mut self.env_contents_opens),
+            env_resolution_opens: std::mem::take(&mut self.env_resolution_opens),
             envs_resolved_again: std::mem::take(&mut self.envs_resolved_again),
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
         }
     }
 
-    /// Opt into reading C# `<ProjectReference>`s through the C# sidecar (the
-    /// `enableCSharpProjectReferences` initialization option). The sidecar
-    /// executes each referenced C# project's MSBuild targets and loads its
-    /// analyzers and source generators, so only a host that trusts the
-    /// workspace should enable it. Off by [`Self::new`], so tests, library
-    /// embeddings, and un-opted hosts never spawn the sidecar; each C# edge
-    /// then grades as unread and leaves the env incomplete.
+    /// Let the C# sidecar read referenced C# projects. This executes their MSBuild
+    /// targets and loads analyzers and source generators. Enable it only for trusted
+    /// projects.
     ///
-    /// The assembly envs are not keyed on this flag, so changing it drops them
-    /// (and everything resolved against them): an env cached under one setting
-    /// must not be served under the other.
+    /// This option is for tests and library users. The server leaves it off because
+    /// the sidecar may build a different target from MSBuild (#2279). With it off, a
+    /// C# reference leaves the set of assemblies incomplete. Changing the setting
+    /// clears cached references and results that used them.
     pub fn set_csharp_project_references_enabled(&mut self, enabled: bool) {
         if self.csharp_project_references_enabled != enabled {
             self.csharp_project_references_enabled = enabled;
@@ -842,25 +829,14 @@ impl SemanticState {
         self.resolved_projects.remove(&key);
     }
 
-    /// The parse memo every reader of a source parses through.
+    /// The shared cache of source parses.
     pub fn parses_mut(&mut self) -> &mut ParseMemo {
         &mut self.parses
     }
 
-    /// Drop every assembly env whose resolution consulted a reader that
-    /// records nothing ([`EnvReads::unrecorded`]: an on-demand restore, the
-    /// C# sidecar), with every fold against it. Nothing records what those
-    /// readers read, so an event is what covers it: this is called for a
-    /// referenced-assembly watch event (a `.dll` rewritten by a sibling
-    /// rebuild or a restore, a `.cs`/`.csproj` edit that changes what the C#
-    /// sidecar would emit), a structural one, and a moved
-    /// [`Workspace::projects_generation`] ([`Self::sync_with_evaluations`]),
-    /// each of which once dropped every env. An env whose reads are all
-    /// recorded is not touched: what it read is confirmed before it is
-    /// served again, and an event naming a DLL whose stamp it read drops it
-    /// already ([`Self::hint_assembly_paths`]). The on-disk [`AssemblyCache`]
-    /// needs no invalidation — each entry serves only a DLL with the whole
-    /// stamp it was read under.
+    /// Discard assembly references and dependent results when we can't check all
+    /// their inputs. For example, changes to C# source files could affect the DLL
+    /// produced by the sidecar, which doesn't report which files it read.
     pub fn invalidate_assembly_state(&mut self) {
         let unrecorded: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
@@ -877,17 +853,15 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// Watch events named `paths`: drop every assembly env that read the
-    /// stamp of one of them as spelt ([`EnvChecks::named_by`]: a DLL), with
-    /// every fold against it.
-    /// Every other env stands, and its next confirmation inside a generation
-    /// covers the installed contents it trusts too, whatever the events
-    /// named, as the workspace's epoch has moved past the one it was last
-    /// confirmed at ([`Workspace::watch_event`]): an event is what covers an
-    /// in-place change to an installed version (D3); and that confirmation
-    /// reads every DLL outside them, an event being what covers a rewrite
-    /// its stamp does not show.
+    /// Invalidate references affected by a file watcher notification. Recheck DLLs
+    /// named in `paths` even if their timestamps are unchanged.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.doubted.doubt(path);
+        }
+        for entry in self.assembly_envs.values() {
+            entry.doubt_confirmed(&mut self.doubted);
+        }
         let named: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
             .values()
@@ -902,6 +876,12 @@ impl SemanticState {
             tracing::info!("a watch event named an input of a cached assembly env; dropping it");
             self.drop_env(env);
         }
+    }
+
+    /// Stop trusting cached DLLs after a watcher notification whose paths we couldn't
+    /// read.
+    pub fn doubt_every_dll(&mut self) {
+        self.doubted.doubt_every();
     }
 
     /// Drop the cached env `env`, and every fold against it. The folds hold
@@ -921,8 +901,8 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// Drop every assembly env and every fold against one: for a change of
-    /// a setting the envs are not keyed on.
+    /// Discard all assembly references and results that used them after a change to
+    /// project settings.
     pub fn drop_every_env(&mut self) {
         self.resolved_projects.clear();
         self.inferred_projects.clear();
@@ -931,51 +911,37 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// The portable-PDB image for the referenced DLL at `dll`, cached for the
-    /// server lifetime (the `pdb_images` map) under what finding it read. On a
-    /// miss (no entry, or a read whose answer moved) it reads the DLL, stamped
-    /// before the read, and runs `compute` on its bytes (the
-    /// embedded-or-sidecar selection the definition handler owns), which reads
-    /// through the observer it is handed: the sidecar `.pdb`'s stamp, its
-    /// absence included. The result is cached, a `None` too, so a DLL with no
-    /// usable PDB isn't re-read on every go-to-definition, and is served again
-    /// only while every read holds, confirmed through `workspace`'s checker
-    /// ([`Workspace::confirm_cache`]): a whole-file read's stamp speaks for
-    /// its bytes until a watch event, and the file is read again after one,
-    /// so a sidecar that appears, changes or disappears beside an unchanged
-    /// DLL is seen, and a change the DLL's stamp cannot see is seen after its
-    /// event. A DLL that cannot be read is not cached.
+    /// Read the portable PDB for `dll`. On a cache miss, `compute` receives the DLL
+    /// bytes and an observer to record any other reads. That way a new or changed PDB
+    /// beside an unchanged DLL can invalidate the cached result.
     pub fn pdb_image(
         &mut self,
         dll: &Path,
         workspace: &Workspace,
         compute: impl FnOnce(&[u8], &Observer) -> Option<Arc<[u8]>>,
     ) -> Option<Arc<[u8]>> {
-        if let Some((checks, image)) = self.pdb_images.get(dll)
+        if let Some((checks, image)) = self.pdb_images.get(dll.as_os_str())
             && workspace.confirm_cache(checks)
         {
             return image.clone();
         }
         let reads = workspace.reads_begin();
         let Ok(bytes) = msbuild_observed::read_stamped(reads.observer(), dll) else {
-            self.pdb_images.remove(dll);
+            self.pdb_images.remove(dll.as_os_str());
             return None;
         };
         let image = compute(&bytes, reads.observer());
         let (reads, _) = reads.finish();
         self.pdb_images.insert(
-            dll.to_path_buf(),
+            dll.as_os_str().to_owned(),
             (workspace.cache_checks(&reads), image.clone()),
         );
         image
     }
 
-    /// The XML documentation of a referenced-assembly symbol, read from the
-    /// `.xml` beside the DLL `env` read it from (cached per file; see
-    /// [`crate::xml_doc::lookup`]), with its `<inheritdoc>` elements expanded
-    /// as Roslyn's IDE expands them where that can be done exactly
-    /// ([`crate::xml_doc::inherit`]). `Err` is the lookup's reason for having
-    /// no entry at all.
+    /// Look up a symbol in the XML documentation beside its DLL. Expand
+    /// `<inheritdoc>` where we can reproduce Roslyn's answer. An error explains why
+    /// we couldn't find an entry.
     pub fn xml_doc(
         &mut self,
         env: &Arc<AssemblyEnv>,
@@ -985,60 +951,13 @@ impl SemanticState {
         Ok(expand(&mut self.xml_doc, env, target, entry))
     }
 
-    /// The flattened `AssemblyEnv` for the project at `project` — a name
-    /// index over every type defined by the project's resolved reference
-    /// DLLs, each parsed through [`Ecma335Assembly::parse`].
+    /// Index the types the project can use from referenced assemblies. Pass the [SDK
+    /// installation](Workspace::dotnet_root_for_project) and [target
+    /// framework](Workspace::served_tfm_for_project).
     ///
-    /// Two disk sources compose (project-graph plan E1/E2), each answering a
-    /// different question:
-    /// - **Edges** (which projects this one references): the parsed
-    ///   `<ProjectReference>` graph, [`Workspace::project_graph`] — the
-    ///   editor-current intent, authoritative even when it disagrees with a
-    ///   stale restore.
-    /// - **Artifacts** (the DLLs and producer TFMs backing those edges plus
-    ///   the package/framework set): `obj/project.assets.json` via the LSP's
-    ///   existing [`crate::project_assets::resolve_assemblies_root_only`].
-    ///   The root-only resolver is deliberate: assets contribute only
-    ///   artifacts here, and the transitive walker would error on a sibling
-    ///   whose own `obj/project.assets.json` is missing — discarding the root
-    ///   project's package and framework DLLs along the way. Reading just the
-    ///   root keeps cross-assembly resolution alive under partial restores.
-    ///
-    /// **Degradation rules** (D5: under-resolve, never wrong, never panic):
-    /// - No `project.assets.json` (un-restored project) → empty env, marked
-    ///   incomplete ([`ReferencesDeclined::NotRestored`]), cached.
-    /// - `resolve_assemblies_root_only` fails (malformed assets, no target
-    ///   for the framework) → empty env, marked incomplete
-    ///   ([`ReferencesDeclined::AssetsUnresolvable`]), cached.
-    /// - A specific DLL fails to read, parse, or enumerate — or panics the
-    ///   reader mid-parse — → skipped with a logged warning; the env still
-    ///   contains every *other* DLL's types. One bad reference (an unsupported
-    ///   signature, an incompatible F# pickle version, a corrupt package-cache
-    ///   file) never discards the rest. Host-pickle decode gaps inside an
-    ///   otherwise readable F# DLL are a narrower degradation: the assembly
-    ///   view records skipped F# overlays and still returns the ECMA-derived
-    ///   types.
-    /// - **F# graph edges**: each referenced `.fsproj`'s built output DLL
-    ///   (`bin/<config>/<tfm>/<TargetName>.dll`) is folded in when present,
-    ///   so cross-project resolution works once the sibling is built — even
-    ///   before a restore records the edge. A missing/unbuilt output is
-    ///   skipped, and marks the env incomplete
-    ///   (`ReferenceOutcome::NotBuilt`). An edge present only in stale assets (the
-    ///   `<ProjectReference>` was removed) is **not** folded: that would be
-    ///   fabrication, not degradation.
-    /// - **C# graph edges (`.csproj`)** are consulted via the sidecar, only
-    ///   when the host opted in
-    ///   ([`Self::set_csharp_project_references_enabled`]): it emits a Roslyn
-    ///   metadata DLL per referenced project (and its transitive C# closure),
-    ///   which are folded in. When the host has not opted in, the sidecar is
-    ///   never spawned and each C# edge is unread, which marks the env
-    ///   incomplete. Degrades to under-resolution when the sidecar is
-    ///   unavailable, a build fails (see [`SidecarManager`]), or the edge is
-    ///   too new for any restore to have recorded a producer TFM.
-    ///
-    /// Cached for the server lifetime (no `didChangeWatchedFiles` yet);
-    /// returns an [`Arc`] so callers can hold the env beyond the borrow on
-    /// `self`. `workspace` is only read on a cache miss (to build the graph).
+    /// If an assembly is missing or unreadable, the index can be incomplete. For a
+    /// project with no assets file, this may run `dotnet restore` if
+    /// [enabled](Self::set_on_demand_restore_enabled).
     pub fn assembly_env_for_project(
         &mut self,
         project: &Path,
@@ -1074,19 +993,9 @@ impl SemanticState {
         self.on_demand_restore_enabled.then(|| workspace.env())
     }
 
-    /// The reference-DLL set [`Self::assembly_env_for_project`] would build its
-    /// env from: package + framework DLLs from the assets file, F#
-    /// `<ProjectReference>` output DLLs, and C# `<ProjectReference>` sidecar
-    /// metadata DLLs, in that order. Same degradation rules as the env build
-    /// (D5: anything unresolvable is absent, never fabricated).
-    ///
-    /// This is the *observability* surface for the composed set: the
-    /// `dotnet build` reference-set differential oracle
-    /// (`reference_set_msbuild_diff.rs`) diffs it against MSBuild's
-    /// `ReferencePath`, and it is the natural "dump my references" debugging
-    /// hook. Uncached — each call re-resolves (rebuilding the project graph,
-    /// and possibly driving the sidecar), so it observes what a fresh env
-    /// build would see rather than a cached one.
+    /// Find the DLLs we would use to build the project's assembly index. To see which
+    /// DLLs actually went into an index, use
+    /// [`Self::env_reference_dlls_for_project`].
     pub fn reference_dlls_for_project(
         &mut self,
         project: &Path,
@@ -1094,14 +1003,16 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
     ) -> Vec<PathBuf> {
-        self.reference_set_for_project(
+        let observer = workspace.reads_begin();
+        let set = self.reference_set_for_project(
             project,
             dotnet_root,
             target_framework,
             workspace,
-            &workspace.reads_begin(),
-        )
-        .dlls
+            &observer,
+        );
+        self.env_resolution_opens += observer.finish().1.opens;
+        set.dlls
     }
 
     /// [`Self::reference_dlls_for_project`]'s whole resolution: the DLLs and
@@ -1174,10 +1085,7 @@ impl SemanticState {
         )
     }
 
-    /// [`Self::reference_dlls_for_project`], and what resolving them read:
-    /// the read set the env built from them would carry, less the DLLs'
-    /// own stamps, which the env build records as it reads each one. The
-    /// read-set soundness tests hold it to the file system.
+    /// Find the project's reference DLLs and record what we read to select them.
     pub fn reference_resolution_for_project(
         &mut self,
         project: &Path,
@@ -1193,28 +1101,19 @@ impl SemanticState {
             workspace,
             &observer,
         );
+        let (reads, counts) = observer.finish();
+        self.env_resolution_opens += counts.opens;
         let reads = EnvReads {
-            reads: observer.finish().0.into_reads(),
+            reads: reads.into_reads(),
             unrecorded: set.unrecorded,
         };
         (set.dlls, reads)
     }
 
-    /// The reference DLLs the env this state *serves* for `project` was built
-    /// from, and a *retryable* flag: `true` when a transient C# sidecar failure
-    /// left the env incomplete, so nothing was cached and the next call may
-    /// resolve differently.
-    ///
-    /// Distinct from [`Self::reference_dlls_for_project`], which re-resolves from
-    /// scratch every call: this one comes out of the cache entry **alongside the
-    /// env**, so a consumer that needs both — an oracle fed the reference set
-    /// while its subject resolves against the env, as `borzoi-corpus-diff` does —
-    /// cannot get them from two resolutions that disagree. Two resolutions can
-    /// genuinely differ: a transient C# sidecar failure degrades one and a retry
-    /// recovers the other, and that is exactly what `retryable` reports. Nothing
-    /// is cached in that case, so a caller demanding one reference set must
-    /// **refuse** the project rather than pair a set with an env built from
-    /// another.
+    /// Return the DLLs used to build the project's assembly index and whether a retry
+    /// could change the result. For instance, a second attempt to build a C#
+    /// dependency might succeed. If the flag is set, you can't safely pair this list
+    /// with a separately requested index.
     pub fn env_reference_dlls_for_project(
         &mut self,
         project: &Path,
@@ -1235,10 +1134,18 @@ impl SemanticState {
         (cached.dlls.to_vec(), retryable)
     }
 
-    /// Why the identity set of the env this state serves for `project` is
-    /// incomplete, where it is: its cache entry's [`ReferenceShortfall`],
-    /// which a fold against the env carries
-    /// ([`ResolvedPrefix::reference_shortfall`]).
+    /// List the DLLs supplied to the index in order, including those the assembly
+    /// reader skipped.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn env_input_dlls(&self, env: &Arc<AssemblyEnv>) -> Option<Vec<PathBuf>> {
+        self.assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, env))
+            .map(|entry| entry.inputs.dlls().to_vec())
+    }
+
+    /// Why is the assembly index missing assembly identities? Return `None` if the
+    /// set is complete.
     pub fn env_reference_shortfall_for_project(
         &mut self,
         project: &Path,
@@ -1259,9 +1166,7 @@ impl SemanticState {
         cached.shortfall
     }
 
-    /// What the resolution of the env this state serves for `project` read
-    /// (its cache entry's [`EnvReads`]), and the *retryable* flag of
-    /// [`Self::env_reference_dlls_for_project`].
+    /// What did we read to choose the assemblies in the project's current index?
     pub fn env_reads_for_project(
         &mut self,
         project: &Path,
@@ -1282,11 +1187,7 @@ impl SemanticState {
         (cached.reads, retryable)
     }
 
-    /// What the env this state serves for `project` confirms before it is
-    /// served again (its resolution's reads, less the contents of the
-    /// installed versions it trusts: `Workspace::env_checks`), or `None`
-    /// when it is not cached (a transient C# sidecar failure). The read-set
-    /// soundness tests hold it to the file system.
+    /// Which inputs do we check before reusing the project's assembly index?
     pub fn env_confirmed_reads_for_project(
         &mut self,
         project: &Path,
@@ -1396,6 +1297,9 @@ impl SemanticState {
             &resolving,
         );
         let (resolution_reads, counts) = resolving.finish();
+        // Counted where the resolution ends, before any checkpoint, so a
+        // request superseded after it still reports what it opened.
+        self.env_resolution_opens += counts.opens;
         let resolution_reads = with_root_reads(resolution_reads, root_reads);
         if matches!(lookup, EnvLookup::ResolutionMoved)
             && let Some(kept) = self.keep_if_resolved_alike(
@@ -1407,13 +1311,23 @@ impl SemanticState {
                 workspace,
             )
         {
+            self.report_reference_shortfall(&key, &refs, &kept);
             return Ok((kept, false));
         }
         // Before building: the resolution is not cached, so a run that
         // stops here resolves again; an entry the comparison found moved is
         // already dropped.
         watch.check()?;
-        Ok(self.build_and_cache(key, dotnet_root, &refs, resolution_reads, counts, workspace))
+        let built = self.build_and_cache(
+            key.clone(),
+            dotnet_root,
+            &refs,
+            resolution_reads,
+            counts,
+            workspace,
+        );
+        self.report_reference_shortfall(&key, &refs, &built.0);
+        Ok(built)
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
@@ -1449,11 +1363,12 @@ impl SemanticState {
             began,
         );
         let contents = began.observer();
-        let cache = DllCache::Installed {
+        let cache = DllCache::Used {
             cache: &self.assembly_cache,
             installed: installed.dlls(),
+            doubted: &self.doubted,
         };
-        let (env, shortfall, dlls, through) =
+        let (env, shortfall, dlls, through, unread_dlls) =
             build_assembly_env(project, refs, cache, &packages, &contents);
         workspace.count_read_through(&through);
         #[cfg(test)]
@@ -1473,6 +1388,7 @@ impl SemanticState {
             env: Arc::new(env),
             shortfall,
             dlls: dlls.into(),
+            unread_dlls: unread_dlls.into(),
             reads: Arc::new(reads),
         };
         // A *transient* C# sidecar transport failure (`retryable`) is the only
@@ -1519,14 +1435,40 @@ impl SemanticState {
         (cached, refs.retryable)
     }
 
+    /// Name what leaves `env`, the env under `key`, incomplete: what `refs`,
+    /// the resolution it was just kept or built from, left unread or
+    /// unbuilt, and the DLLs it could not read, where the lines did not
+    /// already say so ([`report_reference_shortfall`]). Called on every
+    /// resolution for an env, once the env is kept or built, and forcing
+    /// neither.
+    fn report_reference_shortfall(
+        &mut self,
+        key: &(ProjectId, Option<PathBuf>, ServedTfm),
+        refs: &ReferenceSet,
+        env: &CachedAssemblyEnv,
+    ) {
+        let now = report_reference_shortfall(
+            key,
+            refs,
+            &env.unread_dlls,
+            self.reported_shortfalls.get(key),
+        );
+        self.reported_shortfalls.insert(key.clone(), now);
+    }
+
     /// The cached env under `key`, its resolution's reads having moved, kept
     /// if resolving its references again (`refs`, which read `reads`) gives
     /// the inputs it was built from: its checks of what the resolution read
     /// become those of `reads`, its unrecorded readers those `refs` names
     /// (which decide what drops it besides its checks:
     /// [`Self::invalidate_assembly_state`]), and it is confirmed for the
-    /// generation. Otherwise the entry is dropped, with every fold against
-    /// its env, and `None` returned.
+    /// generation. It is kept only while what building it read (its DLLs'
+    /// stamps) still holds once the resolution is done, so a build written
+    /// between the env's confirmation and the resolution's read of it, which
+    /// the resolution then judged, is never served as the build before.
+    /// Otherwise the entry is dropped, with every fold against its env (and,
+    /// where a DLL moved, its DLLs are doubted as [`Self::confirmed_env`]
+    /// doubts them), and `None` returned.
     #[allow(clippy::too_many_arguments)]
     fn keep_if_resolved_alike(
         &mut self,
@@ -1540,12 +1482,28 @@ impl SemanticState {
         let _span =
             tracing::info_span!(ENV_RESOLVED_AGAIN_SPAN, project = %key.0.as_path().display())
                 .entered();
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::ResolvedAgain);
         let entry = self.assembly_envs.get_mut(key)?;
         if refs.retryable || EnvInputs::of(refs) != entry.inputs {
             let env = Arc::clone(&entry.cached.env);
             tracing::info!(
                 project = %key.0.as_path().display(),
                 "an assembly env's references resolve differently; building it again"
+            );
+            self.drop_env(&env);
+            return None;
+        }
+        // The env's DLLs, confirmed again now that the resolution is done: a
+        // build written after they were last confirmed, and judged by the
+        // resolution, is no reason to keep the projection of the one before.
+        if !workspace.confirm_env(&entry.contents, false) {
+            entry.doubt_confirmed(&mut self.doubted);
+            let env = Arc::clone(&entry.cached.env);
+            tracing::info!(
+                project = %key.0.as_path().display(),
+                "a DLL an assembly env holds moved while its references were resolved again; \
+                 building it again"
             );
             self.drop_env(&env);
             return None;
@@ -1570,7 +1528,10 @@ impl SemanticState {
     /// generation can say ([`Workspace::confirm_env`]). An entry confirmed
     /// earlier in the generation is served. Otherwise what building it read
     /// (its DLLs' stamps) is confirmed, and an entry for which that fails
-    /// is dropped, with every fold against its env; then what resolving its
+    /// is dropped, with every fold against its env, and the DLLs it confirms by
+    /// their bytes are served from the assembly cache no more ([`DoubtedDlls`]):
+    /// one of them may be other than its entry has it, and which is not known.
+    /// Then what resolving its
     /// references read, and an entry for which that fails is left for the
     /// caller to resolve again and compare
     /// ([`Self::keep_if_resolved_alike`]).
@@ -1594,6 +1555,7 @@ impl SemanticState {
             return EnvLookup::Served(entry.cached.clone());
         }
         if !workspace.confirm_env(&entry.contents, event_since) {
+            entry.doubt_confirmed(&mut self.doubted);
             let env = Arc::clone(&entry.cached.env);
             tracing::info!(
                 project = %key.0.as_path().display(),
@@ -1602,6 +1564,8 @@ impl SemanticState {
             self.drop_env(&env);
             return EnvLookup::Absent;
         }
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::ContentsConfirmed);
         if !workspace.confirm_env(&entry.resolution, event_since) {
             return EnvLookup::ResolutionMoved;
         }
@@ -1677,17 +1641,20 @@ impl SemanticState {
                             &resolving,
                         );
                         let (reads, counts) = resolving.finish();
+                        self.env_resolution_opens += counts.opens;
                         let reads = with_root_reads(reads, root_reads);
-                        let kept = self
-                            .keep_if_resolved_alike(
-                                &key,
-                                dotnet_root.as_deref(),
-                                &refs,
-                                reads.clone(),
-                                counts,
-                                workspace,
-                            )
-                            .is_some();
+                        let kept = self.keep_if_resolved_alike(
+                            &key,
+                            dotnet_root.as_deref(),
+                            &refs,
+                            reads.clone(),
+                            counts,
+                            workspace,
+                        );
+                        if let Some(kept) = &kept {
+                            self.report_reference_shortfall(&key, &refs, kept);
+                        }
+                        let kept = kept.is_some();
                         if !kept {
                             // The comparison dropped the entry and every fold
                             // against its env, owing their refresh: building
@@ -1710,6 +1677,7 @@ impl SemanticState {
                                 counts,
                                 workspace,
                             );
+                            self.report_reference_shortfall(&key, &refs, &rebuilt);
                             replaced = Some((rebuilt, retryable));
                         }
                         kept
@@ -1727,34 +1695,13 @@ impl SemanticState {
         })
     }
 
-    /// The [`ResolvedProject`] for `project` **paired with the exact
-    /// [`AssemblyEnv`] the fold resolved against**: sema's Compile-order fold
-    /// over the project's [`ProjectParses`] against that env. This is the top of
-    /// the semantic stack — go-to-definition, find-references, hover, and the
-    /// semantic-token classifier all read from a `ResolvedProject`.
+    /// Resolve names in the whole project. Use the returned assembly index to look up
+    /// assembly IDs in the result. Pass the SDK installation from
+    /// [`Workspace::dotnet_root_for_project`].
     ///
-    /// A consumer that inspects a `Resolution::Entity` / `Resolution::Member`
-    /// — whose handles index into an `AssemblyEnv` — **must** use the env
-    /// returned here, not one re-fetched from [`Self::assembly_env_for_project`]:
-    /// on a transient C# sidecar failure the fold runs against an un-cached env
-    /// *and* the resolved project is left un-cached (the next request retries),
-    /// so a rebuilt env can order its DLLs differently and shift the handles the
-    /// resolution already recorded — a wrong class, or an out-of-range panic.
-    ///
-    /// Returns `None` only when [`Self::parses_for_project`] does, i.e. when
-    /// the project failed to evaluate or evaluated partially. Callers that
-    /// want a useful answer for orphan / partial-project files should fall
-    /// back to running [`borzoi_sema::resolve_file`] on the single
-    /// buffer at hand — see the handler-level discipline in Stage 5+.
-    ///
-    /// `dotnet_root` is taken from [`Workspace::dotnet_root_for_project`] and
-    /// passed through to [`Self::assembly_env_for_project`]; it's `None` when
-    /// SDK discovery turns nothing up (most commonly in tests).
-    ///
-    /// Cached (project + env) keyed by [`ProjectId`], and served while its
-    /// parses and env are confirmed (`Self::validate_cached_fold`). Folds the
-    /// whole project; for a single-file request that only needs a prefix, prefer
-    /// [`Self::resolved_prefix_and_env_for`].
+    /// If we can't obtain the [project's parses](Self::parses_for_project), return
+    /// `None`. A handler can still try [`borzoi_sema::resolve_file`] on an individual
+    /// buffer.
     pub fn resolved_project_and_env_for(
         &mut self,
         project: &Path,
@@ -1765,22 +1712,10 @@ impl SemanticState {
         self.resolved_prefix_and_env_for(project, usize::MAX, workspace, docs)
     }
 
-    /// Like [`Self::resolved_project_and_env_for`], but folds only the Compile
-    /// **prefix** up to and including `up_to_index` — the returned
-    /// [`ResolvedProject`] covers `.file(up_to_index)` (`len() > up_to_index`)
-    /// but may be shorter than the whole project.
-    ///
-    /// Sound because F# is order-sensitive: `.file(k)`'s resolution depends only
-    /// on files `0..=k`, so a single-file request (semantic tokens, hover,
-    /// definition of a *use*) never needs the suffix. This spares the suffix fold
-    /// — most of the project when the edited file is early in the Compile order.
-    /// A request that genuinely needs every file (find-references) passes
-    /// `usize::MAX` via [`Self::resolved_project_and_env_for`].
-    ///
-    /// `resolved_projects[key]` holds the **deepest prefix folded since the last
-    /// edit**; it is shared with the full method and grows to the deepest
-    /// requester. A request within the cached prefix is a hit; a deeper one
-    /// extends it (incrementally, reusing what's there).
+    /// Resolve names through file `up_to_index`, inclusive, and return the matching
+    /// assembly index. For instance, hover in the third file needs only the first
+    /// three files. The result may cover more files if a previous request needed them
+    /// too.
     pub fn resolved_prefix_and_env_for(
         &mut self,
         project: &Path,
@@ -1798,15 +1733,8 @@ impl SemanticState {
         .map(|prefix| (prefix.resolved, prefix.env))
     }
 
-    /// [`Self::resolved_prefix_and_env_for`], stopping at a checkpoint once
-    /// `watch` sees a notification ([`crate::inbox`]). No unit of work begins
-    /// without one just before it: before returning a cached prefix (its
-    /// caller may begin one), before the parses (whose rebuild may evaluate
-    /// the project again) and each Compile item's parse
-    /// ([`Self::parses_for_project_watched`]), before the env, and before the
-    /// fold. Each unit is cached before the next checkpoint, so a run that
-    /// stops keeps what it computed; what follows the last unit is the
-    /// caller's, up to the loop's checkpoint after the handler.
+    /// Like [`Self::resolved_prefix_and_env_for`], but check for notifications while
+    /// working so a newer edit can interrupt the request.
     pub fn resolved_prefix_and_env_watched(
         &mut self,
         project: &Path,
@@ -2096,20 +2024,12 @@ impl SemanticState {
         self.prev_resolved.remove(key);
     }
 
-    /// The Compile **prefix** up to and including `up_to_index`, resolved and
-    /// **inferred** in Compile order ([`borzoi_sema::infer_project`]), with the
-    /// env both ran against ([`Self::resolved_prefix_and_env_for`]). A file's
-    /// inference reads what every earlier file published for its top-level
-    /// values, so a single-file request infers the whole prefix — once: the
-    /// fold is cached, and a later fold against the same env reuses each file
-    /// whose resolved file is the very one it was inferred from and whose
-    /// earlier files contributed what they did before
-    /// ([`borzoi_sema::infer_project_reusing`]).
+    /// Resolve names and infer types through file `up_to_index`, inclusive. Return
+    /// `None` if we can't resolve the project.
     ///
-    /// `None` when the project cannot be resolved. The inference covers at
-    /// least the files up to `up_to_index` (clamped to the project), and is
-    /// read only where it is the inference of the resolved prefix returned
-    /// beside it ([`PrefixInference`]).
+    /// If the requested index falls beyond the end, infer the whole project. Cached
+    /// results may cover more files than requested. Use [`PrefixInference::covered`]
+    /// to see how many files have matching resolution and inference results.
     pub fn inferred_prefix_for(
         &mut self,
         project: &Path,
@@ -2200,10 +2120,9 @@ impl SemanticState {
         Ok(Some(inferred))
     }
 
-    /// The [`ResolvedProject`] for `project` — the env-less view of
-    /// [`Self::resolved_project_and_env_for`]. Prefer the paired method whenever
-    /// you will classify or render a `Resolution::Entity` / `Resolution::Member`
-    /// (their handles are only meaningful against the env the fold used).
+    /// Resolve names for the whole project. If you need to look up an assembly ID in
+    /// the result, ask for the [matching assembly
+    /// index](Self::resolved_project_and_env_for) too.
     pub fn resolved_project_for(
         &mut self,
         project: &Path,
@@ -2214,14 +2133,8 @@ impl SemanticState {
             .map(|(resolved, _env)| resolved)
     }
 
-    /// Like [`Self::resolved_project_for`], but folds only the Compile **prefix**
-    /// up to and including `up_to_index` — the env-less view of
-    /// [`Self::resolved_prefix_and_env_for`], whose soundness argument it shares.
-    /// The returned [`ResolvedProject`] covers `.file(up_to_index)`. Prefer this
-    /// for a single-file request whose answer depends only on `0..=up_to_index`
-    /// (definition / completion of a *use*): the referenced def, or any in-scope
-    /// completion candidate, is declared at an index `<= up_to_index`, so the
-    /// suffix fold is pure waste.
+    /// Resolve names through file `up_to_index`, inclusive. The result may include
+    /// later files if a previous request needed them.
     pub fn resolved_prefix_for(
         &mut self,
         project: &Path,
@@ -2233,40 +2146,23 @@ impl SemanticState {
             .map(|(resolved, _env)| resolved)
     }
 
-    /// The number of Compile-order files in the cached resolved fold for
-    /// `project`, if one is cached — the *depth* of the retained prefix. A sliced
-    /// single-file request for file `k` caches only `k + 1`; a full request
-    /// (find-references) caches the whole project. Lets a test pin that a handler
-    /// folded only the prefix, not the whole project — the point of the slice.
+    /// How many files does the cached name resolution cover, if any?
     pub fn cached_resolved_len(&self, project: &Path) -> Option<usize> {
         self.resolved_projects
             .get(&ProjectId::new(project))
             .map(|prefix| prefix.resolved.len())
     }
 
-    /// The number of Compile-order files in the cached inference fold for
-    /// `project`, if one is cached: the inference counterpart of
-    /// [`Self::cached_resolved_len`], which lets a test pin whether, and how
-    /// far, a handler inferred.
+    /// How many files does the cached type inference cover, if any?
     pub fn cached_inferred_len(&self, project: &Path) -> Option<usize> {
         self.inferred_projects
             .get(&ProjectId::new(project))
             .map(|cached| cached.inferred.len())
     }
 
-    /// The Compile-ordered parses for the project at `project`, preferring
-    /// the in-memory buffer of each member file over its on-disk text.
-    /// Returns `None` when the project failed to evaluate or evaluated only
-    /// partially — sema can't fold over a Compile list we don't fully trust
-    /// (matches [`Workspace::owning_project`]'s `Membership::Unknown`
-    /// discipline).
-    ///
-    /// `docs` is the server's [`Vfs`] ([`crate::server::State::docs`]): each
-    /// item's open buffer, else its disk text ([`Vfs::text_of`]). A cached
-    /// answer is validated against it first (`Self::validate_cached_fold`).
-    /// A file we
-    /// can read neither from the buffer nor from disk is skipped — never an
-    /// error, never a panic.
+    /// Parse the project's files in compilation order. Use open buffers in preference
+    /// to disk and skip a file if neither source is readable. Return `None` if the
+    /// project failed to evaluate or we can't trust the inputs to parsing.
     pub fn parses_for_project<'a>(
         &'a mut self,
         project: &Path,
@@ -3033,11 +2929,8 @@ fn build_parses(
     Ok(Ok(ProjectParses::new(items)))
 }
 
-/// A Compile prefix resolved, with the env it was resolved against and the
-/// parses it was folded over ([`SemanticState::resolved_prefix_and_env_watched`]):
-/// `resolved().file(i)` is the resolution of `parses().files()[i]`. The
-/// fields are private to [`crate::semantic`], which makes one only from a
-/// fold and the parses that fold ran over.
+/// Name resolution for the first files in a project, together with the parses and
+/// assembly index used to resolve them.
 #[derive(Debug, Clone)]
 pub struct ResolvedPrefix {
     resolved: Arc<ResolvedProject>,
@@ -3053,8 +2946,7 @@ impl ResolvedPrefix {
         &self.resolved
     }
 
-    /// The env the fold resolved against: the only one its handles index
-    /// into.
+    /// The assembly index that the resolved names refer to.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
     }
@@ -3065,15 +2957,15 @@ impl ResolvedPrefix {
         self.shortfall
     }
 
-    /// The parses the fold ran over: the whole Compile list, of which
-    /// [`Self::resolved`] covers a prefix.
+    /// The parses for the entire project. Resolution may cover only the first few
+    /// files.
     pub fn parses(&self) -> &ProjectParses {
         &self.parses
     }
 }
 
-/// A Compile prefix resolved and inferred, with the env both ran against and
-/// the parses both read ([`SemanticState::inferred_prefix_watched`]).
+/// The results of resolving names and inferring types for the first files in a
+/// project.
 #[derive(Debug, Clone)]
 pub struct InferredPrefix {
     prefix: ResolvedPrefix,
@@ -3100,12 +2992,8 @@ impl InferredPrefix {
     }
 }
 
-/// An inference fold, read only where it is the inference of a resolved
-/// prefix: item `i` below [`Self::covered`] was inferred from that prefix's
-/// own resolution of item `i`, as was every item before it, against the env
-/// it was resolved in ([`InferredProject::shared_prefix`]). Nothing past
-/// that is read: a cached fold may run deeper than the prefix, over another
-/// build of the items past it, or stop short of it.
+/// Inferred types for the files where inference and name resolution agree on the
+/// inputs. Use [`Self::covered`] to find out how many files you can query.
 #[derive(Debug, Clone)]
 pub struct PrefixInference {
     inferred: Arc<InferredProject>,
@@ -3126,8 +3014,7 @@ impl PrefixInference {
         }
     }
 
-    /// How many leading items of the resolved prefix this reads the
-    /// inference of.
+    /// How many files at the start of the project can we query for types?
     pub fn covered(&self) -> usize {
         self.covered
     }
@@ -3148,9 +3035,8 @@ impl PrefixInference {
         self.inferred.file(idx)
     }
 
-    /// The type a covered item published for its top-level value `id`
-    /// ([`InferredProject::item_type`]), and [`PrecedingGap::NotInferred`]
-    /// for a value no covered item declares.
+    /// Look up the inferred type of a top-level value. If none of the covered files
+    /// declares `id`, return [`PrecedingGap::NotInferred`].
     pub fn item_type(&self, id: ItemId) -> Result<&Ty, PrecedingGap> {
         if self.resolved.files()[..self.covered]
             .iter()
@@ -3175,6 +3061,10 @@ struct CachedAssemblyEnv {
     /// ([`build_env`]).
     shortfall: Option<ReferenceShortfall>,
     dlls: Arc<[PathBuf]>,
+    /// The reference DLLs whose identity `env` could not read, with why
+    /// ([`build_env`]): an env kept is built from the same DLLs, so these
+    /// stand for it too.
+    unread_dlls: Arc<[(PathBuf, String)]>,
     /// What the resolution that built `env` read.
     reads: Arc<EnvReads>,
 }
@@ -3216,6 +3106,17 @@ struct EnvEntry {
     confirmed_at: crate::read_checks::Epoch,
 }
 
+impl EnvEntry {
+    /// Doubt each DLL the env confirms by its bytes.
+    fn doubt_confirmed(&self, doubted: &mut DoubtedDlls) {
+        for read in self.contents.reads() {
+            if matches!(read.observation, msbuild_observed::Observation::Stamp(_)) {
+                doubted.doubt(&read.path);
+            }
+        }
+    }
+}
+
 /// What became of the env a cached fold was folded against
 /// ([`SemanticState::env_still_served`]).
 #[derive(Debug)]
@@ -3248,10 +3149,7 @@ enum EnvLookup {
 /// not.
 pub const ENV_RESOLVED_AGAIN_SPAN: &str = "semantic.env_resolved_again";
 
-/// What one resolution of an assembly env read
-/// (`docs/incremental-lsp-plan.md`, D3, Stage 6a): every query it recorded,
-/// with its answer, and the readers that answered part of it without
-/// recording what they read.
+/// The inputs used to choose a project's assembly references.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EnvReads {
     /// The recorded queries: the project-graph walk's probes and the read
@@ -3358,20 +3256,83 @@ fn build_assembly_env(
     Option<ReferenceShortfall>,
     Vec<PathBuf>,
     ReadThrough,
+    UnreadDlls,
 ) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
-    // A declared reference we **tried and failed to read** leaves its identity
-    // and types unknown, which is the same hazard a skipped DLL poses and the
-    // one `identities_incomplete` models — but it never reaches
-    // `build_env_from_dll_paths`, because the failure happened before there was
-    // a path to hand it. So the mark is applied here, where the reference-side
-    // outcomes live, rather than inside the projector.
-    let unread: Vec<(&Path, &str)> = refs.unread().collect();
-    if !unread.is_empty() {
-        tracing::warn!(
-            project = %project.display(),
-            references = ?unread,
-            "project references could not be read; the env's identity set is incomplete"
+    // A declared reference we tried and failed to read, and one with no built
+    // output, leave the env's identity set incomplete. `build_env` marks it
+    // from the inputs; naming them is the resolution's
+    // ([`report_reference_shortfall`]), which a kept env never reaches here.
+    build_env(&EnvInputs::of(refs), cache, packages, observer)
+}
+
+/// What the standard-error lines last said about one env's references
+/// ([`report_reference_shortfall`]): the references graded
+/// [`ReferenceOutcome::Unread`], with why, those graded
+/// [`ReferenceOutcome::NotBuilt`] for want of a build, those graded so because
+/// a source changed since the build found ([`OutOfDate`]), and the reference
+/// DLLs whose identity the env could not read, with why, each in resolution
+/// order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReportedShortfall {
+    unread: Vec<(PathBuf, &'static str)>,
+    not_built: Vec<PathBuf>,
+    out_of_date: Vec<OutOfDate>,
+    unread_dlls: Vec<(PathBuf, String)>,
+}
+
+/// Name on standard error, in every build (`log_warn!`), what leaves the env
+/// of `project` incomplete, and return it: the references `refs` resolved as
+/// unread, unbuilt or built before a source changed, and `unread_dlls`, the
+/// DLLs of the env built from `refs` whose identity could not be read. Each of
+/// the four lists is written only
+/// where it is not empty and `reported` (what the lines last said of the same
+/// env) did not already say exactly that list, so an unchanged one is named
+/// once, not on every request, edit or rebuild, and one that comes back after
+/// it was cleared is named again.
+///
+/// Each line names the env by its key: the project, its target framework and
+/// the SDK's root, since a project served for one target framework and then
+/// another has an env, and lines, for each.
+///
+/// The user is pointed at these lines
+/// ([`crate::handlers::definition_availability`]). An unread entry names a
+/// project reference that could not be read, or a project, the entry itself
+/// among them, whose own reference list, or what one of its references
+/// contributes, is in doubt ([`graph_doubt_edges`]); each says why.
+fn report_reference_shortfall(
+    (project, dotnet_root, target_framework): &(ProjectId, Option<PathBuf>, ServedTfm),
+    refs: &ReferenceSet,
+    unread_dlls: &[(PathBuf, String)],
+    reported: Option<&ReportedShortfall>,
+) -> ReportedShortfall {
+    let project = project.as_path().display();
+    let target_framework = match target_framework {
+        ServedTfm::Tfm(tfm) => tfm.as_str(),
+        ServedTfm::NoneDeclared => "none declared",
+        ServedTfm::Untrusted => "in doubt",
+    };
+    let dotnet_root = dotnet_root
+        .as_deref()
+        .map_or("none".into(), Path::to_string_lossy);
+    let now = ReportedShortfall {
+        unread: refs
+            .unread()
+            .map(|(path, why)| (path.to_path_buf(), why))
+            .collect(),
+        not_built: refs.no_build_found().map(Path::to_path_buf).collect(),
+        out_of_date: refs.builds.out_of_date.clone(),
+        unread_dlls: unread_dlls.to_vec(),
+    };
+    let before = reported.cloned().unwrap_or_default();
+    if !now.unread.is_empty() && now.unread != before.unread {
+        crate::log_warn!(
+            "projects that could not be read, or whose own references are in doubt; \
+             the env's identity set is incomplete",
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            references = format_args!("{:?}", now.unread),
         );
     }
     // An unbuilt reference's types are as unknown as an unread one's, so it
@@ -3379,18 +3340,49 @@ fn build_assembly_env(
     // which project to build, and where its output was looked for: only the
     // standard layout ([`locate_fsharp_output_dll`]), so a project whose
     // output is redirected reads as unbuilt even once it is built.
-    let not_built: Vec<&Path> = refs.not_built().collect();
-    if !not_built.is_empty() {
+    if !now.not_built.is_empty() && now.not_built != before.not_built {
         crate::log_warn!(
             "project references have no built output in bin/<configuration>/<target framework>/ beside each project; \
              the env's identity set is incomplete until they are built. \
              A project that writes its output anywhere else (for example through OutDir, OutputPath, BaseOutputPath, \
              a RuntimeIdentifier folder, or the artifacts layout) is not found there even once built",
-            project = project.display(),
-            references = format_args!("{not_built:?}"),
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            references = format_args!("{:?}", now.not_built),
         );
     }
-    build_env(&EnvInputs::of(refs), cache, packages, observer)
+    // A library built before one of its sources was saved with other bytes is
+    // left out as an unbuilt one is ([`crate::built_from`]), and named with the
+    // build that was found and the first source that changed, so the user is
+    // told to build it again rather than that it has no build.
+    if !now.out_of_date.is_empty() && now.out_of_date != before.out_of_date {
+        crate::log_warn!(
+            "project references were built before a source of theirs was saved with other bytes; \
+             the env's identity set is incomplete until they are built again",
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            references = format_args!(
+                "{:?}",
+                now.out_of_date
+                    .iter()
+                    .map(|stale| (&stale.project, &stale.build, &stale.changed))
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
+    if !now.unread_dlls.is_empty() && now.unread_dlls != before.unread_dlls {
+        crate::log_warn!(
+            "referenced assemblies whose identity and types could not be read; \
+             the env's identity set is incomplete",
+            project = project,
+            target_framework = target_framework,
+            dotnet_root = dotnet_root,
+            dlls = format_args!("{:?}", now.unread_dlls),
+        );
+    }
+    now
 }
 
 /// Why an assembly env's identity set is incomplete
@@ -3403,7 +3395,8 @@ pub enum ReferenceShortfall {
     /// reference that was located has built output.
     Unread,
     /// Nothing went unread, and some declared project reference has no built
-    /// output where it is looked for (`ReferenceOutcome::NotBuilt`).
+    /// output where it is looked for, or none built since its sources were
+    /// last saved (`ReferenceOutcome::NotBuilt`).
     NotBuilt,
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
@@ -3490,8 +3483,8 @@ impl ReferencesDeclined {
 }
 
 /// The env [`EnvInputs`] describe, why its identity set is incomplete (`Some`
-/// exactly when it is), and the DLLs it holds (those of `inputs.dlls()` that
-/// could be read).
+/// exactly when it is), the DLLs it holds (those of `inputs.dlls()` that
+/// could be read), and those whose identity it could not read, with why.
 fn build_env(
     inputs: &EnvInputs,
     cache: DllCache<'_>,
@@ -3502,8 +3495,9 @@ fn build_env(
     Option<ReferenceShortfall>,
     Vec<PathBuf>,
     ReadThrough,
+    UnreadDlls,
 ) {
-    let (mut env, kept, through) = build_env_through(
+    let (mut env, kept, through, unread_dlls) = build_env_through(
         inputs.dlls().iter().map(PathBuf::as_path),
         cache,
         packages,
@@ -3551,7 +3545,7 @@ fn build_env(
         env.identities_incomplete(),
         "an env's identity set is incomplete exactly where a shortfall says why"
     );
-    (env, shortfall, kept, through)
+    (env, shortfall, kept, through, unread_dlls)
 }
 
 /// What one declared `<ProjectReference>` edge contributed to the env.
@@ -3570,7 +3564,10 @@ enum ReferenceOutcome {
     Resolved(Vec<PathBuf>),
     /// We looked where this project's output should be and found nothing —
     /// usually because nobody has built it. See [`OutputLocation::Absent`] for
-    /// what "should be" can miss.
+    /// what "should be" can miss. Also an output found there whose project
+    /// has a source saved with other contents since that output was built
+    /// ([`crate::built_from::changed_source`]): its types may no longer be
+    /// the project's, and a build clears it just the same.
     ///
     /// Its types are unknown, exactly as an unread DLL's are, so this marks
     /// the env incomplete and every assembly reading defers: a sibling project
@@ -3605,7 +3602,10 @@ enum ReferenceOutcome {
 /// [`ReferenceOutcome`] for why every edge gets an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ReferenceEdge {
-    /// The referenced project file, canonicalised as the graph walk saw it.
+    /// The project file the log names. An F# project is spelt as the walk
+    /// evaluated it, no symlink resolved ([`FsharpRefTarget::spelt`]): two
+    /// spellings of one file are two projects ([`ProjectId`]). A C# project is
+    /// its real path, which is what the sidecar builds however it is spelt.
     project: PathBuf,
     outcome: ReferenceOutcome,
 }
@@ -3630,6 +3630,30 @@ struct ReferenceSet {
     package_folders: Vec<PathBuf>,
     /// Why the resolution declined, where it did ([`Self::declined`]).
     declined: Option<ReferencesDeclined>,
+    /// What judging the F# references' builds found ([`JudgedBuilds`]).
+    builds: JudgedBuilds,
+}
+
+/// What judging each referenced F# library's build
+/// ([`crate::built_from::changed_source`]) found: the libraries left out
+/// because a source changed since their build, in resolution order.
+#[derive(Default)]
+struct JudgedBuilds {
+    out_of_date: Vec<OutOfDate>,
+}
+
+/// A referenced F# library whose build was found and left out, because one of
+/// the sources it was built from was saved with other bytes since
+/// ([`crate::built_from::changed_source`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OutOfDate {
+    /// The library's project file, as its edge names it
+    /// ([`ReferenceEdge::project`]).
+    project: PathBuf,
+    /// The DLL that was found.
+    build: PathBuf,
+    /// The first of its sources, in compile order, that changed.
+    changed: PathBuf,
 }
 
 impl ReferenceSet {
@@ -3651,6 +3675,7 @@ impl ReferenceSet {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: Some(why),
+            builds: JudgedBuilds::default(),
         }
     }
 
@@ -3685,6 +3710,19 @@ impl ReferenceSet {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::NotBuilt => Some(e.project.as_path()),
             ReferenceOutcome::Resolved(_) | ReferenceOutcome::Unread { .. } => None,
+        })
+    }
+
+    /// The projects of [`Self::not_built`] that have no build where it was
+    /// looked for: those not out of date ([`JudgedBuilds::out_of_date`]),
+    /// whose build was found and is named apart.
+    fn no_build_found(&self) -> impl Iterator<Item = &Path> {
+        self.not_built().filter(|project| {
+            !self
+                .builds
+                .out_of_date
+                .iter()
+                .any(|stale| stale.project == *project)
         })
     }
 }
@@ -3734,9 +3772,9 @@ struct GraphRefTargets {
     suppressed: Vec<PathBuf>,
     /// Nodes whose edges may contribute fewer assemblies than the build
     /// references: the `<ProjectReference>` list may lack references the build
-    /// has, or a kept reference's contribution turns on metadata the evaluator
-    /// could not resolve
-    /// ([`crate::project_graph::ProjectNode::references_incomplete`]). Their
+    /// has, or a kept reference's compile contribution is inexact
+    /// (`workspace::CompileContribution::exact`,
+    /// [`crate::project_graph::ProjectNode::references_incomplete`]). Their
     /// edges are kept, so they are in [`Self::fsharp`] and [`Self::csharp`];
     /// what is missing is not, and one [`ReferenceOutcome::Unread`] per such
     /// node says so, as for [`Self::suppressed`].
@@ -3753,7 +3791,10 @@ struct FsharpRefTarget {
     /// The project file's real path: the key into the assets-derived maps,
     /// which canonicalise theirs.
     path: PathBuf,
-    /// The project path the walk evaluated, with only its directory resolved
+    /// The project path the walk evaluated, no symlink resolved: which
+    /// project it is ([`ProjectId`]), and so what the log calls it.
+    spelt: PathBuf,
+    /// [`Self::spelt`], with only its directory resolved
     /// to its real path: where its output is looked for. MSBuild builds a
     /// project into `$(MSBuildProjectDirectory)`, the directory of the path
     /// it is spelt by, so a symlinked project file's output lies beside the
@@ -3763,6 +3804,10 @@ struct FsharpRefTarget {
     located_at: PathBuf,
     tfm: NodeTfm,
     output_name: Option<String>,
+    /// The node's `Compile` list, from the same evaluation as `output_name`
+    /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
+    /// output's debug file is held to ([`crate::built_from`]).
+    compiled: Option<Vec<PathBuf>>,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -3770,7 +3815,9 @@ struct FsharpRefTarget {
 ///
 /// Paths are canonicalised (falling back to the graph's lexically-normalised
 /// path when the target doesn't resolve on disk) to match the keys of the
-/// assets-derived producer-TFM maps, which canonicalise theirs.
+/// assets-derived producer-TFM maps, which canonicalise theirs; the ones the
+/// log names ([`FsharpRefTarget::spelt`], [`GraphRefTargets::suppressed`],
+/// [`GraphRefTargets::incomplete`]) are as the graph spells them.
 ///
 /// A project reachable only *through* a `.csproj` is invisible here by
 /// construction — the graph never recurses into C#. Its C# subtree is the
@@ -3788,17 +3835,19 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                 // Recorded for the entry too: the entry's own suppressed
                 // references are missing from the env just as a sibling's are.
                 if node.references_uncertain {
-                    targets.suppressed.push(canonicalise(&node.path, observer));
+                    targets.suppressed.push(node.path.clone());
                 }
                 if node.references_incomplete {
-                    targets.incomplete.push(canonicalise(&node.path, observer));
+                    targets.incomplete.push(node.path.clone());
                 }
                 if !paths_equal(&node.path, &entry_key) {
                     targets.fsharp.push(FsharpRefTarget {
                         path: canonicalise(&node.path, observer),
+                        spelt: node.path.clone(),
                         located_at: canonicalise_directory(&node.path, observer),
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
+                        compiled: node.compiled.clone(),
                     });
                 }
             }
@@ -3972,7 +4021,7 @@ fn resolve_reference_dlls(
     // sibling F# project's types. A reference whose output isn't built is
     // silently skipped (D5: under-resolve, never wrong) — the same graceful
     // degradation the un-restored and unparseable-DLL paths already use.
-    let fsharp_edges = fsharp_project_ref_edges(
+    let (fsharp_edges, builds) = fsharp_project_ref_edges_judged(
         &ref_targets.fsharp,
         &resolved.project_ref_assembly_names,
         observer,
@@ -4062,6 +4111,7 @@ fn resolve_reference_dlls(
         unrecorded,
         package_folders: resolved.package_folders,
         declined: None,
+        builds,
     };
     ReferenceSet {
         retryable: set.retryable || set.has_transient_failure(),
@@ -4074,8 +4124,9 @@ fn resolve_reference_dlls(
 /// suppressed ([`GraphRefTargets::suppressed`]), and one whose edges may
 /// contribute fewer assemblies than the build references
 /// ([`GraphRefTargets::incomplete`]). There is nothing to look for — the edges
-/// are gone, were never found, or their contribution turns on metadata the
-/// evaluator could not resolve — so each is a pure incompleteness claim, and `transient: false`
+/// are gone, were never found, or a kept reference's compile contribution is
+/// inexact (`workspace::CompileContribution::exact`) — so each is a pure
+/// incompleteness claim, and `transient: false`
 /// because only an edit to that project can change it. It holds whether or
 /// not the resolution reached the edges the walk kept.
 ///
@@ -4129,11 +4180,10 @@ impl<'a> CsharpReferences<'a> {
     }
 }
 
-/// Why a C# `<ProjectReference>` is unread when the host has not opted into
-/// them: reading one runs its MSBuild targets, analyzers and generators.
-const CSHARP_REFERENCES_DISABLED: &str = "C# project references are off; reading one executes \
-     its MSBuild targets, analyzers and source generators, so a host that trusts the workspace \
-     enables them with the `enableCSharpProjectReferences` initialization option";
+/// Why a C# `<ProjectReference>` is unread: borzoi does not read them yet
+/// (WoofWare/borzoi#2279).
+const CSHARP_REFERENCES_DISABLED: &str = "borzoi does not read C# project references yet: it \
+     cannot yet be sure to read the build of one that MSBuild chooses (WoofWare/borzoi#2279)";
 
 /// The C# metadata DLLs for the graph's `.csproj` boundary targets
 /// (`csproj_refs`), via the sidecar. For each we drive one `buildMetadata`
@@ -4437,24 +4487,40 @@ fn plan_csharp_builds(
 /// One [`ReferenceEdge`] per input target, in input order — see
 /// [`ReferenceOutcome`] for why an edge that contributes nothing still gets an
 /// entry, and which grade each refusal earns.
+///
+/// With the edges, what judging the references' builds read and found
+/// ([`JudgedBuilds`]).
+fn fsharp_project_ref_edges_judged(
+    project_refs: &[FsharpRefTarget],
+    assembly_names: &BTreeMap<PathBuf, String>,
+    observer: &Observer,
+) -> (Vec<ReferenceEdge>, JudgedBuilds) {
+    let mut builds = JudgedBuilds::default();
+    let edges = project_refs
+        .iter()
+        .map(|t| ReferenceEdge {
+            project: t.spelt.clone(),
+            outcome: fsharp_project_ref_outcome(t, assembly_names, observer, &mut builds),
+        })
+        .collect();
+    (edges, builds)
+}
+
+/// [`fsharp_project_ref_edges_judged`]'s edges alone.
+#[cfg(test)]
 fn fsharp_project_ref_edges(
     project_refs: &[FsharpRefTarget],
     assembly_names: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> Vec<ReferenceEdge> {
-    project_refs
-        .iter()
-        .map(|t| ReferenceEdge {
-            project: t.path.clone(),
-            outcome: fsharp_project_ref_outcome(t, assembly_names, observer),
-        })
-        .collect()
+    fsharp_project_ref_edges_judged(project_refs, assembly_names, observer).0
 }
 
 fn fsharp_project_ref_outcome(
     t: &FsharpRefTarget,
     assembly_names: &BTreeMap<PathBuf, String>,
     observer: &Observer,
+    builds: &mut JudgedBuilds,
 ) -> ReferenceOutcome {
     // `graph_ref_targets` only files `ProjectKind::FSharp` nodes here, so this
     // is belt-and-braces — but a builder change that broke it must not silently
@@ -4502,8 +4568,25 @@ fn fsharp_project_ref_outcome(
     // in: the project simply has not been built. That is the one grade which
     // does *not* mark the env incomplete, so it must be a proven absence —
     // anything the locator could not decide grades as unread instead.
+    //
+    // A build one of whose listed sources was saved with other bytes since
+    // it was made is graded as no build: it may not say what the sources do
+    // now ([`crate::built_from`]). What deciding that reads joins the
+    // resolution's reads, so saving a source resolves again.
     match located {
-        OutputLocation::Found(dll) => ReferenceOutcome::Resolved(vec![dll]),
+        OutputLocation::Found(dll) => {
+            match crate::built_from::changed_source(observer, &dll, t.compiled.as_deref()) {
+                Some(changed) => {
+                    builds.out_of_date.push(OutOfDate {
+                        project: t.spelt.clone(),
+                        build: dll,
+                        changed,
+                    });
+                    ReferenceOutcome::NotBuilt
+                }
+                None => ReferenceOutcome::Resolved(vec![dll]),
+            }
+        }
         OutputLocation::Absent => ReferenceOutcome::NotBuilt,
         OutputLocation::Undecidable { why, transient } => {
             ReferenceOutcome::Unread { why, transient }
@@ -4628,9 +4711,10 @@ fn locate_fsharp_output_dll(
 
 /// Where a referenced F# project's built output is, or why we cannot say.
 ///
-/// [`Self::Absent`] is the only outcome that grades as
-/// [`ReferenceOutcome::NotBuilt`]. It means **the standard layout held no
-/// matching output** — not that no output exists. A project whose `OutDir` /
+/// [`Self::Absent`] grades as [`ReferenceOutcome::NotBuilt`], and so does a
+/// [`Self::Found`] output one of whose project's sources has changed since it
+/// was built ([`crate::built_from::changed_source`]). `Absent` means **the
+/// standard layout held no matching output** — not that no output exists. A project whose `OutDir` /
 /// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
 /// elsewhere is built and still lands here, because deciding otherwise needs
 /// that project's evaluated output path, which the graph node does not carry.
@@ -4805,38 +4889,21 @@ fn with_root_reads(resolution: DatedReads, root: Option<DatedReads>) -> DatedRea
     }
 }
 
-/// Fold the resolved reference DLLs into an [`AssemblyEnv`] **per DLL**: each
-/// is read, parsed, and enumerated independently, and a DLL that fails (or
-/// panics the reader) is skipped while the rest are retained. This is the D5
-/// "under-resolve, never wrong, never crash" discipline at the granularity the
-/// env needs — enumerating the whole slice in one fallible call would let a
-/// single unsupported DLL discard the types of every other valid reference.
+/// Build an index of types in the supplied DLLs and return the paths we kept, in
+/// input order. If the assembly reader fails or panics on one DLL, skip it and keep
+/// the others.
 ///
-/// The per-DLL read+parse+enumerate is CPU-bound and independent, and a project
-/// references the whole BCL (~150–170 DLLs) — measured ~85–150 ms serially, the
-/// bulk of a cold project resolve. So it is fanned out across the available
-/// cores with a work-stealing cursor (the big DLLs, e.g. `System.Private.CoreLib`,
-/// don't stall one fixed chunk). **Order is preserved**: results carry their
-/// original index and are re-sorted before [`AssemblyEnv::from_assemblies`],
-/// which assigns each assembly an id by position — so the env (and thus every
-/// go-to-definition `AssemblyId → path` mapping) is byte-identical to the serial
-/// build, just faster.
-///
-/// Builds via [`AssemblyEnv::from_assemblies`] so each entity keeps the path of
-/// the DLL it came from: go-to-definition into a referenced member reads that
-/// DLL's portable PDB for the source location (see `handlers::definition`).
-///
-/// Public so the `resolve_real_project_diff` integration test builds its
-/// `AssemblyEnv` through the *exact* runtime path — forwarders, manifest
-/// identities and the version-unification drop included — rather than a
-/// hand-rolled copy that silently drifts (the drift that hid every BCL
-/// abbreviation-target chase from that gate until this was shared).
+/// Each type retains the path of its DLL so go-to-definition can find the matching
+/// debug information.
 pub fn build_env_from_dll_paths<'a>(
     dlls: impl Iterator<Item = &'a Path>,
     cache: DllCache<'_>,
     observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
-    let (env, kept, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
+    // Assembly IDs refer to positions in the ordered input. Restore that order after
+    // parallel reads so a definition's assembly ID still selects the right DLL and
+    // portable PDB.
+    let (env, kept, _, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
     (env, kept)
 }
 
@@ -4848,7 +4915,7 @@ fn build_env_through<'a>(
     cache: DllCache<'_>,
     packages: &PackageDirs,
     observer: &DatedObserver,
-) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough) {
+) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough, UnreadDlls) {
     let mut through = ReadThrough::default();
     let paths: Vec<&Path> = dlls.collect();
     let _span = tracing::info_span!("build_env_from_dll_paths", count = paths.len()).entered();
@@ -4856,7 +4923,11 @@ fn build_env_through<'a>(
         .map_or(1, |n| n.get())
         .min(paths.len().max(1));
     #[cfg(test)]
-    let workers = if build_points::hooked() { 1 } else { workers };
+    let workers = if build_points::hooked() {
+        1
+    } else {
+        build_points::forced_workers().unwrap_or(workers)
+    };
 
     // Single DLL (or a platform reporting one core): no threading overhead.
     let probed: Vec<(usize, Result<ReferencedAssemblyProjection, SkipCause>)> = if workers <= 1 {
@@ -4887,38 +4958,43 @@ fn build_env_through<'a>(
         // showing up as unparented roots — `std::thread::scope` doesn't
         // inherit `tracing`'s thread-local current-span context on its own.
         let parent = tracing::Span::current();
+        // What a test chose for this thread's reads holds for the workers'
+        // (`msbuild_observed::ReaderContext`); nothing, outside a test.
+        let context = msbuild_observed::ReaderContext::here();
         std::thread::scope(|s| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     let parent = parent.clone();
                     s.spawn(move || {
-                        let _entered = parent.enter();
-                        // An observer per worker: one is not shared across
-                        // threads, so each joins its reads to the caller's.
-                        let local_observer = began.observer();
-                        let mut reader = packages.reader();
-                        let mut local = Vec::new();
-                        loop {
-                            // Work-stealing: each worker claims the next index, so
-                            // a large DLL doesn't stall a fixed chunk.
-                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some(&path) = paths.get(i) else { break };
-                            let _span = tracing::info_span!(
-                                "enumerate_dll_type_defs",
-                                dll = %path.display()
-                            )
-                            .entered();
-                            local.push((
-                                i,
-                                referenced_type_defs(
-                                    cache,
-                                    &mut reader,
-                                    path,
-                                    local_observer.observer(),
-                                ),
-                            ));
-                        }
-                        (local, local_observer.finish(), reader.finish())
+                        context.enter(|| {
+                            let _entered = parent.enter();
+                            // An observer per worker: one is not shared across
+                            // threads, so each joins its reads to the caller's.
+                            let local_observer = began.observer();
+                            let mut reader = packages.reader();
+                            let mut local = Vec::new();
+                            loop {
+                                // Work-stealing: each worker claims the next index, so
+                                // a large DLL doesn't stall a fixed chunk.
+                                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some(&path) = paths.get(i) else { break };
+                                let _span = tracing::info_span!(
+                                    "enumerate_dll_type_defs",
+                                    dll = %path.display()
+                                )
+                                .entered();
+                                local.push((
+                                    i,
+                                    referenced_type_defs(
+                                        cache,
+                                        &mut reader,
+                                        path,
+                                        local_observer.observer(),
+                                    ),
+                                ));
+                            }
+                            (local, local_observer.finish(), reader.finish())
+                        })
                     })
                 })
                 .collect();
@@ -4962,22 +5038,18 @@ fn build_env_through<'a>(
     // failure, so it must not read as an incomplete registry (which would make
     // referenced-CCU uniqueness decline wholesale and defeat the very chase the
     // drop enables).
-    let identity_unknown: Vec<&Path> = outcomes
+    let identity_unknown: Vec<(PathBuf, String)> = outcomes
         .iter()
         .zip(&paths)
-        .filter(|(o, _)| matches!(o, None | Some(Err(SkipCause::UnknownIdentity))))
-        .map(|(_, p)| *p)
+        .filter_map(|(o, p)| match o {
+            None => Some((
+                p.to_path_buf(),
+                "its reader's results were lost".to_string(),
+            )),
+            Some(Err(SkipCause::UnknownIdentity(why))) => Some((p.to_path_buf(), why.clone())),
+            Some(Ok(_) | Err(SkipCause::NotAManagedAssembly)) => None,
+        })
         .collect();
-    // One project-level line naming the whole set: each DLL's own cause is
-    // already logged where it was decided, and what matters here is the fact
-    // about the *env* those causes add up to.
-    if !identity_unknown.is_empty() {
-        tracing::warn!(
-            dlls = ?identity_unknown,
-            "referenced assemblies whose identity and types are unknown; \
-             the env's identity set is incomplete"
-        );
-    }
     let identities_incomplete = !identity_unknown.is_empty();
     let mut indexed: Vec<(usize, PathBuf, ReferencedAssemblyProjection)> = outcomes
         .into_iter()
@@ -5070,7 +5142,7 @@ fn build_env_through<'a>(
     for namespace in unreadable_attribute_namespaces {
         env.mark_namespace_unreadable_attribute(namespace);
     }
-    (env, kept, through)
+    (env, kept, through, identity_unknown)
 }
 
 /// The on-disk assembly cache as one env build may use it
@@ -5079,20 +5151,69 @@ fn build_env_through<'a>(
 pub enum DllCache<'a> {
     /// No DLL is served from a cache: each is read, parsed and projected.
     Unused,
-    /// `cache` serves the DLLs in `installed`, and only those: installed
-    /// contents, whose checks trust their stamps by D3's axiom
-    /// ([`Workspace::installed_dlls`]), so an entry found by the stamp is as
-    /// good as the stamp. Every other DLL is read, parsed and projected, and
-    /// touches no cache: its read is confirmed by its bytes after a watch
-    /// event, and an entry found by the stamp cannot stand for them.
-    Installed {
+    /// `cache` serves two kinds of DLL, and no other:
+    ///
+    /// - a package version's, opened through a handle on its directory
+    ///   ([`PackageReader::open`]);
+    /// - one in `installed`, a reference pack's, found by its path
+    ///   ([`Workspace::installed_dlls`]).
+    ///
+    /// Of those, it serves none that is `doubted`, nor one not named as a compile
+    /// asset. Every other DLL (a project
+    /// reference's output, a package's that no handle reaches) is read, parsed
+    /// and projected, and touches no cache.
+    Used {
         cache: &'a AssemblyCache,
         installed: &'a HashSet<PathBuf>,
+        doubted: &'a DoubtedDlls,
     },
 }
 
-/// One referenced DLL's projection: read through a handle on its package
-/// version's directory where `packages` can, and otherwise by its path
+impl DllCache<'_> {
+    /// The projection of the DLL at `path`, a file whose stamp is `stamp`, that
+    /// this cache may serve: an entry's, or the one `compute` makes of a read of
+    /// that DLL, which is then stored. The one place an entry is asked for.
+    ///
+    /// An entry was computed from a read of a file with this whole stamp. A
+    /// settled one stands for the file's bytes (D1), so the entry is what a read
+    /// of the file would compute, and the caller records it as that read
+    /// ([`Served::Cached`]'s digest). What the env then makes of the read, to
+    /// trust it or to confirm it by its bytes, is
+    /// [`Workspace::contents_checks`]' to say, and does not depend on which it
+    /// was. A racy stamp stands for no bytes, so under one the cache is neither
+    /// asked nor written. A doubted DLL's entry is written over and not served,
+    /// and a file not named as a compile asset has none ([`EntryUse`]).
+    ///
+    /// Only a projection is stored, so a failure is always `compute`'s own.
+    fn serve<T: serde::Serialize + serde::de::DeserializeOwned, E>(
+        self,
+        path: &Path,
+        stamp: &FileStamp,
+        compute: impl FnOnce() -> Result<ComputedFrom<T>, E>,
+    ) -> Result<Served<T>, E> {
+        let (DllCache::Used { cache, doubted, .. }, Some(settled)) =
+            (self, SettledStamp::of(stamp))
+        else {
+            return compute().map(|computed| Served::Computed(computed.value));
+        };
+        let mut failure = None;
+        let compute = || compute().map_err(|why| failure = Some(why)).ok();
+        let served = match doubted.entry_use(path) {
+            EntryUse::Serve => cache.get_or_populate(path, settled, compute),
+            EntryUse::WriteOnly => cache.populate(path, compute),
+            EntryUse::Never => compute().map(|computed| Served::Computed(computed.value)),
+        };
+        #[cfg(test)]
+        if let Some(Served::Cached { .. }) = served {
+            build_points::at(build_points::BuildPoint::Served(path));
+        }
+        // An entry is `Some`, and so is what `compute` made.
+        served.ok_or_else(|| failure.expect("a computation that made nothing failed"))
+    }
+}
+
+/// One referenced DLL's projection: from a handle on its package version's
+/// directory where `packages` can open it so, and otherwise by its path
 /// ([`enumerate_dll_type_defs_cached`]).
 fn referenced_type_defs(
     cache: DllCache<'_>,
@@ -5100,79 +5221,56 @@ fn referenced_type_defs(
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    match packages.read(path, observer) {
-        Some((bytes, _)) => project_dll(path, &bytes),
-        None => enumerate_dll_type_defs_cached(cache, path, observer),
+    if let Some(opened) = packages.open(path, observer) {
+        let stamp = *opened.stamp();
+        // Read, or recorded as served: whichever takes it.
+        let mut opened = Some(opened);
+        // `Err(None)` where the file opened cannot be read.
+        let served = cache.serve(path, &stamp, || {
+            let read = opened.take().and_then(OpenedDll::read).ok_or(None)?;
+            project_read(path, read).map_err(Some)
+        });
+        match served {
+            Ok(Served::Cached { value, digest }) => {
+                let opened = opened.expect("a DLL served from an entry was not read");
+                opened.record_cached_read(digest);
+                return Ok(value);
+            }
+            Ok(Served::Computed(value)) => return Ok(value),
+            Err(Some(why)) => return Err(why),
+            Err(None) => {}
+        }
     }
+    enumerate_dll_type_defs_cached(cache, path, observer)
 }
 
-/// One referenced DLL's projection: through `cache` for an installed DLL
-/// ([`installed_dll_type_defs`]), and otherwise read, parsed and projected
-/// ([`enumerate_dll_type_defs`]).
+/// One referenced DLL's projection by its path: through `cache` for an
+/// installed DLL, and otherwise read, parsed and projected
+/// ([`enumerate_dll_type_defs`]). The env is byte-identical either way.
 fn enumerate_dll_type_defs_cached(
     cache: DllCache<'_>,
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    match cache {
-        DllCache::Installed { cache, installed } if installed.contains(path) => {
-            installed_dll_type_defs(cache, path, observer)
+    // The stamp is taken before the cache is asked, so a write after it moves
+    // the stamp a hit records. A miss reads the DLL, and records its own stamp
+    // and digest; the stamp taken here was a `stat` all the same.
+    let stat = match cache {
+        DllCache::Used { installed, .. } if installed.contains(path) => {
+            msbuild_observed::stat_for_cache(observer, path).ok()
         }
-        DllCache::Installed { .. } | DllCache::Unused => {
-            enumerate_dll_type_defs(path, observer).map(|computed| computed.value)
-        }
-    }
-}
-
-/// [`enumerate_dll_type_defs`] of an installed DLL through the on-disk
-/// cache: a hit returns the stored projection (skipping the
-/// read+parse+project); a miss computes it and (best-effort) stores the
-/// result for the next warm start. A disabled cache always misses and never
-/// writes. The cached value is identical to a fresh computation, so the env
-/// is byte-identical either way.
-///
-/// Only a *projection* is cached, so a cache hit is always a success and the
-/// [`SkipCause`] is only ever produced by a live computation.
-fn installed_dll_type_defs(
-    cache: &AssemblyCache,
-    path: &Path,
-    observer: &Observer,
-) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    // A cache hit stands for the bytes the read that computed it saw, as of
-    // this stamp, taken before the cache is asked: the hit is the projection
-    // of the DLL at the stamp the cache checks, and a write after this one
-    // moves the stamp recorded. It is recorded as that read, with the digest
-    // the entry kept. A miss reads the DLL, and records its own stamp and
-    // digest; the stamp taken here was a `stat` all the same.
-    //
-    // A racy stamp speaks for the DLL only when it was taken, so the cache is
-    // not asked under one: the DLL is read.
-    let stat = msbuild_observed::stat_for_cache(observer, path).ok();
-    let Some((stat, settled)) = stat.and_then(|stat| {
-        let settled = SettledStamp::of(stat.stamp())?;
-        Some((stat, settled))
-    }) else {
+        DllCache::Used { .. } | DllCache::Unused => None,
+    };
+    let Some(stat) = stat else {
         return enumerate_dll_type_defs(path, observer).map(|computed| computed.value);
     };
-    let mut cause = None;
-    let served = cache.get_or_populate(path, settled, || {
-        match enumerate_dll_type_defs(path, observer) {
-            Ok(computed) => Some(computed),
-            Err(why) => {
-                cause = Some(why);
-                None
-            }
-        }
-    });
-    match served {
-        Some(Served::Cached { value, digest }) => {
+    let stamp = *stat.stamp();
+    match cache.serve(path, &stamp, || enumerate_dll_type_defs(path, observer))? {
+        Served::Cached { value, digest } => {
             stat.record_cached_read(digest);
             Ok(value)
         }
-        Some(Served::Computed(value)) => Ok(value),
-        // A miss runs the closure, which sets `cause` on every failing path; a
-        // hit returns `Some`. So `None` here implies the closure ran and failed.
-        None => Err(cause.expect("a cache miss runs the computation")),
+        Served::Computed(value) => Ok(value),
     }
 }
 
@@ -5183,7 +5281,14 @@ fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
 ) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
-    let read = read_dll(path, observer)?;
+    project_read(path, read_dll(path, observer)?)
+}
+
+/// [`project_dll`] of `read`, a read of the DLL at `path`.
+fn project_read(
+    path: &Path,
+    read: msbuild_observed::WholeRead,
+) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
     Ok(ComputedFrom {
         value: project_dll(path, &read.bytes)?,
         stamp: read.stamp,
@@ -5193,10 +5298,8 @@ fn enumerate_dll_type_defs(
 
 /// The DLL at `path`, read whole through `observer`, which records the read.
 fn read_dll(path: &Path, observer: &Observer) -> Result<msbuild_observed::WholeRead, SkipCause> {
-    msbuild_observed::read_stamped_whole(observer, path).map_err(|err| {
-        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
-        SkipCause::UnknownIdentity
-    })
+    msbuild_observed::read_stamped_whole(observer, path)
+        .map_err(|err| SkipCause::UnknownIdentity(format!("it could not be read: {err}")))
 }
 
 /// Parse and enumerate the type definitions of the DLL at `path`, whose
@@ -5207,26 +5310,28 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
     // image, truncated download) can make it panic on an out-of-range table
     // index rather than return `Err`, so it runs panic-safely — the same
     // policy the CST parser path uses (see [`crate::cst_panic_safe`]).
-    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes))
-        .ok_or(SkipCause::UnknownIdentity)?;
+    let parsed =
+        catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes)).ok_or_else(|| {
+            SkipCause::UnknownIdentity("the assembly reader panicked parsing it".to_string())
+        })?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view).ok_or(SkipCause::UnknownIdentity),
+        Ok(view) => enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity),
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {
             tracing::debug!(dll = %path.display(), "not a managed assembly; skipping");
             Err(SkipCause::NotAManagedAssembly)
         }
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to parse DLL; skipping");
-            Err(SkipCause::UnknownIdentity)
-        }
+        Err(err) => Err(SkipCause::UnknownIdentity(format!(
+            "it could not be parsed: {err}"
+        ))),
     }
 }
 
-/// Enumerate a parsed view's type definitions panic-safely. `None` (logged) on
-/// an enumeration error (an unsupported signature, an incompatible F# pickle
-/// version, an ECMA/pickle merge contradiction) or a reader panic. Generic over
+/// Enumerate a parsed view's type definitions panic-safely. `Err`, saying what
+/// went wrong, on an enumeration error (an unsupported signature, an
+/// incompatible F# pickle version, an ECMA/pickle merge contradiction) or a
+/// reader panic. Generic over
 /// [`EcmaView`] so the per-DLL degradation is unit-testable with fake views
 /// that error or panic on demand.
 ///
@@ -5238,8 +5343,10 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
 fn enumerate_view_catching<V: EcmaView>(
     path: &Path,
     view: &V,
-) -> Option<ReferencedAssemblyProjection> {
-    match catch_reader_panic(path, "enumerate", || view.enumerate_type_defs_with_skips())? {
+) -> Result<ReferencedAssemblyProjection, String> {
+    match catch_reader_panic(path, "enumerate", || view.enumerate_type_defs_with_skips())
+        .ok_or_else(|| "the assembly reader panicked enumerating its types".to_string())?
+    {
         Ok((types, skipped)) => {
             for skip in &skipped.dropped_types {
                 tracing::warn!(
@@ -5338,7 +5445,7 @@ fn enumerate_view_catching<V: EcmaView>(
                         None
                     }
                 });
-            Some(ReferencedAssemblyProjection {
+            Ok(ReferencedAssemblyProjection {
                 entities: types,
                 fsharp_abbreviations_unknowable: skipped.fsharp_abbreviations_unknowable,
                 assembly_auto_opens,
@@ -5357,23 +5464,27 @@ fn enumerate_view_catching<V: EcmaView>(
                 qualified_names,
             })
         }
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to enumerate DLL types; skipping");
-            None
-        }
+        Err(err) => Err(format!("its types could not be enumerated: {err}")),
     }
 }
 
 /// Run one call into the foreign assembly reader panic-safely. A reader panic
 /// must degrade to "skip this DLL" (D5: never crash the server), never unwind
 /// through the LSP request loop — the same guard [`crate::cst_panic_safe`]
-/// puts around the CST parser. Returns `None`, logging `path` and `stage`, on
-/// panic.
+/// puts around the CST parser. Returns `None` on panic, traced with `path`
+/// and `stage`. A stage whose loss leaves the DLL unread says so in its
+/// [`SkipCause`], which the line naming the DLL carries
+/// ([`report_reference_shortfall`]); the loss of any other stage, like its
+/// other failures, is traced alone.
 fn catch_reader_panic<T>(path: &Path, stage: &str, op: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(op)) {
         Ok(value) => Some(value),
         Err(_) => {
-            tracing::warn!(dll = %path.display(), stage, "assembly reader panicked; skipping DLL");
+            tracing::warn!(
+                dll = %path.display(),
+                stage,
+                "assembly reader panicked; the stage's answer is lost"
+            );
             None
         }
     }
@@ -5400,36 +5511,12 @@ fn canonicalise_directory(path: &Path, observer: &Observer) -> PathBuf {
     }
 }
 
-/// A project, identified by the spelling it is evaluated under: the caller's
-/// path, made absolute and lexically normalised, with no symlink resolved.
+/// Identifies a project by the path MSBuild uses to evaluate it.
 ///
-/// MSBuild evaluates a project as it is spelt, not as the file it names.
-/// `$(MSBuildProjectDirectory)` is the spelling's directory, every relative
-/// `<Compile>` and `<ProjectReference>` is joined to it, and the search for
-/// `Directory.Build.props`, `Directory.Packages.props` and the like walks *its*
-/// ancestors. So a directory reached through a symlink has different ancestors
-/// from its real path, and a project file that is itself a symlink compiles the
-/// sources beside the link, not beside its target: two spellings of one file
-/// can be two projects, and `dotnet` treats them so. Identifying a project by
-/// its real path merges them, and whichever spelling is evaluated first is then
-/// served for both.
-///
-/// Every per-project cache is keyed by this, and the project is evaluated by
-/// [`Self::as_path`], so a key always names exactly the evaluation it holds.
-/// Normalisation loses nothing where MSBuild takes the spelling
-/// ([`borzoi_msbuild::full_path`]: `..` is textual, as in
-/// [`lexically_normalize`]). A spelling it refuses (on Unix: a backslash, a
-/// NUL, a name that is not UTF-8, a trailing separator, the root) is kept
-/// byte for byte, under a key no spelling it takes can share
-/// ([`crate::paths::PathKey::spelt`]), so its evaluation reaches
-/// [`borzoi_msbuild::ProjectFile::read`], which refuses it, rather than
-/// another project's.
-///
-/// Equality folds case where the platform does
-/// ([`crate::paths::path_dedup_key`]), matching
-/// [`crate::paths::paths_equal`], which the rest of the LSP uses for the same
-/// question. Two spellings differing only in case search the same directories,
-/// and a restore keeps a project's references under either (probed on macOS).
+/// For example, a project file reached through a symlink can compile sources beside
+/// the link and import settings from the link's parent directories. Opening the
+/// target directly can produce a different project. Use [`Self::as_path`]
+/// consistently for evaluation, restore and reporting.
 #[derive(Debug, Clone)]
 pub struct ProjectId {
     path: PathBuf,
@@ -5468,7 +5555,7 @@ impl ProjectId {
         }
     }
 
-    /// The platform-folded identity.
+    /// The cache key, accounting for the platform's path comparison rules.
     pub fn identity(&self) -> &crate::paths::PathKey {
         &self.identity
     }
@@ -7477,6 +7564,7 @@ mod tests {
             references: Vec::new(),
             tfm: crate::project_graph::NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -7508,9 +7596,11 @@ mod tests {
             targets.fsharp,
             vec![FsharpRefTarget {
                 path: PathBuf::from("/p/LibA/LibA.fsproj"),
+                spelt: PathBuf::from("/p/LibA/LibA.fsproj"),
                 located_at: PathBuf::from("/p/LibA/LibA.fsproj"),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7539,9 +7629,11 @@ mod tests {
             targets.fsharp,
             vec![FsharpRefTarget {
                 path: crate::observed::host_fs::canonicalize(&dep).unwrap(),
+                spelt: dep.clone(),
                 located_at: crate::observed::host_fs::canonicalize(&dep).unwrap(),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
+                compiled: None,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -7624,24 +7716,91 @@ mod tests {
     /// read, so nothing is left behind.
     fn minilibfs_dll_bytes() -> Vec<u8> {
         static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        BYTES.get_or_init(|| build_minilibfs(&[])).clone()
+    }
+
+    /// [`minilibfs_dll_bytes`], built with a portable debug file beside it,
+    /// so that the DLL's CodeView entry names one and carries its id. The
+    /// debug file itself is left behind with the build.
+    #[cfg(not(feature = "otel"))]
+    fn minilibfs_with_debug_file_dll_bytes() -> Vec<u8> {
+        static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         BYTES
-            .get_or_init(|| {
-                let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../assembly/tests/fixtures/assembly/MiniLibFs");
-                let workspace = TempDir::new().expect("create MiniLibFs build temp dir");
-                let project = workspace.path().join("MiniLibFs");
-                copy_tree_no_build_dirs(&source, &project);
-                let mut build = std::process::Command::new("dotnet");
-                build
-                    .args(["build", "-c", "Release", "--nologo"])
-                    .arg(&project);
-                let status = crate::spawn::status_serialised(&mut build)
-                    .expect("spawn dotnet build for MiniLibFs fixture");
-                assert!(status.success(), "dotnet build MiniLibFs fixture failed");
-                let dll = project.join("bin/Release/net10.0/MiniLibFs.dll");
-                crate::observed::host_fs::read(&dll).expect("read MiniLibFs.dll fixture")
-            })
+            .get_or_init(|| build_minilibfs(&["-p:DebugType=portable", "-p:DebugSymbols=true"]))
             .clone()
+    }
+
+    /// Build a copy of the `MiniLibFs` fixture with `dotnet build`, passing
+    /// `properties` too, and return its DLL's bytes.
+    fn build_minilibfs(properties: &[&str]) -> Vec<u8> {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../assembly/tests/fixtures/assembly/MiniLibFs");
+        let workspace = TempDir::new().expect("create MiniLibFs build temp dir");
+        let project = workspace.path().join("MiniLibFs");
+        copy_tree_no_build_dirs(&source, &project);
+        let mut build = std::process::Command::new("dotnet");
+        build
+            .args(["build", "-c", "Release", "--nologo"])
+            .args(properties)
+            .arg(&project);
+        let status = crate::spawn::status_serialised(&mut build)
+            .expect("spawn dotnet build for MiniLibFs fixture");
+        assert!(status.success(), "dotnet build MiniLibFs fixture failed");
+        let dll = project.join("bin/Release/net10.0/MiniLibFs.dll");
+        crate::observed::host_fs::read(&dll).expect("read MiniLibFs.dll fixture")
+    }
+
+    /// Two spellings of one project file, through a link to the file or to
+    /// its directory, are two projects, so one unbuilt in place of the other
+    /// is another reference to name on standard error, by its spelling. The
+    /// same goes for a project whose own reference list is in doubt.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_project_is_reported_by_its_spelling() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let target = root.join("vault/Lib/Lib.fsproj");
+        write(&target, "<Project />");
+        let entry = root.join("ws/App/App.fsproj");
+        let reported = |name: &str, to_directory: bool| {
+            let dir = root.join("ws").join(name).join("Lib");
+            let link = dir.join("Lib.fsproj");
+            if to_directory {
+                fs::create_dir_all(dir.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(target.parent().unwrap(), &dir).unwrap();
+            } else {
+                fs::create_dir_all(&dir).unwrap();
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+            }
+            let graph = ProjectGraph {
+                nodes: vec![
+                    graph_node(&entry, ProjectKind::FSharp),
+                    crate::project_graph::ProjectNode {
+                        tfm: NodeTfm::Known("net8.0".into()),
+                        output_name: Some("Lib".into()),
+                        references_uncertain: true,
+                        references_incomplete: true,
+                        ..graph_node(&link, ProjectKind::FSharp)
+                    },
+                ],
+                problems: Vec::new(),
+            };
+            let observer = Unobserved::Harness.msbuild_observer();
+            let targets = graph_ref_targets(&graph, &entry, &observer);
+            let named: Vec<PathBuf> = graph_doubt_edges(&targets)
+                .chain(fsharp_project_ref_edges(
+                    &targets.fsharp,
+                    &BTreeMap::new(),
+                    &observer,
+                ))
+                .map(|edge| edge.project)
+                .collect();
+            assert_eq!(named, vec![link; 3]);
+        };
+        reported("A", false);
+        reported("B", false);
+        reported("C", true);
+        reported("D", true);
     }
 
     /// Recursively copy `src` into `dst`, skipping any `bin`/`obj` directory.
@@ -7879,9 +8038,11 @@ mod tests {
         let output_name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         FsharpRefTarget {
             located_at: path.clone(),
+            spelt: path.clone(),
             path,
             tfm,
             output_name,
+            compiled: None,
         }
     }
 
@@ -8018,9 +8179,11 @@ mod tests {
 
         let refs = vec![FsharpRefTarget {
             path: proj.clone(),
+            spelt: proj.clone(),
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8047,9 +8210,11 @@ mod tests {
         );
         let refs = vec![FsharpRefTarget {
             path: proj.clone(),
+            spelt: proj.clone(),
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8077,9 +8242,11 @@ mod tests {
         let names = BTreeMap::from([(proj.clone(), "Identity".to_string())]);
         let refs = vec![FsharpRefTarget {
             path: proj.clone(),
+            spelt: proj.clone(),
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8103,9 +8270,11 @@ mod tests {
         let names = BTreeMap::from([(proj.clone(), "FromAssets".to_string())]);
         let refs = vec![FsharpRefTarget {
             path: proj.clone(),
+            spelt: proj.clone(),
             located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
+            compiled: None,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8166,6 +8335,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(
@@ -8188,9 +8358,45 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(set.unread().count(), 1);
         assert!(!set.has_transient_failure());
+    }
+
+    #[test]
+    fn a_transient_output_scan_is_retried_without_a_watch_event() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let sibling = root.join("MiniLibFs");
+        write(&sibling.join("MiniLibFs.fsproj"), "<Project />");
+        let bin = sibling.join("bin");
+        write(&bin, "not a directory");
+        let proj = root.join("App.fsproj");
+        write(&proj, &fsproj_with_refs(&["MiniLibFs/MiniLibFs.fsproj"]));
+        let dotnet_root = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet_root).unwrap();
+        write_app_assets(root, true);
+
+        let ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let resolve = |sema: &mut SemanticState| {
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws)
+        };
+        let first = resolve(&mut sema);
+        assert!(!first.has_namespace(&["MiniLibFs".to_string()]));
+        assert!(
+            sema.env_input_dlls(&first).is_none(),
+            "cached a transient scan failure"
+        );
+
+        std::fs::remove_file(&bin).unwrap();
+        let dll = bin.join("Debug/net10.0/MiniLibFs.dll");
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, minilibfs_dll_bytes()).unwrap();
+        let next = resolve(&mut sema);
+        assert!(next.has_namespace(&["MiniLibFs".to_string()]));
+        assert!(sema.env_input_dlls(&next).is_some());
     }
 
     /// A `bin` tree we cannot enumerate is **unread**, not unbuilt.
@@ -8282,9 +8488,11 @@ mod tests {
             ref_target(unbuilt.clone(), NodeTfm::Unresolved),
             FsharpRefTarget {
                 path: unbuilt.clone(),
+                spelt: unbuilt.clone(),
                 located_at: unbuilt,
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
+                compiled: None,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -8300,8 +8508,192 @@ mod tests {
             "one outcome per declared edge, got {edges:?}"
         );
         for (edge, target) in edges.iter().zip(&refs) {
-            assert_eq!(edge.project, target.path, "outcomes stay in edge order");
+            assert_eq!(edge.project, target.spelt, "outcomes stay in edge order");
         }
+    }
+
+    /// An env of two DLLs, read on two workers whatever the machine's cores
+    /// (`build_points::with_workers`), judges every whole-file stamp it holds
+    /// by the racy window the building thread chose
+    /// (`borzoi_msbuild::test_support::with_racy_window`, which the workers
+    /// take on through `msbuild_observed::ReaderContext`): racy, all of them,
+    /// under a window that never ends, and none under no window. Without the
+    /// workers taking it on, they judge by `STAMP_RACY_WINDOW`, and the DLLs,
+    /// written a moment ago, are racy under both.
+    #[test]
+    fn an_envs_workers_judge_its_stamps_by_the_building_threads_window() {
+        let tmp = TempDir::new().unwrap();
+        let bytes = super::commit_marker_tests::system_runtime();
+        let dlls: Vec<PathBuf> = ["A", "B"]
+            .iter()
+            .map(|name| {
+                let dll = tmp.path().join(name).join("System.Runtime.dll");
+                fs::create_dir_all(dll.parent().unwrap()).unwrap();
+                fs::write(&dll, &bytes).unwrap();
+                dll
+            })
+            .collect();
+        let stamps = |window: std::time::Duration| {
+            borzoi_msbuild::test_support::with_racy_window(window, || {
+                build_points::with_workers(2, || {
+                    let ws = Workspace::default();
+                    let observer = ws.reads_begin();
+                    let (_, kept) = build_env_from_dll_paths(
+                        dlls.iter().map(PathBuf::as_path),
+                        DllCache::Unused,
+                        &observer,
+                    );
+                    assert_eq!(kept, dlls, "precondition: both DLLs are read");
+                    let (reads, _) = observer.finish();
+                    reads
+                        .reads()
+                        .reads()
+                        .iter()
+                        .filter_map(|read| match &read.observation {
+                            msbuild_observed::Observation::Stamp(Ok(recorded)) => {
+                                Some((read.path.clone(), recorded.stamp.racy))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+        };
+        let every = |window, racy: bool| {
+            let stamps = stamps(window);
+            assert_eq!(
+                stamps.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+                dlls.iter().collect::<Vec<_>>(),
+                "precondition: a whole-file read of each DLL"
+            );
+            assert!(
+                stamps.iter().all(|(_, was)| *was == racy),
+                "under {window:?}, every stamp racy: {racy}: {stamps:?}"
+            );
+        };
+        every(std::time::Duration::MAX, true);
+        every(std::time::Duration::ZERO, false);
+    }
+
+    /// Two references graded [`ReferenceOutcome::NotBuilt`] for two causes:
+    /// one has no build where it was looked for, and one's build was found
+    /// but a source it records has been saved with other bytes since. The
+    /// warning that a project has no build names only the first
+    /// ([`ReferenceSet::no_build_found`]): the second is in the report's list
+    /// of builds out of date ([`ReportedShortfall::out_of_date`]), with the
+    /// build that was found and the source that changed.
+    #[test]
+    fn a_library_left_out_for_a_changed_source_is_not_reported_as_unbuilt() {
+        use borzoi_assembly::test_support::debug_file::{
+            WrittenDocument, pe_naming_pdb, portable_pdb, sha256_of,
+        };
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let unbuilt = root.join("Unbuilt").join("Unbuilt.fsproj");
+        write(&unbuilt, "<Project />");
+        // Two built libraries, each recording its one source as built.
+        let built = |name: &str, edited: bool| {
+            let dir = root.join(name);
+            let source = dir.join("Lib.fs");
+            write(&source, "module Lib\n");
+            let out = dir.join("bin").join("Debug").join("net10.0");
+            let pdb = out.join(format!("{name}.pdb"));
+            let id = [3; 20];
+            write(&pdb, "");
+            fs::write(
+                &pdb,
+                portable_pdb(
+                    id,
+                    &[WrittenDocument {
+                        name: source.display().to_string(),
+                        checksum: Some(sha256_of(b"module Lib\n")),
+                    }],
+                ),
+            )
+            .unwrap();
+            let proj = built_fsproj(
+                &dir,
+                name,
+                "Debug",
+                "net10.0",
+                &pe_naming_pdb(&pdb.display().to_string(), id),
+            );
+            let dll = out.join(format!("{name}.dll"));
+            let at =
+                |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            let set = |path: &Path, when| {
+                crate::observed::host_fs::open_with(fs::File::options().write(true), path)
+                    .and_then(|file| file.set_modified(when))
+                    .unwrap();
+            };
+            set(&dll, at(1_700_000_000));
+            if edited {
+                fs::write(&source, "module Lib\nlet x = 1\n").unwrap();
+                set(&source, at(1_700_000_060));
+            } else {
+                set(&source, at(1_699_999_940));
+            }
+            let mut target = ref_target(proj, NodeTfm::Known("net10.0".into()));
+            target.compiled = Some(vec![source]);
+            (target, dll)
+        };
+        let (stale, stale_dll) = built("Stale", true);
+        let stale_project = stale.path.clone();
+        let (served, served_dll) = built("Served", false);
+        let targets = [
+            ref_target(unbuilt.clone(), NodeTfm::Known("net10.0".into())),
+            stale,
+            served,
+        ];
+        let (edges, builds) = fsharp_project_ref_edges_judged(
+            &targets,
+            &BTreeMap::new(),
+            &Unobserved::Harness.msbuild_observer(),
+        );
+        assert_eq!(
+            edges.iter().map(|e| e.outcome.clone()).collect::<Vec<_>>(),
+            vec![
+                ReferenceOutcome::NotBuilt,
+                ReferenceOutcome::NotBuilt,
+                ReferenceOutcome::Resolved(vec![served_dll.clone()]),
+            ]
+        );
+        let set = ReferenceSet {
+            dlls: Vec::new(),
+            edges,
+            retryable: false,
+            unrecorded: Vec::new(),
+            package_folders: Vec::new(),
+            declined: None,
+            builds,
+        };
+        assert_eq!(
+            set.not_built().collect::<Vec<_>>(),
+            vec![unbuilt.as_path(), stale_project.as_path()]
+        );
+        assert_eq!(
+            set.no_build_found().collect::<Vec<_>>(),
+            vec![unbuilt.as_path()]
+        );
+        assert_eq!(
+            set.builds.out_of_date,
+            vec![OutOfDate {
+                project: stale_project.clone(),
+                build: stale_dll,
+                changed: stale_project.with_file_name("Lib.fs"),
+            }]
+        );
+        let key = (
+            ProjectId::new(Path::new("App.fsproj")),
+            None,
+            ServedTfm::NoneDeclared,
+        );
+        let reported = report_reference_shortfall(&key, &set, &[], None);
+        assert_eq!(
+            (reported.not_built, reported.out_of_date.len()),
+            (vec![unbuilt.clone()], 1),
+            "each is in one list of the report"
+        );
     }
 
     /// The grades themselves: an unbuilt reference and an unreadable one each
@@ -8346,9 +8738,11 @@ mod tests {
             fsharp_ref_outcome(
                 &[FsharpRefTarget {
                     path: unbuilt.clone(),
+                    spelt: unbuilt.clone(),
                     located_at: unbuilt,
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
+                    compiled: None,
                 }],
                 &BTreeMap::new()
             ),
@@ -8418,6 +8812,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
         assert_eq!(
             set.unread().collect::<Vec<_>>(),
@@ -8454,6 +8849,7 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         };
 
         let unbuilt = set(vec![edge("A.fsproj", ReferenceOutcome::NotBuilt)]);
@@ -8515,7 +8911,7 @@ mod tests {
                 incomplete,
                 not_built,
             };
-            let (env, got, kept, _) = build_env(
+            let (env, got, kept, _, _) = build_env(
                 &inputs,
                 DllCache::Unused,
                 &PackageDirs::default(),
@@ -8571,7 +8967,10 @@ mod tests {
                     .is_some_and(|reads| !reads.reads().is_empty()),
                 "precondition: a project naming no SDK is probed for a root"
             );
-            ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+            ws.hint(
+                &ws.watch_event(&Vfs::new()),
+                [tmp.path().join("elsewhere").as_path()],
+            );
             assert!(ws.epoch() > before, "precondition");
             // The entry's evaluation, which the resolution's graph walk
             // reads, is confirmed after the event, so the probe's reads alone
@@ -8622,8 +9021,9 @@ mod tests {
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
             declined: None,
+            builds: JudgedBuilds::default(),
         });
-        let (env, shortfall, _, _) = build_env(
+        let (env, shortfall, _, _, _) = build_env(
             &reached_nothing,
             DllCache::Unused,
             &PackageDirs::default(),
@@ -8680,7 +9080,7 @@ mod tests {
                         EnvInputs::of(&ReferenceSet::declined(other, &targets))
                     );
                 }
-                let (env, shortfall, kept, _) = build_env(
+                let (env, shortfall, kept, _, _) = build_env(
                     &inputs,
                     DllCache::Unused,
                     &PackageDirs::default(),
@@ -9301,8 +9701,8 @@ mod tests {
     }
 
     /// The C# sidecar runs a design-time build of each referenced `.csproj` —
-    /// its targets, analyzers and generators — so with
-    /// `enableCSharpProjectReferences` off (the default) the env build must
+    /// its targets, analyzers and generators — so with C# references off (the
+    /// default, and all the server offers) the env build must
     /// never start a process for it, nor write under `obj/borzoi/`. The C#
     /// edge is still a declared reference whose types are unknown, so the env
     /// is incomplete rather than silently missing it.
@@ -9349,9 +9749,57 @@ mod tests {
                 },
             }]
         );
-        assert!(CSHARP_REFERENCES_DISABLED.contains("`enableCSharpProjectReferences`"));
+        assert!(CSHARP_REFERENCES_DISABLED.contains("#2279"));
         assert!(!refs.retryable);
         assert!(!sentinel.host_exists());
+        assert!(!tmp.path().join("obj/borzoi").host_exists());
+    }
+
+    /// borzoi does not read C# project references yet (#2279), so a host that
+    /// sets the initialization option that once enabled them, as the server
+    /// reads its options, gets the C# reference reported as unread, saying
+    /// so, and no helper is started (the stub `dotnet` leaves no sentinel).
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_sets_the_withdrawn_option_starts_no_helper() {
+        let (tmp, app, workspace, sentinel) = csharp_ref_fixture_with_stub_dotnet();
+        let mut state = crate::server::State::new();
+        state.apply_initialization_options(Some(&serde_json::json!({
+            "enableCSharpProjectReferences": true,
+        })));
+        state.workspace = workspace;
+        let dotnet_root = state.workspace.env().dotnet_root.clone();
+        let served = ServedTfm::Tfm("net10.0".to_string());
+        let env = state.semantic.assembly_env_for_project(
+            &app,
+            dotnet_root.as_deref(),
+            &served,
+            &state.workspace,
+        );
+        assert!(env.identities_incomplete());
+        let refs = state.semantic.reference_set_for_project(
+            &app,
+            dotnet_root.as_deref(),
+            &served,
+            &state.workspace,
+            &Unobserved::Harness.dated_observer(),
+        );
+        assert_eq!(
+            refs.edges,
+            [ReferenceEdge {
+                project: crate::observed::host_fs::canonicalize(tmp.path().join("Cs/Cs.csproj"))
+                    .unwrap(),
+                outcome: ReferenceOutcome::Unread {
+                    why: CSHARP_REFERENCES_DISABLED,
+                    transient: false,
+                },
+            }]
+        );
+        assert!(CSHARP_REFERENCES_DISABLED.contains("#2279"));
+        assert!(
+            !sentinel.host_exists(),
+            "a helper was started for a host that set the withdrawn option"
+        );
         assert!(!tmp.path().join("obj/borzoi").host_exists());
     }
 
@@ -9526,12 +9974,16 @@ mod tests {
         write_app_assets(root, false);
 
         let mut sema = SemanticState::new();
-        let env = sema.assembly_env_for_project(
-            &proj,
-            Some(&dotnet_root),
-            &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+        let ws = Workspace::default();
+        let env =
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws);
+        assert!(
+            sema.env_input_dlls(&env).is_some(),
+            "a stable refusal must cache"
         );
+        let again =
+            sema.assembly_env_for_project(&proj, Some(&dotnet_root), &ServedTfm::NoneDeclared, &ws);
+        assert!(Arc::ptr_eq(&env, &again));
         assert!(
             !env.has_namespace(&["MiniLibFs".to_string()]),
             "a multi-declaring sibling with no known producer TFM must not \
@@ -9901,13 +10353,13 @@ mod tests {
 
         let erred = FakeView::new(Enumerate::Err);
         assert!(
-            enumerate_view_catching(path, &erred).is_none(),
+            enumerate_view_catching(path, &erred).is_err(),
             "an enumerate error must skip the DLL, not propagate"
         );
 
         let panicked = FakeView::new(Enumerate::Panic);
         assert!(
-            enumerate_view_catching(path, &panicked).is_none(),
+            enumerate_view_catching(path, &panicked).is_err(),
             "an enumerate panic must skip the DLL, not crash"
         );
     }
@@ -9969,7 +10421,7 @@ mod tests {
         let mut assemblies: Vec<(PathBuf, Vec<Entity>, AbbreviationVisibility, Vec<String>)> =
             Vec::new();
         for (dll, v) in &views {
-            if let Some(projection) = enumerate_view_catching(dll, v) {
+            if let Ok(projection) = enumerate_view_catching(dll, v) {
                 let visibility = projection.abbreviation_visibility();
                 assemblies.push((
                     dll.to_path_buf(),
@@ -9997,10 +10449,10 @@ mod tests {
         // learned nothing about it, so it is an unknown identity — the grade
         // that poisons the env, never the "not managed" exemption.
         let missing = Path::new("/definitely/not/a/real/path/nope.dll");
-        assert_eq!(
+        assert!(matches!(
             enumerate_dll_type_defs(missing, &Unobserved::Harness.msbuild_observer()).err(),
-            Some(SkipCause::UnknownIdentity)
-        );
+            Some(SkipCause::UnknownIdentity(why)) if why.starts_with("it could not be read")
+        ));
 
         // A file full of garbage bytes: the parser rejects it and the DLL is
         // skipped — no panic escapes. Garbage is refused before the PE headers
@@ -10008,10 +10460,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let junk = tmp.path().join("junk.dll");
         write(&junk, "this is not a PE file at all");
-        assert_eq!(
+        assert!(matches!(
             enumerate_dll_type_defs(&junk, &Unobserved::Harness.msbuild_observer()).err(),
-            Some(SkipCause::UnknownIdentity)
-        );
+            Some(SkipCause::UnknownIdentity(why)) if why.starts_with("it could not be parsed")
+        ));
     }
 
     /// A PE32 image whose optional header declares all 16 data directories and
@@ -10088,6 +10540,465 @@ mod tests {
         assert!(
             env.identities_incomplete(),
             "a DLL we could not read could be any assembly, including a referenced CCU"
+        );
+    }
+
+    /// The variable that hands [`unread_reference_log_child`] its case: `dll`,
+    /// `project` or `session`, a space, and a path.
+    #[cfg(not(feature = "otel"))]
+    const UNREAD_LOG_CASE: &str = "BORZOI_UNREAD_LOG_CASE";
+
+    /// The marker [`unread_reference_session`] writes on standard error
+    /// before each step, so the parent can count each step's lines.
+    #[cfg(not(feature = "otel"))]
+    const STEP_MARKER: &str = "[unread-reference-step] ";
+
+    /// A session over one project whose references are a C# project (unread,
+    /// the sidecar being off), an F# library with no built output, and an F#
+    /// library whose built output is corrupt, in the directory `root`. Each
+    /// step writes [`STEP_MARKER`] and its name on standard error, then runs
+    /// one generation that serves the project's env (`fold` false) or a fold
+    /// of its file (`fold` true), whose cached fold confirms its env through
+    /// [`SemanticState::env_still_served`]. Every rewrite of a file changes
+    /// its length or is given a time of its own, so its stamp moves however
+    /// coarse the file system's clock.
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_session(root: &Path, fold: bool) {
+        let project = root.join("App.fsproj");
+        let refs = |csharp: &str, comment: &str| {
+            fsproj_with_refs(&[
+                csharp,
+                "MiniLibFs/MiniLibFs.fsproj",
+                "Corrupt/Corrupt.fsproj",
+            ])
+            .replace(
+                "<ItemGroup>",
+                &format!("<ItemGroup>{comment}<Compile Include=\"App.fs\" />"),
+            )
+        };
+        write(&root.join("App.fs"), "module App\nlet x = 1\n");
+        write(&root.join("A/A.csproj"), "<Project />");
+        write(&root.join("Bee/Bee.csproj"), "<Project />");
+        write(
+            &root.join("MiniLibFs/MiniLibFs.fsproj"),
+            "<Project><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        );
+        let library_source = root.join("MiniLibFs/Lib.fs");
+        write(&library_source, "module Lib\n");
+        let corrupt = built_fsproj(
+            &root.join("Corrupt"),
+            "Corrupt",
+            "Release",
+            "net10.0",
+            b"MZ but nothing else",
+        );
+        let corrupt_dll = corrupt
+            .parent()
+            .unwrap()
+            .join("bin/Release/net10.0/Corrupt.dll");
+        write(&project, &refs("A/A.csproj", ""));
+        let pkgs = root.join("pkgs");
+        std::fs::create_dir_all(&pkgs).unwrap();
+        let library = |name: &str| {
+            (
+                serde_json::json!({
+                    "type": "project",
+                    "framework": ".NETCoreApp,Version=v10.0",
+                    "compile": { format!("bin/placeholder/{name}.dll"): {} }
+                }),
+                serde_json::json!({
+                    "type": "project",
+                    "path": format!("{name}/{name}.fsproj"),
+                    "msbuildProject": format!("{name}/{name}.fsproj")
+                }),
+            )
+        };
+        let (mini_target, mini_library) = library("MiniLibFs");
+        let (corrupt_target, corrupt_library) = library("Corrupt");
+        let assets = serde_json::json!({
+            "version": 3,
+            "targets": { "net10.0": {
+                "MiniLibFs/1.0.0": mini_target,
+                "Corrupt/1.0.0": corrupt_target,
+            } },
+            "libraries": {
+                "MiniLibFs/1.0.0": mini_library,
+                "Corrupt/1.0.0": corrupt_library,
+            },
+            "packageFolders": { pkgs.to_str().unwrap(): {} },
+            "project": { "frameworks": { "net10.0": {} } }
+        });
+        write(
+            &root.join("obj").join("project.assets.json"),
+            &serde_json::to_string(&assets).unwrap(),
+        );
+        let dotnet = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet).unwrap();
+        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(root.join("no-dotnet")),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        let mut sema = SemanticState::new();
+        let mut at = 0;
+        let mut step = |name: &str, ws: &mut Workspace, sema: &mut SemanticState| {
+            eprintln!("{STEP_MARKER}{name}");
+            // Old enough that no stamp is racy.
+            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at));
+            at += 1;
+            sema.begin_generation();
+            if fold {
+                assert!(
+                    sema.resolved_project_for(&project, ws, &Vfs::new())
+                        .is_some()
+                );
+            } else {
+                sema.assembly_env_for_project(
+                    &project,
+                    Some(&dotnet),
+                    &ServedTfm::NoneDeclared,
+                    ws,
+                );
+            }
+            let counts = sema.end_generation();
+            ws.end_generation();
+            counts
+        };
+        step("built", &mut ws, &mut sema);
+        step("steady", &mut ws, &mut sema);
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("unrelated edit", &mut ws, &mut sema);
+        write(&project, &refs("Bee/Bee.csproj", "<!-- unrelated -->"));
+        let swapped = step("swapped", &mut ws, &mut sema);
+        assert_eq!(
+            (swapped.envs_built, swapped.envs_resolved_again),
+            (0, 1),
+            "precondition: the env is kept across the swap, as it cannot tell A from Bee"
+        );
+        write(&project, &refs("A/A.csproj", "<!-- unrelated -->"));
+        step("swapped back", &mut ws, &mut sema);
+        let library_dll = root.join("MiniLibFs/bin/Release/net10.0/MiniLibFs.dll");
+        let library_bytes = minilibfs_with_debug_file_dll_bytes();
+        write(&library_dll, "");
+        std::fs::write(&library_dll, &library_bytes).unwrap();
+        let rebuilt = |counts: &SemanticCounts, what: &str| {
+            assert_eq!(
+                counts.envs_built, 1,
+                "precondition: {what} builds the env again"
+            );
+        };
+        rebuilt(
+            &step("library built", &mut ws, &mut sema),
+            "the library's output",
+        );
+        let mut padded = library_bytes.clone();
+        padded.extend_from_slice(&[0; 512]);
+        std::fs::write(&library_dll, &padded).unwrap();
+        rebuilt(
+            &step("library rebuilt", &mut ws, &mut sema),
+            "a rebuilt output",
+        );
+        std::fs::write(&corrupt_dll, &library_bytes).unwrap();
+        rebuilt(
+            &step("corrupt mended", &mut ws, &mut sema),
+            "a mended output",
+        );
+        std::fs::write(&corrupt_dll, b"MZ, broken once more").unwrap();
+        rebuilt(&step("broken again", &mut ws, &mut sema), "a broken output");
+
+        // The library's build records its source as it was built: a sidecar
+        // debug file beside the DLL, with the DLL's own id, naming `Lib.fs`
+        // with the checksum of `bytes`. Each time is set, so that which file
+        // is newer does not rest on the file system's clock.
+        use borzoi_assembly::test_support::debug_file::{WrittenDocument, portable_pdb, sha256_of};
+        let id = borzoi_assembly::pdb::codeview_pdb_reference(&library_bytes)
+            .unwrap()
+            .expect("the library's DLL names a debug file")
+            .id;
+        let record = |bytes: &[u8]| {
+            std::fs::write(
+                library_dll.with_extension("pdb"),
+                portable_pdb(
+                    id,
+                    &[WrittenDocument {
+                        name: library_source.display().to_string(),
+                        checksum: Some(sha256_of(bytes)),
+                    }],
+                ),
+            )
+            .unwrap();
+        };
+        let when = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let set = |path: &Path, secs| {
+            crate::observed::host_fs::open_with(std::fs::File::options().write(true), path)
+                .and_then(|file| file.set_modified(when(secs)))
+                .unwrap();
+        };
+        record(b"module Lib\n");
+        set(&library_source, 1_700_000_000);
+        set(&library_dll, 1_700_000_060);
+        step("library's build recorded", &mut ws, &mut sema);
+        std::fs::write(&library_source, "module Lib\nlet x = 1\n").unwrap();
+        set(&library_source, 1_700_000_120);
+        rebuilt(
+            &step("library source edited", &mut ws, &mut sema),
+            "a source edited since the library's build",
+        );
+        std::fs::write(&library_source, "module Lib\nlet x = 1\n").unwrap();
+        set(&library_source, 1_700_000_180);
+        step("library source saved unchanged", &mut ws, &mut sema);
+        write(&project, &refs("A/A.csproj", "<!-- unrelated again -->"));
+        let unrelated = step("unrelated edit while out of date", &mut ws, &mut sema);
+        assert_eq!(
+            unrelated.envs_built + unrelated.envs_resolved_again,
+            1,
+            "precondition: the unrelated edit resolves the references again"
+        );
+        record(b"module Lib\nlet x = 1\n");
+        padded.extend_from_slice(&[0; 512]);
+        std::fs::write(&library_dll, &padded).unwrap();
+        set(&library_dll, 1_700_000_240);
+        rebuilt(
+            &step("library built again", &mut ws, &mut sema),
+            "the library built again",
+        );
+    }
+
+    /// Child entry for [`a_default_build_names_each_unread_reference_on_standard_error`]
+    /// and [`each_unread_reference_is_named_once_per_change`]: build an env from
+    /// the one reference the parent names, which cannot be read, or run
+    /// [`unread_reference_session`] in the directory it names.
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    #[ignore = "child-process entry for the tests of what a default build names on standard error"]
+    fn unread_reference_log_child() {
+        let Some(case) = borzoi_oracle_harness::stack_probe::requested_case(UNREAD_LOG_CASE) else {
+            return;
+        };
+        let (kind, path) = case.split_once(' ').expect("a kind and a path");
+        match kind {
+            "dll" => {
+                let refs = ReferenceSet {
+                    dlls: vec![PathBuf::from(path)],
+                    edges: Vec::new(),
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                    builds: JudgedBuilds::default(),
+                };
+                let consumer = Path::new("Consumer.fsproj");
+                let key = consumer_key(consumer);
+                let (env, _, _, _, unread) = build_assembly_env(
+                    consumer,
+                    &refs,
+                    DllCache::Unused,
+                    &PackageDirs::default(),
+                    &Unobserved::Harness.dated_observer(),
+                );
+                assert!(
+                    env.identities_incomplete(),
+                    "the case leaves the env's identity set incomplete"
+                );
+                report_reference_shortfall(&key, &refs, &unread, None);
+            }
+            "project" => {
+                let refs = ReferenceSet {
+                    dlls: Vec::new(),
+                    edges: vec![ReferenceEdge {
+                        project: PathBuf::from(path),
+                        outcome: ReferenceOutcome::Unread {
+                            why: "no producer TFM known",
+                            transient: false,
+                        },
+                    }],
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                    builds: JudgedBuilds::default(),
+                };
+                let reported = report_reference_shortfall(
+                    &consumer_key(Path::new("Consumer.fsproj")),
+                    &refs,
+                    &[],
+                    None,
+                );
+                assert_eq!(reported.unread.len(), 1);
+            }
+            "session" => unread_reference_session(Path::new(path), false),
+            "fold-session" => unread_reference_session(Path::new(path), true),
+            other => panic!("unknown case kind {other}"),
+        }
+    }
+
+    /// Run [`unread_reference_log_child`] on `case` in a child copy of this
+    /// binary (libtest captures a test's own standard error), and return the
+    /// child's standard error.
+    #[cfg(not(feature = "otel"))]
+    fn unread_reference_log_child_stderr(case: &str) -> String {
+        let mut cmd =
+            std::process::Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "semantic::tests::unread_reference_log_child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(UNREAD_LOG_CASE, case);
+        let out = borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(std::time::Duration::from_secs(900))
+            .run()
+            .expect("the child runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the case {case} ran ({}):\n{stdout}\n{stderr}",
+            out.status
+        );
+        stderr
+    }
+
+    /// In a default build (no `otel` subscriber), whatever leaves an env's
+    /// identity set incomplete for want of a read is named on standard error,
+    /// as the [`UnavailableReason::IncompleteAssemblies`] hover promises: a
+    /// referenced DLL whose identity is unknown, and a project reference
+    /// graded `Unread`.
+    ///
+    /// [`UnavailableReason::IncompleteAssemblies`]: crate::handlers::definition_availability::UnavailableReason::IncompleteAssemblies
+    /// The key of an env of `project`'s, for a test of the lines that name it.
+    #[cfg(not(feature = "otel"))]
+    fn consumer_key(project: &Path) -> (ProjectId, Option<PathBuf>, ServedTfm) {
+        (
+            ProjectId::new(project),
+            Some(PathBuf::from("/an/sdk")),
+            ServedTfm::Tfm("net8.0".into()),
+        )
+    }
+
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn a_default_build_names_each_unread_reference_on_standard_error() {
+        let tmp = TempDir::new().unwrap();
+        let unreadable = tmp.path().join("unreadable.dll");
+        std::fs::write(&unreadable, b"MZ but nothing else").unwrap();
+        let project = tmp.path().join("Unread").join("Unread.csproj");
+        for (kind, path) in [("dll", &unreadable), ("project", &project)] {
+            let path = path.to_str().expect("a UTF-8 temporary path");
+            let stderr = unread_reference_log_child_stderr(&format!("{kind} {path}"));
+            assert!(
+                stderr.lines().any(|line| line.starts_with("borzoi: ")
+                    && line.contains("the env's identity set is incomplete")
+                    && line.contains("Consumer.fsproj")
+                    && line.contains("net8.0")
+                    && line.contains("/an/sdk")
+                    && line.contains(path)),
+                "the {kind} case names {path} on standard error, in the line about the env, \
+                 which it names by its project, target framework and SDK:\n{stderr}"
+            );
+        }
+    }
+
+    /// Over a session, each reference that leaves the env incomplete (unread,
+    /// unbuilt, or a DLL whose identity could not be read) is named on
+    /// standard error once per change, whether the env is built or kept: a
+    /// C# reference replaced by another the env cannot tell apart (the
+    /// sidecar is off, so both are unread and the env is kept) is named, the
+    /// first one again when it returns, and a corrupt DLL mended and broken
+    /// again is named again, and so is the library once a source of its is
+    /// saved with other bytes than its build recorded. Nothing is named again
+    /// on a steady request, on an edit that leaves the references as they
+    /// were, once the unbuilt library is built, when it is rebuilt beside the
+    /// unchanged corrupt DLL, when its changed source is saved again
+    /// unchanged, on an unrelated edit while it is out of date, or once it is
+    /// built again.
+    ///
+    /// Run twice: a request for the env (`session`), and a fold whose cached
+    /// env is confirmed on the fold's own path (`fold-session`).
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn each_unread_reference_is_named_once_per_change() {
+        for mode in ["session", "fold-session"] {
+            each_unread_reference_is_named_once_per_change_in(mode);
+        }
+    }
+
+    #[cfg(not(feature = "otel"))]
+    fn each_unread_reference_is_named_once_per_change_in(mode: &str) {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let stderr = unread_reference_log_child_stderr(&format!(
+            "{mode} {}",
+            root.to_str().expect("a UTF-8 temporary path")
+        ));
+        let mut steps: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in stderr.lines() {
+            if let Some(name) = line.strip_prefix(STEP_MARKER) {
+                steps.push((name, Vec::new()));
+            } else if line.starts_with("borzoi: ")
+                && line.contains("the env's identity set is incomplete")
+                && let Some((_, lines)) = steps.last_mut()
+            {
+                lines.push(line);
+            }
+        }
+        let named: Vec<(&str, usize)> = steps
+            .iter()
+            .map(|(name, lines)| (*name, lines.len()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("built", 3),
+                ("steady", 0),
+                ("unrelated edit", 0),
+                ("swapped", 1),
+                ("swapped back", 1),
+                ("library built", 0),
+                ("library rebuilt", 0),
+                ("corrupt mended", 0),
+                ("broken again", 1),
+                ("library's build recorded", 0),
+                ("library source edited", 1),
+                ("library source saved unchanged", 0),
+                ("unrelated edit while out of date", 0),
+                ("library built again", 0),
+            ],
+            "{mode}: the lines each step wrote:\n{stderr}"
+        );
+        let lines = |name: &str| &steps.iter().find(|(n, _)| *n == name).unwrap().1;
+        let unread = |csharp: &str, other: &str, line: &str| {
+            line.contains("could not be read, or whose own references are in doubt")
+                && line.contains(&format!("{csharp}.csproj"))
+                && !line.contains(&format!("{other}.csproj"))
+        };
+        let unbuilt =
+            |line: &str| line.contains("no built output") && line.contains("MiniLibFs.fsproj");
+        let corrupt = |line: &str| {
+            line.contains("could not be read; the env") && line.contains("Corrupt.dll")
+        };
+        assert!(
+            lines("built").iter().any(|l| unread("A", "Bee", l))
+                && lines("built").iter().any(|l| unbuilt(l))
+                && lines("built").iter().any(|l| corrupt(l)),
+            "{mode}:\n{stderr}"
+        );
+        assert!(unread("Bee", "A", lines("swapped")[0]), "{mode}:\n{stderr}");
+        assert!(
+            unread("A", "Bee", lines("swapped back")[0]),
+            "{mode}:\n{stderr}"
+        );
+        assert!(corrupt(lines("broken again")[0]), "{mode}:\n{stderr}");
+        let out_of_date = |line: &str| {
+            line.contains("were built before a source of theirs was saved")
+                && line.contains("MiniLibFs.fsproj")
+                && line.contains("MiniLibFs.dll")
+                && line.contains("Lib.fs")
+        };
+        assert!(
+            out_of_date(lines("library source edited")[0]),
+            "{mode}:\n{stderr}"
         );
     }
 
@@ -10552,9 +11463,9 @@ mod tests {
         );
     }
 
-    /// The assembly cache serves installed DLLs only. An installed DLL's
-    /// warm hit opens nothing. A DLL not installed is read, parsed and
-    /// projected with the cache neither asked nor written: rewritten with
+    /// Of the DLLs read by their paths, the assembly cache serves installed ones
+    /// only. An installed DLL's warm hit opens nothing. A DLL not installed is
+    /// read, parsed and projected with the cache neither asked nor written: rewritten with
     /// other bytes and read once its stamp has settled, it is projected
     /// afresh, though the cache holds an entry of its earlier bytes under the
     /// stamp it has now (planted, since a rewrite moves the stamp).
@@ -10604,9 +11515,11 @@ mod tests {
         };
         let all = HashSet::from([dll.clone()]);
         let none = HashSet::new();
-        let through = |installed| DllCache::Installed {
+        let doubted = DoubtedDlls::default();
+        let through = |installed| DllCache::Used {
             cache: &cache,
             installed,
+            doubted: &doubted,
         };
         settle();
         let cold = enumerate_dll_type_defs_cached(
@@ -10701,6 +11614,38 @@ mod tests {
         );
     }
 
+    /// A DLL not named as NuGet names a compile asset is read by every build and
+    /// has no entry written: none would be served.
+    #[test]
+    fn a_dll_of_no_compile_assets_name_touches_no_cache() {
+        let tmp = TempDir::new().unwrap();
+        let cache = AssemblyCache::at(tmp.path().join("cache"));
+        let dlls = ["Lib.dll", "Lib.bin"].map(|name| tmp.path().join(name));
+        for dll in &dlls {
+            fs::write(dll, commit_marker_tests::system_runtime()).unwrap();
+        }
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let installed = HashSet::from(dlls.clone());
+        let through = DllCache::Used {
+            cache: &cache,
+            installed: &installed,
+            doubted: &DoubtedDlls::default(),
+        };
+        // How many files two builds each opened, and how many entries there are.
+        let used = dlls.each_ref().map(|dll| {
+            let opens = [0, 1].map(|_| {
+                let observer = Unobserved::Harness.msbuild_observer();
+                enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
+                observer.finish().1.opens
+            });
+            let entries = crate::observed::host_fs::read_dir(tmp.path().join("cache"));
+            (opens, entries.unwrap().count())
+        });
+        assert_eq!(used, [([1, 0], 1), ([1, 1], 1)]);
+    }
+
     /// A DLL whose stamp is racy is read, though the cache holds an entry under
     /// that very stamp (planted: none is stored under a racy one). A rewrite
     /// could have left the stamp as it is.
@@ -10738,9 +11683,10 @@ mod tests {
             "precondition: the entry is there"
         );
         let installed = HashSet::from([dll.clone()]);
-        let through = DllCache::Installed {
+        let through = DllCache::Used {
             cache: &cache,
             installed: &installed,
+            doubted: &DoubtedDlls::default(),
         };
         let observer = Unobserved::Harness.msbuild_observer();
         assert!(
@@ -10788,9 +11734,10 @@ mod tests {
         // The letter the DLL's projection names, and how many files were opened.
         let served = |dll: &Path| {
             let observer = Unobserved::Harness.msbuild_observer();
-            let through = DllCache::Installed {
+            let through = DllCache::Used {
                 cache: &cache,
                 installed: &installed,
+                doubted: &DoubtedDlls::default(),
             };
             let projection = enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
             let projection = format!("{:?}", projection.entities);
@@ -11435,6 +12382,23 @@ mod tests {
         );
     }
 
+    /// A DLL's image is found under the path as it is spelt: `A.dll/` is no file,
+    /// and has none, though `A.dll` was read.
+    #[test]
+    fn pdb_image_cache_takes_a_path_as_it_is_spelt() {
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("A.dll");
+        write(&dll, "a");
+        let mut ws = Workspace::default();
+        let mut s = SemanticState::default();
+        ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2));
+        let mut image = |path: &Path| s.pdb_image(path, &ws, |_, _| Some(Arc::from([1u8])));
+        assert!(image(&dll).is_some());
+        let slash = format!("{}/", dll.display());
+        assert!(image(Path::new(&slash)).is_none());
+        assert!(image(&dll).is_some());
+    }
+
     /// The PDB image cache confirms what finding an image read through the
     /// workspace's checker: a hit opens nothing while no watch event has
     /// arrived since the DLL's bytes were last known, and reads the DLL once
@@ -11468,7 +12432,10 @@ mod tests {
             0,
             "a hit with no event since opened the DLL"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         assert_eq!(
             lookup(&mut ws, &mut s, false),
             1,

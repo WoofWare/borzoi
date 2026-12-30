@@ -1,27 +1,12 @@
-//! F# *source name* recovery from ECMA-335 metadata against the real
-//! `MiniLibFs.dll`, read through `Ecma335Assembly::parse`.
+//! Check the names an F# program uses to refer to declarations in
+//! `MiniLibFs.dll`. For example, `[<CompiledName("RenamedAtIl")>]`
+//! changes the compiled name of a function called `renamed`. We expect
+//! the reader to keep `RenamedAtIl` in `name` and `renamed` in `source_name`.
 //!
-//! Two facts, both needed before the sema layer can resolve unqualified F#
-//! names (`printfn`, `List.map`) that the IL renames away:
+//! Modules can also have two names. The fixture's `Suffixed` module
+//! compiles to a class called `SuffixedModule`.
 //!
-//!   - **Member source name** — `[<CompiledName("RenamedAtIl")>] let renamed`
-//!     compiles to an IL method `RenamedAtIl` carrying
-//!     `[CompilationSourceName("renamed")]`. The projector keeps
-//!     `MethodLike::name = "RenamedAtIl"` (the IL/`CompiledName`, what the
-//!     differential compares) and surfaces `source_name = Some("renamed")`.
-//!
-//!   - **Module source name** — `[<CompilationRepresentation(ModuleSuffix)>]`
-//!     compiles `module Suffixed` to an IL class `SuffixedModule`; the
-//!     projector records `Entity::source_name = Some("Suffixed")` by stripping
-//!     the `"Module"` suffix (FSharp.Core's `List` ⇒ `ListModule` shape).
-//!
-//! These are absolute value pins. `assembly_diff` proves the Rust and FCS
-//! projections *agree* (FCS renders entities by `DisplayName` = source name,
-//! members by `CompiledName`), but agreement alone would survive both sides
-//! dropping the source name, so this file pins the concrete `Some`/`None`
-//! values.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Member, MethodLike, ModuleValue, ParamDefault,

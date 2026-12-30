@@ -1,34 +1,19 @@
-//! Differential-test currency for the assembly reader.
+//! Compare an assembly as read by Borzoi and by F# Compiler Service (FCS).
 //!
-//! Both sides of the diff (our Rust importer and FCS's via `tools/fcs-dump`)
-//! project to a shared [`NormalisedEntity`] tree. This normaliser elides
-//! volatile bits by default — assembly versions, custom-attribute blobs,
-//! member ordering.
-//! Specific tests can call the lower-level projectors when they want to pin
-//! one of those.
+//! Call [`normalise_view`] on the assembly and [`parse_fcs_dump`] on the
+//! JSON from `fcs-dump entities` for the same file. Both produce a
+//! [`NormalisedAssembly`]. You can compare those values directly because
+//! both readers sort the declarations and leave out details such as assembly
+//! versions and raw attribute bytes.
 //!
-//! Phase 1 has no real binary parsing on the Rust side and no entity
-//! support in `fcs-dump` yet. The harness is exercised by hand-built
-//! fixtures (both a Rust `Vec<Entity>` and the equivalent JSON) projecting
-//! to the same [`NormalisedEntity`] tree, end-to-end through the same code
-//! paths that phase 2 will plug a real backend into.
+//! Check the omissions returned by [`normalise_view`] too. For example, a
+//! missing F# signature can leave a union with no known cases. For tests
+//! that allow unknown argument counts, [`elide_declined_arg_groups`] lists
+//! the methods you need to check separately.
 //!
-//! The JSON shape this module accepts is the contract `fcs-dump` will be
-//! taught in phase 2:
-//!
-//! ```json
-//! {
-//!   "Assembly": "mscorlib",
-//!   "Entities": [
-//!     { "Fqn": "System.Object", "Kind": "Class", "Access": "Public",
-//!       "BaseType": null, "Interfaces": [], "Members": [
-//!         { "Kind": "Method", "Name": "Equals",
-//!           "Signature": "(System.Object) -> System.Boolean",
-//!           "Access": "Public", "Flags": ["instance", "virtual"] }
-//!       ], "NestedTypes": [] }
-//!   ]
-//! }
-//! ```
+//! Use [`debug_file`] to test how a client finds the right PDB for a build.
+
+pub mod debug_file;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,26 +25,22 @@ use crate::{
 };
 use serde::Deserialize;
 
-/// One assembly's worth of normalised entities. Equal trees mean "the two
-/// importers agree on the symbol surface of this DLL, modulo the volatile
-/// bits the normaliser elides".
+/// An assembly's declarations and implicit opens in the format used for
+/// comparisons with FCS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalisedAssembly {
     pub name: String,
-    /// The assembly-level `[<assembly: AutoOpen("path")>]` paths, in manifest
-    /// order — the implicit opens a reference brings into scope, and the order
-    /// they shadow each other in. Empty for an assembly that declares none.
+    /// The namespaces and modules this assembly implicitly opens, in order.
+    /// A later open can hide a name introduced by an earlier one.
     pub auto_opens: Vec<String>,
     pub entities: Vec<NormalisedEntity>,
 }
 
-/// A type, module, or other top-level definition, projected to flat
-/// strings so structural comparison is trivial.
+/// A type, module or other declaration, including any nested declarations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalisedEntity {
-    /// Fully-qualified name: `Namespace.Name` (no leading dot for the
-    /// global namespace, no backtick arity suffix — the type-argument
-    /// count is implied by `GenericParameters`).
+    /// The name qualified by its namespace. A nested type's enclosing types
+    /// are implicit in the tree. See [`Self::generic_parameters`] for the arity.
     pub fqn: String,
     pub kind: String,
     pub access: String,
@@ -70,38 +51,22 @@ pub struct NormalisedEntity {
     pub interfaces: Vec<String>,
     pub members: Vec<NormalisedMember>,
     pub nested_types: Vec<NormalisedEntity>,
-    /// `Some(rendering)` when the entity carries `[<Obsolete>]`. The
-    /// rendering is shaped so the four legal payload combinations are
-    /// visually distinct in failure output — see [`format_obsolete`].
+    /// The `Obsolete` attribute, if present. See [`format_obsolete`].
     pub obsolete: Option<String>,
-    /// `Some(rendering)` when the entity carries
-    /// `[<Experimental>]` (the .NET 8+
-    /// `System.Diagnostics.CodeAnalysis.ExperimentalAttribute`). The
-    /// rendering is shaped so the eight legal payload combinations are
-    /// visually distinct in failure output — see [`format_experimental`].
+    /// The `Experimental` attribute, if present. See [`format_experimental`].
     pub experimental: Option<String>,
-    /// `Some(rendering)` when the entity carries
-    /// `[System.Reflection.DefaultMemberAttribute(name)]`. The rendering
-    /// is `"[default-member: <name>]"` for a decoded name, or
-    /// `"[default-member]"` for the degraded `Unknown` case (see
-    /// [`format_default_member`]); the bracketed shape keeps it visually
-    /// distinct from other diff strings and from `obsolete` /
-    /// `experimental`.
+    /// The `DefaultMember` attribute, if present. See [`format_default_member`].
     pub default_member: Option<String>,
-    /// Sorted set of `[compiler-feature-required: <feature>]` renderings,
-    /// one per `[CompilerFeatureRequiredAttribute]` on the entity (the
-    /// attribute is `AllowMultiple = true`, so more than one can appear).
-    /// Empty when the entity carries none. See
-    /// [`format_compiler_feature_required`].
+    /// The distinct compiler features this declaration requires.
+    /// See [`format_compiler_feature_required`].
     pub compiler_feature_required: BTreeSet<String>,
-    /// The case names a referencing assembly can use, in declaration order:
-    /// `Some` for an F# union (empty when its representation is `private` or
-    /// `internal`), `None` for anything else. Our side's
-    /// [`UnionCases::Unknowable`] also renders `None`, so a union whose cases we
-    /// failed to recover diverges from FCS rather than passing as agreement.
+    /// The union cases visible to another assembly, in declaration order.
+    /// A private or internal representation gives an empty list. `None` means
+    /// the declaration isn't a union or the reader couldn't recover its cases.
     pub union_cases: Option<Vec<String>>,
 }
 
+/// The details of one member that both readers can compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalisedMember {
     pub kind: String,
@@ -121,23 +86,18 @@ pub struct NormalisedMember {
     /// methods only (the other [`Member`] kinds don't yet carry a
     /// projected `experimental` field on the Rust side).
     pub experimental: Option<String>,
-    /// A property's **getter** accessibility, which [`Self::access`] (the join
-    /// of both accessors) cannot show; `None` for a write-only property and for
-    /// every other member kind.
+    /// Who can read this property. [`Self::access`] takes both accessors into
+    /// account, so it can be broader. `None` for write-only properties and
+    /// other kinds of members.
     pub getter_access: Option<String>,
-    /// A method's F# argument-group count as a caller writes it. `None` on our
-    /// side is a *decline* ([`MethodLike::arg_group_count`] unknown), which
-    /// [`elide_declined_arg_groups`] reconciles before comparison; `None` on the
-    /// FCS side only for non-methods.
+    /// Number of F# argument groups. For example, `f x y` has two and
+    /// `f (x, y)` has one. `None` for a non-method or a method whose count
+    /// the reader couldn't determine. See [`elide_declined_arg_groups`].
     pub arg_groups: Option<usize>,
 }
 
-/// One generic-parameter declaration, projected to strings so the diff is
-/// stable across the two projectors. `declaration` carries the variance
-/// prefix + typar name (`out T`, `in U`, or plain `T`); `constraints` is a
-/// sorted set so a different on-the-wire order doesn't cause a spurious
-/// diff. Order *within* a parent's parameter list is positional (typar
-/// index), so the surrounding `Vec` preserves declaration order.
+/// One generic parameter. The declaration includes the variance, for example
+/// `out T`. Parameter order matters, but constraint order doesn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalisedGenericParameter {
     pub declaration: String,
@@ -148,14 +108,12 @@ pub struct NormalisedGenericParameter {
 // The reader's own model
 // ============================================================================
 
-/// The custom-attribute `Value` blobs that the parse `view` keeps on the
-/// type `namespace.name`, in row order. It is for a test
-/// that must see which attribute rows the reader kept, which the projection
-/// does not show.
+/// Return the raw attribute values the reader kept for `namespace.name`,
+/// in metadata order.
 ///
 /// # Panics
 ///
-/// If `view` declares no type of that name, or more than one.
+/// Panics if no type or more than one type has that name.
 pub fn type_attribute_blobs<'a>(
     view: &'a crate::Ecma335Assembly,
     namespace: &str,
@@ -173,9 +131,7 @@ pub fn type_attribute_blobs<'a>(
     ty.attributes.iter().map(|a| a.blob.bytes()).collect()
 }
 
-/// The custom-attribute `Value` blobs that the parse `view` keeps on its
-/// assembly, in row order. It is for a test that must see which attribute
-/// rows the reader kept, which the projection does not show.
+/// Return the raw assembly-level attribute values in metadata order.
 pub fn assembly_attribute_blobs(view: &crate::Ecma335Assembly) -> Vec<&[u8]> {
     view.image()
         .assembly_attributes
@@ -184,21 +140,18 @@ pub fn assembly_attribute_blobs(view: &crate::Ecma335Assembly) -> Vec<&[u8]> {
         .collect()
 }
 
-/// The `Culture` of the parse `view`'s `Assembly` row, empty for a
-/// culture-neutral assembly, or `None` for a module with no `Assembly` row.
-/// It is for a test that compares a whole manifest identity, whose culture
-/// [`crate::AssemblyIdentity`] does not carry.
+/// Read the culture from the manifest. A neutral culture gives `Some("")`.
+/// A module with no assembly row gives `None`.
 pub fn manifest_culture(view: &crate::Ecma335Assembly) -> Option<&str> {
     view.image().assembly.as_ref().map(|a| a.culture.as_str())
 }
 
-/// The bytes of the buffer that every attribute blob of the parse `view`
-/// shares: the union of the `#Blob` heap ranges of the attributes the image
-/// holds. It is for a test that must see which blobs a parse kept.
+/// Copy the buffer the reader keeps for attribute values. Overlapping
+/// regions of the metadata count only once.
 ///
 /// # Panics
 ///
-/// If the image holds no assembly or type attribute to reach the buffer by.
+/// Panics if the image has no assembly or type attribute.
 pub fn held_attribute_bytes(view: &crate::Ecma335Assembly) -> Vec<u8> {
     let image = view.image();
     let attribute = image
@@ -210,13 +163,25 @@ pub fn held_attribute_bytes(view: &crate::Ecma335Assembly) -> Vec<u8> {
     attribute.blob.union().buffer().clone()
 }
 
+/// How much of [`parse_copy_budget`] the reader used when it copied or
+/// decoded data from the metadata heaps and embedded resources.
+pub fn parse_charged_bytes(view: &crate::Ecma335Assembly) -> usize {
+    view.image().charged_bytes
+}
+
+/// How many bytes the reader can copy or decode from metadata heaps and
+/// embedded resources before rejecting a file of `file_len` bytes.
+pub fn parse_copy_budget(file_len: usize) -> usize {
+    crate::reader::copy_budget(file_len)
+}
+
 // ============================================================================
 // Rust-side projection: Vec<Entity> -> NormalisedAssembly
 // ============================================================================
 
-/// Normalise a hand-built entity list. It carries no assembly-level facts, so
-/// [`NormalisedAssembly::auto_opens`] is empty; a real assembly goes through
-/// [`normalise_view`], which reads them.
+/// Prepare a list of declarations for comparison with FCS. A hand-built
+/// list has no assembly-level attributes, so [`NormalisedAssembly::auto_opens`]
+/// will be empty. Use [`normalise_view`] when you have an assembly.
 pub fn normalise_entities(assembly_name: &str, entities: &[Entity]) -> NormalisedAssembly {
     let mut entities: Vec<_> = entities.iter().map(normalise_entity).collect();
     sort_entities(&mut entities);
@@ -227,11 +192,9 @@ pub fn normalise_entities(assembly_name: &str, entities: &[Entity]) -> Normalise
     }
 }
 
-/// Normalise a real assembly: its entities and its assembly-level facts,
-/// together with what the projection degraded. The skips are returned rather
-/// than dropped because a skipped F# overlay changes the projected tree (cases
-/// unknowable, members un-renamed) without failing, and a differential that
-/// does not look at them cannot tell a degraded projection from a faithful one.
+/// Read declarations and implicit opens for comparison with FCS. The
+/// second result reports omitted types and missing F# information.
+/// Check it even when the two sets of declarations agree.
 pub fn normalise_view(
     view: &impl EcmaView,
 ) -> Result<(NormalisedAssembly, AssemblyProjectionSkips), ImportError> {
@@ -243,8 +206,8 @@ pub fn normalise_view(
     Ok((normalised, skips))
 }
 
-/// One method whose argument-group count our projection declined (`None`)
-/// where FCS knows it. See [`elide_declined_arg_groups`].
+/// A method for which FCS knows the argument group count and Borzoi
+/// doesn't. See [`elide_declined_arg_groups`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DeclinedArgGroups {
     /// The declaring entity's dotted path (nested entities joined by `.`).
@@ -252,21 +215,17 @@ pub struct DeclinedArgGroups {
     /// The declaring entity's normalised kind string (`"Class"`,
     /// `"auto_open Module"`, …).
     pub entity_kind: String,
-    /// `name signature` of the declining method.
+    /// The method name followed by its signature.
     pub member: String,
 }
 
-/// Reconcile the one fact our projection may decline: a method's argument-group
-/// count. The contract is *certain implies exact* — where we commit a count,
-/// FCS must agree, and the whole-tree comparison checks that unchanged — so
-/// wherever we declined, FCS's count is elided too, and each such site is
-/// returned so the caller can hold the declines to an obligation (an F#
-/// assembly's module members must commit; a C# assembly's every method must).
-/// No decline is absorbed silently: the caller is handed the list.
+/// Remove FCS's count on each matching method where Borzoi couldn't
+/// determine the number of argument groups. Return those methods so the test
+/// can check which omissions it allows. For example, a C# assembly should
+/// have none.
 ///
-/// Walks both trees pairwise, entity by matching `fqn` and member by matching
-/// `(kind, name, signature)`; where the shapes already differ the trees are
-/// left as they are, since the comparison fails there regardless.
+/// Known counts stay in the comparison. Declarations that differ in name,
+/// kind or signature still fail the ordinary comparison.
 pub fn elide_declined_arg_groups(
     ours: &NormalisedAssembly,
     fcs: &mut NormalisedAssembly,
@@ -329,14 +288,16 @@ fn normalise_entity(e: &Entity) -> NormalisedEntity {
     };
     sort_entities(&mut nested);
     NormalisedEntity {
-        // fcs-dump renders an entity by its F# `DisplayName` (the source name),
-        // so a module-suffix entity (`ListModule`) must be compared as `List`.
-        // For every non-suffixed entity `source_name` is `None` and this is the
-        // plain IL name, matching `DisplayName` there too.
+        // Compare the F# name used by fcs-dump. For example, the module
+        // compiled as ListModule appears as List in F#.
         fqn: fqn(&e.namespace, e.source_name.as_deref().unwrap_or(&e.name)),
         kind: format_entity_kind(e),
         access: access_str(e.access).into(),
-        generic_parameters: e.generic_parameters.iter().map(normalise_typar).collect(),
+        generic_parameters: e
+            .generic_parameters
+            .iter()
+            .map(normalise_type_parameter)
+            .collect(),
         base_type: e.base_type.as_ref().map(render_type),
         interfaces: e.interfaces.iter().map(render_type).collect(),
         members,
@@ -356,7 +317,7 @@ fn normalise_entity(e: &Entity) -> NormalisedEntity {
     }
 }
 
-fn normalise_typar(p: &TypeParameter) -> NormalisedGenericParameter {
+fn normalise_type_parameter(p: &TypeParameter) -> NormalisedGenericParameter {
     let declaration = match p.variance {
         Variance::Invariant => p.name.clone(),
         Variance::Covariant => format!("out {}", p.name),
@@ -387,12 +348,8 @@ fn normalise_typar(p: &TypeParameter) -> NormalisedGenericParameter {
         // exact token.
         constraints.insert("allows ref struct".into());
     }
-    // Nullable state is emitted as an additive token (phase 4m.1). Roslyn
-    // emits `notnull` and `class?` as the C# user-facing constraint
-    // names; the diff borrows them so a reader recognises the source
-    // intent. `Oblivious` is the pre-C#8 default and contributes no
-    // token — matching FCS's `ILGenericParameter` surface on assemblies
-    // that were compiled without the nullable feature.
+    // Use the C# names for these constraints. Assemblies built without
+    // nullable annotations contribute no extra token on either side.
     match p.nullability {
         Nullability::Oblivious => {}
         Nullability::NotAnnotated => {
@@ -641,7 +598,11 @@ fn normalise_method(m: &MethodLike) -> NormalisedMember {
         signature: render_signature(&m.signature),
         access: access_str(m.access).into(),
         flags,
-        generic_parameters: m.generic_parameters.iter().map(normalise_typar).collect(),
+        generic_parameters: m
+            .generic_parameters
+            .iter()
+            .map(normalise_type_parameter)
+            .collect(),
         obsolete: m.obsolete.as_ref().map(format_obsolete),
         experimental: m.experimental.as_ref().map(format_experimental),
         getter_access: None,
@@ -747,14 +708,9 @@ fn format_entity_kind(e: &Entity) -> String {
     prefix
 }
 
-/// Render an [`Obsolete`] for the diff harness. Both projectors emit
-/// this exact string, so a mismatch shows up as a one-line diff in
-/// failure output rather than two structs to eyeball-compare.
-///
-/// - `Obsolete { message: None, is_error: false }`        → `"[obsolete]"`
-/// - `Obsolete { message: Some(m), is_error: false }`     → `"[obsolete: m]"`
-/// - `Obsolete { message: None, is_error: true }`         → `"[obsolete error]"`
-/// - `Obsolete { message: Some(m), is_error: true }`      → `"[obsolete error: m]"`
+/// Render the `Obsolete` attribute as `fcs-dump` does, including the
+/// optional message and whether using the declaration is an error.
+/// For example, `[obsolete error: Use NewApi]`.
 pub fn format_obsolete(o: &Obsolete) -> String {
     match (o.is_error, o.message.as_deref()) {
         (false, None) => "[obsolete]".to_string(),
@@ -764,19 +720,8 @@ pub fn format_obsolete(o: &Obsolete) -> String {
     }
 }
 
-/// Render a [`DefaultMember`] for the diff harness. Mirrors
-/// [`format_obsolete`]: both projectors emit this exact string so a
-/// mismatch is a one-line diff in failure output. The bracketed prefix
-/// keeps it visually distinct from `obsolete` / `experimental` and from
-/// member-signature strings.
-///
-/// - [`DefaultMember::Named`] → `[default-member: <name>]`.
-/// - [`DefaultMember::Unknown`] → `[default-member]` (the degraded
-///   shape, mirroring `[obsolete]`). The importer doesn't yet produce
-///   `Unknown` — it refuses loud on those payloads — but the rendering
-///   is defined now so a future relaxation doesn't have to invent it
-///   (and so `fcs-dump`'s `tryFormatDefaultMember` has a fixed target to
-///   mirror when that lands).
+/// Render the default member as `[default-member: Item]` for a member
+/// named `Item`, or `[default-member]` if the name is unknown.
 pub fn format_default_member(d: &DefaultMember) -> String {
     match d {
         DefaultMember::Named(name) => format!("[default-member: {name}]"),
@@ -784,14 +729,8 @@ pub fn format_default_member(d: &DefaultMember) -> String {
     }
 }
 
-/// Render an [`Experimental`] for the diff harness. Mirrors
-/// [`format_obsolete`]: both projectors emit this exact string so a
-/// mismatch is a one-line diff in failure output.
-///
-/// The shape is `[experimental]` for the all-`None` (degraded) case and
-/// `[experimental k1=v1, k2=v2]` otherwise, where keys appear in fixed
-/// order — `id`, `url`, `message` — so two different orderings can't
-/// produce a spurious diff.
+/// Render `[experimental]` with any available `id`, `url` and `message`,
+/// in that order. For example, `[experimental id=FS001]`.
 pub fn format_experimental(e: &Experimental) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(id) = &e.diagnostic_id {
@@ -810,17 +749,8 @@ pub fn format_experimental(e: &Experimental) -> String {
     }
 }
 
-/// Render a [`CompilerFeatureRequired`] for the diff harness. Mirrors
-/// [`format_obsolete`] / [`format_default_member`]: both projectors emit
-/// this exact string so a mismatch is a one-line diff in failure output.
-///
-/// Shape: `[compiler-feature-required: <feature>]`, with ` (optional)`
-/// appended when `IsOptional = true`. The bracketed prefix keeps it
-/// visually distinct from the plain flag tokens (`static`, `required`, …)
-/// it sits alongside in a member's `flags` set, and from the entity's
-/// dedicated `compiler_feature_required` set. `AllowMultiple = true` on the
-/// attribute means a position can carry several gates; each renders to its
-/// own string and they fold into a set, where ordering is irrelevant.
+/// Render one required compiler feature. For example, an optional feature
+/// named `X` gives `[compiler-feature-required: X (optional)]`.
 pub fn format_compiler_feature_required(g: &CompilerFeatureRequired) -> String {
     if g.is_optional {
         format!("[compiler-feature-required: {} (optional)]", g.feature)
@@ -856,38 +786,18 @@ fn access_str(a: Access) -> &'static str {
     }
 }
 
-/// Render a [`TypeRef`] to a stable string. Format is hand-tuned to read
-/// naturally in test failure output:
-///
-/// - primitives → the ECMA-335 primitive name (`System.Int32`, `System.Boolean`)
-/// - named types → `Namespace.Name` with `<T, U>` for generic args
-/// - generic vars → `!T0` (type) / `!!M0` (method), matching ildasm
-/// - arrays → `T[]` for rank 1, `T[,]` for higher
-/// - byref → `T&`, and a read-only byref (`in`/`ref readonly`) → `readonly T&`
-///
-/// Phase 4m.3: generic args and array elements are [`NullableType`]
-/// wrappers, so each inner position renders as `<element-type><suffix>`
-/// — `System.Collections.Generic.List<System.String?>` for
-/// `List<string?>`. The outer position's suffix is still applied by the
-/// per-position renderers (`render_parameter`, `render_field`, ...) from
-/// the structural `nullability` field.
+/// Render a type for comparison with `fcs-dump`. For example, `List<string?>`
+/// becomes `System.Collections.Generic.List<System.String?>`. The caller
+/// adds any nullability suffix for the outermost type.
 fn render_type(t: &TypeRef) -> String {
     render_type_inner(t, Nullable::Shown)
 }
 
-/// [`render_type`] for a *generic-parameter constraint*, which renders with
-/// nullability **elided** at every depth.
-///
-/// Not a modelling gap on our side — the projector decodes a constraint row's
-/// `[Nullable]` and carries the result (`tests/projector_generic_nullability.rs`
-/// pins it against real Roslyn output). It is the *shared currency* that cannot
-/// express it: FCS's IL surface hands `ILGenericParameterDef.Constraints` over
-/// as bare `ILTypes` with no per-constraint custom attributes attached, so
-/// `fcs-dump` has nothing to read a suffix from and always renders the bare
-/// type. Emitting our suffix here would fail every diff over an assembly with an
-/// annotated constraint for a reason that is not a divergence, so the token
-/// elides it — like every other detail one side cannot see.
+/// Render a constraint type without nullability annotations at any depth.
 fn render_constraint_type(t: &TypeRef) -> String {
+    // FCS exposes the constraint types without the attributes we need to
+    // read nullability. Test those attributes directly in
+    // tests/all/projector_generic_nullability.rs.
     render_type_inner(t, Nullable::Elided)
 }
 
@@ -1022,23 +932,15 @@ fn render_parameter(p: &Parameter) -> String {
     }
     s.push_str(&render_type(&p.ty));
     s.push_str(nullability_suffix(p.nullability));
-    // Any optional/default parameter (F# `?x` or a .NET optional) renders as
-    // `T = ?` — the same shape FCS's `IsOptionalArg` produces in fcs-dump, so
-    // the diff stays byte-identical across the `has_default` → `ParamDefault`
-    // model change (which the human formatter, not this normaliser, consumes).
+    // fcs-dump shows that an argument is optional but leaves out its value.
     if p.default != ParamDefault::None {
         s.push_str(" = ?");
     }
     s
 }
 
-/// Embed [`Nullability`] state inline with a type rendering (phase 4m.2):
-/// `!` for `NotAnnotated`, `?` for `Annotated`, empty for `Oblivious`. The
-/// suffix sits directly after the type — `System.String?`, `System.Int32`
-/// (no suffix — value types stay oblivious), `System.String!` — so a
-/// reader recognises the C# `T?` / `notnull` shape. Both projectors emit
-/// the same suffix so the diff oracle compares position nullability as a
-/// suffix on the rendered type string.
+/// Append `?` or `!` to show whether the type accepts nulls. Omit the
+/// suffix when the compiler supplied no annotation.
 fn nullability_suffix(n: Nullability) -> &'static str {
     match n {
         Nullability::Oblivious => "",
@@ -1051,10 +953,19 @@ fn nullability_suffix(n: Nullability) -> &'static str {
 // FCS-side projection: JSON -> NormalisedAssembly
 // ============================================================================
 //
-// The JSON shape is contracted here, ahead of `fcs-dump`'s entity emitter.
-// Phase 2 teaches the tool to produce this format; for now, tests
-// hand-build small JSON literals.
-
+/// Read the JSON from `fcs-dump entities` and sort the declarations for
+/// comparison with [`normalise_view`].
+///
+/// ```
+/// use borzoi_assembly::test_support::{normalise_entities, parse_fcs_dump};
+///
+/// let json = r#"{"Assembly":"Empty","Entities":[]}"#;
+/// assert_eq!(parse_fcs_dump(json), normalise_entities("Empty", &[]));
+/// ```
+///
+/// # Panics
+///
+/// Panics if the input doesn't match the expected JSON format.
 pub fn parse_fcs_dump(json: &str) -> NormalisedAssembly {
     let dump: FcsDump = serde_json::from_str(json).expect("fcs-dump JSON shape");
     let mut entities: Vec<_> = dump.entities.into_iter().map(json_to_entity).collect();
@@ -1066,33 +977,19 @@ pub fn parse_fcs_dump(json: &str) -> NormalisedAssembly {
     }
 }
 
-/// Key for [`fcs_abbreviation_targets`]: an abbreviation's fully-qualified name
-/// paired with its generic arity. Both halves are load-bearing:
-///
-/// - The FQN has the *container path threaded back in* (see below), so a
-///   module-nested abbreviation keys by its whole path and two same-named
-///   aliases in different containers do not collide.
-/// - The arity distinguishes the legal pair `type Alias = int` /
-///   `type Alias<'T> = 'T list`, which `fcs-dump` emits under the **same** `Fqn`
-///   but with different `GenericParameters`. A name-only key would let one
-///   overwrite the other's target — and since a generic alias' target is often a
-///   declined `None`, that would replace a renderable `Some` with a `None` the
-///   differential then asserts nothing about.
+/// A type abbreviation's full path and number of type parameters.
+/// For example, `Alias` and `Alias<'T>` can share a name in a module,
+/// so the path alone can't distinguish them.
 pub type AbbreviationKey = (String, usize);
 
-/// Extract every abbreviation entity's rendered immediate-logical target from a
-/// `fcs-dump entities` JSON dump, keyed by [`AbbreviationKey`]. The value is
-/// `Some(target)` when `fcs-dump` rendered one and `None` when it *declined* (a
-/// structural/generic-instantiation shape the oracle does not yet model — see
-/// `renderAbbreviationTargetLogical`), which mirrors the Rust decoder's own
-/// fail-closed `None`. Nested entities are walked too, since a module-nested
-/// abbreviation is a descendant entity.
+/// Read the type each abbreviation names directly, including abbreviations
+/// in nested modules. `None` means `fcs-dump` couldn't render the target.
+/// Compare the result with [`our_abbreviation_targets`]. The ordinary
+/// [`parse_fcs_dump`] comparison leaves out these targets.
 ///
-/// This is a *separate extraction* from [`parse_fcs_dump`] on purpose: the
-/// whole-tree [`NormalisedEntity`] comparison elides the target (an FCS-`Some` /
-/// our-`None` asymmetry would otherwise break every diff before the decoder
-/// lands), so the abbreviation-target differential reads the target through this
-/// dedicated path instead.
+/// # Panics
+///
+/// Panics if the input doesn't match the expected `fcs-dump entities` JSON.
 pub fn fcs_abbreviation_targets(json: &str) -> BTreeMap<AbbreviationKey, Option<String>> {
     fn walk(prefix: &str, e: &FcsEntity, out: &mut BTreeMap<AbbreviationKey, Option<String>>) {
         // `fcs-dump`'s `Fqn` is namespace-qualified for a top-level entity but
@@ -1140,12 +1037,9 @@ fn strip_backtick_arity(s: &str) -> &str {
     }
 }
 
-/// Render an owned [`AbbreviationTarget`] into the canonical string the
-/// differential compares against `fcs-dump`'s `renderAbbreviationTargetLogical`.
-/// The ccu is stored for sema but is **not** rendered — a same-assembly target
-/// renders path-only, exactly as FCS does. The structural forms are
-/// precedence-explicit (parenthesised tuples, a parenthesised function domain) so
-/// the string is unambiguous.
+/// Format a type abbreviation's target in the form `fcs-dump` uses.
+/// The result omits the assembly name and includes parentheses where
+/// needed to distinguish tuples and function types.
 pub fn render_abbreviation_target(t: &AbbreviationTarget) -> String {
     match t {
         AbbreviationTarget::Named { path, args, .. } => {
@@ -1197,15 +1091,9 @@ pub fn render_abbreviation_target(t: &AbbreviationTarget) -> String {
     }
 }
 
-/// The Rust-side twin of [`fcs_abbreviation_targets`]: every
-/// [`EntityKind::Abbreviation`] marker's decoded target, keyed by the same
-/// [`AbbreviationKey`] `(fully-qualified name, generic arity)` so the two maps
-/// compare directly. The value is `Some(rendered)` when the decoder produced a
-/// target and `None` when it declined — mirroring the FCS side's `null`.
-///
-/// Keyed identically to the FCS walk: a top-level marker by its
-/// namespace-qualified name, a nested marker by its container prefix threaded
-/// back in (a nested [`Entity`] carries an empty namespace of its own).
+/// Collect abbreviation targets from Borzoi's declarations for comparison
+/// with [`fcs_abbreviation_targets`]. An entry with `None` means the reader
+/// found the abbreviation but couldn't decode its target.
 pub fn our_abbreviation_targets(entities: &[Entity]) -> BTreeMap<AbbreviationKey, Option<String>> {
     fn walk(prefix: &str, e: &Entity, out: &mut BTreeMap<AbbreviationKey, Option<String>>) {
         let name = e.source_name.as_deref().unwrap_or(&e.name);
@@ -1245,7 +1133,7 @@ fn json_to_entity(j: FcsEntity) -> NormalisedEntity {
         generic_parameters: j
             .generic_parameters
             .into_iter()
-            .map(json_to_typar)
+            .map(json_to_type_parameter)
             .collect(),
         base_type: j.base_type,
         interfaces: j.interfaces,
@@ -1269,7 +1157,7 @@ fn json_to_member(j: FcsMember) -> NormalisedMember {
         generic_parameters: j
             .generic_parameters
             .into_iter()
-            .map(json_to_typar)
+            .map(json_to_type_parameter)
             .collect(),
         obsolete: j.obsolete,
         experimental: j.experimental,
@@ -1278,7 +1166,7 @@ fn json_to_member(j: FcsMember) -> NormalisedMember {
     }
 }
 
-fn json_to_typar(j: FcsGenericParameter) -> NormalisedGenericParameter {
+fn json_to_type_parameter(j: FcsGenericParameter) -> NormalisedGenericParameter {
     NormalisedGenericParameter {
         declaration: j.declaration,
         constraints: j.constraints.into_iter().collect(),
@@ -1542,7 +1430,7 @@ mod tests {
             allows_ref_struct: true,
             ..bare_typar()
         };
-        let n = normalise_typar(&p);
+        let n = normalise_type_parameter(&p);
         assert!(
             n.constraints.contains("allows ref struct"),
             "the AllowByRefLike bit must surface as the `allows ref struct` token, got {:?}",
@@ -1554,7 +1442,7 @@ mod tests {
 
     #[test]
     fn no_allows_ref_struct_token_when_bit_clear() {
-        let n = normalise_typar(&bare_typar());
+        let n = normalise_type_parameter(&bare_typar());
         assert!(!n.constraints.contains("allows ref struct"));
         assert!(n.constraints.is_empty());
     }

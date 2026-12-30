@@ -1,49 +1,48 @@
-//! Hostile values of an MSBuild property or of item metadata
-//! ([`Kind::PropertyValue`]).
+//! Generate MSBuild property values and item metadata ([`Kind::PropertyValue`]).
 //!
-//! A value is a template over the *plain* value the harness would have
-//! written (`true` for a boolean property, `Demo` for a name), so a hostile
-//! value still begins as the property's grammar expects and a reader that
-//! checks only a prefix is caught.
+//! Use [`Value::render`] to vary the value your test would normally write.
+//! For example, a template can append text to `true` to check whether a
+//! reader accepts the word without checking the rest of the input.
+//! Check [`Value::write`] to see whether to restore the original value
+//! later in the project.
 //!
-//! A value used as a file name or a path is also drawn from the name
-//! alphabet ([`super::name::as_text`]); a harness that sets such a property
-//! declares both kinds.
+//! If a property contains a file name or path, also try the names from
+//! [`super::name::as_text`] and declare both kinds in the census.
 
 use std::sync::OnceLock;
 
 use super::{Alphabet, Dimension, Entry, Kind};
 
-/// The text of a value.
+/// How to produce a property or metadata value from the original text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Text {
-    /// This text, each `{}` standing for the plain value.
+    /// Replace every `{}` in the template with the original text.
     Template(&'static str),
-    /// The plain value, then this text this many times.
+    /// Append a string to the original text the specified number of times.
     Repeat(&'static str, usize),
 }
 
-/// When the value is written.
+/// Whether the project sets the property again later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Write {
-    /// It is the property's last write.
+    /// Leave this value in effect.
     Final,
-    /// A later write puts the plain value back: whatever read the property
-    /// in between has used the hostile one.
+    /// Restore the original value later. A read between the two assignments
+    /// still sees the modified value.
     ThenPlain,
 }
 
-/// A hostile value.
+/// A template and the sequence of assignments the test should make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Value {
-    /// The text.
+    /// How to vary the original text.
     pub text: Text,
-    /// When it is written.
+    /// Whether to follow this assignment with the original value.
     pub write: Write,
 }
 
 impl Value {
-    /// The value's text, for a property whose plain value is `plain`.
+    /// Returns the modified text for a property whose original value is `plain`.
     pub fn render(&self, plain: &str) -> String {
         match self.text {
             Text::Template(template) => template.replace("{}", plain),
@@ -508,7 +507,7 @@ const TABLE: &[(Dimension, Value, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile property values.
+/// All property and metadata templates to try.
 pub fn alphabet() -> &'static Alphabet<Value> {
     static ALPHABET: OnceLock<Alphabet<Value>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -531,8 +530,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The alphabet is the table, row for row, and the table has a row of
-    /// every dimension of the kind.
+    /// Check the order and contents of the table as well as coverage of
+    /// every property dimension.
     #[test]
     fn the_alphabet_covers_every_value_dimension() {
         let alphabet = alphabet();
@@ -547,9 +546,8 @@ mod tests {
         assert_eq!(covered, Kind::PropertyValue.dimensions().collect());
     }
 
-    /// [`Value::render`], spelt another way: the template's pieces between
-    /// its `{}`s joined by the plain value; the plain value, then the unit
-    /// `n` times.
+    /// Reference model for [`Value::render`]. Split templates at `{}` and
+    /// join the parts with the original value.
     fn model(value: &Value, plain: &str) -> String {
         match value.text {
             Text::Template(template) => template.split("{}").collect::<Vec<_>>().join(plain),
@@ -557,13 +555,12 @@ mod tests {
         }
     }
 
-    /// Plain values: none, a word, and ones holding the text of a
-    /// placeholder, which a render that substitutes into the plain value
-    /// would expand (`a{}b`; `{}` alone is its own expansion).
+    /// Include a value like `a{}b` to detect repeated substitution.
+    /// Replacing `{}` inside the original value would change the result.
     const PLAINS: &[&str] = &["", "Demo", "{}", "a{}b", "a;b"];
 
     #[test]
-    fn a_value_renders_around_the_plain_one() {
+    fn rendering_substitutes_the_original_value_once_per_placeholder() {
         // Templates holding no `{}`, one at each end, and two, apart and
         // together.
         let templates = [
@@ -621,29 +618,18 @@ mod tests {
         );
     }
 
-    /// The phrase an option row's reason carries when fsc reads no option in
-    /// its value.
+    /// Phrase indicating that the compiler reads no option in this example.
     const READS_NONE: &str = "fsc reads no option here";
 
-    /// The one-character option names the model knows, for a slash
-    /// spelling that only an option's name makes one.
+    /// The single-letter option names this model recognises after `/`.
     const KNOWN_NAMES: &[&str] = &["o"];
 
-    /// Whether fsc reads an option in `text`, written into a response file:
-    /// MSBuild decodes each `%XX` to the one character of that code
-    /// (`EscapingUtilities.UnescapeAll`); fsc reads the file with
-    /// `StreamReader.ReadLine`, which splits at CR, LF and CRLF alone, and
-    /// trims each line (`ResponseFile.parseFile` in `CompilerOptions.fs`).
-    /// A line that starts with `-` is an option, or an unknown one fsc
-    /// refuses, never a source. A line that starts with `/` is an option
-    /// when it holds no later `/` (`isSlashOpt`); otherwise only when it
-    /// names a known option with `:` third (`parseOption`'s `option[2] =
-    /// ':'` arm), since a name no option has falls through to
-    /// `collectOtherArgument`, which `isSlashOpt` alone decides. The model
-    /// knows the names in [`KNOWN_NAMES`] only, so it is held to the table's
-    /// values, not to every text. Rust's `trim` and .NET's agree on NEL and
-    /// U+2028, both white space to each.
+    /// Predicts whether the F# compiler will read an option from a response
+    /// file containing `text`. This model covers the examples in the table
+    /// and recognises only the option names in [`KNOWN_NAMES`].
     fn fsc_reads_an_option(text: &str) -> bool {
+        // MSBuild's EscapingUtilities.UnescapeAll decodes each %XX
+        // as the character with that code.
         let chars: Vec<char> = text.chars().collect();
         let mut decoded = String::with_capacity(text.len());
         let mut i = 0;
@@ -660,6 +646,9 @@ mod tests {
                 }
             }
         }
+        // ResponseFile.parseFile uses StreamReader.ReadLine (CR,
+        // LF and CRLF), then trims each line. Rust and .NET both
+        // trim NEL and U+2028 even though neither splits there.
         decoded
             .replace("\r\n", "\n")
             .split(['\r', '\n'])
@@ -671,6 +660,9 @@ mod tests {
                 let Some(rest) = line.strip_prefix('/') else {
                     return false;
                 };
+                // isSlashOpt accepts a leading slash with no later
+                // slash. With a second slash, parseOption recognises
+                // a known single-letter option followed by a colon.
                 !rest.contains('/')
                     || rest
                         .split_once(':')
@@ -678,10 +670,10 @@ mod tests {
             })
     }
 
-    /// Each option row's reason says whether fsc reads an option in its
-    /// value, behind a plain value that is not one.
+    /// Compare each entry's description with the compiler model, both
+    /// for an empty property and for a property whose value is `Demo`.
     #[test]
-    fn an_option_rows_reason_says_whether_fsc_reads_one() {
+    fn option_descriptions_agree_with_the_compiler_model() {
         for e in alphabet().entries() {
             if !matches!(
                 e.dimension,

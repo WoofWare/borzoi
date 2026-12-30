@@ -1,48 +1,42 @@
-//! A mutation run's exact manifest: one line per mutant cargo-mutants graded,
-//! keyed by the mutant and valued by its verdict.
+//! Compare the outcome of each mutation test with its recorded result.
 //!
-//! `tools/mutants/inner.sh` runs cargo-mutants over one set of
-//! `tools/mutants/sets.tsv` inside the sandbox; the `mutants-manifest` binary
-//! then reads its `outcomes.json` through [`parse_outcomes`], turns it into a
-//! [`Manifest`] with [`manifest_items`], and checks it against
-//! `tools/mutants/manifests/<set>.txt`.
+//! A mutant is a copy of the program with one change. For example, a mutant
+//! might replace the body of `VersionRange::satisfies` with `true`. A test
+//! that expects a version outside the range to fail should catch that mutant.
 //!
-//! # Keys
+//! `tools/mutants/inner.sh` runs cargo-mutants in a sandbox for one set from
+//! `tools/mutants/sets.tsv`. After the run, `mutants-manifest` reads the
+//! results with [`parse_outcomes`] and uses [`manifest_items`] to build
+//! the manifest for `tools/mutants/manifests/<set>.txt`.
 //!
-//! A key is cargo-mutants' name for the mutant with the line and column taken
-//! out (`crates/nuget/src/range.rs: replace VersionRange::satisfies -> bool
-//! with true`), so an edit elsewhere in the file moves no key. Two mutants that
-//! still share a name — one operator deleted at two places in one function —
-//! are told apart by a ` #<n>` suffix numbering them in source order, the
-//! first unnumbered.
+//! # Identifying a mutant
 //!
-//! # Verdicts
+//! A manifest key contains the source path and the description of the change.
+//! Inserting a line above a function leaves the key unchanged. If two changes
+//! have the same description in the same file, [`keys`] numbers them in
+//! source order, leaving the first unnumbered.
 //!
-//! `caught`, `missed`, `timeout` and `unviable` are cargo-mutants' own. A
-//! missed mutant listed in `tools/mutants/equivalent.tsv` is
-//! `equivalent: <reason>` instead: a mutation no test can observe, with the
-//! argument for why. A row names its mutant by key *and* by site, a
-//! fingerprint of the whole function the mutation sits in and of where in it
-//! the mutation starts ([`site_of`]): a key's ` #<n>` moves to another mutant
-//! when one with the same description is added before it, and an edit to the
-//! function, its signature included, may make the mutation observable;
-//! neither may leave the row standing. A row whose
-//! key has another site now, whose mutant this run did not miss, or that names
-//! no mutant at all is stale and fails the run, printing the site the key has
-//! now.
+//! # When a test can't detect a change
 //!
-//! # Scope
+//! A mutant that passes every test normally gets the verdict `missed`.
+//! If no test could distinguish the mutant from the original program,
+//! document why in `tools/mutants/equivalent.tsv`. The verdict then becomes
+//! `equivalent: <reason>`.
 //!
-//! What the run graded with is part of the manifest too: `scope: package`,
-//! `scope: files` and one `scope: skip <filter>` entry per test filter the set
-//! skips, valued by its reason. So a change to which tests face the set's
-//! mutants moves the manifest even when no verdict moves.
+//! For example, adding a second identical change earlier in a file could
+//! give it the original mutant's key. Each equivalence row also records the
+//! [site](site_of) so the check can detect this and ask you to review the
+//! reason. Editing the surrounding function can also invalidate a reason.
 //!
-//! # Vacuity
+//! # Checking a run
 //!
-//! A run grades nothing when it lists no mutant, when the mutants it graded are
-//! not exactly the ones it listed, or when it catches none: each is a failure,
-//! never an empty or all-`missed` manifest.
+//! The manifest includes the package, file patterns and skipped test filters
+//! with their reasons. A change to the tests that ran can therefore show up
+//! even if every mutant got the same verdict.
+//!
+//! The original program must pass the baseline tests. The run must grade
+//! exactly the mutants it listed, and at least one test must catch a mutant.
+//! See [`RunError`] for the other reasons a run can fail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -51,7 +45,7 @@ use serde::Deserialize;
 
 use crate::manifest::{EntryError, Manifest};
 
-/// What the tests made of one mutant.
+/// The outcome of testing a single mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verdict {
     /// A test failed.
@@ -65,7 +59,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    /// The manifest's spelling.
+    /// The text used for this verdict in a manifest.
     pub fn as_str(self) -> &'static str {
         match self {
             Verdict::Caught => "caught",
@@ -76,29 +70,28 @@ impl Verdict {
     }
 }
 
-/// One graded mutant.
+/// One mutation and the result of testing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Graded {
     /// The file it mutates, relative to the workspace root.
     pub file: String,
-    /// Where the mutation starts: line, then column, both 1-based.
+    /// The first line and column of the mutation, both starting at 1.
     pub start: (u32, u32),
-    /// The 1-based lines, first and last, a site fingerprints: the function
-    /// the mutation sits in, as cargo-mutants reports it, or the mutation's
-    /// own lines when it reports none.
+    /// First and last lines of the containing function, inclusive and
+    /// starting at 1. If cargo-mutants didn't report a function, these
+    /// are the first and last lines of the mutation itself.
     pub context: (u32, u32),
-    /// cargo-mutants' description of the mutation, without the file and
-    /// position (`replace f -> bool with true`).
+    /// What cargo-mutants changed, for example `replace f -> bool with true`.
     pub description: String,
-    /// The verdict.
+    /// The test outcome before any equivalence checks.
     pub verdict: Verdict,
-    /// The mutation's site ([`site_of`]); `None` until the caller reads the
-    /// source. Shared, as mutants that start at one place in one function
-    /// have one site.
+    /// The source location and fingerprint computed by [`site_of`].
+    /// [`parse_outcomes`] leaves this as `None`. Call [`attach_sites`] before
+    /// checking equivalence rows.
     pub site: Option<Arc<str>>,
 }
 
-/// What `outcomes.json` said, as [`parse_outcomes`] reads it.
+/// The baseline and mutant results in `outcomes.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcomes {
     /// Whether the unmutated baseline passed. `None` when the run has no
@@ -151,7 +144,8 @@ struct RawPosition {
     column: u32,
 }
 
-/// Read cargo-mutants' `mutants.out/outcomes.json`.
+/// Read `mutants.out/outcomes.json` from cargo-mutants. A missing or failed
+/// baseline is recorded here and rejected by [`manifest_items`].
 pub fn parse_outcomes(json: &str) -> Result<Outcomes, String> {
     let raw: RawOutcomes = serde_json::from_str(json).map_err(|e| format!("outcomes.json: {e}"))?;
     let mut baseline_passed = None;
@@ -172,7 +166,7 @@ pub fn parse_outcomes(json: &str) -> Result<Outcomes, String> {
                     "Unviable" => Verdict::Unviable,
                     other => {
                         return Err(format!(
-                            "outcomes.json: mutant {:?} has the summary {other:?}, which is no verdict",
+                            "outcomes.json: mutant {:?} has no verdict for the unknown summary {other:?}",
                             m.name
                         ));
                     }
@@ -181,7 +175,7 @@ pub fn parse_outcomes(json: &str) -> Result<Outcomes, String> {
                 let prefix = format!("{}:{}:{}: ", m.file, start.0, start.1);
                 let Some(description) = m.name.strip_prefix(&prefix) else {
                     return Err(format!(
-                        "outcomes.json: mutant name {:?} does not start {prefix:?}",
+                        "outcomes.json: mutant name {:?} does not start with {prefix:?}",
                         m.name
                     ));
                 };
@@ -218,14 +212,16 @@ pub fn parse_outcomes(json: &str) -> Result<Outcomes, String> {
     })
 }
 
-/// The site of a mutation starting at 1-based `start` (line, column) inside
-/// the 1-based lines `context` of `source` (its function's):
-/// `fnv1a64:<hash>@<line>:<column>`, the 64-bit FNV-1a hash of the context
-/// lines' exact text, joined by line feeds, in hex, and where the mutation
-/// starts relative to the context's first line. Whole lines, every character
-/// kept, so any edit to the function, its signature included, moves the site;
-/// and two mutants in one function differ by position. `None` when the
-/// context is not within `source` or does not contain `start`.
+/// Identify a mutation by the text around it and its position in that text.
+///
+/// Pass the first and last lines of the containing function as `context`,
+/// and the starting line and column of the mutation as `start`. All inputs
+/// start at 1. For example, if a function starts on line 10 and a mutation
+/// starts on line 12 in column 5, its site ends in `@2:5`. Moving the entire
+/// function leaves the site unchanged.
+///
+/// Returns `None` if the line range falls outside `source` or doesn't contain
+/// the starting line. The column is copied without checking it.
 pub fn site_of(source: &str, context: (u32, u32), start: (u32, u32)) -> Option<String> {
     let (first_line, last_line) = context;
     if !(first_line <= start.0 && start.0 <= last_line) {
@@ -237,6 +233,9 @@ pub fn site_of(source: &str, context: (u32, u32), start: (u32, u32)) -> Option<S
     if lines.len() != count {
         return None;
     }
+    // Hash whole lines, including the signature and whitespace. Join
+    // them with LF so a change of line endings keeps the same site.
+    // The stored format is fnv1a64:<hash>@<relative line>:<column>.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in lines.join("\n").bytes() {
         hash ^= u64::from(byte);
@@ -249,8 +248,8 @@ pub fn site_of(source: &str, context: (u32, u32), start: (u32, u32)) -> Option<S
     ))
 }
 
-/// The files whose sites `set`'s equivalence rows need: the file part of each
-/// row's key. A site matters only to a row, so no other file need be read.
+/// Return the source paths needed to check the equivalence rows for `set`.
+/// Read these files from the tested commit and pass them to [`attach_sites`].
 pub fn equivalence_files<'a>(set: &str, equivalents: &'a [Equivalent]) -> BTreeSet<&'a str> {
     equivalents
         .iter()
@@ -259,9 +258,11 @@ pub fn equivalence_files<'a>(set: &str, equivalents: &'a [Equivalent]) -> BTreeS
         .collect()
 }
 
-/// Gives each mutant in one of `sources`' files (path to text) its site, made
-/// once per place and shared; mutants in other files keep `None`.
+/// Fill in [`Graded::site`] for mutants whose files appear in `sources`.
+/// Supply a map from workspace-relative paths to file contents. Mutants
+/// in other files stay unchanged.
 pub fn attach_sites(mutants: &mut [Graded], sources: &BTreeMap<&str, String>) {
+    // Mutants at the same position in one function share a fingerprint.
     type Place = (String, (u32, u32), (u32, u32));
     let mut sites: BTreeMap<Place, Option<Arc<str>>> = BTreeMap::new();
     for m in mutants {
@@ -275,8 +276,8 @@ pub fn attach_sites(mutants: &mut [Graded], sources: &BTreeMap<&str, String>) {
     }
 }
 
-/// One row of `tools/mutants/equivalent.tsv`: a mutant of `set` that no test
-/// can observe, and why.
+/// One entry in `tools/mutants/equivalent.tsv` explaining why a mutation
+/// leaves the program's observable behaviour unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Equivalent {
     /// The set the mutant belongs to.
@@ -285,13 +286,11 @@ pub struct Equivalent {
     pub key: String,
     /// The mutant's site ([`site_of`]).
     pub site: String,
-    /// The one-line argument that no test can tell the mutant from the
-    /// original.
+    /// A one-line explanation of why no test could distinguish this mutant.
     pub reason: String,
 }
 
-/// The set names `tools/mutants/sets.tsv` declares: the second field of each
-/// `set` record.
+/// Return the names of all sets declared in `tools/mutants/sets.tsv`.
 pub fn declared_sets(sets_tsv: &str) -> BTreeSet<String> {
     sets_tsv
         .lines()
@@ -301,9 +300,9 @@ pub fn declared_sets(sets_tsv: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// A run's scope ([the module docs](self)) from its parts: the package, the
-/// file globs as `sets.tsv` spells them (whitespace-separated), and each
-/// skipped test filter with its reason.
+/// Build the manifest entries that describe which code and tests ran.
+/// Pass the package name, whitespace-separated file patterns and pairs
+/// of skipped test filters and reasons.
 pub fn scope_of(package: &str, files: &str, skips: &[(String, String)]) -> Vec<(String, String)> {
     let mut scope = vec![
         ("package".to_string(), package.to_string()),
@@ -320,10 +319,9 @@ pub fn scope_of(package: &str, files: &str, skips: &[(String, String)]) -> Vec<(
     scope
 }
 
-/// The scope `tools/mutants/sets.tsv` declares for `set` ([`scope_of`]), or
-/// `None` when it declares no such set. Records split at every tab, as
-/// `tools/mutants/sets.sh` splits them; a malformed one is `tools/mutants/sets.sh`'s
-/// to refuse, so here it simply does not match.
+/// Look up the [scope](scope_of) of `set` in `tools/mutants/sets.tsv`.
+/// Returns `None` if no matching set declaration exists. This lookup
+/// ignores malformed records. Use `tools/mutants/sets.sh` to validate them.
 pub fn set_scope(sets_tsv: &str, set: &str) -> Option<Vec<(String, String)>> {
     let mut found = None;
     let mut skips = Vec::new();
@@ -339,8 +337,9 @@ pub fn set_scope(sets_tsv: &str, set: &str) -> Option<Vec<(String, String)>> {
     found.map(|(package, files)| scope_of(package, files, &skips))
 }
 
-/// Read `tools/mutants/equivalent.tsv`: `set<TAB>key<TAB>site<TAB>reason`
-/// lines, with blank and `#` lines skipped.
+/// Parse `tools/mutants/equivalent.tsv`, skipping empty lines and lines
+/// starting with `#`. Each row needs four nonempty fields separated by tabs,
+/// in the order `set`, `key`, `site`, `reason`.
 pub fn parse_equivalents(text: &str) -> Result<Vec<Equivalent>, String> {
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
@@ -368,9 +367,9 @@ pub fn parse_equivalents(text: &str) -> Result<Vec<Equivalent>, String> {
     Ok(out)
 }
 
-/// The manifest keys of `mutants`, in their order: `file: description`, with
-/// ` #<n>` on the second and later mutants sharing one, numbered in source
-/// order.
+/// Return one key per mutant in the order supplied. Keys have the form
+/// `file: description`. When several mutants share that text, the second
+/// in source order gets the suffix ` #2`, the third gets ` #3`, and so on.
 pub fn keys(mutants: &[Graded]) -> Vec<String> {
     let mut order: Vec<usize> = (0..mutants.len()).collect();
     order.sort_by_key(|&i| (&mutants[i].file, mutants[i].start, i));
@@ -389,55 +388,54 @@ pub fn keys(mutants: &[Graded]) -> Vec<String> {
     keys
 }
 
-/// Why a run cannot be a manifest.
+/// Why [`manifest_items`] rejected a mutation test run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
-    /// The unmutated baseline failed, so no verdict means anything.
+    /// The tests failed before any mutation, so a test failure might
+    /// have nothing to do with the mutation.
     BaselineFailed,
-    /// The run has no baseline outcome, so a test that fails on the original
-    /// tree is indistinguishable from one that caught a mutant.
+    /// There is no record of whether the original program passed the tests.
     NoBaseline,
-    /// The run graded no mutant.
+    /// The run produced no mutant results.
     NoMutants,
-    /// The mutants graded are not the mutants `--list` named, by full name
-    /// (file, line, column and mutation).
+    /// The results don't account for exactly the mutants in `--list`.
+    /// The comparison includes file, line, column and mutation.
     ListMismatch {
-        /// Listed, and graded fewer times than listed.
+        /// Names that occur more often in the list than in the results.
         ungraded: Vec<String>,
-        /// Graded more times than listed.
+        /// Names that occur more often in the results than in the list.
         unlisted: Vec<String>,
     },
-    /// The tests caught no mutant: the run cannot tell its tests from none.
+    /// No test caught a mutant. The same result could occur if the run
+    /// skipped every test.
     NothingCaught,
-    /// An `equivalent.tsv` row for this set names a key no mutant has.
+    /// An equivalence row for this set has no matching mutant.
     UnknownEquivalent(String),
-    /// An `equivalent.tsv` row names a set `sets.tsv` does not declare, so no
-    /// run would ever read it.
+    /// An equivalence row names a set missing from `sets.tsv`.
     UndeclaredSet(String),
-    /// An `equivalent.tsv` row names a mutant the run did not miss.
+    /// The mutant in an equivalence row got a verdict other than `missed`.
     StaleEquivalent {
         /// The row's key.
         key: String,
-        /// What the run made of it.
+        /// The actual verdict.
         verdict: Verdict,
     },
     /// Two `equivalent.tsv` rows for one mutant.
     DuplicateEquivalent(String),
-    /// An `equivalent.tsv` row's mutant shares its file, mutation and site
-    /// with another, so a reordering could move the row's key to a mutant its
-    /// argument never covered.
+    /// Two mutants share a file, description and site. The equivalence
+    /// row can't identify which mutant its explanation applies to.
     AmbiguousEquivalent(String),
-    /// An `equivalent.tsv` row's key belongs to a mutant at another site: its
-    /// argument was about a different mutation.
+    /// The site in the equivalence row differs from the current one
+    /// or the current site is unavailable.
     MovedEquivalent {
         /// The row's key.
         key: String,
         /// The site the row names.
         row: String,
-        /// The site the key's mutant has now, if the caller read it.
+        /// The current site, if available.
         now: Option<String>,
     },
-    /// A key or verdict is not a manifest entry.
+    /// A key or verdict failed the manifest format checks.
     Entry(EntryError),
 }
 
@@ -449,12 +447,12 @@ impl std::fmt::Display for RunError {
             RunError::NoMutants => write!(f, "the run graded no mutant"),
             RunError::ListMismatch { ungraded, unlisted } => write!(
                 f,
-                "the mutants graded are not the mutants listed: listed but not graded \
-                 {ungraded:?}; graded but not listed {unlisted:?}"
+                "the results differ from the mutant list. Missing from the results: \
+                 {ungraded:?}. Missing from the list: {unlisted:?}"
             ),
             RunError::NothingCaught => write!(
                 f,
-                "the tests caught no mutant, so the run cannot tell them from no tests"
+                "no test caught a mutant. Check whether the run skipped all tests"
             ),
             RunError::UndeclaredSet(s) => write!(
                 f,
@@ -463,7 +461,7 @@ impl std::fmt::Display for RunError {
             RunError::UnknownEquivalent(k) => {
                 write!(
                     f,
-                    "equivalent.tsv names {k:?}, which is no mutant of the set"
+                    "equivalent.tsv names {k:?}, but this set has no matching mutant"
                 )
             }
             RunError::StaleEquivalent { key, verdict } => write!(
@@ -474,21 +472,20 @@ impl std::fmt::Display for RunError {
             RunError::DuplicateEquivalent(k) => write!(f, "equivalent.tsv lists {k:?} twice"),
             RunError::AmbiguousEquivalent(k) => write!(
                 f,
-                "equivalent.tsv argues {k:?}, but another mutant has its file, mutation and \
-                 site, so the row cannot say which it covers"
+                "equivalent.tsv cannot identify {k:?} uniquely. Two mutants have \
+                 the same file, description and site"
             ),
             RunError::MovedEquivalent { key, row, now } => write!(
                 f,
-                "equivalent.tsv argues {key:?} at {row:?}, but that key's mutant is now at \
-                 {now:?}; review the argument for the mutant it now names"
+                "equivalent.tsv lists {key:?} at {row:?}. The current site is {now:?}. \
+                 Check whether the explanation still applies"
             ),
             RunError::Entry(e) => write!(f, "{e}"),
         }
     }
 }
 
-/// What starts a scope entry's key. No mutant key starts so: each starts with
-/// its file's path.
+/// Prefix for entries describing the run. Mutant keys begin with a file path.
 const SCOPE_PREFIX: &str = "scope: ";
 
 /// cargo-mutants' full name for `m`, as `--list` prints it.
@@ -496,11 +493,15 @@ pub fn full_name(m: &Graded) -> String {
     format!("{}:{}:{}: {}", m.file, m.start.0, m.start.1, m.description)
 }
 
-/// The manifest of one set's run. `listed` is every mutant cargo-mutants'
-/// `--list` named for the set before the run, by full name; `scope` is the
-/// run's `(name, value)` scope ([the module docs](self)); `declared` is every
-/// set `sets.tsv` declares; `equivalents` is every row of `equivalent.tsv`,
-/// each of which must name a declared set, and of which only `set`'s are read.
+/// Build a manifest for one mutation set.
+///
+/// Pass the full mutant names from `--list` in `listed` and the run's
+/// [scope](scope_of) in `scope`. Supply all [declared sets](declared_sets)
+/// and all [equivalence rows](parse_equivalents), including other sets.
+/// Every row must name a declared set. Only rows for `set` affect its results.
+///
+/// Call [`attach_sites`] first if this set has any equivalence rows.
+/// Returns a [`RunError`] if the run is incomplete or a row no longer applies.
 pub fn manifest_items(
     set: &str,
     outcomes: &Outcomes,
@@ -600,9 +601,9 @@ pub fn manifest_items(
     Manifest::from_keyed(verdict_items.chain(scope_items)).map_err(RunError::Entry)
 }
 
-/// How many mutant entries of `manifest` carry each verdict, for the run's
-/// report: `caught`, `missed`, `timeout`, `unviable` and `equivalent`, in that
-/// order. Scope entries are not mutants, whatever their values say.
+/// Count the mutants with each verdict, in order of `caught`, `missed`,
+/// `timeout`, `unviable` and `equivalent`. Excludes entries that describe
+/// the scope of the run.
 pub fn tally(manifest: &Manifest) -> [(&'static str, usize); 5] {
     let mut out = [
         ("caught", 0),
@@ -631,8 +632,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Runs one of `tools/mutants/`'s shell tests, so `cargo test` holds the
-    /// sandbox canary and the set reader to them wherever it runs.
+    /// Run a shell test from `tools/mutants/` as part of `cargo test`.
     fn shell_test(name: &str) {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/mutants")
@@ -724,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_that_is_no_verdict_fails() {
+    fn reject_unknown_mutant_outcomes() {
         let json = r#"{"outcomes": [
             {"scenario": {"Mutant": {"file": "a.rs", "name": "a.rs:1:1: delete ! in g",
               "span": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}}, "summary": "Failure"}
@@ -733,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_not_at_its_span_fails() {
+    fn mutant_name_must_match_the_reported_location() {
         let json = r#"{"outcomes": [
             {"scenario": {"Mutant": {"file": "a.rs", "name": "a.rs:2:1: delete ! in g",
               "span": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}}, "summary": "CaughtMutant"}
@@ -741,22 +741,29 @@ mod tests {
         assert!(parse_outcomes(json).unwrap_err().contains("does not start"));
     }
 
-    fn decl() -> BTreeSet<String> {
+    fn test_set_names() -> BTreeSet<String> {
         ["s", "other"].map(String::from).into()
     }
 
-    fn listed_of(o: &Outcomes) -> Vec<String> {
+    fn listed_names(o: &Outcomes) -> Vec<String> {
         o.mutants.iter().map(full_name).collect()
     }
 
-    /// `manifest_items` for set `s` of a run that graded exactly what it
-    /// listed, with no scope.
+    /// Build a manifest for set `s` using all the graded mutants as the list.
+    /// Omit scope entries.
     fn items(o: &Outcomes, equivalents: &[Equivalent]) -> Result<Manifest, RunError> {
-        manifest_items("s", o, &listed_of(o), &[], &decl(), equivalents)
+        manifest_items(
+            "s",
+            o,
+            &listed_names(o),
+            &[],
+            &test_set_names(),
+            equivalents,
+        )
     }
 
     #[test]
-    fn a_failed_or_missing_baseline_is_no_manifest() {
+    fn a_manifest_requires_a_passing_baseline() {
         let mut o = outcomes(vec![graded("a.rs", 1, "x", Verdict::Caught)]);
         o.baseline_passed = Some(false);
         assert_eq!(items(&o, &[]), Err(RunError::BaselineFailed));
@@ -765,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn an_equivalent_of_an_undeclared_set_fails_every_run() {
+    fn undeclared_sets_in_the_equivalence_table_fail_every_run() {
         let o = outcomes(vec![graded("a.rs", 1, "x", Verdict::Caught)]);
         assert_eq!(
             items(&o, &[eq("renamed", "b.rs: y", 1)]),
@@ -803,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn vacuous_runs_fail() {
+    fn a_run_must_catch_at_least_one_mutant() {
         assert_eq!(items(&outcomes(vec![]), &[]), Err(RunError::NoMutants));
         let missed = outcomes(vec![graded("a.rs", 1, "x", Verdict::Missed)]);
         assert_eq!(items(&missed, &[]), Err(RunError::NothingCaught));
@@ -815,12 +822,12 @@ mod tests {
             graded("a.rs", 1, "x", Verdict::Caught),
             graded("a.rs", 2, "x", Verdict::Caught),
         ]);
-        let listed = listed_of(&caught);
+        let listed = listed_names(&caught);
         // One listed mutant graded twice, in place of another: same count.
         let mut doubled = caught.clone();
         doubled.mutants[1] = doubled.mutants[0].clone();
         assert_eq!(
-            manifest_items("s", &doubled, &listed, &[], &decl(), &[]),
+            manifest_items("s", &doubled, &listed, &[], &test_set_names(), &[]),
             Err(RunError::ListMismatch {
                 ungraded: vec!["a.rs:2:5: x".into()],
                 unlisted: vec!["a.rs:1:5: x".into()],
@@ -830,13 +837,13 @@ mod tests {
         let mut short = caught.clone();
         short.mutants.pop();
         assert_eq!(
-            manifest_items("s", &short, &listed, &[], &decl(), &[]),
+            manifest_items("s", &short, &listed, &[], &test_set_names(), &[]),
             Err(RunError::ListMismatch {
                 ungraded: vec!["a.rs:2:5: x".into()],
                 unlisted: vec![],
             })
         );
-        assert!(manifest_items("s", &caught, &listed, &[], &decl(), &[]).is_ok());
+        assert!(manifest_items("s", &caught, &listed, &[], &test_set_names(), &[]).is_ok());
     }
 
     #[test]
@@ -849,7 +856,7 @@ mod tests {
                 "timeout: over the job's budget".to_string(),
             ),
         ];
-        let m = manifest_items("s", &o, &listed_of(&o), &scope, &decl(), &[]).unwrap();
+        let m = manifest_items("s", &o, &listed_names(&o), &scope, &test_set_names(), &[]).unwrap();
         assert_eq!(
             m.entries(),
             &[
@@ -946,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn an_equivalence_whose_site_repeats_is_refused() {
+    fn equivalence_requires_an_unambiguous_site() {
         // Two identical guards in one function: same file, mutation and site.
         let mut o = outcomes(vec![
             graded("a.rs", 1, "x", Verdict::Caught),
@@ -968,10 +975,10 @@ mod tests {
         );
     }
 
-    /// A mutant at the same site of another file, or with another mutation,
-    /// is no twin: the row still says which mutant it covers.
+    /// Two mutants can share a site as long as their files or descriptions
+    /// differ. The equivalence row can still identify one of them.
     #[test]
-    fn a_site_shared_across_files_or_mutations_is_no_twin() {
+    fn the_same_site_can_identify_mutants_in_different_files() {
         let mut o = outcomes(vec![
             graded("a.rs", 1, "x", Verdict::Caught),
             graded("a.rs", 2, "y", Verdict::Missed),
@@ -996,9 +1003,9 @@ mod tests {
         );
     }
 
-    /// Each refusal says what is wrong, naming what it is about.
+    /// Each error message should identify the entry that caused it.
     #[test]
-    fn a_run_error_says_what_is_wrong() {
+    fn run_errors_identify_the_invalid_entry() {
         for (error, text) in [
             (RunError::NoMutants, "the run graded no mutant"),
             (
@@ -1015,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn sites_are_read_only_for_the_files_rows_name_and_shared_per_line() {
+    fn compute_sites_only_for_relevant_files_and_reuse_identical_sites() {
         let rows = [eq("s", "a.rs: y", 2), eq("other", "b.rs: z", 1)];
         assert_eq!(
             equivalence_files("s", &rows),
@@ -1043,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn a_site_covers_its_whole_function_and_nothing_else() {
+    fn only_edits_within_a_function_change_its_site_fingerprint() {
         let src =
             "fn f(n: u8)\n    -> bool\n{\n    let m = u16::from(n);\n    m < 256\n}\nfn g() {}\n";
         // The mutation is on line 5; the function is lines 1 to 6.

@@ -1,233 +1,141 @@
-//! Diagnostics produced while extracting source-file ordering from a
-//! `.fsproj`. Anything we couldn't faithfully evaluate is recorded here
-//! rather than silently dropped or silently included (plan D3).
+//! Explain what the evaluator couldn't determine about a project.
+//!
+//! Use [`Diagnostic::span`] to locate the problem in the project being
+//! evaluated. Check [`Diagnostic::origin`] before attributing it to that
+//! file. A diagnostic from an import points at the place the project
+//! brought that file in.
+//!
+//! A [`Rejection`] means MSBuild would reject the project. Other diagnostics
+//! can affect only part of a result, such as which files to compile.
 
 use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::{SdkVersion, UntrustedCause, VersionSpec};
 
+/// One problem found while evaluating the project or its imports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub kind: DiagnosticKind,
-    /// Byte span of the offending construct in the original project source.
-    /// For diagnostics produced by filesystem-touching helpers that don't
-    /// see the project XML (notably [`DiagnosticKind::ImplicitImportPresent`]
-    /// from [`crate::detect_implicit_imports`]), this is `0..0` —
-    /// there is no meaningful location in the project file to point at.
+    /// Byte range in the original project text. For a problem in an
+    /// imported file this points at the import site in the entry project.
+    /// `0..0` means the diagnostic has no location in the project text.
     pub span: Range<usize>,
-    /// Where the construct that triggered this diagnostic actually
-    /// lives. See [`DiagnosticOrigin`] — the short version is that
-    /// `span` is always a valid offset into the entry project's
-    /// source (callers don't need to think about which file produced
-    /// it), but consumers that want to suppress noise from imported
-    /// SDK/props/targets files can filter on this.
+    /// Whether the problem occurred in the project itself or in an import.
     pub origin: DiagnosticOrigin,
 }
 
-/// Whether a diagnostic came from the entry project's own source or
-/// from a file the with-imports walker followed into.
+/// Where a diagnostic came from. For example, if `App.fsproj` imports
+/// `Shared.props` and the evaluator encounters an unsupported expression
+/// in `Shared.props`, the origin is [`Self::Imported`]. [`Diagnostic::span`]
+/// still points into `App.fsproj`.
 ///
-/// `parse_fsproj` (pure) never emits anything but [`Buffer`]; only
-/// [`parse_fsproj_with_imports`](crate::parse_fsproj_with_imports)
-/// can emit [`Imported`]. The walker remaps spans from inside imported
-/// files to the *entry project's* `<Import>` site (so byte offsets
-/// stay valid for the entry source), but the original-file origin is
-/// preserved here so the LSP — which only ever shows the buffer — can
-/// drop content-level diagnostics produced from inside SDK targets
-/// rather than mislabel them as buffer problems.
-///
-/// [`Buffer`]: DiagnosticOrigin::Buffer
-/// [`Imported`]: DiagnosticOrigin::Imported
+/// [`crate::parse_fsproj`] reads only the supplied buffer. To see diagnostics
+/// from imported files, use [`crate::parse_fsproj_with_imports`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiagnosticOrigin {
-    /// Generated while walking the entry project's own XML. Surfaces
-    /// to the user as a real problem with the buffer they're editing.
+    /// The problem occurs in the entry project's XML.
     Buffer,
-    /// Generated while walking the body of an imported file (any
-    /// depth: SDK `Sdk.props`/`Sdk.targets`, ancestor
-    /// `Directory.Build.props`, an explicit `<Import>` chain). The
-    /// span has been remapped to the top-level `<Import>` site in the
-    /// entry project, so it's still a valid byte offset, but the
-    /// underlying issue lives in a file the buffer's author may not
-    /// be able to edit. LSP-style callers typically want to drop
-    /// these; build-tooling callers may want to keep them.
+    /// The problem occurs in an imported file, possibly several imports
+    /// deep. An editor can filter these out when showing problems in the
+    /// current buffer.
     Imported,
 }
 
+/// What went wrong and which part of the project was affected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiagnosticKind {
-    /// `<Import Project="..."/>` encountered while evaluating through
-    /// the pure entry point [`crate::parse_fsproj`], which by
-    /// design does no IO and therefore cannot follow imports. The
-    /// filesystem-touching variant
-    /// [`crate::parse_fsproj_with_imports`] follows imports
-    /// and emits [`DiagnosticKind::ImportFailed`] only when something
-    /// actually goes wrong.
+    /// [`crate::parse_fsproj`] found an `<Import>` but doesn't read files
+    /// from disk. Use [`crate::parse_fsproj_with_imports`] to follow it.
     UnresolvedImport { path: String },
-    /// An `<Import>` (explicit) or implicit `Directory.Build.*` file
-    /// the with-imports walker tried to follow but could not. The
-    /// `path` is what we tried to read (after `$(...)` substitution
-    /// and relative-path resolution for explicit imports; the
-    /// detected on-disk path for implicit ones). The `reason`
-    /// distinguishes recoverable from structural problems —
-    /// see [`ImportFailReason`].
-    ///
-    /// `is_partial` is set whenever any of these fire: an import we
-    /// failed to follow may have defined properties our property bag
-    /// is now missing, which can cascade into further
-    /// `UndefinedProperty` diagnostics downstream.
+    /// The evaluator couldn't load an explicit or implicit import.
+    /// `path` is the path it tried after expanding properties and resolving
+    /// relative paths. Later references to properties defined in that file
+    /// may produce [`Self::UndefinedProperty`] diagnostics.
     ImportFailed {
         path: PathBuf,
         reason: ImportFailReason,
     },
-    /// Top-level element we don't know how to interpret: `<Choose>`,
-    /// `<Target>`, `<UsingTask>`, `<ItemDefinitionGroup>`, etc.
+    /// The evaluator couldn't interpret this element in its current context.
     UnsupportedConstruct { element: String },
-    /// Wildcard characters (`*`, `?`) in an `Include` attribute. Phase 1
-    /// does not expand globs (plan D3).
+    /// The item uses a wildcard such as `*.fs` where the evaluator can't
+    /// expand it. See also [`Self::GlobDeclined`].
     UnsupportedGlob { pattern: String },
-    /// The glob resolver could not reproduce MSBuild's expansion of this
-    /// `Include` (with its excludes) exactly, so it spliced nothing — see
-    /// [`crate::GlobDecline`].
+    /// The glob resolver couldn't determine the exact set of matches after
+    /// applying exclusions. The evaluator added no files for this `Include`.
     GlobDeclined {
         include: String,
         reason: crate::GlobDecline,
     },
-    /// `$(Name)` appeared but `Name` wasn't defined anywhere we could see —
-    /// not in the project file's already-walked `<PropertyGroup>` elements,
-    /// not in the caller's `extra_properties`, and not in the reserved
-    /// well-known set. The reference is substituted as the empty string,
-    /// matching MSBuild, and this diagnostic records the divergence.
+    /// The evaluator found no definition for `$(Name)` at the point of
+    /// use and substituted an empty string. A skipped import, for example,
+    /// might contain the missing definition.
     UndefinedProperty { name: String },
-    /// `$(...)` enclosing something other than a bare identifier — e.g.
-    /// `$([System.IO.Path]::Combine(a, b))` or `$(Items->'%(Identity)')`.
-    /// Phase 2 only models simple property references; the expression is
-    /// left literal in the substituted output.
+    /// The evaluator couldn't compute this `$(...)` expression.
     UnsupportedPropertyExpression { expression: String },
-    /// MSBuild's Unix path adjustment of an expanded value turns on what the
-    /// evaluation does not know: whether a directory exists relative to the
-    /// directory MSBuild runs in, or (on the path that asks no file system)
-    /// under the root. `value` is the escaped text adjusted: one piece of the
-    /// expansion (a literal run or a reference's value), or the whole of it.
-    /// A backslash a reserved, toolset, environment or global property holds
-    /// meets the adjustment when it is read, so declining it is what keeps a
-    /// value MSBuild would respell from being committed as written.
+    /// The evaluator couldn't tell whether MSBuild would rewrite a path
+    /// on Unix. For example, the answer can depend on whether a directory
+    /// exists relative to MSBuild's working directory. `value` is the
+    /// escaped text under consideration, which may be just one part of
+    /// an expansion.
     PathAdjustmentUndecided { value: String },
-    /// `@(Foo)` appeared in an attribute — a reference to another item
-    /// list. We have no item evaluator, so we can't expand it.
+    /// The evaluator couldn't expand an item list such as `@(Compile)`
+    /// at this location.
     UnresolvedItemReference { reference: String },
-    /// `%(Metadata)` appeared in an attribute — a metadata reference
-    /// used by MSBuild batching. Out of scope for phase 1.
+    /// The evaluator couldn't expand an item metadata reference such as
+    /// `%(Filename)` at this location.
     UnresolvedMetadataReference { reference: String },
-    /// `Condition="..."` on a `<PropertyGroup>`, `<ItemGroup>`, item
-    /// element, or property element used syntax we don't model
-    /// (unsupported functions like `HasTrailingSlash(...)`, arithmetic
-    /// comparisons, item references, etc. — see the `condition` module for
-    /// the supported subset). Plan D5 has us treat such a condition as
-    /// **exclusionary**: we never silently include the containing
-    /// construct, since proceeding-as-if-true would leak items
-    /// MSBuild might have skipped. The diagnostic records the
-    /// divergence so callers can surface it.
+    /// The evaluator couldn't decide a `Condition` and skipped the
+    /// construct it controls. The actual build may include it.
     UnsupportedCondition { condition: String },
-    /// An item operation that can change a captured item set but is not
-    /// modelled here, e.g. `<Compile Remove="..."/>`. Metadata-only Compile
-    /// `Update` elements are ignored unless they write `CompileOrder`, since
-    /// that metadata participates in the F# target's source ordering.
+    /// An operation the evaluator can't reproduce may change the set
+    /// or order of the items. For example, a `Compile` update that writes
+    /// `CompileOrder` can change the order of the source files.
     UnsupportedItemOperation { operation: String },
-    /// A compile-order `<Compile Update>` whose spec MSBuild's lazy evaluator
-    /// abandons batching part-way through, leaving the fragments before
-    /// `fragment` *stranded*: `LazyItemEvaluator.ComputeItems` removes them
-    /// from its batch under their written spelling, not the full-path key it
-    /// stored them under, so they apply again at the next flush — to items
-    /// `Include`d *after* the `Update` too. Batching stops at a fragment that
-    /// repeats an earlier one's path (`Update="a.fs;a.fs"`) or holds a `%`
-    /// (an escape). That is an upstream bug the evaluator does not mirror, so
-    /// the Compile order is not claimed.
+    /// MSBuild may apply part of a `Compile` update again after adding
+    /// more files. For example, `Update="a.fs;a.fs"` repeats a path. The
+    /// second `a.fs` interrupts the batch and the first may affect a later
+    /// `Include`. `fragment` identifies where the batch stopped. Borzoi
+    /// can't guarantee the compile order in this case.
     StrandedUpdatePrefix { update: String, fragment: String },
-    /// A `<Compile Update>` (`update` is its spec) that may leave
-    /// `LazyItemEvaluator.ComputeItems`'s batch of `Update`s past its first
-    /// fragment, stranding the fragments before it to apply late. The
-    /// evaluator does not follow the batch, so the Compile order is not
-    /// claimed.
+    /// The evaluator couldn't determine when MSBuild would apply the
+    /// parts of a `Compile` update. The compile order may be wrong.
+    /// See [`Self::StrandedUpdatePrefix`].
     UnmodelledUpdateBatch { update: String },
-    /// `<Project Sdk="X">` or `<Import Sdk="X" .../>` was encountered,
-    /// the with-imports walker was given an SDK resolver, and the
-    /// resolver returned `None` for this SDK identifier — i.e. the
-    /// caller could not locate `X` on disk. The walker walks the body
-    /// without the SDK's files (so it reaches none of their
-    /// `Directory.Build.*` import points) and records this diagnostic so
-    /// `is_partial` flips. `name` is the SDK
-    /// identifier as it appeared in the XML, *before* any `$(...)`
-    /// substitution (we don't substitute SDK names — MSBuild itself
-    /// reads them literally).
+    /// The resolver couldn't find the SDK named in `<Project>` or
+    /// `<Import>`. The evaluator continued without the SDK's files.
+    /// `name` is the identifier as written in the XML.
     SdkNotFound { name: String },
-    /// `<Project Sdk="X">` or `<Import Sdk="X" .../>` was encountered
-    /// and the SDK resolver located *some* installed copies of `X` but
-    /// none of them satisfied the version constraint in scope —
-    /// typically a `global.json` pin with its `rollForward` policy, or
-    /// (when we ever wire it in) an MSBuild `Sdk="Name/Version"`
-    /// per-import pin. The walker falls back to the no-SDK code path
-    /// just like `SdkNotFound`, but the user-facing remediation is
-    /// different: install a matching version, or relax the constraint.
-    ///
-    /// `name` is the SDK identifier as it appeared in the XML, pre-
-    /// substitution. `spec` is the constraint that filtered them out;
-    /// `available` is the sorted list of versions actually present on
-    /// disk, so a UI can present both sides without re-walking.
+    /// The resolver found the SDK but no installed version satisfied
+    /// `spec`. For example, `global.json` may require an earlier version
+    /// than any installed one. `available` lists the installed versions in
+    /// order. `name` is the SDK identifier as written in the XML.
     SdkVersionNotSatisfied {
         name: String,
         spec: VersionSpec,
         available: Vec<SdkVersion>,
     },
-    /// The SDK was recognised, but what MSBuild would load from it cannot
-    /// be said exactly; `reason` says why. Resolving approximately could
-    /// import the wrong file set, so the import is declined instead (the
-    /// "degrade, don't guess" rule) and the walker treats it like a
-    /// failed one.
+    /// The resolver recognised the SDK but couldn't determine exactly
+    /// which files MSBuild would import. The evaluator skipped that import.
     SdkResolutionUnsupported { name: String, reason: String },
-    /// `<Project Sdk="X">` or `<Import Sdk="X" .../>` was encountered and
-    /// the caller supplied no SDK resolver: the pure
-    /// [`crate::parse_fsproj`] never has one, and a
-    /// [`crate::parse_fsproj_with_imports`] caller passes `None` when it
-    /// could not establish where SDKs live (the LSP does so when SDK
-    /// discovery fails, and renders this with discovery's reason). `name`
-    /// is the SDK identifier as it appeared in the XML.
-    ///
-    /// Outside [`Self::hides_unseen_content`] although the SDK's content
-    /// never entered the walk: every site that emits it also records a
-    /// structural skip (`ProjectSdkUnsupported` / `ExplicitSdkUnsupported`)
-    /// at the same span, which carries all of that class's consequences.
-    /// Membership would record the one cause twice.
+    /// The project names an SDK but the caller supplied no SDK resolver.
+    /// [`crate::parse_fsproj`] always runs without one. The evaluator also
+    /// records the skipped SDK in [`StructuralCompileItemUncertainty`].
     SdkResolverAbsent { name: String },
-    /// One of the well-known files MSBuild implicitly imports —
-    /// `Directory.Build.props`, `Directory.Build.targets`, or
-    /// `Directory.Packages.props` — exists in the project's ancestor
-    /// directories. The fsproj parser does *not* follow these files
-    /// (plan D3); this diagnostic exists so a caller (the LSP shell)
-    /// can surface the incompleteness rather than silently diverge
-    /// from MSBuild. Produced only by
-    /// [`crate::detect_implicit_imports`], which is filesystem-
-    /// touching and explicitly separate from `parse_fsproj`.
-    ///
-    /// The `path` is the on-disk location of the discovered file as
-    /// constructed by joining the ancestor directory with the well-known
-    /// filename — *not* canonicalised. The span carried by the
-    /// enclosing [`Diagnostic`] is `0..0` because the discovery has no
-    /// source location in the project XML.
+    /// [`crate::detect_implicit_imports`] found a file that MSBuild can
+    /// import automatically, for example `Directory.Build.props`. `path`
+    /// is the discovered path before resolving symlinks. This diagnostic
+    /// has no source location, so [`Diagnostic::span`] is `0..0`.
     ImplicitImportPresent {
         path: PathBuf,
         kind: ImplicitImportKind,
     },
-    /// MSBuild rejects the whole project, for `cause`: the diagnostic of
-    /// [`crate::ParsedProject::rejection`]. It sits at the construct, and the
-    /// item and define axes name it as their cause.
+    /// MSBuild rejects the project. See [`crate::ParsedProject::rejection`].
     Rejected { cause: RejectionCause },
 }
 
-/// Why MSBuild rejects the whole project: [`crate::ParsedProject::rejection`].
-/// A claim: the property-table and import-graph differentials hold every one to
-/// MSBuild's rejection.
+/// Why MSBuild rejects the project and where the problem occurred.
+/// See [`crate::ParsedProject::rejection`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejection {
     pub cause: RejectionCause,
@@ -239,7 +147,7 @@ pub struct Rejection {
 }
 
 impl Rejection {
-    /// The diagnostic that names this rejection as an axis's cause.
+    /// Return the [`DiagnosticKind::Rejected`] corresponding to this failure.
     pub fn diagnostic_kind(&self) -> DiagnosticKind {
         DiagnosticKind::Rejected {
             cause: self.cause.clone(),
@@ -250,22 +158,21 @@ impl Rejection {
 /// What makes MSBuild reject the project.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RejectionCause {
-    /// An `<Import>` MSBuild makes names no file, which fails the evaluation
-    /// (MSB4019 for a missing file, MSB4020/MSB4035 for an empty path).
-    /// `project` names the import: its `Project` text as written, or the path
-    /// of a file that failed to load.
+    /// An import that MSBuild tries to load names no file. `project`
+    /// contains the `Project` attribute as written or the path that failed
+    /// to load. MSBuild reports MSB4019 for a missing file and MSB4020 or
+    /// MSB4035 for an empty path.
     Import {
         project: String,
         why: UnloadableImport,
     },
-    /// A construct MSBuild refuses when it loads the file holding it, before
-    /// it evaluates any of it, whatever any condition in the file holds.
+    /// The file violates a rule MSBuild checks before evaluating conditions.
+    /// Even a false condition can't prevent this error.
     LoadTime(LoadTimeError),
 }
 
-/// A construct MSBuild's loader (`ProjectParser`) refuses when it loads a
-/// file (#888, #917). Element and attribute names are as MSBuild reads them,
-/// prefix included.
+/// A problem found when checking the XML structure. Element and attribute
+/// names include any namespace prefix.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LoadTimeError {
     /// A property element (or a task output's `PropertyName`) named for a
@@ -278,9 +185,9 @@ pub enum LoadTimeError {
     /// A metadatum named for an item-spec modifier (`FullPath`, `Filename`,
     /// …, any case): MSB4033.
     ReservedMetadata { name: String },
-    /// An item without a usable `Include`, `Update` or `Remove`: one present
-    /// and empty (MSB4035), more than one (MSB4115), or, outside a `<Target>`,
-    /// none (MSB4232). `item` is its type.
+    /// An item specifies an empty `Include`, `Update` or `Remove` (MSB4035),
+    /// specifies more than one (MSB4115), or specifies none outside a
+    /// `Target` (MSB4232). `item` is the item type.
     ItemWithoutSpec { item: String },
     /// An `<Import>` whose `Project` is absent or empty: MSB4035.
     ImportWithoutProject,
@@ -288,24 +195,22 @@ pub enum LoadTimeError {
     /// `<When>` without a `Condition` (MSB4035), an `<Otherwise>` out of place
     /// (MSB4082, MSB4084), or nested past MSBuild's ceiling.
     MalformedChoose,
-    /// An attribute `element` does not take: MSB4066.
+    /// MSBuild doesn't allow this attribute on this element (MSB4066).
     UnrecognizedAttribute { element: String, attribute: String },
-    /// A child `parent` does not take: MSB4067. Text that is not whitespace
-    /// is `#text`, a CDATA section `#cdata-section`, and a processing
-    /// instruction its target.
+    /// MSBuild doesn't allow this child under `parent` (MSB4067).
+    /// `child` can be an element name, `#text`, `#cdata-section` or the
+    /// target of a processing instruction.
     UnrecognizedChild { parent: String, child: String },
     /// An element named with a character MSBuild does not allow in a
     /// property, item or metadatum name: MSB5016.
     InvalidName { name: String },
-    /// Any other rule of the loader `element` breaks, as `rule` says: a
-    /// required attribute missing or empty, two of a child it takes once, an
-    /// `<OnError>` before other content, and the like.
+    /// The element breaks another XML structure rule. For example, a
+    /// required attribute may be missing or a child may occur twice.
     Malformed { element: String, rule: &'static str },
-    /// The project element asks for whitespace to be kept: an `xml:space`
-    /// attribute that is not `default`. Under `preserve`, MSBuild's loader
-    /// refuses whitespace between elements (MSB4067, an unrecognised
-    /// `<#significant-whitespace>`), and a project without any is evaluated
-    /// with the whitespace in its bodies kept. Never certain.
+    /// The project root specifies an `xml:space` value other than `default`.
+    /// With `preserve`, MSBuild can reject whitespace between elements or
+    /// keep whitespace in element values. This alone doesn't establish
+    /// that MSBuild will reject the file.
     WhitespaceKept,
 }
 
@@ -319,21 +224,17 @@ pub enum UnloadableImport {
 }
 
 impl DiagnosticKind {
-    /// Whether this diagnostic means a *file's worth of content never entered
-    /// the walk* — an import we couldn't follow, an SDK we couldn't resolve, an
-    /// implicit file we don't follow. Everything such a file might have
-    /// declared is therefore unknown to us.
+    /// Did this diagnostic arise because an entire file was missing from
+    /// the evaluation? Such a file may define properties, add source files
+    /// or change project references.
     ///
-    /// This is the class, not a judgement about any one axis. Several
-    /// consequences hang off it and must agree on membership: the evaluator
-    /// goes opaque for later undefined-property reads, raises
-    /// [`crate::ParsedProject::items_uncertain`] and withholds
-    /// [`crate::ParsedProject::project_references()`] wherever the
-    /// file was named, and the LSP borrows exactly these causes to explain a dropped
-    /// `<ProjectReference>` edge set (whose own axis records none). Hence one
-    /// public definition rather than a `matches!` per consumer — a new variant
-    /// added to the class is then added everywhere at once.
+    /// A false result alone doesn't establish that the evaluator read
+    /// everything. For example, when no SDK resolver is available, the
+    /// skipped SDK is recorded separately. Check
+    /// [`crate::ParsedProject::hidden_content`] for the first possible omission.
     pub fn hides_unseen_content(&self) -> bool {
+        // SdkResolverAbsent also produces a structural skip at the same
+        // location. Including it here would count that cause twice.
         matches!(
             self,
             DiagnosticKind::ImportFailed { .. }
@@ -346,69 +247,36 @@ impl DiagnosticKind {
     }
 }
 
-/// Why an `<Import>` (explicit) or implicit `Directory.Build.*` file
-/// could not be followed by the with-imports walker. Each variant
-/// records enough context to diagnose the failure without re-running
-/// the walk — the offending `<Import>` element's range (or `0..0`
-/// for implicit imports) is carried by the enclosing
-/// [`Diagnostic::span`].
+/// Why the evaluator couldn't follow an import.
+/// [`DiagnosticKind::ImportFailed`] also gives the path it tried.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ImportFailReason {
-    /// The resolved path does not exist on disk, or is not a regular
-    /// file. The most common case: a typo in `Project="…"`, or an
-    /// explicit import gated on properties we never resolved.
-    ///
-    /// Note that a *duplicate* import (a path the evaluation already
-    /// imported, including a cycle's back-edge) is not a failure at
-    /// all: MSBuild skips it with a warning (MSB4011/MSB4210) and the
-    /// evaluation succeeds, so the walker skips it silently.
+    /// The resolved path doesn't name a regular file. Duplicate imports
+    /// are skipped without reporting this error.
     NotFound,
-    /// We are already `depth` imports deep and refuse to recurse
-    /// further. The limit is a defence against runaway recursion —
-    /// duplicate imports are skipped, so unbounded depth needs a
-    /// fresh path *spelling* per level (e.g. a directory symlink to
-    /// `.`), which MSBuild itself would recurse on. Under normal
-    /// MSBuild usage real chains are very shallow (project →
-    /// `Directory.Build.props` → maybe one or two more).
+    /// The chain reached the limit of `depth` nested imports.
     DepthLimit { depth: usize },
-    /// The imported file was readable but not well-formed XML. The
-    /// `message` is the parser's rendered error, including a position
-    /// in the imported file (which is more useful than the position in
-    /// the *importing* file that the [`Diagnostic::span`] carries).
+    /// The imported file contains invalid XML. The message locates the
+    /// error inside that file. [`Diagnostic::span`] locates the import in
+    /// the entry project.
     MalformedXml { message: String },
-    /// Anything else from `std::fs::read_to_string` — permission denied,
-    /// I/O error, etc. The message is what the OS told us.
+    /// The file couldn't be read, for example because access was denied.
     Io { message: String },
 }
 
-/// A `<Compile>` / `<CompileBefore>` / `<CompileAfter>` item (or the
-/// `<ItemGroup>` wrapping one) **in a user-authored file** — the entry project
-/// or an import that is not part of the SDK installation (`Directory.Build.*`,
-/// an explicit `<Import>`) — whose **inclusion we could not determine** because
-/// its `Condition` could not be faithfully evaluated. The item set we produced
-/// may therefore diverge from MSBuild's *specifically in which source files
-/// compile* — the narrow, correctness-relevant subset of
-/// [`crate::ParsedProject::is_partial`]. Each is independently surfaceable (the
-/// LSP raises one as an editor message) so a consumer can explain *why* it fell
-/// back to single-file resolution rather than trusting the Compile order.
+/// A condition in a project or a non-SDK import may change which source
+/// files are compiled. The condition can be on a `Compile`, `CompileBefore`
+/// or `CompileAfter` item, or on the enclosing `ItemGroup`.
 ///
-/// Conditions inside the SDK's *own* targets/props are deliberately **not**
-/// recorded here: that machinery (`EnableDefaultItems` default-item globs, the
-/// link-metadata group) is conditional in every project and never decides which
-/// hand-written sources compile, so flagging it would be pure noise.
-///
-/// Distinct from the flat [`DiagnosticKind::UndefinedProperty`] /
-/// [`DiagnosticKind::UnsupportedCondition`] the same site also emits: those
-/// carry no information about *what the condition gated*, so a consumer can't
-/// tell a harmless undefined property in an imported SDK target from one that
-/// decides whether a file compiles. This type records exactly that distinction.
+/// For example, if a condition on `Debug.fs` depends on a property from
+/// a missing import, the evaluator may get the list of source files wrong.
+/// Use this record to explain why the caller can't rely on that list.
+/// Conditions in the SDK's own files don't appear here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileConditionUncertainty {
-    /// The raw `Condition` attribute text, verbatim (so a UI can show it
-    /// without re-reading the project).
+    /// The condition text to show the user.
     pub condition: String,
-    /// Why we couldn't trust the condition's verdict — see
-    /// [`CompileConditionReason`].
+    /// Why the build might reach a different decision.
     pub reason: CompileConditionReason,
     /// Byte span of the conditioned element in the entry project's source,
     /// remapped to the `<Import>` site for imported files (same contract as
@@ -419,29 +287,23 @@ pub struct CompileConditionUncertainty {
     pub origin: DiagnosticOrigin,
 }
 
-/// Why a [`CompileConditionUncertainty`]'s condition couldn't be trusted.
+/// Why the condition may include or exclude the wrong source files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileConditionReason {
-    /// The condition is within our supported grammar but relied on one or more
-    /// properties we never resolved (each was substituted as `""`, per
-    /// MSBuild). The verdict — and so the item's inclusion — could be wrong if
-    /// the real build defines them. Carries the undefined property names, in
-    /// first-seen order.
+    /// The result depended on these unresolved properties. The evaluator
+    /// used empty strings for them, but the build may supply values.
     UndefinedProperties(Vec<String>),
-    /// The condition used syntax outside our supported subset (unsupported
-    /// functions, arithmetic, item/metadata references). We treated it as
-    /// **exclusionary** (plan D5), so any gated Compile items were dropped —
-    /// possibly wrongly.
+    /// The result depended on a condition the evaluator couldn't evaluate.
     Unsupported,
 }
 
-/// The first content of the build the walk did not see, or could not tell
-/// whether the build has ([`crate::ParsedProject::hidden_content`]).
+/// The first place where the evaluator may have missed part of the build.
+/// See [`crate::ParsedProject::hidden_content`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HiddenContent {
-    /// Why, as an untrusted value that rests on it reads.
+    /// Why values that depend on the missing content may be wrong.
     pub cause: UntrustedCause,
-    /// The construct that would have brought it in.
+    /// The construct that could have introduced the missing content.
     pub construct: HidingConstruct,
     /// Byte span of that construct in the entry project's source, remapped to
     /// the `<Import>` site for imported files.
@@ -450,22 +312,19 @@ pub struct HiddenContent {
     pub origin: DiagnosticOrigin,
 }
 
-/// What stood between the walk and [`HiddenContent`].
+/// What prevented the evaluator from seeing part of the build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HidingConstruct {
-    /// An import that did not load, or an SDK that was not resolved, which the
-    /// evaluation reports as this diagnostic, at the content's own span and
-    /// origin.
+    /// The evaluator reported a failed import or an SDK resolution problem.
     Reported(DiagnosticKind),
-    /// A construct the walk skipped whole, which no diagnostic says of it.
+    /// The evaluator skipped an entire construct.
     Skipped(StructuralCompileItemUncertainty),
-    /// An import, or a group of them, whose condition the walk could not
-    /// decide: it rests on [`HiddenContent::cause`]. `tag` is its start tag, with
-    /// the attributes that say what it imports and when.
+    /// A condition on an import or import group was undecidable.
+    /// `tag` contains the opening tag, including its attributes.
     Gate { tag: String },
 }
 
-/// One concrete reason the captured Compile item set is not trustworthy.
+/// One reason the list of source files or their compile order may be wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileItemUncertaintyCause {
     pub kind: CompileItemUncertaintyCauseKind,
@@ -477,6 +336,7 @@ pub struct CompileItemUncertaintyCause {
     pub origin: DiagnosticOrigin,
 }
 
+/// What made the list of source files or their order uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileItemUncertaintyCauseKind {
     /// A diagnostic that directly made the Compile item set untrustworthy:
@@ -486,16 +346,17 @@ pub enum CompileItemUncertaintyCauseKind {
     /// A dropped structural construct whose generic diagnostic does not itself
     /// say why Compile items may be missing.
     Structural(StructuralCompileItemUncertainty),
-    /// A Compile item's `Include` or `Condition` (or another text deciding the
-    /// source set) read a value the walk held from before content it could not
-    /// see, which may have rewritten it: `reference` is that text as written,
-    /// and `hidden_by` what the walk could not see.
+    /// A value used to select source files may have changed. For example,
+    /// a skipped import may have overwritten a property in a later `Include`.
+    /// `reference` is the original expression and `hidden_by` identifies
+    /// the possible omission.
     StaleValue {
         reference: String,
         hidden_by: crate::UntrustedCause,
     },
 }
 
+/// A project construct that may have changed which source files are compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuralCompileItemUncertainty {
     /// The project root SDK could not be evaluated because no SDK resolver was
@@ -508,47 +369,33 @@ pub enum StructuralCompileItemUncertainty {
     /// property syntax, named no file at all, or used a character outside the
     /// path alphabet the walker models, so the import was dropped.
     SdkImportProjectUnresolved { sdk: String, project: String },
-    /// A user import that could not be resolved to a definite import
-    /// decision, so it was dropped: its `Project` attribute contained
-    /// unresolved property syntax, or the resolved path is a
-    /// near-duplicate of an already-imported path under Unicode case
-    /// folding (where MSBuild's ordinal-ignore-case dedup verdict cannot
-    /// be reproduced exactly).
+    /// The evaluator couldn't resolve an import path or tell whether
+    /// MSBuild would treat it as a duplicate after comparing names
+    /// without regard to case.
     ImportProjectUnresolved { project: String },
-    /// A user-authored `<Choose>` we could not evaluate may add Compile items:
-    /// one whose branch decision we could not pin down, with a Compile item in
-    /// a still-possible branch, or one MSBuild would refuse to load.
+    /// A `Choose` might add source files in a branch the evaluator couldn't
+    /// rule out, or MSBuild might reject the `Choose` itself.
     UnsupportedChoose,
-    /// A `Directory.Build.*` import the walk could not decide (#677): MSBuild
-    /// may import the file the walk did not, or not import the one it did,
-    /// so what it contributes is unknown; and an import of a file only such
-    /// an import made, which may or may not be a duplicate. `project` is the
-    /// import's `Project` text. `references` says whether that may include
-    /// `<ProjectReference>` mutations: always when the file's identity was in
-    /// doubt, else only when the file the walk doubted declares some.
+    /// The evaluator couldn't tell whether MSBuild would load a
+    /// `Directory.Build.*` file or treat a later import as a duplicate.
+    /// `project` is the `Project` attribute. `references` indicates whether
+    /// the uncertainty also affects project references.
     DirectoryBuildImportUndecided { project: String, references: bool },
-    /// A root's `TreatAsLocalProperty`, whose text is `attribute`, that may or may
-    /// not let a later write change a property the caller gave: the walk cannot
-    /// expand it, or does not know that MSBuild enters the file. Such a write may
-    /// be anywhere after it.
+    /// The evaluator couldn't tell whether `TreatAsLocalProperty` allows
+    /// later assignments to override a property supplied by the caller.
+    /// `attribute` contains the attribute text.
     GlobalOptOutUndecided { attribute: String },
 }
 
 impl StructuralCompileItemUncertainty {
-    /// Whether skipping this construct also makes the `<ProjectReference>` list
-    /// untrustworthy — i.e. whether it could have carried reference *mutations*
-    /// we never saw.
+    /// Could this construct have changed the project's references too?
     ///
-    /// True for everything except [`Self::UnsupportedChoose`]: `handle_choose`
-    /// scans a `<Choose>`'s still-possible branches for reference operations
-    /// itself, so a Compile-only branch says nothing about the list, and an
-    /// Include-only one stays at worst a missed reference rather than a wrong
-    /// list. [`Self::DirectoryBuildImportUndecided`] says for itself.
-    ///
-    /// Public because a consumer explaining a dropped reference set must borrow
-    /// exactly this subset — attributing the drop to a Compile-only `<Choose>`
-    /// would name a construct that had nothing to do with it.
+    /// Use this when explaining why the reference list is uncertain.
+    /// For example, a `Choose` that only affects source files shouldn't
+    /// be blamed for a missing project reference.
     pub fn hides_project_references(&self) -> bool {
+        // handle_choose checks possible branches for reference operations
+        // separately. A skipped Directory.Build.* import records its own answer.
         match self {
             StructuralCompileItemUncertainty::UnsupportedChoose => false,
             StructuralCompileItemUncertainty::DirectoryBuildImportUndecided {
@@ -559,9 +406,8 @@ impl StructuralCompileItemUncertainty {
     }
 }
 
-/// One concrete reason the evaluated `DefineConstants` set is not trustworthy —
-/// the causes [`crate::ParsedProject::define_constants()`] gives when it withholds them,
-/// in the mould of [`CompileItemUncertaintyCause`].
+/// One reason [`crate::ParsedProject::define_constants()`] couldn't determine
+/// which conditional compilation symbols the build defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefineConstantsUncertaintyCause {
     pub kind: DefineConstantsUncertaintyCauseKind,
@@ -573,7 +419,7 @@ pub struct DefineConstantsUncertaintyCause {
     pub origin: DiagnosticOrigin,
 }
 
-/// What made the define set untrustworthy.
+/// Why the build might define a different set of symbols.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefineConstantsUncertaintyCauseKind {
     /// A diagnostic raised while resolving a user-authored `<DefineConstants>`
@@ -581,22 +427,17 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// condition, an unsupported condition or property expression, an
     /// unexpanded item/metadata reference in the value.
     Diagnostic(DiagnosticKind),
-    /// Content the walk did not enter, described as
-    /// [`crate::ParsedProject::hidden_content`] describes it. It may write
-    /// `DefineConstants` or import a user file that does, and no later read
-    /// need see that write: it may be the last, and the
-    /// `$(DefineConstants);FOO` append reads its own name without doubting the
-    /// set. So the set is withdrawn wherever the content is, in an SDK file as
-    /// in a user's (#843, #862).
+    /// A skipped file may assign `DefineConstants` or import another file
+    /// that does. Even a later assignment such as `$(DefineConstants);FOO`
+    /// can preserve symbols from that earlier file.
     HiddenContent(crate::UntrustedCause),
-    /// `DisableDiagnosticTracing` is on, or the walk cannot say it is off. The
-    /// SDK's targets then take `TRACE` out of the list before the compile, and
-    /// may rewrite the rest of it.
+    /// `DisableDiagnosticTracing` is enabled or its value is uncertain.
+    /// When enabled, the SDK removes `TRACE` before compilation and may
+    /// also rewrite other symbols.
     DiagnosticTracingDisabled,
 }
 
-/// One concrete reason the captured package/framework reference set is not
-/// trustworthy.
+/// One reason the package or framework references may differ from the build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReferenceUncertaintyCause {
     pub kind: PackageReferenceUncertaintyCauseKind,
@@ -608,6 +449,7 @@ pub struct PackageReferenceUncertaintyCause {
     pub origin: DiagnosticOrigin,
 }
 
+/// What made the package or framework references uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageReferenceUncertaintyCauseKind {
     /// A diagnostic that directly made the package/framework reference set
@@ -618,8 +460,9 @@ pub enum PackageReferenceUncertaintyCauseKind {
     /// A dropped structural construct whose generic diagnostic does not itself
     /// say why package/framework references may be missing.
     Structural(StructuralPackageReferenceUncertainty),
-    /// A `Directory.Packages.props` file exists up-tree. Central Package
-    /// Management data is not folded into the captured package set yet.
+    /// The evaluator found a `Directory.Packages.props` file in the project
+    /// directory or one of its ancestors. The package list may lack version
+    /// information supplied there.
     DirectoryPackagesProps { path: PathBuf },
     /// The evaluated `ManagePackageVersionsCentrally` property is true.
     ManagePackageVersionsCentrally,
@@ -630,27 +473,18 @@ pub enum PackageReferenceUncertaintyCauseKind {
     /// An `<ItemDefinitionGroup>` can contribute default package metadata we do
     /// not thread through later `PackageReference` items.
     ItemDefinitionDefault,
-    /// A package/framework capture leaned on a property value the property
-    /// pass could not pin down: its metadata/condition read a property whose
-    /// write was gated on input we couldn't evaluate (an undefined property
-    /// the real build may supply, an unsupported condition, or SDK-tainted
-    /// input). SDK provenance alone is not a cause: a cleanly-evaluated SDK
-    /// property write is exact under the multi-pass evaluation, so only a
-    /// genuinely untrusted write poisons its readers.
+    /// The item's metadata or condition uses a property whose value is
+    /// uncertain. For example, the assignment may depend on an unsupported
+    /// condition. A property can still be reliable if the SDK supplied it.
     SdkDependencyItemPropertyEvaluation,
     /// A `Remove`/unsupported operation can change the dependency item set.
     UnsupportedItemOperation { item: String, operation: String },
-    /// A `<PackageReference Update>` spec listed the same identity more than
-    /// once (`Update="Gamma;Gamma"`). MSBuild's lazy item evaluator handles a
-    /// duplicate-bearing spec through a dictionary path that applies the
-    /// update **position-independently** — it modifies even `Include`s
-    /// declared later — where a unique spec only modifies prior `Include`s
-    /// (dotnet 10 probe). We model only the ordered semantics, so the
-    /// captured set can't be trusted.
+    /// A `PackageReference` update names the same package twice, as in
+    /// `Update="Gamma;Gamma"`. MSBuild can then apply that update even
+    /// to a later `Include`. Borzoi only applies it to earlier items.
     DuplicateUpdateIdentity { id: String },
-    /// A `<PackageReference Update>` (`update` is its spec) that may leave
-    /// MSBuild's batch of `Update`s past its first fragment
-    /// ([`DiagnosticKind::UnmodelledUpdateBatch`]).
+    /// The evaluator couldn't tell when MSBuild would apply the parts of
+    /// this `PackageReference` update. See [`DiagnosticKind::UnmodelledUpdateBatch`].
     UnmodelledUpdateBatch { update: String },
     /// The package/framework identity could not be reduced to literal item
     /// identities.
@@ -662,18 +496,18 @@ pub enum PackageReferenceUncertaintyCauseKind {
     /// A metadata value depended on item/metadata evaluation or substitution we
     /// do not model.
     UnevaluableMetadata { name: String, value: String },
-    /// A metadatum is spelt so that MSBuild may read it apart from the
-    /// capture, which trims it: padded, holding a backslash MSBuild's Unix path
-    /// fixup may rewrite, or written as an attribute holding a `<`, which
-    /// MSBuild parses as XML. The item tables read such a value as MSBuild
-    /// does or mark it inexact themselves, so this cause says nothing about
-    /// them.
+    /// The value Borzoi recorded may differ from the one MSBuild reads.
+    /// For example, it may contain surrounding spaces, a backslash that
+    /// MSBuild rewrites on Unix, or a `<` in an attribute that MSBuild
+    /// interprets as XML. This warning concerns the package list. The
+    /// general item tables assess the same metadata separately.
     UnreadableMetadata { name: String, value: String },
     /// A declaring `<PackageReference Include="...">` had no local version or
     /// version override, so the effective version is determined elsewhere.
     VersionlessPackageReference { id: String },
 }
 
+/// A project construct may have added, removed or changed dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuralPackageReferenceUncertainty {
     /// The project root SDK could not be evaluated. The SDK may have
@@ -685,30 +519,20 @@ pub enum StructuralPackageReferenceUncertainty {
     /// property syntax, named no file at all, or used a character outside the
     /// path alphabet the walker models, so the import was dropped.
     SdkImportProjectUnresolved { sdk: String, project: String },
-    /// An import that could not be resolved to a definite import decision,
-    /// so it was dropped: unresolved property syntax in its `Project`
-    /// attribute, or a near-duplicate of an already-imported path under
-    /// Unicode case folding. See the compile-side twin
+    /// The evaluator couldn't resolve the import path or determine whether
+    /// MSBuild would treat it as a duplicate. See
     /// [`StructuralCompileItemUncertainty::ImportProjectUnresolved`].
     ImportProjectUnresolved { project: String },
-    /// A `<Choose>` we could not evaluate may add package/framework
-    /// references: one whose branch decision we could not pin down, with a
-    /// package-affecting item in a still-possible branch, or one MSBuild would
-    /// refuse to load.
+    /// A possible branch of a `Choose` may affect dependencies, or
+    /// MSBuild might reject the `Choose` itself.
     UnsupportedChoose,
-    /// [`StructuralCompileItemUncertainty::GlobalOptOutUndecided`]: a property
-    /// that says how packages are versioned may be one the caller gave.
+    /// `TreatAsLocalProperty` may let the project override a property
+    /// supplied by the caller, such as one that selects a package version.
     GlobalOptOutUndecided { attribute: String },
 }
 
-/// Which MSBuild-implicit file was discovered. The three are distinct
-/// import points (different stages in MSBuild's evaluation) so we
-/// preserve the distinction rather than collapse to a single kind.
-///
-/// The `Ord` derive uses declaration order: `DirectoryBuildProps <
-/// DirectoryBuildTargets < DirectoryPackagesProps`. Tests rely on
-/// this for stable ordering, and it matches the in-walk emission
-/// order from [`crate::detect_implicit_imports`].
+/// A file that MSBuild can import automatically. Sorting these values puts
+/// the file kinds in the order used by [`crate::detect_implicit_imports`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ImplicitImportKind {
     /// `Directory.Build.props` — imported before the project's own

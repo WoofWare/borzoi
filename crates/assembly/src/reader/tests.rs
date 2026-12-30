@@ -1,10 +1,7 @@
-//! Stage 1 correctness oracles for the bespoke ECMA-335 container reader.
-//!
-//! Three families:
-//! - the compressed-integer primitive (II.23.2) round-trips in every width band;
-//! - `MetadataFile::read` never panics on arbitrary, truncated, or mutated input;
-//! - real fixture assemblies satisfy the structural invariants the spec
-//!   guarantees (Module row count, heap tiling, GUID alignment).
+//! Check compressed integers of each width and the metadata layout of
+//! compiled assemblies, including row counts, heap boundaries and GUID
+//! alignment. Also check that `MetadataFile::read` never panics on
+//! arbitrary bytes or on truncated or altered assemblies.
 
 use super::Error;
 use super::cursor::{compress_u32, read_compressed_u32};
@@ -16,15 +13,7 @@ use std::path::PathBuf;
 const TABLE_MODULE: usize = 0x00;
 const TABLE_TYPEDEF: usize = 0x02;
 
-/// Build the fixture assemblies once and return their `.dll` paths.
-///
-/// The `bin/` outputs are git-ignored, so a clean checkout has none.
-/// `MetadataFile::read` is `pub(crate)`, so these tests must live in the lib
-/// (an integration test can't reach it). The build itself is shared with the
-/// stage-4 type-def tests (and `manifest_tests`) through [`super::test_fixtures`]
-/// so every suite's `dotnet build`s funnel through a single `OnceLock`
-/// initializer rather than racing on the same `obj/`/`bin/` outputs. Kept
-/// `pub(super)` so `manifest_tests` can reach the project DLLs by name.
+/// Return the DLLs built by [`super::test_fixtures`], in project order.
 pub(super) fn fixtures() -> Vec<PathBuf> {
     super::test_fixtures::project_dlls()
 }

@@ -1,26 +1,26 @@
-//! Hostile working directories
+//! Vary a tool's working directory
 //! ([`Kind::WorkingDirectory`](super::Kind::WorkingDirectory)).
 //!
-//! MSBuild resolves some relative paths against the directory it was started
-//! from and not against the project (its Unix path fix-up probes
-//! `Directory.Exists("obj")` there), so the directory a tool starts in is an
-//! input. [`directory`] gives the directory for each case.
+//! For example, MSBuild may look for `obj` in its working directory even
+//! when the project lives elsewhere. To check whether that changes the
+//! result, use [`directory`] to run the same project from an empty directory
+//! and from a directory containing `obj`.
 
 use std::path::{Path, PathBuf};
 
 use super::Dimension;
 
-/// A directory to start a tool from.
+/// Where to start the tool for one test case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cwd {
-    /// The project's directory, holding an `obj/`.
+    /// The project directory with an `obj/` subdirectory.
     ProjectDirectory,
-    /// The project's directory, holding no `obj/`.
+    /// The project directory without an `obj/` subdirectory.
     ProjectDirectoryUnrestored,
     /// A fresh empty directory.
     UnrelatedEmpty,
-    /// A fresh directory holding a directory for each path segment the
-    /// project names.
+    /// A fresh directory containing the first component of each
+    /// relative path supplied by the test.
     HoldsProjectSegments,
     /// The root directory.
     RootDirectory,
@@ -36,7 +36,7 @@ impl Cwd {
         Cwd::RootDirectory,
     ];
 
-    /// The working directory's dimension.
+    /// The dimension to record for this working directory.
     pub fn dimension(self) -> Dimension {
         match self {
             Cwd::ProjectDirectory => Dimension::ProjectDirectory,
@@ -48,25 +48,27 @@ impl Cwd {
     }
 }
 
-/// The directory for `cwd`, for a project in `project_dir`.
+/// Prepares the requested working directory and returns its path.
 ///
-/// `segments` are the first segments of the relative paths the project
-/// spells (`obj`, `bin`, a source directory): what
-/// [`Cwd::HoldsProjectSegments`] holds. `scratch` is a directory outside the
-/// project in which the unrelated directories are made, each fresh.
+/// [`Cwd::ProjectDirectory`] creates `obj/` in `project_dir` if needed.
+/// [`Cwd::ProjectDirectoryUnrestored`] requires `obj/` to be absent and
+/// leaves the project alone.
 ///
-/// [`Cwd::ProjectDirectory`] makes `obj/` in the project if it has none, and
-/// [`Cwd::ProjectDirectoryUnrestored`] changes nothing.
+/// For a fresh directory, supply a `scratch` directory outside the project.
+/// For [`Cwd::HoldsProjectSegments`], also supply the first component of
+/// each relative path the project uses. For example, pass `["obj", "src"]`
+/// for `obj/output.dll` and `src/Lib.fs`. The caller cleans up `scratch`.
 ///
 /// # Panics
 ///
-/// If [`Cwd::ProjectDirectoryUnrestored`] is asked for a project that has an
-/// `obj/`: the case would not be the one it is counted as. Or if `scratch` is
-/// inside the project, or a segment is not one plain path component.
+/// Panics if the unrestored project already contains `obj/`, a fresh
+/// directory would be inside the project, or a supplied segment used to
+/// create a directory isn't a single plain path component. Also panics
+/// if a required directory can't be resolved or created.
 pub fn directory(cwd: Cwd, project_dir: &Path, segments: &[&str], scratch: &Path) -> PathBuf {
     let fresh = || {
-        // Where the directories are, not how they are spelt: a scratch
-        // directory that is a link into the project is inside it.
+        // A symlink can put scratch inside the project even when
+        // its path looks unrelated.
         let real = |dir: &Path| {
             dir.canonicalize()
                 .unwrap_or_else(|e| panic!("{} is no directory: {e}", dir.display()))
@@ -130,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn each_directory_is_what_it_says() {
+    fn working_directories_have_the_requested_contents() {
         let root = tempfile::tempdir().unwrap();
         let (project, scratch) = (root.path().join("proj"), root.path().join("scratch"));
         std::fs::create_dir_all(&project).unwrap();

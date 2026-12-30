@@ -1,9 +1,7 @@
-//! `[<CustomOperation>]` as the projection reads it
-//! ([`MethodLike::custom_operation`]), off the real, shipped `FSharp.Core.dll`:
-//! the `query` builder's operations by the name the attribute gives them, a
-//! join's condition word, and no attribute left unread. A computation
-//! expression's custom operations take bare names ahead of every binding
-//! outside it, so a name missed here is a wrong answer in the resolver.
+//! Check the custom operations that `FSharp.Core.dll` defines for queries.
+//! For example, an F# query uses `where` to call `QueryBuilder.Where` and
+//! `on` to introduce a join condition. If we miss an operation name, the
+//! resolver can mistake it for a binding outside the query.
 
 use std::collections::BTreeSet;
 

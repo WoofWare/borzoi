@@ -1,17 +1,12 @@
-//! The owned type-definition and member model.
+//! Represents the types and members declared in a .NET assembly.
 //!
-//! Plain immutable data — no borrows of the input buffer, no lifetimes, every
-//! cross-reference a resolved handle (see [`super::ids`]). Signature-typed
-//! fields reuse the stage-2 [`TypeSig`](super::signature::TypeSig)/[`SigError`] core and are stored as
-//! `Result`, so one unreadable signature is localized rather than sinking the
-//! whole type.
+//! Each [`TypeDef`] owns its methods, fields, properties and events. Indices
+//! from [`super::ids`] link them to other rows. For example, a property
+//! identifies its getter by its position in the declaring type's method list.
 //!
-//! Stage 4 built the type structure; stage 5 fills in the members
-//! ([`Method`]/[`Field`]/[`Property`]/[`Event`]) and the per-position custom
-//! attributes (parameter, return, and `GenericParam` rows) consumers later
-//! classify. The handles minted here — `MethodId` via the `MethodList` ranges,
-//! `MemberRefId`/`AssemblyRefId` as table-order indices — index arenas built in
-//! table order.
+//! Check the `Result` on each signature before using it. Even if a method's
+//! signature is unreadable, we can still report its name and inspect the
+//! other methods on its type.
 
 use std::fmt;
 use std::ops::Range;
@@ -20,12 +15,8 @@ use std::sync::{Arc, OnceLock};
 use super::ids::{AssemblyRefId, MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::signature::{CallConv, DecodedMethodSig, ModifiedType, RetType, SigError};
 
-/// A type's namespace and (arity-suffixed) name, exactly as stored in
-/// `#Strings`. The arity backtick (`Dictionary`2`) is preserved; callers strip
-/// it if they want the source-level name.
-///
-/// `Hash` is derived so a `TypeName` can key the caller-supplied enum-width map
-/// the custom-attribute decoder consumes (stage 6).
+/// A namespace and type name exactly as stored in `#Strings`.
+/// For example, ``Dictionary`2`` includes the number of generic parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TypeName {
     pub(crate) namespace: String,
@@ -42,27 +33,15 @@ pub(crate) enum RefScope {
     /// A `TypeRef` nested inside another `TypeRef` (the enclosing type is the
     /// resolution scope).
     Nested(TypeRefId),
-    /// The current module (`Module` resolution scope) — an alias for a type
-    /// defined in *this* image. F# emits these freely: a record/union's own
-    /// `IComparable<T>`/`IEquatable<T>` interface arguments reference the type
-    /// through a module-self `TypeRef` rather than its `TypeDef` token. It is
-    /// recorded faithfully here (it carries no assembly attribution to get
-    /// wrong); resolving it back to the aliased `TypeDefId` is a later
-    /// name-resolution concern.
+    /// A type defined in this module. For example, an F# record `R`
+    /// can implement `IComparable<R>`. The reference to `R` in that
+    /// interface can be a `TypeRef` pointing back into this module.
     Module,
 }
 
-/// A `ResolutionScope` (ECMA-335 §II.22.38) that is well-formed metadata but
-/// outside the subset [`RefScope`] models. Stored on the row rather than
-/// propagated as a parse error: the rest of the `TypeRef` table, and every type
-/// that does not name this row, projects unaffected. Only a consumer that
-/// actually walks out through this scope fails, and it fails there — as a
-/// recorded per-type drop, which is *namespace*-scoped uncertainty downstream
-/// instead of the whole-assembly kind.
-///
-/// Structural corruption is a different thing and still aborts the parse: a
-/// coded index naming a row outside its table is not a scope this reader
-/// declines to model, it is metadata that does not parse.
+/// A valid `ResolutionScope` (ECMA-335 II.22.38) that we cannot resolve.
+/// A [`TypeRef`] records this error so that callers can still use unrelated
+/// rows. An invalid row number is a separate error that stops the parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnsupportedScope {
     /// A **nil** scope. §II.22.38 resolves the name through the `ExportedType`
@@ -87,20 +66,16 @@ impl fmt::Display for UnsupportedScope {
     }
 }
 
-/// A reference to a type defined elsewhere (the `TypeRef` table). `scope` walks
-/// out to the assembly or enclosing type that anchors the name, or records why
-/// this reader cannot ([`UnsupportedScope`]).
+/// A `TypeRef` row. Use `scope` to find the enclosing type, assembly or
+/// module, or to see why the reader cannot resolve the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeRef {
     pub(crate) name: TypeName,
     pub(crate) scope: Result<RefScope, UnsupportedScope>,
 }
 
-/// Folded ECMA-335 §II.23.1.15 type/member visibility. The seven-valued raw
-/// field's `CompilerControlled`/privatescope (0) value has no variant — for a
-/// *type* the value-0 visibility is `NotPublic`, which folds onto `Assembly`,
-/// so this is total over the type-visibility field. (Member-level
-/// `CompilerControlled` is stored per member as an [`AccessDefect`].)
+/// The visibility of a type (ECMA-335 II.23.1.15).
+/// A top-level type marked `NotPublic` is visible within its assembly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Accessibility {
     Private,
@@ -119,12 +94,8 @@ pub(crate) enum Variance {
     Contravariant,
 }
 
-/// One formal generic parameter of a type or method (the `GenericParam` rows
-/// the owner declares, in `Number` order).
-///
-/// `attributes` carries the per-`GenericParam` custom attributes consumers
-/// classify (the nullable-reference and `unmanaged` markers), captured in
-/// stage 5 alongside the parameter/return positions.
+/// A generic parameter declared by a type or method. Its attributes
+/// include any nullability or `unmanaged` markers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GenericParam {
     pub(crate) name: String,
@@ -138,9 +109,8 @@ pub(crate) struct GenericParam {
     /// `allows ref struct` anti-constraint — the `AllowByRefLike` flag
     /// (`0x0020`) on the `GenericParam` row (ECMA-335 §II.23.1.7).
     pub(crate) allows_ref_struct: bool,
-    /// Typed constraints (`GenericParamConstraint` rows), each a
-    /// `TypeDefOrRef`-or-`TypeSpec` decoded through the stage-2 core plus the
-    /// row's own custom attributes.
+    /// The types this parameter must satisfy and any attributes on
+    /// the individual constraints.
     pub(crate) constraints: Vec<TypeConstraint>,
     pub(crate) attributes: Vec<RawAttribute>,
 }
@@ -166,10 +136,7 @@ pub(crate) struct TypeDef {
     pub(crate) name: TypeName,
     pub(crate) accessibility: Accessibility,
     pub(crate) is_interface: bool,
-    /// `sealed` (`TypeAttributes` 0x0100): the type cannot be inherited from.
-    /// Consumed by overload resolution (OV-2): a sealed non-interface parameter
-    /// type admits no proper subtype, so the applicability `may_apply` refuter
-    /// can decide subsumption channels for it.
+    /// Whether the type forbids other types from inheriting from it.
     pub(crate) is_sealed: bool,
     /// The base type. `None` for `System.Object` and interfaces (a null
     /// `Extends`); otherwise the decoded `TypeDefOrRef`-or-`TypeSpec`.
@@ -192,16 +159,12 @@ pub(crate) struct TypeDef {
     pub(crate) properties: Vec<Property>,
     /// Events owned by this type (via `EventMap`), in `Event`-table order.
     pub(crate) events: Vec<Event>,
-    /// Raw custom attributes on this `TypeDef` row, captured here so later
-    /// stages need not revisit the `CustomAttribute` table walk.
+    /// Custom attributes declared on this type.
     pub(crate) attributes: Vec<RawAttribute>,
 }
 
-/// Folded ECMA-335 §II.23.1.10 member visibility for a method or field. Unlike
-/// the type-level fold, value 0 here is `CompilerControlled` (privatescope),
-/// which has no variant: the fold stores an [`AccessDefect`] instead (see
-/// [`Method::accessibility`]), like a per-member [`SigError`]; the six values
-/// below are 1..=6.
+/// The visibility of a method or field (ECMA-335 II.23.1.10).
+/// See [`AccessDefect`] for visibility values we cannot represent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberAccess {
     Private,
@@ -519,29 +482,20 @@ pub(crate) enum MemberHandle {
     MemberRef(MemberRefId),
 }
 
-/// An undecoded custom attribute: the constructor it names plus the raw blob.
-/// Decoding is a separate, later step (stage 6) that needs only this plus
-/// enum widths from outside.
+/// A custom attribute's constructor and argument bytes. To read the
+/// argument values, call [`super::Image::decode_attribute`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawAttribute {
     pub(crate) ctor: MemberHandle,
     pub(crate) blob: AttributeBlob,
 }
 
-/// A custom attribute's `Value` blob (§II.22.10): its range of the image's
-/// `#Blob` heap, read through a buffer shared by every attribute the image
-/// keeps.
+/// A custom attribute's `Value` in the `#Blob` heap (II.22.10).
 ///
-/// Any number of `CustomAttribute` rows may name one `#Blob` entry, and
-/// entries may overlap, so a copy per row would hold row count × blob size.
-/// The buffer ([`BlobUnion`]) instead holds once each heap byte that some kept
-/// blob covers, so the attributes of an image hold at most its `#Blob` heap,
-/// and nothing of a blob no attribute kept.
-///
-/// The buffer is filled once the image's attributes have all been handed out
-/// ([`BlobUnion::fill`]); the reader never reads a blob before then.
-///
-/// Equality and `Debug` are over the bytes, never the buffer they sit in.
+/// Attributes can share a blob or refer to overlapping ranges. The
+/// [`BlobUnion`] for an assembly keeps just one copy of each byte used by
+/// at least one attribute. Equality and debug output depend on the blob's
+/// contents, independent of where those bytes lie in the heap.
 #[derive(Clone)]
 pub(crate) struct AttributeBlob {
     union: Arc<OnceLock<BlobUnion>>,
@@ -550,8 +504,8 @@ pub(crate) struct AttributeBlob {
 }
 
 impl AttributeBlob {
-    /// The blob at `heap_range` of a heap whose kept blobs `union` will hold
-    /// once filled.
+    /// Record the blob's range. Fill the shared buffer before calling
+    /// [`Self::bytes`].
     pub(super) fn new(union: Arc<OnceLock<BlobUnion>>, heap_range: Range<usize>) -> Self {
         Self { union, heap_range }
     }
@@ -565,8 +519,8 @@ impl AttributeBlob {
     ///
     /// # Panics
     ///
-    /// If the union is not filled yet, or does not hold the blob's range:
-    /// either is the reader handing out a blob it did not account for.
+    /// Panics if the shared buffer is uninitialised or lacks any of the
+    /// blob's bytes.
     pub(crate) fn bytes(&self) -> &[u8] {
         self.union
             .get()
@@ -876,15 +830,12 @@ pub(crate) enum MemberRefParent {
     Other,
 }
 
-/// A `MemberRef` row (§II.22.25): a member referenced from this image but
-/// defined elsewhere. Captured so stage 6 can decode a custom attribute whose
-/// constructor is a `MemberRef` — the constructor's parameter signature is
-/// carried here, and `parent` names the attribute's own type.
+/// A reference to a member (II.22.25). For example, an attribute's
+/// constructor can be a `MemberRef`. Its `parent` identifies the attribute
+/// type and its `signature` gives the constructor's parameter types.
 ///
-/// `signature` is decoded as a *method* reference signature (the form an
-/// attribute constructor uses). A `MemberRef` to a field therefore stores an
-/// `Err` — its `FieldSig` is not a method signature — which is harmless: only
-/// constructor references are ever consumed by the decoder.
+/// We decode `signature` as a method signature. A field reference therefore
+/// has an error in this field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MemberRef {
     pub(crate) name: String,

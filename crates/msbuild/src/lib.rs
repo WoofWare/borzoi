@@ -1,18 +1,49 @@
-//! Evaluator for MSBuild `.fsproj` files, scoped to what an F# language
-//! server needs: the source-file compile order, the evaluated properties,
-//! the defines, and the project and package references.
+//! Read an F# project to find its source files in compile order, the symbols
+//! used for conditional compilation and the projects and packages it references.
 //!
-//! See `docs/completed/fsproj-parser-plan.md` for design rationale. An
-//! evaluation runs MSBuild's passes in order (properties finalise before
-//! any item evaluates), follows `<Import>`s (the SDK's too, through a
-//! caller-supplied [`SdkResolver`]), expands globs (through a
-//! [`GlobResolver`]), evaluates the `Condition` syntax and the property
-//! functions it models, and applies F#'s `CompileOrder` metadata. Where it
-//! meets something it does not model it declines: the answers the construct
-//! could change say that they are uncertain ([`ParsedProject::property`],
-//! [`ParsedProject::items_uncertain`], …), but for the gaps each documents.
-//! Most such constructs also emit a [`Diagnostic`], which sets
-//! [`ParsedProject::is_partial`].
+//! Use [`parse_fsproj`] to evaluate a single file in memory. For example, this
+//! project lists a signature file before its implementation.
+//!
+//! ```
+//! use borzoi_msbuild::{ProjectFile, parse_fsproj};
+//! use std::{collections::HashMap, path::Path};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let file = ProjectFile::buffer(Path::new("/src/Orders.fsproj"), r#"
+//!     <Project>
+//!       <ItemGroup>
+//!         <Compile Include="Order.fsi" />
+//!         <Compile Include="Order.fs" />
+//!       </ItemGroup>
+//!     </Project>
+//! "#)?;
+//! let project = parse_fsproj(&file, &HashMap::new(), &HashMap::new())?;
+//! assert!(!project.items_uncertain);
+//! assert_eq!(project.items[0].include, Path::new("/src/Order.fsi"));
+//! assert_eq!(project.items[1].include, Path::new("/src/Order.fs"));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! For a project that imports other files or uses an SDK, start with
+//! [`parse_fsproj_with_imports`]. You choose how to locate SDKs and expand
+//! wildcards. If you evaluate projects repeatedly, you can also
+//! [reuse parsed imports](parse_fsproj_with_imports_reusing).
+//!
+//! # How much of an answer can I use?
+//!
+//! A successful call can return a partial result. For example, if an import
+//! could add a source file, [`ParsedProject::items_uncertain`] warns that the
+//! compile list may be incomplete. Check the result you plan to use. A
+//! diagnostic about a package needn't affect an unrelated property.
+//!
+//! * [`ParsedProject::property`] distinguishes a missing value from one
+//!   the evaluator couldn't determine.
+//! * [`ParsedProject::project_references()`] tells you whether you can rely on
+//!   the whole list, only the references it found, or neither.
+//! * [`ParsedProject::define_constants()`] describes the evaluated project.
+//!   SDK targets can add symbols later when they run the compiler.
+//! * [`ParsedProject::diagnostics`] explains problems encountered along the way.
 
 // `document`'s self-reference is `self_cell`'s; nothing here needs its own.
 #![forbid(unsafe_code)]
@@ -48,13 +79,6 @@ pub use diagnostic::{
 pub use evaluator::property_reads::{InexactUnset, PropertyRead, PropertyReads};
 pub use glob::{GlobDecline, SpecFragment, Unmodelled};
 pub use imports::detect_implicit_imports;
-/// Escape text that entered from *outside* MSBuild's escaped-value domain — a
-/// filesystem path, a computed toolset seed — so that seeding it as a property
-/// value (which the evaluator unescapes on use) round-trips to the literal.
-/// MSBuild does exactly this when it seeds its toolset paths. A host that
-/// derives a computed property (e.g. `MSBuildUserExtensionsPath`) and hands it
-/// to [`parse_fsproj_with_imports`] through the `environment` map must escape it
-/// this way, or a `%`/`;`/`(` in the path would be mis-decoded.
 pub use project_file::{ProjectFile, ProjectFileError, full_path};
 pub use properties::escaping::escape;
 pub use properties::trust::UntrustedCause;
@@ -69,18 +93,18 @@ pub use sdk_resolver::{
 };
 pub use target_frameworks::target_frameworks;
 
-/// MSBuild's boolean vocabulary (`ConversionUtilities.TryConvertStringToBool`):
-/// `true`/`on`/`yes` and `false`/`off`/`no`, each optionally negated with a
-/// leading `!`, all case-insensitive — anything else (including `"0"`/`"1"`
-/// and whitespace-padded spellings; the conversion does not trim) is `None`.
+/// Read a boolean the way MSBuild does when comparing a value with `true`.
+/// It accepts `true`, `on`, `yes`, `false`, `off` and `no` in any letter case,
+/// with an optional leading `!`. Whitespace matters.
 ///
-/// This is the comparison the SDK's P2P protocol applies to
-/// `ReferenceOutputAssembly`: the common targets admit a reference's output
-/// onto `ReferencePath` only under `'%(ReferenceOutputAssembly)'=='true'`,
-/// and MSBuild `==` coerces both sides through this vocabulary before
-/// falling back to string equality. Probed (dotnet 10.0.301, 2026-07-10,
-/// prebuilt target, entry edge): `on`/`yes`/`!false`/`TRUE` keep the DLL on
-/// `ReferencePath`; `0`/`1`/`off`/`no`/`" true "`/`" false "` remove it.
+/// ```
+/// use borzoi_msbuild::msbuild_boolean;
+///
+/// assert_eq!(msbuild_boolean("YES"), Some(true));
+/// assert_eq!(msbuild_boolean("!on"), Some(false));
+/// assert_eq!(msbuild_boolean("1"), None);
+/// assert_eq!(msbuild_boolean(" true "), None);
+/// ```
 pub fn msbuild_boolean(value: &str) -> Option<bool> {
     condition::parse_msbuild_bool(value)
 }
@@ -93,62 +117,33 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// The on-disk files an MSBuild SDK contributes to a project: the
-/// `Sdk.props` MSBuild imports before the project body, the
-/// `Sdk.targets` it imports after, and the directory those two live in
-/// (used to resolve custom entry points like `Sdk.Web.props`). Returned
-/// from an SDK resolver supplied to [`parse_fsproj_with_imports`].
-///
-/// `props` and `targets` are required: real .NET SDKs
-/// (`Microsoft.NET.Sdk`, the Web/Worker variants, …) all ship both,
-/// and a custom SDK that doesn't can point one at an empty
-/// `<Project/>` stub.
-///
-/// `root` is the directory the walker resolves
-/// `<Import Sdk="X" Project="Sdk.Web.props"/>`-style custom entry
-/// points against (only `Project` values other than the two well-known
-/// stems hit this path; `Sdk.props` / `Sdk.targets` always use the
-/// explicit fields). By convention `root` is the directory containing
-/// both well-known files, but the contract is just "the SDK's
-/// import-root for custom entry points" — a resolver is free to point
-/// it elsewhere as long as the relative paths in the importing fsproj
-/// make sense against it.
-///
-/// A `root` of the canonical toolset shape `…/sdk/<x>/Sdks/<y>/Sdk` (in any
-/// letter case) is read as the running SDK's own: the walk seeds
-/// `MSBuildToolsPath` and the other toolset names from `…/sdk/<x>`. So a
-/// resolver must return that shape only for the SDK that runs; this
-/// crate's resolvers decline a NuGet package or workload pack served at
-/// such a path.
+/// The entry files for a single SDK. Supply both files, even for a custom
+/// SDK. You can use a file containing just `<Project/>` for an empty one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SdkPaths {
+    /// Base directory for custom imports such as
+    /// `<Import Sdk="X" Project="Sdk.Web.props"/>`. Usually the directory
+    /// containing `Sdk.props` and `Sdk.targets`.
+    ///
+    /// Only return a path of the form `…/sdk/<version>/Sdks/<name>/Sdk` for
+    /// the running SDK. The evaluator uses that layout to infer toolset
+    /// properties such as `MSBuildToolsPath`, regardless of letter case.
     pub root: PathBuf,
+    /// The `Sdk.props` file to import before the project body.
     pub props: PathBuf,
+    /// The `Sdk.targets` file to import after the project body.
     pub targets: PathBuf,
 }
 
-/// What an SDK identifier resolved to. Mirrors MSBuild's own resolver
-/// contract, where an SDK resolver returns a *list* of paths and
-/// `<Import Project="P" Sdk="S"/>` imports `P` relative to each.
-///
-/// Ordinary on-disk SDKs are [`SdkResolution::Single`]: exactly one
-/// root, with the two well-known entry points the `<Project Sdk="…">`
-/// shorthand needs. Resolver-backed locator SDKs — today the workload
-/// locators `Microsoft.NET.SDK.WorkloadManifestTargetsLocator` /
-/// `Microsoft.NET.SDK.WorkloadAutoImportPropsLocator` — are
-/// [`SdkResolution::Roots`]: zero or more roots, in import order, each
-/// of which the import's `Project` is resolved against (zero roots
-/// means the import cleanly contributes nothing, exactly as MSBuild
-/// treats an empty workload-resolver result). `Roots` carries no
-/// `Sdk.props`/`Sdk.targets` entry points, so it cannot back the
-/// `<Project Sdk="…">` shorthand — the walker degrades if a project
-/// tries.
+/// Where to look for files imported from an SDK.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SdkResolution {
-    /// An ordinary SDK: one root plus its canonical entry points.
+    /// One SDK with explicit entry files. Use this for `<Project Sdk="…">`.
     Single(SdkPaths),
-    /// A locator-style SDK: `Project` resolves against each root in
-    /// order; empty means "nothing to import" (not an error).
+    /// Resolve the `Project` path in an explicit SDK import against each
+    /// directory in order. An empty list means there is nothing to import.
+    /// Workload locators can return this form. It supplies no entry files
+    /// for the `<Project Sdk="…">` shorthand.
     Roots(Vec<PathBuf>),
 }
 
@@ -158,109 +153,54 @@ impl From<SdkPaths> for SdkResolution {
     }
 }
 
-/// Resolver function the caller hands [`parse_fsproj_with_imports`] to
-/// turn an SDK identifier (e.g. `"Microsoft.NET.Sdk"`) into its on-disk
-/// [`SdkResolution`]. The walker dispatches on the [`SdkResolveError`]
-/// variant:
+/// Find the files for an SDK such as `Microsoft.NET.Sdk`. You can call
+/// [`resolve_sdk`] with the .NET installation and package cache you want
+/// to use.
 ///
-/// - `Err(SdkResolveError::NotFound)` →
-///   [`DiagnosticKind::SdkNotFound`]: the user named an SDK that
-///   isn't installed (or whose well-known files aren't where we
-///   expected). Remediation: install it / check the spelling.
-/// - `Err(SdkResolveError::VersionNotSatisfied { .. })` →
-///   [`DiagnosticKind::SdkVersionNotSatisfied`]: the SDK exists but
-///   the version constraint from `global.json` (or an MSBuild
-///   `Sdk="Name/Version"` pin) admits none of the installed
-///   versions. Remediation: install a matching version, or relax
-///   the constraint.
-/// - `Err(SdkResolveError::UnsupportedLayout { .. })` →
-///   [`DiagnosticKind::SdkResolutionUnsupported`]: the resolver
-///   recognised the SDK but cannot say exactly what MSBuild would load;
-///   `reason` says why. Remediation: none — this is the deliberate
-///   "degrade, don't guess" path.
+/// Make all file system queries through the supplied [`observed::Observer`]
+/// so the project records them in [`ParsedProject::read_set`].
 ///
-/// In all error cases the walker walks the body without the SDK's files, so
-/// it reaches none of the SDK's `Directory.Build.*` import points, and
-/// `is_partial` flips.
-///
-/// Locating SDKs requires knowing `$DOTNET_ROOT` (or running MSBuild's
-/// own SDK resolver), which is policy the parser stays out of — see
-/// the gospel "dependency rejection" principle. The shell decides
-/// where SDKs come from; the parser only consumes the result.
-///
-/// The resolver is handed the evaluation's [`observed::Observer`], and must
-/// make every file-system query through it (the crate's own resolvers, such
-/// as [`resolve_sdk`], take it as an argument), so that the queries land in
-/// [`ParsedProject::read_set`].
+/// If you return an error, the evaluator continues without those SDK files
+/// and reports a diagnostic. Distinguish a missing SDK from an incompatible
+/// version or an unsupported layout so callers can explain what went wrong.
 pub type SdkResolver<'r> =
     dyn Fn(&str, &observed::Observer) -> Result<SdkResolution, SdkResolveError> + 'r;
 
-/// A request to expand one `<Compile>` / `<ProjectReference>` element's
-/// file set, handed to a caller-supplied [`GlobResolver`].
+/// The files to include and exclude for one source or project reference.
+/// The evaluator calls the [`GlobResolver`] for a wildcard or an `Exclude`.
 ///
-/// The evaluator routes an element through the resolver when its
-/// `Include` (after `$(...)` expansion) contains an MSBuild wildcard
-/// (`*`, `?`, `**`) or when it carries an `Exclude` attribute. Item-list
-/// (`@(...)`) and metadata (`%(...)`) references are *not* the resolver's
-/// concern: the evaluator diagnoses and strips them before building the
-/// request, so `include` and `excludes` only ever contain literal or
-/// wildcard path fragments.
-///
-/// Both lists are already split, and still escaped ([`SpecFragment`]): the
-/// split and each fragment's glob-or-literal classification are MSBuild's,
-/// made on escaped text, and the resolver decodes each fragment only at its
-/// own point of use. So an escaped `%3b` never splits a fragment and an
-/// escaped `%2a` never becomes a wildcard in a literal one.
+/// The evaluator has expanded properties, removed unsupported item and
+/// metadata references and split both lists. Each [`SpecFragment`] still
+/// contains MSBuild escapes. For example, `a%3bb.fs` names one file with a
+/// semicolon in its name. Use the fragment's classification before decoding it.
 pub struct GlobRequest<'a> {
-    /// The entry project's directory — the base every relative fragment
-    /// resolves against (MSBuild resolves item includes relative to
-    /// `$(MSBuildProjectDirectory)`, even inside imported files). Always
-    /// absolute: the directory of the entry [`ProjectFile`]'s full path.
+    /// Absolute directory of the entry project. Resolve relative paths
+    /// against it even when an imported file supplied the item.
     pub base_dir: &'a Path,
-    /// The surviving `Include` fragments in document order,
-    /// `$(...)`-expanded, with `@()`/`%()` references removed. May name
-    /// files that do not exist (MSBuild passes literal includes through
-    /// regardless); the resolver decides.
+    /// `Include` fragments in document order. A literal path can name a
+    /// file that doesn't exist.
     pub include: &'a [SpecFragment],
-    /// The `Exclude` fragments, `$(...)`-expanded, in document order. Empty
-    /// when the element has no `Exclude`. Applies to literal and wildcard
-    /// includes alike, though not identically: see
-    /// [`SpecFragment::excludes_from_globs`].
+    /// `Exclude` fragments in document order. Empty if there is no `Exclude`.
+    /// The matching rules depend on whether the include is a literal or
+    /// a wildcard. See [`SpecFragment::excludes_from_globs`].
     pub excludes: &'a [SpecFragment],
-    /// The evaluation's observer, through which the resolver makes every
-    /// file-system query (see [`SdkResolver`]).
+    /// Use this observer for every file system query.
     pub observer: &'a observed::Observer,
 }
 
-/// Resolver function the caller hands [`parse_fsproj_with_imports`] to
-/// expand globbing / excluding item elements into concrete files.
+/// Expand an item's wildcards and apply its exclusions. Use
+/// [`glob_resolver::resolve`] for the built-in file system implementation.
 ///
-/// Returns the final, ordered list of absolute paths to splice as items
-/// — each already joined onto [`GlobRequest::base_dir`], with excludes
-/// applied and ordering finalised (F# compile order is load-bearing, so
-/// the resolver owns the order, and it must be MSBuild's). An empty result
-/// means the element contributed no files; the evaluator emits no
-/// diagnostic for that (MSBuild is silent when a glob matches nothing).
-/// A [`GlobDecline`] means the resolver cannot reproduce MSBuild's list:
-/// the evaluator records [`DiagnosticKind::GlobDeclined`] and marks the
-/// item set uncertain rather than splice a guess.
-///
-/// Expanding globs requires touching the filesystem (and matching
-/// MSBuild's `FileMatcher` semantics), which is policy the parser stays
-/// out of — see the gospel "dependency rejection" principle. The
-/// filesystem-backed implementation is [`glob_resolver::resolve`]; the
-/// evaluator still only ever sees it as this parameter. When the caller
-/// supplies no resolver, a wildcard `Include` surfaces as
-/// [`DiagnosticKind::UnsupportedGlob`] and an `Exclude` as
-/// [`DiagnosticKind::UnsupportedItemOperation`] (the phase-8 behaviour).
+/// Return absolute paths in MSBuild order. The evaluator uses that order
+/// directly, so it can affect F# compilation. Return an empty list if
+/// nothing matches. If you can't determine the list, return [`GlobDecline`]
+/// so the evaluator can report the problem and mark the result uncertain.
 pub type GlobResolver<'r> = dyn Fn(&GlobRequest<'_>) -> Result<Vec<PathBuf>, GlobDecline> + 'r;
 
-/// Which item element produced a [`ResolvedItem`]. This is provenance, not
-/// the whole ordering model: F#'s effective source order also considers
-/// `CompileOrder` metadata on `<Compile>` items. `ProjectReference` lives on
-/// its own bucket at [`ParsedProject::project_references`] and is *not* mixed
-/// into `items` (it represents an inter-project dependency, not a Compile
-/// input).
+/// The XML element that supplied an item. For compile order, read
+/// [`ParsedProject::items`] in order. The evaluator also takes `CompileOrder`
+/// metadata into account. Project references have a
+/// [separate list](ParsedProject::project_references()).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
     Compile,
@@ -269,144 +209,145 @@ pub enum ItemKind {
     ProjectReference,
 }
 
-/// The resolution of one string-valued item metadatum (attribute plus child
-/// elements, last applicable write wins).
-///
-/// The distinction between [`ItemMetadataValue::Known`] and
-/// [`ItemMetadataValue::Unknown`] is load-bearing for consumers that make
-/// *decisions* on metadata (the LSP's compile-closure walk): a write whose
-/// applicability or value this evaluator cannot pin down (an unsupported
-/// `Condition`, a `$(...)` expansion issue, an `@(...)`/`%(...)` reference)
-/// may well take effect in the real build, so treating it as "absent" would
-/// let the walk keep an edge MSBuild drops. `Unknown` forces the consumer to
-/// choose a conservative reading instead.
+/// What the evaluator knows about one metadata value after applying the
+/// attribute and any child elements in order. For example, a conditional
+/// write to `ReferenceOutputAssembly` can change whether the compiler
+/// receives a reference. Check for [`Self::Unknown`] before using a default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemMetadataValue {
-    /// Every potentially-applicable write evaluated cleanly; this is the
-    /// effective value. `None` means unset, written empty, or cleared —
-    /// MSBuild's `%()` reads `""` for all three.
+    /// The effective value. `None` covers missing, empty and explicitly
+    /// cleared metadata. MSBuild reads all three as an empty string.
     Known(Option<String>),
-    /// The last potentially-applicable write could not be evaluated, so the
-    /// real build's effective value is unknowable here. (A later write that
-    /// evaluates cleanly overwrites whatever the unevaluable one did, so it
-    /// restores `Known`.)
+    /// The value could differ in the build. For example, the evaluator
+    /// couldn't tell whether the last conditional write applied.
     Unknown,
 }
 
 impl ItemMetadataValue {
-    /// Shorthand for `Known(Some(value))` — the shape almost every test
-    /// expectation takes.
+    /// Construct a known value from a string.
     pub fn known(value: impl Into<String>) -> Self {
         ItemMetadataValue::Known(Some(value.into()))
     }
 
-    /// The known-absent resolution (`Known(None)`).
+    /// The metadata is known to be absent or empty.
     pub const ABSENT: ItemMetadataValue = ItemMetadataValue::Known(None);
 }
 
+/// A source file or project reference after evaluation. The five metadata
+/// values apply to [`ItemKind::ProjectReference`] items. Use them together
+/// when deciding whether the compiler receives the referenced assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedItem {
     pub kind: ItemKind,
-    /// `Include` value joined onto the project directory, as MSBuild's
-    /// `FullPath` metadatum gives it: backslashes in the original attribute
-    /// read as forward slashes, then `.` segments dropped, runs of
-    /// separators collapsed and each `..` taking the segment before it,
-    /// lexically (no filesystem touch, so no symlink is resolved). A
-    /// trailing separator is kept. That is the rule on a Unix host; on
-    /// Windows, whose `GetFullPath` this crate does not model, the joined
-    /// path is kept as it is.
+    /// The absolute path after resolving `Include` against the entry project
+    /// directory. On Unix, the evaluator treats backslashes as separators,
+    /// collapses repeated separators and resolves `.` and `..` without following
+    /// symbolic links. It preserves a trailing separator. On Windows, the
+    /// evaluator leaves the joined path as it is.
     pub include: PathBuf,
-    /// `ReferenceOutputAssembly` metadata (attribute or child element),
-    /// `$(...)`-expanded, kept raw. Only populated for
-    /// [`ItemKind::ProjectReference`] items — MSBuild treats a (trimmed,
-    /// case-insensitive) `false` as "build dependency only": the target is
-    /// built but its output never reaches the compiler's reference path.
+    /// Whether the build should pass the referenced output to the compiler.
+    /// For example, a project can set `ReferenceOutputAssembly="false"` to
+    /// build a dependency without referencing its DLL. Check
+    /// [`Self::output_item_type`] too, since the DLL can still reach the
+    /// compiler through another item. Use [`msbuild_boolean`] for an explicit
+    /// value.
     pub reference_output_assembly: ItemMetadataValue,
-    /// `ExcludeAssets` metadata (attribute or child element),
-    /// `$(...)`-expanded, kept raw (a `;`-separated asset-kind list, as on
-    /// [`PackageReference`]). Only populated for
-    /// [`ItemKind::ProjectReference`] items — a list containing `compile`
-    /// (or `all`) excludes the reference from the consumer's compile
-    /// references.
+    /// Kinds of assets to exclude, separated by semicolons. A list containing
+    /// `compile` or `all` excludes compile assets from the reference.
     pub exclude_assets: ItemMetadataValue,
-    /// `IncludeAssets` metadata, same shape and population rules as
-    /// [`ResolvedItem::exclude_assets`]. Known-absent means MSBuild's
-    /// default of `all`; a list *not* covering `compile` stops the compile
-    /// assets from flowing through the reference (the direct output still
-    /// lands on the owner's own `ReferencePath`).
+    /// Kinds of assets to include. The default is `all`. Omitting `compile`
+    /// can stop compile assets from reaching downstream projects even when
+    /// the direct reference still reaches this project's compiler.
     pub include_assets: ItemMetadataValue,
-    /// `PrivateAssets` metadata, same shape and population rules as
-    /// [`ResolvedItem::exclude_assets`]. A list covering `compile` keeps the
-    /// referenced project consumable by *this* project but stops it flowing
-    /// to this project's own consumers. (MSBuild's default,
-    /// `contentfiles;analyzers;build`, does not cover `compile`.)
+    /// Kinds of assets to keep private. For example, `compile` lets this
+    /// project use the reference but prevents projects that depend on this
+    /// one from inheriting it.
     pub private_assets: ItemMetadataValue,
-    /// `true` when a [`ItemKind::ProjectReference`] element carries P2P
-    /// metadata this evaluator recognises as *significant but unmodelled* —
-    /// `BuildReference`, `Targets`, `SetConfiguration`/`SetPlatform`/
-    /// `SetTargetFramework`, `AdditionalProperties`, `UndefineProperties`,
-    /// `GlobalPropertiesToRemove`, `SkipGetTargetFrameworkProperties` — via
-    /// an attribute or an applicable child element. Probed (dotnet 10):
-    /// `BuildReference="false"` and `Targets="Clean"` remove the target from
-    /// `ReferencePath` outright, and the `Set*`/property-list names change
-    /// which build of the target the real compiler sees, so a
-    /// reference-semantics consumer must not treat the edge as a normal
-    /// compile reference. Unrecognized metadata names are inert in the P2P
-    /// protocol (probed) and do not set this. Always `false` on non-
-    /// `ProjectReference` items.
+    /// An additional item type for the referenced project's output.
+    /// For example, `OutputItemType="Reference"` can put the DLL on the
+    /// compiler's reference path even with `ReferenceOutputAssembly="false"`.
+    pub output_item_type: ItemMetadataValue,
+    /// The reference carries metadata that could change which output the
+    /// compiler sees in a way the evaluator doesn't model. For example,
+    /// `Targets="Clean"` can remove the output and `SetConfiguration` can
+    /// select a different build. Don't assume this is an ordinary compile
+    /// reference when the flag is set.
+    ///
+    /// This flag also covers `BuildReference`, `SetPlatform`, `SetTargetFramework`,
+    /// `AdditionalProperties`, `UndefineProperties`, `Properties`,
+    /// `GlobalPropertiesToRemove` and `SkipGetTargetFrameworkProperties`.
+    /// It is always false on source files.
     pub unmodelled_reference_metadata: bool,
-    /// Byte span of the originating XML element in the project source.
+    /// Byte range in the entry project for the item or the import that
+    /// brought it in.
     pub span: Range<usize>,
 }
 
-/// Whether a [`PackageReference`] targets packages via `Include` (declaring
-/// a dependency) or `Update` (adjusting metadata — chiefly the version — of
-/// a dependency declared elsewhere, the shape Central Package Management
-/// uses). The distinction drives capture-time merging: an `Update` is folded
-/// onto every *prior* `Include` of the same id (see
-/// [`ParsedProject::package_references`]), so a captured [`PackageReference`]
-/// exposed on a [`ParsedProject`] is always [`PackageRefOp::Include`] — the
-/// `Update` variant only exists during evaluation.
+impl ResolvedItem {
+    /// The five metadata values for a project reference, paired with the names
+    /// MSBuild uses for them.
+    pub fn published_metadata(&self) -> [(&'static str, &ItemMetadataValue); 5] {
+        // List every field explicitly so new metadata can't escape comparison
+        // with MSBuild just because a test doesn't know its name yet.
+        let ResolvedItem {
+            kind: _,
+            include: _,
+            reference_output_assembly,
+            exclude_assets,
+            include_assets,
+            private_assets,
+            output_item_type,
+            unmodelled_reference_metadata: _,
+            span: _,
+        } = self;
+        [
+            ("ReferenceOutputAssembly", reference_output_assembly),
+            ("ExcludeAssets", exclude_assets),
+            ("IncludeAssets", include_assets),
+            ("PrivateAssets", private_assets),
+            ("OutputItemType", output_item_type),
+        ]
+    }
+}
+
+/// How a `PackageReference` affects the dependency list. `Include` adds an
+/// entry. `Update` changes matching entries already in the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageRefOp {
     Include,
     Update,
 }
 
-/// A captured `<PackageReference>` item. The version and asset-control fields
-/// are evaluated strings (after `$(...)` substitution); this crate does not
-/// parse versions or interpret asset lists, which is the NuGet resolver's job
-/// (`borzoi-nuget`). In the exact inline Central Package Management
-/// subset this evaluator can prove, `version` is the effective version after
-/// applying `VersionOverride` / matching `PackageVersion`. Otherwise it is the
-/// raw local `Version` metadata and `package_references_uncertain` remains set.
+/// One package dependency after property expansion and updates. Check
+/// [`ParsedProject::package_references_uncertain`] before relying on the
+/// version or the dependency list. The caller interprets the NuGet version
+/// range and asset lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReference {
-    /// Always [`PackageRefOp::Include`] on a [`ParsedProject`]: matching
-    /// `Update` items are folded into the `Include` they modify during
-    /// evaluation and never surface as standalone references.
+    /// Always [`PackageRefOp::Include`] in the result. The evaluator has
+    /// already applied matching updates.
     pub op: PackageRefOp,
-    /// The package id — the `Include` value, after `$(…)` expansion and
-    /// `;`-splitting (a single element per id).
+    /// One package ID. A semicolon-separated `Include` can produce several
+    /// references.
     pub id: String,
-    /// Effective package version when known; otherwise the local `Version`
-    /// metadata (attribute or child element), `$(...)`-expanded, or `None`.
+    /// The effective version when the evaluator can establish it. Otherwise
+    /// this is the local `Version` value, if any. A centrally managed version
+    /// can still apply even when there is no local value.
     pub version: Option<String>,
-    /// `VersionOverride` metadata — under CPM, overrides the central
-    /// version for this id. Raw evaluated string.
+    /// The `VersionOverride` value supplied for a centrally managed package.
     pub version_override: Option<String>,
-    /// `IncludeAssets` / `ExcludeAssets` / `PrivateAssets` metadata, kept as
-    /// opaque evaluated strings (asset-list semantics are the resolver's).
+    /// The expanded `IncludeAssets` list, if supplied.
     pub include_assets: Option<String>,
+    /// The expanded `ExcludeAssets` list, if supplied.
     pub exclude_assets: Option<String>,
+    /// The expanded `PrivateAssets` list, if supplied.
     pub private_assets: Option<String>,
     /// Byte span of the originating XML element in the entry project source.
     pub span: Range<usize>,
 }
 
-/// A captured `<PackageVersion>` item from Central Package Management. The
-/// version is raw evaluated metadata; parsing NuGet version ranges is left to
-/// `borzoi-nuget`.
+/// A centrally managed package version from `<PackageVersion>`.
+/// The version string can be a NuGet range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageVersion {
     /// The package id from `Include`, after `$(...)` expansion and
@@ -418,9 +359,8 @@ pub struct PackageVersion {
     pub span: Range<usize>,
 }
 
-/// A captured `<GlobalPackageReference>` item from Central Package Management.
-/// It contributes a package reference implicitly; the NuGet resolver decides
-/// how to fold it into the effective dependency set.
+/// A package that Central Package Management adds implicitly. The NuGet
+/// resolver combines these entries with the project's own dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalPackageReference {
     /// The package id from `Include`, after `$(...)` expansion and
@@ -436,10 +376,9 @@ pub struct GlobalPackageReference {
     pub span: Range<usize>,
 }
 
-/// A captured `<FrameworkReference>` item (e.g.
-/// `Microsoft.AspNetCore.App`). Only the name is modelled — a framework
-/// reference resolves to a shared-framework/targeting pack, not a NuGet
-/// package.
+/// A shared framework the project references, for example
+/// `Microsoft.AspNetCore.App`. This records the name only. The build
+/// selects the targeting pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameworkReference {
     /// The `Include` value, after `$(…)` expansion and `;`-splitting.
@@ -448,22 +387,37 @@ pub struct FrameworkReference {
     pub span: Range<usize>,
 }
 
+/// The result of evaluating a project and any imports the evaluator followed.
+///
+/// When a result affects a decision, check the field that describes its
+/// reliability. For example, check [`Self::items_uncertain`] before using the
+/// compile order and call [`Self::property`] to look up a property. The
+/// [`Self::is_partial`] flag alone can't tell you which answers are usable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedProject {
-    /// Compile items in compile order:
-    /// `[Compile CompileOrder=CompileFirst…, CompileBefore…, Compile
-    /// CompileOrder=CompileBefore…, Compile…, Compile CompileOrder=CompileAfter…,
-    /// CompileAfter…, Compile CompileOrder=CompileLast…]`. Within each
-    /// effective category, document order is preserved. `ProjectReference`
-    /// items are *not* in this list — they live on
-    /// [`Self::project_references`].
+    /// Source files in F# compile order. Check [`Self::items_uncertain`] before
+    /// relying on the list. Read project dependencies separately with
+    /// [`Self::project_references()`].
+    ///
+    /// Read the table from top to bottom. Within each row, items keep
+    /// their document order.
+    ///
+    /// | Element | `CompileOrder` metadata |
+    /// | --- | --- |
+    /// | `Compile` | `CompileFirst` |
+    /// | `CompileBefore` | |
+    /// | `Compile` | `CompileBefore` |
+    /// | `Compile` | ordinary source files |
+    /// | `Compile` | `CompileAfter` |
+    /// | `CompileAfter` | |
+    /// | `Compile` | `CompileLast` |
     pub items: Vec<ResolvedItem>,
     /// `<ProjectReference Include="...">` items in document order.
     /// Each `include` is the path to a referenced project file (csproj,
     /// fsproj, etc.), resolved against the entry project's directory
     /// the same way `<Compile>` includes are.
     pub(crate) project_references: Vec<ResolvedItem>,
-    /// `true` if [`Self::project_references`] may diverge from MSBuild's
+    /// `true` if [`Self::project_references()`] may diverge from MSBuild's
     /// evaluated item list. Consumers deriving *reference semantics* from
     /// the list — the LSP's compile-closure walk — must not trust it when
     /// set. The causes, each verified against `dotnet build`/`dotnet
@@ -521,7 +475,7 @@ pub struct ParsedProject {
     /// *lack* are [`Self::project_references_incomplete`]'s; the list is
     /// MSBuild's exactly only when both are `false`.
     pub(crate) project_references_uncertain: bool,
-    /// `true` if [`Self::project_references`] may lack an item MSBuild's
+    /// `true` if [`Self::project_references()`] may lack an item MSBuild's
     /// evaluated list has, while every item it holds is one MSBuild has too
     /// (unless [`Self::project_references_uncertain`] says otherwise). Set when
     /// the walk dropped an `Include` it reached that may run in the real
@@ -555,16 +509,10 @@ pub struct ParsedProject {
     /// one that reads only the items present (a cycle through captured edges,
     /// a missing target of a captured reference) may still use them.
     pub(crate) project_references_incomplete: bool,
-    /// The effective `<PackageReference>` dependency set in document order,
-    /// after collapsing `Update` items onto the `Include` they modify: each
-    /// `<PackageReference Update="X" …>` overwrites the matching (case-
-    /// insensitive) metadata of every `Include="X"` declared *before* it, and
-    /// a lone `Update` matching no prior `Include` is dropped — mirroring
-    /// MSBuild's evaluated item view. Every entry is therefore
-    /// [`PackageRefOp::Include`]. The direct dependencies the NuGet resolver
-    /// folds over; when [`Self::package_references_uncertain`] is set this list
-    /// may not faithfully reflect the project's package set — the resolver
-    /// should decline rather than resolve a possibly-wrong closure.
+    /// Direct package dependencies in document order. An `Update` applies
+    /// to every earlier `Include` with the same ID, ignoring case. An update
+    /// without a match adds nothing. Check [`Self::package_references_uncertain`]
+    /// before resolving dependencies from this list.
     pub package_references: Vec<PackageReference>,
     /// `<PackageVersion>` items in document order. These are central package
     /// versions, not direct dependencies on their own.
@@ -573,17 +521,10 @@ pub struct ParsedProject {
     pub global_package_references: Vec<GlobalPackageReference>,
     /// `<FrameworkReference>` items in document order.
     pub framework_references: Vec<FrameworkReference>,
-    /// Project-defined properties, i.e. names assigned by
-    /// `<PropertyGroup>` elements after `$(...)` expansion. Reserved
-    /// MSBuild well-known properties and caller-supplied
-    /// `extra_properties` are deliberately *excluded* from this map so
-    /// callers can distinguish project-side state from inputs they
-    /// already know about. Both are still consulted during substitution.
-    ///
-    /// **Trust-blind:** it holds the walk's values whether or not they are
-    /// the real build's, and a name missing from it may be one the project
-    /// wrote and the walk could not compute. A consumer that decides
-    /// anything on a property reads [`Self::property`] instead.
+    /// Properties assigned by the project and its imports. This map excludes
+    /// reserved properties and the caller's global inputs. It can contain
+    /// tentative values and omit assignments the evaluator couldn't compute.
+    /// Use [`Self::property`] to find out whether a value is reliable.
     pub properties: HashMap<String, String>,
     /// F# preprocessor symbols from the evaluated `$(DefineConstants)`,
     /// parsed as a `;`-separated list with whitespace trimmed and empty
@@ -599,257 +540,123 @@ pub struct ParsedProject {
     /// case-insensitive (MSBuild semantics); individual segment casings
     /// are preserved (F# preprocessor symbols are case-sensitive).
     pub(crate) define_constants: Vec<String>,
-    /// The declared target frameworks, in document order: `<TargetFrameworks>`
-    /// split into entries, else `<TargetFramework>` as a single entry, else
-    /// empty. Read it through [`target_frameworks()`](fn@target_frameworks), which is the supported
-    /// accessor.
-    ///
-    /// Computed by the evaluator rather than derived from [`Self::properties`],
-    /// because the split is on the **escaped** value: `net8.0%3bnet9.0` is one
-    /// (bogus) framework whose name contains a semicolon, not two
-    /// (oracle-pinned 2026-07-12), and `properties` has already been unescaped
-    /// for its consumers.
+    /// The entries in `TargetFrameworks`, or the single `TargetFramework`
+    /// when there is no list. Use [`target_frameworks`](fn@target_frameworks)
+    /// to read them. Splitting the string in [`Self::properties`] can mistake
+    /// an escaped semicolon for a separator.
     pub target_frameworks: Vec<String>,
-    /// The evaluated `$(LangVersion)` (the project's `<LangVersion>`), trimmed,
-    /// or `None` when unset/empty. Raw text — `"8.0"`, `"latest"`, `"preview"`,
-    /// `"11"`, etc. — left for the consumer to resolve (e.g. the LSP maps it via
-    /// `borzoi_cst::language_version::LanguageVersion::from_lang_version_text`).
-    /// Sourced from the same merged `lookup` as [`Self::define_constants`], so it
-    /// reflects globals/`extra_properties`, not only what the project file wrote.
+    /// The `LangVersion` text with surrounding whitespace removed, for
+    /// example `8.0` or `preview`. `None` if unset or empty. This includes
+    /// values supplied by the caller. Use [`Self::property`] if you need to
+    /// know whether the value is reliable.
     pub lang_version: Option<String>,
-    /// [`Self::lang_version`] as the build holds it, untrimmed: the value the
-    /// `Fsc` task hands the compiler. `None` when unset or empty.
+    /// The same `LangVersion` value with whitespace preserved, as the F#
+    /// compiler task takes it. `None` if unset or empty.
     pub lang_version_untrimmed: Option<String>,
-    /// The evaluated `$(OtherFlags)`, from the same merged lookup (globals and
-    /// the environment included), untrimmed; `None` when unset or empty. The
-    /// `Fsc` task appends it to the compiler's arguments.
+    /// The `OtherFlags` text the F# compiler task appends to its arguments.
+    /// Preserves whitespace. `None` if unset or empty.
     pub other_flags: Option<String>,
-    /// The evaluated output-file base name — MSBuild writes
-    /// `$(TargetName)$(TargetExt)`, and `TargetName` defaults to
-    /// `$(AssemblyName)` (probed, dotnet 10.0.301, 2026-07-10:
-    /// `<AssemblyName>Identity</AssemblyName><TargetName>FileName</TargetName>`
-    /// produces `FileName.dll`; a padded `<AssemblyName> Padded </AssemblyName>`
-    /// produces ` Padded .dll`, so the value is reported **verbatim**, never
-    /// trimmed). Carries trust semantics like reference metadata, because a
-    /// consumer locating an output DLL by this name fabricates when the name
-    /// is wrong:
+    /// The base name of the output file, without `TargetExt`. For example,
+    /// a project with `AssemblyName=Orders` and `TargetName=Store` can produce
+    /// `Store.dll`. Spaces in the name count.
     ///
-    /// - [`ItemMetadataValue::Known`]`(Some(name))`: the effective
-    ///   `TargetName` (or, unset, `AssemblyName`), and the deciding
-    ///   property's provenance was trustworthy under the environment model.
-    /// - [`ItemMetadataValue::Known`]`(None)`: neither set (or set to empty)
-    ///   — MSBuild's default applies (`$(MSBuildProjectName)`, the
-    ///   project-file stem).
-    /// - [`ItemMetadataValue::Unknown`]: the deciding value leans on an
-    ///   *unpinned* property (written under a gate we couldn't evaluate) or
-    ///   an SDK-package-tainted read, still contains unexpanded `$(...)`, or
-    ///   is whitespace-only (a degenerate spelling MSBuild honours in the
-    ///   filename but whose default gate `'$(TargetName)' == ''` does NOT
-    ///   fire for) — the real build's name may differ; decline rather than
-    ///   guess.
-    ///
-    /// Sourced from the merged `lookup` (same as [`Self::lang_version`]), so a
-    /// caller-supplied global participates.
+    /// The evaluator uses `TargetName` first and falls back to `AssemblyName`.
+    /// `Known(None)` means both were empty or unset, so the project file's
+    /// stem supplies the default. `Unknown` means you can't safely choose a
+    /// file by name. This includes a value made up entirely of whitespace.
     pub target_name: ItemMetadataValue,
-    /// What a read of each property name sees at the end of the evaluation,
-    /// and whether it is the real build's answer: a trusted value, a name
-    /// undefined in the real build too, a name the real build may define (a
-    /// refused write, the environment, the toolset, content the walk could
-    /// not see), or a value the walk holds and may have wrong. Globals and
-    /// reserved names included. Read it through [`Self::property`].
+    /// Property values and their reliability at the end of evaluation,
+    /// including global and reserved properties. Use [`Self::property`]
+    /// to look up a name.
     pub property_reads: PropertyReads,
-    /// What the documents the walk entered from outside the entry .NET SDK
-    /// define, read off their text whatever the conditions around it say.
-    /// Workload manifests are not among them.
+    /// What the project and imported files outside the entry SDK declare,
+    /// even in branches the build wouldn't take. Workload manifests have
+    /// their own record in [`Self::workload_definitions`].
     pub foreign_definitions: ForeignDefinitions,
-    /// The same, for the workload manifests the walk entered: files of the
-    /// .NET install (under its `sdk-manifests`) outside the SDK's version
-    /// directory, reached as SDK content, which every SDK project imports.
+    /// Declarations from the workload manifests the evaluator visited.
     pub workload_definitions: ForeignDefinitions,
-    /// Files inside the entry SDK's version directory that a file outside it
-    /// imported directly, other than an SDK's `Sdk.props`/`Sdk.targets`: the
-    /// SDK's own content in an arrangement it did not choose (a project
-    /// importing `$(MSBuildToolsPath)/Microsoft.CSharp.targets`, say).
+    /// Files in the SDK version directory that a file outside it imported
+    /// directly, apart from the usual `Sdk.props` and `Sdk.targets`. For
+    /// example, the project might import `Microsoft.CSharp.targets` itself.
     pub sdk_files_imported_from_outside: BTreeSet<PathBuf>,
-    /// For each property the compiled-name derivation admits
-    /// ([`crate::fsc`]), the first write of it made in a document outside the
-    /// entry .NET SDK's version directory and its workload manifests (the
-    /// entry project, `Directory.Build.*`, user imports, package build files)
-    /// whose value is outside the name's grammar, keyed by the lowercased
-    /// name: that value, or `None` when the walk is not certain what the write
-    /// stored (a gate it could not decide, a value it refused or could not
-    /// compute). A write under a gate that decided against it is not one. The
-    /// SDK may copy a value between two writes, so a name's final value is not
-    /// all it held; this is every value it held from outside the install.
+    /// Assignments outside the SDK and its workload manifests that prevent
+    /// [`crate::fsc`] from establishing the compiled assembly name.
+    ///
+    /// For each property, the lowercase key maps to the first value outside
+    /// the accepted format, or `None` if the evaluator couldn't determine
+    /// the assignment. A later valid assignment doesn't erase this record.
+    /// Another property could already have copied the earlier value.
     pub foreign_write_failures: BTreeMap<String, Option<String>>,
-    /// The workload manifests the evaluation loaded from outside the entry
-    /// SDK's install, by canonical location: the user's own, which the
-    /// resolver reads behind the install's `userlocal` marker. They are
-    /// entered as SDK content ([`Self::workload_definitions`]), not checked as
-    /// a document outside the install is.
+    /// Canonical paths of workload manifests loaded from outside the SDK
+    /// installation. For example, a `userlocal` marker can direct the
+    /// resolver to the user's own manifests.
     pub workload_manifests_outside_install: BTreeSet<PathBuf>,
-    /// The files of the entry .NET SDK's version directory the evaluation
-    /// imported, each by its canonical path relative to that directory
-    /// (`Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.targets`), however
-    /// the import spelled it (through a link into the install, say).
+    /// Files imported from the SDK version directory. Each canonical path
+    /// is relative to that directory, even if the import used a symlink.
     pub imported_sdk_files: BTreeSet<PathBuf>,
-    /// Every workload manifest file the evaluation read, by its path under
-    /// the install's `sdk-manifests` (feature band, manifest, its version,
-    /// file), `/`-separated.
+    /// Workload files read during evaluation. Each path is relative to
+    /// `sdk-manifests` and uses `/` separators.
     pub workload_manifest_files: BTreeSet<String>,
-    /// The response file MSBuild's command line reads for the project, whose
-    /// switches (a `-p:` global, say) the evaluation did not see.
+    /// Whether MSBuild could take additional command-line arguments from
+    /// a response file. The evaluator doesn't apply those arguments.
     pub auto_response_file: AutoResponseFile,
-    /// The first of the build's content the walk did not see (an import it could
-    /// not follow, or one whose gate it could not decide), or `None` when it
-    /// entered everything the build imports. Content it did not see may define
-    /// anything, so [`Self::foreign_definitions`] is complete only when this is
-    /// `None`: [`Self::items_uncertain`] is `true` whenever it is `Some`, and
-    /// [`Self::project_references()`] and [`Self::define_constants()`] are
-    /// unknown.
+    /// The first place where the evaluator might have missed part of the
+    /// project. For example, a skipped import can introduce properties,
+    /// source files and references.
+    ///
+    /// When this is set, [`Self::foreign_definitions`] may be incomplete,
+    /// [`Self::items_uncertain`] is true, and [`Self::project_references()`]
+    /// and [`Self::define_constants()`] both return `Unknown`.
     pub hidden_content: Option<HiddenContent>,
-    /// Why MSBuild rejects the whole project, or `None` where the walk does not
-    /// claim it does: the first construct it claims MSBuild rejects, in the
-    /// order it met them. MSBuild's rejection is total: the build has no value
-    /// for any property, and no item. So the walk publishes nothing as the
-    /// build's once this is `Some`, whatever it bound before or after the
-    /// construct: every [`Self::property`] read is inexact
-    /// ([`UntrustedCause::Rejected`], [`InexactUnset::Rejected`]),
-    /// [`Self::items_uncertain`] and
-    /// [`Self::package_references_uncertain`] are set,
-    /// [`Self::define_constants()`] and [`Self::project_references()`] are
-    /// unknown (each axis naming a [`DiagnosticKind::Rejected`] cause where the
-    /// axis records causes), [`Self::target_name`] is unknown and
-    /// [`Self::hidden_content`] is `Some`. The trust-blind fields
-    /// ([`Self::properties`], [`Self::target_frameworks`],
-    /// [`Self::lang_version`], [`Self::other_flags`], …) keep the walk's values
-    /// as best guesses, for a consumer that already serves one; a consumer
-    /// committing to one checks this, or reads the value through
-    /// [`Self::property`].
+    /// The first reason the evaluator can establish that MSBuild will
+    /// reject the project. For example, an unconditional import can name
+    /// a missing file. `None` means no rejection was established. MSBuild
+    /// can still reject a construct the evaluator couldn't interpret.
     ///
-    /// The evaluation is still `Ok`: its [`Self::read_set`] says when it
-    /// changes, and its diagnostics say why.
-    ///
-    /// The constructs, each where MSBuild reaches it for certain (the walk hid
-    /// nothing before it, and decided every gate and import path on the way to
-    /// it from certain values):
-    ///
-    /// - a file that breaks a rule of MSBuild's loader ([`LoadTimeError`]);
-    /// - an `<Import>` the walk took whose path, named from certain values, is
-    ///   empty or names a missing file, a dangling link included.
-    ///
-    /// `None` is no claim that MSBuild evaluates the project. A project MSBuild
-    /// rejects has no value to disagree with, so what the walk publishes of one
-    /// it does not claim is out of domain (#1779): that MSBuild *may* reject a
-    /// project (over a condition it may throw on, say) withdraws nothing. The
-    /// differentials hold every rejection claimed here to MSBuild's.
+    /// The parser still returns `Ok` so you can read the diagnostics and
+    /// tell when a file change might fix the problem. If this field is set,
+    /// no property or item list is a reliable build result. Both uncertainty
+    /// flags are set, and the methods for reading references and defines
+    /// return `Unknown`. Fields such as [`Self::properties`] and
+    /// [`Self::lang_version`] still contain the evaluator's best guesses.
     pub rejection: Option<Rejection>,
+    /// Problems encountered while evaluating the project and its imports.
     pub diagnostics: Vec<Diagnostic>,
-    /// `true` if any diagnostic was emitted — i.e. the result may diverge
-    /// from what MSBuild itself would produce, including in ways that don't
-    /// affect the Compile item set (a skipped `<Target>`, an undefined
-    /// property in an imported SDK target, a property function we don't model).
-    /// For "can I trust the *Compile order*?" — the question a consumer folding
-    /// over `items` for name resolution actually asks — use the narrower
-    /// [`Self::items_uncertain`].
+    /// True if the evaluator reported any diagnostic. For example, an SDK
+    /// target can trigger a diagnostic without changing the list of source
+    /// files. Use [`Self::items_uncertain`] to check that list.
     pub is_partial: bool,
-    /// `true` if the resolved [`Self::items`] set may diverge from MSBuild *in
-    /// which source files it contains* — the correctness-relevant subset of
-    /// [`Self::is_partial`]. Set when a `<Compile>`/`<CompileBefore>`/
-    /// `<CompileAfter>` item or its `<ItemGroup>` couldn't be included/excluded
-    /// faithfully: an unmodeled or undefined-property condition gating one
-    /// ([`Self::compile_condition_uncertainties`]), an ignored source-set item
-    /// operation (`Remove`/`Exclude`; metadata-only `Update` is harmless unless
-    /// it changes `CompileOrder`), an
-    /// unexpanded glob or item/metadata reference in an `Include`, a
-    /// `<Choose>` we could not decide with a Compile item in a still-possible
-    /// branch, or a failed import / unresolved SDK that could contribute items.
+    /// Whether the source files or their order may differ from MSBuild's
+    /// evaluation. For example, a conditional `Compile` item could add a
+    /// file, or an import the evaluator couldn't follow could remove one.
+    /// [`Self::hidden_content`] always sets this flag.
     ///
-    /// Unlike [`Self::is_partial`], it stays `false` for divergences that
-    /// cannot change the Compile set — the common case for real SDK projects,
-    /// whose imported targets always emit harmless property/`<Target>`
-    /// diagnostics. A consumer that needs a trustworthy Compile order (and
-    /// otherwise falls back to per-file handling) should gate on this, not
-    /// `is_partial`.
+    /// The flag covers SDK files too. For example, the SDK can include
+    /// `**/*.fs` ahead of the project's own sources. A diagnostic in SDK
+    /// code that cannot affect the compile list needn't set the flag.
     ///
-    /// **SDK provenance.** Inside the entry SDK's own installation tree, a
-    /// Compile operation whose own gate is a clean false — it runs in no build —
-    /// is tolerated, and so is its group's gate: the SDK's default-item
-    /// machinery is full of those, gated on properties we cannot always pin. An
-    /// SDK Compile operation that *can* run is honoured exactly like a
-    /// user-authored one, because it can decide which sources compile: the
-    /// default `**/*.fs` glob runs whenever `EnableDefaultCompileItems` ends up
-    /// `true`, and puts its files in front of the project's own list. So is one
-    /// in a branch of a `<Choose>` the walk could not decide.
-    ///
-    /// **Hidden content.** Content the walk did not enter is never tolerated,
-    /// in an SDK file or anywhere: an import it could not follow, or whose gate
-    /// it could not decide, may hold a Compile item, import a user file that
-    /// does (#821), or import a file a later import names again, which MSBuild
-    /// then skips as a duplicate (#819). So this is `true` whenever
-    /// [`Self::hidden_content`] is `Some`.
-    ///
-    /// **Known gaps** (deliberately *not* flagged; each is an "under-resolve,
-    /// possibly wrong in a rare contrived case" rather than a common hazard):
-    /// - A user property defined from an undefined reference (so it evaluates to
-    ///   `""`) and then consumed by a `<Compile Include="$(That)/X.fs">`: the
-    ///   include resolves to a wrong path with no diagnostic at the include
-    ///   site (the undefinedness was upstream). Closing this needs taint
-    ///   tracking we don't do.
-    /// - A `<Target>` that mutates `@(Compile)` (adds/removes items at build
-    ///   time) is *deliberately* not flagged. We never run targets, so a
-    ///   target-added source is invisible — but this is the common, intended
-    ///   pattern for *generated* sources (the SDK's `AssemblyInfo`, Nerdbank
-    ///   GitVersioning's `ThisAssembly`, source generators). Flagging would
-    ///   disable resolution for every such project; instead we under-resolve
-    ///   the generated file and keep the hand-written ones working.
+    /// Two limits matter even when this flag is false. An earlier property
+    /// assignment that expanded a missing name to an empty string can leave
+    /// an incorrect path without a diagnostic on the item. Also, targets can
+    /// change the list at build time. In particular, the list can omit
+    /// generated files such as `AssemblyInfo.fs`.
     pub items_uncertain: bool,
-    /// The specific Compile items/groups whose inclusion couldn't be
-    /// determined from their `Condition` — the explainable subset of why
-    /// [`Self::items_uncertain`] is set. Empty unless a Compile-gating
-    /// condition was undefined-property-laden or unmodeled. See
-    /// [`CompileConditionUncertainty`].
+    /// Conditions on source files or their groups that the evaluator couldn't
+    /// decide. This explains only some of the reasons for [`Self::items_uncertain`].
     pub compile_condition_uncertainties: Vec<CompileConditionUncertainty>,
-    /// Concrete events that made [`Self::items_uncertain`] true. This is the
-    /// diagnostic/debug channel for corpus runners and LSP fallbacks: unlike the
-    /// broad [`Self::diagnostics`] list, every entry here is causally tied to
-    /// Compile item uncertainty.
+    /// Reasons the evaluator couldn't establish the source list or its order.
     pub compile_item_uncertainties: Vec<CompileItemUncertaintyCause>,
-    /// `true` if the resolved package/framework dependency inputs
-    /// ([`Self::package_references`], [`Self::package_versions`],
-    /// [`Self::global_package_references`], [`Self::framework_references`])
-    /// may diverge from MSBuild in *which dependencies it contains, or their
-    /// versions/metadata*. A consumer building the dependency closure should
-    /// decline and fall back when this is set. The captured references are
-    /// still returned — only their trustworthiness is in question.
+    /// Whether package or framework dependencies, versions or metadata may
+    /// differ from MSBuild's. If this is set, don't use the lists to resolve
+    /// dependencies. You can still inspect the entries the evaluator found.
     ///
-    /// Set when a package-affecting item (`<PackageReference>`,
-    /// `<PackageVersion>`, `<GlobalPackageReference>`, `<FrameworkReference>`)
-    /// or its `<ItemGroup>` couldn't be resolved faithfully: an unmodeled or
-    /// undefined-property condition gating one, an ignored `Remove`, an
-    /// unexpanded/wildcarded `Include`, an unexpanded item/metadata reference
-    /// in metadata, an `Exclude`/item-definition default we can't reduce, or a
-    /// dropped structural container (`<Import>`/SDK/`<Choose>`) that could carry
-    /// references.
-    ///
-    /// Unlike [`Self::items_uncertain`], SDK-tree dependency risks are **not**
-    /// tolerated: the SDK is exactly where implicit dependency references live
-    /// (`Microsoft.NETCore.App`, implicit `FSharp.Core`). Followed SDK files
-    /// are evaluated through the same package-reference machinery as user
-    /// files — every property (SDK files included) finalises before any item
-    /// evaluates, so a cleanly-evaluated SDK dependency item is captured
-    /// exactly and does *not* set this flag. What does: an unresolvable SDK
-    /// (structural), and any SDK construct the walker genuinely cannot pin
-    /// down — a condition or property write leaning on an undefined property,
-    /// an unsupported expression, a dropped import — each adding its own
-    /// concrete cause below.
+    /// This applies to direct and global packages, central versions and
+    /// framework references. An unresolved SDK matters here too. For
+    /// example, the SDK can add an implicit reference to FSharp.Core.
     pub package_references_uncertain: bool,
-    /// Concrete events that made [`Self::package_references_uncertain`] true.
-    /// This is the diagnostic/debug channel for corpus runners and LSP
-    /// fallbacks: unlike the broad [`Self::diagnostics`] list, every entry here
-    /// is causally tied to package/framework-reference uncertainty.
+    /// Reasons the evaluator set [`Self::package_references_uncertain`].
     pub package_reference_uncertainties: Vec<PackageReferenceUncertaintyCause>,
-    /// `true` if the evaluated [`Self::define_constants`] may diverge from
+    /// `true` if the evaluated [`Self::define_constants()`] may diverge from
     /// MSBuild, for one of two reasons:
     ///
     /// - a `<DefineConstants>` write (or the `<PropertyGroup>`
@@ -898,172 +705,125 @@ pub struct ParsedProject {
     /// `define_constants_uncertain == !define_constants_uncertainties.is_empty()`
     /// holds by construction; `define_uncertainty_and_its_causes_agree` pins it.
     pub(crate) define_constants_uncertainties: Vec<DefineConstantsUncertaintyCause>,
-    /// The [`SdkPaths::root`] of the entry project's **own** SDK — its
-    /// `<Project Sdk="X">` shorthand or the equivalent promoted explicit form
-    /// (`<Import Sdk="X" Project="Sdk.props"/>` as the first body element).
-    /// `None` when the entry declares no SDK of its own.
-    ///
-    /// Deliberately narrow: an SDK-less entry may still pull an SDK in via a
-    /// nested `<Import>` or a `Directory.Build.{props,targets}` helper, but
-    /// *which* of those establishes the framework is subtle and
-    /// order-dependent, so this stays `None` rather than guess — the consumer
-    /// should fall back to its own default-root discovery there.
-    ///
-    /// This is the SDK *import directory*, not the .NET install root; a
-    /// consumer that wants the install (for `packs/` etc.) recovers it from
-    /// this path's known layout.
+    /// The [`SdkPaths::root`] of the entry project's own SDK, declared by
+    /// `<Project Sdk="…">` or a leading explicit import of `Sdk.props`.
+    /// An SDK reached only through another imported file doesn't count.
+    /// `None` if the entry project has no such SDK or it couldn't be resolved.
     pub resolved_sdk_root: Option<PathBuf>,
-    /// Lowercased property names the document opted out of global protection
-    /// with `<Project TreatAsLocalProperty="…">` — the union across the entry
-    /// document and every file the walk imported, each expanded as MSBuild expands
-    /// it, where it enters the file. An opt-out holds from there to the end of the
-    /// evaluation, in every file.
+    /// Names listed in `TreatAsLocalProperty`, in lowercase. A project can
+    /// override a global property from the point where it lists that name,
+    /// including in later imports. Reserved names stay protected even if
+    /// they appear here.
     ///
-    /// A global property is read-only to the document unless its name appears
-    /// here; listing it lets a project write win over the caller's value. The
-    /// set is recorded whether or not *this* evaluation supplied such a global,
-    /// because the question it answers is "could this document overwrite a
-    /// global of that name?", which is a property of the document rather than
-    /// of one caller's inputs.
-    ///
-    /// Reserved well-known names are never actually unprotected (MSBuild
-    /// documents `TreatAsLocalProperty` as applying to globals only), but a
-    /// reserved name *listed* by the document still appears here — this reports
-    /// what the document asked for, not what the evaluator granted.
-    ///
-    /// **An attribute the walk cannot expand is here as its text**, lowercase,
-    /// which holds a `$(`. A consumer asking "may the document overwrite my
-    /// global?" must treat such an entry as a possible yes.
-    ///
-    /// The consumer this exists for is a caller that supplies a global and then
-    /// needs to know whether the evaluation it got back was really conducted
-    /// under it: the LSP seeds `TargetFramework` to obtain an inner build, and a
-    /// document that can overwrite that seed does not yield one
-    /// (`lsp::tfm_policy`). Reading the evaluated property table cannot answer
-    /// that — an override whose *value* the evaluator refuses (`@(Items)`,
-    /// `%(Meta)`) leaves no entry at all, so absence there proves nothing.
+    /// For example, if you set `TargetFramework` to evaluate one framework,
+    /// check whether the project could have replaced your value. An entry
+    /// containing `$(` means the evaluator couldn't expand the name. Treat
+    /// it as a possible match. A missing entry in [`Self::properties`] alone
+    /// can't rule out an override.
     pub locally_overridable_properties: BTreeSet<String>,
-    /// Every file-system query the evaluation made, with its answer: the
-    /// files it read, the paths it probed (those that were absent included),
-    /// the directories it listed and the paths it canonicalised, through the
-    /// caller's [`SdkResolver`] and [`GlobResolver`] as well as its own walk
-    /// (see [`observed`]). While every answer stands
-    /// ([`observed::ReadSet::first_stale`] is `None`), evaluating the same
-    /// source with the same arguments gives this same `ParsedProject`.
-    /// Empty from [`parse_fsproj`], which touches no file.
+    /// File system queries and their answers, including missing paths and
+    /// queries made by your resolvers. If the source and arguments are
+    /// unchanged and [`observed::ReadSet::first_stale`] returns `None`,
+    /// you can reuse the result. [`parse_fsproj`] leaves this set empty.
     pub read_set: observed::ReadSet,
-    /// How many file-system calls of each kind the evaluation made, repeats
-    /// included.
+    /// Number of file system queries of each kind, including repeats.
     pub read_counts: observed::ReadCounts,
 }
 
-/// Whether MSBuild's command line (`dotnet msbuild`, `dotnet build`) reads a
-/// response file for a project: a `MSBuild.rsp` beside it, or the first
-/// `Directory.Build.rsp` in the project's directory or an ancestor, whose
-/// lines it takes as further switches unless handed `-noAutoResponse`. An evaluation does not read it, so its switches
-/// are invisible to one.
+/// Whether MSBuild can get extra switches from a response file. For example,
+/// a file can supply another global property with `-p:`. The evaluator doesn't
+/// apply these switches. A command line with `-noAutoResponse` skips them.
+///
+/// MSBuild looks for `MSBuild.rsp` beside MSBuild itself and for the nearest
+/// `Directory.Build.rsp` in the project directory or its ancestors.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AutoResponseFile {
-    /// The evaluation asked no file system (a pure parse), or resolved no
-    /// SDK whose MSBuild would build the project.
+    /// The evaluator didn't check, either because this was an in-memory
+    /// evaluation or because it couldn't identify the SDK running MSBuild.
     #[default]
     Unread,
-    /// Neither MSBuild's directory nor any from the project's up holds one.
+    /// The evaluator checked both locations and found no response file.
     Absent,
-    /// This one.
+    /// The path of a response file the evaluator found.
     Present(PathBuf),
 }
 
-/// The names the documents of an evaluation define from outside the entry
-/// .NET SDK (the `…/sdk/<version>` directory its `Sdk` resolved into, or every
-/// document when it resolved none): the entry project, `Directory.Build.*`,
-/// user imports, package build files, and anything else reached outside that
-/// directory. Each name, lowercased and as written, maps to the files that
-/// define it.
+/// Which files declare each name. [`ParsedProject::foreign_definitions`]
+/// covers the project and imports outside the SDK, such as
+/// `Directory.Build.props` and package build files. Workload manifests have
+/// a separate index in [`ParsedProject::workload_definitions`].
 ///
-/// Read off each document's text, not off the walk: a definition counts
-/// whether its condition held, failed, or could not be decided, and whether or
-/// not the evaluation runs it (a `<Target>` body runs at build time). So a name
-/// no query here matches is defined by no file the walk entered outside the
-/// SDK, which, with [`ParsedProject::hidden_content`] `None`, is every such
-/// file the build imports. Ask through the query methods, which also match a
-/// name the build computes (`PropertyName="$(Name)"`) to every query.
+/// A declaration counts even if its condition is false or it appears inside a
+/// target that never runs. Check [`ParsedProject::hidden_content`] to see if
+/// the evaluator could have missed other files.
+///
+/// The maps use lowercase names as written. Prefer the query methods if
+/// you're trying to rule out a definition. For example, a task can write
+/// `<Output PropertyName="$(Name)" …/>`. [`Self::defines_property`] treats
+/// this as a possible definition of any property.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForeignDefinitions {
     /// Properties: every element directly inside a `<PropertyGroup>`,
     /// wherever the group sits, and every task `<Output PropertyName="…">`.
     pub properties: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// The subset of [`Self::properties`] written inside a `<Target>`, which
-    /// the build runs after evaluation.
+    /// Properties that targets can write when the build runs.
     pub build_time_properties: BTreeMap<String, BTreeSet<PathBuf>>,
     /// `<Target Name="…">` definitions.
     pub targets: BTreeMap<String, BTreeSet<PathBuf>>,
     /// `<UsingTask TaskName="…">` registrations, possibly namespace-qualified.
     pub tasks: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// `<Project DefaultTargets="…">` and `<Project InitialTargets="…">`, by
-    /// attribute (lowercased): which targets a build runs.
+    /// Files specifying which targets to run, grouped by the attribute
+    /// name (`defaulttargets` or `initialtargets`).
     pub target_selections: BTreeMap<String, BTreeSet<PathBuf>>,
     /// Item types: every element directly inside an `<ItemGroup>`, wherever
     /// the group sits, and every task `<Output ItemName="…">`.
     pub items: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// Item types given metadata defaults: every element directly inside an
-    /// `<ItemDefinitionGroup>`. A definition creates no item (`@(X)` of a type
-    /// only defined is empty), so it is kept apart from [`Self::items`].
+    /// Item types with default metadata in an `ItemDefinitionGroup`.
+    /// A default by itself doesn't add anything to [`Self::items`].
     pub item_definitions: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// Item metadata names: every element directly inside one of the item or
-    /// item definition elements, and every attribute on one but the item
-    /// operations, their modifiers, its condition and its label. An attribute's
-    /// prefix is part of its name, and a namespace declaration is one.
+    /// Metadata names in item declarations and defaults, including child
+    /// elements and attributes. Attribute names keep their prefixes and
+    /// include namespace declarations. Item operations, their modifiers,
+    /// `Condition` and `Label` are excluded.
     pub item_metadata: BTreeMap<String, BTreeSet<PathBuf>>,
     /// The documents holding an element with a `Condition` attribute.
     pub conditioned: BTreeSet<PathBuf>,
-    /// The documents holding an expansion (`$(`, `@(` or `%(`) in an
-    /// attribute or an element's text (its text nodes joined, as MSBuild
-    /// joins them around a comment), text the scan cannot read, or a property,
-    /// a metadatum or an inline task's body that holds markup, which MSBuild
-    /// reads as XML.
+    /// Files that may expand a property, item or metadata reference.
+    /// Includes references split by XML comments, text the evaluator
+    /// couldn't read and bodies MSBuild interprets as XML.
     pub expanding: BTreeSet<PathBuf>,
-    /// The documents holding a condition or an expansion in an element of a
-    /// shape NuGet's restore does not write into `obj/*.nuget.g.props` and
-    /// `.targets` (`BuildAssetsUtils`): a group of the root conditioned on
-    /// `ExcludeRestorePackageImports`, `TargetFramework` and `Language`; a
-    /// property of one conditioned on itself being empty, its text literal or
-    /// `$(MSBuildThisFileDirectory)` and a literal; an item or `Import` of one
-    /// on a literal or `$(NuGetPackageRoot)` and a literal, conditioned on
-    /// that path existing; literal metadata.
+    /// Files with conditions or expansions outside the patterns NuGet uses
+    /// in generated `.nuget.g.props` and `.nuget.g.targets` files. For
+    /// example, NuGet can condition an import on the existence of a path
+    /// under `$(NuGetPackageRoot)`.
     pub unlike_nuget: BTreeSet<PathBuf>,
-    /// The documents holding an item operation (`Include`, `Exclude`,
-    /// `Remove`, `Update`) with a wildcard (`*`, `?`) in it: an item a glob
-    /// matched keeps the glob's spelling of its directory as its identity
-    /// (`@sub/../Args*.fs` matches `@sub/../Args.fs`), which the walk's
-    /// resolved path does not.
+    /// Files with a wildcard in `Include`, `Exclude`, `Remove` or `Update`.
+    /// For example, `sub/../Args*.fs` can give a file the item identity
+    /// `sub/../Args.fs` even though the resolved path omits `sub/..`.
     pub globbing: BTreeSet<PathBuf>,
 }
 
-/// Whether `text` may hold an expansion: `$(`, `@(` or `%(` once every
-/// whitespace character is taken out. MSBuild drops a whitespace-only text
-/// node between two comments before it joins the text around them
-/// (`Test$<!--a--> <!--b-->(X)` expands `X`), so whitespace cannot be read
-/// as separating the two; taking all of it out covers every such reading,
-/// and reads `$ (` as an expansion, which only declines more.
-fn expands(text: &str) -> bool {
+/// Could this text contain a property, item or metadata expansion?
+fn may_contain_expansion(text: &str) -> bool {
+    // MSBuild can join the two halves of Test$<!--a--> <!--b-->(X)
+    // after dropping the whitespace between the comments. Ignoring all
+    // whitespace catches that case, at the cost of also matching "$ (".
     let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     text.contains("$(") || text.contains("@(") || text.contains("%(")
 }
 
-/// The text of `node`'s text children, joined (MSBuild reads an element's
-/// text across the comments in it as one), or `None` when one of them is text
-/// [`document::text`] cannot read.
-fn joined_text(node: roxmltree::Node<'_, '_>) -> Option<String> {
+/// Join the text around XML comments. Return `None` if [`document::text`]
+/// can't read a fragment.
+fn text_across_comments(node: roxmltree::Node<'_, '_>) -> Option<String> {
     let mut text = String::new();
-    for child in node.children().filter(roxmltree::Node::is_text) {
+    for child in document::every_child(node).filter(roxmltree::Node::is_text) {
         text.push_str(&document::text(child)?);
     }
     Some(text)
 }
 
 /// The atoms of the conditions on the groups NuGet's restore writes
-/// ([`nuget_shaped`]): `'$(name)' op 'value'`, with the value as given, or
+/// ([`matches_nuget_restore_pattern`]): `'$(name)' op 'value'`, with the value as given, or
 /// with any literal holding no quote where `None`.
 pub(crate) const NUGET_GUARDS: &[(&str, &str, Option<&str>)] = &[
     ("ExcludeRestorePackageImports", "!=", Some("true")),
@@ -1073,8 +833,7 @@ pub(crate) const NUGET_GUARDS: &[(&str, &str, Option<&str>)] = &[
     ("Language", "!=", None),
 ];
 
-/// Whether `atom`, one conjunct of a group's condition, is one of
-/// [`NUGET_GUARDS`].
+/// Does this part of a group condition match one of [`NUGET_GUARDS`]?
 pub(crate) fn nuget_group_atom(atom: &str) -> bool {
     NUGET_GUARDS.iter().any(|(name, op, value)| {
         // `'$(name)' op 'compared'`, read off by borrowed slices.
@@ -1087,7 +846,7 @@ pub(crate) fn nuget_group_atom(atom: &str) -> bool {
             .and_then(|rest| rest.strip_suffix('\''));
         compared.is_some_and(|compared| match value {
             Some(value) => compared == *value,
-            None => !expands(compared) && !compared.contains('\''),
+            None => !may_contain_expansion(compared) && !compared.contains('\''),
         })
     })
 }
@@ -1111,7 +870,7 @@ pub(crate) fn nuget_group_atom(atom: &str) -> bool {
 /// A literal holds no expansion. Every other element with a condition or an
 /// expansion is not NuGet's, which [`ForeignDefinitions::unlike_nuget`]
 /// records.
-fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
+fn matches_nuget_restore_pattern(node: roxmltree::Node<'_, '_>) -> bool {
     // As MSBuild reads them: a literal tab or line break kept, where
     // `roxmltree` turns it into a space.
     let attribute = |name: &str| {
@@ -1119,13 +878,17 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
             .find(|a| a.name().eq_ignore_ascii_case(name))
             .and_then(|a| document::attribute(node, a.name()))
     };
-    let tag = node.tag_name().name();
+    let tag = crate::document::element_name(node);
     let parent = node.parent_element();
-    let parent_tag = parent.map(|p| p.tag_name().name()).unwrap_or_default();
+    let parent_tag = parent
+        .map(crate::document::element_name)
+        .unwrap_or_default();
     let is_root = |n: Option<roxmltree::Node<'_, '_>>| {
-        n.is_some_and(|n| n.tag_name().name() == "Project" && n.parent_element().is_none())
+        n.is_some_and(|n| {
+            crate::document::element_name(n) == "Project" && n.parent_element().is_none()
+        })
     };
-    let literal = |text: &str| !expands(text);
+    let literal = |text: &str| !may_contain_expansion(text);
     // Declarations and prefixes included: NuGet writes none here.
     let only = |allowed: &[&str]| {
         evaluator::loader::attribute_names(node)
@@ -1147,16 +910,19 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
     if !(group.contains(&parent_tag) && is_root(parent.and_then(|p| p.parent_element()))) {
         // Item metadata: a child of an item of such a group, literal.
         let item_of_group = parent.is_some_and(|item| {
-            item.parent_element()
-                .is_some_and(|g| g.tag_name().name() == "ItemGroup" && is_root(g.parent_element()))
+            item.parent_element().is_some_and(|g| {
+                crate::document::element_name(g) == "ItemGroup" && is_root(g.parent_element())
+            })
         });
-        return item_of_group && only(&[]) && joined_text(node).is_some_and(|t| literal(&t));
+        return item_of_group
+            && only(&[])
+            && text_across_comments(node).is_some_and(|t| literal(&t));
     }
     match parent_tag {
         "PropertyGroup" => {
             only(&["Condition"])
                 && attribute("Condition").is_some_and(|c| c.trim() == format!("'$({tag})' == ''"))
-                && joined_text(node)
+                && text_across_comments(node)
                     .is_some_and(|t| rooted_literal(&t, "$(MSBuildThisFileDirectory)"))
         }
         "ItemGroup" | "ImportGroup" => {
@@ -1171,7 +937,7 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
                     rooted_literal(&path, "$(NuGetPackageRoot)")
                         && exists_of(attribute("Condition").as_deref(), &path)
                 })
-                && joined_text(node).is_some_and(|t| t.trim().is_empty())
+                && text_across_comments(node).is_some_and(|t| t.trim().is_empty())
         }
         _ => false,
     }
@@ -1209,10 +975,9 @@ enum Within {
     Other,
 }
 
-/// Whether a recorded name may stand for a name other than its spelling: one
-/// the build computes (`$(…)`, `@(…)`, `%(…)`), or one carrying an escape
-/// (`%56`), which MSBuild decodes. Either may be any name.
-fn computed_name(name: &str) -> bool {
+/// Could this spelling stand for another name after expansion or decoding?
+/// For example, `%56` can become `V`.
+fn name_may_change_after_expansion(name: &str) -> bool {
     name.contains("$(") || name.contains("@(") || name.contains('%')
 }
 
@@ -1222,17 +987,16 @@ impl ForeignDefinitions {
         Self::matches(&self.properties, name, |key, name| key == name)
     }
 
-    /// Whether a document outside the SDK may define a property whose
-    /// lowercased name satisfies `matches`.
+    /// Can a file define a property whose lowercase name satisfies `matches`?
+    /// A computed name always counts as a possible match.
     pub fn defines_property_where(&self, matches: impl Fn(&str) -> bool) -> bool {
         self.properties
             .keys()
-            .any(|key| matches(key) || computed_name(key))
+            .any(|key| matches(key) || name_may_change_after_expansion(key))
     }
 
-    /// Whether a document outside the SDK defines any target, registers any
-    /// task, or selects the targets a build runs: code the build runs, or the
-    /// choice of it, which may do anything.
+    /// Does a file define a target, register a task or choose targets for
+    /// the build to run?
     pub fn defines_build_code(&self) -> bool {
         !self.targets.is_empty() || !self.tasks.is_empty() || !self.target_selections.is_empty()
     }
@@ -1243,19 +1007,17 @@ impl ForeignDefinitions {
         Self::matches(&self.build_time_properties, name, |key, name| key == name)
     }
 
-    /// Whether a document outside the SDK writes property `name` from a target,
-    /// spelling it out (case aside). Unlike
-    /// [`Self::writes_property_at_build_time`], a computed or escaped name
-    /// does not count: this is what a document names, not all it may write.
+    /// Does a target name this property explicitly, ignoring case?
+    /// Use [`Self::writes_property_at_build_time`] to include possible
+    /// matches from computed or escaped names.
     pub fn names_property_at_build_time(&self, name: &str) -> bool {
         self.build_time_properties
             .keys()
             .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
     }
 
-    /// Whether a document outside the SDK defines an item of type `name`,
-    /// spelling it out (case aside). Unlike [`Self::defines_item`], a computed
-    /// or escaped name does not count.
+    /// Does a file name this item type explicitly, ignoring case? Use
+    /// [`Self::defines_item`] to include computed or escaped names.
     pub fn names_item(&self, name: &str) -> bool {
         self.items
             .keys()
@@ -1277,10 +1039,8 @@ impl ForeignDefinitions {
         Self::matches(&self.targets, name, |key, name| key == name)
     }
 
-    /// Whether a document outside the SDK may register a task that an
-    /// invocation `<name>` runs: one registered as `name`, under any namespace
-    /// (`Namespace.name`) or in any class (`Outer+name`), as MSBuild matches a
-    /// short task name.
+    /// Could a task registered here handle a call to `name`? For example,
+    /// a call to `Build` can match `Build`, `Tools.Build` or `Outer+Build`.
     pub fn defines_task(&self, name: &str) -> bool {
         Self::matches(&self.tasks, name, |key, name| {
             key == name
@@ -1291,7 +1051,7 @@ impl ForeignDefinitions {
     }
 
     /// Whether some key of `table` is `name`, blanks at either end of both
-    /// aside, or may stand for it ([`computed_name`]).
+    /// aside, or may stand for it ([`name_may_change_after_expansion`]).
     fn matches(
         table: &BTreeMap<String, BTreeSet<PathBuf>>,
         name: &str,
@@ -1300,7 +1060,7 @@ impl ForeignDefinitions {
         let name = name.trim().to_ascii_lowercase();
         table
             .keys()
-            .any(|key| same(key.trim(), &name) || computed_name(key))
+            .any(|key| same(key.trim(), &name) || name_may_change_after_expansion(key))
     }
 
     /// Record every definition in the document rooted at `root`, read from
@@ -1339,7 +1099,7 @@ impl ForeignDefinitions {
             };
             let in_target = in_target || tag == "Target";
             stack.extend(
-                node.children()
+                document::every_child(node)
                     .filter(roxmltree::Node::is_element)
                     .map(|child| (child, children, in_target))
                     .collect::<Vec<_>>()
@@ -1388,17 +1148,19 @@ impl ForeignDefinitions {
         let read_as_xml = matches!(within, Within::PropertyGroup | Within::Item)
             || (within == Within::UsingTask && tag == "Task");
         let holds_markup = (read_as_xml
-            && node.children().any(|c| !c.is_text() && !c.is_comment()))
+            && document::every_child(node).any(|c| !c.is_text() && !c.is_comment()))
             || attributes
                 .iter()
                 .any(|(name, value)| is_metadata(name) && value.contains('<'));
         let expanding = holds_markup
-            || attributes.iter().any(|(_, value)| expands(value))
-            || joined_text(node).is_none_or(|text| expands(&text));
+            || attributes
+                .iter()
+                .any(|(_, value)| may_contain_expansion(value))
+            || text_across_comments(node).is_none_or(|text| may_contain_expansion(&text));
         if expanding {
             self.expanding.insert(file.to_path_buf());
         }
-        if holds_markup || ((conditioned || expanding) && !nuget_shaped(node)) {
+        if holds_markup || ((conditioned || expanding) && !matches_nuget_restore_pattern(node)) {
             self.unlike_nuget.insert(file.to_path_buf());
         }
         if within == Within::Document {
@@ -1472,53 +1234,44 @@ impl ForeignDefinitions {
     }
 }
 
-/// Why the walk does not commit to its `<ProjectReference>` list
-/// ([`ParsedProject::project_references`]). The walk records no finer cause
-/// on this axis; its diagnostics say what it met.
+/// Why [`ParsedProject::project_references()`] couldn't give an exact list.
+/// [`ParsedProject::diagnostics`] gives details about the evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectReferencesUnknown<'a> {
-    /// The list may hold an item the build lacks, or one at another identity:
-    /// the conditions `ParsedProject::project_references_uncertain` documents.
-    /// Nothing in the list is the build's for certain.
+    /// Even the references the evaluator found may be wrong. For example,
+    /// an unresolved `Remove` could have removed one of them.
     Uncertain,
-    /// Every item in `retained` is one MSBuild's evaluated list has, in its
-    /// order, but the build may have more: the conditions
-    /// `ParsedProject::project_references_incomplete` documents.
+    /// The build includes the references in `retained` in this order,
+    /// but it may include others. For example, the evaluator might have
+    /// skipped a conditional `Include`.
     Incomplete {
-        /// The items the walk kept, each the build's.
+        /// The references you can rely on.
         retained: &'a [ResolvedItem],
     },
 }
 
-/// The walk's own values for what [`ParsedProject`] publishes as verdicts,
-/// whether or not the build holds them: its best guess, for a consumer that
-/// serves one and says so.
-///
-/// A consumer deciding anything on these reads the verdicts instead
-/// ([`ParsedProject::define_constants`], [`ParsedProject::project_references`]).
+/// What the evaluator found, including results it couldn't verify. Use this
+/// for a tentative display. To make a decision, check the verdicts from
+/// [`ParsedProject::define_constants()`] and [`ParsedProject::project_references()`].
 #[derive(Debug, Clone, Copy)]
 pub struct BestGuess<'a> {
-    /// The `DefineConstants` list the walk holds.
+    /// The preprocessor symbols the evaluator found.
     pub define_constants: &'a [String],
-    /// The `<ProjectReference>` items the walk holds.
+    /// The project references the evaluator found.
     pub project_references: &'a [ResolvedItem],
 }
 
 impl ParsedProject {
-    /// The F# preprocessor symbols of the evaluated `$(DefineConstants)`,
-    /// when the walk commits to them; otherwise why it does not (every
-    /// recorded cause, never none).
+    /// Read the F# symbols in the evaluated `DefineConstants` property,
+    /// including values from the environment and global properties.
     ///
-    /// What `Certain` covers: the list the evaluation of the project's
-    /// documents gives `$(DefineConstants)`, split on the escaped value's
-    /// semicolons, globals and the environment included. **Not** the symbols
-    /// the SDK's targets add at build time (the `NET6_0` family), which the
-    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
-    /// doubt the list for either, so a symbol missing from a `Certain` list is
-    /// not proof that the compiler leaves it undefined. `Unknown` covers a
-    /// write (or its gate), the project's or the SDK's, leaning on a value the
-    /// walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild rejects.
+    /// `Certain` covers this property at the end of evaluation. For example,
+    /// the SDK can add `NET6_0` later when running targets. The evaluator
+    /// also leaves `TRACE` undecided. If a symbol is missing here, the compiler
+    /// could still define it.
+    ///
+    /// `Unknown` lists the reasons the evaluator couldn't establish the value.
+    /// For example, a skipped import could assign `DefineConstants`.
     pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
         if self.define_constants_uncertain {
             Verdict::Unknown(&self.define_constants_uncertainties)
@@ -1527,19 +1280,18 @@ impl ParsedProject {
         }
     }
 
-    /// The `<ProjectReference>` items in document order, when the walk
-    /// commits to them; otherwise why not ([`ProjectReferencesUnknown`]).
+    /// Read the `ProjectReference` items in evaluation order, before any
+    /// targets run. `Certain` gives the complete evaluated list.
     ///
-    /// `Certain` is MSBuild's evaluated list exactly: no item the build lacks
-    /// and none it has missing. `Unknown(Incomplete)` keeps the items the walk
-    /// holds, each the build's, where an `Include` it dropped may run in the
-    /// build, so a reference missing from it is no proof the build has none.
-    /// `Unknown(Uncertain)` covers an item the build may lack or whose identity
-    /// the walk may have wrong: an `Update`/`Remove` that may run, a kept
-    /// `Include` behind a doubted gate or reading a doubted name, an
-    /// `<ItemDefinitionGroup>` default, content the walk did not enter, and a
-    /// project MSBuild rejects; it wins over `Incomplete`. Target-time
-    /// mutation is out of contract.
+    /// For example, suppose a project references `Core.fsproj` and might
+    /// also reference `Extras.fsproj`. If only the second inclusion is in
+    /// doubt, [`ProjectReferencesUnknown::Incomplete`] lets you keep the
+    /// reference to `Core.fsproj`. If a later `Remove` could also drop
+    /// `Core.fsproj`, [`ProjectReferencesUnknown::Uncertain`] means you can't
+    /// rely on either reference.
+    ///
+    /// Check each item's metadata separately before deciding whether the
+    /// compiler receives its output.
     pub fn project_references(&self) -> Verdict<&[ResolvedItem], ProjectReferencesUnknown<'_>> {
         if self.project_references_uncertain {
             Verdict::Unknown(ProjectReferencesUnknown::Uncertain)
@@ -1552,8 +1304,8 @@ impl ParsedProject {
         }
     }
 
-    /// The walk's own values for what this type publishes as verdicts,
-    /// whether or not the build holds them ([`BestGuess`]).
+    /// Get the tentative lists even when a verdict is `Unknown`. Use this
+    /// only when you can tell the caller the answer may be wrong.
     pub fn best_guess(&self) -> BestGuess<'_> {
         BestGuess {
             define_constants: &self.define_constants,
@@ -1561,18 +1313,17 @@ impl ParsedProject {
         }
     }
 
-    /// What a read of `name` sees at the end of the evaluation
-    /// ([`Self::property_reads`]). Case-insensitive (MSBuild property names
-    /// compare OrdinalIgnoreCase).
+    /// Look up a property at the end of evaluation, ignoring case. A value
+    /// can be known, definitely unset, possibly set or unreliable. See
+    /// [`PropertyRead`] for how to distinguish these outcomes.
     pub fn property(&self, name: &str) -> PropertyRead {
         self.property_reads.read(name)
     }
 
-    /// Whether this evaluation is the outer build of a multi-targeted
-    /// project, which dispatches one inner build per target framework and
-    /// compiles nothing itself: the SDK's `IsCrossTargetingBuild`, which it
-    /// sets when `TargetFrameworks` is and `TargetFramework` is not. `None`
-    /// when the walk does not trust the property.
+    /// Does this evaluation dispatch separate builds for each target
+    /// framework? Such an outer build compiles no sources itself.
+    /// Returns `None` when the evaluator can't establish the value of
+    /// `IsCrossTargetingBuild`.
     pub fn is_outer_build(&self) -> Option<bool> {
         match self.property("IsCrossTargetingBuild") {
             PropertyRead::Value(value) => Some(value.eq_ignore_ascii_case("true")),
@@ -1582,16 +1333,11 @@ impl ParsedProject {
     }
 }
 
-/// Parse the `DefineConstants` MSBuild value into the F# preprocessor's
-/// symbol list. Used by the evaluator at project-exit time to populate
-/// [`ParsedProject::define_constants`].
-/// The `DefineConstants` list, built the way MSBuild builds a list out of a
-/// property: split on the semicolons of the **escaped** value, then decode each
-/// fragment. So `A%3bB` is the single define `A;B`, not two
-/// (oracle-pinned 2026-07-12) — decoding first would split it.
+/// Split the evaluated `DefineConstants` value into preprocessor symbols.
 pub(crate) fn define_constants_from_escaped(
     value: &crate::properties::escaping::Escaped,
 ) -> Vec<String> {
+    // Split before decoding so A%3bB stays one symbol containing a semicolon.
     value
         .split_list()
         .map(|fragment| fragment.unescape().trim().to_string())
@@ -1599,32 +1345,21 @@ pub(crate) fn define_constants_from_escaped(
         .collect()
 }
 
+/// Why evaluation couldn't start. Once the evaluator has read the project,
+/// it reports problems in [`ParsedProject::diagnostics`].
 #[derive(Debug)]
 pub enum ParseError {
     /// The project file is not well-formed XML.
     Xml(roxmltree::Error),
-    /// `extra_properties` contained a key that names an MSBuild
-    /// reserved property (any spelling, under MSBuild's case-insensitive
-    /// comparison, of a name in `ReservedPropertyNames`:
-    /// `MSBuildProjectName`, `MSBuildToolsPath`, `MSBuildVersion`, …).
-    /// MSBuild refuses such a global property and evaluates nothing
-    /// (`MSB4177: …property name is reserved` from the command line), so
-    /// we refuse it too. The stored name is the caller's original casing.
+    /// A global property uses a reserved name such as `MSBuildProjectName`.
+    /// The error preserves the caller's spelling.
     ReservedPropertyInExtras(String),
-    /// `extra_properties` contained a key that is not a valid MSBuild
-    /// property name: empty, or not an ASCII letter or `_` followed by
-    /// ASCII letters, digits, `_` and `-` (`XmlUtilities`' element-name
-    /// rule). MSBuild refuses such a global property and evaluates
-    /// nothing, so we refuse it too.
+    /// A global property has an invalid name. Start with an ASCII letter
+    /// or `_`. The remaining characters can also include digits and `-`.
     InvalidPropertyNameInExtras(String),
-    /// `extra_properties` contained two keys that compare equal under
-    /// MSBuild's `OrdinalIgnoreCase` property-name comparison
-    /// (e.g., `Configuration` and `configuration`). The substitution
-    /// map is keyed case-insensitively, and `HashMap` iteration order
-    /// is unspecified — picking one silently would let
-    /// `$(Configuration)` resolve to a different value across runs.
-    /// Stored as a lexicographically-sorted pair so the error is
-    /// deterministic regardless of iteration order.
+    /// Two global property names differ only in case, for example
+    /// `Configuration` and `configuration`. The names are returned in
+    /// lexicographic order.
     DuplicateExtraProperty { first: String, second: String },
 }
 
@@ -1671,46 +1406,33 @@ impl From<roxmltree::Error> for ParseError {
     }
 }
 
-/// Evaluate `project` and extract its Compile items.
+/// Evaluate a project entirely in memory. Use [`parse_fsproj_with_imports`]
+/// if the project needs imports, an SDK or wildcard expansion.
 ///
-/// The project's full path ([`ProjectFile::path`]) is used both to resolve
-/// `Include` paths relative to the project file's directory and to seed the
-/// well-known MSBuild path properties (`MSBuildProjectDirectory`,
-/// `MSBuildProjectName`, etc.); its text ([`ProjectFile::text`]) is the body
-/// walked. No filesystem access is performed.
+/// Supply the project's full path and XML in [`ProjectFile`]. The evaluator
+/// uses the directory to resolve relative source paths and the file name to
+/// set properties such as `MSBuildProjectName`.
 ///
-/// `extra_properties` plays the role of MSBuild's *global properties*:
-/// values supplied here are visible to substitution and cannot be
-/// overridden by the project file's own `<PropertyGroup>` writes
-/// (matching MSBuild's command-line-property semantics).
+/// # Choosing the inputs
 ///
-/// `environment` plays the role of the process environment MSBuild
-/// promotes into initial properties. Its semantics differ from
-/// `extra_properties` exactly as MSBuild's differ (all pinned against
-/// `dotnet msbuild` 10.0.300): environment-backed properties are
-/// readable from the start, are **overridable** by project property
-/// writes, and lose to global properties of the same name. Skipped and
-/// left undefined: reserved names, toolset-computed names MSBuild
-/// overwrites after promotion (`MSBuildToolsPath` and friends), and
-/// names with a case-insensitive collision in the snapshot (MSBuild's
-/// winner is unspecified).
+/// * `extra_properties` supplies global properties, like `-p:Configuration=Debug`
+///   on the command line. They take precedence over environment values.
+///   The project can override a global only if it lists the name in
+///   `TreatAsLocalProperty`. Supply the values with MSBuild escapes.
+/// * `environment` supplies the environment the build would see. An empty
+///   map means there are no environment variables. The project can overwrite
+///   these initial values. Reserved and toolset-defined names are excluded,
+///   as are names that collide when compared without regard to case.
 ///
-/// `MSBuildExtensionsPath` is the one name whose fate depends on the
-/// *toolset*: MSBuild ≤ 17 (SDK 8 and 9) promotes it and then overwrites it
-/// with the toolset's own directory, while MSBuild 18 (SDK 10) lets the
-/// environment value stand — where it steers `Sdk.props`'s import of
-/// `Microsoft.Common.props`. The walker learns which toolset applies only when
-/// an SDK resolves to the canonical dotnet layout, so through this entry point
-/// — which resolves no SDK — an environment-supplied `MSBuildExtensionsPath`
-/// is left undefined rather than committed to either behaviour. Callers that
-/// want it honoured must go through [`parse_fsproj_with_imports`] with an SDK
-/// resolver.
+/// The effect of `MSBuildExtensionsPath` in the environment depends on the
+/// SDK version. This function doesn't resolve an SDK, so it leaves that
+/// property undefined. To model it, use [`parse_fsproj_with_imports`] with
+/// a resolver for the SDK that runs the build.
 ///
-/// Pass the (filtered) environment the real
-/// build would run under; an empty map means "no environment
-/// variables", which is itself a claim — with the exact-undefined-read
-/// model, a name absent from every input reads as exactly empty
-/// wherever the walk has stayed exact.
+/// # Errors
+///
+/// Returns [`ParseError`] for malformed XML or invalid global property names.
+/// Check [`ParsedProject::diagnostics`] for problems during evaluation.
 pub fn parse_fsproj(
     project: &ProjectFile,
     extra_properties: &HashMap<String, String>,
@@ -1726,77 +1448,58 @@ pub fn parse_fsproj(
     ))
 }
 
-/// Filesystem-touching counterpart to [`parse_fsproj`]: follows explicit
-/// `<Import Project="...">` references (substituting `$(...)`, resolving
-/// relative paths against the importing file's directory, depth-checked,
-/// with duplicate imports — cycles included — silently skipped exactly
-/// as MSBuild skips them under warning MSB4011/MSB4210).
+/// Evaluate a project and the files it imports. The project and property
+/// inputs follow the same rules as [`parse_fsproj`].
 ///
-/// Failures during follow (file missing, malformed XML, depth limit,
-/// IO error) are reported via [`DiagnosticKind::ImportFailed`].
-/// Successful follows produce *no* diagnostic — the merged result is
-/// itself the report. In particular,
-/// [`DiagnosticKind::ImplicitImportPresent`] is **never** emitted by
-/// this entry point; that diagnostic is a property of the pure
-/// "what did we skip" surfacing in [`detect_implicit_imports`].
+/// For example, `App.fsproj` can import `build/Shared.props` and use a
+/// property defined there to choose its source files. The evaluator resolves
+/// an import relative to the file containing it. Source paths are relative
+/// to `App.fsproj` even when `Shared.props` supplies them.
 ///
-/// `sdk_resolver`, if supplied, turns the project's `<Project Sdk="X">`
-/// shorthand (and `<Import Sdk="X" Project="Sdk.props|Sdk.targets" />`
-/// elements inside the body) into on-disk [`SdkPaths`] the walker
-/// imports: the root attribute's `Sdk.props` before the body and its
-/// `Sdk.targets` after. When the resolver returns `None`, a
-/// [`DiagnosticKind::SdkNotFound`] diagnostic is emitted; when
-/// `sdk_resolver` itself is `None`, any `Sdk` attribute surfaces as
-/// [`DiagnosticKind::SdkResolverAbsent`]. Either way the body is still
-/// walked.
+/// ```
+/// use borzoi_msbuild::{ProjectFile, glob_resolver, parse_fsproj_with_imports};
+/// use std::{collections::HashMap, path::Path};
 ///
-/// **`Directory.Build.props` and `.targets`** arrive as MSBuild's do:
-/// through the SDK's own imports of `$(DirectoryBuildPropsPath)` and
-/// `$(DirectoryBuildTargetsPath)` (in `Microsoft.Common.props` and
-/// `.targets`), at those imports' positions and under their conditions, so
-/// a project no SDK reaches imports neither. An import point the walk
-/// cannot decide, or one in content it could not see, makes the whole
-/// evaluation uncertain from there (the evaluator's `directory_build`
-/// module states exactly which points are decided).
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let file = ProjectFile::buffer(Path::new("/src/App.fsproj"), r#"
+///     <Project>
+///       <ItemGroup>
+///         <Compile Include="Debug.fs" Condition="'$(Configuration)' == 'Debug'" />
+///         <Compile Include="Main.fs" />
+///       </ItemGroup>
+///     </Project>
+/// "#)?;
+/// let globals = HashMap::from([("Configuration".into(), "Debug".into())]);
+/// let project = parse_fsproj_with_imports(
+///     &file, &globals, &HashMap::new(), None, Some(&glob_resolver::resolve),
+/// )?;
+/// assert!(!project.items_uncertain);
+/// assert_eq!(project.items.len(), 2);
+/// assert_eq!(project.items[0].include, Path::new("/src/Debug.fs"));
+/// # Ok(())
+/// # }
+/// ```
 ///
-/// **Explicit-only SDK projects.** A project using the *explicit*
-/// form `<Project><Import Sdk="X" Project="Sdk.props"/>...</Project>`
-/// with no root `Sdk` attribute is handled by a body pre-scan: the
-/// first unconditional `<Import Sdk="X" Project="Sdk.props"/>` (and
-/// the matching trailing `Sdk.targets`, if present) is promoted to
-/// the same outermost positions the root-`Sdk` shorthand uses.
-/// Promotion is conservative — it only fires when `Sdk.props` is the
-/// first element child of root (and `Sdk.targets` the last), so it
-/// never reorders user-visible work; anything else is walked at its
-/// in-body position.
+/// # Choosing resolvers
 ///
-/// **Nested SDK roots in imported files.** When an `<Import>` is
-/// chased into a file whose own `<Project>` carries `Sdk="X"`, that
-/// SDK is resolved through the same resolver and its
-/// `Sdk.props` / `Sdk.targets` are walked before / after the
-/// imported file's body; its files' `Directory.Build.*` import points
-/// are import points like the entry SDK's. Spans for SDK-contributed
-/// items/diagnostics collapse to the entry project's `<Import>` site,
-/// like any other imported content.
+/// Pass an [`SdkResolver`] for projects that name an SDK. With
+/// `<Project Sdk="Microsoft.NET.Sdk">` the evaluator imports `Sdk.props`
+/// before the body and `Sdk.targets` afterwards. It uses the same resolver
+/// for SDKs named in imported files. Files such as `Directory.Build.props`
+/// take effect where the SDK imports them. Merely placing one next to a
+/// project doesn't cause this function to load it.
 ///
-/// **Glob expansion.** When `glob_resolver` is supplied, an item
-/// element whose `Include` contains an MSBuild wildcard (or that carries
-/// an `Exclude`) is routed through it: the evaluator builds a
-/// [`GlobRequest`] (project dir + ref-stripped include fragments + split
-/// excludes) and splices the returned paths verbatim, each as an item of
-/// the element's kind. When it is `None`, a wildcard `Include` surfaces
-/// as [`DiagnosticKind::UnsupportedGlob`] and an `Exclude` as
-/// [`DiagnosticKind::UnsupportedItemOperation`] — see [`GlobResolver`].
+/// Pass [`glob_resolver::resolve`] or your own [`GlobResolver`] to handle
+/// wildcards and exclusions. You can pass `None` for either resolver. If the
+/// project needs a missing resolver, the evaluator records a diagnostic and
+/// continues with the parts it can evaluate.
 ///
-/// Same input validation contract as [`parse_fsproj`]: `extra_properties`
-/// must neither name a reserved MSBuild property nor contain
-/// case-insensitive duplicates.
-/// `environment` carries the same semantics as on [`parse_fsproj`]
-/// (overridable environment-backed properties; reserved names ignored).
+/// # Errors
 ///
-/// The evaluation asks each file-system query once (see [`observed`]), and
-/// parses every file it imports; [`parse_fsproj_with_imports_reusing`]
-/// reuses the parses of an earlier evaluation.
+/// Invalid inputs give the same [`ParseError`] as [`parse_fsproj`]. A failure
+/// to read an imported file appears in [`ParsedProject::diagnostics`]. Check
+/// [`ParsedProject::hidden_content`] before relying on a complete result.
+/// The evaluator skips duplicate imports, including cycles.
 pub fn parse_fsproj_with_imports(
     project: &ProjectFile,
     extra_properties: &HashMap<String, String>,
@@ -1817,14 +1520,11 @@ pub fn parse_fsproj_with_imports(
     .map(|walked| walked.project)
 }
 
-/// [`parse_fsproj_with_imports`], reusing the documents of `documents` that
-/// were parsed from exactly the bytes this evaluation reads, and leaving in
-/// it the document of every file it imported.
-///
-/// The result is [`parse_fsproj_with_imports`]'s, read set and counts
-/// included, whatever `documents` holds: an imported file is read either way,
-/// and a document is reused only for the very bytes it was parsed from
-/// ([`observed::ImportDocuments`]).
+/// Evaluate a project as in [`parse_fsproj_with_imports`], reusing parsed
+/// imports from an earlier call. Pass the same [`observed::ImportDocuments`]
+/// each time. The evaluator reads each imported file again and reuses a
+/// document only if its bytes match. The result, read set and counts are
+/// the same as for a fresh evaluation.
 pub fn parse_fsproj_with_imports_reusing(
     project: &ProjectFile,
     extra_properties: &HashMap<String, String>,
@@ -1849,10 +1549,8 @@ pub fn parse_fsproj_with_imports_reusing(
     walked.map(|walked| walked.project)
 }
 
-/// [`parse_fsproj_with_imports`] through an observer that asks the file system
-/// every query it is asked and parses every file it reads
-/// ([`observed::Observer::asking_every_time`]): the reference the memo and the
-/// document reuse are held to.
+/// Run [`parse_fsproj_with_imports`] without reusing file system answers or
+/// parsed imports. Tests use this as a reference for repeat evaluations.
 #[cfg(any(test, feature = "test-support"))]
 pub fn parse_fsproj_with_imports_asking_every_time(
     project: &ProjectFile,

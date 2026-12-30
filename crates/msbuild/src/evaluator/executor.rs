@@ -1,26 +1,14 @@
-//! Running targets on the evaluation: stage A₁.3c of
-//! `docs/nuget-dgspec-boundary-plan.md`.
+//! Simulate MSBuild targets on a copy of the project's evaluated state.
 //!
-//! The restore targets run on the evaluation MSBuild finishes with, and what
-//! they leave is the restore graph. This module runs targets the walk retained
-//! ([`super::reads::TargetDefinition`]) over a copy of the walk's end state,
-//! and answers only when it reproduces MSBuild exactly. Anything it does not
-//! model declines the whole run, with the reason.
+//! For example, a test can run a target that copies items into a new list
+//! and then compare that list with the one produced by MSBuild. The original
+//! evaluation stays available for comparison.
 //!
-//! It models:
-//! - the schedule: `DependsOnTargets` (expanded when the target comes up),
-//!   `BeforeTargets` and `AfterTargets`, a target's `Condition` decided when
-//!   the target comes up, and each target run at most once;
-//! - intrinsic `PropertyGroup`s in a target body;
-//! - intrinsic `ItemGroup` `Include`s, batched where a condition reads an
-//!   identity's metadata ([`Engine::batch`]);
-//! - the `Message` task, which changes nothing;
-//! - the `RemoveDuplicates` task, and the `Output`s that gather a task's
-//!   results into item types and properties ([`Engine::gather`]).
-//!
-//! Every read must be one the walk vouches for: a property it holds a trusted
-//! value for or knows is unset, an item list it holds exactly. A read of
-//! anything else declines.
+//! The simulator follows dependencies, `BeforeTargets`, `AfterTargets` and
+//! target conditions. It supports property assignments, item includes,
+//! conditions on item metadata, `Message`, `RemoveDuplicates` and collecting
+//! task outputs. If a step needs a feature or input the simulator can't
+//! reproduce, [`ExecutionRead::Declined`] explains where it stopped.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,12 +18,15 @@ use roxmltree::{Document, Node};
 use super::State;
 use super::reads::PropertyRead;
 use crate::condition;
+use crate::document::{every_child, every_descendant};
 use crate::properties::{self, Issue, PropertyMap, escaping};
 
-/// Targets to run, and what to read once they have run.
+/// Which targets to run and what to inspect after the last one finishes.
+/// Pass this in [`crate::test_support::ReadProbe::execute`].
 #[derive(Debug, Clone, Default)]
 pub struct ExecutionProbe {
-    /// The targets the build is asked for, in order.
+    /// The requested targets, in order. Supply at least one name. The
+    /// simulator can't select default targets or run `InitialTargets`.
     pub targets: Vec<String>,
     /// Property names to read after the run.
     pub properties: Vec<String>,
@@ -43,31 +34,36 @@ pub struct ExecutionProbe {
     pub item_types: Vec<String>,
 }
 
-/// The outcome of a run.
+/// The result of simulating the requested targets. A run either reports
+/// all requested values or gives one reason it couldn't finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionRead {
-    /// The run, as MSBuild runs it.
+    /// The simulator completed the run. Look up the requested properties
+    /// and item types using the spelling from [`ExecutionProbe`].
     Ran {
-        /// Every target that executed (its condition held), in order, by its
-        /// declared name.
+        /// The targets that actually ran, in order, using their declared
+        /// names. Includes dependencies and omits targets skipped because
+        /// their conditions were false.
         targets: Vec<String>,
-        /// Each probed property's value, `None` when unset.
+        /// Each requested property's final value, or `None` if it was unset.
         properties: BTreeMap<String, Option<String>>,
-        /// Each probed item type's items, in order.
+        /// The final list of items of each requested type, in order.
         items: BTreeMap<String, Vec<ExecutedItem>>,
     },
-    /// The run reached something not modelled, or a value the walk does not
-    /// vouch for.
+    /// Why the simulator couldn't reproduce the build. For example, a
+    /// target may read a property whose value is uncertain.
     Declined(String),
 }
 
-/// One item after the run: its identity and every metadatum, names lowercase.
+/// An item after the targets have run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutedItem {
+    /// The item identity with MSBuild escapes decoded.
     pub identity: String,
-    /// The identity as MSBuild holds it, still escaped, or `None` where that
-    /// is not known ([`super::reads::ItemRow::escaped_identity`]).
+    /// The identity before decoding, if known. See
+    /// [`crate::test_support::ItemRow::escaped_identity`].
     pub escaped_identity: Option<String>,
+    /// The item's metadata, keyed by lowercase name.
     pub metadata: BTreeMap<String, String>,
 }
 
@@ -521,8 +517,8 @@ impl<'s, 'r> Engine<'s, 'r> {
     }
 
     fn body(&mut self, root: Node<'_, '_>, target: &str) -> Result<(), Decline> {
-        for child in root.children().filter(Node::is_element) {
-            match child.tag_name().name() {
+        for child in every_child(root).filter(Node::is_element) {
+            match crate::document::element_name(child) {
                 "PropertyGroup" => self.property_group(child)?,
                 "ItemGroup" => self.item_group(child)?,
                 "Message" => self.message(child)?,
@@ -561,7 +557,7 @@ impl<'s, 'r> Engine<'s, 'r> {
                 return decline(format!("Message has {}", attr.name()));
             }
         }
-        if task.children().any(|c| c.is_element()) {
+        if every_child(task).any(|c| c.is_element()) {
             return decline("Message has a child element");
         }
         if !self.decide(task)? {
@@ -740,11 +736,11 @@ impl<'s, 'r> Engine<'s, 'r> {
         if !self.decide(group)? {
             return Ok(());
         }
-        for property in group.children().filter(Node::is_element) {
+        for property in every_child(group).filter(Node::is_element) {
             if !self.decide(property)? {
                 continue;
             }
-            let name = property.tag_name().name();
+            let name = crate::document::element_name(property);
             self.check_property_write(name)?;
             let raw = element_text(property)?;
             let value = self.expand(&raw)?;
@@ -758,8 +754,8 @@ impl<'s, 'r> Engine<'s, 'r> {
         if !self.decide(group)? {
             return Ok(());
         }
-        for item in group.children().filter(Node::is_element) {
-            let item_type = item.tag_name().name();
+        for item in every_child(group).filter(Node::is_element) {
+            let item_type = crate::document::element_name(item);
             let Some(include) = attribute(item, "Include")? else {
                 return decline(format!(
                     "a target changes {item_type} other than by Include"
@@ -780,17 +776,20 @@ impl<'s, 'r> Engine<'s, 'r> {
                     .attributes()
                     .filter(|a| !matches!(a.name(), "Include" | "Condition" | "Label"))
                     .map(|a| a.value().to_owned())
-                    .chain(item.children().filter(Node::is_element).flat_map(|child| {
-                        let condition =
-                            crate::document::attribute(child, "Condition").map(Cow::into_owned);
-                        #[allow(clippy::disallowed_methods)]
-                        // a scan for `@(` and `%(`, which no line end folds
-                        let text = child
-                            .descendants()
-                            .filter_map(|n| n.text())
-                            .collect::<String>();
-                        condition.into_iter().chain([text])
-                    }));
+                    .chain(
+                        every_child(item)
+                            .filter(Node::is_element)
+                            .flat_map(|child| {
+                                let condition = crate::document::attribute(child, "Condition")
+                                    .map(Cow::into_owned);
+                                #[allow(clippy::disallowed_methods)]
+                                // a scan for `@(` and `%(`, which no line end folds
+                                let text = every_descendant(child)
+                                    .filter_map(|n| n.text())
+                                    .collect::<String>();
+                                condition.into_iter().chain([text])
+                            }),
+                    );
                 for text in metadata_text {
                     if text.contains("@(") || text.contains("%(") {
                         return decline(format!("a batched {item_type}'s metadata reads {text}"));
@@ -825,13 +824,16 @@ impl<'s, 'r> Engine<'s, 'r> {
                     }
                 }
             }
-            for child in item.children().filter(Node::is_element) {
+            for child in every_child(item).filter(Node::is_element) {
                 if !self.decide(child)? {
                     continue;
                 }
                 let raw = element_text(child)?;
                 let value = self.metadata_value(&raw)?;
-                metadata.insert(child.tag_name().name().to_ascii_lowercase(), value);
+                metadata.insert(
+                    crate::document::element_name(child).to_ascii_lowercase(),
+                    value,
+                );
             }
             if let Some(condition) = batched {
                 let added = self.batch(item_type, &include, &condition, &definitions, &metadata)?;
@@ -1328,7 +1330,7 @@ fn element_text(element: Node<'_, '_>) -> Result<String, Decline> {
         || {
             decline(format!(
                 "the body of {} is not modelled",
-                element.tag_name().name()
+                crate::document::element_name(element)
             ))
         },
         Ok,
@@ -1596,22 +1598,22 @@ fn outputs<'a, 'input>(
     task: Node<'a, 'input>,
     parameters: &[&'static str],
 ) -> Result<Vec<TaskOutput<'a, 'input>>, Decline> {
-    let task_name = task.tag_name().name();
+    let task_name = crate::document::element_name(task);
     #[allow(clippy::disallowed_methods)] // folding a line end keeps text blank or not
     let blank =
         |node: Node<'_, '_>| !node.is_text() || node.text().is_none_or(|t| t.trim().is_empty());
     let mut found = Vec::new();
-    for child in task.children() {
+    for child in every_child(task) {
         if !blank(child) {
             return decline(format!("{task_name} holds text"));
         }
         if !child.is_element() {
             continue;
         }
-        if child.tag_name().name() != "Output" {
+        if crate::document::element_name(child) != "Output" {
             return decline(format!(
                 "{task_name} has a child {}",
-                child.tag_name().name()
+                crate::document::element_name(child)
             ));
         }
         for attr in child.attributes() {
@@ -1622,7 +1624,7 @@ fn outputs<'a, 'input>(
                 return decline(format!("an Output of {task_name} has {}", attr.name()));
             }
         }
-        if !child.children().all(|c| blank(c) && !c.is_element()) {
+        if !every_child(child).all(|c| blank(c) && !c.is_element()) {
             return decline(format!("an Output of {task_name} has a body"));
         }
         let name = |attr: &str| -> Result<Option<String>, Decline> {
@@ -1659,7 +1661,7 @@ fn outputs<'a, 'input>(
 
 #[allow(clippy::disallowed_methods)] // a scan for `%(`, which no line end folds
 fn task_batches(task: Node<'_, '_>) -> bool {
-    task.descendants().any(|node| {
+    every_descendant(task).any(|node| {
         node.attributes().any(|a| a.value().contains("%("))
             || (node.is_text() && node.text().is_some_and(|t| t.contains("%(")))
     })

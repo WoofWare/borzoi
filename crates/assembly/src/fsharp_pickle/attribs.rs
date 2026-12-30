@@ -1,4 +1,6 @@
-//! `u_attribs` and friends — pickled F# attribute applications.
+//! Read the attributes on F# declarations. Each argument includes both
+//! the original expression and its value after constant folding. If an
+//! expression is unsupported, the error identifies which form failed.
 //!
 //! ### FCS source map
 //!
@@ -11,13 +13,6 @@
 //!   constant-evaluated forms).
 //! - `u_attrib_arg`  — `:3242-3244`: `u_tup4 u_string u_ty u_bool
 //!   u_attrib_expr`.
-//!
-//! The two `u_expr` reads inside `u_attrib_expr` each route through
-//! [`read_expr`], which walks the full expression tree FCS pickles for an
-//! attribute argument — keeping a structured value for the literal shapes
-//! (`Const`/`Val`/`App`/`Array`/`Coerce`) and decoding the rest for
-//! alignment; the genuinely-unported shapes hard-error per D6.5 with a
-//! context string naming the consuming arm.
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::access::read_dummy_range;
@@ -30,14 +25,8 @@ use crate::fsharp_pickle::osgn::PhaseOneState;
 use crate::fsharp_pickle::types::{read_attribute_class_tcref, read_ty};
 use crate::fsharp_pickle::vrefs::read_unfollowed_vref;
 
-/// `u_attrib_expr` (`TypedTreePickle.fs:3238-3240`). Two `u_expr`
-/// reads back-to-back: the original expression as it appeared in
-/// source and the constant-evaluated form. FCS pickles both because
-/// pre-evaluation can lose information (e.g. `Expr.Val literalRef`
-/// → `Expr.Const literalValue`); the signature pickler normalises
-/// `orig` to `Const` for literal-`Val` references at
-/// `p_attrib_expr:2878-2889`, so literal arguments arrive as `Const`,
-/// while a `typeof<T>` argument arrives as `App(Val(typeof), …)`.
+/// Read the argument as the compiler recorded it and after constant
+/// folding. A literal can appear as a constant in both positions.
 pub(crate) fn read_attrib_expr(
     state: &mut PhaseOneState<'_>,
 ) -> Result<PickledAttribExpr, ImportError> {

@@ -919,23 +919,76 @@ fn extended_interp_trailing_b_is_separate_ident() {
     );
 }
 
-/// A long run of ignored operator characters lexes in time linear in its
-/// length: the driver's operator lookahead from each `..` or `?` token in the
-/// run is answered once for the whole run, not rescanned from every token.
-/// Rescanned, the 2 MB here take minutes; linear, well under a second.
+/// Each byte in the ignored prefix of an operator run is visited once,
+/// including when the run produces many separate punctuation tokens.
 #[test]
 fn a_long_run_of_ignored_operator_characters_lexes_in_linear_time() {
-    for unit in ["..", "?", ".?", "..$", "..:"] {
-        let src = unit.repeat(2_000_000 / unit.len());
-        let started = std::time::Instant::now();
-        let count = lex(&src).count();
-        let elapsed = started.elapsed();
-        assert!(count > 0);
-        assert!(
-            elapsed < std::time::Duration::from_secs(30),
-            "lexing {} bytes of {unit:?} took {elapsed:?}",
-            src.len()
-        );
+    for n in [60, 6_000, 2_000_004] {
+        for (unit, count, ignored) in [
+            ("..", n / 3, n),
+            ("?", n / 2, n),
+            (".?", n, n),
+            ("..$", 1, n),
+            ("..:", 2 * n / 3, 2 * n / 3),
+        ] {
+            let src = unit.repeat(n / unit.len()) + " sentinel";
+            interp::IGNORED_BYTES.set(0);
+            let mut stream = lex(&src).map(|(tok, span)| (tok.expect("lex error"), span));
+            for _ in 0..count {
+                let (_, span) = stream.next().expect("punctuation token");
+                assert!(span.end <= n, "{unit:?} at {n} bytes");
+            }
+            assert_eq!(stream.next(), Some((Token::Whitespace, n..n + 1)));
+            assert_eq!(
+                stream.next(),
+                Some((Token::Ident("sentinel"), n + 1..src.len()))
+            );
+            assert_eq!(stream.next(), None);
+            assert_eq!(
+                interp::IGNORED_BYTES.get(),
+                ignored,
+                "{unit:?} at {n} bytes"
+            );
+        }
+    }
+}
+
+/// A run of 25,000 characters, ASCII or not, of one, two or three bytes or
+/// mixed, lexes and parses wherever a long run can stand: an
+/// identifier, a comment of each kind, a `#!` or `#:` line, a backticked name,
+/// a string of each kind, a character literal's neighbourhood, an `#if` symbol
+/// and a directive's argument. It parses on the test's own thread, whose stack
+/// a lexer that recursed once a character would overflow.
+#[test]
+fn long_runs_do_not_overflow_the_stack() {
+    const SHAPES: &[&str] = &[
+        "let x = {R}\n",
+        "let x{R} = 1\n",
+        "let {R}x = 1\n",
+        "let x = 1 // {R}\n",
+        "#!{R}\nlet x = 1\n",
+        "#: {R}\nlet x = 1\n",
+        "let ``{R}`` = 1\n",
+        "let x = 1 (* {R} *)\n",
+        "let x = \"{R}\"\n",
+        "let x = @\"{R}\"\n",
+        "let x = \"\"\"{R}\"\"\"\n",
+        "let x = $\"{R}\"\n",
+        "#if {R}\nlet x = 1\n#endif\n",
+        "#nowarn \"{R}\"\nlet x = 1\n",
+        "#foo {R}\nlet x = 1\n",
+        "let x = 'a' {R}\n",
+    ];
+    for run in ["a", "\u{e9}", "\u{4e2d}", "a\u{e9}\u{4e2d}_'1"] {
+        for shape in SHAPES {
+            let source = shape.replace("{R}", &run.repeat(25_000));
+            let parsed = crate::parser::parse(&source);
+            assert_eq!(
+                usize::from(parsed.root.text().len()),
+                source.len(),
+                "{shape:?} with {run:?}"
+            );
+        }
     }
 }
 

@@ -1,18 +1,6 @@
-//! `textDocument/diagnostic` — pull-model document diagnostics.
-//!
-//! The request/response counterpart to the push path
-//! (`textDocument/publishDiagnostics`): the client asks for one document's
-//! diagnostics and gets a report back, rather than maintaining a subscription.
-//! Reuses the single diagnostic computation (`crate::server::grouped_for_uri`)
-//! and the pure report assembler ([`crate::pull::document_report`]); the only
-//! work here is the imperative shell — reading the document's text and
-//! constructing the response envelope.
-//!
-//! Each `Full` report carries a `result_id` ([`crate::pull::diagnostic_result_id`],
-//! a hash of the source, the active symbol set, and the language version).
-//! When the client echoes that id back as `previous_result_id` and none have
-//! changed, we answer `Unchanged` **without** lexing or parsing the file (plan
-//! Stage 3).
+//! Answer `textDocument/diagnostic` for an open buffer or a file on disk. A client
+//! can supply the ID from its previous report. If the source and its relevant project
+//! settings still match, the server can return `Unchanged`.
 
 use crate::uri::UriExt as _;
 use lsp_types::{
@@ -150,12 +138,8 @@ pub(crate) fn diagnose_file(
     }
 }
 
-/// Run the document-diagnostic handler. Never errors or panics: an unreadable
-/// URI yields an empty `Full` report (clearing any stale client state). Answers
-/// `Unchanged` when the file is cacheable and the client's `previous_result_id`
-/// still matches the current `(source, symbols, lang)`. With the report comes
-/// what its diagnostics read for an open `.fsproj` buffer, which the response
-/// sending it carries.
+/// Return this document's diagnostics. An unreadable document gets an empty full
+/// report so the client clears stale diagnostics.
 pub fn handle(
     state: &mut State,
     params: DocumentDiagnosticParams,
@@ -347,14 +331,16 @@ mod tests {
         state
             .docs
             .insert(uri.clone(), "let x = \"open\n".to_string());
-        let plain = items(&handle(&mut state, params(uri))).to_vec();
-        assert!(!plain.is_empty());
-        for (m, p) in marked.iter().zip(&plain) {
-            assert_eq!(m.range.start.line, p.range.start.line);
-            if p.range.start.line == 0 {
-                assert_eq!(m.range.start.character, p.range.start.character + 1);
+        let mut expected = items(&handle(&mut state, params(uri))).to_vec();
+        assert!(expected.iter().any(|d| d.range.start.line == 0));
+        for d in &mut expected {
+            for position in [&mut d.range.start, &mut d.range.end] {
+                if position.line == 0 {
+                    position.character += 1;
+                }
             }
         }
+        assert_eq!(marked, expected);
     }
 
     #[test]
@@ -451,7 +437,7 @@ mod tests {
         std::fs::write(&proj, fsproj_define("BAR")).unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[FileEvent {
                 uri: Uri::from_file_path(&proj).unwrap(),
                 typ: FileChangeType::CHANGED,

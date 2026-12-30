@@ -1,46 +1,28 @@
-//! The reference scanner must never under-report.
+//! Check that the scanner reports every property that can affect an
+//! expansion. Change one property's value and expand the text again. If
+//! the result changes, the scanner must have listed that property, even
+//! if the reference was nested inside a function argument.
 //!
-//! [`property_references`](borzoi_msbuild::test_support::property_references)
-//! is what every trust/uncertainty scan in the crate is built on: given a
-//! write's value body, an item spec or a condition leaf, it names the
-//! properties that text depends on. A name it *misses* is a property whose
-//! untrustworthiness never reaches the value derived from it — so we commit a
-//! value we cannot stand behind, which is a certain-implies-exact violation
-//! that no differential can see (a wrong decline and a right decline look
-//! identical to an oracle).
-//!
-//! Over-reporting is free: it costs a spurious decline. So the asserted
-//! property is one-sided containment, not equality.
-//!
-//! **The read detector needs no instrumentation.** If changing property `P`'s
-//! value changes what `substitute` produces, then the expansion read `P`. That
-//! is a black-box oracle for "was this property read", and it sees through
-//! member accesses, argument splices and nesting alike — which is the point,
-//! since those are exactly where a hand-rolled scanner drifts from the real
-//! parser.
-//!
-//! Scoped deliberately to **value bodies**. The condition layer's scan is a
-//! whole-parsed-tree walk precisely *because* `eval_bool` short-circuits, so an
-//! evaluation-order read set would under-report there; that obligation is a
-//! different shape and is pinned by unit tests in `condition.rs`.
+//! An extra name can make the evaluator unnecessarily cautious. A missing
+//! name can lead to an incorrect answer. This test checks for missing
+//! names in value expressions. The condition tests in `condition.rs` also
+//! cover references that short-circuit evaluation can skip.
 
 use crate::common;
 
 use borzoi_msbuild::test_support::{PropertyMap, property_references, substitute};
 use common::{CONTROLLED_PROPERTY_NAMES, SplitMix64, gen_grammar_value};
 
-/// Two values chosen to be discriminated by every member the expression
-/// evaluator supports: different lengths (`.Length`), different prefixes
-/// (`.StartsWith`/`.Contains`), different dot-structure (`.Split`, and
-/// `System.Version` parsing for `.Major`/`.Minor`/`.Build`).
+/// One change varies prefix, length and version components. Removing
+/// the only dot also changes a receiver's `Contains('.')` result.
 const BASE: &str = "net8.0";
-const PERTURBED: &str = "wxyz9.1.2";
+const PERTURBATIONS: [&str; 2] = ["wxyz9.1.2", "net8"];
 
-fn map_with(perturbed: Option<&str>) -> PropertyMap {
+fn map_with(perturbed: Option<(&str, &str)>) -> PropertyMap {
     let mut m = PropertyMap::new();
     for name in CONTROLLED_PROPERTY_NAMES {
         let value = match perturbed {
-            Some(p) if p.eq_ignore_ascii_case(name) => PERTURBED,
+            Some((p, value)) if p.eq_ignore_ascii_case(name) => value,
             _ => BASE,
         };
         m.insert(*name, value);
@@ -54,7 +36,11 @@ fn names_read(body: &str) -> Vec<&'static str> {
     CONTROLLED_PROPERTY_NAMES
         .iter()
         .copied()
-        .filter(|name| substitute(body, &map_with(Some(name))).0 != base)
+        .filter(|name| {
+            PERTURBATIONS
+                .iter()
+                .any(|value| substitute(body, &map_with(Some((name, value)))).0 != base)
+        })
         .collect()
 }
 
@@ -94,6 +80,7 @@ fn member_access_does_not_launder_the_receiver() {
         // Method calls, allow-listed and not.
         "$(Configuration.ToString())",
         "$(Configuration.Contains('net'))",
+        "$(Configuration.Contains('.'))",
         "$(Configuration.TrimStart('n'))",
         "$(Configuration.Split('.')[0])",
         // Chained, indexed, and nested-argument shapes.
@@ -104,6 +91,13 @@ fn member_access_does_not_launder_the_receiver() {
         "$( Configuration.Length )",
         "$(Configuration.Contains ('net'))",
     ] {
+        let reported = property_references(body);
+        assert!(
+            reported
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case("Configuration")),
+            "{body:?} omitted Configuration from {reported:?}"
+        );
         assert_reports_every_read(body);
     }
 }
@@ -113,15 +107,28 @@ fn member_access_does_not_launder_the_receiver() {
 /// non-vacuity check that keeps the harness honest.
 #[test]
 fn the_read_detector_is_not_vacuous() {
-    for body in [
-        "$(Configuration)",
-        "$(Configuration.Length)",
-        "$(Configuration.ToString())",
+    for access in [
+        "",
+        ".Length",
+        ".ToString()",
+        ".Contains('.')",
+        ".Contains('net')",
+        ".StartsWith('net')",
+        ".TrimStart('n')",
+        ".Split('.')[0]",
+        ".Substring(1)",
     ] {
+        let mut changed = 0;
+        for name in CONTROLLED_PROPERTY_NAMES {
+            let body = format!("$({name}{access})");
+            let reads = names_read(&body);
+            changed += usize::from(reads.contains(name));
+            assert_reports_every_read(&body);
+        }
         assert_eq!(
-            names_read(body),
-            vec!["Configuration"],
-            "the perturbation detector must see {body:?} reading Configuration",
+            changed,
+            CONTROLLED_PROPERTY_NAMES.len(),
+            "receiver reads for {access:?}"
         );
     }
     // And it must not fire on a body that reads nothing.

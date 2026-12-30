@@ -1,23 +1,10 @@
-//! Deterministic sync check between our assembly-reader's custom-attribute
-//! catalogue and the F# compiler's upstream `WellKnownILAttributes` enum
-//! (`src/Compiler/AbstractIL/il.fs`).
+//! Check that we have considered every attribute in the F# compiler's
+//! `WellKnownILAttributes` enum. [`CATALOGUE`] records which attributes
+//! we decode and which we deliberately skip.
 //!
-//! The [`CATALOGUE`] below records the policy:
-//!
-//! - The F# compiler's enum is the *authoritative* set of CLR custom
-//!   attributes it considers load-bearing.
-//! - For every member of that enum, we either decode the attribute (and
-//!   surface it in [`Entity`] / [`Member`]) or *deliberately* skip it.
-//!   Both kinds of decision are recorded below.
-//! - When the F# compiler adds a new well-known attribute, that's a
-//!   signal to look at it. This test fires the moment our catalogue
-//!   drifts away from upstream, so we can decide consciously whether to
-//!   decode it, skip it, or queue it.
-//!
-//! The check is purely textual: it parses the `type WellKnownILAttributes`
-//! block out of `il.fs` and compares the set of `| Name = (...)` member
-//! names against [`CATALOGUE`]. It does **not** evaluate the enum or
-//! depend on a built F# compiler — the file on disk is enough.
+//! The test compares the names in `src/Compiler/AbstractIL/il.fs` with
+//! our list. A change upstream prompts us to review the corresponding
+//! attribute. Only the compiler source is needed.
 
 use std::collections::BTreeSet;
 use std::fs;

@@ -1,22 +1,21 @@
-//! Every way a .NET version can be misspelt, for a differential that hands
-//! the .NET host a version it reads: a `global.json` pin
-//! (`borzoi-msbuild`'s `global_json_host_field_diff`), or the name of an SDK
-//! directory (its `sdk_directory_probe_diff`).
+//! Generate .NET SDK version strings to test against the .NET host.
+//!
+//! The MSBuild tests use them both as SDK versions in `global.json` and
+//! as directory names under `sdk/`. Some strings contain a NUL, so check
+//! that a string is a valid path component before creating a directory.
 
-/// The spellings of `pin` (a release `major.minor.patch`), itself among them:
-/// each of its three components rewritten each way a number can be
-/// misspelt, and the whole version given another shape.
+/// Returns a sorted list of distinct variants of a release version,
+/// including the original. For example, `8.0.203` produces `08.0.203`,
+/// `8.0.2xx` and `8.0.203-preview.1` among others.
 ///
-/// A component gains leading zeros or a sign, whitespace on either side, is
-/// emptied, is spelt in non-ASCII digits (fullwidth, Arabic-Indic, or its
-/// first digit only), as hexadecimal, or as a value past 2³¹, or one that
-/// overflows a 32-bit or a 64-bit integer to its own value modulo the width,
-/// or overflows outright. The whole version is surrounded by whitespace,
-/// given two, one, four or five parts, an empty part at either end, a `v`
-/// prefix, a prerelease or build suffix (well-formed or not, a NUL among
-/// them, a numeric identifier past 2³¹, 2³² or 2⁶⁴ among them), a patch at a
-/// feature band's edge (0, 99, 100, the pin's band's first), or a
-/// feature-band spelling.
+/// The list includes both valid and malformed versions. It varies the
+/// number of components, the digits and signs in each component, whitespace,
+/// feature bands, and prerelease and build suffixes.
+///
+/// # Panics
+///
+/// Pass three dot-separated groups of ASCII digits. Each must fit in
+/// a `u64`. Other inputs can cause a panic.
 pub fn spellings(pin: &str) -> Vec<String> {
     let parts: Vec<&str> = pin.split('.').collect();
     let [major, minor, patch] = parts.as_slice() else {
@@ -27,6 +26,8 @@ pub fn spellings(pin: &str) -> Vec<String> {
             .map(|d| char::from_u32(zero + d.to_digit(10).unwrap()).unwrap())
             .collect()
     };
+    // Adding a power of two preserves the low bits. A parser that
+    // silently wraps an overflow can then accept the original version.
     let wrap = |c: &str, bits: u32| -> String {
         (u128::from(c.parse::<u64>().unwrap()) + (1u128 << bits)).to_string()
     };
@@ -117,8 +118,8 @@ pub fn spellings(pin: &str) -> Vec<String> {
     ] {
         out.push(format!("{pin}{suffix}"));
     }
-    // A numeric prerelease identifier past each integer width, by one: one
-    // that wraps to 1 sorts below `rc.10` where the host wraps it.
+    // If the host wraps the numeric identifier to 1, this sorts before
+    // `rc.10` even though the number we supplied is larger.
     for bits in [31u32, 32, 64] {
         out.push(format!("{pin}-rc.{}", (1u128 << bits) + 1));
     }

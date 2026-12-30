@@ -1,12 +1,10 @@
-//! Finding a referenced-assembly symbol's documentation: the `.xml` beside the
-//! DLL the env read, a per-file cache of parsed indexes, and the lookup itself.
+//! Look up a referenced symbol's documentation in the XML file beside its DLL. For
+//! example, look for `Lib.xml` next to `Lib.dll`. [`DocLookup`] distinguishes a
+//! missing file from missing, ambiguous or unreadable documentation in a file we did
+//! find.
 //!
-//! Every way a lookup can come up empty is its own [`DocLookup`] variant.
-//! Hover renders them all as "no documentation" today, but they mean different
-//! things — "this file documents nothing under that key" is a fact about the
-//! symbol, "there is no file" or "the file is unreadable" are facts about the
-//! installation — and collapsing them into an `Option` is how a "we did not
-//! look" comes to be read as "provably none".
+//! Use [`DocSources::locate`] when expanding inherited documentation. It also returns
+//! the file and the documentation ID for the entry.
 
 use crate::observed::Unobserved;
 use std::collections::HashMap;
@@ -48,11 +46,7 @@ pub enum DocLookup {
     EntryUnreadable { key: String, error: EntryError },
 }
 
-/// Where the documentation of `dll` lives: beside it, with the same stem.
-///
-/// Reference packs and NuGet packages also carry *localised* copies in
-/// per-culture subdirectories (`cs/`, `de/`, …, beside the DLL); the neutral
-/// one is this sibling, and no other location is guessed at.
+/// The path of the XML documentation file beside `dll`.
 pub fn xml_path_for(dll: &Path) -> PathBuf {
     dll.with_extension("xml")
 }
@@ -190,8 +184,7 @@ impl DocIdIndexCache {
     }
 }
 
-/// Everything documentation lookup caches: parsed files, per-assembly key
-/// censuses, and env-wide ID indices.
+/// The files and symbol indexes shared by documentation lookups.
 #[derive(Debug, Default)]
 pub struct DocSources {
     pub files: DocFileCache,
@@ -228,7 +221,7 @@ pub fn lookup(
     }
 }
 
-/// A [`DocLookup::Found`] entry with what it was found in.
+/// A documentation entry together with the file and ID used to find it.
 #[derive(Debug, Clone)]
 pub struct Located {
     pub member: DocElement,
@@ -301,6 +294,22 @@ mod tests {
         );
     }
 
+    /// Exercise a genuine hit for either a cached parse or a cached error.
+    fn cached_load(cache: &mut DocFileCache, path: &Path) -> Result<Arc<DocFile>, LoadError> {
+        std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
+        let (first, trace) = crate::test_trace::capture(|| cache.load(path));
+        trace.only_span("parse_xml_doc");
+        assert!(cache.files.contains_key(path));
+        let (second, trace) = crate::test_trace::capture(|| cache.load(path));
+        assert!(trace.spans_named("parse_xml_doc").is_empty());
+        match (&first, &second) {
+            (Ok(a), Ok(b)) => assert!(Arc::ptr_eq(a, b)),
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            _ => panic!("the cached result changed"),
+        }
+        second
+    }
+
     /// A parse failure is cached against the file's stamp — and dropped the
     /// moment the file changes.
     #[test]
@@ -309,8 +318,10 @@ mod tests {
         let path = tmp.path().join("X.xml");
         std::fs::write(&path, "<doc>").unwrap();
         let mut cache = DocFileCache::default();
-        assert!(matches!(cache.load(&path), Err(LoadError::Doc(_))));
-        assert!(matches!(cache.load(&path), Err(LoadError::Doc(_))));
+        assert!(matches!(
+            cached_load(&mut cache, &path),
+            Err(LoadError::Doc(_))
+        ));
         std::fs::write(&path, "<doc><members/></doc>").unwrap();
         assert!(cache.load(&path).is_ok());
         std::fs::remove_file(&path).unwrap();
@@ -331,7 +342,9 @@ mod tests {
         assert_eq!(first.len(), second.len(), "precondition");
         std::fs::write(&path, first).unwrap();
         let mut cache = DocFileCache::default();
-        let before = cache.load(&path).unwrap();
+        let before = cached_load(&mut cache, &path).unwrap();
+        assert!(before.entry("T:A").is_some());
+        assert!(before.entry("T:B").is_none());
         let mtime = crate::observed::host_fs::metadata(&path)
             .unwrap()
             .modified()
@@ -346,12 +359,12 @@ mod tests {
             (&file).write_all(second.as_bytes()).unwrap();
         }
         file.set_modified(mtime).unwrap();
+        let meta = file.metadata().unwrap();
+        assert_eq!(meta.modified().unwrap(), mtime);
+        assert_eq!(meta.len(), first.len() as u64);
         let after = cache.load(&path).unwrap();
-        assert_ne!(
-            before.entry("T:B").is_some(),
-            after.entry("T:B").is_some(),
-            "the rewrite was not seen"
-        );
+        assert!(after.entry("T:A").is_none());
+        assert!(after.entry("T:B").is_some());
     }
 
     /// Nothing is cached under a stamp taken within the racy window of the

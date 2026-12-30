@@ -1,13 +1,11 @@
-//! [`compiler_shape`] accepts what compilers write: every type of the
-//! reference pack, and of C# fixtures csc compiled (compiler-generated
-//! display classes, backing fields, state machines and explicit
-//! implementations included). A consumer that declines outside the shape
-//! pays for every type this rejects, so a rejection here is a cost, and the
-//! test names it.
+//! Checks that [`compiler_shape`] accepts every type in the reference pack and
+//! the C# fixtures. This includes compiler-generated classes, backing fields,
+//! state machines and explicit interface implementations. A failure names the
+//! type so we can see where a caller would lose results.
 //!
-//! The converse — that hand-made metadata outside the shape is rejected —
-//! is the consumers' property: the LSP's generated-metadata differential
-//! requires every entry built from such metadata to decline.
+//! The LSP's generated-metadata tests cover the other direction. They check
+//! that callers decline to answer when the metadata falls outside these
+//! conventions.
 
 use std::path::Path;
 

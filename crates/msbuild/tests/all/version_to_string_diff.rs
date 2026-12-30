@@ -1,18 +1,11 @@
-//! Differential: `[System.Version]::Parse(v).ToString(n)` against MSBuild's
-//! evaluator, through the `tools/msbuild-condition-oracle` `expand` op,
-//! certain-implies-exact (#1219).
+//! Compare `System.Version.ToString(n)` with MSBuild. The .NET SDK uses it
+//! to compute `_MSBuildVersionMajorMinor`.
 //!
-//! The domain the property evaluator commits on is closed: a version
-//! `[System.Version]::Parse` reads (2–4 fields of ASCII digits, each at most
-//! `Int32.MaxValue`), and a field count spelled as one ASCII digit no larger
-//! than the version's field count. Every such point must commit, to the first
-//! `n` fields with their leading zeros dropped, computed here independently,
-//! and MSBuild must give the same; every other point may decline, and any it
-//! commits on MSBuild must agree with. The evaluator claims nothing else of
-//! this family: no throw, and no value or boolean it does not compute. Every
-//! .NET SDK's
-//! `Microsoft.NETCoreSdk.BundledMSBuildInformation.props` derives
-//! `_MSBuildVersionMajorMinor` this way.
+//! Check versions with two to four decimal components in the `Int32` range.
+//! For a single-digit count up to the number of components, Borzoi must
+//! return the first `n` components without leading zeros. Outside these
+//! cases it can leave the call unevaluated, but any result must still
+//! match MSBuild.
 
 use crate::common;
 
@@ -22,28 +15,12 @@ use borzoi_msbuild::test_support::{Issue, PropertyMap, substitute};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 use common::{Oracle, SplitMix64};
 
-/// The hostile values [`version_to_string_sweep`] does not draw. The oracle's
-/// `expand` op writes each property as a property body, which MSBuild
-/// evaluates, so a value holding a `$(…)` reaches MSBuild expanded and the
-/// walk's property table as text: the two sides would grade different inputs
-/// (#1227).
-const EXCLUDED: &[(Dimension, &str)] = &[
-    (
-        Dimension::OverwrittenLater,
-        "the sweep expands one expression against a property table, where no later write puts \
+/// The hostile values [`version_to_string_sweep`] does not draw.
+const EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "the sweep expands one expression against a property table, where no later write puts \
          a value back",
-    ),
-    (
-        Dimension::SelfSetProperty,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-    (
-        Dimension::ReadsTheBuild,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-];
+)];
 
 /// The plain version the hostile values are rendered around: the SDK's own
 /// shape.
@@ -301,7 +278,7 @@ fn version_to_string_sweep() {
                     }
                 };
                 exact += 1;
-                let theirs = oracle.expand(&format!("|{value}|"), &props);
+                let theirs = oracle.expand_held(&format!("|{value}|"), &props);
                 let theirs = theirs.as_deref().map(|t| {
                     t.strip_prefix('|')
                         .and_then(|t| t.strip_suffix('|'))

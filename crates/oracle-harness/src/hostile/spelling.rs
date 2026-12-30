@@ -1,13 +1,12 @@
-//! Hostile spellings of a path ([`Kind::PathSpelling`]).
+//! Try different ways to write a path ([`Kind::PathSpelling`]).
 //!
-//! The scenario is one file, `<base>/<dir>/<name>`, and the ways to write a
-//! path that some reader takes for it. A spelling is a template over the
-//! base, the directory and the name; [`Means`] says what the file system
-//! makes of it, which this module's tests check against a real tree, so a
-//! harness can state what its subject owes each spelling.
+//! For example, suppose a test creates `sub/Lib.fs` under a base directory.
+//! A tool might treat `sub/x/../Lib.fs` as the same file. The file system
+//! can only do so if `x` exists and is a directory.
 //!
-//! Some spellings go through fixtures beside the file: [`prepare`] makes
-//! them.
+//! Call [`prepare`] to create the extra directories and links. For each
+//! [`Spelling`] in [`alphabet`], [`Means`] describes the expected result
+//! and [`resolve`] checks what the path actually names on this machine.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -18,67 +17,67 @@ use std::sync::OnceLock;
 use super::fs::HostileFs;
 use super::{Alphabet, Dimension, Entry, Kind};
 
-/// One part of a spelling.
+/// One part of a path template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     /// The directory the file is in, relative to the base.
     Dir,
-    /// The directory, each ASCII letter in its other case.
+    /// The directory name with each ASCII letter's case reversed.
     DirRecased,
     /// The file's name.
     Name,
-    /// The name, each ASCII letter in its other case.
+    /// The file name with each ASCII letter's case reversed.
     NameRecased,
-    /// These bytes.
+    /// Literal bytes.
     Lit(&'static [u8]),
-    /// These bytes, this many times.
+    /// A byte sequence and the number of times to repeat it.
     Repeat(&'static [u8], usize),
 }
 
-/// What the file system makes of a spelling, read against the base.
+/// Where the file system should resolve a path relative to the base directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Means {
-    /// The file.
+    /// The file created by the test.
     TheFile,
-    /// The file on a file system that ignores case, and nothing on one that
-    /// does not.
+    /// The test file on a case-insensitive file system, otherwise no file.
     TheFileIfCaseIsIgnored,
-    /// Nothing the file system can open: no such file, or a path it refuses.
-    /// A reader that normalises the text first may still take it for the
-    /// file.
+    /// The path is missing or invalid. A tool that normalises the path
+    /// before opening it might still find the test file.
     Nothing,
-    /// Something that exists and is not the file: a directory, or the root.
+    /// A different entry that exists, such as a directory or the root.
     SomethingElse,
-    /// A path outside the fixture. It is not the file; whether anything is
-    /// there is the machine's to say, not the fixture's.
+    /// A path outside the fixture. Whether it exists depends on the machine.
     Outside,
 }
 
-/// A hostile spelling.
+/// A path template and the result to expect when resolving it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spelling {
-    /// The spelling.
+    /// The parts of the path in order.
     pub parts: &'static [Part],
-    /// Whether the spelling is rooted as written. One that is not is read
-    /// against the base: [`Self::relative`] leaves that to the reader, and
-    /// [`Self::absolute`] writes the base in front.
+    /// Whether the path already has a root. For a rooted path,
+    /// [`Self::relative`] and [`Self::absolute`] return the same spelling.
     pub rooted: bool,
-    /// What the file system makes of it.
+    /// Where the path should resolve in the prepared fixture.
     pub means: Means,
 }
 
-/// A real directory inside the file's directory, for `<dir>/x/../<name>`.
+/// Subdirectory to create for paths like `sub/x/../Lib.fs`.
 pub const INNER_DIR: &str = "x";
-/// A link beside the file's directory, to it.
+/// Name of a symlink in the base directory pointing to the file's directory.
 pub const LINK: &str = "ln";
-/// A link inside the file's directory to a directory two levels down a tree
-/// outside the base, so that `far/..` is one thing lexically and another
-/// physically.
+/// Symlink from the file's directory to a directory outside the base.
+/// Following `far/..` goes to the parent of the target. Simply removing
+/// `far/..` from the path would leave us in the file's directory.
 pub const FAR_LINK: &str = "far";
 
-/// Make the fixtures the spellings go through, for a file in `dir` under
-/// `fs`'s tree: [`INNER_DIR`], [`LINK`] and [`FAR_LINK`]. `dir` is one path
-/// component.
+/// Creates the subdirectory [`INNER_DIR`] and symlinks [`LINK`] and
+/// [`FAR_LINK`] used by the path templates. Pass a single path component
+/// for `dir`, such as `"sub"` for `sub/Lib.fs`.
+///
+/// # Panics
+///
+/// Panics if the directories or links can't be created.
 pub fn prepare(fs: &HostileFs, dir: &str) {
     // Through the fixture's own checked traversal: nothing here is made
     // through a link the tree already holds.
@@ -90,13 +89,12 @@ pub fn prepare(fs: &HostileFs, dir: &str) {
     symlink(&far, parent.join(FAR_LINK)).expect("link out of the tree");
 }
 
-/// `text` with each ASCII letter in its other case.
+/// Reverses the case of each ASCII letter.
 ///
 /// # Panics
 ///
-/// If `text` has no ASCII letter: the spelling would be the plain one, and
-/// would not mean what a case variant is said to.
-fn recased(text: &str) -> String {
+/// Panics if there is no ASCII letter to change.
+fn swap_ascii_case(text: &str) -> String {
     assert!(
         text.bytes().any(|b| b.is_ascii_alphabetic()),
         "{text:?} has no ASCII letter to write in another case"
@@ -113,14 +111,14 @@ fn recased(text: &str) -> String {
 }
 
 impl Spelling {
-    fn tail(&self, dir: &str, name: &str) -> Vec<u8> {
+    fn render_parts(&self, dir: &str, name: &str) -> Vec<u8> {
         let mut out = Vec::new();
         for part in self.parts {
             match part {
                 Part::Dir => out.extend(dir.as_bytes()),
-                Part::DirRecased => out.extend(recased(dir).as_bytes()),
+                Part::DirRecased => out.extend(swap_ascii_case(dir).as_bytes()),
                 Part::Name => out.extend(name.as_bytes()),
-                Part::NameRecased => out.extend(recased(name).as_bytes()),
+                Part::NameRecased => out.extend(swap_ascii_case(name).as_bytes()),
                 Part::Lit(bytes) => out.extend(*bytes),
                 Part::Repeat(bytes, n) => {
                     for _ in 0..*n {
@@ -132,16 +130,26 @@ impl Spelling {
         out
     }
 
-    /// The spelling as written, for a reader that resolves it against the
-    /// base itself (as its working directory, or its project directory).
+    /// Renders the template without adding the base directory. Use this
+    /// when the tool resolves paths against its own working directory.
+    /// A rooted template still produces a rooted path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the template changes the case of a name or directory
+    /// that has no ASCII letters.
     pub fn relative(&self, dir: &str, name: &str) -> OsString {
-        OsString::from_vec(self.tail(dir, name))
+        OsString::from_vec(self.render_parts(dir, name))
     }
 
-    /// The spelling with `base` written in front, unless it is rooted
-    /// already.
+    /// Renders the path with `base` in front unless it already has a root.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the template changes the case of a name or directory
+    /// that has no ASCII letters.
     pub fn absolute(&self, base: &Path, dir: &str, name: &str) -> OsString {
-        let tail = self.tail(dir, name);
+        let tail = self.render_parts(dir, name);
         if self.rooted {
             return OsString::from_vec(tail);
         }
@@ -170,7 +178,7 @@ const fn rooted(parts: &'static [Part], means: Means) -> Spelling {
     }
 }
 
-/// The plain spelling: the directory, a separator, the name.
+/// The original path, written as `<dir>/<name>`.
 pub const PLAIN: Spelling = relative(&[Dir, Lit(b"/"), Name], Means::TheFile);
 
 const TABLE: &[(Dimension, Spelling, &str)] = &[
@@ -327,7 +335,7 @@ const TABLE: &[(Dimension, Spelling, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile spellings.
+/// All the path templates to try.
 pub fn alphabet() -> &'static Alphabet<Spelling> {
     static ALPHABET: OnceLock<Alphabet<Spelling>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -345,8 +353,12 @@ pub fn alphabet() -> &'static Alphabet<Spelling> {
     })
 }
 
-/// Whether the file system at `dir` ignores case: whether a file made there
-/// under one name is found under the name in another case.
+/// Checks whether changing the case of a file name in `dir` still finds
+/// the file. Creates a temporary file there.
+///
+/// # Panics
+///
+/// Panics if the probe file can't be created.
 pub fn ignores_case(dir: &Path) -> bool {
     let probe = tempfile::Builder::new()
         .prefix("case-probe-x")
@@ -361,8 +373,12 @@ pub fn ignores_case(dir: &Path) -> bool {
     dir.join(name).exists()
 }
 
-/// What `path` is, for checking a spelling's [`Means`] against a tree: the
-/// file `file`, something else, or nothing.
+/// Checks whether `path` and `file` have the same canonical path.
+/// A symlink to `file` counts as the same file, but a hard link with
+/// another name counts as [`Resolved::SomethingElse`].
+///
+/// Returns [`Resolved::Nothing`] if either path can't be canonicalised
+/// or the file system can't read the metadata for `path`.
 pub fn resolve(path: &Path, file: &Path) -> Resolved {
     let (Ok(found), Ok(file)) = (path.canonicalize(), file.canonicalize()) else {
         return Resolved::Nothing;
@@ -379,14 +395,14 @@ pub fn resolve(path: &Path, file: &Path) -> Resolved {
     }
 }
 
-/// What a spelling resolved to.
+/// The actual result of resolving a path in the fixture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
-    /// The file.
+    /// The canonical path of the test file.
     TheFile,
     /// Another path that exists.
     SomethingElse(PathBuf),
-    /// Nothing.
+    /// The lookup failed.
     Nothing,
 }
 
@@ -401,9 +417,9 @@ mod tests {
         assert_eq!(alphabet().kind(), Kind::PathSpelling);
     }
 
-    /// Each spelling's `means` is what the file system does with it.
+    /// Check each template's expected result against the real file system.
     #[test]
-    fn every_spelling_means_what_it_says() {
+    fn path_templates_resolve_as_expected() {
         let fs = HostileFs::new();
         let plain = name::Name {
             parts: name::PLAIN,

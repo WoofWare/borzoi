@@ -1,60 +1,19 @@
-//! Evaluator for MSBuild `Condition` attributes.
+//! Evaluate MSBuild `Condition` attributes against a set of properties.
 //!
-//! Phase 3 implements the subset described in plan D5: single-quoted
-//! string literals (with `$(Name)` substitution inside), `==` / `!=`
-//! equality mirroring MSBuild's `MultipleComparisonNode` dispatch (empty
-//! short-circuit, then double-numeric — decimal or hex — then MSBuild
-//! boolean vocabulary, then case-insensitive string equality), relational
-//! comparisons mirroring `NumericComparisonExpressionNode` (doubles,
-//! `System.Version`-style dotted versions, and MSBuild's mixed
-//! number-vs-version major-only rule), MSBuild version comparison
-//! functions, the `System.Version.Parse(...).Build/Revision` comparisons the
-//! SDK uses, the pure `HasTrailingSlash('...')` built-in, `And` / `Or`
-//! boolean connectives, unary `!`, parentheses, bare `true` / `false`
-//! literals, and a standalone scalar coerced to bool through MSBuild's
-//! boolean vocabulary (`Condition="$(SomeBool)"`, `!$(V.Contains('{'))`).
-//! Fixed names (keywords, property-function type/member names) match
-//! case-insensitively throughout, as MSBuild's do. The filesystem-touching
-//! entry point additionally gives `Exists('...')` a filesystem callback;
-//! pure evaluation treats a reached `Exists` call as [`Outcome::Unsupported`].
-//! Anything outside that grammar — arithmetic, `@(...)` item references,
-//! unmodelled property functions — produces [`Outcome::Unsupported`], at which
-//! point the caller treats the containing construct as **excluded** (plan D5).
-//! A condition MSBuild itself throws on is [`Outcome::Illegal`] where we can
-//! show it does: a syntax error MSBuild's parser reports (the [`syntax`]
-//! port), and the evaluation errors whose every input we compute exactly. Any
-//! other failure stays `Unsupported`, which makes no claim either way.
+//! For example, `'$(Configuration)' == 'Debug'` tests the current value of
+//! `Configuration`. A missing property expands to an empty string. The result
+//! also lists the missing names, since the real build may supply them.
 //!
-//! The comparison semantics were derived from MSBuild's own evaluator
-//! (`src/Build/Evaluation/Conditionals/*.cs` — `MultipleComparisonNode`,
-//! `NumericComparisonExpressionNode`, `ConversionUtilities`) and pinned by
-//! unit tests verified against `dotnet msbuild` 10.0.300; tests below cite
-//! that oracle.
+//! Use [`Outcome::Illegal`] to distinguish a condition that MSBuild rejects
+//! for these inputs from one that Borzoi doesn't know how to evaluate
+//! ([`Outcome::Unsupported`]). An unsupported condition might be true or
+//! false. Report the uncertainty before relying on a branch.
 //!
-//! We deliberately fail safe: when we can't tell whether a condition is
-//! true or false, we MUST NOT proceed as if it were true. Otherwise a
-//! `<Compile Include="DebugOnly.fs" Condition="$([System.String]::IsNullOrEmpty('$(Foo)'))" />`
-//! (an unmodelled property function) would silently leak into Release
-//! builds. Excluding (and surfacing a diagnostic) preserves the "never
-//! produce wrong output" promise.
-//!
-//! Property substitution inside condition strings reuses the main
-//! [`crate::properties::substitute`] function. Undefined references become
-//! `""` (matching MSBuild's "unset property → empty string" rule) so
-//! we can still compute a truth value, but the names of every
-//! undefined reference are returned alongside the outcome so the
-//! walker can emit [`UndefinedProperty`](super::diagnostic::DiagnosticKind::UndefinedProperty)
-//! diagnostics. Without that, a condition like
-//! `'$(TargetFramework)' == '$(FcsTargetNetFxFramework)'` (both sides
-//! undefined here) silently expands to `'' == ''` = true, picking a
-//! branch MSBuild might not — see plan D5's fail-loud stance.
-//!
-//! The standard protected-write idiom
-//! (`<Configuration Condition="'$(Configuration)' == ''">Debug</…>`)
-//! is unaffected: the walker short-circuits protected writes *before*
-//! evaluating the condition, so the diagnostic never fires for that
-//! pattern. Unsupported expressions (unknown property functions, item
-//! references inside the substitution) still poison the whole condition.
+//! The evaluator handles comparisons, boolean operators, parentheses, version
+//! functions and a subset of property functions. `Exists` needs access to the
+//! file system. The comparison rules follow MSBuild's `MultipleComparisonNode`
+//! and `NumericComparisonExpressionNode`. The tests compare the results with
+//! `dotnet msbuild`.
 
 mod syntax;
 
@@ -99,31 +58,20 @@ pub(crate) struct Probes<'a> {
     pub observer: &'a Observer,
 }
 
-/// Where MSBuild evaluates a condition, which decides two things about it.
+/// Where MSBuild evaluates the condition. This affects whether an item
+/// reference formed by expanding a property is treated as text and
+/// whether both sides of an equality are evaluated.
 ///
-/// Design-time evaluation of a condition of the property pass (a property, a
-/// property group, a `When`, an import or import group) records the
-/// conditioned properties, and so expands both sides of an equality in full
-/// even where one side's emptiness decides it
-/// (`MultipleComparisonExpressionNode.UpdateConditionedProperties`;
-/// `Evaluator`'s `EvaluateConditionCollectingConditionedProperties`); a
-/// condition of the item pass records none.
-///
-/// A condition of the item pass (an item, a metadatum, an item group, a
-/// `<UsingTask>`) expands an item list or metadatum its properties' values
-/// form (`@(I)` from `$(A)$(B)`), and may throw on it; one of the property
-/// pass reads it as text (`'$(A)$(B)' != ''` is true there; probed,
-/// `msbuild-condition-oracle`, SDK 10.0.401), and so does one of an item
-/// definition, which expands properties and metadata alone and records no
-/// conditioned properties. The oracle's `eval` op, which `evaluate` is held
-/// to, evaluates as the item pass does. `tests/all/condition_diff.rs`'s
-/// `each_construct_reads_its_condition_as_msbuild_does` holds each construct to
-/// its site.
+/// During design-time evaluation, the property pass collects conditioned
+/// properties. It expands both sides even when one empty operand would
+/// decide the result. The item pass skips this collection and can expand
+/// item and metadata references. Item definitions expand properties and
+/// metadata only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {
     /// A condition of the property pass, in design-time evaluation.
     PropertyPass,
-    /// A condition of the item pass but an item definition's.
+    /// A condition on an item, an item group, metadata or `<UsingTask>`.
     ItemPass,
     /// A condition of an item definition group, a definition in it, or one of
     /// its metadata.
@@ -144,38 +92,23 @@ impl Ctx<'_> {
     }
 }
 
-/// Result of evaluating a condition string.
+/// The result of evaluating a condition with the supplied property values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
+    /// The condition holds.
     True,
+    /// The condition doesn't hold.
     False,
-    /// MSBuild throws evaluating this condition against exactly these
-    /// property values (`InvalidProjectFileException`), which rejects the
-    /// whole project. Either its syntax is illegal, which MSBuild reports
-    /// whatever the values and however `And`/`Or` short-circuit, or the part
-    /// of it MSBuild evaluates is ill typed: a relational comparison on an
-    /// operand that is neither a number nor a version (`1 < abc`), a scalar
-    /// standing as a boolean outside the boolean vocabulary (`foo`,
-    /// `$(Unset)`), `HasTrailingSlash` given more than one item, a property
-    /// function that fails on its input (an indexer out of range, a version
-    /// function given no version: MSB4184). An ill-typed operand behind a
-    /// deciding `And`/`Or` operand is never evaluated, by MSBuild or by us.
+    /// MSBuild rejects the condition with these inputs. For example, a
+    /// comparison such as `1 < abc` needs a number or version on each side.
     ///
-    /// A claim about the values given, not about the build: a consumer that
-    /// concludes MSBuild rejects the project must hold every property the
-    /// condition reads to the same trust a committed boolean needs. As for
-    /// `Unsupported`, the [`Eval`] carries no undefined names. Nor is every
-    /// condition MSBuild meets in a document evaluated: those under a false
-    /// `<PropertyGroup>`, `<ItemDefinitionGroup>` or unchosen `<When>`, and
-    /// those under a `<Target>`, are not; an item's condition under a false
-    /// `<ItemGroup>`, or its metadata's under a false item, is in design-time
-    /// evaluation, and not in a build
-    /// (`tests/all/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`).
+    /// A syntax error matters even if an earlier operand would decide an
+    /// `And` or `Or`. An evaluation error matters only in an operand that
+    /// MSBuild reaches. Before concluding that the whole build fails, check
+    /// that it evaluates this condition and sees the same inputs.
     Illegal,
-    /// The condition contains syntax or operators outside the
-    /// grammar we model. Treat the containing construct as excluded;
-    /// do NOT proceed as if it were true. MSBuild may evaluate it to either
-    /// boolean, or reject it.
+    /// Borzoi couldn't determine the outcome. MSBuild could return either
+    /// boolean or reject the condition.
     Unsupported,
 }
 
@@ -221,47 +154,42 @@ impl From<()> for Reject {
     }
 }
 
-/// Outcome plus the names of any `$(...)` references encountered
-/// during evaluation that weren't defined in the supplied
-/// [`PropertyMap`]. Each was substituted to `""`, so the outcome is
-/// still meaningful (and matches what MSBuild would compute given the
-/// same property map), but callers should emit an
-/// [`UndefinedProperty`](super::diagnostic::DiagnosticKind::UndefinedProperty)
-/// diagnostic per name and mark the project partial — our map may be
-/// missing values MSBuild itself would have seen (imported targets,
-/// environment, etc.), making our truth value potentially divergent.
-/// Names are returned in encounter order with duplicates preserved,
-/// matching how `properties::substitute` reports issues for
-/// non-condition substitution sites elsewhere in the parser.
+/// A condition's result and the missing properties that affected evaluation.
+///
+/// For example, `'$(A)' == '$(B)'` can be true because both properties are
+/// missing and expand to empty strings. Check the missing names before
+/// assuming that a build with a different environment will agree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Eval {
     pub outcome: Outcome,
+    /// Names read while undefined, in encounter order, including repeats.
+    /// Empty for [`Outcome::Unsupported`] and [`Outcome::Illegal`].
     pub undefined_properties: Vec<String>,
-    /// The subset of [`Self::undefined_properties`] with at least one
-    /// occurrence *outside* a comparison against the empty literal
-    /// (`'$(X)' == ''` / `'$(X)' != ''`). The empty-comparison shape is
-    /// the MSBuild default-fill / is-it-set idiom, which the evaluator's
-    /// self-default exemption may treat as deterministic; any other
-    /// context (`'$(X)' != 'bar'`, `Exists('$(X)')`, …) is a genuine
-    /// branch decision on the unknown value and must never be exempt.
+    /// Entries from [`Self::undefined_properties`] whose names also occur
+    /// outside comparisons with `''`. For example, `'$(X)' == ''` alone can
+    /// guard a default value, but `'$(X)' == '' Or '$(X)' == 'test'` also
+    /// checks a specific value. The second use counts even if the first
+    /// comparison already decided the result.
     pub undefined_outside_empty_comparison: Vec<String>,
 }
 
-/// Evaluate a `Condition` attribute against the current property map.
+/// Evaluate a condition without accessing the file system. Pass the
+/// attribute value after XML decoding. An empty string is true. A string
+/// of spaces is an invalid condition.
 ///
-/// Returns [`Outcome::True`] / [`Outcome::False`] when the entire
-/// expression reduces to a boolean within our grammar, and
-/// [`Outcome::Unsupported`] when any part of the parse or any
-/// `$(...)` expansion strays outside it. Whitespace around tokens is
-/// insignificant; an entirely-blank condition string evaluates as
-/// [`Outcome::True`] (matching MSBuild, which omits the attribute and
-/// the attribute-with-only-whitespace-content identically).
+/// If evaluation needs to check whether a path exists, this returns
+/// [`Outcome::Unsupported`]. Use `test_support::evaluate_with_exists`
+/// when the test should consult the file system.
 ///
-/// When the outcome is `Unsupported` or `Illegal`, the
-/// `undefined_properties` list is empty: the `UnsupportedCondition`
-/// diagnostic the caller will emit subsumes any per-property concerns, and
-/// reporting both would double up. For `True` / `False`, the list is
-/// populated.
+/// ```
+/// use borzoi_msbuild::test_support::{Outcome, PropertyMap, evaluate};
+///
+/// let mut props = PropertyMap::new();
+/// props.insert("Configuration", "Debug");
+/// let result = evaluate("'$(Configuration)' == 'Debug'", &props);
+/// assert_eq!(result.outcome, Outcome::True);
+/// assert!(result.undefined_properties.is_empty());
+/// ```
 #[cfg(any(test, feature = "test-support"))]
 pub fn evaluate(source: &str, props: &PropertyMap) -> Eval {
     evaluate_inner(
@@ -491,27 +419,22 @@ fn decide_expr(
     }
 }
 
-/// Whether a condition's outcome depends on properties whose values cannot be
-/// trusted. See `decide_without`.
+/// Can we tell whether a condition holds without knowing every property?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// Every value the untrusted properties could hold gives this outcome, or
-    /// makes MSBuild reject the condition (a project error, after which the
-    /// real evaluation has no value to disagree with).
+    /// Every assignment of the uncertain properties for which MSBuild
+    /// returns a boolean gives this result. Some assignments may cause
+    /// MSBuild to reject the condition.
     Decided(bool),
-    /// Some value of an untrusted property may change the outcome.
+    /// Changing an uncertain property may change the result.
     Depends,
-    /// The condition is outside the grammar, or a part of it the untrusted
-    /// properties do not reach is (see [`Outcome::Unsupported`]).
+    /// Borzoi couldn't establish whether the condition depends on the
+    /// uncertain properties.
     Unsupported,
 }
 
-/// Decide a condition without trusting the properties `untrusted` names. A
-/// throw on an untrusted value is a project error, after which the real
-/// evaluation has no value to disagree with, so a committed value need not ask
-/// whether one is possible. An operand on trusted values we cannot evaluate,
-/// which MSBuild may reach, decides nothing: what it does, MSBuild may do
-/// instead of returning the value.
+/// Check whether the outcome is fixed even if the values of the
+/// properties marked by `untrusted` change.
 pub fn decide_without(
     source: &str,
     props: &PropertyMap,
@@ -532,12 +455,12 @@ pub fn decide_without(
     }
 }
 
-/// Whether `source` is a conjunction (nested conjunctions flattened) each of
-/// whose conjuncts is either an `Exists` whose raw argument `is_the_exists`
-/// accepts, with `fs` there to answer it, or decided by [`decide_without`]'s
-/// evaluation on its own. Stricter than deciding the whole condition: an
-/// undecidable conjunct beside a false one is not accepted, though the
-/// condition is false whatever the conjunct holds.
+/// Can we decide each part of an `And` separately? An `Exists` call
+/// also qualifies when we have filesystem access and `is_the_exists`
+/// accepts its argument.
+///
+/// For example, `false And $(X)` is false for any boolean `X`, but this
+/// check still fails if we can't determine the value of `X`.
 pub fn decided_conjunctwise(
     source: &str,
     props: &PropertyMap,
@@ -567,9 +490,9 @@ pub fn decided_conjunctwise(
     true
 }
 
-/// Whether `source` is a conjunction (nested conjunctions flattened) one of
-/// whose conjuncts is an `Exists` whose raw argument `is_the_exists` accepts:
-/// the condition is false whenever that `Exists` is.
+/// Does the condition require a particular `Exists` check to succeed?
+/// Look for an `Exists` argument accepted by `is_the_exists`, either
+/// alone or as part of an `And` chain.
 pub fn requires_exists(source: &str, is_the_exists: &dyn Fn(&str) -> bool) -> bool {
     // Compared as written: MSBuild compares the respelled arguments, which
     // match more spellings, so a guard written apart from the text
@@ -1200,20 +1123,9 @@ enum CompareOp {
     Gte,
 }
 
-/// How deeply parentheses and `!` may nest in one condition before it is
-/// [`Outcome::Unsupported`].
-///
-/// Parsing and evaluation recurse once per level, so an unbounded depth
-/// overflows the stack, which aborts the process: a project file on disk could
-/// take the LSP down. MSBuild's own parser recurses the same way with no limit;
-/// it evaluates 10,000 nested parentheses or `!`s and dies of a stack overflow
-/// at 100,000 (`msbuild-condition-oracle`, SDK 10.0.401). A decline makes no
-/// claim, so any bound is sound. This one is far beyond what a project writes,
-/// and an eighth of the depth at which a debug build overflows a 2 MiB thread
-/// (about 500 levels, at some 4 KiB of frames each). `tests/all/deep_nesting.rs`
-/// holds the bound to MSBuild on both sides and drives far deeper input on that
-/// thread. `And`/`Or` chains do not nest (`BoolExpr::And`), so their length
-/// is unbounded.
+/// Maximum nesting depth for parentheses and `!` in a condition.
+/// Deeper expressions are unsupported. A chain of `And` or `Or`
+/// operators doesn't add a level for each operand.
 pub const MAX_CONDITION_NESTING: usize = 64;
 
 struct Parser<'a> {
@@ -1272,6 +1184,9 @@ impl<'a> Parser<'a> {
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<BoolExpr, ()>,
     ) -> Result<BoolExpr, ()> {
+        // Parsing and evaluation recurse per level. On a 2 MiB thread a
+        // debug build can overflow at about 500 levels. tests/all/deep_nesting.rs
+        // checks both sides of the limit and exercises much deeper input.
         if self.depth >= MAX_CONDITION_NESTING {
             return Err(());
         }
@@ -3966,12 +3881,10 @@ mod prop_tests {
     //!     test here), no control chars.
     //!   * Tree depth is bounded so generation terminates.
     //!
-    //! Coverage instrumentation: every property tracks how often it
-    //! observes True vs False outcomes and asserts both regimes are
-    //! visited. A property that only ever sees one branch isn't
-    //! exploring the space.
+    //! The round-trip property requires both true and false outcomes
+    //! from the generated conditions.
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
     use proptest::prelude::*;
 
@@ -4227,36 +4140,46 @@ mod prop_tests {
         format!("  {}  ", out)
     }
 
+    /// Check the lexer, parser and evaluator against the reference truth
+    /// value, then check the balance of this run's generated conditions.
+    fn check_round_trip(asts: impl Strategy<Value = Ast>) {
+        let trues = Cell::new(0);
+        let falses = Cell::new(0);
+        proptest!(ProptestConfig::with_cases(512), |(ast in asts)| {
+            let rendered = render(&ast);
+            let expected = truth(&ast);
+            let got = evaluate(&rendered, &PropertyMap::new());
+            let expected_outcome = if expected { Outcome::True } else { Outcome::False };
+            prop_assert_eq!(
+                got, expected_outcome,
+                "mismatch on rendered condition {:?}", rendered
+            );
+            let count = if expected { &trues } else { &falses };
+            count.set(count.get() + 1);
+        });
+        let (t, f) = (trues.get(), falses.get());
+        assert!(
+            t >= 16 && f >= 16,
+            "coverage too skewed: {t} true / {f} false — generator is not exploring both branches"
+        );
+    }
+
+    #[test]
+    fn render_eval_matches_reference_truth() {
+        check_round_trip(arb_ast());
+    }
+
+    #[test]
+    #[should_panic(expected = "coverage too skewed")]
+    fn round_trip_rejects_a_one_sided_generator() {
+        check_round_trip(Just(Ast::BoolLit(true)));
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             cases: 512,
             ..ProptestConfig::default()
         })]
-
-        /// Generated AST renders to a string whose evaluated outcome
-        /// matches the reference truth value. End-to-end check of
-        /// lex → parse → eval.
-        #[test]
-        fn render_eval_matches_reference_truth(ast in arb_ast()) {
-            let rendered = render(&ast);
-            let expected = truth(&ast);
-            let got = evaluate(&rendered, &PropertyMap::new());
-            let expected_outcome = if expected { Outcome::True } else { Outcome::False };
-            // Surface the rendered form on failure so a counterexample
-            // is actionable without re-rendering by hand.
-            prop_assert_eq!(
-                got, expected_outcome,
-                "mismatch on rendered condition {:?}", rendered
-            );
-            // Track distribution so a degenerate generator can't
-            // satisfy the property by always producing the same
-            // branch.
-            if expected {
-                TRUTH_TRUE.fetch_add(1, Ordering::Relaxed);
-            } else {
-                TRUTH_FALSE.fetch_add(1, Ordering::Relaxed);
-            }
-        }
 
         /// Random whitespace between tokens must not change the
         /// outcome. Pinned separately because whitespace handling is
@@ -4384,44 +4307,6 @@ mod prop_tests {
                 "casing changed outcome: {:?} vs {:?}", canonical, mutated
             );
         }
-    }
-
-    // Coverage counters live at module scope (proptest can't share
-    // mutable state across cases inside the macro). We tally outcomes
-    // as the round-trip property runs, then a separate harness test
-    // checks the tally meets a minimum balance so a degenerate
-    // generator can't pass by always producing one branch.
-    static TRUTH_TRUE: AtomicUsize = AtomicUsize::new(0);
-    static TRUTH_FALSE: AtomicUsize = AtomicUsize::new(0);
-
-    /// Coverage assertion: the round-trip property must visit both
-    /// truth-value regimes a non-trivial number of times. With 512
-    /// cases and a roughly-balanced generator, observing fewer than
-    /// 16 of either side is overwhelmingly improbable (well below
-    /// 1e-11 even under pessimistic models of the generator). If
-    /// this trips, the AST generator has skewed and the property
-    /// isn't really exploring the space.
-    #[test]
-    fn round_trip_property_observed_both_outcomes() {
-        // Force the round-trip property to actually run before this
-        // assertion fires. Proptest runs tests in arbitrary order;
-        // by re-invoking the same evaluator with a trivially-true
-        // and trivially-false expression we ensure the counters
-        // can't be zero just because of run ordering.
-        for _ in 0..16 {
-            if evaluate("true", &PropertyMap::new()) == Outcome::True {
-                TRUTH_TRUE.fetch_add(1, Ordering::Relaxed);
-            }
-            if evaluate("false", &PropertyMap::new()) == Outcome::False {
-                TRUTH_FALSE.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        let t = TRUTH_TRUE.load(Ordering::Relaxed);
-        let f = TRUTH_FALSE.load(Ordering::Relaxed);
-        assert!(
-            t >= 16 && f >= 16,
-            "coverage too skewed: {t} true / {f} false — generator is not exploring both branches"
-        );
     }
 }
 

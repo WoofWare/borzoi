@@ -1,8 +1,5 @@
-//! [`HostfxrAsker`]: a hostfxr helper, and the resident accelerator that asks
-//! in it, as SDK discovery's cross-check (#1455) asks: at the commit site
-//! (`crate::sdk_discovery`), and again in every generation that validates an
-//! evaluation that committed through an answer
-//! (`crate::read_checks::ReadChecks`).
+//! Ask the .NET host to check an SDK selection. A project evaluation records the
+//! answer and checks it again before reusing the project.
 
 use std::cell::Cell;
 #[cfg(unix)]
@@ -95,21 +92,12 @@ fn named_now(path: &Path) -> Named {
     }
 }
 
-/// A hostfxr helper (`ask_hostfxr`'s `helper`: a binary of this build that
-/// dispatches the helper's and the server's subcommands to
-/// `hostfxr_helper.rs`), with the resident accelerator every clone shares
-/// (`ResidentHostfxr`), and a count of the asks made through it.
+/// A client for the SDK helper. Use the path to a binary of this build. Clones share
+/// a running helper and request counts. Starting a cold helper uses part of the
+/// request's time limit.
 ///
-/// Every answer the accelerator returns is the fresh helper's (its module
-/// docs), so which clone asks, and whether the server is warm, changes no
-/// answer it gives: two askers compare equal when they name the same helper.
-/// Whether an answer comes at all can depend on both, as a server spawned
-/// cold spends part of the ask's one budget ([`super::SERVER_ASK`]), and
-/// where the budget is spent there is none.
-///
-/// It is not `Send`, so an ask never waits on another thread's
-/// ([`ASK_STALL_BOUND`]); a thread that needs one makes its own from the
-/// helper's path.
+/// Create a separate client on each thread. Sharing one could leave a request waiting
+/// behind a request from another thread.
 ///
 /// ```compile_fail,E0277
 /// fn send<T: Send>() {}
@@ -124,7 +112,7 @@ pub struct HostfxrAsker {
 }
 
 impl HostfxrAsker {
-    /// An asker in `helper`, whose server is not spawned until the first ask.
+    /// Create a client for `helper`. The first request starts the helper.
     pub fn new(helper: PathBuf) -> Self {
         HostfxrAsker {
             #[cfg(unix)]
@@ -198,7 +186,22 @@ impl HostfxrAsker {
         }
     }
 
-    /// How many asks have been made through this asker and its clones.
+    /// A watch event has arrived: no later answer comes from a server started
+    /// before it for a library on a mount that is not known, as `known` says
+    /// of the library's path and the device it was on
+    /// (`ResidentHostfxr::event`).
+    ///
+    /// No ask of this asker or a clone is running, so no server is still
+    /// starting: they are all on the calling thread, which an ask keeps until
+    /// it is answered.
+    pub(crate) fn event(&self, known: impl FnOnce(&Path, u64) -> bool) {
+        #[cfg(unix)]
+        self.resident.borrow_mut().event(known);
+        #[cfg(not(unix))]
+        let _ = known;
+    }
+
+    /// The number of requests made by this client and its clones.
     pub fn asks(&self) -> u64 {
         self.asks.get()
     }
@@ -220,8 +223,7 @@ impl HostfxrAsker {
         self.resident.borrow().spawns()
     }
 
-    /// How many asks the shared accelerator put to a fresh helper, answered
-    /// or not.
+    /// How many requests needed a fresh helper, including unsuccessful attempts?
     #[cfg(unix)]
     pub fn fallbacks(&self) -> usize {
         self.resident.borrow().fallbacks()

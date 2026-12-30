@@ -1402,10 +1402,47 @@ let private internalLex =
         let caseName token = caseNames.[tagOf token]
         lex, callbackType, langVersionType, pathMap, tokenCtor, caseName)
 
-/// Lex `text` through FCS's internal lexer and LexFilter at `langVersionText`
-/// (a `<LangVersion>` token such as `latestmajor` or `4.6`), which decides every
-/// `SupportsFeature` gate the lexer and lex-filter consult.
-let private lexInternal (langVersionText: string) (text: string) =
+/// FsYacc's `token_to_string` for FCS's parser (the internal module
+/// `FSharp.Compiler.Parser`): a token's terminal name, as pars.fsy writes it.
+let private tokenToString =
+    lazy (
+        let asm = typeof<FSharpChecker>.Assembly
+        let flags = BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+        match asm.GetType("FSharp.Compiler.Parser") with
+        | null -> failwith "fcs-dump: FSharp.Compiler.Parser not found"
+        | parser ->
+            match parser.GetMethod("token_to_string", flags) with
+            | null -> failwith "fcs-dump: FSharp.Compiler.Parser.token_to_string not found"
+            | m ->
+                fun (tok: obj | null) ->
+                    match m.Invoke(null, [| tok |]) with
+                    | :? string as s -> s
+                    | _ -> failwith "fcs-dump: token_to_string returned no string")
+
+/// FsYacc's `tagOfToken` for FCS's parser: a token's terminal tag, its index
+/// in the parser tables' terminals.
+let private tagOfToken =
+    lazy (
+        let asm = typeof<FSharpChecker>.Assembly
+        let flags = BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+        match asm.GetType("FSharp.Compiler.Parser") with
+        | null -> failwith "fcs-dump: FSharp.Compiler.Parser not found"
+        | parser ->
+            match parser.GetMethod("tagOfToken", flags) with
+            | null -> failwith "fcs-dump: FSharp.Compiler.Parser.tagOfToken not found"
+            | m ->
+                fun (tok: obj | null) ->
+                    match m.Invoke(null, [| tok |]) with
+                    | :? int as i -> i
+                    | _ -> failwith "fcs-dump: tagOfToken returned no int")
+
+/// The stream `lexInternal` reads, named for the parser: with `terminals`,
+/// each token by its terminal name ([`tokenToString`]) and its tag
+/// ([`tagOfToken`]; -1 without `terminals`), and with its
+/// `*_COMING_SOON` copies, which the parser reads too; without, as
+/// [`lexInternal`]'s docs say. `defines` are the conditional-compilation
+/// symbols the lexer's `#if` reads.
+let private lexInternalAs (terminals: bool) (defines: string list) (langVersionText: string) (text: string) =
     let lex, callbackType, langVersionType, pathMap, tokenCtor, caseName = internalLex.Force()
     let langVersion = Activator.CreateInstance(langVersionType, [| box langVersionText; null |])
     let innerType = callbackType.GetGenericArguments().[1]
@@ -1418,13 +1455,17 @@ let private lexInternal (langVersionText: string) (text: string) =
                     innerType,
                     fun r ->
                         let m = unbox<range> r
-                        let kind = (tokenCtor.Invoke([| tok; r |]) :?> FSharpToken).Kind
                         let name =
-                            if kind = FSharpTokenKind.None then caseName tok
-                            else tokenKindName kind
-                        if not (name.EndsWith("_COMING_SOON", StringComparison.Ordinal)) then
+                            if terminals then
+                                tokenToString.Force() tok
+                            else
+                                let kind = (tokenCtor.Invoke([| tok; r |]) :?> FSharpToken).Kind
+                                if kind = FSharpTokenKind.None then caseName tok
+                                else tokenKindName kind
+                        if terminals || not (name.EndsWith("_COMING_SOON", StringComparison.Ordinal)) then
                             tokens.Add(
                                 {| Kind = name
+                                   Tag = (if terminals then tagOfToken.Force() tok else -1)
                                    Range =
                                     {| Start = {| Line = m.StartLine; Col = m.StartColumn |}
                                        End = {| Line = m.EndLine; Col = m.EndColumn |} |} |}
@@ -1439,7 +1480,7 @@ let private lexInternal (langVersionText: string) (text: string) =
         |> Array.map (fun p ->
             match p.Name with
             | "text" -> box (SourceText.ofString text)
-            | "conditionalDefines" -> box ([]: string list)
+            | "conditionalDefines" -> box defines
             | "flags" -> box flags
             | "reportLibraryOnlyFeatures" -> box true
             | "langVersion" -> langVersion
@@ -1452,12 +1493,26 @@ let private lexInternal (langVersionText: string) (text: string) =
     lex.Invoke(null, args) |> ignore
     tokens
 
+/// Lex `text` through FCS's internal lexer and LexFilter at `langVersionText`
+/// (a `<LangVersion>` token such as `latestmajor` or `4.6`), which decides every
+/// `SupportsFeature` gate the lexer and lex-filter consult.
+let private lexInternal langVersionText text = lexInternalAs false [] langVersionText text
+
 /// Batch form of [`lexInternal`], in `tokens-filtered-batch`'s JSONL shape.
+/// A request `<path>\t<langversion>\tterminals` asks for
+/// [`lexInternalAs`]'s terminal stream instead, under the
+/// conditional-compilation symbols that `FSharpChecker.ParseFile`, and so
+/// `ast-batch`, defines for that kind of file.
 let private dumpTokensInternalBatch () =
     let options = buildOptionsCompact ()
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let request = (Option.ofObj line |> Option.defaultValue "").Trim()
+        let request, terminals =
+            if request.EndsWith("\tterminals", StringComparison.Ordinal) then
+                request.Substring(0, request.Length - "\tterminals".Length), true
+            else
+                request, false
         // `<path>` or `<path>\t<langversion>`: the version rides on the request
         // rather than the environment, so one resident child serves every version.
         let path, langVersionText =
@@ -1468,9 +1523,13 @@ let private dumpTokensInternalBatch () =
             let payload =
                 try
                     let absolute = Path.GetFullPath path
+                    let defines =
+                        if not terminals then []
+                        elif isScriptPath absolute then [ "INTERACTIVE"; "EDITING" ]
+                        else [ "COMPILED"; "EDITING" ]
                     box {| Path = path
                            WithLexFilter = true
-                           Tokens = (lexInternal langVersionText (readRegularText absolute)).ToArray() |}
+                           Tokens = (lexInternalAs terminals defines langVersionText (readRegularText absolute)).ToArray() |}
                 with ex ->
                     box {| Path = path
                            WithLexFilter = true
@@ -10261,7 +10320,7 @@ let private ilExtensionMethodRows (md: System.Reflection.Metadata.MetadataReader
 /// Every `TypeDefinition` row of the assembly at `path`, `<Module>` and nested
 /// types included, and its extension universe ([`ilExtensionMethodRows`]),
 /// read with `System.Reflection.Metadata`: a reader independent of FCS's.
-let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] =
+let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow[] * bool =
     use stream = File.OpenRead path
     use pe = new System.Reflection.PortableExecutable.PEReader(stream)
     let md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader pe
@@ -10278,7 +10337,11 @@ let private ilTypeDefRows (path: string) : IlTypeDefRow[] * IlExtensionMethodRow
                AutoOpen = has "Microsoft.FSharp.Core" "AutoOpenAttribute"
                Extension = has "System.Runtime.CompilerServices" "ExtensionAttribute"
                UnreadableAttribute = names |> List.exists Option.isNone } |]
-    rows, ilExtensionMethodRows md
+    let hasFSharpMarker =
+        md.GetAssemblyDefinition().GetCustomAttributes()
+        |> Seq.exists (fun ca ->
+            ilAttributeTypeName md ca = Some("Microsoft.FSharp.Core", "FSharpInterfaceDataVersionAttribute"))
+    rows, ilExtensionMethodRows md, hasFSharpMarker
 
 /// FCS's view of `asm` for the `assembly-entities` kind: every entity at
 /// every accessibility and every member that might be an extension
@@ -10323,12 +10386,13 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
                ReadErrors = [||] |}
     let il =
         try
-            let rows, extensionMethods = ilTypeDefRows absolute
+            let rows, extensionMethods, hasFSharpMarker = ilTypeDefRows absolute
             {| Error = (null: string | null)
                Rows = rows
+               HasFSharpMarker = hasFSharpMarker
                ExtensionMethods = extensionMethods |}
         with ex ->
-            {| Error = ex.Message; Rows = [||]; ExtensionMethods = [||] |}
+            {| Error = ex.Message; Rows = [||]; HasFSharpMarker = false; ExtensionMethods = [||] |}
     {| File = absolute; Fcs = fcs; Il = il |}
 
 /// A `referenced` request's answer: `{ op, projects, check, target }`, where
@@ -11092,6 +11156,7 @@ let private usage () =
     eprintfn "usage: fcs-dump <command> [<source-path>]"
     eprintfn "  ast                      dump ParsedInput as JSON"
     eprintfn "  ast-batch                read paths from stdin, emit ParsedInput JSONL"
+    eprintfn "  parser-tables            dump the LALR tables of FCS's own parser (FsYacc, pars.fsy)"
     eprintfn "  parse-bench [N]          read paths from stdin, parse-only throughput bench (N iters, cache off)"
     eprintfn "  parse-bench-cached [N]   as parse-bench but with the parse cache sized to the whole input"
     eprintfn "  tokens-raw [--compact]      dump pre-LexFilter token stream"
@@ -11100,6 +11165,8 @@ let private usage () =
     eprintfn "  tokens-lexfilter-internal-batch  as tokens-filtered-batch, with the"
     eprintfn "                           tokens the public tokenizer drops (block ends);"
     eprintfn "                           a line may be <path><TAB><langversion>"
+    eprintfn "                           (<path><TAB><langversion><TAB>terminals: each token"
+    eprintfn "                           by its terminal name and tag, COMING_SOON copies kept)"
     eprintfn "  tokens-raw-batch         read paths from stdin, emit JSONL"
     eprintfn "  entities <dll-path>      dump entity skeletons of a managed DLL"
     eprintfn "  uses <source-path>       dump symbol uses (name-resolution oracle)"
@@ -11148,6 +11215,150 @@ let private refuseSelfContained () =
             (if String.IsNullOrEmpty coreLib then "<single-file bundle>" else coreLib)
         exit 2
 
+/// `parser-tables`: the LALR tables of FCS's own parser (FsYacc's output for
+/// pars.fsy, the internal module `FSharp.Compiler.Parser`), as plain text for
+/// `borzoi-cst`'s checked-in copy (`crates/cst/src/parser/fsyacc/tables.rs`)
+/// to be compared against. Reflection, because the module is internal: each
+/// lookup fails loudly, naming what moved. One line per item:
+/// `version <FCS assembly informational version>`, `scalar <name> <value>`,
+/// `array <name> <values…>`, `names terminals|nonterminals <names…>`.
+let private dumpParserTables () =
+    let asm = typeof<FSharpChecker>.Assembly
+    let flags = BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    let parser =
+        match asm.GetType("FSharp.Compiler.Parser") with
+        | null -> failwith "fcs-dump parser-tables: FSharp.Compiler.Parser not found"
+        | t -> t
+    let tables =
+        match parser.GetProperty("tables", flags) with
+        | null ->
+            failwithf
+                "fcs-dump parser-tables: FSharp.Compiler.Parser.tables not found; it has %s"
+                (parser.GetProperties(flags) |> Array.map (fun p -> p.Name) |> String.concat ", ")
+        | p ->
+            match p.GetValue(null) with
+            | null -> failwith "fcs-dump parser-tables: FSharp.Compiler.Parser.tables is null"
+            | v -> v
+    let tablesType = tables.GetType()
+    let field (name: string) : obj =
+        match tablesType.GetProperty(name, BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic) with
+        | null ->
+            failwithf
+                "fcs-dump parser-tables: %s has no field %s; it has %s"
+                tablesType.FullName
+                name
+                (tablesType.GetProperties(BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic)
+                 |> Array.map (fun p -> p.Name)
+                 |> String.concat ", ")
+        | p ->
+            match p.GetValue(tables) with
+            | null -> failwithf "fcs-dump parser-tables: %s is null" name
+            | v -> v
+    let ushorts (name: string) : uint16[] =
+        match field name with
+        | :? (uint16[]) as a -> a
+        | v -> failwithf "fcs-dump parser-tables: %s is a %s, not a uint16[]" name (v.GetType().FullName)
+    let int' (name: string) : int =
+        match field name with
+        | :? int as i -> i
+        | v -> failwithf "fcs-dump parser-tables: %s is a %s, not an int" name (v.GetType().FullName)
+    let method' (name: string) =
+        match parser.GetMethod(name, flags) with
+        | null -> failwithf "fcs-dump parser-tables: FSharp.Compiler.Parser.%s not found" name
+        | m -> m
+    // The nonterminals by index: FsYacc's `nonTerminalId` union lists them in
+    // index order, which is checked below against
+    // `productionToNonTerminalTable`.
+    let unionNames (m: MethodInfo) =
+        FSharpType.GetUnionCases(m.ReturnType, true) |> Array.map (fun c -> c.Name)
+    let tagOf (v: obj | null) =
+        match v with
+        | null -> failwith "fcs-dump parser-tables: a token or nonterminal id is null"
+        | v ->
+            let case, _ = FSharpValue.GetUnionFields(v, v.GetType(), true)
+            case.Tag
+    let tokenTagToTokenId = method' "tokenTagToTokenId"
+    let prodIdxToNonTerminal = method' "prodIdxToNonTerminal"
+    let numTerminals = int' "numTerminals"
+    // A terminal's name by its tag, as FsYacc's own `tokenTagToTokenId` gives
+    // it; nothing here checks it against the tables. FsYacc numbers the
+    // grammar's tokens first, then `error`, then one tag no token has, then
+    // end of input; the tag the lookup throws on is written `<none>`.
+    let terminals =
+        [| for tag in 0 .. numTerminals - 1 ->
+               try
+                   let id = tokenTagToTokenId.Invoke(null, [| box tag |])
+                   match id with
+                   | null -> failwithf "fcs-dump parser-tables: tokenTagToTokenId %d is null" tag
+                   | id -> (fst (FSharpValue.GetUnionFields(id, id.GetType(), true))).Name
+               with :? TargetInvocationException ->
+                   "<none>" |]
+    let nonterminals = unionNames prodIdxToNonTerminal
+    let productionToNonTerminal = ushorts "productionToNonTerminalTable"
+    productionToNonTerminal
+    |> Array.iteri (fun prod nt ->
+        let tag = tagOf (prodIdxToNonTerminal.Invoke(null, [| box prod |]))
+        if tag <> int nt then
+            failwithf "fcs-dump parser-tables: production %d reduces to %d, but prodIdxToNonTerminal says case %d" prod nt tag)
+    // The start state of `implementationFile`. FsYacc's item lists hold
+    // productions without their positions, so two states hold only the start
+    // production `_startimplementationFile: implementationFile`: the start
+    // state, before `implementationFile`, and the one after it. Only the
+    // first has a goto on `implementationFile` (prim-parsing.fs's
+    // `AssocTable.Read`, row the nonterminal, key the state).
+    let nonterminalIndex name =
+        match Array.IndexOf(nonterminals, name) with
+        | -1 -> failwithf "fcs-dump parser-tables: no %s" name
+        | i -> i
+    let startProduction =
+        let nt = nonterminalIndex "NONTERM__startimplementationFile"
+        match productionToNonTerminal |> Array.indexed |> Array.filter (fun (_, n) -> int n = nt) with
+        | [| prod, _ |] -> prod
+        | prods -> failwithf "fcs-dump parser-tables: %d productions for _startimplementationFile" prods.Length
+    let stateElements = ushorts "stateToProdIdxsTableElements"
+    let stateOffsets = ushorts "stateToProdIdxsTableRowOffsets"
+    let itemsOf state =
+        let offset = int stateOffsets.[state]
+        let count = int stateElements.[offset]
+        stateElements.[offset + 1 .. offset + count] |> Array.map int
+    let gotos = ushorts "gotos"
+    let gotoOffsets = ushorts "sparseGotoTableRowOffsets"
+    let hasGoto nt state =
+        let head = int gotoOffsets.[nt]
+        let count = int gotos.[head * 2]
+        [| head + 1 .. head + count |] |> Array.exists (fun e -> int gotos.[e * 2] = state)
+    let startState =
+        let implementationFile = nonterminalIndex "NONTERM_implementationFile"
+        match
+            [| 0 .. stateOffsets.Length - 1 |]
+            |> Array.filter (fun s -> itemsOf s = [| startProduction |] && hasGoto implementationFile s)
+        with
+        | [| s |] -> s
+        | states -> failwithf "fcs-dump parser-tables: %d start states for implementationFile" states.Length
+    let version =
+        match asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+        | null -> failwith "fcs-dump parser-tables: FCS has no informational version"
+        | a -> a.InformationalVersion
+    let out = Console.Out
+    out.WriteLine("version " + version)
+    out.WriteLine(sprintf "scalar numTerminals %d" numTerminals)
+    out.WriteLine(sprintf "scalar endOfInputTag %d" (int' "endOfInputTag"))
+    out.WriteLine(sprintf "scalar tagOfErrorTerminal %d" (int' "tagOfErrorTerminal"))
+    out.WriteLine(sprintf "scalar implementationFileStartState %d" startState)
+    for name in
+        [ "actionTableElements"
+          "actionTableRowOffsets"
+          "gotos"
+          "sparseGotoTableRowOffsets"
+          "immediateActions"
+          "reductionSymbolCounts"
+          "productionToNonTerminalTable"
+          "stateToProdIdxsTableElements"
+          "stateToProdIdxsTableRowOffsets" ] do
+        out.WriteLine("array " + name + " " + (ushorts name |> Array.map string |> String.concat " "))
+    out.WriteLine("names terminals " + String.concat " " terminals)
+    out.WriteLine("names nonterminals " + String.concat " " nonterminals)
+
 /// Run the mode `argv` names.
 let private run (argv: string[]) : int =
     match argv with
@@ -11162,6 +11373,9 @@ let private run (argv: string[]) : int =
         0
     | [| "ast-batch" |] ->
         dumpAstBatch ()
+        0
+    | [| "parser-tables" |] ->
+        dumpParserTables ()
         0
     | [| "parse-bench" |] ->
         parseBench false 1

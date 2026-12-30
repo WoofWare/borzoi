@@ -1,0 +1,2404 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+#     fsproj_generic_items_generative_diff::every_lists_verdict_is_pinned
+case 0000 FrameworkReference	not exact
+case 0000 GlobalPackageReference	exact, 0 rows
+case 0000 Helper	not exact
+case 0000 Known	exact, 0 rows
+case 0000 PackageReference	not exact
+case 0000 PackageVersion	exact, 0 rows
+case 0000 ProjectReference	exact, 0 rows
+case 0000 Spelt	exact, 1 rows: clean
+case 0001 FrameworkReference	not exact
+case 0001 GlobalPackageReference	not exact
+case 0001 Helper	not exact
+case 0001 Known	not exact
+case 0001 PackageReference	not exact
+case 0001 PackageVersion	not exact
+case 0001 ProjectReference	not exact
+case 0001 Spelt	not exact
+case 0002 FrameworkReference	not exact
+case 0002 GlobalPackageReference	not exact
+case 0002 Helper	not exact
+case 0002 Known	not exact
+case 0002 PackageReference	not exact
+case 0002 PackageVersion	not exact
+case 0002 ProjectReference	not exact
+case 0002 Spelt	not exact
+case 0003 FrameworkReference	not exact
+case 0003 GlobalPackageReference	not exact
+case 0003 Helper	not exact
+case 0003 Known	exact, 0 rows
+case 0003 PackageReference	not exact
+case 0003 PackageVersion	not exact
+case 0003 ProjectReference	not exact
+case 0003 Spelt	exact, 1 rows: clean
+case 0004 FrameworkReference	not exact
+case 0004 GlobalPackageReference	not exact
+case 0004 Helper	not exact
+case 0004 Known	not exact
+case 0004 PackageReference	not exact
+case 0004 PackageVersion	not exact
+case 0004 ProjectReference	not exact
+case 0004 Spelt	not exact
+case 0005 FrameworkReference	not exact
+case 0005 GlobalPackageReference	exact, 0 rows
+case 0005 Helper	not exact
+case 0005 Known	exact, 0 rows
+case 0005 PackageReference	not exact
+case 0005 PackageVersion	exact, 0 rows
+case 0005 ProjectReference	not exact
+case 0005 Spelt	exact, 1 rows: clean
+case 0006 FrameworkReference	not exact
+case 0006 GlobalPackageReference	not exact
+case 0006 Helper	not exact
+case 0006 Known	not exact
+case 0006 PackageReference	not exact
+case 0006 PackageVersion	not exact
+case 0006 ProjectReference	not exact
+case 0006 Spelt	not exact
+case 0007 FrameworkReference	exact, 0 rows
+case 0007 GlobalPackageReference	exact, 0 rows
+case 0007 Helper	exact, 1 rows: clean
+case 0007 Known	exact, 0 rows
+case 0007 PackageReference	exact, 0 rows
+case 0007 PackageVersion	exact, 0 rows
+case 0007 ProjectReference	exact, 1 rows: clean
+case 0007 Spelt	exact, 1 rows: clean
+case 0008 FrameworkReference	exact, 0 rows
+case 0008 GlobalPackageReference	exact, 0 rows
+case 0008 Helper	exact, 0 rows
+case 0008 Known	exact, 0 rows
+case 0008 PackageReference	exact, 1 rows: clean
+case 0008 PackageVersion	exact, 0 rows
+case 0008 ProjectReference	exact, 2 rows: clean | clean
+case 0008 Spelt	exact, 1 rows: clean
+case 0009 FrameworkReference	exact, 1 rows: unknown pack
+case 0009 GlobalPackageReference	exact, 0 rows
+case 0009 Helper	exact, 0 rows
+case 0009 Known	exact, 0 rows
+case 0009 PackageReference	exact, 0 rows
+case 0009 PackageVersion	exact, 0 rows
+case 0009 ProjectReference	exact, 1 rows: clean
+case 0009 Spelt	exact, 1 rows: clean
+case 0010 FrameworkReference	not exact
+case 0010 GlobalPackageReference	exact, 0 rows
+case 0010 Helper	exact, 0 rows
+case 0010 Known	exact, 2 rows: clean | unknown pack
+case 0010 PackageReference	not exact
+case 0010 PackageVersion	exact, 0 rows
+case 0010 ProjectReference	exact, 0 rows
+case 0010 Spelt	exact, 1 rows: clean
+case 0011 FrameworkReference	not exact
+case 0011 GlobalPackageReference	exact, 0 rows
+case 0011 Helper	exact, 2 rows: clean | unknown flavor version
+case 0011 Known	exact, 0 rows
+case 0011 PackageReference	not exact
+case 0011 PackageVersion	not exact
+case 0011 ProjectReference	not exact
+case 0011 Spelt	exact, 1 rows: clean
+case 0012 FrameworkReference	not exact
+case 0012 GlobalPackageReference	not exact
+case 0012 Helper	exact, 0 rows
+case 0012 Known	exact, 0 rows
+case 0012 PackageReference	not exact
+case 0012 PackageVersion	not exact
+case 0012 ProjectReference	exact, 0 rows
+case 0012 Spelt	exact, 1 rows: clean
+case 0013 FrameworkReference	not exact
+case 0013 GlobalPackageReference	not exact
+case 0013 Helper	not exact
+case 0013 Known	not exact
+case 0013 PackageReference	not exact
+case 0013 PackageVersion	not exact
+case 0013 ProjectReference	not exact
+case 0013 Spelt	not exact
+case 0014 FrameworkReference	not exact
+case 0014 GlobalPackageReference	exact, 0 rows
+case 0014 Helper	exact, 0 rows
+case 0014 Known	exact, 0 rows
+case 0014 PackageReference	not exact
+case 0014 PackageVersion	exact, 0 rows
+case 0014 ProjectReference	exact, 0 rows
+case 0014 Spelt	exact, 1 rows: clean
+case 0015 FrameworkReference	not exact
+case 0015 GlobalPackageReference	exact, 0 rows
+case 0015 Helper	exact, 0 rows
+case 0015 Known	exact, 0 rows
+case 0015 PackageReference	not exact
+case 0015 PackageVersion	not exact
+case 0015 ProjectReference	exact, 0 rows
+case 0015 Spelt	exact, 1 rows: clean
+case 0016 FrameworkReference	exact, 0 rows
+case 0016 GlobalPackageReference	exact, 0 rows
+case 0016 Helper	not exact
+case 0016 Known	exact, 0 rows
+case 0016 PackageReference	exact, 1 rows: clean
+case 0016 PackageVersion	exact, 0 rows
+case 0016 ProjectReference	not exact
+case 0016 Spelt	exact, 1 rows: clean
+case 0017 FrameworkReference	not exact
+case 0017 GlobalPackageReference	not exact
+case 0017 Helper	exact, 1 rows: clean
+case 0017 Known	exact, 0 rows
+case 0017 PackageReference	not exact
+case 0017 PackageVersion	not exact
+case 0017 ProjectReference	not exact
+case 0017 Spelt	exact, 1 rows: clean
+case 0018 FrameworkReference	not exact
+case 0018 GlobalPackageReference	exact, 1 rows: clean
+case 0018 Helper	not exact
+case 0018 Known	exact, 0 rows
+case 0018 PackageReference	not exact
+case 0018 PackageVersion	exact, 0 rows
+case 0018 ProjectReference	exact, 0 rows
+case 0018 Spelt	exact, 1 rows: clean
+case 0019 FrameworkReference	not exact
+case 0019 GlobalPackageReference	not exact
+case 0019 Helper	not exact
+case 0019 Known	not exact
+case 0019 PackageReference	not exact
+case 0019 PackageVersion	not exact
+case 0019 ProjectReference	not exact
+case 0019 Spelt	not exact
+case 0020 FrameworkReference	not exact
+case 0020 GlobalPackageReference	not exact
+case 0020 Helper	exact, 0 rows
+case 0020 Known	exact, 0 rows
+case 0020 PackageReference	not exact
+case 0020 PackageVersion	exact, 0 rows
+case 0020 ProjectReference	exact, 0 rows
+case 0020 Spelt	exact, 1 rows: clean
+case 0021 FrameworkReference	not exact
+case 0021 GlobalPackageReference	not exact
+case 0021 Helper	exact, 1 rows: clean
+case 0021 Known	exact, 1 rows: unknown excludeassets flavor includeassets pack privateassets version versionoverride, incomplete
+case 0021 PackageReference	not exact
+case 0021 PackageVersion	not exact
+case 0021 ProjectReference	exact, 1 rows: clean
+case 0021 Spelt	exact, 1 rows: clean
+case 0022 FrameworkReference	not exact
+case 0022 GlobalPackageReference	exact, 0 rows
+case 0022 Helper	exact, 1 rows: clean
+case 0022 Known	not exact
+case 0022 PackageReference	not exact
+case 0022 PackageVersion	exact, 0 rows
+case 0022 ProjectReference	not exact
+case 0022 Spelt	exact, 1 rows: clean
+case 0023 FrameworkReference	not exact
+case 0023 GlobalPackageReference	not exact
+case 0023 Helper	not exact
+case 0023 Known	not exact
+case 0023 PackageReference	not exact
+case 0023 PackageVersion	not exact
+case 0023 ProjectReference	not exact
+case 0023 Spelt	not exact
+case 0024 FrameworkReference	not exact
+case 0024 GlobalPackageReference	not exact
+case 0024 Helper	exact, 0 rows
+case 0024 Known	exact, 0 rows
+case 0024 PackageReference	not exact
+case 0024 PackageVersion	not exact
+case 0024 ProjectReference	exact, 2 rows: unknown flavor version xmlns | unknown pack
+case 0024 Spelt	exact, 1 rows: clean
+case 0025 FrameworkReference	exact, 2 rows: unknown flavor version | unknown flavor version
+case 0025 GlobalPackageReference	exact, 0 rows
+case 0025 Helper	exact, 0 rows
+case 0025 Known	not exact
+case 0025 PackageReference	exact, 0 rows
+case 0025 PackageVersion	exact, 0 rows
+case 0025 ProjectReference	not exact
+case 0025 Spelt	exact, 1 rows: clean
+case 0026 FrameworkReference	not exact
+case 0026 GlobalPackageReference	not exact
+case 0026 Helper	exact, 0 rows
+case 0026 Known	exact, 0 rows
+case 0026 PackageReference	not exact
+case 0026 PackageVersion	not exact
+case 0026 ProjectReference	exact, 1 rows: unknown xmlns
+case 0026 Spelt	exact, 1 rows: clean
+case 0027 FrameworkReference	not exact
+case 0027 GlobalPackageReference	exact, 0 rows
+case 0027 Helper	exact, 0 rows
+case 0027 Known	exact, 0 rows
+case 0027 PackageReference	not exact
+case 0027 PackageVersion	exact, 0 rows
+case 0027 ProjectReference	exact, 0 rows
+case 0027 Spelt	exact, 1 rows: clean
+case 0028 FrameworkReference	not exact
+case 0028 GlobalPackageReference	not exact
+case 0028 Helper	not exact
+case 0028 Known	exact, 0 rows
+case 0028 PackageReference	not exact
+case 0028 PackageVersion	exact, 0 rows
+case 0028 ProjectReference	exact, 0 rows
+case 0028 Spelt	exact, 1 rows: clean
+case 0029 FrameworkReference	not exact
+case 0029 GlobalPackageReference	exact, 0 rows
+case 0029 Helper	exact, 0 rows
+case 0029 Known	exact, 0 rows
+case 0029 PackageReference	not exact
+case 0029 PackageVersion	exact, 0 rows
+case 0029 ProjectReference	exact, 0 rows
+case 0029 Spelt	exact, 1 rows: clean
+case 0030 FrameworkReference	not exact
+case 0030 GlobalPackageReference	exact, 0 rows
+case 0030 Helper	exact, 0 rows
+case 0030 Known	exact, 0 rows
+case 0030 PackageReference	not exact
+case 0030 PackageVersion	exact, 0 rows
+case 0030 ProjectReference	not exact
+case 0030 Spelt	exact, 1 rows: clean
+case 0031 FrameworkReference	not exact
+case 0031 GlobalPackageReference	exact, 0 rows
+case 0031 Helper	exact, 0 rows
+case 0031 Known	exact, 0 rows
+case 0031 PackageReference	not exact
+case 0031 PackageVersion	exact, 0 rows
+case 0031 ProjectReference	exact, 0 rows
+case 0031 Spelt	exact, 1 rows: clean
+case 0032 FrameworkReference	not exact
+case 0032 GlobalPackageReference	exact, 0 rows
+case 0032 Helper	exact, 0 rows
+case 0032 Known	exact, 0 rows
+case 0032 PackageReference	not exact
+case 0032 PackageVersion	exact, 0 rows
+case 0032 ProjectReference	exact, 2 rows: unknown version | unknown version
+case 0032 Spelt	exact, 1 rows: clean
+case 0033 FrameworkReference	not exact
+case 0033 GlobalPackageReference	not exact
+case 0033 Helper	not exact
+case 0033 Known	not exact
+case 0033 PackageReference	not exact
+case 0033 PackageVersion	not exact
+case 0033 ProjectReference	not exact
+case 0033 Spelt	not exact
+case 0034 FrameworkReference	not exact
+case 0034 GlobalPackageReference	not exact
+case 0034 Helper	not exact
+case 0034 Known	not exact
+case 0034 PackageReference	not exact
+case 0034 PackageVersion	not exact
+case 0034 ProjectReference	not exact
+case 0034 Spelt	not exact
+case 0035 FrameworkReference	not exact
+case 0035 GlobalPackageReference	exact, 0 rows
+case 0035 Helper	exact, 0 rows
+case 0035 Known	exact, 0 rows
+case 0035 PackageReference	not exact
+case 0035 PackageVersion	exact, 0 rows
+case 0035 ProjectReference	exact, 0 rows
+case 0035 Spelt	exact, 1 rows: clean
+case 0036 FrameworkReference	not exact
+case 0036 GlobalPackageReference	exact, 0 rows
+case 0036 Helper	not exact
+case 0036 Known	exact, 1 rows: clean
+case 0036 PackageReference	not exact
+case 0036 PackageVersion	exact, 0 rows
+case 0036 ProjectReference	exact, 0 rows
+case 0036 Spelt	exact, 1 rows: clean
+case 0037 FrameworkReference	not exact
+case 0037 GlobalPackageReference	exact, 0 rows
+case 0037 Helper	exact, 0 rows
+case 0037 Known	not exact
+case 0037 PackageReference	not exact
+case 0037 PackageVersion	not exact
+case 0037 ProjectReference	not exact
+case 0037 Spelt	exact, 1 rows: clean
+case 0038 FrameworkReference	not exact
+case 0038 GlobalPackageReference	not exact
+case 0038 Helper	exact, 0 rows
+case 0038 Known	exact, 0 rows
+case 0038 PackageReference	not exact
+case 0038 PackageVersion	exact, 0 rows
+case 0038 ProjectReference	exact, 0 rows
+case 0038 Spelt	exact, 1 rows: clean
+case 0039 FrameworkReference	not exact
+case 0039 GlobalPackageReference	exact, 0 rows
+case 0039 Helper	exact, 0 rows
+case 0039 Known	exact, 0 rows
+case 0039 PackageReference	not exact
+case 0039 PackageVersion	not exact
+case 0039 ProjectReference	not exact
+case 0039 Spelt	exact, 1 rows: clean
+case 0040 FrameworkReference	not exact
+case 0040 GlobalPackageReference	not exact
+case 0040 Helper	exact, 0 rows
+case 0040 Known	exact, 1 rows: unknown flavor
+case 0040 PackageReference	not exact
+case 0040 PackageVersion	exact, 0 rows
+case 0040 ProjectReference	exact, 1 rows: clean
+case 0040 Spelt	exact, 1 rows: clean
+case 0041 FrameworkReference	exact, 0 rows
+case 0041 GlobalPackageReference	exact, 0 rows
+case 0041 Helper	exact, 0 rows
+case 0041 Known	exact, 0 rows
+case 0041 PackageReference	exact, 1 rows: unknown xmlns
+case 0041 PackageVersion	exact, 0 rows
+case 0041 ProjectReference	exact, 1 rows: clean
+case 0041 Spelt	exact, 1 rows: clean
+case 0042 FrameworkReference	not exact
+case 0042 GlobalPackageReference	exact, 2 rows: unknown pack | unknown pack
+case 0042 Helper	exact, 0 rows
+case 0042 Known	exact, 0 rows
+case 0042 PackageReference	not exact
+case 0042 PackageVersion	exact, 0 rows
+case 0042 ProjectReference	not exact
+case 0042 Spelt	exact, 1 rows: clean
+case 0043 FrameworkReference	not exact
+case 0043 GlobalPackageReference	not exact
+case 0043 Helper	not exact
+case 0043 Known	not exact
+case 0043 PackageReference	not exact
+case 0043 PackageVersion	not exact
+case 0043 ProjectReference	not exact
+case 0043 Spelt	not exact
+case 0044 FrameworkReference	not exact
+case 0044 GlobalPackageReference	exact, 0 rows
+case 0044 Helper	exact, 0 rows
+case 0044 Known	exact, 0 rows
+case 0044 PackageReference	not exact
+case 0044 PackageVersion	not exact
+case 0044 ProjectReference	exact, 1 rows: clean
+case 0044 Spelt	exact, 1 rows: clean
+case 0045 FrameworkReference	not exact
+case 0045 GlobalPackageReference	exact, 0 rows
+case 0045 Helper	exact, 0 rows
+case 0045 Known	exact, 0 rows
+case 0045 PackageReference	not exact
+case 0045 PackageVersion	exact, 0 rows
+case 0045 ProjectReference	not exact
+case 0045 Spelt	exact, 1 rows: clean
+case 0046 FrameworkReference	not exact
+case 0046 GlobalPackageReference	exact, 0 rows
+case 0046 Helper	exact, 0 rows
+case 0046 Known	exact, 0 rows
+case 0046 PackageReference	not exact
+case 0046 PackageVersion	exact, 2 rows: clean | clean
+case 0046 ProjectReference	not exact
+case 0046 Spelt	exact, 1 rows: clean
+case 0047 FrameworkReference	not exact
+case 0047 GlobalPackageReference	exact, 0 rows
+case 0047 Helper	not exact
+case 0047 Known	not exact
+case 0047 PackageReference	not exact
+case 0047 PackageVersion	not exact
+case 0047 ProjectReference	exact, 0 rows
+case 0047 Spelt	exact, 1 rows: clean
+case 0048 FrameworkReference	not exact
+case 0048 GlobalPackageReference	not exact
+case 0048 Helper	exact, 0 rows
+case 0048 Known	exact, 0 rows
+case 0048 PackageReference	not exact
+case 0048 PackageVersion	exact, 2 rows: unknown version | unknown version
+case 0048 ProjectReference	exact, 0 rows
+case 0048 Spelt	exact, 1 rows: clean
+case 0049 FrameworkReference	not exact
+case 0049 GlobalPackageReference	not exact
+case 0049 Helper	exact, 0 rows
+case 0049 Known	exact, 0 rows
+case 0049 PackageReference	not exact
+case 0049 PackageVersion	not exact
+case 0049 ProjectReference	not exact
+case 0049 Spelt	exact, 1 rows: clean
+case 0050 FrameworkReference	not exact
+case 0050 GlobalPackageReference	not exact
+case 0050 Helper	not exact
+case 0050 Known	exact, 0 rows
+case 0050 PackageReference	not exact
+case 0050 PackageVersion	not exact
+case 0050 ProjectReference	exact, 0 rows
+case 0050 Spelt	exact, 1 rows: clean
+case 0051 FrameworkReference	not exact
+case 0051 GlobalPackageReference	not exact
+case 0051 Helper	not exact
+case 0051 Known	not exact
+case 0051 PackageReference	not exact
+case 0051 PackageVersion	not exact
+case 0051 ProjectReference	not exact
+case 0051 Spelt	not exact
+case 0052 FrameworkReference	not exact
+case 0052 GlobalPackageReference	not exact
+case 0052 Helper	exact, 0 rows
+case 0052 Known	exact, 0 rows
+case 0052 PackageReference	not exact
+case 0052 PackageVersion	exact, 0 rows
+case 0052 ProjectReference	not exact
+case 0052 Spelt	exact, 1 rows: clean
+case 0053 FrameworkReference	not exact
+case 0053 GlobalPackageReference	not exact
+case 0053 Helper	exact, 0 rows
+case 0053 Known	exact, 0 rows
+case 0053 PackageReference	not exact
+case 0053 PackageVersion	not exact
+case 0053 ProjectReference	exact, 1 rows: clean
+case 0053 Spelt	exact, 1 rows: clean
+case 0054 FrameworkReference	not exact
+case 0054 GlobalPackageReference	exact, 0 rows
+case 0054 Helper	exact, 1 rows: clean
+case 0054 Known	exact, 0 rows
+case 0054 PackageReference	not exact
+case 0054 PackageVersion	not exact
+case 0054 ProjectReference	not exact
+case 0054 Spelt	exact, 1 rows: clean
+case 0055 FrameworkReference	exact, 0 rows
+case 0055 GlobalPackageReference	exact, 0 rows
+case 0055 Helper	exact, 0 rows
+case 0055 Known	not exact
+case 0055 PackageReference	exact, 1 rows: unknown flavor
+case 0055 PackageVersion	exact, 0 rows
+case 0055 ProjectReference	exact, 0 rows
+case 0055 Spelt	exact, 1 rows: clean
+case 0056 FrameworkReference	not exact
+case 0056 GlobalPackageReference	not exact
+case 0056 Helper	exact, 1 rows: unknown xmlns
+case 0056 Known	exact, 0 rows
+case 0056 PackageReference	not exact
+case 0056 PackageVersion	not exact
+case 0056 ProjectReference	exact, 1 rows: clean
+case 0056 Spelt	exact, 1 rows: clean
+case 0057 FrameworkReference	exact, 0 rows
+case 0057 GlobalPackageReference	exact, 0 rows
+case 0057 Helper	exact, 0 rows
+case 0057 Known	exact, 0 rows
+case 0057 PackageReference	exact, 0 rows
+case 0057 PackageVersion	exact, 0 rows
+case 0057 ProjectReference	not exact
+case 0057 Spelt	exact, 1 rows: clean
+case 0058 FrameworkReference	not exact
+case 0058 GlobalPackageReference	not exact
+case 0058 Helper	not exact
+case 0058 Known	not exact
+case 0058 PackageReference	not exact
+case 0058 PackageVersion	not exact
+case 0058 ProjectReference	not exact
+case 0058 Spelt	not exact
+case 0059 FrameworkReference	not exact
+case 0059 GlobalPackageReference	not exact
+case 0059 Helper	not exact
+case 0059 Known	not exact
+case 0059 PackageReference	not exact
+case 0059 PackageVersion	not exact
+case 0059 ProjectReference	not exact
+case 0059 Spelt	not exact
+case 0060 FrameworkReference	not exact
+case 0060 GlobalPackageReference	not exact
+case 0060 Helper	not exact
+case 0060 Known	not exact
+case 0060 PackageReference	not exact
+case 0060 PackageVersion	not exact
+case 0060 ProjectReference	not exact
+case 0060 Spelt	not exact
+case 0061 FrameworkReference	not exact
+case 0061 GlobalPackageReference	exact, 0 rows
+case 0061 Helper	exact, 0 rows
+case 0061 Known	not exact
+case 0061 PackageReference	not exact
+case 0061 PackageVersion	exact, 2 rows: clean | clean
+case 0061 ProjectReference	exact, 0 rows
+case 0061 Spelt	exact, 1 rows: clean
+case 0062 FrameworkReference	not exact
+case 0062 GlobalPackageReference	exact, 0 rows
+case 0062 Helper	exact, 1 rows: unknown flavor
+case 0062 Known	exact, 0 rows
+case 0062 PackageReference	not exact
+case 0062 PackageVersion	exact, 0 rows
+case 0062 ProjectReference	exact, 0 rows
+case 0062 Spelt	exact, 1 rows: clean
+case 0063 FrameworkReference	not exact
+case 0063 GlobalPackageReference	exact, 0 rows
+case 0063 Helper	exact, 0 rows
+case 0063 Known	exact, 2 rows: unknown flavor version | unknown flavor version
+case 0063 PackageReference	not exact
+case 0063 PackageVersion	exact, 1 rows: unknown flavor pack xmlns
+case 0063 ProjectReference	exact, 0 rows
+case 0063 Spelt	exact, 1 rows: clean
+case 0064 FrameworkReference	not exact
+case 0064 GlobalPackageReference	exact, 0 rows
+case 0064 Helper	exact, 0 rows
+case 0064 Known	exact, 1 rows: clean
+case 0064 PackageReference	not exact
+case 0064 PackageVersion	exact, 0 rows
+case 0064 ProjectReference	exact, 1 rows: unknown version
+case 0064 Spelt	exact, 1 rows: clean
+case 0065 FrameworkReference	not exact
+case 0065 GlobalPackageReference	exact, 0 rows
+case 0065 Helper	not exact
+case 0065 Known	exact, 0 rows
+case 0065 PackageReference	not exact
+case 0065 PackageVersion	exact, 1 rows: unknown flavor pack
+case 0065 ProjectReference	exact, 1 rows: clean
+case 0065 Spelt	exact, 1 rows: clean
+case 0066 FrameworkReference	not exact
+case 0066 GlobalPackageReference	exact, 0 rows
+case 0066 Helper	exact, 1 rows: unknown flavor
+case 0066 Known	exact, 1 rows: unknown pack version
+case 0066 PackageReference	not exact
+case 0066 PackageVersion	exact, 0 rows
+case 0066 ProjectReference	exact, 0 rows
+case 0066 Spelt	exact, 1 rows: clean
+case 0067 FrameworkReference	not exact
+case 0067 GlobalPackageReference	exact, 0 rows
+case 0067 Helper	exact, 0 rows
+case 0067 Known	exact, 0 rows
+case 0067 PackageReference	not exact
+case 0067 PackageVersion	exact, 2 rows: unknown pack | unknown pack
+case 0067 ProjectReference	exact, 0 rows
+case 0067 Spelt	exact, 1 rows: clean
+case 0068 FrameworkReference	not exact
+case 0068 GlobalPackageReference	not exact
+case 0068 Helper	not exact
+case 0068 Known	not exact
+case 0068 PackageReference	not exact
+case 0068 PackageVersion	not exact
+case 0068 ProjectReference	not exact
+case 0068 Spelt	not exact
+case 0069 FrameworkReference	not exact
+case 0069 GlobalPackageReference	exact, 0 rows
+case 0069 Helper	exact, 1 rows: clean
+case 0069 Known	exact, 1 rows: clean
+case 0069 PackageReference	not exact
+case 0069 PackageVersion	not exact
+case 0069 ProjectReference	exact, 1 rows: clean
+case 0069 Spelt	exact, 1 rows: clean
+case 0070 FrameworkReference	not exact
+case 0070 GlobalPackageReference	exact, 0 rows
+case 0070 Helper	exact, 2 rows: clean | unknown excludeassets includeassets pack privateassets version versionoverride, incomplete
+case 0070 Known	exact, 0 rows
+case 0070 PackageReference	not exact
+case 0070 PackageVersion	not exact
+case 0070 ProjectReference	exact, 1 rows: clean
+case 0070 Spelt	exact, 1 rows: clean
+case 0071 FrameworkReference	not exact
+case 0071 GlobalPackageReference	exact, 0 rows
+case 0071 Helper	exact, 1 rows: clean
+case 0071 Known	exact, 0 rows
+case 0071 PackageReference	not exact
+case 0071 PackageVersion	exact, 0 rows
+case 0071 ProjectReference	exact, 0 rows
+case 0071 Spelt	exact, 1 rows: clean
+case 0072 FrameworkReference	not exact
+case 0072 GlobalPackageReference	exact, 0 rows
+case 0072 Helper	not exact
+case 0072 Known	exact, 0 rows
+case 0072 PackageReference	not exact
+case 0072 PackageVersion	exact, 0 rows
+case 0072 ProjectReference	exact, 0 rows
+case 0072 Spelt	exact, 1 rows: clean
+case 0073 FrameworkReference	not exact
+case 0073 GlobalPackageReference	not exact
+case 0073 Helper	not exact
+case 0073 Known	not exact
+case 0073 PackageReference	not exact
+case 0073 PackageVersion	not exact
+case 0073 ProjectReference	not exact
+case 0073 Spelt	not exact
+case 0074 FrameworkReference	exact, 0 rows
+case 0074 GlobalPackageReference	exact, 0 rows
+case 0074 Helper	exact, 1 rows: clean
+case 0074 Known	not exact
+case 0074 PackageReference	exact, 1 rows: unknown pack
+case 0074 PackageVersion	exact, 0 rows
+case 0074 ProjectReference	exact, 0 rows
+case 0074 Spelt	exact, 1 rows: clean
+case 0075 FrameworkReference	not exact
+case 0075 GlobalPackageReference	not exact
+case 0075 Helper	exact, 0 rows
+case 0075 Known	exact, 0 rows
+case 0075 PackageReference	not exact
+case 0075 PackageVersion	not exact
+case 0075 ProjectReference	exact, 0 rows
+case 0075 Spelt	exact, 1 rows: clean
+case 0076 FrameworkReference	exact, 0 rows
+case 0076 GlobalPackageReference	exact, 0 rows
+case 0076 Helper	exact, 0 rows
+case 0076 Known	exact, 0 rows
+case 0076 PackageReference	exact, 1 rows: unknown flavor pack
+case 0076 PackageVersion	exact, 0 rows
+case 0076 ProjectReference	exact, 1 rows: unknown version
+case 0076 Spelt	exact, 1 rows: clean
+case 0077 FrameworkReference	exact, 0 rows
+case 0077 GlobalPackageReference	exact, 0 rows
+case 0077 Helper	exact, 2 rows: clean | unknown pack
+case 0077 Known	exact, 0 rows
+case 0077 PackageReference	exact, 0 rows
+case 0077 PackageVersion	exact, 0 rows
+case 0077 ProjectReference	exact, 0 rows
+case 0077 Spelt	exact, 1 rows: clean
+case 0078 FrameworkReference	not exact
+case 0078 GlobalPackageReference	exact, 0 rows
+case 0078 Helper	exact, 0 rows
+case 0078 Known	exact, 0 rows
+case 0078 PackageReference	not exact
+case 0078 PackageVersion	exact, 0 rows
+case 0078 ProjectReference	exact, 0 rows
+case 0078 Spelt	exact, 1 rows: clean
+case 0079 FrameworkReference	not exact
+case 0079 GlobalPackageReference	not exact
+case 0079 Helper	exact, 0 rows
+case 0079 Known	exact, 0 rows
+case 0079 PackageReference	not exact
+case 0079 PackageVersion	exact, 0 rows
+case 0079 ProjectReference	not exact
+case 0079 Spelt	exact, 1 rows: clean
+case 0080 FrameworkReference	not exact
+case 0080 GlobalPackageReference	not exact
+case 0080 Helper	not exact
+case 0080 Known	not exact
+case 0080 PackageReference	not exact
+case 0080 PackageVersion	not exact
+case 0080 ProjectReference	not exact
+case 0080 Spelt	not exact
+case 0081 FrameworkReference	not exact
+case 0081 GlobalPackageReference	exact, 0 rows
+case 0081 Helper	not exact
+case 0081 Known	exact, 0 rows
+case 0081 PackageReference	not exact
+case 0081 PackageVersion	exact, 0 rows
+case 0081 ProjectReference	not exact
+case 0081 Spelt	exact, 1 rows: clean
+case 0082 FrameworkReference	exact, 0 rows
+case 0082 GlobalPackageReference	exact, 0 rows
+case 0082 Helper	exact, 1 rows: clean
+case 0082 Known	exact, 0 rows
+case 0082 PackageReference	exact, 1 rows: clean
+case 0082 PackageVersion	exact, 0 rows
+case 0082 ProjectReference	exact, 1 rows: clean
+case 0082 Spelt	exact, 1 rows: clean
+case 0083 FrameworkReference	not exact
+case 0083 GlobalPackageReference	exact, 0 rows
+case 0083 Helper	exact, 0 rows
+case 0083 Known	not exact
+case 0083 PackageReference	not exact
+case 0083 PackageVersion	not exact
+case 0083 ProjectReference	exact, 0 rows
+case 0083 Spelt	exact, 1 rows: clean
+case 0084 FrameworkReference	not exact
+case 0084 GlobalPackageReference	exact, 0 rows
+case 0084 Helper	exact, 0 rows
+case 0084 Known	exact, 0 rows
+case 0084 PackageReference	not exact
+case 0084 PackageVersion	not exact
+case 0084 ProjectReference	exact, 0 rows
+case 0084 Spelt	exact, 1 rows: clean
+case 0085 FrameworkReference	not exact
+case 0085 GlobalPackageReference	exact, 0 rows
+case 0085 Helper	exact, 0 rows
+case 0085 Known	exact, 0 rows
+case 0085 PackageReference	not exact
+case 0085 PackageVersion	not exact
+case 0085 ProjectReference	exact, 1 rows: clean
+case 0085 Spelt	exact, 1 rows: clean
+case 0086 FrameworkReference	not exact
+case 0086 GlobalPackageReference	exact, 1 rows: unknown pack
+case 0086 Helper	exact, 0 rows
+case 0086 Known	exact, 0 rows
+case 0086 PackageReference	not exact
+case 0086 PackageVersion	exact, 0 rows
+case 0086 ProjectReference	exact, 1 rows: clean
+case 0086 Spelt	exact, 1 rows: clean
+case 0087 FrameworkReference	not exact
+case 0087 GlobalPackageReference	not exact
+case 0087 Helper	exact, 1 rows: unknown flavor version
+case 0087 Known	exact, 0 rows
+case 0087 PackageReference	not exact
+case 0087 PackageVersion	exact, 0 rows
+case 0087 ProjectReference	exact, 0 rows
+case 0087 Spelt	exact, 1 rows: clean
+case 0088 FrameworkReference	not exact
+case 0088 GlobalPackageReference	exact, 1 rows: clean
+case 0088 Helper	exact, 0 rows
+case 0088 Known	exact, 0 rows
+case 0088 PackageReference	not exact
+case 0088 PackageVersion	exact, 1 rows: clean
+case 0088 ProjectReference	exact, 0 rows
+case 0088 Spelt	exact, 1 rows: clean
+case 0089 FrameworkReference	exact, 0 rows
+case 0089 GlobalPackageReference	exact, 0 rows
+case 0089 Helper	exact, 0 rows
+case 0089 Known	exact, 1 rows: clean
+case 0089 PackageReference	exact, 0 rows
+case 0089 PackageVersion	exact, 0 rows
+case 0089 ProjectReference	not exact
+case 0089 Spelt	exact, 1 rows: clean
+case 0090 FrameworkReference	not exact
+case 0090 GlobalPackageReference	not exact
+case 0090 Helper	exact, 1 rows: clean
+case 0090 Known	exact, 0 rows
+case 0090 PackageReference	not exact
+case 0090 PackageVersion	not exact
+case 0090 ProjectReference	exact, 0 rows
+case 0090 Spelt	exact, 1 rows: clean
+case 0091 FrameworkReference	not exact
+case 0091 GlobalPackageReference	not exact
+case 0091 Helper	not exact
+case 0091 Known	exact, 0 rows
+case 0091 PackageReference	not exact
+case 0091 PackageVersion	not exact
+case 0091 ProjectReference	exact, 1 rows: clean
+case 0091 Spelt	exact, 1 rows: clean
+case 0092 FrameworkReference	not exact
+case 0092 GlobalPackageReference	not exact
+case 0092 Helper	exact, 0 rows
+case 0092 Known	exact, 0 rows
+case 0092 PackageReference	not exact
+case 0092 PackageVersion	not exact
+case 0092 ProjectReference	exact, 0 rows
+case 0092 Spelt	exact, 1 rows: clean
+case 0093 FrameworkReference	exact, 0 rows
+case 0093 GlobalPackageReference	exact, 0 rows
+case 0093 Helper	exact, 1 rows: clean
+case 0093 Known	exact, 1 rows: unknown excludeassets includeassets privateassets versionoverride, incomplete
+case 0093 PackageReference	exact, 0 rows
+case 0093 PackageVersion	exact, 0 rows
+case 0093 ProjectReference	exact, 1 rows: clean
+case 0093 Spelt	exact, 1 rows: clean
+case 0094 FrameworkReference	not exact
+case 0094 GlobalPackageReference	not exact
+case 0094 Helper	exact, 1 rows: clean
+case 0094 Known	exact, 0 rows
+case 0094 PackageReference	not exact
+case 0094 PackageVersion	not exact
+case 0094 ProjectReference	exact, 1 rows: clean
+case 0094 Spelt	exact, 1 rows: clean
+case 0095 FrameworkReference	not exact
+case 0095 GlobalPackageReference	not exact
+case 0095 Helper	exact, 0 rows
+case 0095 Known	exact, 0 rows
+case 0095 PackageReference	not exact
+case 0095 PackageVersion	exact, 0 rows
+case 0095 ProjectReference	not exact
+case 0095 Spelt	exact, 1 rows: clean
+case 0096 FrameworkReference	not exact
+case 0096 GlobalPackageReference	exact, 1 rows: unknown pack
+case 0096 Helper	exact, 1 rows: clean
+case 0096 Known	exact, 0 rows
+case 0096 PackageReference	not exact
+case 0096 PackageVersion	not exact
+case 0096 ProjectReference	exact, 1 rows: clean
+case 0096 Spelt	exact, 1 rows: clean
+case 0097 FrameworkReference	not exact
+case 0097 GlobalPackageReference	not exact
+case 0097 Helper	exact, 0 rows
+case 0097 Known	not exact
+case 0097 PackageReference	not exact
+case 0097 PackageVersion	exact, 0 rows
+case 0097 ProjectReference	not exact
+case 0097 Spelt	exact, 1 rows: clean
+case 0098 FrameworkReference	not exact
+case 0098 GlobalPackageReference	not exact
+case 0098 Helper	exact, 0 rows
+case 0098 Known	exact, 0 rows
+case 0098 PackageReference	not exact
+case 0098 PackageVersion	not exact
+case 0098 ProjectReference	not exact
+case 0098 Spelt	exact, 1 rows: clean
+case 0099 FrameworkReference	not exact
+case 0099 GlobalPackageReference	exact, 0 rows
+case 0099 Helper	exact, 0 rows
+case 0099 Known	exact, 0 rows
+case 0099 PackageReference	not exact
+case 0099 PackageVersion	exact, 0 rows
+case 0099 ProjectReference	exact, 0 rows
+case 0099 Spelt	exact, 1 rows: clean
+case 0100 FrameworkReference	not exact
+case 0100 GlobalPackageReference	not exact
+case 0100 Helper	exact, 1 rows: clean
+case 0100 Known	exact, 2 rows: unknown pack xmlns | unknown pack xmlns
+case 0100 PackageReference	not exact
+case 0100 PackageVersion	exact, 0 rows
+case 0100 ProjectReference	exact, 0 rows
+case 0100 Spelt	exact, 1 rows: clean
+case 0101 FrameworkReference	not exact
+case 0101 GlobalPackageReference	not exact
+case 0101 Helper	not exact
+case 0101 Known	not exact
+case 0101 PackageReference	not exact
+case 0101 PackageVersion	not exact
+case 0101 ProjectReference	not exact
+case 0101 Spelt	not exact
+case 0102 FrameworkReference	exact, 0 rows
+case 0102 GlobalPackageReference	exact, 0 rows
+case 0102 Helper	exact, 2 rows: clean | unknown flavor
+case 0102 Known	exact, 1 rows: clean
+case 0102 PackageReference	exact, 1 rows: unknown xmlns
+case 0102 PackageVersion	exact, 0 rows
+case 0102 ProjectReference	exact, 0 rows
+case 0102 Spelt	exact, 1 rows: clean
+case 0103 FrameworkReference	not exact
+case 0103 GlobalPackageReference	exact, 0 rows
+case 0103 Helper	exact, 0 rows
+case 0103 Known	exact, 0 rows
+case 0103 PackageReference	not exact
+case 0103 PackageVersion	not exact
+case 0103 ProjectReference	exact, 0 rows
+case 0103 Spelt	exact, 1 rows: clean
+case 0104 FrameworkReference	exact, 0 rows
+case 0104 GlobalPackageReference	exact, 0 rows
+case 0104 Helper	exact, 0 rows
+case 0104 Known	exact, 1 rows: clean
+case 0104 PackageReference	exact, 1 rows: clean
+case 0104 PackageVersion	exact, 0 rows
+case 0104 ProjectReference	exact, 0 rows
+case 0104 Spelt	exact, 1 rows: clean
+case 0105 FrameworkReference	not exact
+case 0105 GlobalPackageReference	exact, 1 rows: clean
+case 0105 Helper	exact, 0 rows
+case 0105 Known	exact, 0 rows
+case 0105 PackageReference	not exact
+case 0105 PackageVersion	not exact
+case 0105 ProjectReference	exact, 1 rows: clean
+case 0105 Spelt	exact, 1 rows: clean
+case 0106 FrameworkReference	not exact
+case 0106 GlobalPackageReference	exact, 0 rows
+case 0106 Helper	exact, 0 rows
+case 0106 Known	exact, 0 rows
+case 0106 PackageReference	not exact
+case 0106 PackageVersion	exact, 1 rows: clean
+case 0106 ProjectReference	exact, 0 rows
+case 0106 Spelt	exact, 1 rows: clean
+case 0107 FrameworkReference	not exact
+case 0107 GlobalPackageReference	not exact
+case 0107 Helper	exact, 0 rows
+case 0107 Known	exact, 0 rows
+case 0107 PackageReference	not exact
+case 0107 PackageVersion	exact, 0 rows
+case 0107 ProjectReference	not exact
+case 0107 Spelt	exact, 1 rows: clean
+case 0108 FrameworkReference	exact, 0 rows
+case 0108 GlobalPackageReference	exact, 0 rows
+case 0108 Helper	exact, 0 rows
+case 0108 Known	exact, 0 rows
+case 0108 PackageReference	exact, 0 rows
+case 0108 PackageVersion	exact, 0 rows
+case 0108 ProjectReference	exact, 0 rows
+case 0108 Spelt	exact, 1 rows: clean
+case 0109 FrameworkReference	not exact
+case 0109 GlobalPackageReference	not exact
+case 0109 Helper	exact, 0 rows
+case 0109 Known	exact, 0 rows
+case 0109 PackageReference	not exact
+case 0109 PackageVersion	exact, 0 rows
+case 0109 ProjectReference	exact, 0 rows
+case 0109 Spelt	exact, 1 rows: clean
+case 0110 FrameworkReference	not exact
+case 0110 GlobalPackageReference	exact, 0 rows
+case 0110 Helper	exact, 0 rows
+case 0110 Known	exact, 0 rows
+case 0110 PackageReference	not exact
+case 0110 PackageVersion	exact, 0 rows
+case 0110 ProjectReference	exact, 0 rows
+case 0110 Spelt	exact, 1 rows: clean
+case 0111 FrameworkReference	not exact
+case 0111 GlobalPackageReference	not exact
+case 0111 Helper	not exact
+case 0111 Known	not exact
+case 0111 PackageReference	not exact
+case 0111 PackageVersion	not exact
+case 0111 ProjectReference	exact, 0 rows
+case 0111 Spelt	exact, 1 rows: clean
+case 0112 FrameworkReference	not exact
+case 0112 GlobalPackageReference	not exact
+case 0112 Helper	exact, 0 rows
+case 0112 Known	exact, 2 rows: clean | unknown flavor
+case 0112 PackageReference	not exact
+case 0112 PackageVersion	not exact
+case 0112 ProjectReference	not exact
+case 0112 Spelt	exact, 1 rows: clean
+case 0113 FrameworkReference	not exact
+case 0113 GlobalPackageReference	not exact
+case 0113 Helper	exact, 0 rows
+case 0113 Known	exact, 0 rows
+case 0113 PackageReference	not exact
+case 0113 PackageVersion	exact, 0 rows
+case 0113 ProjectReference	exact, 0 rows
+case 0113 Spelt	exact, 1 rows: clean
+case 0114 FrameworkReference	exact, 0 rows
+case 0114 GlobalPackageReference	exact, 0 rows
+case 0114 Helper	exact, 0 rows
+case 0114 Known	not exact
+case 0114 PackageReference	exact, 1 rows: clean
+case 0114 PackageVersion	exact, 0 rows
+case 0114 ProjectReference	not exact
+case 0114 Spelt	exact, 1 rows: clean
+case 0115 FrameworkReference	exact, 1 rows: unknown xmlns
+case 0115 GlobalPackageReference	exact, 0 rows
+case 0115 Helper	exact, 1 rows: clean
+case 0115 Known	exact, 0 rows
+case 0115 PackageReference	exact, 0 rows
+case 0115 PackageVersion	exact, 0 rows
+case 0115 ProjectReference	not exact
+case 0115 Spelt	exact, 1 rows: clean
+case 0116 FrameworkReference	not exact
+case 0116 GlobalPackageReference	not exact
+case 0116 Helper	not exact
+case 0116 Known	not exact
+case 0116 PackageReference	not exact
+case 0116 PackageVersion	not exact
+case 0116 ProjectReference	not exact
+case 0116 Spelt	not exact
+case 0117 FrameworkReference	not exact
+case 0117 GlobalPackageReference	not exact
+case 0117 Helper	not exact
+case 0117 Known	not exact
+case 0117 PackageReference	not exact
+case 0117 PackageVersion	not exact
+case 0117 ProjectReference	not exact
+case 0117 Spelt	not exact
+case 0118 FrameworkReference	exact, 0 rows
+case 0118 GlobalPackageReference	exact, 0 rows
+case 0118 Helper	exact, 1 rows: clean
+case 0118 Known	exact, 0 rows
+case 0118 PackageReference	exact, 0 rows
+case 0118 PackageVersion	exact, 0 rows
+case 0118 ProjectReference	exact, 0 rows
+case 0118 Spelt	exact, 1 rows: clean
+case 0119 FrameworkReference	not exact
+case 0119 GlobalPackageReference	exact, 0 rows
+case 0119 Helper	exact, 0 rows
+case 0119 Known	exact, 0 rows
+case 0119 PackageReference	not exact
+case 0119 PackageVersion	exact, 0 rows
+case 0119 ProjectReference	exact, 1 rows: unknown flavor
+case 0119 Spelt	exact, 1 rows: clean
+case 0120 FrameworkReference	not exact
+case 0120 GlobalPackageReference	not exact
+case 0120 Helper	not exact
+case 0120 Known	not exact
+case 0120 PackageReference	not exact
+case 0120 PackageVersion	not exact
+case 0120 ProjectReference	not exact
+case 0120 Spelt	not exact
+case 0121 FrameworkReference	not exact
+case 0121 GlobalPackageReference	exact, 0 rows
+case 0121 Helper	exact, 0 rows
+case 0121 Known	exact, 0 rows
+case 0121 PackageReference	not exact
+case 0121 PackageVersion	exact, 0 rows
+case 0121 ProjectReference	not exact
+case 0121 Spelt	exact, 1 rows: clean
+case 0122 FrameworkReference	not exact
+case 0122 GlobalPackageReference	not exact
+case 0122 Helper	not exact
+case 0122 Known	not exact
+case 0122 PackageReference	not exact
+case 0122 PackageVersion	not exact
+case 0122 ProjectReference	not exact
+case 0122 Spelt	not exact
+case 0123 FrameworkReference	not exact
+case 0123 GlobalPackageReference	exact, 0 rows
+case 0123 Helper	exact, 1 rows: clean
+case 0123 Known	not exact
+case 0123 PackageReference	not exact
+case 0123 PackageVersion	exact, 0 rows
+case 0123 ProjectReference	exact, 0 rows
+case 0123 Spelt	exact, 1 rows: clean
+case 0124 FrameworkReference	exact, 0 rows
+case 0124 GlobalPackageReference	exact, 0 rows
+case 0124 Helper	exact, 1 rows: unknown version
+case 0124 Known	exact, 0 rows
+case 0124 PackageReference	exact, 1 rows: unknown flavor
+case 0124 PackageVersion	exact, 0 rows
+case 0124 ProjectReference	exact, 0 rows
+case 0124 Spelt	exact, 1 rows: clean
+case 0125 FrameworkReference	exact, 0 rows
+case 0125 GlobalPackageReference	exact, 0 rows
+case 0125 Helper	exact, 0 rows
+case 0125 Known	exact, 0 rows
+case 0125 PackageReference	exact, 1 rows: unknown pack
+case 0125 PackageVersion	exact, 0 rows
+case 0125 ProjectReference	exact, 0 rows
+case 0125 Spelt	exact, 1 rows: clean
+case 0126 FrameworkReference	not exact
+case 0126 GlobalPackageReference	exact, 0 rows
+case 0126 Helper	exact, 1 rows: clean
+case 0126 Known	exact, 1 rows: clean
+case 0126 PackageReference	not exact
+case 0126 PackageVersion	exact, 0 rows
+case 0126 ProjectReference	exact, 0 rows
+case 0126 Spelt	exact, 1 rows: clean
+case 0127 FrameworkReference	not exact
+case 0127 GlobalPackageReference	exact, 0 rows
+case 0127 Helper	not exact
+case 0127 Known	exact, 0 rows
+case 0127 PackageReference	not exact
+case 0127 PackageVersion	not exact
+case 0127 ProjectReference	exact, 1 rows: clean
+case 0127 Spelt	exact, 1 rows: clean
+case 0128 FrameworkReference	not exact
+case 0128 GlobalPackageReference	exact, 0 rows
+case 0128 Helper	exact, 0 rows
+case 0128 Known	exact, 0 rows
+case 0128 PackageReference	not exact
+case 0128 PackageVersion	exact, 1 rows: unknown flavor pack
+case 0128 ProjectReference	exact, 1 rows: clean
+case 0128 Spelt	exact, 1 rows: clean
+case 0129 FrameworkReference	not exact
+case 0129 GlobalPackageReference	exact, 0 rows
+case 0129 Helper	exact, 1 rows: clean
+case 0129 Known	exact, 0 rows
+case 0129 PackageReference	not exact
+case 0129 PackageVersion	not exact
+case 0129 ProjectReference	not exact
+case 0129 Spelt	exact, 1 rows: clean
+case 0130 FrameworkReference	not exact
+case 0130 GlobalPackageReference	exact, 0 rows
+case 0130 Helper	not exact
+case 0130 Known	not exact
+case 0130 PackageReference	not exact
+case 0130 PackageVersion	exact, 0 rows
+case 0130 ProjectReference	exact, 1 rows: clean
+case 0130 Spelt	exact, 1 rows: clean
+case 0131 FrameworkReference	not exact
+case 0131 GlobalPackageReference	not exact
+case 0131 Helper	exact, 0 rows
+case 0131 Known	exact, 0 rows
+case 0131 PackageReference	not exact
+case 0131 PackageVersion	not exact
+case 0131 ProjectReference	not exact
+case 0131 Spelt	exact, 1 rows: clean
+case 0132 FrameworkReference	not exact
+case 0132 GlobalPackageReference	not exact
+case 0132 Helper	not exact
+case 0132 Known	not exact
+case 0132 PackageReference	not exact
+case 0132 PackageVersion	not exact
+case 0132 ProjectReference	not exact
+case 0132 Spelt	not exact
+case 0133 FrameworkReference	exact, 0 rows
+case 0133 GlobalPackageReference	exact, 0 rows
+case 0133 Helper	not exact
+case 0133 Known	exact, 1 rows: unknown flavor
+case 0133 PackageReference	exact, 0 rows
+case 0133 PackageVersion	exact, 0 rows
+case 0133 ProjectReference	not exact
+case 0133 Spelt	exact, 1 rows: clean
+case 0134 FrameworkReference	not exact
+case 0134 GlobalPackageReference	not exact
+case 0134 Helper	not exact
+case 0134 Known	not exact
+case 0134 PackageReference	not exact
+case 0134 PackageVersion	not exact
+case 0134 ProjectReference	not exact
+case 0134 Spelt	not exact
+case 0135 FrameworkReference	not exact
+case 0135 GlobalPackageReference	not exact
+case 0135 Helper	exact, 1 rows: clean
+case 0135 Known	exact, 0 rows
+case 0135 PackageReference	not exact
+case 0135 PackageVersion	not exact
+case 0135 ProjectReference	exact, 0 rows
+case 0135 Spelt	exact, 1 rows: clean
+case 0136 FrameworkReference	exact, 0 rows
+case 0136 GlobalPackageReference	exact, 0 rows
+case 0136 Helper	exact, 1 rows: unknown version
+case 0136 Known	exact, 0 rows
+case 0136 PackageReference	exact, 0 rows
+case 0136 PackageVersion	exact, 0 rows
+case 0136 ProjectReference	not exact
+case 0136 Spelt	exact, 1 rows: clean
+case 0137 FrameworkReference	not exact
+case 0137 GlobalPackageReference	not exact
+case 0137 Helper	exact, 1 rows: clean
+case 0137 Known	exact, 1 rows: clean
+case 0137 PackageReference	not exact
+case 0137 PackageVersion	not exact
+case 0137 ProjectReference	exact, 0 rows
+case 0137 Spelt	exact, 1 rows: clean
+case 0138 FrameworkReference	exact, 0 rows
+case 0138 GlobalPackageReference	exact, 0 rows
+case 0138 Helper	exact, 1 rows: clean
+case 0138 Known	exact, 0 rows
+case 0138 PackageReference	exact, 0 rows
+case 0138 PackageVersion	exact, 0 rows
+case 0138 ProjectReference	not exact
+case 0138 Spelt	exact, 1 rows: clean
+case 0139 FrameworkReference	not exact
+case 0139 GlobalPackageReference	exact, 0 rows
+case 0139 Helper	exact, 0 rows
+case 0139 Known	exact, 0 rows
+case 0139 PackageReference	not exact
+case 0139 PackageVersion	exact, 0 rows
+case 0139 ProjectReference	exact, 0 rows
+case 0139 Spelt	exact, 1 rows: clean
+case 0140 FrameworkReference	not exact
+case 0140 GlobalPackageReference	not exact
+case 0140 Helper	not exact
+case 0140 Known	not exact
+case 0140 PackageReference	not exact
+case 0140 PackageVersion	not exact
+case 0140 ProjectReference	not exact
+case 0140 Spelt	not exact
+case 0141 FrameworkReference	not exact
+case 0141 GlobalPackageReference	not exact
+case 0141 Helper	exact, 0 rows
+case 0141 Known	exact, 0 rows
+case 0141 PackageReference	not exact
+case 0141 PackageVersion	not exact
+case 0141 ProjectReference	exact, 0 rows
+case 0141 Spelt	exact, 1 rows: clean
+case 0142 FrameworkReference	not exact
+case 0142 GlobalPackageReference	exact, 0 rows
+case 0142 Helper	not exact
+case 0142 Known	exact, 2 rows: unknown flavor | unknown flavor
+case 0142 PackageReference	not exact
+case 0142 PackageVersion	exact, 0 rows
+case 0142 ProjectReference	exact, 0 rows
+case 0142 Spelt	exact, 1 rows: clean
+case 0143 FrameworkReference	not exact
+case 0143 GlobalPackageReference	exact, 0 rows
+case 0143 Helper	exact, 0 rows
+case 0143 Known	not exact
+case 0143 PackageReference	not exact
+case 0143 PackageVersion	exact, 0 rows
+case 0143 ProjectReference	not exact
+case 0143 Spelt	exact, 1 rows: clean
+case 0144 FrameworkReference	not exact
+case 0144 GlobalPackageReference	not exact
+case 0144 Helper	exact, 1 rows: clean
+case 0144 Known	exact, 2 rows: unknown flavor pack | unknown flavor pack
+case 0144 PackageReference	not exact
+case 0144 PackageVersion	exact, 0 rows
+case 0144 ProjectReference	exact, 1 rows: clean
+case 0144 Spelt	exact, 1 rows: clean
+case 0145 FrameworkReference	exact, 0 rows
+case 0145 GlobalPackageReference	exact, 0 rows
+case 0145 Helper	exact, 0 rows
+case 0145 Known	exact, 2 rows: unknown flavor | unknown flavor
+case 0145 PackageReference	exact, 0 rows
+case 0145 PackageVersion	exact, 0 rows
+case 0145 ProjectReference	exact, 0 rows
+case 0145 Spelt	exact, 1 rows: clean
+case 0146 FrameworkReference	not exact
+case 0146 GlobalPackageReference	exact, 0 rows
+case 0146 Helper	exact, 0 rows
+case 0146 Known	exact, 1 rows: clean
+case 0146 PackageReference	not exact
+case 0146 PackageVersion	exact, 0 rows
+case 0146 ProjectReference	exact, 3 rows: unknown flavor | unknown flavor | unknown flavor
+case 0146 Spelt	exact, 1 rows: clean
+case 0147 FrameworkReference	not exact
+case 0147 GlobalPackageReference	not exact
+case 0147 Helper	exact, 0 rows
+case 0147 Known	exact, 0 rows
+case 0147 PackageReference	not exact
+case 0147 PackageVersion	exact, 0 rows
+case 0147 ProjectReference	exact, 1 rows: clean
+case 0147 Spelt	exact, 1 rows: clean
+case 0148 FrameworkReference	not exact
+case 0148 GlobalPackageReference	exact, 2 rows: clean | clean
+case 0148 Helper	exact, 0 rows
+case 0148 Known	exact, 1 rows: unknown flavor
+case 0148 PackageReference	not exact
+case 0148 PackageVersion	exact, 0 rows
+case 0148 ProjectReference	exact, 0 rows
+case 0148 Spelt	exact, 1 rows: clean
+case 0149 FrameworkReference	not exact
+case 0149 GlobalPackageReference	not exact
+case 0149 Helper	exact, 1 rows: unknown flavor version
+case 0149 Known	exact, 0 rows
+case 0149 PackageReference	not exact
+case 0149 PackageVersion	exact, 0 rows
+case 0149 ProjectReference	exact, 0 rows
+case 0149 Spelt	exact, 1 rows: clean
+case 0150 FrameworkReference	not exact
+case 0150 GlobalPackageReference	not exact
+case 0150 Helper	exact, 0 rows
+case 0150 Known	exact, 2 rows: clean | clean
+case 0150 PackageReference	not exact
+case 0150 PackageVersion	not exact
+case 0150 ProjectReference	exact, 0 rows
+case 0150 Spelt	exact, 1 rows: clean
+case 0151 FrameworkReference	not exact
+case 0151 GlobalPackageReference	not exact
+case 0151 Helper	not exact
+case 0151 Known	not exact
+case 0151 PackageReference	not exact
+case 0151 PackageVersion	not exact
+case 0151 ProjectReference	not exact
+case 0151 Spelt	not exact
+case 0152 FrameworkReference	not exact
+case 0152 GlobalPackageReference	not exact
+case 0152 Helper	exact, 1 rows: clean
+case 0152 Known	exact, 0 rows
+case 0152 PackageReference	not exact
+case 0152 PackageVersion	exact, 0 rows
+case 0152 ProjectReference	exact, 0 rows
+case 0152 Spelt	exact, 1 rows: clean
+case 0153 FrameworkReference	not exact
+case 0153 GlobalPackageReference	not exact
+case 0153 Helper	exact, 0 rows
+case 0153 Known	exact, 0 rows
+case 0153 PackageReference	not exact
+case 0153 PackageVersion	exact, 0 rows
+case 0153 ProjectReference	exact, 0 rows
+case 0153 Spelt	exact, 1 rows: clean
+case 0154 FrameworkReference	not exact
+case 0154 GlobalPackageReference	not exact
+case 0154 Helper	exact, 1 rows: unknown pack
+case 0154 Known	exact, 0 rows
+case 0154 PackageReference	not exact
+case 0154 PackageVersion	exact, 0 rows
+case 0154 ProjectReference	exact, 0 rows
+case 0154 Spelt	exact, 1 rows: clean
+case 0155 FrameworkReference	not exact
+case 0155 GlobalPackageReference	exact, 0 rows
+case 0155 Helper	exact, 0 rows
+case 0155 Known	exact, 0 rows
+case 0155 PackageReference	not exact
+case 0155 PackageVersion	exact, 0 rows
+case 0155 ProjectReference	exact, 1 rows: unknown version xmlns
+case 0155 Spelt	exact, 1 rows: clean
+case 0156 FrameworkReference	not exact
+case 0156 GlobalPackageReference	exact, 0 rows
+case 0156 Helper	exact, 0 rows
+case 0156 Known	exact, 0 rows
+case 0156 PackageReference	not exact
+case 0156 PackageVersion	exact, 0 rows
+case 0156 ProjectReference	not exact
+case 0156 Spelt	exact, 1 rows: clean
+case 0157 FrameworkReference	not exact
+case 0157 GlobalPackageReference	exact, 0 rows
+case 0157 Helper	exact, 1 rows: unknown pack
+case 0157 Known	not exact
+case 0157 PackageReference	not exact
+case 0157 PackageVersion	exact, 0 rows
+case 0157 ProjectReference	exact, 0 rows
+case 0157 Spelt	exact, 1 rows: clean
+case 0158 FrameworkReference	not exact
+case 0158 GlobalPackageReference	exact, 0 rows
+case 0158 Helper	not exact
+case 0158 Known	exact, 1 rows: clean
+case 0158 PackageReference	not exact
+case 0158 PackageVersion	not exact
+case 0158 ProjectReference	exact, 3 rows: clean | clean | clean
+case 0158 Spelt	exact, 1 rows: clean
+case 0159 FrameworkReference	not exact
+case 0159 GlobalPackageReference	exact, 0 rows
+case 0159 Helper	exact, 0 rows
+case 0159 Known	exact, 1 rows: unknown pack
+case 0159 PackageReference	not exact
+case 0159 PackageVersion	exact, 0 rows
+case 0159 ProjectReference	exact, 1 rows: clean
+case 0159 Spelt	exact, 1 rows: clean
+case 0160 FrameworkReference	not exact
+case 0160 GlobalPackageReference	not exact
+case 0160 Helper	exact, 0 rows
+case 0160 Known	exact, 1 rows: unknown pack version
+case 0160 PackageReference	not exact
+case 0160 PackageVersion	not exact
+case 0160 ProjectReference	exact, 0 rows
+case 0160 Spelt	exact, 1 rows: clean
+case 0161 FrameworkReference	exact, 2 rows: unknown pack | unknown pack
+case 0161 GlobalPackageReference	exact, 0 rows
+case 0161 Helper	exact, 0 rows
+case 0161 Known	exact, 0 rows
+case 0161 PackageReference	exact, 1 rows: clean
+case 0161 PackageVersion	exact, 0 rows
+case 0161 ProjectReference	exact, 2 rows: clean | unknown flavor xmlns
+case 0161 Spelt	exact, 1 rows: clean
+case 0162 FrameworkReference	exact, 0 rows
+case 0162 GlobalPackageReference	exact, 0 rows
+case 0162 Helper	exact, 0 rows
+case 0162 Known	exact, 1 rows: unknown flavor xmlns
+case 0162 PackageReference	exact, 0 rows
+case 0162 PackageVersion	exact, 0 rows
+case 0162 ProjectReference	exact, 1 rows: clean
+case 0162 Spelt	exact, 1 rows: clean
+case 0163 FrameworkReference	not exact
+case 0163 GlobalPackageReference	exact, 0 rows
+case 0163 Helper	exact, 0 rows
+case 0163 Known	exact, 1 rows: unknown xmlns
+case 0163 PackageReference	not exact
+case 0163 PackageVersion	exact, 0 rows
+case 0163 ProjectReference	exact, 1 rows: clean
+case 0163 Spelt	exact, 1 rows: clean
+case 0164 FrameworkReference	exact, 0 rows
+case 0164 GlobalPackageReference	exact, 0 rows
+case 0164 Helper	exact, 0 rows
+case 0164 Known	not exact
+case 0164 PackageReference	exact, 0 rows
+case 0164 PackageVersion	exact, 0 rows
+case 0164 ProjectReference	exact, 0 rows
+case 0164 Spelt	exact, 1 rows: clean
+case 0165 FrameworkReference	exact, 0 rows
+case 0165 GlobalPackageReference	exact, 0 rows
+case 0165 Helper	not exact
+case 0165 Known	exact, 1 rows: unknown flavor version
+case 0165 PackageReference	exact, 0 rows
+case 0165 PackageVersion	exact, 0 rows
+case 0165 ProjectReference	exact, 0 rows
+case 0165 Spelt	exact, 1 rows: clean
+case 0166 FrameworkReference	not exact
+case 0166 GlobalPackageReference	exact, 1 rows: clean
+case 0166 Helper	exact, 0 rows
+case 0166 Known	not exact
+case 0166 PackageReference	not exact
+case 0166 PackageVersion	not exact
+case 0166 ProjectReference	not exact
+case 0166 Spelt	exact, 1 rows: clean
+case 0167 FrameworkReference	not exact
+case 0167 GlobalPackageReference	exact, 0 rows
+case 0167 Helper	exact, 0 rows
+case 0167 Known	exact, 0 rows
+case 0167 PackageReference	not exact
+case 0167 PackageVersion	exact, 0 rows
+case 0167 ProjectReference	exact, 1 rows: clean
+case 0167 Spelt	exact, 1 rows: clean
+case 0168 FrameworkReference	not exact
+case 0168 GlobalPackageReference	not exact
+case 0168 Helper	exact, 0 rows
+case 0168 Known	exact, 0 rows
+case 0168 PackageReference	not exact
+case 0168 PackageVersion	exact, 0 rows
+case 0168 ProjectReference	exact, 1 rows: clean
+case 0168 Spelt	exact, 1 rows: clean
+case 0169 FrameworkReference	not exact
+case 0169 GlobalPackageReference	not exact
+case 0169 Helper	not exact
+case 0169 Known	exact, 0 rows
+case 0169 PackageReference	not exact
+case 0169 PackageVersion	not exact
+case 0169 ProjectReference	exact, 0 rows
+case 0169 Spelt	exact, 1 rows: clean
+case 0170 FrameworkReference	exact, 0 rows
+case 0170 GlobalPackageReference	exact, 0 rows
+case 0170 Helper	not exact
+case 0170 Known	exact, 0 rows
+case 0170 PackageReference	exact, 0 rows
+case 0170 PackageVersion	exact, 0 rows
+case 0170 ProjectReference	exact, 1 rows: clean
+case 0170 Spelt	exact, 1 rows: clean
+case 0171 FrameworkReference	exact, 0 rows
+case 0171 GlobalPackageReference	exact, 0 rows
+case 0171 Helper	exact, 1 rows: clean
+case 0171 Known	not exact
+case 0171 PackageReference	exact, 0 rows
+case 0171 PackageVersion	exact, 0 rows
+case 0171 ProjectReference	exact, 1 rows: clean
+case 0171 Spelt	exact, 1 rows: clean
+case 0172 FrameworkReference	not exact
+case 0172 GlobalPackageReference	exact, 1 rows: clean
+case 0172 Helper	not exact
+case 0172 Known	exact, 0 rows
+case 0172 PackageReference	not exact
+case 0172 PackageVersion	exact, 0 rows
+case 0172 ProjectReference	exact, 1 rows: unknown pack
+case 0172 Spelt	exact, 1 rows: clean
+case 0173 FrameworkReference	not exact
+case 0173 GlobalPackageReference	not exact
+case 0173 Helper	exact, 0 rows
+case 0173 Known	exact, 0 rows
+case 0173 PackageReference	not exact
+case 0173 PackageVersion	not exact
+case 0173 ProjectReference	exact, 0 rows
+case 0173 Spelt	exact, 1 rows: clean
+case 0174 FrameworkReference	not exact
+case 0174 GlobalPackageReference	exact, 0 rows
+case 0174 Helper	exact, 0 rows
+case 0174 Known	exact, 0 rows
+case 0174 PackageReference	not exact
+case 0174 PackageVersion	not exact
+case 0174 ProjectReference	exact, 0 rows
+case 0174 Spelt	exact, 1 rows: clean
+case 0175 FrameworkReference	not exact
+case 0175 GlobalPackageReference	not exact
+case 0175 Helper	exact, 0 rows
+case 0175 Known	exact, 0 rows
+case 0175 PackageReference	not exact
+case 0175 PackageVersion	not exact
+case 0175 ProjectReference	exact, 1 rows: clean
+case 0175 Spelt	exact, 1 rows: clean
+case 0176 FrameworkReference	not exact
+case 0176 GlobalPackageReference	not exact
+case 0176 Helper	not exact
+case 0176 Known	not exact
+case 0176 PackageReference	not exact
+case 0176 PackageVersion	not exact
+case 0176 ProjectReference	not exact
+case 0176 Spelt	not exact
+case 0177 FrameworkReference	not exact
+case 0177 GlobalPackageReference	not exact
+case 0177 Helper	exact, 0 rows
+case 0177 Known	exact, 0 rows
+case 0177 PackageReference	not exact
+case 0177 PackageVersion	exact, 0 rows
+case 0177 ProjectReference	not exact
+case 0177 Spelt	exact, 1 rows: clean
+case 0178 FrameworkReference	not exact
+case 0178 GlobalPackageReference	not exact
+case 0178 Helper	exact, 0 rows
+case 0178 Known	exact, 0 rows
+case 0178 PackageReference	not exact
+case 0178 PackageVersion	not exact
+case 0178 ProjectReference	exact, 1 rows: clean
+case 0178 Spelt	exact, 1 rows: clean
+case 0179 FrameworkReference	not exact
+case 0179 GlobalPackageReference	not exact
+case 0179 Helper	not exact
+case 0179 Known	not exact
+case 0179 PackageReference	not exact
+case 0179 PackageVersion	not exact
+case 0179 ProjectReference	not exact
+case 0179 Spelt	not exact
+case 0180 FrameworkReference	not exact
+case 0180 GlobalPackageReference	not exact
+case 0180 Helper	not exact
+case 0180 Known	not exact
+case 0180 PackageReference	not exact
+case 0180 PackageVersion	not exact
+case 0180 ProjectReference	not exact
+case 0180 Spelt	not exact
+case 0181 FrameworkReference	not exact
+case 0181 GlobalPackageReference	exact, 0 rows
+case 0181 Helper	exact, 0 rows
+case 0181 Known	exact, 0 rows
+case 0181 PackageReference	not exact
+case 0181 PackageVersion	exact, 0 rows
+case 0181 ProjectReference	exact, 1 rows: unknown xmlns
+case 0181 Spelt	exact, 1 rows: clean
+case 0182 FrameworkReference	not exact
+case 0182 GlobalPackageReference	exact, 0 rows
+case 0182 Helper	not exact
+case 0182 Known	exact, 0 rows
+case 0182 PackageReference	not exact
+case 0182 PackageVersion	exact, 0 rows
+case 0182 ProjectReference	exact, 0 rows
+case 0182 Spelt	exact, 1 rows: clean
+case 0183 FrameworkReference	not exact
+case 0183 GlobalPackageReference	not exact
+case 0183 Helper	not exact
+case 0183 Known	not exact
+case 0183 PackageReference	not exact
+case 0183 PackageVersion	not exact
+case 0183 ProjectReference	not exact
+case 0183 Spelt	not exact
+case 0184 FrameworkReference	not exact
+case 0184 GlobalPackageReference	exact, 0 rows
+case 0184 Helper	exact, 2 rows: unknown pack | unknown pack version
+case 0184 Known	exact, 0 rows
+case 0184 PackageReference	not exact
+case 0184 PackageVersion	not exact
+case 0184 ProjectReference	exact, 0 rows
+case 0184 Spelt	exact, 1 rows: clean
+case 0185 FrameworkReference	not exact
+case 0185 GlobalPackageReference	exact, 1 rows: clean
+case 0185 Helper	exact, 0 rows
+case 0185 Known	exact, 0 rows
+case 0185 PackageReference	not exact
+case 0185 PackageVersion	exact, 0 rows
+case 0185 ProjectReference	not exact
+case 0185 Spelt	exact, 1 rows: clean
+case 0186 FrameworkReference	not exact
+case 0186 GlobalPackageReference	exact, 0 rows
+case 0186 Helper	exact, 1 rows: clean
+case 0186 Known	exact, 0 rows
+case 0186 PackageReference	not exact
+case 0186 PackageVersion	not exact
+case 0186 ProjectReference	exact, 1 rows: clean
+case 0186 Spelt	exact, 1 rows: clean
+case 0187 FrameworkReference	not exact
+case 0187 GlobalPackageReference	not exact
+case 0187 Helper	not exact
+case 0187 Known	not exact
+case 0187 PackageReference	not exact
+case 0187 PackageVersion	not exact
+case 0187 ProjectReference	not exact
+case 0187 Spelt	not exact
+case 0188 FrameworkReference	exact, 0 rows
+case 0188 GlobalPackageReference	exact, 0 rows
+case 0188 Helper	exact, 0 rows
+case 0188 Known	not exact
+case 0188 PackageReference	exact, 0 rows
+case 0188 PackageVersion	exact, 0 rows
+case 0188 ProjectReference	exact, 1 rows: clean
+case 0188 Spelt	exact, 1 rows: clean
+case 0189 FrameworkReference	not exact
+case 0189 GlobalPackageReference	exact, 0 rows
+case 0189 Helper	exact, 0 rows
+case 0189 Known	exact, 0 rows
+case 0189 PackageReference	not exact
+case 0189 PackageVersion	exact, 0 rows
+case 0189 ProjectReference	exact, 0 rows
+case 0189 Spelt	exact, 1 rows: clean
+case 0190 FrameworkReference	not exact
+case 0190 GlobalPackageReference	not exact
+case 0190 Helper	exact, 0 rows
+case 0190 Known	not exact
+case 0190 PackageReference	not exact
+case 0190 PackageVersion	exact, 3 rows: clean | clean | unknown pack
+case 0190 ProjectReference	not exact
+case 0190 Spelt	exact, 1 rows: clean
+case 0191 FrameworkReference	not exact
+case 0191 GlobalPackageReference	exact, 0 rows
+case 0191 Helper	exact, 0 rows
+case 0191 Known	exact, 0 rows
+case 0191 PackageReference	not exact
+case 0191 PackageVersion	exact, 0 rows
+case 0191 ProjectReference	exact, 0 rows
+case 0191 Spelt	exact, 1 rows: clean
+case 0192 FrameworkReference	not exact
+case 0192 GlobalPackageReference	not exact
+case 0192 Helper	exact, 0 rows
+case 0192 Known	exact, 0 rows
+case 0192 PackageReference	not exact
+case 0192 PackageVersion	not exact
+case 0192 ProjectReference	not exact
+case 0192 Spelt	exact, 1 rows: clean
+case 0193 FrameworkReference	not exact
+case 0193 GlobalPackageReference	not exact
+case 0193 Helper	not exact
+case 0193 Known	not exact
+case 0193 PackageReference	not exact
+case 0193 PackageVersion	not exact
+case 0193 ProjectReference	not exact
+case 0193 Spelt	not exact
+case 0194 FrameworkReference	not exact
+case 0194 GlobalPackageReference	exact, 0 rows
+case 0194 Helper	exact, 0 rows
+case 0194 Known	exact, 0 rows
+case 0194 PackageReference	not exact
+case 0194 PackageVersion	exact, 0 rows
+case 0194 ProjectReference	exact, 1 rows: clean
+case 0194 Spelt	exact, 1 rows: clean
+case 0195 FrameworkReference	not exact
+case 0195 GlobalPackageReference	not exact
+case 0195 Helper	exact, 0 rows
+case 0195 Known	exact, 0 rows
+case 0195 PackageReference	not exact
+case 0195 PackageVersion	not exact
+case 0195 ProjectReference	exact, 1 rows: clean
+case 0195 Spelt	exact, 1 rows: clean
+case 0196 FrameworkReference	exact, 0 rows
+case 0196 GlobalPackageReference	exact, 0 rows
+case 0196 Helper	exact, 2 rows: clean | unknown flavor version
+case 0196 Known	exact, 0 rows
+case 0196 PackageReference	exact, 0 rows
+case 0196 PackageVersion	exact, 0 rows
+case 0196 ProjectReference	exact, 0 rows
+case 0196 Spelt	exact, 1 rows: clean
+case 0197 FrameworkReference	exact, 0 rows
+case 0197 GlobalPackageReference	exact, 0 rows
+case 0197 Helper	exact, 0 rows
+case 0197 Known	exact, 2 rows: unknown pack version | clean
+case 0197 PackageReference	exact, 0 rows
+case 0197 PackageVersion	exact, 0 rows
+case 0197 ProjectReference	exact, 1 rows: unknown flavor version
+case 0197 Spelt	exact, 1 rows: clean
+case 0198 FrameworkReference	not exact
+case 0198 GlobalPackageReference	exact, 3 rows: unknown version | clean | clean
+case 0198 Helper	exact, 2 rows: clean | clean
+case 0198 Known	exact, 0 rows
+case 0198 PackageReference	not exact
+case 0198 PackageVersion	exact, 0 rows
+case 0198 ProjectReference	exact, 1 rows: clean
+case 0198 Spelt	exact, 1 rows: clean
+case 0199 FrameworkReference	not exact
+case 0199 GlobalPackageReference	not exact
+case 0199 Helper	not exact
+case 0199 Known	not exact
+case 0199 PackageReference	not exact
+case 0199 PackageVersion	not exact
+case 0199 ProjectReference	not exact
+case 0199 Spelt	not exact
+case 0200 FrameworkReference	not exact
+case 0200 GlobalPackageReference	not exact
+case 0200 Helper	exact, 2 rows: clean | unknown flavor
+case 0200 Known	exact, 0 rows
+case 0200 PackageReference	not exact
+case 0200 PackageVersion	not exact
+case 0200 ProjectReference	not exact
+case 0200 Spelt	exact, 1 rows: clean
+case 0201 FrameworkReference	exact, 0 rows
+case 0201 GlobalPackageReference	exact, 0 rows
+case 0201 Helper	exact, 0 rows
+case 0201 Known	exact, 0 rows
+case 0201 PackageReference	exact, 1 rows: unknown flavor
+case 0201 PackageVersion	exact, 0 rows
+case 0201 ProjectReference	not exact
+case 0201 Spelt	exact, 1 rows: clean
+case 0202 FrameworkReference	not exact
+case 0202 GlobalPackageReference	exact, 0 rows
+case 0202 Helper	exact, 0 rows
+case 0202 Known	exact, 0 rows
+case 0202 PackageReference	not exact
+case 0202 PackageVersion	not exact
+case 0202 ProjectReference	exact, 1 rows: clean
+case 0202 Spelt	exact, 1 rows: clean
+case 0203 FrameworkReference	not exact
+case 0203 GlobalPackageReference	not exact
+case 0203 Helper	exact, 1 rows: clean
+case 0203 Known	exact, 0 rows
+case 0203 PackageReference	not exact
+case 0203 PackageVersion	not exact
+case 0203 ProjectReference	exact, 1 rows: clean
+case 0203 Spelt	exact, 1 rows: clean
+case 0204 FrameworkReference	not exact
+case 0204 GlobalPackageReference	exact, 0 rows
+case 0204 Helper	exact, 0 rows
+case 0204 Known	exact, 0 rows
+case 0204 PackageReference	not exact
+case 0204 PackageVersion	not exact
+case 0204 ProjectReference	exact, 0 rows
+case 0204 Spelt	exact, 1 rows: clean
+case 0205 FrameworkReference	not exact
+case 0205 GlobalPackageReference	exact, 0 rows
+case 0205 Helper	exact, 0 rows
+case 0205 Known	exact, 0 rows
+case 0205 PackageReference	not exact
+case 0205 PackageVersion	exact, 0 rows
+case 0205 ProjectReference	not exact
+case 0205 Spelt	exact, 1 rows: clean
+case 0206 FrameworkReference	not exact
+case 0206 GlobalPackageReference	not exact
+case 0206 Helper	exact, 0 rows
+case 0206 Known	exact, 0 rows
+case 0206 PackageReference	not exact
+case 0206 PackageVersion	not exact
+case 0206 ProjectReference	not exact
+case 0206 Spelt	exact, 1 rows: clean
+case 0207 FrameworkReference	not exact
+case 0207 GlobalPackageReference	not exact
+case 0207 Helper	not exact
+case 0207 Known	not exact
+case 0207 PackageReference	not exact
+case 0207 PackageVersion	not exact
+case 0207 ProjectReference	not exact
+case 0207 Spelt	not exact
+case 0208 FrameworkReference	not exact
+case 0208 GlobalPackageReference	exact, 0 rows
+case 0208 Helper	exact, 0 rows
+case 0208 Known	exact, 0 rows
+case 0208 PackageReference	not exact
+case 0208 PackageVersion	not exact
+case 0208 ProjectReference	exact, 1 rows: clean
+case 0208 Spelt	exact, 1 rows: clean
+case 0209 FrameworkReference	not exact
+case 0209 GlobalPackageReference	not exact
+case 0209 Helper	exact, 0 rows
+case 0209 Known	exact, 0 rows
+case 0209 PackageReference	not exact
+case 0209 PackageVersion	exact, 1 rows: clean
+case 0209 ProjectReference	exact, 0 rows
+case 0209 Spelt	exact, 1 rows: clean
+case 0210 FrameworkReference	not exact
+case 0210 GlobalPackageReference	exact, 0 rows
+case 0210 Helper	exact, 0 rows
+case 0210 Known	exact, 0 rows
+case 0210 PackageReference	not exact
+case 0210 PackageVersion	exact, 0 rows
+case 0210 ProjectReference	not exact
+case 0210 Spelt	exact, 1 rows: clean
+case 0211 FrameworkReference	not exact
+case 0211 GlobalPackageReference	not exact
+case 0211 Helper	exact, 0 rows
+case 0211 Known	exact, 0 rows
+case 0211 PackageReference	not exact
+case 0211 PackageVersion	not exact
+case 0211 ProjectReference	not exact
+case 0211 Spelt	exact, 1 rows: clean
+case 0212 FrameworkReference	exact, 0 rows
+case 0212 GlobalPackageReference	exact, 0 rows
+case 0212 Helper	exact, 0 rows
+case 0212 Known	exact, 1 rows: unknown excludeassets includeassets privateassets versionoverride, incomplete
+case 0212 PackageReference	exact, 2 rows: unknown flavor pack | unknown flavor pack
+case 0212 PackageVersion	exact, 0 rows
+case 0212 ProjectReference	exact, 1 rows: clean
+case 0212 Spelt	exact, 1 rows: clean
+case 0213 FrameworkReference	not exact
+case 0213 GlobalPackageReference	not exact
+case 0213 Helper	not exact
+case 0213 Known	not exact
+case 0213 PackageReference	not exact
+case 0213 PackageVersion	not exact
+case 0213 ProjectReference	not exact
+case 0213 Spelt	not exact
+case 0214 FrameworkReference	not exact
+case 0214 GlobalPackageReference	not exact
+case 0214 Helper	not exact
+case 0214 Known	not exact
+case 0214 PackageReference	not exact
+case 0214 PackageVersion	not exact
+case 0214 ProjectReference	not exact
+case 0214 Spelt	not exact
+case 0215 FrameworkReference	not exact
+case 0215 GlobalPackageReference	not exact
+case 0215 Helper	not exact
+case 0215 Known	not exact
+case 0215 PackageReference	not exact
+case 0215 PackageVersion	not exact
+case 0215 ProjectReference	not exact
+case 0215 Spelt	not exact
+case 0216 FrameworkReference	not exact
+case 0216 GlobalPackageReference	not exact
+case 0216 Helper	exact, 0 rows
+case 0216 Known	exact, 0 rows
+case 0216 PackageReference	not exact
+case 0216 PackageVersion	exact, 0 rows
+case 0216 ProjectReference	exact, 0 rows
+case 0216 Spelt	exact, 1 rows: clean
+case 0217 FrameworkReference	not exact
+case 0217 GlobalPackageReference	not exact
+case 0217 Helper	exact, 1 rows: clean
+case 0217 Known	exact, 0 rows
+case 0217 PackageReference	not exact
+case 0217 PackageVersion	exact, 0 rows
+case 0217 ProjectReference	exact, 0 rows
+case 0217 Spelt	exact, 1 rows: clean
+case 0218 FrameworkReference	not exact
+case 0218 GlobalPackageReference	not exact
+case 0218 Helper	not exact
+case 0218 Known	not exact
+case 0218 PackageReference	not exact
+case 0218 PackageVersion	not exact
+case 0218 ProjectReference	not exact
+case 0218 Spelt	not exact
+case 0219 FrameworkReference	not exact
+case 0219 GlobalPackageReference	exact, 0 rows
+case 0219 Helper	exact, 0 rows
+case 0219 Known	exact, 0 rows
+case 0219 PackageReference	not exact
+case 0219 PackageVersion	exact, 0 rows
+case 0219 ProjectReference	exact, 0 rows
+case 0219 Spelt	exact, 1 rows: clean
+case 0220 FrameworkReference	not exact
+case 0220 GlobalPackageReference	not exact
+case 0220 Helper	exact, 0 rows
+case 0220 Known	exact, 0 rows
+case 0220 PackageReference	not exact
+case 0220 PackageVersion	exact, 2 rows: unknown flavor pack version | unknown flavor pack version
+case 0220 ProjectReference	exact, 0 rows
+case 0220 Spelt	exact, 1 rows: clean
+case 0221 FrameworkReference	exact, 0 rows
+case 0221 GlobalPackageReference	exact, 0 rows
+case 0221 Helper	exact, 0 rows
+case 0221 Known	not exact
+case 0221 PackageReference	exact, 0 rows
+case 0221 PackageVersion	exact, 0 rows
+case 0221 ProjectReference	exact, 0 rows
+case 0221 Spelt	exact, 1 rows: clean
+case 0222 FrameworkReference	not exact
+case 0222 GlobalPackageReference	not exact
+case 0222 Helper	not exact
+case 0222 Known	not exact
+case 0222 PackageReference	not exact
+case 0222 PackageVersion	not exact
+case 0222 ProjectReference	not exact
+case 0222 Spelt	not exact
+case 0223 FrameworkReference	not exact
+case 0223 GlobalPackageReference	not exact
+case 0223 Helper	exact, 1 rows: clean
+case 0223 Known	exact, 1 rows: clean
+case 0223 PackageReference	not exact
+case 0223 PackageVersion	exact, 0 rows
+case 0223 ProjectReference	exact, 1 rows: clean
+case 0223 Spelt	exact, 1 rows: clean
+case 0224 FrameworkReference	exact, 0 rows
+case 0224 GlobalPackageReference	exact, 0 rows
+case 0224 Helper	exact, 0 rows
+case 0224 Known	exact, 2 rows: unknown flavor version | unknown flavor version
+case 0224 PackageReference	exact, 1 rows: clean
+case 0224 PackageVersion	exact, 0 rows
+case 0224 ProjectReference	exact, 0 rows
+case 0224 Spelt	exact, 1 rows: clean
+case 0225 FrameworkReference	not exact
+case 0225 GlobalPackageReference	not exact
+case 0225 Helper	exact, 1 rows: clean
+case 0225 Known	exact, 0 rows
+case 0225 PackageReference	not exact
+case 0225 PackageVersion	not exact
+case 0225 ProjectReference	exact, 1 rows: clean
+case 0225 Spelt	exact, 1 rows: clean
+case 0226 FrameworkReference	not exact
+case 0226 GlobalPackageReference	exact, 0 rows
+case 0226 Helper	exact, 0 rows
+case 0226 Known	not exact
+case 0226 PackageReference	not exact
+case 0226 PackageVersion	not exact
+case 0226 ProjectReference	exact, 1 rows: clean
+case 0226 Spelt	exact, 1 rows: clean
+case 0227 FrameworkReference	not exact
+case 0227 GlobalPackageReference	not exact
+case 0227 Helper	exact, 0 rows
+case 0227 Known	exact, 0 rows
+case 0227 PackageReference	not exact
+case 0227 PackageVersion	exact, 1 rows: clean
+case 0227 ProjectReference	exact, 0 rows
+case 0227 Spelt	exact, 1 rows: clean
+case 0228 FrameworkReference	not exact
+case 0228 GlobalPackageReference	exact, 2 rows: clean | unknown flavor
+case 0228 Helper	exact, 0 rows
+case 0228 Known	exact, 0 rows
+case 0228 PackageReference	not exact
+case 0228 PackageVersion	exact, 0 rows
+case 0228 ProjectReference	exact, 0 rows
+case 0228 Spelt	exact, 1 rows: clean
+case 0229 FrameworkReference	exact, 1 rows: clean
+case 0229 GlobalPackageReference	exact, 0 rows
+case 0229 Helper	exact, 0 rows
+case 0229 Known	exact, 0 rows
+case 0229 PackageReference	exact, 1 rows: unknown flavor
+case 0229 PackageVersion	exact, 0 rows
+case 0229 ProjectReference	exact, 0 rows
+case 0229 Spelt	exact, 1 rows: clean
+case 0230 FrameworkReference	exact, 0 rows
+case 0230 GlobalPackageReference	exact, 0 rows
+case 0230 Helper	exact, 0 rows
+case 0230 Known	exact, 0 rows
+case 0230 PackageReference	exact, 1 rows: clean
+case 0230 PackageVersion	exact, 0 rows
+case 0230 ProjectReference	exact, 0 rows
+case 0230 Spelt	exact, 1 rows: clean
+case 0231 FrameworkReference	exact, 0 rows
+case 0231 GlobalPackageReference	exact, 0 rows
+case 0231 Helper	not exact
+case 0231 Known	exact, 1 rows: unknown flavor pack
+case 0231 PackageReference	exact, 1 rows: clean
+case 0231 PackageVersion	exact, 0 rows
+case 0231 ProjectReference	exact, 1 rows: clean
+case 0231 Spelt	exact, 1 rows: clean
+case 0232 FrameworkReference	exact, 0 rows
+case 0232 GlobalPackageReference	exact, 0 rows
+case 0232 Helper	exact, 0 rows
+case 0232 Known	exact, 0 rows
+case 0232 PackageReference	exact, 0 rows
+case 0232 PackageVersion	exact, 0 rows
+case 0232 ProjectReference	not exact
+case 0232 Spelt	exact, 1 rows: clean
+case 0233 FrameworkReference	not exact
+case 0233 GlobalPackageReference	not exact
+case 0233 Helper	exact, 0 rows
+case 0233 Known	not exact
+case 0233 PackageReference	not exact
+case 0233 PackageVersion	not exact
+case 0233 ProjectReference	not exact
+case 0233 Spelt	exact, 1 rows: clean
+case 0234 FrameworkReference	not exact
+case 0234 GlobalPackageReference	not exact
+case 0234 Helper	not exact
+case 0234 Known	not exact
+case 0234 PackageReference	not exact
+case 0234 PackageVersion	not exact
+case 0234 ProjectReference	not exact
+case 0234 Spelt	not exact
+case 0235 FrameworkReference	not exact
+case 0235 GlobalPackageReference	exact, 0 rows
+case 0235 Helper	not exact
+case 0235 Known	exact, 0 rows
+case 0235 PackageReference	not exact
+case 0235 PackageVersion	exact, 1 rows: clean
+case 0235 ProjectReference	exact, 0 rows
+case 0235 Spelt	exact, 1 rows: clean
+case 0236 FrameworkReference	exact, 1 rows: clean
+case 0236 GlobalPackageReference	exact, 0 rows
+case 0236 Helper	exact, 0 rows
+case 0236 Known	exact, 0 rows
+case 0236 PackageReference	exact, 1 rows: unknown flavor
+case 0236 PackageVersion	exact, 0 rows
+case 0236 ProjectReference	exact, 0 rows
+case 0236 Spelt	exact, 1 rows: clean
+case 0237 FrameworkReference	exact, 0 rows
+case 0237 GlobalPackageReference	exact, 0 rows
+case 0237 Helper	exact, 1 rows: clean
+case 0237 Known	exact, 0 rows
+case 0237 PackageReference	exact, 0 rows
+case 0237 PackageVersion	exact, 0 rows
+case 0237 ProjectReference	not exact
+case 0237 Spelt	exact, 1 rows: clean
+case 0238 FrameworkReference	not exact
+case 0238 GlobalPackageReference	not exact
+case 0238 Helper	not exact
+case 0238 Known	not exact
+case 0238 PackageReference	not exact
+case 0238 PackageVersion	not exact
+case 0238 ProjectReference	not exact
+case 0238 Spelt	not exact
+case 0239 FrameworkReference	not exact
+case 0239 GlobalPackageReference	not exact
+case 0239 Helper	exact, 0 rows
+case 0239 Known	exact, 0 rows
+case 0239 PackageReference	not exact
+case 0239 PackageVersion	exact, 0 rows
+case 0239 ProjectReference	exact, 0 rows
+case 0239 Spelt	exact, 1 rows: clean
+case 0240 FrameworkReference	not exact
+case 0240 GlobalPackageReference	exact, 0 rows
+case 0240 Helper	exact, 0 rows
+case 0240 Known	not exact
+case 0240 PackageReference	not exact
+case 0240 PackageVersion	exact, 0 rows
+case 0240 ProjectReference	exact, 0 rows
+case 0240 Spelt	exact, 1 rows: clean
+case 0241 FrameworkReference	not exact
+case 0241 GlobalPackageReference	not exact
+case 0241 Helper	not exact
+case 0241 Known	not exact
+case 0241 PackageReference	not exact
+case 0241 PackageVersion	not exact
+case 0241 ProjectReference	not exact
+case 0241 Spelt	not exact
+case 0242 FrameworkReference	not exact
+case 0242 GlobalPackageReference	exact, 1 rows: unknown flavor
+case 0242 Helper	exact, 1 rows: unknown version
+case 0242 Known	exact, 0 rows
+case 0242 PackageReference	not exact
+case 0242 PackageVersion	exact, 0 rows
+case 0242 ProjectReference	exact, 1 rows: clean
+case 0242 Spelt	exact, 1 rows: clean
+case 0243 FrameworkReference	not exact
+case 0243 GlobalPackageReference	not exact
+case 0243 Helper	not exact
+case 0243 Known	not exact
+case 0243 PackageReference	not exact
+case 0243 PackageVersion	not exact
+case 0243 ProjectReference	not exact
+case 0243 Spelt	not exact
+case 0244 FrameworkReference	not exact
+case 0244 GlobalPackageReference	not exact
+case 0244 Helper	not exact
+case 0244 Known	not exact
+case 0244 PackageReference	not exact
+case 0244 PackageVersion	not exact
+case 0244 ProjectReference	not exact
+case 0244 Spelt	not exact
+case 0245 FrameworkReference	exact, 1 rows: unknown pack
+case 0245 GlobalPackageReference	exact, 0 rows
+case 0245 Helper	exact, 0 rows
+case 0245 Known	not exact
+case 0245 PackageReference	exact, 3 rows: unknown flavor pack xmlns | unknown pack xmlns | unknown pack xmlns
+case 0245 PackageVersion	exact, 0 rows
+case 0245 ProjectReference	exact, 1 rows: clean
+case 0245 Spelt	exact, 1 rows: clean
+case 0246 FrameworkReference	exact, 0 rows
+case 0246 GlobalPackageReference	exact, 0 rows
+case 0246 Helper	exact, 0 rows
+case 0246 Known	exact, 0 rows
+case 0246 PackageReference	exact, 1 rows: unknown pack
+case 0246 PackageVersion	exact, 0 rows
+case 0246 ProjectReference	exact, 1 rows: clean
+case 0246 Spelt	exact, 1 rows: clean
+case 0247 FrameworkReference	exact, 0 rows
+case 0247 GlobalPackageReference	exact, 0 rows
+case 0247 Helper	not exact
+case 0247 Known	exact, 0 rows
+case 0247 PackageReference	exact, 1 rows: clean
+case 0247 PackageVersion	exact, 0 rows
+case 0247 ProjectReference	exact, 0 rows
+case 0247 Spelt	exact, 1 rows: clean
+case 0248 FrameworkReference	not exact
+case 0248 GlobalPackageReference	not exact
+case 0248 Helper	exact, 0 rows
+case 0248 Known	exact, 2 rows: unknown version | unknown version
+case 0248 PackageReference	not exact
+case 0248 PackageVersion	not exact
+case 0248 ProjectReference	exact, 2 rows: clean | clean
+case 0248 Spelt	exact, 1 rows: clean
+case 0249 FrameworkReference	exact, 2 rows: clean | clean
+case 0249 GlobalPackageReference	exact, 0 rows
+case 0249 Helper	exact, 0 rows
+case 0249 Known	exact, 0 rows
+case 0249 PackageReference	exact, 1 rows: clean
+case 0249 PackageVersion	exact, 0 rows
+case 0249 ProjectReference	exact, 1 rows: clean
+case 0249 Spelt	exact, 1 rows: clean
+case 0250 FrameworkReference	not exact
+case 0250 GlobalPackageReference	not exact
+case 0250 Helper	exact, 0 rows
+case 0250 Known	exact, 0 rows
+case 0250 PackageReference	not exact
+case 0250 PackageVersion	not exact
+case 0250 ProjectReference	not exact
+case 0250 Spelt	exact, 1 rows: clean
+case 0251 FrameworkReference	not exact
+case 0251 GlobalPackageReference	not exact
+case 0251 Helper	exact, 0 rows
+case 0251 Known	exact, 0 rows
+case 0251 PackageReference	not exact
+case 0251 PackageVersion	exact, 0 rows
+case 0251 ProjectReference	not exact
+case 0251 Spelt	exact, 1 rows: clean
+case 0252 FrameworkReference	not exact
+case 0252 GlobalPackageReference	exact, 0 rows
+case 0252 Helper	exact, 1 rows: unknown flavor
+case 0252 Known	not exact
+case 0252 PackageReference	not exact
+case 0252 PackageVersion	exact, 0 rows
+case 0252 ProjectReference	exact, 0 rows
+case 0252 Spelt	exact, 1 rows: clean
+case 0253 FrameworkReference	exact, 0 rows
+case 0253 GlobalPackageReference	exact, 0 rows
+case 0253 Helper	not exact
+case 0253 Known	not exact
+case 0253 PackageReference	exact, 0 rows
+case 0253 PackageVersion	exact, 0 rows
+case 0253 ProjectReference	not exact
+case 0253 Spelt	exact, 1 rows: clean
+case 0254 FrameworkReference	not exact
+case 0254 GlobalPackageReference	not exact
+case 0254 Helper	not exact
+case 0254 Known	not exact
+case 0254 PackageReference	not exact
+case 0254 PackageVersion	not exact
+case 0254 ProjectReference	not exact
+case 0254 Spelt	not exact
+case 0255 FrameworkReference	exact, 2 rows: clean | unknown flavor version
+case 0255 GlobalPackageReference	exact, 0 rows
+case 0255 Helper	exact, 0 rows
+case 0255 Known	exact, 0 rows
+case 0255 PackageReference	exact, 1 rows: unknown flavor pack
+case 0255 PackageVersion	exact, 0 rows
+case 0255 ProjectReference	exact, 0 rows
+case 0255 Spelt	exact, 1 rows: clean
+case 0256 FrameworkReference	exact, 1 rows: unknown pack
+case 0256 GlobalPackageReference	exact, 0 rows
+case 0256 Helper	exact, 0 rows
+case 0256 Known	exact, 1 rows: clean
+case 0256 PackageReference	exact, 0 rows
+case 0256 PackageVersion	exact, 0 rows
+case 0256 ProjectReference	not exact
+case 0256 Spelt	exact, 1 rows: clean
+case 0257 FrameworkReference	not exact
+case 0257 GlobalPackageReference	exact, 1 rows: unknown pack
+case 0257 Helper	exact, 0 rows
+case 0257 Known	exact, 0 rows
+case 0257 PackageReference	not exact
+case 0257 PackageVersion	not exact
+case 0257 ProjectReference	exact, 0 rows
+case 0257 Spelt	exact, 1 rows: clean
+case 0258 FrameworkReference	not exact
+case 0258 GlobalPackageReference	exact, 0 rows
+case 0258 Helper	exact, 0 rows
+case 0258 Known	exact, 2 rows: unknown version | unknown version
+case 0258 PackageReference	not exact
+case 0258 PackageVersion	exact, 0 rows
+case 0258 ProjectReference	exact, 0 rows
+case 0258 Spelt	exact, 1 rows: clean
+case 0259 FrameworkReference	not exact
+case 0259 GlobalPackageReference	exact, 0 rows
+case 0259 Helper	exact, 0 rows
+case 0259 Known	exact, 0 rows
+case 0259 PackageReference	not exact
+case 0259 PackageVersion	not exact
+case 0259 ProjectReference	exact, 0 rows
+case 0259 Spelt	exact, 1 rows: clean
+case 0260 FrameworkReference	not exact
+case 0260 GlobalPackageReference	not exact
+case 0260 Helper	exact, 1 rows: clean
+case 0260 Known	exact, 0 rows
+case 0260 PackageReference	not exact
+case 0260 PackageVersion	not exact
+case 0260 ProjectReference	not exact
+case 0260 Spelt	exact, 1 rows: clean
+case 0261 FrameworkReference	exact, 0 rows
+case 0261 GlobalPackageReference	exact, 0 rows
+case 0261 Helper	exact, 0 rows
+case 0261 Known	exact, 0 rows
+case 0261 PackageReference	exact, 0 rows
+case 0261 PackageVersion	exact, 0 rows
+case 0261 ProjectReference	not exact
+case 0261 Spelt	exact, 1 rows: clean
+case 0262 FrameworkReference	exact, 0 rows
+case 0262 GlobalPackageReference	exact, 0 rows
+case 0262 Helper	exact, 1 rows: clean
+case 0262 Known	exact, 0 rows
+case 0262 PackageReference	exact, 0 rows
+case 0262 PackageVersion	exact, 0 rows
+case 0262 ProjectReference	exact, 1 rows: clean
+case 0262 Spelt	exact, 1 rows: clean
+case 0263 FrameworkReference	not exact
+case 0263 GlobalPackageReference	exact, 0 rows
+case 0263 Helper	exact, 0 rows
+case 0263 Known	exact, 0 rows
+case 0263 PackageReference	not exact
+case 0263 PackageVersion	exact, 0 rows
+case 0263 ProjectReference	exact, 2 rows: unknown version | unknown version
+case 0263 Spelt	exact, 1 rows: clean
+case 0264 FrameworkReference	not exact
+case 0264 GlobalPackageReference	not exact
+case 0264 Helper	exact, 1 rows: unknown pack version
+case 0264 Known	exact, 0 rows
+case 0264 PackageReference	not exact
+case 0264 PackageVersion	exact, 1 rows: clean
+case 0264 ProjectReference	exact, 0 rows
+case 0264 Spelt	exact, 1 rows: clean
+case 0265 FrameworkReference	not exact
+case 0265 GlobalPackageReference	not exact
+case 0265 Helper	not exact
+case 0265 Known	not exact
+case 0265 PackageReference	not exact
+case 0265 PackageVersion	not exact
+case 0265 ProjectReference	not exact
+case 0265 Spelt	not exact
+case 0266 FrameworkReference	not exact
+case 0266 GlobalPackageReference	not exact
+case 0266 Helper	exact, 1 rows: unknown version
+case 0266 Known	exact, 1 rows: clean
+case 0266 PackageReference	not exact
+case 0266 PackageVersion	not exact
+case 0266 ProjectReference	exact, 1 rows: clean
+case 0266 Spelt	exact, 1 rows: clean
+case 0267 FrameworkReference	not exact
+case 0267 GlobalPackageReference	exact, 0 rows
+case 0267 Helper	exact, 0 rows
+case 0267 Known	not exact
+case 0267 PackageReference	not exact
+case 0267 PackageVersion	exact, 0 rows
+case 0267 ProjectReference	exact, 0 rows
+case 0267 Spelt	exact, 1 rows: clean
+case 0268 FrameworkReference	not exact
+case 0268 GlobalPackageReference	not exact
+case 0268 Helper	exact, 0 rows
+case 0268 Known	not exact
+case 0268 PackageReference	not exact
+case 0268 PackageVersion	exact, 0 rows
+case 0268 ProjectReference	exact, 1 rows: clean
+case 0268 Spelt	exact, 1 rows: clean
+case 0269 FrameworkReference	exact, 0 rows
+case 0269 GlobalPackageReference	exact, 0 rows
+case 0269 Helper	exact, 2 rows: clean | clean
+case 0269 Known	exact, 0 rows
+case 0269 PackageReference	exact, 1 rows: clean
+case 0269 PackageVersion	exact, 0 rows
+case 0269 ProjectReference	exact, 0 rows
+case 0269 Spelt	exact, 1 rows: clean
+case 0270 FrameworkReference	not exact
+case 0270 GlobalPackageReference	exact, 0 rows
+case 0270 Helper	exact, 0 rows
+case 0270 Known	exact, 0 rows
+case 0270 PackageReference	not exact
+case 0270 PackageVersion	exact, 0 rows
+case 0270 ProjectReference	exact, 1 rows: clean
+case 0270 Spelt	exact, 1 rows: clean
+case 0271 FrameworkReference	not exact
+case 0271 GlobalPackageReference	not exact
+case 0271 Helper	exact, 0 rows
+case 0271 Known	exact, 0 rows
+case 0271 PackageReference	not exact
+case 0271 PackageVersion	not exact
+case 0271 ProjectReference	exact, 0 rows
+case 0271 Spelt	exact, 1 rows: clean
+case 0272 FrameworkReference	not exact
+case 0272 GlobalPackageReference	not exact
+case 0272 Helper	not exact
+case 0272 Known	not exact
+case 0272 PackageReference	not exact
+case 0272 PackageVersion	not exact
+case 0272 ProjectReference	not exact
+case 0272 Spelt	not exact
+case 0273 FrameworkReference	not exact
+case 0273 GlobalPackageReference	not exact
+case 0273 Helper	not exact
+case 0273 Known	not exact
+case 0273 PackageReference	not exact
+case 0273 PackageVersion	not exact
+case 0273 ProjectReference	not exact
+case 0273 Spelt	not exact
+case 0274 FrameworkReference	not exact
+case 0274 GlobalPackageReference	exact, 0 rows
+case 0274 Helper	exact, 2 rows: clean | clean
+case 0274 Known	exact, 0 rows
+case 0274 PackageReference	not exact
+case 0274 PackageVersion	exact, 1 rows: unknown xmlns
+case 0274 ProjectReference	not exact
+case 0274 Spelt	exact, 1 rows: clean
+case 0275 FrameworkReference	not exact
+case 0275 GlobalPackageReference	exact, 0 rows
+case 0275 Helper	exact, 0 rows
+case 0275 Known	exact, 0 rows
+case 0275 PackageReference	not exact
+case 0275 PackageVersion	not exact
+case 0275 ProjectReference	exact, 2 rows: clean | unknown pack version
+case 0275 Spelt	exact, 1 rows: clean
+case 0276 FrameworkReference	not exact
+case 0276 GlobalPackageReference	exact, 0 rows
+case 0276 Helper	exact, 0 rows
+case 0276 Known	exact, 2 rows: clean | clean
+case 0276 PackageReference	not exact
+case 0276 PackageVersion	not exact
+case 0276 ProjectReference	exact, 0 rows
+case 0276 Spelt	exact, 1 rows: clean
+case 0277 FrameworkReference	not exact
+case 0277 GlobalPackageReference	exact, 0 rows
+case 0277 Helper	exact, 1 rows: clean
+case 0277 Known	exact, 0 rows
+case 0277 PackageReference	not exact
+case 0277 PackageVersion	exact, 0 rows
+case 0277 ProjectReference	exact, 0 rows
+case 0277 Spelt	exact, 1 rows: clean
+case 0278 FrameworkReference	not exact
+case 0278 GlobalPackageReference	exact, 0 rows
+case 0278 Helper	not exact
+case 0278 Known	exact, 0 rows
+case 0278 PackageReference	not exact
+case 0278 PackageVersion	exact, 1 rows: unknown xmlns
+case 0278 ProjectReference	exact, 1 rows: unknown pack
+case 0278 Spelt	exact, 1 rows: clean
+case 0279 FrameworkReference	not exact
+case 0279 GlobalPackageReference	not exact
+case 0279 Helper	not exact
+case 0279 Known	not exact
+case 0279 PackageReference	not exact
+case 0279 PackageVersion	not exact
+case 0279 ProjectReference	not exact
+case 0279 Spelt	not exact
+case 0280 FrameworkReference	not exact
+case 0280 GlobalPackageReference	not exact
+case 0280 Helper	not exact
+case 0280 Known	not exact
+case 0280 PackageReference	not exact
+case 0280 PackageVersion	not exact
+case 0280 ProjectReference	not exact
+case 0280 Spelt	not exact
+case 0281 FrameworkReference	exact, 0 rows
+case 0281 GlobalPackageReference	exact, 0 rows
+case 0281 Helper	exact, 1 rows: clean
+case 0281 Known	exact, 0 rows
+case 0281 PackageReference	exact, 1 rows: clean
+case 0281 PackageVersion	exact, 0 rows
+case 0281 ProjectReference	exact, 0 rows
+case 0281 Spelt	exact, 1 rows: clean
+case 0282 FrameworkReference	not exact
+case 0282 GlobalPackageReference	not exact
+case 0282 Helper	exact, 0 rows
+case 0282 Known	not exact
+case 0282 PackageReference	not exact
+case 0282 PackageVersion	exact, 1 rows: unknown xmlns
+case 0282 ProjectReference	exact, 0 rows
+case 0282 Spelt	exact, 1 rows: clean
+case 0283 FrameworkReference	not exact
+case 0283 GlobalPackageReference	not exact
+case 0283 Helper	exact, 1 rows: clean
+case 0283 Known	exact, 0 rows
+case 0283 PackageReference	not exact
+case 0283 PackageVersion	not exact
+case 0283 ProjectReference	exact, 0 rows
+case 0283 Spelt	exact, 1 rows: clean
+case 0284 FrameworkReference	not exact
+case 0284 GlobalPackageReference	not exact
+case 0284 Helper	exact, 0 rows
+case 0284 Known	exact, 0 rows
+case 0284 PackageReference	not exact
+case 0284 PackageVersion	not exact
+case 0284 ProjectReference	exact, 0 rows
+case 0284 Spelt	exact, 1 rows: clean
+case 0285 FrameworkReference	not exact
+case 0285 GlobalPackageReference	not exact
+case 0285 Helper	not exact
+case 0285 Known	not exact
+case 0285 PackageReference	not exact
+case 0285 PackageVersion	not exact
+case 0285 ProjectReference	not exact
+case 0285 Spelt	not exact
+case 0286 FrameworkReference	not exact
+case 0286 GlobalPackageReference	not exact
+case 0286 Helper	not exact
+case 0286 Known	not exact
+case 0286 PackageReference	not exact
+case 0286 PackageVersion	not exact
+case 0286 ProjectReference	not exact
+case 0286 Spelt	not exact
+case 0287 FrameworkReference	exact, 0 rows
+case 0287 GlobalPackageReference	exact, 0 rows
+case 0287 Helper	exact, 1 rows: clean
+case 0287 Known	exact, 0 rows
+case 0287 PackageReference	exact, 0 rows
+case 0287 PackageVersion	exact, 0 rows
+case 0287 ProjectReference	not exact
+case 0287 Spelt	exact, 1 rows: clean
+case 0288 FrameworkReference	not exact
+case 0288 GlobalPackageReference	not exact
+case 0288 Helper	exact, 0 rows
+case 0288 Known	exact, 2 rows: unknown version | unknown flavor version
+case 0288 PackageReference	not exact
+case 0288 PackageVersion	not exact
+case 0288 ProjectReference	not exact
+case 0288 Spelt	exact, 1 rows: clean
+case 0289 FrameworkReference	not exact
+case 0289 GlobalPackageReference	exact, 0 rows
+case 0289 Helper	exact, 0 rows
+case 0289 Known	not exact
+case 0289 PackageReference	not exact
+case 0289 PackageVersion	exact, 2 rows: clean | clean
+case 0289 ProjectReference	not exact
+case 0289 Spelt	exact, 1 rows: clean
+case 0290 FrameworkReference	not exact
+case 0290 GlobalPackageReference	not exact
+case 0290 Helper	not exact
+case 0290 Known	exact, 0 rows
+case 0290 PackageReference	not exact
+case 0290 PackageVersion	exact, 0 rows
+case 0290 ProjectReference	exact, 0 rows
+case 0290 Spelt	exact, 1 rows: clean
+case 0291 FrameworkReference	exact, 1 rows: unknown pack version xmlns
+case 0291 GlobalPackageReference	exact, 0 rows
+case 0291 Helper	exact, 1 rows: clean
+case 0291 Known	exact, 0 rows
+case 0291 PackageReference	exact, 1 rows: unknown flavor pack
+case 0291 PackageVersion	exact, 0 rows
+case 0291 ProjectReference	exact, 0 rows
+case 0291 Spelt	exact, 1 rows: clean
+case 0292 FrameworkReference	not exact
+case 0292 GlobalPackageReference	not exact
+case 0292 Helper	not exact
+case 0292 Known	not exact
+case 0292 PackageReference	not exact
+case 0292 PackageVersion	exact, 0 rows
+case 0292 ProjectReference	exact, 0 rows
+case 0292 Spelt	exact, 1 rows: clean
+case 0293 FrameworkReference	not exact
+case 0293 GlobalPackageReference	exact, 0 rows
+case 0293 Helper	exact, 0 rows
+case 0293 Known	exact, 0 rows
+case 0293 PackageReference	not exact
+case 0293 PackageVersion	not exact
+case 0293 ProjectReference	not exact
+case 0293 Spelt	exact, 1 rows: clean
+case 0294 FrameworkReference	not exact
+case 0294 GlobalPackageReference	exact, 0 rows
+case 0294 Helper	exact, 0 rows
+case 0294 Known	exact, 0 rows
+case 0294 PackageReference	not exact
+case 0294 PackageVersion	not exact
+case 0294 ProjectReference	exact, 0 rows
+case 0294 Spelt	exact, 1 rows: clean
+case 0295 FrameworkReference	not exact
+case 0295 GlobalPackageReference	exact, 0 rows
+case 0295 Helper	exact, 0 rows
+case 0295 Known	exact, 0 rows
+case 0295 PackageReference	not exact
+case 0295 PackageVersion	not exact
+case 0295 ProjectReference	exact, 0 rows
+case 0295 Spelt	exact, 1 rows: clean
+case 0296 FrameworkReference	exact, 0 rows
+case 0296 GlobalPackageReference	exact, 0 rows
+case 0296 Helper	exact, 0 rows
+case 0296 Known	exact, 1 rows: clean
+case 0296 PackageReference	exact, 0 rows
+case 0296 PackageVersion	exact, 0 rows
+case 0296 ProjectReference	exact, 0 rows
+case 0296 Spelt	exact, 1 rows: clean
+case 0297 FrameworkReference	not exact
+case 0297 GlobalPackageReference	not exact
+case 0297 Helper	exact, 0 rows
+case 0297 Known	exact, 1 rows: unknown excludeassets includeassets privateassets version versionoverride, incomplete
+case 0297 PackageReference	not exact
+case 0297 PackageVersion	not exact
+case 0297 ProjectReference	exact, 1 rows: clean
+case 0297 Spelt	exact, 1 rows: clean
+case 0298 FrameworkReference	not exact
+case 0298 GlobalPackageReference	not exact
+case 0298 Helper	not exact
+case 0298 Known	exact, 0 rows
+case 0298 PackageReference	not exact
+case 0298 PackageVersion	not exact
+case 0298 ProjectReference	exact, 0 rows
+case 0298 Spelt	exact, 1 rows: clean
+case 0299 FrameworkReference	exact, 0 rows
+case 0299 GlobalPackageReference	exact, 0 rows
+case 0299 Helper	exact, 0 rows
+case 0299 Known	not exact
+case 0299 PackageReference	exact, 0 rows
+case 0299 PackageVersion	exact, 0 rows
+case 0299 ProjectReference	exact, 2 rows: unknown pack | unknown pack
+case 0299 Spelt	exact, 1 rows: clean

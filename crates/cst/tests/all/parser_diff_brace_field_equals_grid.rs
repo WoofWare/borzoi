@@ -1,0 +1,190 @@
+//! Differential test (`parser::parse` vs FCS): a brace body whose first
+//! `appExpr` is directly followed by `=` (FCS's `recdExprCore: appExpr
+//! EQUALS …`, FS0609 when the `appExpr` is not a long identifier), with a
+//! value, without one, and with more fields after it, followed by nothing or
+//! by more of the enclosing expression, whole and cut short, between other
+//! declarations.
+//!
+//! FCS reports FS0609 at such an `=` and builds a record; we report the
+//! error and keep a computation expression holding an equality. Two
+//! properties, each cell that fails one pinned in
+//! `tests/manifests/brace_field_equals_grid.txt`, and none that is not in
+//! `brace_field_equals_grid.base.txt`, which `tools/cst-grid-base.sh` writes by
+//! running this grid over `main`'s parser:
+//!
+//! - **The verdict is FCS's, and so is FS0609.** A cell whose verdict differs
+//!   from FCS's, or whose tree differs where both accept, is pinned; and where
+//!   FCS reports FS0609 alone, we must report it alone, over the same span, or
+//!   the cell is pinned. Every pinned cell must be one `main` gets wrong too.
+//! - **No declaration FCS keeps is lost** where `main` keeps it (every
+//!   declaration, the first included; not the module header).
+
+use crate::common::assert_verdicts_match_on;
+use crate::common::recovery::{fcs_units, our_units};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+
+/// The first expression of the brace body: `appExpr`s that are not long
+/// identifiers, and, as controls, a long identifier (a record on `main`) and
+/// an expression that is no `appExpr` (an equality).
+const HEADS: &[&str] = &["f x", "{ a }", "_.M", "?x", "(a)", "a.[0]", "a", "a + c"];
+
+/// What follows the head's `=` inside the brace.
+const VALUES: &[&str] = &["b", "", "b; B = c", "b; B =", "b; c", "\n        b"];
+
+/// What follows the brace.
+const AFTERS: &[&str] = &["", " y", " + y"];
+
+/// What comes before and after the declaration holding the brace.
+const SURROUNDS: &[(&str, &str)] = &[
+    ("", "let z = 2\n"),
+    ("let a = 1\n", "let z = 2\n"),
+    ("let a = 1\n", ";\nlet z = 2\n"),
+    ("let a = 1\n", "do ()\n"),
+    (";\n", "let z = 2\n"),
+    ("", "    let z = 2\n"),
+    ("let a = 1\n", "    let z = 2\nlet y = 3\n"),
+];
+
+/// The declarations for `head`: every value and follower, and the whole
+/// brace with no follower cut short at the end of each of its tokens, as the
+/// lexer reads them.
+fn declarations(head: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in VALUES {
+        for after in AFTERS {
+            out.push(format!("let x = seq {{ {head} = {value} }}{after}"));
+        }
+        let whole = format!("let x = seq {{ {head} = {value} }}");
+        let prefix = "let x = ".len();
+        for (token, span) in borzoi_cst::lexer::lex(&whole[prefix..]) {
+            let is_trivia = &whole[prefix + span.start..prefix + span.end]
+                .trim()
+                .is_empty();
+            if token.is_ok() && !is_trivia {
+                out.push(whole[..prefix + span.end].to_string());
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn cells() -> Vec<String> {
+    let mut out = Vec::new();
+    for &head in HEADS {
+        for decl in declarations(head) {
+            for &(before, after) in SURROUNDS {
+                out.push(format!("module M\n{before}{decl}\n{after}"));
+            }
+        }
+    }
+    // Cuts of different heads can coincide (`seq { a`).
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What grading one cell found.
+struct Graded {
+    fcs_accepts: bool,
+    /// Our verdict, or our tree where both accept, differs from FCS's.
+    differs: bool,
+    /// FCS reports FS0609 alone, and we do not report it alone over its span.
+    misses_fs0609: bool,
+    /// The keys of the units FCS keeps and we lose.
+    lost: Vec<String>,
+}
+
+/// FCS's FS0609 ("Field bindings must have the form 'id = expr;'").
+const FS0609: i64 = 609;
+
+fn grade(source: &str) -> Graded {
+    let json = fcs_json(source);
+    let parse = borzoi_cst::parser::parse(source);
+    let fcs_accepts = !crate::common::fcs_parse_had_errors(&json);
+    let differs = catch_unwind_silent(|| assert_verdicts_match_on(source, &json, &parse)).is_err();
+    if differs {
+        let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+        assert!(
+            message.contains("parse-verdict divergence for")
+                || message.contains("AST divergence for source"),
+            "{source:?} panicked outside the differential: {message}"
+        );
+    }
+    let fcs_fs0609 = crate::common::fcs_diagnostic_spans(&json, source, FS0609);
+    let misses_fs0609 = crate::common::fcs_error_count(&json) == 1
+        && fcs_fs0609.len() == 1
+        && !matches!(
+            parse.errors.as_slice(),
+            [e] if e.message == "Field bindings must have the form 'id = expr;'"
+                && e.span == fcs_fs0609[0]
+        );
+    let ours = our_units(&parse);
+    let lost = fcs_units(&json, source)
+        .into_iter()
+        // The module header is left out: every cell has the same one.
+        .filter(|u| !u.key.scope.is_empty())
+        .filter(|u| !ours.iter().any(|o| o.key == u.key))
+        .map(|u| u.key.to_string())
+        .collect();
+    Graded {
+        fcs_accepts,
+        differs,
+        misses_fs0609,
+        lost,
+    }
+}
+
+fn fcs_json(source: &str) -> String {
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    crate::common::fcs_ast_batch(tmp.path())
+}
+
+#[test]
+fn brace_field_equals_whole_and_cut_short() {
+    use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, regenerate};
+    use crate::common::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+    let cells = cells();
+    let graded = par_map(cells.len(), |i| grade(&cells[i]));
+    let mut accepted = 0;
+    let mut entries = Vec::new();
+    for (source, g) in cells.iter().zip(&graded) {
+        if g.fcs_accepts {
+            accepted += 1;
+        }
+        if g.differs {
+            let what = if g.fcs_accepts {
+                "differs from FCS, which accepts it"
+            } else {
+                "differs from FCS, which rejects it"
+            };
+            entries.push(format!("{source:?} | {what}"));
+        }
+        if g.misses_fs0609 {
+            entries.push(format!(
+                "{source:?} | misses FS0609, which FCS reports alone"
+            ));
+        }
+        for key in &g.lost {
+            entries.push(format!("{source:?} | loses {key}"));
+        }
+    }
+    // First, so that a run over `main`'s parser (`tools/cst-grid-base.sh`)
+    // records its base before the checks below stop it.
+    check_no_worse_than_base("brace_field_equals_grid", &entries, &[]);
+    let actual = Manifest::from_entries(entries).expect("one line per key");
+    check_manifest(
+        "brace_field_equals_grid",
+        &actual,
+        &regenerate("parser_diff_brace_field_equals_grid::"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing.
+    assert!(
+        accepted > 0 && accepted < cells.len(),
+        "{accepted} of {} cells accepted: the grid has degenerated",
+        cells.len()
+    );
+}

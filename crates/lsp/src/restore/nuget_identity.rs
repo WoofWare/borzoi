@@ -1,30 +1,6 @@
-//! The identity of the NuGet that ran a restore: the
-//! `AssemblyInformationalVersion` of the `NuGet.Commands.dll` its restore task
-//! loaded (`docs/nuget-dgspec-boundary-plan.md`, *Per-SDK drift*). B₁ commits
-//! only for an identity on its verified list, so this is the key its trust
-//! turns on.
-//!
-//! It is read from what the restore did, not predicted. Which code a restore
-//! runs is MSBuild's to decide, and a project, its imports or its environment
-//! can move it: `NuGetRestoreTargets` and `RestoreTaskAssemblyFile` point it
-//! at another SDK's targets and tasks, a `UsingTask Override` re-registers the
-//! task, a global property can condition either. So the restore writes a
-//! detailed log, in which MSBuild names the assembly each task ran from
-//! (`Using "RestoreTask" task from assembly "…"`), and NuGet's task loads
-//! `NuGet.Commands` from beside its own assembly. Anything other than exactly
-//! one such assembly declines.
-//!
-//! The log line is MSBuild's message, in the CLI's language; a host whose
-//! language is not English logs another spelling, which declines.
-//!
-//! `tests/all/restore_graph.rs` holds the answer to the identity the oracle
-//! reports for the `NuGet.Commands` it loads from each installed SDK: under a
-//! `global.json` pinning each in turn, and under each way of redirecting the
-//! restore task to another.
-//!
-//! A spawn-free restore (stage 9) has no log to read; its identity is a
-//! prediction of the same fact, which A₁'s model of the restore cone has to
-//! make.
+//! Identify the version of NuGet that performed a restore. A project can override the
+//! SDK's default restore task. Use the task assembly recorded in the build log to
+//! locate the copy of `NuGet.Commands.dll` that actually ran.
 
 use crate::observed::Unobserved;
 use std::collections::BTreeSet;
@@ -34,7 +10,7 @@ use std::path::{Path, PathBuf};
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_nuget::dgspec::NuGetIdentity;
 
-/// Why the restoring NuGet's identity cannot be said.
+/// Why we couldn't identify the NuGet version that ran the restore.
 #[derive(Debug)]
 pub enum IdentityDecline {
     /// The restore wrote no log, or it could not be read.
@@ -81,8 +57,8 @@ pub fn restore_task_assemblies(log: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// The identity of the NuGet that ran the restore whose detailed log is
-/// `log`.
+/// Read the NuGet version for a restore from its detailed build log and task
+/// assemblies.
 pub fn restoring_nuget(log: &str) -> Result<NuGetIdentity, IdentityDecline> {
     let assemblies = restore_task_assemblies(log);
     let mut iter = assemblies.iter();

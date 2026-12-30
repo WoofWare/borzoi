@@ -1,39 +1,12 @@
-//! Why the LSP stopped serving project-wide features for a project, in words.
+//! Explain which project features are unavailable and why.
 //!
-//! When a `.fsproj` evaluates to something we can't trust, borzoi declines to
-//! use it: `semantic::build_parses` refuses the Compile-order fold and
-//! every handler degrades to single-file resolution; the project graph drops
-//! reference edges. All of that is silent from the editor's side — features
-//! simply stop working.
+//! For example, if a project uses a condition we can't evaluate, we might be unable
+//! to tell which files it compiles. We can still answer some questions about an open
+//! file on its own.
 //!
-//! This module is the single place that decides *both* halves of that: which
-//! capabilities are declined, and what to tell the user about each — for the
-//! declines it covers ([`DeferredCapability`] documents the one known coverage
-//! limit). The deciding consumers and the message read the same [`deferrals`]
-//! call, so they cannot drift apart — which they had, entirely: a census over a 401-project
-//! sample of real `.fsproj` files found three that declined the fold and *zero*
-//! that produced the message, because the message read one cause channel
-//! (`compile_condition_uncertainties`) that none of the three populated. See
-//! `docs/fsproj-deferral-message-plan.md`.
-//!
-//! For that to mean anything the inputs must be wide enough to hold every fact
-//! a decline reads: [`ProjectEvaluation`] carries `not_an_inner_build` (which no
-//! evaluator flag records, yet which drops reference edges), and
-//! [`FoldRefusal`] carries the exits `semantic::build_parses` reaches only after
-//! reading the sources. A narrower input is how a decline escapes the explainer.
-//!
-//! Two shapes carry the rest of the discipline:
-//!
-//! - A [`Deferral`]'s [`Causes`] distinguish *recorded* from *unrecorded* in
-//!   the type, so a flag raised at a site that records nothing renders as an
-//!   explicit stated absence rather than a blank explanation — and a caller can
-//!   tell the two apart without reading prose.
-//! - Every cause renderer is a wildcard-free `match` over the `borzoi-msbuild`
-//!   cause vocabulary, so a new variant there is a compile error here rather
-//!   than a cause that silently renders as nothing.
-//!
-//! Everything in this module is pure: the caller does the IO, the dedup and the
-//! sending.
+//! Call [`deferrals`] with the project evaluation and the most recent attempt to
+//! resolve its files. Use [`reconcile`] to decide what to show the client and what to
+//! remember for the next update.
 
 use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
@@ -58,19 +31,8 @@ use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 /// site.
 const MAX_RENDERED_CAUSES: usize = 3;
 
-/// What the workspace knows about a `.fsproj` — **everything** the LSP's
-/// decline decisions read, so that a decline can always be explained from it.
-///
-/// Three-valued at the edge rather than an `Option<&ParsedProject>` with a
-/// comment, because "the project did not evaluate" is itself a reportable
-/// deferral and must not be confused with "the project evaluated and is fine".
-///
-/// The `Evaluated` arm carries more than the `ParsedProject` because more than
-/// the `ParsedProject` decides: [`Self::drops_reference_edges`] also turns on
-/// `not_an_inner_build`, which nothing in the evaluation flags. A narrower input
-/// here is what lets a capability be declined by a fact the explainer cannot
-/// see — build the value from
-/// [`crate::workspace::Workspace::project_evaluation`], never by hand.
+/// What we know from evaluating the project file, including uncertainties that affect
+/// name resolution.
 #[derive(Debug, Clone, Copy)]
 pub enum ProjectEvaluation<'a> {
     /// The `.fsproj` evaluated.
@@ -100,8 +62,7 @@ pub enum ProjectEvaluation<'a> {
     Failed,
 }
 
-/// Why the LSP does not take the served evaluation's `DefineConstants` for the
-/// build's.
+/// Why we can't rely on the project's list of preprocessor symbols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefinesUnknown<'a> {
     /// The evaluator does not commit to them, for these causes (never none).
@@ -112,8 +73,7 @@ pub enum DefinesUnknown<'a> {
     InnerBuildDiscarded,
 }
 
-/// Why the LSP does not take the served evaluation's `<ProjectReference>`
-/// items for the build's whole list.
+/// Why we can't rely on the project's list of references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferencesUnknown<'a> {
     /// The evaluator does not commit to them
@@ -173,8 +133,7 @@ impl<'a> ProjectEvaluation<'a> {
     /// so the assembly env built from them is incomplete: the list may lack
     /// references the build has
     /// ([`ReferencesUnknown::Incomplete`]), or a kept
-    /// reference's compile contribution turns on metadata the evaluator could
-    /// not resolve, or on significant P2P metadata the walk does not model
+    /// reference's compile contribution is inexact
     /// (`workspace::CompileContribution::exact`), read for an entry edge or
     /// not as `is_entry` says. The predicate `workspace::references_incomplete`
     /// applies (modulo the same walk-purpose gate). Never together with
@@ -207,74 +166,112 @@ impl<'a> ProjectEvaluation<'a> {
     /// The kept references whose compile contribution is inexact, as
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
-    fn inexact_references(&self, is_entry: bool) -> Vec<&ResolvedItem> {
+    pub fn inexact_references(&self, is_entry: bool) -> Vec<&'a ResolvedItem> {
+        self.contributions(is_entry)
+            .into_iter()
+            .filter(|(_, contribution)| !contribution.exact)
+            .map(|(item, _)| item)
+            .collect()
+    }
+
+    /// Each kept reference ([`Self::kept_references`]) with what it
+    /// contributes to the compile closure: `workspace::compile_edge_kind`'s
+    /// answer, and on an entry edge that answer under the entry's
+    /// [`Self::transitive_policy`] (`workspace::under_transitive_policy`). The
+    /// compile walk follows these edges, and [`Self::inexact_references`]
+    /// reads their exactness, so the two cannot disagree.
+    pub(crate) fn contributions(
+        &self,
+        is_entry: bool,
+    ) -> Vec<(&'a ResolvedItem, crate::workspace::CompileContribution)> {
+        use crate::project_graph::{ProjectKind, classify};
+        let policy = is_entry.then(|| self.transitive_policy());
         self.kept_references()
             .unwrap_or_default()
             .iter()
-            .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
+            .map(|item| {
+                let main = crate::workspace::compile_edge_kind(item, is_entry);
+                let contribution = match policy {
+                    Some(policy) => crate::workspace::under_transitive_policy(
+                        main,
+                        policy,
+                        classify(&item.include) == ProjectKind::FSharp,
+                    ),
+                    None => main,
+                };
+                (item, contribution)
+            })
             .collect()
+    }
+
+    /// The entry's `DisableTransitiveProjectReferences`, as far as borzoi
+    /// takes it: off where it is unset, empty or `false`, on where it is
+    /// `true` (either in any case, as the SDK's condition and task parameter
+    /// compare them), and unknown for any other value, a read the
+    /// walk does not trust, or a target outside the SDK that names the
+    /// property. The build reads it when `ResolvePackageAssets` and
+    /// `IncludeTransitiveProjectReferences` run, after any target that runs
+    /// before them (probed, SDK 10.0.401: a target before
+    /// `ResolvePackageAssets` setting it to `true` keeps Deep off).
+    ///
+    /// Where the property is on, a target that may write it under any name
+    /// makes it unknown (`ForeignDefinitions::writes_property_at_build_time`),
+    /// a computed or an escaped name included, since it may turn it off.
+    /// Where it is off, only a target that spells the name out counts
+    /// (`ForeignDefinitions::names_property_at_build_time`): one that turns it
+    /// on under a computed or escaped name is not seen, and the answer is then
+    /// the transitive closure's, which the build does not reference. The trade
+    /// is `sdk_language`'s for `LangVersion` (its module documentation):
+    /// packages such as Nerdbank.GitVersioning write properties under
+    /// computed names, and doubting every such project would cost it its
+    /// reference set for a write that never names the property.
+    pub(crate) fn transitive_policy(&self) -> crate::workspace::TransitivePolicy {
+        use crate::workspace::TransitivePolicy;
+        use borzoi_msbuild::PropertyRead;
+        let ProjectEvaluation::Evaluated { parsed, .. } = self else {
+            return TransitivePolicy::Unknown;
+        };
+        let policy = match parsed.property(DISABLE_TRANSITIVE_PROJECT_REFERENCES) {
+            PropertyRead::Unset => TransitivePolicy::Off,
+            PropertyRead::Value(v) if v.is_empty() || v.eq_ignore_ascii_case("false") => {
+                TransitivePolicy::Off
+            }
+            PropertyRead::Value(v) if v.eq_ignore_ascii_case("true") => TransitivePolicy::On,
+            _ => TransitivePolicy::Unknown,
+        };
+        let written = [&parsed.foreign_definitions, &parsed.workload_definitions]
+            .iter()
+            .any(|defined| match policy {
+                TransitivePolicy::On => {
+                    defined.writes_property_at_build_time(DISABLE_TRANSITIVE_PROJECT_REFERENCES)
+                }
+                TransitivePolicy::Off | TransitivePolicy::Unknown => {
+                    defined.names_property_at_build_time(DISABLE_TRANSITIVE_PROJECT_REFERENCES)
+                }
+            });
+        if written {
+            TransitivePolicy::Unknown
+        } else {
+            policy
+        }
     }
 }
 
-/// A thing the LSP does for a project, which it is not doing for this one.
-///
-/// Only capabilities with a *live* consumer that declines appear here. Notably
-/// `ParsedProject::package_references_uncertain` does not: nothing in
-/// `crates/lsp` reads it, so no capability is lost and there is nothing to
-/// explain. Announcing it would be a claim we cannot back.
-///
-/// # Known coverage limit: graph-level reference suppression
-///
-/// [`Self::ProjectReferenceEdges`] and [`Self::CompleteReferenceSet`] are
-/// reported from the *entry project's own* evaluation. The compile-closure
-/// graph walk suppresses edges, or marks a node incomplete, per node, on facts
-/// this input does not carry:
-///
-/// - a **later target framework** of a multi-targeted project (the walk
-///   evaluates additional/seeded TFMs; a clean first TFM hides an uncertain
-///   second one), and
-/// - a **transitive** node — if an open project A references B and *B's*
-///   reference list is untrustworthy, A's `AssemblyEnv` loses C while A itself
-///   is clean.
-///
-/// Both are under-reporting, never mis-reporting: nothing false is said, but a
-/// user can lose a reference edge without being told. Closing them needs the
-/// graph's own per-node verdict, which means running
-/// [`crate::workspace::Workspace::project_graph`] — a deliberately *off-cache*
-/// multi-project walk (it must not pin the project memo) — as an input to
-/// reporting. That is a new axis with a real cost, not a fix to this one, and
-/// is tracked in `docs/fsproj-deferral-message-plan.md`.
+/// The property the entry's transitive policy is read from
+/// ([`ProjectEvaluation::transitive_policy`]).
+const DISABLE_TRANSITIVE_PROJECT_REFERENCES: &str = "DisableTransitiveProjectReferences";
+
+/// A project feature the server currently can't provide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeferredCapability {
-    /// The Compile-order fold. Without it there is no cross-file name
-    /// resolution: go-to-definition, find-references, hover and
-    /// workspace-symbol all fall back to single-file resolution, and nothing
-    /// resolves into referenced assemblies.
-    ///
-    /// Declined by `semantic::build_parses` when the project failed to
-    /// evaluate, when the Compile set may diverge from MSBuild
-    /// (`items_uncertain`), or when a file's `#if`s ask about a symbol the
-    /// served defines leave undecided: under the wrong symbols we would fold
-    /// the wrong branches and export the wrong bindings.
+    /// We can't analyse source files together in compilation order. A request may
+    /// still succeed when we check one buffer in isolation.
     ProjectFold,
-    /// The inter-project reference edges. Without them, types defined in a
-    /// referenced project do not resolve, even when this project's own fold
-    /// succeeds.
-    ///
-    /// Declined by [`crate::workspace`]'s `references_suppressed`, which sets
-    /// [`crate::project_graph::ProjectNode::references_uncertain`] and drops
-    /// the edge from the runtime `AssemblyEnv`.
+    /// We can't tell which other projects this project references, so we skip those
+    /// references.
     ProjectReferenceEdges,
-    /// A complete set of referenced assemblies. The project's
-    /// `<ProjectReference>` edges are kept and followed, but the list may lack
-    /// references the build has, or a reference's compile contribution turns
-    /// on metadata the evaluator could not resolve (or the walk does not
-    /// model), so the build may reference assemblies the `AssemblyEnv` lacks,
-    /// and the env is marked incomplete: a name it does not find is not proof
-    /// the build lacks it.
-    ///
-    /// Declined by [`crate::workspace`]'s `references_incomplete`, which sets
-    /// [`crate::project_graph::ProjectNode::references_incomplete`].
+    /// A restore or evaluation may have missed an assembly that the compiler sees. A
+    /// failed lookup can't prove that a name is absent.
     CompleteReferenceSet,
 }
 
@@ -300,23 +297,14 @@ impl DeferredCapability {
     }
 }
 
-/// Why a capability was declined.
-///
-/// The two arms are the distinction this repo keeps getting wrong when it is
-/// left implicit: *the evaluator recorded these causes* versus *the evaluator
-/// recorded none*, which is not the same as there being none. Neither renders
-/// as a blank explanation, and a caller can tell them apart without inspecting
-/// prose.
+/// The explanations recorded for a problem. [`Self::Unrecorded`] means we know there
+/// is a problem but the evaluator didn't say why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Causes {
-    /// At least one recorded cause, deduped, first-seen order. Non-empty: the
-    /// only constructor collapses the empty case to [`Causes::Unrecorded`].
+    /// The explanations recorded by the evaluator, without duplicates, in the order
+    /// we saw them.
     Recorded(Vec<String>),
-    /// The flag was raised at a site that records no cause. Every
-    /// `project_references_uncertain` site in `borzoi-msbuild` is one; the
-    /// Compile and define axes always record (pinned by
-    /// `compile_uncertainty_always_records_a_cause` and
-    /// `define_uncertainty_and_its_causes_agree` there).
+    /// The evaluator reported a problem without recording a specific explanation.
     Unrecorded,
 }
 
@@ -343,9 +331,8 @@ impl Causes {
         }
     }
 
-    /// The recorded phrases, or an empty slice when there are none. Reading
-    /// this as "there was nothing wrong" is the mistake the enum exists to
-    /// prevent — match on the variant instead.
+    /// Return the explanations in the order we first saw them. An empty slice means
+    /// the evaluator recorded no explanation.
     pub fn recorded(&self) -> &[String] {
         match self {
             Causes::Recorded(causes) => causes,
@@ -370,14 +357,7 @@ impl Causes {
     }
 }
 
-/// Which stage of the pipeline decided a decline.
-///
-/// [`DeferredCapability::ProjectFold`] is reachable from both, and telling them
-/// apart is load-bearing for [`reconcile`]: an evaluation-caused decline is
-/// re-decidable from the evaluation alone at any moment, while a fold-caused
-/// one is only knowable by folding. Carrying the wrong kind forward across an
-/// unknown fold leaves a *recovered* project still marked as broken, so
-/// reintroducing the same problem is deduped away as "already reported".
+/// Where did we discover that a feature was unavailable?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclineStage {
     /// Decided by the `.fsproj` evaluation — always knowable.
@@ -386,7 +366,8 @@ pub enum DeclineStage {
     Fold,
 }
 
-/// One declined capability together with why, and which stage decided it.
+/// One unavailable feature, the reason we can't provide it and where we discovered
+/// the problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deferral {
     capability: DeferredCapability,
@@ -419,13 +400,8 @@ impl Deferral {
         &self.causes
     }
 
-    /// This deferral's sentence, as it appears in the toast.
-    ///
-    /// Exposed because dedup is **per capability**: the caller records the
-    /// clause the user last saw for each one, which is the only way to decide
-    /// independently whether *this* capability's news has changed. A whole
-    /// message cannot answer that — two capabilities share it, and one of them
-    /// may be unknowable while the other has demonstrably recovered.
+    /// The sentence the client sees for this feature. Compare these sentences
+    /// separately so a change to one feature doesn't repeat warnings about another.
     pub fn clause(&self) -> String {
         format!(
             "{} — {}.",
@@ -435,15 +411,8 @@ impl Deferral {
     }
 }
 
-/// Why the Compile-order fold refused **after** the `.fsproj` evaluation was
-/// accepted — a second decline stage, reached only by reading and parsing the
-/// Compile items themselves.
-///
-/// `semantic::build_parses` returns one of these instead of a bare `None`, so
-/// that a refusal it decides cannot be a refusal nobody can explain. The
-/// evaluation-caused arm exists so that *every* exit is a value: it carries no
-/// detail because [`deferrals`] already has the evaluation and explains it
-/// better.
+/// Why we couldn't analyse the files in compilation order even though we could
+/// evaluate the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FoldRefusal {
     /// The `.fsproj` evaluation itself is untrustworthy or absent. Explained by
@@ -582,13 +551,8 @@ pub(crate) fn untrusted_cause_phrase(cause: &UntrustedCause) -> String {
     }
 }
 
-/// What the Compile-order fold has most recently done for a project.
-///
-/// Three-valued because "no fold has run since the inputs changed" is not
-/// "the fold succeeded". Collapsing them either re-reports a stale refusal
-/// against a project that has since been fixed, or silently claims a project
-/// folds when nothing has tried — the absent-versus-unread confusion this
-/// codebase keeps paying for.
+/// What happened the last time we tried to analyse this project's files in
+/// compilation order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoldOutcome<'a> {
     /// The most recent fold succeeded.
@@ -742,31 +706,80 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                     .to_string()
             })
             .into_iter();
+        // A reference in doubt by its own metadata names itself. Beside that,
+        // each that the transitive policy cuts to an output borzoi cannot
+        // follow alone names itself too, and a policy that is not known is
+        // told once, for the project: resolving the metadata would settle
+        // neither.
+        let inexact = eval.inexact_references(true);
+        let main = |item: &ResolvedItem| crate::workspace::compile_edge_kind(item, true);
+        let own = inexact.iter().filter(|item| !main(item).exact);
+        let by_policy: Vec<_> = inexact
+            .iter()
+            .filter(|item| main(item).edge == Some(crate::project_graph::EdgeKind::Full))
+            .collect();
+        let policy: Vec<String> = match eval.transitive_policy() {
+            crate::workspace::TransitivePolicy::On => by_policy
+                .into_iter()
+                .filter_map(|item| {
+                    let how_read = read_only_whole(item)?;
+                    Some(format!(
+                        "the <ProjectReference> to {} is to {OUTPUT_ALONE} (the project sets \
+                         DisableTransitiveProjectReferences), where {how_read}",
+                        item.include.display(),
+                    ))
+                })
+                .collect(),
+            crate::workspace::TransitivePolicy::Off => Vec::new(),
+            crate::workspace::TransitivePolicy::Unknown if by_policy.is_empty() => Vec::new(),
+            crate::workspace::TransitivePolicy::Unknown => vec![
+                "the project's DisableTransitiveProjectReferences, which borzoi cannot tell is \
+                 on or off when the build reads it"
+                    .to_string(),
+            ],
+        };
         out.push(Deferral::new(
             DeferredCapability::CompleteReferenceSet,
             DeclineStage::Evaluation,
-            dropped.chain(
-                eval.inexact_references(true)
-                    .into_iter()
-                    .map(render_inexact_reference),
-            ),
+            dropped
+                .chain(own.map(|item| render_inexact_reference(item)))
+                .chain(policy),
         ));
     }
 
     out
 }
 
+/// What a reference is to, where the build takes less through it than borzoi
+/// can.
+const OUTPUT_ALONE: &str = "a project that is not F# whose own output alone the build references";
+
+/// Why borzoi cannot follow `item`'s output without what the project
+/// references: `None` for an F# project, whose output it can.
+fn read_only_whole(item: &ResolvedItem) -> Option<&'static str> {
+    match crate::project_graph::classify(&item.include) {
+        crate::project_graph::ProjectKind::FSharp => None,
+        crate::project_graph::ProjectKind::CSharp => {
+            Some("borzoi reads a C# project only with its references")
+        }
+        crate::project_graph::ProjectKind::Other => Some("borzoi reads no project of its kind"),
+    }
+}
+
 /// Why a kept reference's compile contribution is not known: the reference,
 /// and the metadata it turns on. Derived from the classifier
 /// (`workspace::compile_edge_kind`), as the entry project's own report reads
-/// it: a metadatum is named only where resolving it, with the rest as they
-/// are, could change what the reference contributes, so an unknown filter a
-/// known one already decides, or a `PrivateAssets` an entry edge does not
-/// read, is never named.
+/// it. Every setting that is itself in doubt is named, whether or not the
+/// others are too: one that, alone on a plain reference to an F# project,
+/// leaves the contribution inexact. So two known settings each enough to make
+/// it inexact are both named, and a `PrivateAssets` an entry edge does not
+/// read is not. An unknown metadatum is named where resolving it, with the
+/// rest as they are, could change what the reference contributes, so one a
+/// known filter already decides is not.
 fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     use borzoi_msbuild::{ItemMetadataValue, ResolvedItem};
     type Field = fn(&mut ResolvedItem) -> &mut ItemMetadataValue;
-    let fields: [(&str, Field, &[&str]); 4] = [
+    let fields: [(&str, Field, &[&str]); 5] = [
         (
             "ReferenceOutputAssembly",
             |item| &mut item.reference_output_assembly,
@@ -787,8 +800,29 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
             |item| &mut item.private_assets,
             &["compile", "runtime"],
         ),
+        (
+            "OutputItemType",
+            |item| &mut item.output_item_type,
+            &["Analyzer", "Reference"],
+        ),
     ];
     let original = crate::workspace::compile_edge_kind(item, true);
+    // Whether the value this reference holds for `field`, alone on a plain
+    // reference to an F# project, leaves the contribution inexact.
+    let in_doubt = |field: Field| {
+        let mut probe = ResolvedItem {
+            include: item.include.with_extension("fsproj"),
+            reference_output_assembly: ItemMetadataValue::ABSENT,
+            exclude_assets: ItemMetadataValue::ABSENT,
+            include_assets: ItemMetadataValue::ABSENT,
+            private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
+            unmodelled_reference_metadata: false,
+            ..item.clone()
+        };
+        *field(&mut probe) = field(&mut item.clone()).clone();
+        !crate::workspace::compile_edge_kind(&probe, true).exact
+    };
     let what: Vec<&str> = fields
         .into_iter()
         .filter(|(_, field, values)| {
@@ -823,6 +857,86 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     if item.unmodelled_reference_metadata {
         parts.push("P2P metadata borzoi does not model".to_string());
     }
+    // A known metadatum is named where it is itself in doubt.
+    let matters = in_doubt;
+    if let ItemMetadataValue::Known(Some(v)) = &item.reference_output_assembly
+        && matters(|item| &mut item.reference_output_assembly)
+    {
+        match crate::workspace::nuget_keeps_reference(v) {
+            None => parts.push(format!(
+                "ReferenceOutputAssembly={v:?}, which borzoi cannot read as NuGet's restore does"
+            )),
+            Some(kept) if kept != (borzoi_msbuild::msbuild_boolean(v) == Some(true)) => {
+                parts.push(format!(
+                    "ReferenceOutputAssembly=\"{v}\", which the build and NuGet's restore \
+                     read apart"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    let unread_lists: Vec<String> = [
+        ("IncludeAssets", (|item| &mut item.include_assets) as Field),
+        ("ExcludeAssets", |item| &mut item.exclude_assets),
+        ("PrivateAssets", |item| &mut item.private_assets),
+    ]
+    .into_iter()
+    .filter_map(|(name, field)| {
+        let mut probe = item.clone();
+        let ItemMetadataValue::Known(Some(v)) = field(&mut probe) else {
+            return None;
+        };
+        let why = if !v.is_ascii() {
+            "a token outside ASCII"
+        } else if crate::workspace::holds_escape(v) {
+            "an escape NuGet's restore decodes again"
+        } else {
+            return None;
+        };
+        matters(field).then(|| format!("{name}: {why}"))
+    })
+    .collect();
+    if !unread_lists.is_empty() {
+        parts.push(format!(
+            "asset lists borzoi cannot read as NuGet does ({})",
+            unread_lists.join("; ")
+        ));
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.include_assets
+        && v.split(';').all(|token| token.trim().is_empty())
+        && matters(|item| &mut item.include_assets)
+    {
+        parts.push(format!(
+            "IncludeAssets=\"{v}\", which names no asset kind: NuGet's restore reads it as its \
+             default, every asset, so what flows through the reference may be more than borzoi \
+             follows"
+        ));
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.output_item_type
+        && matters(|item| &mut item.output_item_type)
+    {
+        parts.push(format!(
+            "OutputItemType=\"{v}\", whose items may add its output to the compiler's \
+             references"
+        ));
+    }
+    // A C# target is followed only with its whole subtree, and a target of
+    // another kind not at all, so where the build references its output
+    // alone the env can follow nothing. Said only where that is exactly what the build references
+    // through it: the same reference to an F# project, whatever its
+    // `OutputItemType` may add to the output, is an exact `OutputOnly`.
+    let as_fsharp = ResolvedItem {
+        include: item.include.with_extension("fsproj"),
+        output_item_type: ItemMetadataValue::ABSENT,
+        ..item.clone()
+    };
+    let as_fsharp = crate::workspace::compile_edge_kind(&as_fsharp, true);
+    if let Some(how_read) = read_only_whole(item)
+        && as_fsharp.exact
+        && as_fsharp.edge == Some(crate::project_graph::EdgeKind::OutputOnly)
+    {
+        parts.push(format!("{OUTPUT_ALONE}, where {how_read}"));
+    }
     if parts.is_empty() {
         parts.push("metadata the evaluator could not resolve".to_string());
     }
@@ -833,28 +947,13 @@ fn render_inexact_reference(item: &borzoi_msbuild::ResolvedItem) -> String {
     )
 }
 
-/// Whether the Compile-order fold's verdict is knowable from current state.
-///
-/// `false` exactly when the evaluation is clean and the fold outcome is
-/// [`FoldOutcome::Unknown`]: nothing has folded since the inputs changed, so we
-/// can say neither that the fold is declined nor that it is fine.
-///
-/// The asymmetry is deliberate. An evaluation-level decline is knowable without
-/// folding, so it settles the question on its own; only the *silence* is
-/// uninformative.
+/// Do we know whether the server can analyse this project's files together? A failed
+/// evaluation can settle this before the server has tried analysing the files.
 pub fn fold_verdict_known(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> bool {
     !matches!(fold, FoldOutcome::Unknown) || evaluation_declines_project_fold(eval)
 }
 
-/// A refresh's account of a project: what may be *said*, and what is *known*.
-///
-/// The two differ exactly when a fold verdict is carried forward. Carrying it
-/// is what stops a still-declined project flickering to silence and re-toasting
-/// the moment anything folds — but a carried verdict describes inputs that have
-/// since changed, so it must never be *stated* as though it were current. A
-/// structural edit that fixes an unreadable Compile item while introducing an
-/// uncertain `<ProjectReference>` would otherwise send a fresh toast still
-/// naming the file it just removed.
+/// The problems we can report now and the ones to remember for the next comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reconciled {
     stated: Vec<Deferral>,
@@ -862,14 +961,13 @@ pub struct Reconciled {
 }
 
 impl Reconciled {
-    /// What the current state actually knows — the only thing fit to render.
+    /// The problems we can still verify and show to the user.
     pub fn stated(&self) -> &[Deferral] {
         &self.stated
     }
 
-    /// What we know *including* claims we cannot presently re-derive. Compare
-    /// this against the previous refresh's record to decide whether anything
-    /// changed; it is deliberately not shown to anyone.
+    /// The problems to remember for comparison. This list can include a previous
+    /// finding that we haven't checked again yet.
     pub fn record(&self) -> &[Deferral] {
         &self.record
     }
@@ -880,20 +978,12 @@ impl Reconciled {
     }
 }
 
-/// Reconcile this refresh's freshly-computed deferrals against what was last
-/// known, keeping any claim the current state cannot make.
+/// Compare the current findings with the previous update, one feature at a time.
 ///
-/// Only [`DeferredCapability::ProjectFold`] is ever unknowable — every other
-/// capability is decided by the evaluation alone, which is always in hand. So a
-/// project that has not folded still *publishes* its known losses (a dropped
-/// `<ProjectReference>` edge set is a fact about the evaluation), while its
-/// previously-reported fold verdict is retained for comparison only.
-///
-/// Handling this per capability rather than per project is what stops two
-/// independent facts being conflated: skipping the whole report on an unknown
-/// fold hid known reference-edge losses until an unrelated request happened to
-/// fold the project, and let an evaluation-level *recovery* go unrecorded, so
-/// reintroducing the same problem was deduped away as "already reported".
+/// For example, after an edit we may know that a project reference is missing before
+/// we have checked the source files again. Report the missing reference immediately.
+/// Keep the previous result about the source files for comparison, without repeating
+/// it to the user.
 pub fn reconcile(
     fresh: Vec<Deferral>,
     previous: &[Deferral],
@@ -973,9 +1063,8 @@ pub fn evaluation_declines_project_fold(eval: ProjectEvaluation<'_>) -> bool {
     }
 }
 
-/// The editor message for a project's deferrals, or `None` when there are none.
-///
-/// Pure: the caller owns the dedup-per-session and the sending.
+/// Describe the project's unavailable features in one message for the editor. Return
+/// `None` when there's nothing to report.
 pub fn deferral_message(project: &Path, deferrals: &[Deferral]) -> Option<String> {
     if deferrals.is_empty() {
         return None;

@@ -1,23 +1,11 @@
-//! Fail-loud robustness harness for the F# pickle unpickler.
+//! Check that [`unpickle_signature`] returns a result or a useful
+//! [`ImportError`] for arbitrary input. A malformed signature must never
+//! panic, hang, exhaust memory or overflow the stack.
 //!
-//! `tests/all/fail_loud.rs` fuzzes whole DLLs, but the pickle decoder sits
-//! behind resource extraction there, so mutation fuzzing almost never
-//! reaches deep phase-1 structure. This file drives
-//! [`unpickle_signature`] directly with adversarial payloads.
-//!
-//! The contract mirrors the ECMA-side harness: for *any* input bytes,
-//! `unpickle_signature` must return `Ok` or a loud, well-formed
-//! [`ImportError`]. A panic, a process abort (stack overflow), a hang,
-//! or an unbounded allocation are all forbidden — the LSP feeds this
-//! decoder bytes from arbitrary third-party DLLs.
-//!
-//! The deterministic regressions pin the stack-overflow class
-//! specifically: the recursive phase-1 decoders (`u_ty`,
-//! `u_measure_expr`, `u_expr`, `u_ILType`, `u_entity_spec`) can be
-//! driven one stack frame per *byte* (e.g. `u_ty` tag 3 `TType_fun`
-//! recurses into its domain after consuming a single byte), so before
-//! the depth bound existed a few megabytes of tag bytes aborted the
-//! process.
+//! Mutating a whole DLL rarely reaches deeply nested types. These tests
+//! supply signatures directly. For example, a single byte can tell the
+//! decoder to read another function type, so a short input can cause
+//! thousands of recursive calls.
 
 use proptest::prelude::*;
 
@@ -53,10 +41,8 @@ fn enc_string(s: &str) -> Vec<u8> {
     out
 }
 
-/// Wrap a phase-1 body in a minimal valid phase-2 header: no ccu-refs,
-/// `ntycons` entity stamps, no typars/vals, strings `["M", ""]` (the
-/// entity name and the dropped-string slot), empty pubpaths / nlerefs /
-/// simpletys.
+/// Add a header with room for `ntycons` entities and the two strings
+/// needed by the example declarations.
 fn wrap_in_header(ntycons: u32, phase1: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(phase1.len() + 32);
     bytes.push(0); // ccu_refs: length 0
@@ -74,10 +60,8 @@ fn wrap_in_header(ntycons: u32, phase1: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The `u_entity_spec` wire prefix for the root entity, from the osgn
-/// index up to (and including) the `Some` tag of the `TypeAbbrev`
-/// option — i.e. positioned so the next byte is consumed by `u_ty`.
-/// Field order per `u_entity_spec_data` (`TypedTreePickle.fs:3128`).
+/// Start an entity that declares a type abbreviation. The next byte will
+/// select the type on the right-hand side of the abbreviation.
 fn entity_prefix_to_type_abbrev() -> Vec<u8> {
     vec![
         0, // u_entity_spec osgn index 0
@@ -94,9 +78,7 @@ fn entity_prefix_to_type_abbrev() -> Vec<u8> {
     ]
 }
 
-/// Assert the fail-loud contract on one payload: a `Result` comes back
-/// (rather than a panic/abort, which would kill the process before the
-/// assertion), and any `Err` formats to a non-empty diagnostic.
+/// Decode a signature and check that any error has a nonempty message.
 fn assert_fails_loud(primary: &[u8], stream_b: Option<&[u8]>) -> Result<(), ImportError> {
     match unpickle_signature(primary, stream_b) {
         Ok(_) => Ok(()),
@@ -140,11 +122,9 @@ fn deep_measure_chain_fails_loud_rather_than_overflowing_the_stack() {
     }
 }
 
-/// Nested `u_entity_spec`s are the most stack-expensive guarded cycle
-/// (each level runs the whole 17-field entity decode plus the lazy
-/// modul-typ frame). This pins two things at once: the guard covers the
-/// entity cycle, and the bound is small enough that reaching it on the
-/// *heaviest* chain still fits the native stack.
+/// A nested module requires more stack space than a nested function
+/// type. Check that the decoder can still report the recursion limit
+/// before the thread runs out of stack.
 #[test]
 fn deep_module_nesting_fails_loud_rather_than_overflowing_the_stack() {
     const DEPTH: u32 = 5_000;
@@ -202,12 +182,8 @@ fn deep_module_nesting_fails_loud_rather_than_overflowing_the_stack() {
     }
 }
 
-/// A chain *under* the bound must not trip the recursion error: it
-/// unwinds normally and fails on genuine end-of-stream instead. Pins
-/// the bound's direction (deep-but-legal input stays decodable). 1000
-/// is ~5× the deepest valid-compiler-output walk we can provoke (the
-/// DeepCurry fixture's 200-parameter curried chain) while staying
-/// under the bound of 1024.
+/// A chain of 1,000 nested function types falls below the limit of 1,024.
+/// The input is truncated, so we expect an error other than the depth limit.
 #[test]
 fn shallow_fun_type_chain_is_not_rejected_by_the_depth_bound() {
     let mut phase1 = entity_prefix_to_type_abbrev();
@@ -226,12 +202,8 @@ fn shallow_fun_type_chain_is_not_rejected_by_the_depth_bound() {
 // The bound from below: real compiler output must decode.
 // ============================================================================
 
-/// A 200-parameter curried function is valid F# whose signature is a
-/// 200-deep `TType_fun` chain, so the recursion bound must sit far
-/// above what fsc emits for machine-generated curried code — not just
-/// above FSharp.Core's observed 19. Rejecting one such signature would
-/// (per the merge policy) drop the source-name / extension / measure
-/// overlays for the entire assembly.
+/// The F# compiler accepts a curried function with 200 parameters.
+/// Check that the depth limit allows its signature to decode.
 #[test]
 fn real_deeply_curried_signature_unpickles() {
     let dll_bytes = std::fs::read(ensure_deep_curry_built()).expect("read DeepCurry.dll");

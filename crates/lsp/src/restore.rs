@@ -1,134 +1,27 @@
-//! On-demand `dotnet restore` for the assets-absent case.
+//! Find a project's assembly references when `obj/project.assets.json` is missing.
 //!
-//! When a project has no `obj/project.assets.json`, we obtain its resolved
-//! reference set by running the *real* `dotnet restore` — the ground truth —
-//! rather than reimplementing NuGet/SDK resolution statically. That decision is
-//! deliberate (see `docs/nuget-restore-plan.md` and the branch history):
-//! reproducing restore's closure from static MSBuild evaluation is unsound in
-//! the general case (restore runs arbitrary MSBuild *targets*) and a moving
-//! target across SDK versions (pruning, target-framework fallback, and the NuGet
-//! resolver itself are computed in SDK tasks/data, not evaluation-visible XML).
-//! Letting the SDK do its own work is exact by construction and needs no
-//! per-SDK-version re-validation.
+//! [`restore_to_scratch_assemblies`] runs `dotnet restore` for the entry project. It
+//! directs generated files to a temporary directory and asks NuGet to use local
+//! packages. It accepts the result only when adding other feeds couldn't change the
+//! chosen versions. For example, if the cache has version 3 but the request allows
+//! version 2, an online restore could choose 2, so we decline the result.
 //!
-//! The restore is shaped to be fast, isolated, and side-effect-free:
+//! # Trust and side effects
 //!
-//! - **Scratch-redirected.** `-p:MSBuildProjectExtensionsPath=<scratch>/` sends
-//!   *all* generated restore output (the assets file, `.nuget.g.props`/`.targets`,
-//!   the cache) into a throwaway directory, so the user's `obj/` is never
-//!   touched — we never risk corrupting their tree if we get something wrong.
-//! - **Entry-only.** `-p:RestoreRecursive=false` restores just the entry, not the
-//!   whole `<ProjectReference>` graph. Restoring the graph under one shared
-//!   extensions path would make every node write the *same*
-//!   `<scratch>/project.assets.json`, so a dependency's assets could clobber the
-//!   entry's and be read as the entry's result. The entry's own assets are still
-//!   complete — package/framework DLLs and per-reference producer TFMs / flowed
-//!   packages — because restore evaluates the references to record them even when
-//!   it does not restore *them*.
-//! - **Offline.** `-p:RestoreSources=<empty-dir>` (plus a cleared
-//!   `RestoreAdditionalProjectSources`) overrides every configured feed — the
-//!   project's own `<RestoreSources>`, `Directory.Build.props`, and the ambient
-//!   config's `nuget.org` — with a single empty local folder, so restore reads
-//!   no feed. A cached project restores in ~0.5s; a
-//!   cold cache fails fast (~0.7s) with `NU1101` instead of stalling on the
-//!   network, which nothing could make fast anyway — so we decline and degrade.
-//!   `-p:NuGetAudit=false` keeps the audit from reaching its own sources.
-//!   The SDK's `library-packs` folders survive the override: its targets list
-//!   `RestoreAdditionalProjectSources` in `TreatAsLocalProperty` and then
-//!   append them. They are local folders, so the restore stays offline, and
-//!   restore extracts from them into the package folder, as the user's own
-//!   restore does.
-//! - **Certified exact.** The offline restore reads a subset of the user's
-//!   sources, so it can settle for a version the user's feeds would beat: one
-//!   above the range's minimum (`NU1603`), held by the package folder or a
-//!   `library-packs` folder, or the highest it can see for a floating range.
-//!   Its result is used only if every dependency edge resolved to the
-//!   inclusive minimum of its range, the one version every superset of its
-//!   sources selects too; anything else declines (see `restore/exact.rs`). So an
-//!   `FSharp.Core` request the SDK bundles resolves from a cold package folder,
-//!   and one below it declines rather than resolving to the bundled version.
-//! - **Package folder pinned to NuGet's own.** `-p:RestorePackagesPath=<folder>`
-//!   pins the *package* folder to the one NuGet itself would use for the
-//!   project — `$NUGET_PACKAGES`, else the `globalPackagesFolder` of the config
-//!   files NuGet loads, else `<home>/.nuget/packages` — computed by
-//!   [`borzoi_nuget::settings::global_packages_folder`], which declines what it
-//!   cannot say exactly (and then so does the restore). Reading another folder
-//!   would resolve against packages the user's own restore never sees.
+//! Only [enable
+//! restore](crate::semantic::SemanticState::set_on_demand_restore_enabled) for a
+//! trusted workspace. Restore executes the project's MSBuild targets. Those targets
+//! can write files, change properties or use the network. A temporary directory
+//! doesn't isolate them. The SDK can also unpack bundled packages into NuGet's global
+//! packages folder.
 //!
-//!   The pin masks a project's own `RestorePackagesPath` (residual: such a
-//!   project restores from the settings' folder, not its own). A folder inside
-//!   the project's directory, or inside the directory of the project-tree
-//!   config file that chose it, declines: restore can extract into the folder
-//!   from the SDK's `library-packs` sources (see **Offline**), and the source
-//!   tree is not ours to write.
-//!   (Residual: a folder a config chooses elsewhere in a repository, through
-//!   `..` past its own directory, or one the user config or `NUGET_PACKAGES`
-//!   puts inside a repository, is written to as a cache.) So does a folder
-//!   whose path MSBuild would not read verbatim from a `-p:` argument.
-//!   After the restore, the config files its spec records must be the ones the
-//!   folder was computed from, or the result is discarded: MSBuild's settings
-//!   task loads them itself, so this catches a `RestoreConfigFile`, a
-//!   `RestoreRootConfigDirectory`, and any walk modelled differently from
-//!   NuGet's, with the real NuGet as the judge.
-//! - **No source-tree writes.** `-p:RestorePackagesWithLockFile=false` plus a
-//!   redirected `NuGetLockFilePath` keep a lock-file-enabled project from writing
-//!   `packages.lock.json` beside the project. A project that *already* has a
-//!   `packages.lock.json` is declined outright: restore would resolve its pinned
-//!   graph, which a fresh resolve here could diverge from.
-//! - **Project-rooted.** The command's working directory is the project
-//!   directory, so `dotnet` resolves the SDK from the project's `global.json`
-//!   (rather than the LSP process's cwd) — the same SDK the evaluator saw.
-//! - **The host's `dotnet`.** The command is the launcher SDK discovery asked
-//!   which SDK a build runs ([`HostLauncher`]), whichever root the project's
-//!   reference packs are read from. Where there is none, nothing is restored.
-//! - **Only from a real directory.** A project whose directory is reached
-//!   through a symlink is declined. MSBuild runs a project's targets with the
-//!   process's working directory set to the project's directory, which the OS
-//!   reports by its real path, so restore resolves the project's relative
-//!   `<ProjectReference>`s under a spelling its evaluation never used, and
-//!   NuGet drops them: the restore succeeds without them, whatever directory it
-//!   is run from. A project file that is itself a symlink, in a real directory,
-//!   restores whole.
-//! - **Bounded.** It runs under [`BoundedCommand`] with a deadline as a backstop.
-//! - **Inputs recorded, the child's reads not.** Everything deciding whether
-//!   and how to restore (the project's real directory, a `packages.lock.json`
-//!   beside it, NuGet's settings as far as the global packages folder, and
-//!   whether that folder lies in the source tree) is asked through the
-//!   caller's observer (`restore_inputs`), so the env built from the
-//!   restore confirms it in every generation like any other read. What the
-//!   `dotnet restore` child reads is not observed, and its scratch output is
-//!   gone once this returns (`Unobserved::Restore`): the env names the
-//!   restore as an unrecorded reader, which keeps it event-driven for that.
+//! The server checks the package folder and NuGet configuration before using the
+//! result. It skips projects with an existing `packages.lock.json` and projects whose
+//! directory path goes through a symlink. It uses NuGet's configured folder even if
+//! the project sets `RestorePackagesPath`.
 //!
-//! These isolation guarantees are enforced through MSBuild global properties, so
-//! they hold for well-behaved projects but are **not** a security boundary. The
-//! opt-in ([`crate::semantic::SemanticState::set_on_demand_restore_enabled`]) is:
-//! restore executes the project's MSBuild targets, so it runs only on a workspace
-//! the host has trusted — and a trusted project's targets can write the tree or
-//! reach the network via `<Exec>` regardless of these flags. In particular a
-//! project that lists a redirected property under `TreatAsLocalProperty` can
-//! locally reassign it and escape the corresponding redirect. We do not chase
-//! that (it would need OS-level sandboxing, and the trust opt-in already bounds
-//! it); the flags exist to keep *ordinary* projects side-effect-free, not to
-//! contain a hostile one.
-//!
-//! - **B₁ in shadow.** Every restore that writes a spec also hands it to the
-//!   spawn-free resolver (`borzoi_nuget::dgspec::resolve_dgspec`) and logs
-//!   whether that agreed with the restore ([`shadow`]). The restore's answer
-//!   is served whatever B₁ says. The restore writes a detailed log into
-//!   scratch, from which the NuGet that ran is read ([`nuget_identity`]).
-//!
-//! On success the scratch assets file is read exactly as a normal
-//! `obj/project.assets.json` would be, then the scratch directory is removed.
-//! [`RestoreOutcome`] distinguishes a *stable* decline (cold cache, a locked
-//! project, no restore environment — cache the empty env) from a *transient*
-//! failure (spawn error, timeout, wedge — don't cache, so a later request
-//! retries).
-//!
-//! The entry point is a synchronous, value-returning function with no
-//! `&mut`-workspace dependency, so a future change can dispatch it on a
-//! background worker pool (keeping the single-threaded LSP dispatch loop
-//! responsive) with only the shell around it changing.
+//! We also compare the result with Borzoi's own resolver when a dependency graph is
+//! available. This comparison never changes the answer the server uses.
 
 use crate::observed::Unobserved;
 use borzoi_msbuild::observed::Observer;
@@ -162,9 +55,7 @@ pub mod shadow;
 /// pathological project — at which point declining (empty env) is correct.
 const RESTORE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// What an on-demand restore produced. The caller maps a stable decline to a
-/// cached empty env and a transient failure to a *retryable* empty env (so a
-/// later request tries again rather than being served the empty result forever).
+/// The result of trying to restore a project's references from local packages.
 pub enum RestoreOutcome {
     /// Restore succeeded; these are the entry's compile assemblies.
     Resolved(ResolvedAssemblies),
@@ -232,24 +123,14 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Resolve an assets-absent project's reference set by running a bounded,
-/// offline, entry-only, scratch-redirected `dotnet restore` and reading the
-/// result. On success this returns the same [`ResolvedAssemblies`] the
-/// assets-file path does, so it slots into the same downstream composition.
+/// Try an offline restore and return the assemblies selected for `target_framework`.
+/// Pass `None` as `restore_env` to decline without running anything. Supply an
+/// environment only for a trusted project, because restore can execute project code.
 ///
-/// `restore_env` is `None` for callers that must not restore (the observability
-/// / differential surface, which assumes an already-restored project); then this
-/// declines. `Some(env)` supplies the SDK-discovery environment the subprocess
-/// runs under (cache root, dotnet root, PATH, MSBuild-visible variables), whose
-/// host root's `dotnet` it runs ([`HostLauncher`]). `dotnet_root` is the root
-/// the result's reference packs are read from.
-///
-/// What deciding whether and how to restore reads (the project's real
-/// directory, a `packages.lock.json` beside it, NuGet's settings as far as
-/// the global packages folder, where that folder lies, and the launcher) is
-/// asked through `observer` (`restore_inputs`). What the `dotnet restore`
-/// child reads is not: the caller records that a restore answered
-/// (`semantic::EnvReads::unrecorded`).
+/// We run the launcher from `restore_env` and read reference packs under
+/// `dotnet_root`. The observer records the inputs we check before starting restore.
+/// It can't track reads made by the subprocess, so callers must also invalidate the
+/// result on file changes.
 pub fn restore_to_scratch_assemblies(
     project: &Path,
     dotnet_root: &Path,
@@ -270,15 +151,14 @@ pub fn restore_to_scratch_assemblies(
     restored.outcome
 }
 
-/// What [`restore_to_scratch`] did: the outcome the LSP serves, and B₁'s
-/// shadow verdict on the spec the restore read.
+/// The restore result and, when available, a comparison with Borzoi's own resolver.
 pub struct ScratchRestore {
     pub outcome: RestoreOutcome,
     /// `None` when the restore did not run to completion, or wrote no spec.
     pub shadow: Option<ShadowRun>,
 }
 
-/// B₁'s shadow verdict, and how long it took to reach.
+/// Whether Borzoi's resolver agreed with NuGet and how long the comparison took.
 pub struct ShadowRun {
     /// The NuGet the restore ran, when its log names one.
     pub identity: Option<NuGetIdentity>,
@@ -330,9 +210,8 @@ fn log_shadow(project: &Path, shadow: &ShadowRun) {
     }
 }
 
-/// [`restore_to_scratch_assemblies`], returning B₁'s shadow verdict beside
-/// the outcome rather than logging it (see [`shadow`]). The verdict never
-/// changes the outcome.
+/// Like [`restore_to_scratch_assemblies`], but return the comparison with Borzoi's
+/// resolver instead of logging it. The same trust requirements apply.
 pub fn restore_to_scratch(
     project: &Path,
     dotnet_root: &Path,
@@ -799,16 +678,10 @@ pub enum RestoreGraphSource {
     Restored,
 }
 
-/// The dependency-graph spec of an offline restore of `project` under `env`,
-/// obtained the way `source` says, under exactly the SDK, environment and
-/// global properties [`restore_to_scratch_assemblies`] restores with. This is
-/// the half-A oracle of `docs/nuget-dgspec-boundary-plan.md`; the LSP itself
-/// never calls it.
-///
-/// It declines what [`restore_to_scratch_assemblies`] declines, including a
-/// project whose directory is reached through a symlink: NuGet drops such a
-/// project's `ProjectReference`s from the spec restore reads, so the two routes
-/// would disagree.
+/// Read the dependency graph for a trusted project with the same settings as
+/// [`restore_to_scratch_assemblies`]. Tests use `source` to compare the graph
+/// generated separately with the one written by restore itself. Both paths can
+/// execute project code.
 pub fn restore_graph(
     project: &Path,
     env: &SdkDiscoveryEnv,
@@ -1026,31 +899,9 @@ fn property_arg(name: &str, value: &std::ffi::OsStr) -> std::ffi::OsString {
     arg
 }
 
-/// The environment restore's `dotnet` runs under, *exactly*: the project's
-/// build environment, so restore evaluates the same graph the LSP did and no
-/// host variable leaks in. The spawn-free restore
-/// (`borzoi_nuget::dgspec::resolve_dgspec`) is handed this same map, since
-/// NuGet reads some of these variables while restoring. So is SDK discovery's
-/// model of NuGet's settings ([`crate::sdk_discovery`]): MSBuild's NuGet SDK
-/// resolver reads them in the build this environment stands in for.
-///
-/// - It is built from nothing, not from the inherited environment. Otherwise a
-///   hermetic (`Workspace::with_env`) caller's curated env would be polluted by
-///   every host variable, and a project conditioned on e.g. `$(HOME)` could
-///   evaluate one way and restore another. For the process-derived environment
-///   (the real server) [`SdkDiscoveryEnv::build_environment`] *is* the full
-///   process env, so this changes nothing in content.
-/// - It holds [`SdkDiscoveryEnv::build_environment`] — the MSBuild-visible
-///   variables the evaluator used — **except** `MSBuildUserExtensionsPath`: that
-///   is a *synthetic* property our static evaluator seeds because it doesn't run
-///   real MSBuild, and overlaying our value was observed to suppress the SDK's
-///   implicit `FSharp.Core` reference (a real `dotnet` computes the path itself).
-///   Residual: a project whose environment *genuinely* sets
-///   `MSBuildUserExtensionsPath` to redirect user-extension imports is restored
-///   under the computed default instead — exotic (real env-set user-extension
-///   redirection affecting the package graph is essentially unheard of).
-/// - Then the SDK-locating vars from discovery, which win over anything above and
-///   cover an env whose `build_environment` omits them.
+/// Construct the environment for the restore process. Explicit SDK settings in `env`
+/// take precedence over the build environment. Let `dotnet` compute
+/// `MSBuildUserExtensionsPath` itself.
 pub fn restore_environment(env: &SdkDiscoveryEnv) -> BTreeMap<OsString, OsString> {
     // The synthetic property the evaluator seeds; the real dotnet must compute it.
     const SYNTHETIC: &str = "MSBuildUserExtensionsPath";

@@ -1,14 +1,11 @@
-//! A whole-file read whose buffer cannot be reserved
-//! (`borzoi_msbuild::observed::read_stamped`).
+//! Check that `borzoi_msbuild::observed::read_stamped` returns
+//! `OutOfMemory` before reading any bytes if it can't reserve a buffer
+//! large enough for the whole file.
 //!
-//! The read reserves the file's size before it reads, fallibly, so a file too
-//! large to hold fails the read with `OutOfMemory` rather than aborting the
-//! process, and before it holds any of the file. Only an allocator that
-//! refuses the reservation reaches that branch, so the test binary installs
-//! the allocation-limit allocator (`borzoi_oracle_harness::alloc_limit`), and
-//! the case runs alone in a child copy of the binary
-//! (`common::run_in_child_copy`) because the limit holds for every thread of
-//! the process. The file is sparse, so its size costs no disk.
+//! Use a sparse file to keep disk usage low. The test binary's allocator
+//! (`borzoi_oracle_harness::alloc_limit`) can refuse the reservation.
+//! Its limit affects every thread, so `common::run_in_child_copy` runs
+//! this test in a process of its own.
 
 use std::path::Path;
 

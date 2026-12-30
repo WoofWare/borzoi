@@ -1,9 +1,9 @@
-//! The public `EcmaView` implementor backed by the in-crate reader's [`Image`].
+//! Turns the metadata in a .NET assembly into the types and members an F#
+//! program can refer to.
 //!
-//! [`Ecma335Assembly`] projects the raw [`Image`] into the `Entity`-level model
-//! the crate exposes. Its ground-truth oracle is the `projector_*` /
-//! `assembly_diff` differential against `tools/fcs-dump` (the F# compiler
-//! service).
+//! For example, a function can have different names in F# source and in
+//! the compiled assembly. When the F# compiler embeds a signature in the
+//! assembly, we can use it to recover the name a caller would write.
 
 use crate::ImportError;
 use crate::doc_id::DocIdDialect;
@@ -58,33 +58,42 @@ fn skipped_host_signature_overlays(
     }
 }
 
-/// An eagerly-projected view of an ECMA-335 assembly, backed by the in-crate
-/// reader. Owns its data; no lifetime relationship to the input bytes. Query it
-/// through the [`EcmaView`] trait.
+/// A .NET assembly you can query through [`EcmaView`].
 ///
-/// `Clone` is a deep copy of the decoded image: the modifier metamorphic probe
-/// (`crate::modifier_metamorphic`, test-support feature) clones a real assembly,
-/// rewrites the copy's signatures, and re-projects. Nothing else needs it.
+/// Start with [`Self::parse`]. You can discard the input bytes afterwards.
+/// Cloning an assembly copies all its decoded metadata.
+///
+/// To see which types and members an F# program can use, call
+/// [`EcmaView::enumerate_type_defs_with_skips`]. If a type you expected is
+/// missing, check [`AssemblyProjectionSkips::dropped_types`] to find out
+/// whether the reader had trouble decoding it. For a missing member, check
+/// [`Entity::skipped_members`] on its declaring type.
+///
+/// To check whether the assembly declares a type at all, including types
+/// omitted from that list, use [`Self::existence_index`].
 #[derive(Clone)]
 pub struct Ecma335Assembly {
     image: Image,
     /// Pre-projected so [`EcmaView::identity`] can hand back a borrow.
     identity: AssemblyIdentity,
-    /// Whether the image carries an `FSharpInterfaceDataVersionAttribute`, read
-    /// once at parse. Without it FCS imports the image through IL
-    /// ([`FSharpReading::Il`]), and every member projection must read the IL
-    /// alone, as FCS does.
+    /// Whether the assembly has an `FSharpInterfaceDataVersionAttribute`.
+    /// Without it, FCS reads only the IL (see [`FSharpReading::Il`]).
     fsharp_marker: bool,
 }
 
 impl Ecma335Assembly {
-    /// Parse a .NET assembly from raw bytes and project its manifest identity.
+    /// Read a managed `.dll` or `.exe` from its bytes.
+    ///
+    /// Returns [`ImportError::NotAManagedAssembly`] if the executable declares
+    /// no CLI header. If the reader cannot read the file or find its assembly
+    /// manifest, it returns [`ImportError::UnsupportedEcmaLayout`].
+    ///
+    /// Parsing can succeed even if some types or members have unreadable
+    /// signatures. [`EcmaView::enumerate_type_defs_with_skips`] reports
+    /// what the reader could recover.
     pub fn parse(bytes: &[u8]) -> Result<Self, ImportError> {
-        // `NoCliHeader` is the reader's one *positive determination* about the
-        // input — the PE header declares no CLI directory, so these bytes are
-        // not a managed assembly at all — and it is projected as such. Every
-        // other refusal means "there is metadata here we could not read", which
-        // is the opposite claim; see [`ImportError::NotAManagedAssembly`].
+        // Only a missing CLI header rules out a managed assembly. If we
+        // cannot follow a declared header, we may have misread its address.
         let image = parse(bytes).map_err(|e| match e {
             ReaderError::NoCliHeader => ImportError::NotAManagedAssembly,
             e => ImportError::UnsupportedEcmaLayout {
@@ -111,20 +120,14 @@ impl Ecma335Assembly {
         Ok(asm)
     }
 
-    /// The decoded image, mutably — the seam the modifier metamorphic probe
-    /// (`crate::modifier_metamorphic`) rewrites through: it decorates every
-    /// signature in a *clone* of a real assembly and re-projects it, which
-    /// needs no re-encoding and so no metadata emitter.
-    ///
-    /// Test-support only. The projector is otherwise a pure function of the
-    /// image, and nothing at runtime may perturb it.
+    /// Let the modifier tests change signatures in a cloned assembly before
+    /// asking for its types again.
     #[cfg(feature = "test-support")]
     pub(crate) fn image_mut(&mut self) -> &mut Image {
         &mut self.image
     }
 
-    /// The decoded image, for test support that reads the reader's own model
-    /// of this very parse (`crate::test_support::type_attribute_blobs`).
+    /// Inspect the metadata from this parse, including raw attribute bytes.
     #[cfg(feature = "test-support")]
     pub(crate) fn image(&self) -> &Image {
         &self.image
@@ -294,30 +297,15 @@ impl EcmaView for Ecma335Assembly {
 }
 
 impl Ecma335Assembly {
-    /// The body of [`EcmaView::enumerate_type_defs_with_skips`]: enumerate the
-    /// top-level type definitions *and* report every whole type the projector
-    /// had to drop because its own shape (base type, interfaces,
-    /// generic-parameter constraints, entity attributes) used a construct we do
-    /// not model yet — a `where T : allows ref struct` type typar, say.
-    ///
-    /// A single undecodable type no longer sinks the whole assembly, so a
-    /// modern BCL DLL that once yielded *zero* types now yields all but the
-    /// handful it genuinely cannot represent. Returned
-    /// [`AssemblyProjectionSkips::dropped_types`] records those
-    /// (fully-qualified name + reason); *member*-level drops are recorded
-    /// per-type on [`Entity::skipped_members`] instead.
-    ///
-    /// The order of the kept `Vec<Entity>` matches `enumerate_type_defs`; the
-    /// dropped-type list is in top-level-then-nested discovery order.
+    /// Build the type tree and record any declarations we cannot represent.
+    /// [`AssemblyProjectionSkips::dropped_types`] lists types in the order we
+    /// encounter them. Each [`Entity`] records its own skipped members.
     fn enumerate_with_skips_impl(
         &self,
     ) -> Result<(Vec<Entity>, AssemblyProjectionSkips), ImportError> {
-        // Decode the host CCU's F# signature pickle once, up front. It drives
-        // three independent enrichments: authoritative source names,
-        // authoritative F#-native extension-member flags (threaded into
-        // projection below), and the measure overlay (applied after). Only the
-        // *host* CCU's pickle is consulted — a `--standalone` build copies
-        // foreign CCUs' pickles verbatim.
+        // A standalone build can include copies of its dependencies' F#
+        // signatures. Use only this assembly's own signature to recover
+        // source names, extension members, units of measure and other F# facts.
         let resources = self.fsharp_resources()?;
         let decoded: Option<(String, Result<PickledCcu, ImportError>)> =
             primary_signature_resource_for_host(&resources, &self.identity.name).map(|sig| {
@@ -342,19 +330,11 @@ impl Ecma335Assembly {
             None => None,
         };
 
-        // The host pickle is authoritative for source-name and F#-native
-        // extension overlays only when it decoded, it describes the whole
-        // image — a single-CCU assembly — and every row it describes is one the
-        // join attributes to it ([`PickleJoin::is_total`]). When it did not
-        // decode, the image is an `fsc --standalone` build that also embeds
-        // *foreign* dependency CCU pickles (copied TypeDefs the host pickle
-        // does not describe), or some described row is one the overlays cannot
-        // reach, projection keeps the IL-name heuristic for the whole image and
-        // the completeness flags below report what the pickle cannot vouch for.
-        // The decode failure is recorded below as a skipped F# overlay instead
-        // of silently disappearing. When authoritative, the per-module
-        // source-name / extension overlay sets the source name and extension
-        // flag instead, so projection suppresses the heuristic.
+        // Use the F# signature for source names and extension members only
+        // if it covers the whole assembly and we can match each declaration
+        // that needs a TypeDef to its row. A standalone build can also
+        // contain types from dependencies that the signature omits.
+        // Otherwise infer names from IL and report any gaps below.
         let authoritative = matches!(&decoded, Some((_, Ok((_, join)))) if join.is_total())
             && !foreign_signature_data_present(&resources, &self.identity.name);
         let reading = if !self.fsharp_marker {
@@ -386,11 +366,8 @@ impl Ecma335Assembly {
                     continue;
                 }
             }
-            // A top-level type whose own shape is undecodable is dropped and
-            // recorded rather than propagated — bounding the blast radius to the
-            // one type instead of the whole assembly (the reader plan's "bound
-            // uncertainty"). `project_entity` records its nested-type and member
-            // drops itself; only the top-level catch lives here.
+            // Record failures for top-level types here. `project_entity`
+            // handles the nested types and members itself.
             match self.project_entity(
                 i as usize,
                 0,
@@ -678,14 +655,12 @@ impl Ecma335Assembly {
                 .any(|&TypeDefId(n)| self.tree_has_unreadable_attribute(n as usize, depth + 1))
     }
 
-    /// The [`RowPath`] of every `TypeDef` row of the image, dropped and skipped
-    /// rows included, for [`PickleJoin::certify`].
+    /// List the paths that [`PickleJoin::certify`] can match against the F#
+    /// signature. Include rows for types we skipped, since a skipped type
+    /// could have the same path as one we kept.
     ///
-    /// A row whose enclosing chain does not reach a top-level row within
-    /// [`MAX_NESTING_DEPTH`] links — a nesting cycle, which no projected row is
-    /// part of, since projection descends from the top level — has no identity
-    /// and is left out: it is neither a row a pickled path can name nor one the
-    /// projected tree holds.
+    /// Omit rows whose enclosing types fail to lead to a top-level type
+    /// within [`MAX_NESTING_DEPTH`] steps.
     fn type_def_row_paths(&self) -> Vec<RowPath> {
         let defs = &self.image.type_defs;
         let mut out = Vec::with_capacity(defs.len());
@@ -714,14 +689,12 @@ impl Ecma335Assembly {
         out
     }
 
-    /// The assembly-level `System.Reflection.AssemblyInformationalVersionAttribute`
-    /// string: what .NET's `Assembly.GetCustomAttribute` reads, and so the
-    /// identity a build names itself by (the SDK's assemblies carry the commit
-    /// they were built from). `None` when the attribute is absent.
+    /// Read the build's version string from `AssemblyInformationalVersionAttribute`.
+    /// For example, an SDK assembly can include the commit it was built from.
+    /// For the version used to reference the assembly, see [`EcmaView::identity`].
     ///
-    /// The attribute is single-use, so a second occurrence is an error, as is
-    /// one whose blob is not one string: either way the image does not say
-    /// one thing, and the reflection reading of it is not what this models.
+    /// Returns `Ok(None)` if the attribute is absent. Returns an error if
+    /// it appears more than once or we cannot read a single non-null string.
     pub fn informational_version(&self) -> Result<Option<String>, ImportError> {
         let widths = EnumWidths::new();
         let mut found: Option<String> = None;
@@ -758,9 +731,12 @@ impl Ecma335Assembly {
         Ok(found)
     }
 
-    /// How the host pickle's entities join to this image's `TypeDef` rows (the
-    /// `pickle_join` module): `None` when the image has no decodable host
-    /// pickle. Test-support only — the census the projection-skip sweep reports.
+    /// Count how often each [`crate::JoinVerdict`] occurs when matching
+    /// declarations in this assembly's F# signature to `TypeDef` rows.
+    ///
+    /// Returns `Ok(None)` if the signature is missing or fails to decode.
+    /// Errors reading the resources or matching declarations propagate to
+    /// the caller.
     #[cfg(feature = "test-support")]
     pub fn pickle_join_census(&self) -> Result<Option<crate::JoinCensus>, ImportError> {
         let resources = self.fsharp_resources()?;
@@ -776,9 +752,9 @@ impl Ecma335Assembly {
         ))
     }
 
-    /// Every `MethodDef`'s IL slot, by token — the physical census the doc-key
-    /// overlays count, which sees the methods the member projection refuses or
-    /// elides.
+    /// Look up methods by metadata token, including methods we omitted
+    /// from the type tree. We need all of them to tell whether an XML
+    /// documentation ID identifies just one method.
     fn physical_methods(&self) -> crate::fsharp_pickle_merge::PhysicalMethods {
         let mut out = crate::fsharp_pickle_merge::PhysicalMethods::new();
         for td in &self.image.type_defs {
@@ -806,9 +782,16 @@ impl Ecma335Assembly {
         out
     }
 
-    /// Everything this assembly declares, at every accessibility, read from
-    /// its `TypeDef` table and its host F# signature pickle with no projection
-    /// in between ([`crate::existence`]).
+    /// List every `TypeDef`, every entity in the assembly's F# signature
+    /// and any members that might be extensions, regardless of visibility.
+    ///
+    /// For example, a private type can still cause a name clash. The index
+    /// includes that type even if the reader could not decode its base type
+    /// and omitted it from [`EcmaView::enumerate_type_defs_with_skips`].
+    ///
+    /// Check [`crate::ExistenceIndex::pickle`] before concluding that a name
+    /// is absent. [`crate::PickleLayer::Unreadable`] means the F# signature
+    /// could contain further declarations.
     pub fn existence_index(&self) -> Result<crate::ExistenceIndex, ImportError> {
         let il = crate::existence::il_rows(&self.image)?;
         let mut extensions = crate::existence::il_extension_rows(&self.image, &il);
@@ -846,10 +829,8 @@ impl Ecma335Assembly {
         })
     }
 
-    /// The assembly-level `FSharpInterfaceDataVersionAttribute` version triple,
-    /// or `None` if the attribute is absent. The constructor signature is
-    /// `(int32, int32, int32)`, so no enum widths are needed; a present-but-
-    /// malformed attribute is a typed error rather than a silent "absent".
+    /// Read the three version numbers in `FSharpInterfaceDataVersionAttribute`.
+    /// Returns `Ok(None)` if the attribute is absent and an error if malformed.
     fn fsharp_interface_data_version(&self) -> Result<Option<(u16, u16, u16)>, ImportError> {
         let widths = EnumWidths::new();
         for raw in &self.image.assembly_attributes {
@@ -890,37 +871,27 @@ impl Ecma335Assembly {
 }
 
 // ============================================================================
-// Type-tree projection (stage 7.3)
+// Type-tree projection
 // ============================================================================
 
-/// Where the projection reads an image's F# facts from, decided by what FCS
-/// itself reads (`TcImports.RegisterAndImportReferencedAssemblies`).
+/// Where to look for F# declarations. Follow the choice FCS makes in
+/// `TcImports.RegisterAndImportReferencedAssemblies`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FSharpReading {
-    /// No `FSharpInterfaceDataVersionAttribute` (a C# or BCL image, or F#
-    /// built with `--nointerfacedata` or `--standalone`): FCS imports the
-    /// image through IL (`PrepareToImportReferencedILAssembly`), honouring
-    /// none of fsc's IL markers — not a `CompilationMappingAttribute`'s kind,
-    /// nor a `CompilationSourceNameAttribute`'s name. So the projection reads
-    /// the IL alone, and that is exactly FCS's view.
+    /// Without `FSharpInterfaceDataVersionAttribute`, FCS reads the IL
+    /// directly. It ignores F# attributes such as `CompilationSourceNameAttribute`
+    /// even if the assembly contains them.
     Il,
-    /// The marker, and a host pickle the projection reads authoritatively:
-    /// FCS reads the signature data, and so does the projection.
+    /// We can match the F# signature to the assembly's type definitions.
     Pickle,
-    /// The marker, but no authoritative host pickle (it is undecodable, its
-    /// join is partial, or foreign CCUs ride beside it): FCS reads signature
-    /// data the projection cannot, so the projection reads fsc's IL markers,
-    /// which are a heuristic for it.
+    /// FCS uses the F# signature, but we cannot read it or match it to the
+    /// whole assembly. Infer what we can from the F# attributes in the IL.
     Heuristic,
 }
 
-/// Maximum type-nesting depth [`Ecma335Assembly::project_entity`] will follow.
-/// Real assemblies nest only a handful of levels deep; a chain deeper than this
-/// is corrupt (or adversarial) metadata whose `nested`/`enclosing` linkage
-/// formed a cycle. A *fixed* cap (rather than the type-def count) bounds the
-/// native-stack growth of the recursion as well as catching the cycle: a count-
-/// based bound would still recurse thousands deep on a large assembly before
-/// tripping and could overflow the stack first.
+/// Maximum number of enclosing types [`Ecma335Assembly::project_entity`] will
+/// follow. A fixed limit bounds stack use even in large assemblies with a
+/// cycle or a very deep chain of nested types.
 pub(crate) const MAX_NESTING_DEPTH: usize = 128;
 
 /// The members projected from a single type: the ones we kept, plus the ones we
@@ -3520,7 +3491,7 @@ impl Ecma335Assembly {
             },
             (None, None) => &[],
         };
-        let parameters = index_params_to_index_params(index_params, &p.name)?;
+        let parameters = project_index_parameters(index_params, &p.name)?;
         // The accessor's static-ness is the authoritative signal; the
         // `PropertySig`'s `HASTHIS` is only checked against it below.
         let is_static = match (&proj_getter, &proj_setter) {
@@ -4567,13 +4538,10 @@ fn accessor_param_count(m: &Method, property_name: &str, role: &str) -> Result<u
     }
 }
 
-/// Project an indexer's index dimension (the accessor parameters that carry it)
-/// into the `Property::parameters` shape — name, type, and nullability per
-/// parameter. A byref (`ref`) index parameter has no slot in the model — an
-/// [`IndexParameter`] type is value-typed — so it is refused loud rather than
-/// projected as a value-typed index (which would silently change the
-/// signature). Matches the reference's byref-index refusal.
-fn index_params_to_index_params(
+/// Convert a getter or setter's index parameters to [`Property::parameters`].
+/// Reject any passed by reference, since [`IndexParameter`] cannot express
+/// that distinction.
+fn project_index_parameters(
     index_params: &[Parameter],
     property_name: &str,
 ) -> Result<Vec<IndexParameter>, ImportError> {
@@ -5051,9 +5019,8 @@ const CORE_LIBRARY_NAMES: [&str; 4] = [
     "netstandard",
 ];
 
-/// Drop the ECMA-335 backtick arity suffix from a metadata name (`List`1` →
-/// `List`). Only strips a backtick followed by digits; a name ending in a
-/// backtick-then-non-digit is left unchanged.
+/// Remove a trailing backtick and decimal digits from a metadata name.
+/// For example, ``List`1`` becomes `List`. Leave all other names intact.
 pub(crate) fn strip_arity(name: &str) -> &str {
     if let Some(i) = name.rfind('`')
         && !name[i + 1..].is_empty()
@@ -5064,11 +5031,9 @@ pub(crate) fn strip_arity(name: &str) -> &str {
     name
 }
 
-/// The ECMA-335 backtick arity suffix of a metadata name, as a number
-/// (`List`1` → 1, `Enumerator` → 0). For a nested type this is the count of
-/// generic parameters the segment *introduces* — a delta, not the cumulative
-/// total including enclosers (`Dictionary`2/Enumerator` → `2` then `0`). The
-/// counterpart to [`strip_arity`], which drops the suffix; this keeps it.
+/// Count the generic parameters a type introduces, using its metadata name.
+/// For example, ``Dictionary`2`` introduces two. Its nested type `Enumerator`
+/// introduces none, even though it uses the same two parameters.
 fn arity_suffix(name: &str) -> usize {
     if let Some(i) = name.rfind('`')
         && !name[i + 1..].is_empty()
@@ -5079,9 +5044,8 @@ fn arity_suffix(name: &str) -> usize {
     0
 }
 
-/// Where a metadata name's canonical backtick arity suffix starts, and its
-/// value: a backtick then a positive decimal without leading zeros
-/// (`List`1`, `Func`16`).
+/// Return the position of the final backtick and the number after it.
+/// Accept only positive decimal numbers without leading zeros, as in ``List`1``.
 fn canonical_suffix(name: &str) -> Option<(usize, usize)> {
     let i = name.rfind('`')?;
     let digits = &name[i + 1..];
@@ -5091,10 +5055,9 @@ fn canonical_suffix(name: &str) -> Option<(usize, usize)> {
     Some((i, digits.parse().ok()?))
 }
 
-/// [`Entity::metadata_arity_suffix`] of a `TypeDef` named `name`: its
-/// canonical suffix, or 0 for a name with no suffix. A name [`strip_arity`]
-/// strips of a non-canonical suffix (`Foo`0`, `Foo`01`) projects as the bare
-/// name, which another `TypeDef` may genuinely spell, so it has none.
+/// Return the arity from the metadata name, or `Some(0)` for a name with
+/// no numeric suffix. Return `None` if [`strip_arity`] removes a suffix we
+/// cannot interpret. For example, ``Foo`01`` would then look like `Foo`.
 pub(crate) fn metadata_arity_suffix(name: &str) -> Option<usize> {
     match canonical_suffix(name) {
         Some((_, n)) => Some(n),
@@ -5103,11 +5066,8 @@ pub(crate) fn metadata_arity_suffix(name: &str) -> Option<usize> {
     }
 }
 
-/// Project the reader's raw assembly identity onto the `Entity`-level model,
-/// deriving the `PublicKeyToken` (the model carries the token, not the key).
-/// `ty` with every nested nullability annotation oblivious: the accessor's
-/// parameters are read through the nullable-annotation walk, a
-/// `PropertySig`'s are not, and the comparison between them is of types.
+/// Remove nested nullability annotations so we can compare a property's
+/// signature with an accessor's. Only the accessor carries these annotations.
 fn nullability_erased(ty: &TypeRef) -> TypeRef {
     let erase = |n: &NullableType| NullableType::oblivious(nullability_erased(&n.ty));
     match ty {
@@ -5182,6 +5142,8 @@ fn carries_optional_modifier(t: &ModifiedType) -> bool {
         }
 }
 
+/// Build an assembly identity, deriving the public key token if the manifest
+/// supplies the full key.
 fn project_identity(raw: &RawAssemblyIdentity) -> AssemblyIdentity {
     AssemblyIdentity {
         name: raw.name.clone(),
@@ -6302,7 +6264,7 @@ mod tests {
             is_param_array: false,
             nullability: Nullability::Oblivious,
         };
-        let err = super::index_params_to_index_params(std::slice::from_ref(&byref), "Item")
+        let err = super::project_index_parameters(std::slice::from_ref(&byref), "Item")
             .expect_err("a byref index parameter must be refused");
         assert!(
             matches!(err, ImportError::UnsupportedSignature { .. }),
@@ -6314,7 +6276,7 @@ mod tests {
             is_byref: false,
             ..byref
         };
-        let ok = super::index_params_to_index_params(std::slice::from_ref(&value), "Item")
+        let ok = super::project_index_parameters(std::slice::from_ref(&value), "Item")
             .expect("value-typed index parameter projects");
         assert_eq!(ok.len(), 1);
         assert_eq!(ok[0].name.as_deref(), Some("i"));

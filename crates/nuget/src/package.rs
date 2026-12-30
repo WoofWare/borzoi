@@ -1,11 +1,14 @@
-//! Exact installed-package lookup and `.nuspec` dependency projection.
+//! Find package versions in NuGet's global packages folder and read their
+//! `.nuspec` files.
 //!
-//! This module deliberately does not resolve dependency graphs or interpret
-//! asset include/exclude lists. It answers only the stage-5 questions: for a
-//! package id, which exact versions are committed in a caller-supplied global
-//! packages root; for an exact package identity, is the package committed on
-//! disk, what dependency groups does its nuspec declare, and which dependency
-//! group applies to a project target framework?
+//! For example, suppose a project needs `FSharp.Core`. Call
+//! [`list_committed_package_versions`] to see which versions have a
+//! `.nupkg.metadata` file. NuGet writes this file when it finishes extracting
+//! a package. We call a version with that file *committed*.
+//!
+//! Pass a [`PackageIdentity`] to [`read_installed_package`] to read one
+//! version's dependencies and assembly references. To choose versions for
+//! a whole project, see [`crate::resolver`].
 
 use crate::{FrameworkParseError, NuGetFramework, NuGetVersion, RangeParseError, VersionRange};
 
@@ -17,25 +20,37 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-/// A NuGet package id.
+/// A package name. Comparisons ignore case. [`Self::as_str`] preserves the
+/// capitalisation you supplied and [`Self::folder_name`] gives you the
+/// lowercase name NuGet uses on disk.
 ///
-/// Package ids are case-insensitive for identity and lowercased in the global
-/// packages folder. The original spelling is preserved for display; callers
-/// use [`Self::folder_name`] when constructing cache paths.
+/// ```
+/// use borzoi_nuget::PackageId;
+///
+/// let id = PackageId::parse(" FSharp.Core ").unwrap();
+/// assert_eq!(id.as_str(), "FSharp.Core");
+/// assert_eq!(id.folder_name(), "fsharp.core");
+/// assert_eq!(id, PackageId::parse("fsharp.core").unwrap());
+/// ```
 #[derive(Debug, Clone)]
 pub struct PackageId(String);
 
-/// Why a package id was rejected.
+/// Why [`PackageId::parse`] rejected a name. Byte offsets start at zero
+/// in the trimmed input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageIdParseError {
     Empty,
+    /// The name starts or ends with a dot or hyphen.
     InvalidBoundary {
         value: String,
     },
+    /// Two dots or hyphens appear together, as in `Acme.-Tools`.
+    /// `index` points to the second separator.
     InvalidSeparatorRun {
         value: String,
         index: usize,
     },
+    /// The character at `index` isn't allowed in a package name.
     InvalidChar {
         value: String,
         index: usize,
@@ -72,12 +87,11 @@ impl fmt::Display for PackageIdParseError {
 impl Error for PackageIdParseError {}
 
 impl PackageId {
-    /// Parse a package id from a project or nuspec string.
+    /// Trim surrounding whitespace and parse a package name.
     ///
-    /// The accepted grammar is intentionally the normal package-id envelope:
-    /// ASCII letters/digits plus `.`, `_`, and `-`, with no path separators
-    /// and no leading/trailing or adjacent `.`/`-` separators. That keeps
-    /// global-packages path construction local and non-surprising.
+    /// You can use ASCII letters, digits and underscores. Single dots or
+    /// hyphens can separate parts of the name. For example, `Acme.IO-v2`
+    /// is valid and `Acme..IO` is invalid.
     pub fn parse(input: &str) -> Result<PackageId, PackageIdParseError> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -115,11 +129,12 @@ impl PackageId {
         Ok(PackageId(trimmed.to_owned()))
     }
 
+    /// The trimmed name with its original capitalisation.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// Folder name used by NuGet's global packages layout.
+    /// The lowercase name of the package's directory.
     pub fn folder_name(&self) -> String {
         self.0.to_ascii_lowercase()
     }
@@ -171,8 +186,8 @@ impl FromStr for PackageId {
     }
 }
 
-/// An exact package identity. Resolution chooses these later; this module
-/// only consumes them.
+/// One version of a package. Equality compares package names without regard
+/// to case and versions by [`NuGetVersion::eq_strict`].
 #[derive(Debug, Clone)]
 pub struct PackageIdentity {
     pub id: PackageId,
@@ -180,16 +195,19 @@ pub struct PackageIdentity {
 }
 
 impl PackageIdentity {
+    /// Identify a version without checking whether it's installed.
     pub fn new(id: PackageId, version: NuGetVersion) -> PackageIdentity {
         PackageIdentity { id, version }
     }
 
-    /// The global-packages relative path, e.g. `fsharp.core/10.1.204`.
+    /// The path from the global packages folder to this version's directory,
+    /// for example `fsharp.core/10.1.204`.
     pub fn cache_relative_path(&self) -> PathBuf {
         PathBuf::from(self.id.folder_name()).join(self.version_folder_name())
     }
 
-    /// Version folder spelling used by the global packages folder.
+    /// The normalised version in lowercase. For example, `1.2-BETA+build`
+    /// becomes `1.2.0-beta`.
     pub fn version_folder_name(&self) -> String {
         self.version.to_normalized_string().to_ascii_lowercase()
     }
@@ -220,19 +238,23 @@ impl Hash for PackageIdentity {
     }
 }
 
-/// The cache paths NuGet uses for one exact package identity.
+/// Where to look for a specific package version in the global packages folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePaths {
     pub package_dir: PathBuf,
+    /// The `.nupkg.metadata` file that marks a completed installation.
     pub metadata_path: PathBuf,
-    /// `{id}.{version}.nupkg.sha512`: the file older NuGet clients wrote last
-    /// when installing, which restore still accepts as the mark of an
-    /// installed version (`LocalV3FindPackageByIdResource.DoesVersionExist`).
+    /// The `{id}.{version}.nupkg.sha512` file. NuGet can use it to recognise
+    /// an older installation that lacks `.nupkg.metadata`.
     pub hash_path: PathBuf,
+    /// Path to the package manifest. [`read_installed_package`] records the
+    /// actual capitalisation of the file name it finds.
     pub nuspec_path: PathBuf,
 }
 
 impl PackagePaths {
+    /// Construct paths from the package name and version without reading the
+    /// file system.
     pub fn new(global_packages_root: &Path, identity: &PackageIdentity) -> PackagePaths {
         let package_dir = global_packages_root.join(identity.cache_relative_path());
         let id_folder = identity.id.folder_name();
@@ -245,18 +267,14 @@ impl PackagePaths {
         }
     }
 
-    /// NuGet writes `.nupkg.metadata` last; without it, the package folder may
-    /// be a partial extraction and must not be trusted.
-    ///
-    /// A missing marker means the package is uncommitted. Other stat failures
-    /// are returned so callers do not make decisions against an incomplete
-    /// view of the cache.
+    /// Does `.nupkg.metadata` exist as a regular file? A missing marker
+    /// returns `Ok(false)`. Other errors checking the file are returned
+    /// to the caller.
     pub fn is_committed(&self) -> io::Result<bool> {
         file_exists(&self.metadata_path)
     }
 
-    /// Whether the folder holds the `.nupkg.sha512` hash file, which restore
-    /// accepts in place of the commit marker (see [`Self::hash_path`]).
+    /// Does this version have the hash file used by older NuGet clients?
     pub fn has_hash_file(&self) -> io::Result<bool> {
         file_exists(&self.hash_path)
     }
@@ -270,7 +288,7 @@ fn file_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// The package data slice 5 needs from an installed cache entry.
+/// A package version read from disk, including its dependencies and references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledPackage {
     pub identity: PackageIdentity,
@@ -278,46 +296,42 @@ pub struct InstalledPackage {
     pub nuspec: PackageNuspec,
 }
 
-/// A committed exact package entry in the global packages folder.
+/// An installed version with a `.nupkg.metadata` file. The manifest has
+/// yet to be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageCacheEntry {
     pub identity: PackageIdentity,
     pub paths: PackagePaths,
 }
 
-/// A version folder restore treats as installed: one holding the
-/// `.nupkg.metadata` commit marker, or the `.nupkg.sha512` hash file older
-/// NuGet clients wrote last.
+/// A version NuGet considers installed. It has a `.nupkg.metadata` file,
+/// a `.nupkg.sha512` file or both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledVersion {
     pub identity: PackageIdentity,
     pub paths: PackagePaths,
-    /// Whether the folder holds the commit marker, which the readers here
-    /// require. A folder with the hash file alone restore repairs, writing the
-    /// marker as it reads the package.
+    /// If this is `false`, only the hash file is present. NuGet can repair
+    /// the installation during restore. [`read_installed_package`] will
+    /// return [`PackageReadError::HashOnly`] until then.
     pub committed: bool,
 }
 
-/// A nuspec dependency projection.
+/// The dependencies and assembly references declared in a `.nuspec` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageNuspec {
-    /// Dependency groups in nuspec order. Equivalent target frameworks are not
-    /// coalesced: NuGet keeps duplicate group entries distinct, and restore
-    /// group selection is order-sensitive.
+    /// Dependency groups in document order. Order can affect which group
+    /// NuGet chooses when several target the same framework.
     pub dependency_groups: Vec<PackageDependencyGroup>,
-    /// `<references>` groups in nuspec order: the explicit allow-list of
-    /// `lib/` assemblies a package wants referenced. Consumed by compile-asset
-    /// selection ([`crate::assets`]); empty for the overwhelming majority of
-    /// packages, which reference everything in the selected `lib/` folder.
+    /// The `<references>` groups in document order. Each group lists the
+    /// files NuGet can select from `lib/`. If there are no groups, the
+    /// manifest places no restriction on the files in `lib/`.
     pub reference_groups: Vec<PackageReferenceGroup>,
 }
 
 impl PackageNuspec {
-    /// Return the dependency group NuGet would use for `project`.
-    ///
-    /// This is only target-framework selection. Version resolution, graph
-    /// conflict handling, and dependency `include`/`exclude` asset semantics
-    /// belong to the resolver and asset-selection slices.
+    /// Choose the nearest compatible dependency group for `project`.
+    /// `None` means there was no compatible group. A matching group can
+    /// itself have no dependencies.
     pub fn select_dependency_group(
         &self,
         project: &NuGetFramework,
@@ -326,10 +340,29 @@ impl PackageNuspec {
             .map(|index| &self.dependency_groups[index])
     }
 
-    /// Return the dependency group NuGet would use for `project` with the
-    /// asset-target fallback list `fallback`: the group for `project` itself
-    /// if there is one (even an empty one), else the nearest group for the
-    /// first fallback framework that has one.
+    /// Try `project` first, then each framework in `fallback` in order.
+    /// Use the first matching group, even if it's empty.
+    ///
+    /// For example, suppose a package declares no dependencies for `net8.0`
+    /// and depends on `Acme.Legacy` for `net461`. A `net8.0` project with
+    /// `net461` as a fallback uses the empty `net8.0` group.
+    ///
+    /// ```
+    /// use borzoi_nuget::{NuGetFramework, parse_nuspec};
+    ///
+    /// let manifest = parse_nuspec(r#"
+    ///     <package><metadata><dependencies>
+    ///         <group targetFramework="net8.0" />
+    ///         <group targetFramework="net461">
+    ///             <dependency id="Acme.Legacy" version="1.0" />
+    ///         </group>
+    ///     </dependencies></metadata></package>
+    /// "#).unwrap();
+    /// let project = NuGetFramework::parse("net8.0").unwrap();
+    /// let fallback = NuGetFramework::parse("net461").unwrap();
+    /// let group = manifest.select_dependency_group_with_fallback(&project, &[fallback]);
+    /// assert!(group.unwrap().dependencies.is_empty());
+    /// ```
     pub fn select_dependency_group_with_fallback(
         &self,
         project: &NuGetFramework,
@@ -342,11 +375,8 @@ impl PackageNuspec {
         })
     }
 
-    /// Return the index of the dependency group NuGet would use for `project`.
-    ///
-    /// The index form is useful because nuspecs may contain duplicate or
-    /// equivalent target-framework groups, and NuGet's choice is
-    /// order-sensitive.
+    /// The index of the selected group in [`Self::dependency_groups`].
+    /// Use it to distinguish multiple groups for the same framework.
     pub fn select_dependency_group_index(&self, project: &NuGetFramework) -> Option<usize> {
         let candidates = self
             .dependency_groups
@@ -357,51 +387,52 @@ impl PackageNuspec {
     }
 }
 
-/// Dependencies scoped to one target framework. Unscoped dependencies use
-/// NuGet's `Any` framework.
+/// The packages required for one target framework. A group without a
+/// target framework uses NuGet's `Any` framework.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDependencyGroup {
     pub target_framework: NuGetFramework,
     pub dependencies: Vec<PackageDependency>,
 }
 
-/// A `<references>` group: the assembly file names a package wants referenced
-/// at compile time, scoped to one target framework.
+/// The files a `<references>` group allows a project to use at compile time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReferenceGroup {
     pub target_framework: NuGetFramework,
-    /// The `file` attribute of each `<reference>`, in nuspec order. Compared
-    /// case-insensitively against the file name of a candidate compile asset.
+    /// The `file` values in document order. NuGet compares these with the
+    /// assembly file names, ignoring case.
     pub files: Vec<String>,
 }
 
-/// One `<dependency>` item from a nuspec.
+/// A `<dependency>` in a package manifest. The asset filters affect what
+/// the project can use from this dependency. They don't remove the package
+/// from the dependency graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDependency {
     pub id: PackageId,
+    /// [`parse_nuspec`] supplies an unbounded range if the `version` attribute
+    /// is missing or blank.
     pub version_range: Option<VersionRange>,
-    /// Raw `include` attribute, when present. Interpreting the asset list is
-    /// resolver work.
+    /// Trimmed `include` text, or `None` if missing or blank.
     pub include: Option<String>,
-    /// Raw `exclude` attribute, when present. Interpreting the asset list is
-    /// resolver work.
+    /// Trimmed `exclude` text, or `None` if missing or blank.
     pub exclude: Option<String>,
 }
 
 /// Why an installed package could not be read.
 #[derive(Debug)]
 pub enum PackageReadError {
+    /// Neither installation marker exists for the requested version.
     NotInstalled {
         metadata_path: PathBuf,
     },
-    /// The folder holds the `.nupkg.sha512` hash file but no `.nupkg.metadata`
-    /// marker, as an older NuGet client left it. Restore treats it as installed
-    /// and writes the marker as it reads the package; only committed packages
-    /// are read here.
+    /// Only the older hash file exists. Run a NuGet restore to write
+    /// the missing `.nupkg.metadata` file.
     HashOnly {
         hash_path: PathBuf,
         metadata_path: PathBuf,
     },
+    /// A package folder has an installation marker but no matching manifest.
     MissingNuspec {
         nuspec_path: PathBuf,
     },
@@ -415,7 +446,7 @@ pub enum PackageReadError {
     },
 }
 
-/// Why a package-cache directory could not be enumerated.
+/// Why we couldn't list the versions in the cache.
 #[derive(Debug)]
 pub enum PackageCacheError {
     Io { path: PathBuf, source: io::Error },
@@ -449,7 +480,7 @@ impl fmt::Display for PackageReadError {
             PackageReadError::NotInstalled { metadata_path } => {
                 write!(
                     f,
-                    "package is not committed in the global packages folder (missing {})",
+                    "package installation marker is missing at {}",
                     metadata_path.display()
                 )
             }
@@ -459,8 +490,8 @@ impl fmt::Display for PackageReadError {
             } => {
                 write!(
                     f,
-                    "package folder holds {} but not {}, which restore treats as installed and \
-                     repairs; only committed packages are read",
+                    "found {} but the installation marker {} is missing. \
+                     Run a NuGet restore to recreate the marker",
                     hash_path.display(),
                     metadata_path.display()
                 )
@@ -490,13 +521,13 @@ impl Error for PackageReadError {
     }
 }
 
-/// Why a nuspec dependency projection failed.
+/// Why [`parse_nuspec`] couldn't read the package manifest.
 #[derive(Debug)]
 pub enum PackageNuspecParseError {
     Xml(roxmltree::Error),
     MissingDependencyId,
-    /// A dependency id with surrounding whitespace, which NuGet keeps (and
-    /// then finds no package for) where [`PackageId::parse`] would trim it.
+    /// NuGet treats whitespace as part of this dependency's name. Trimming
+    /// it could make us find a package that NuGet would miss.
     UntrimmedDependencyId {
         raw: String,
     },
@@ -537,7 +568,7 @@ impl fmt::Display for PackageNuspecParseError {
             PackageNuspecParseError::InvalidTargetFramework { raw, source } => {
                 write!(
                     f,
-                    "invalid dependency-group target framework {raw:?}: {source}"
+                    "invalid target framework for a package manifest group {raw:?}: {source}"
                 )
             }
         }
@@ -557,14 +588,12 @@ impl Error for PackageNuspecParseError {
     }
 }
 
-/// List committed versions for one package id in a global packages root.
+/// List versions of `id` with a `.nupkg.metadata` file, in ascending
+/// version order. A missing package directory gives an empty list.
 ///
-/// Only canonical NuGet global-packages entries are returned:
-/// `{id-lower}/{normalised-version-lower}/.nupkg.metadata`, a version folder
-/// reached through a symlink included. Invalid, non-canonical, uncommitted, or
-/// non-directory children are ignored. IO
-/// failures reading the package-id directory or its entries are returned so a
-/// caller can conservatively decline resolution.
+/// Use [`list_installed_package_versions`] if you also need to know about
+/// older installations with only a hash file. Both functions follow
+/// directory symlinks and return an error if they can't read the cache.
 pub fn list_committed_package_versions(
     global_packages_root: &Path,
     id: &PackageId,
@@ -579,19 +608,13 @@ pub fn list_committed_package_versions(
         .collect())
 }
 
-/// List the versions of one package id restore treats as installed in a
-/// global packages root, as restore lists them
-/// (`LocalV3FindPackageByIdResource.GetVersionsCore`): every child folder
-/// whose name parses as a version (a folder reached through a symlink
-/// included), counted when the version's *canonical* folder
-/// (`{id-lower}/{normalised-version-lower}/`) holds the `.nupkg.metadata`
-/// commit marker or the `.nupkg.sha512` hash file. A folder spelled
-/// otherwise (`1.0.0-BETA`, `1.0.0.0`) therefore counts where its canonical
-/// path reaches a marked folder: on a case-insensitive file system, itself;
-/// anywhere, a canonically spelled twin beside it, with which it is then one
-/// version. Invalid, unmarked and non-directory children are ignored. IO
-/// failures reading the package-id directory or its entries are returned so a
-/// caller can conservatively decline resolution.
+/// List all versions of `id` that NuGet considers installed, in ascending
+/// version order. A missing package directory gives an empty list.
+///
+/// NuGet looks for installation markers under the normalised version path.
+/// For example, `1.0.0.0` only counts if there's a marker under `1.0.0`.
+/// If both folders exist, you'll get just one entry for that version.
+/// Directory symlinks are followed. A read error fails the whole listing.
 pub fn list_installed_package_versions(
     global_packages_root: &Path,
     id: &PackageId,
@@ -615,8 +638,8 @@ pub fn list_installed_package_versions(
             source,
         })?;
         let path = entry.path();
-        // Following symlinks, as restore does: a cache assembled from links
-        // (Nix builds one) holds its versions as symlinked folders.
+        // Nix can build a cache with a symlink for each version. Follow
+        // these links just as NuGet does.
         let metadata = std::fs::metadata(&path).map_err(|source| PackageCacheError::Io {
             path: path.clone(),
             source,
@@ -650,8 +673,8 @@ pub fn list_installed_package_versions(
         if !(committed || hashed) {
             continue;
         }
-        // One entry per version: the canonically spelled folder names it
-        // where there is one, since that is the folder the paths reach.
+        // Several directory names can identify the same version. Prefer
+        // the exact spelling of the path used to look up the markers.
         if let Some(existing) = versions
             .iter_mut()
             .find(|existing| existing.identity.version.eq_strict(&identity.version))
@@ -681,7 +704,9 @@ pub fn list_installed_package_versions(
     Ok(versions)
 }
 
-/// Read one exact package from a caller-supplied global packages root.
+/// Read the manifest for this version of a package from the global packages
+/// folder. The package must have a `.nupkg.metadata` file and a matching
+/// `.nuspec` file. See [`parse_nuspec`] for the parts of the manifest we read.
 pub fn read_installed_package(
     global_packages_root: &Path,
     identity: PackageIdentity,
@@ -710,7 +735,7 @@ pub fn read_installed_package(
             metadata_path: paths.metadata_path,
         });
     }
-    let Some(nuspec_path) = find_root_nuspec_path(&paths, &identity.id)? else {
+    let Some(nuspec_path) = find_package_manifest(&paths, &identity.id)? else {
         return Err(PackageReadError::MissingNuspec {
             nuspec_path: paths.nuspec_path,
         });
@@ -738,7 +763,7 @@ pub fn read_installed_package(
     })
 }
 
-fn find_root_nuspec_path(
+fn find_package_manifest(
     paths: &PackagePaths,
     id: &PackageId,
 ) -> Result<Option<PathBuf>, PackageReadError> {
@@ -868,11 +893,12 @@ fn decode_utf16(bytes: &[u8], endian: Utf16Endian) -> io::Result<String> {
     String::from_utf16(&units).map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))
 }
 
-/// Parse the dependency and reference groups from a nuspec document.
+/// Read the dependency and reference groups from a `.nuspec` document.
 ///
-/// This reader is lenient, as NuGet's is: it takes the elements it knows and
-/// ignores the rest. A consumer that must not misread a package holds the
-/// document to [`crate::dgspec`]'s nuspec domain first.
+/// This accepts a partial manifest. For example, if the document has no
+/// `<metadata>` element, both lists are empty. A successful parse tells you
+/// nothing about whether NuGet would accept the package during restore.
+/// [`crate::dgspec::resolve_dgspec`] performs additional checks for that case.
 pub fn parse_nuspec(text: &str) -> Result<PackageNuspec, PackageNuspecParseError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let doc = roxmltree::Document::parse(text).map_err(PackageNuspecParseError::Xml)?;
@@ -935,10 +961,8 @@ pub fn parse_nuspec(text: &str) -> Result<PackageNuspec, PackageNuspecParseError
     })
 }
 
-/// `NuspecReader.GetReferenceGroups`: `<references><group>` entries win
-/// outright, and the pre-2.5 flat `<references><reference>` list is read only
-/// when no group exists at all. A `<reference>` without a `file` is dropped,
-/// and a flat list that yields no files produces no group.
+/// Read the reference groups, falling back to a flat list of references
+/// when the manifest has no groups.
 fn parse_reference_groups(
     metadata: roxmltree::Node<'_, '_>,
     nuspec_namespace: Option<&str>,
@@ -973,6 +997,9 @@ fn parse_reference_groups(
         return Ok(groups);
     }
 
+    // Older manifests can list files without grouping them. As in
+    // `NuspecReader.GetReferenceGroups`, ignore references with no file
+    // name and only create a group if at least one file remains.
     let files = sections
         .iter()
         .flat_map(|section| reference_files(*section, nuspec_namespace))

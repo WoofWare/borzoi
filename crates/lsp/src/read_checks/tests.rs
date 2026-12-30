@@ -1,21 +1,24 @@
 //! [`ReadChecks`] against a model file system with a generated clock.
 //!
-//! The model holds files, directories and absolute symlinks. A change to a
-//! directory's entries stamps the directory with the clock rounded down to a
-//! generated granularity up to [`RACY_WINDOW`], so the property covers
-//! coarse-clock filesystems the machine running the tests does not have.
+//! The model holds files, directories, absolute symlinks and hard links, on
+//! one mount, or on more ([`mounts`]). A change to a directory's entries
+//! stamps the directory with the clock rounded down to a generated
+//! granularity up to [`RACY_WINDOW`], so the property covers coarse-clock
+//! filesystems the machine running the tests does not have.
 
 use crate::observed::Unobserved;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use borzoi_msbuild::observed::{EntryKind, Failure, Listed};
+use borzoi_msbuild::observed::{EntryKind, Failure, Listed, TextDigest, text_digest};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
 use super::*;
-use crate::vfs::RACY_WINDOW;
+use crate::vfs::{RACY_WINDOW, Vfs};
+
+mod mounts;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
@@ -30,6 +33,9 @@ enum Node {
 #[derive(Clone, Debug)]
 struct Entry {
     node: Node,
+    /// The mount it is on. An entry's paths are its hard links: they share
+    /// its mount and inode, and what else the model says of it.
+    dev: u64,
     ino: u64,
     mtime: i128,
     ctime: i128,
@@ -52,13 +58,22 @@ struct Model {
     /// that a link replaced, or a tree removed and made again in the same
     /// order, gets back the inodes it had ([`Op::ReuseInodes`]).
     reuse: bool,
-    /// The inodes removals freed, a batch per removal.
-    freed: Vec<std::collections::VecDeque<u64>>,
+    /// The mounts and inodes removals freed, a batch per removal.
+    freed: Vec<Vec<(u64, u64)>>,
+    /// The mounts whose stamps never show a change (D1's "not covered"):
+    /// every time on them is the epoch.
+    quiet: std::collections::BTreeSet<u64>,
+    /// A path whose `lstat` and `stat` fail with an I/O error that is no
+    /// absence.
+    unlookable: Option<PathBuf>,
     /// A change made at a later query or `stat` ([`Op::Interleave`],
     /// [`Op::InterleaveAtStat`]). One at most is pending, so a generation
     /// passes through two states at most: the disk as it began, and as it
     /// ends.
     interleaved: Option<Interleaved>,
+    /// Which `stat` or `lstat` from now fails with an I/O error that is no
+    /// absence, once: one an event's look makes ([`Report::fails`]).
+    failing: Option<usize>,
     /// Every listing also reports an entry it could not read, as a
     /// transient I/O error during iteration does.
     unreadable_entry: bool,
@@ -81,7 +96,10 @@ impl Model {
             next_ino: 1,
             reuse: false,
             freed: Vec::new(),
+            quiet: Default::default(),
+            unlookable: None,
             interleaved: None,
+            failing: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
         };
@@ -89,6 +107,7 @@ impl Model {
             PathBuf::from("/"),
             Entry {
                 node: Node::Dir,
+                dev: 1,
                 ino: 1,
                 mtime: 0,
                 ctime: 0,
@@ -111,20 +130,30 @@ impl Model {
         }
     }
 
-    /// The inode a new entry gets: a freed one, if the model reuses them.
-    fn fresh_ino(&mut self) -> u64 {
-        while self.reuse
-            && let Some(batch) = self.freed.last_mut()
-        {
-            match batch.pop_front() {
-                Some(ino) => return ino,
-                None => {
-                    self.freed.pop();
+    /// The inode a new entry on `dev` gets: a freed one, if the model reuses
+    /// them.
+    fn fresh_ino(&mut self, dev: u64) -> u64 {
+        if self.reuse {
+            for batch in self.freed.iter_mut().rev() {
+                if let Some(at) = batch.iter().position(|(freed, _)| *freed == dev) {
+                    return batch.remove(at).1;
                 }
             }
         }
         self.next_ino += 1;
         self.next_ino
+    }
+
+    /// Every path of the entry at `path`: itself, and its hard links.
+    fn links(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(Entry { dev, ino, .. }) = self.entries.get(path) else {
+            return Vec::new();
+        };
+        self.entries
+            .iter()
+            .filter(|(_, entry)| (entry.dev, entry.ino) == (*dev, *ino))
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     /// Replace the directory at `path` with a copy of it made anew (new
@@ -156,22 +185,24 @@ impl Model {
     /// be absent; `false` if it cannot be.
     fn create(&mut self, path: &Path, node: Node) -> bool {
         let parent = path.parent().expect("not the root");
-        if !matches!(
-            self.entries.get(parent),
-            Some(Entry {
-                node: Node::Dir,
-                ..
-            })
-        ) || self.entries.contains_key(path)
-        {
+        let Some(&Entry {
+            node: Node::Dir,
+            dev,
+            ..
+        }) = self.entries.get(parent)
+        else {
+            return false;
+        };
+        if self.entries.contains_key(path) {
             return false;
         }
-        let ino = self.fresh_ino();
+        let ino = self.fresh_ino(dev);
         let now = self.tick();
         self.entries.insert(
             path.to_path_buf(),
             Entry {
                 node,
+                dev,
                 ino,
                 mtime: now,
                 ctime: now,
@@ -187,14 +218,29 @@ impl Model {
         if path == Path::new("/") || !self.entries.contains_key(path) {
             return;
         }
-        let freed = self
+        let id = |entry: &Entry| (entry.dev, entry.ino);
+        let removed: Vec<(u64, u64)> = self
             .entries
             .iter()
             .filter(|(p, _)| p.starts_with(path))
-            .map(|(_, e)| e.ino)
+            .map(|(_, e)| id(e))
             .collect();
-        self.freed.push(freed);
         self.entries.retain(|p, _| !p.starts_with(path));
+        // An entry lives while it has a path; losing one changes it.
+        let mut freed: Vec<(u64, u64)> = Vec::new();
+        let now = self.tick();
+        for removed in removed {
+            let mut left = self
+                .entries
+                .values_mut()
+                .filter(|e| id(e) == removed)
+                .peekable();
+            if left.peek().is_none() && !freed.contains(&removed) {
+                freed.push(removed);
+            }
+            left.for_each(|entry| entry.ctime = now);
+        }
+        self.freed.push(freed);
         self.touch(path.parent().expect("not the root"));
     }
 
@@ -232,16 +278,34 @@ impl Model {
     /// Rewrite the file at `path` in place.
     fn write(&mut self, path: &Path, bytes: &[u8]) {
         let now = self.tick();
+        for link in self.links(path) {
+            if let Some(Entry {
+                node: Node::File(old),
+                mtime,
+                ctime,
+                ..
+            }) = self.entries.get_mut(&link)
+            {
+                *old = bytes.to_vec();
+                *mtime = now;
+                *ctime = now;
+            }
+        }
+    }
+
+    /// Rewrite the file at `path` in place, with other bytes of the same
+    /// length: only its times can show it.
+    fn rewrite(&mut self, path: &Path) {
         if let Some(Entry {
-            node: Node::File(old),
-            mtime,
-            ctime,
+            node: Node::File(bytes),
             ..
-        }) = self.entries.get_mut(path)
+        }) = self.entries.get(path)
         {
-            *old = bytes.to_vec();
-            *mtime = now;
-            *ctime = now;
+            let other: Vec<u8> = bytes
+                .iter()
+                .map(|byte| if *byte == b'x' { b'y' } else { b'x' })
+                .collect();
+            self.write(path, &other);
         }
     }
 
@@ -258,7 +322,7 @@ impl Model {
                 self.create(&path(*p), Node::Link(path(*target)));
             }
             Op::Remove(p) => self.remove(&path(*p)),
-            Op::Write(p) => self.write(&path(*p), b"yy"),
+            Op::Write(p) => self.rewrite(&path(*p)),
             Op::Rename(from, to) => self.rename(&path(*from), &path(*to)),
             Op::MoveAndLink(from) => {
                 let (from, to) = (path(*from), PathBuf::from("/w/z"));
@@ -294,6 +358,15 @@ impl Model {
                 }
             }
             Op::Replace(p, without) => self.replace(&path(*p), &path(*without)),
+            Op::ReplaceRewritten(p, file) => {
+                let (p, file) = (path(*p), path(*file));
+                assert!(
+                    file.starts_with(&p) && file != p,
+                    "{file:?} is not below {p:?}, so no event for it names it"
+                );
+                self.replace(&p, Path::new(SWAP));
+                self.rewrite(&file);
+            }
             Op::ReuseInodes => self.reuse = true,
             Op::Interleave(after, change) | Op::InterleaveAtStat(after, change) => {
                 self.interleaved = Some(Interleaved {
@@ -304,7 +377,7 @@ impl Model {
             }
             Op::Unreadable(on) => self.unreadable_entry = *on,
             Op::Generation => {}
-            Op::Stealth(op) => self.keeping_stamps(|model| model.apply(op)),
+            Op::Stealth(op, _) => self.keeping_stamps(|model| model.apply(op)),
         }
     }
 
@@ -337,6 +410,10 @@ impl Model {
         rest.reverse();
         let mut hops = 0;
         while let Some(name) = rest.pop() {
+            if name == ".." {
+                current.pop();
+                continue;
+            }
             let next = current.join(&name);
             match self.entries.get(&next).map(|e| &e.node) {
                 None => {
@@ -371,6 +448,18 @@ impl Model {
         Ok(current)
     }
 
+    /// `path`, spelt by no symlink, through one that leads to a directory
+    /// above it, if the model holds one.
+    fn through_a_link(&self, path: &Path) -> Option<PathBuf> {
+        let above = path.parent()?;
+        self.entries.iter().find_map(|(link, entry)| {
+            matches!(entry.node, Node::Link(_)).then_some(())?;
+            let to = self.resolve(link, true).ok()?;
+            let below = above.strip_prefix(&to).ok()?;
+            Some(link.join(below).join(path.file_name()?))
+        })
+    }
+
     fn kind_of(node: &Node) -> EntryKind {
         match node {
             Node::File(_) => EntryKind::File,
@@ -382,11 +471,14 @@ impl Model {
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
         let at = |follow: bool| self.resolve(path, follow).map_err(failure);
         match query {
-            Observation::Text(_) => unreachable!("whole-file reads go through the DiskCache"),
+            Observation::Text(_) => Observation::Text(text_digest(&self.text(path))),
             Observation::Stamp(_) | Observation::Identity(_) => {
                 unreachable!("an evaluation records no stamps")
             }
             Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
+            Observation::ModifiedAt(_) | Observation::ModifiedAfter { .. } => {
+                unreachable!("the model's evaluations compare no times")
+            }
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
                 Observation::Kind(at(true).map(|p| Model::kind_of(&self.entries[&p].node)))
@@ -416,28 +508,67 @@ impl Model {
         }
     }
 
-    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+    /// What a whole-file read of `path` finds.
+    fn bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
         let target = self.resolve(path, true).map_err(io::Error::from)?;
-        Ok(Model::stamp_of(&self.entries[&target]))
+        match &self.entries[&target].node {
+            Node::File(bytes) => Ok(bytes.clone()),
+            _ => Err(io::Error::from(io::ErrorKind::IsADirectory)),
+        }
     }
 
-    fn stamp_of(entry: &Entry) -> Stamp {
+    /// The text a whole-file read of `path` finds, or why it finds none.
+    fn text(&self, path: &Path) -> Result<String, Failure> {
+        borzoi_msbuild::observed::text_answer(self.bytes(path))
+    }
+
+    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        let target = self.resolve(path, true).map_err(io::Error::from)?;
+        Ok(self.stamp_of(&self.entries[&target]))
+    }
+
+    /// Fail if the call now made, a `stat` or `lstat` of `path`, is the one
+    /// [`Model::failing`] names, or `path` is [`Model::unlookable`].
+    fn call(&mut self, path: &Path) -> io::Result<()> {
+        if self.unlookable.as_deref() == Some(path) {
+            return Err(io::Error::from(io::ErrorKind::Other));
+        }
+        match self.failing {
+            Some(0) => {
+                self.failing = None;
+                Err(io::Error::from(io::ErrorKind::Other))
+            }
+            Some(after) => {
+                self.failing = Some(after - 1);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn stamp_of(&self, entry: &Entry) -> Stamp {
+        let [mtime, ctime] = if self.quiet.contains(&entry.dev) {
+            [0; 2]
+        } else {
+            [entry.mtime, entry.ctime]
+        };
         let size = match &entry.node {
             Node::File(bytes) => bytes.len() as u64,
             _ => 0,
         };
         Stamp {
-            dev: 1,
+            dev: entry.dev,
             ino: entry.ino,
             size,
-            mtime: Nanos(entry.mtime),
-            ctime: Some(Nanos(entry.ctime)),
+            mtime: Nanos(mtime),
+            ctime: Some(Nanos(ctime)),
         }
     }
 }
 
 impl Disk for Rc<RefCell<Model>> {
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -447,12 +578,15 @@ impl Disk for Rc<RefCell<Model>> {
 
     fn read(&self, path: &Path) -> io::Result<(Stamp, Vec<u8>)> {
         let model = self.borrow();
-        let stamp = model.stamp(path)?;
-        let target = model.resolve(path, true).map_err(io::Error::from)?;
-        match &model.entries[&target].node {
-            Node::File(bytes) => Ok((stamp, bytes.clone())),
-            _ => Err(io::Error::from(io::ErrorKind::IsADirectory)),
-        }
+        Ok((model.stamp(path)?, model.bytes(path)?))
+    }
+
+    fn mount_is_known(&self, path: &Path, dev: u64) -> bool {
+        crate::observed::mounts::is_known(path, dev, |path| {
+            let dev = self.stat(path).ok()?.dev;
+            let known = !self.borrow().quiet.contains(&dev);
+            Some(crate::observed::mounts::Mount { dev, known })
+        })
     }
 }
 
@@ -473,6 +607,7 @@ impl Probe for Rc<RefCell<Model>> {
     }
 
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
+        self.borrow_mut().call(path)?;
         let pending = due(&mut self.borrow_mut().interleaved, true);
         if let Some(op) = pending {
             self.borrow_mut().apply(&op);
@@ -485,7 +620,7 @@ impl Probe for Rc<RefCell<Model>> {
             return Err(io::Error::from(io::ErrorKind::NotADirectory));
         }
         Ok(Lstat {
-            stamp: Model::stamp_of(entry),
+            stamp: model.stamp_of(entry),
             kind: match &entry.node {
                 Node::Dir => Kind::Dir,
                 Node::Link(_) => Kind::Link,
@@ -572,6 +707,11 @@ enum Op {
     /// that leaves out the second: a directory moved into its place, under
     /// which only what was left out has moved.
     Replace(usize, usize),
+    /// Replace the first path, a directory, with a copy of it made anew in
+    /// which the second, a file below it, holds other bytes of the same
+    /// length: a directory moved into its place, whose event names no file
+    /// it brought.
+    ReplaceRewritten(usize, usize),
     /// Make a directory of [`CHURNED`] (by its index there, the root among
     /// them) sticky and world-writable, or not ([`Entry::protected`]): its
     /// mode changes, and none of its entries.
@@ -597,7 +737,72 @@ enum Op {
     /// "not covered"): every entry that was there keeps its stamps. Then
     /// hint the checker with the paths it changed, as a watch event naming
     /// them does ([`ReadChecks::hint`]).
-    Stealth(Box<Op>),
+    Stealth(Box<Op>, Report),
+}
+
+/// How a watch event spells the paths it names.
+#[derive(Clone, Copy, Debug)]
+enum Spelling {
+    /// By no symlink.
+    Real,
+    /// Through a symlink the model holds, where one leads to a directory
+    /// above the path, as a watcher whose root is reached through a link
+    /// does. The entry named is the same: only what is above it is respelt.
+    Linked,
+}
+
+impl Spelling {
+    fn spell(self, model: &Model, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        paths
+            .into_iter()
+            .map(|path| match self {
+                Spelling::Real => path,
+                Spelling::Linked => model.through_a_link(&path).unwrap_or(path),
+            })
+            .collect()
+    }
+}
+
+/// How a watch event reports a change, and how the look at the paths it
+/// names goes.
+#[derive(Clone, Copy, Debug)]
+struct Report {
+    spelt: Spelling,
+    /// Which of the look's calls fails, counted from the first, with an I/O
+    /// error that says nothing of what is there. A look that makes fewer
+    /// sees none fail.
+    fails: Option<usize>,
+}
+
+impl Report {
+    /// An event that spells its paths by no symlink, and whose look goes
+    /// well.
+    const PLAIN: Report = Report {
+        spelt: Spelling::Real,
+        fails: None,
+    };
+
+    /// `checker`'s look at `paths`, and whether a call of it failed.
+    fn look(
+        self,
+        model: &RefCell<Model>,
+        checker: &ReadChecks<Rc<RefCell<Model>>>,
+        paths: Vec<PathBuf>,
+    ) -> (Named, bool) {
+        let named = self.spelt.spell(&model.borrow(), paths);
+        model.borrow_mut().failing = self.fails;
+        let named = checker.look(named.iter().map(PathBuf::as_path));
+        let left = model.borrow_mut().failing.take();
+        (named, self.fails.is_some() && left.is_none())
+    }
+}
+
+fn report() -> impl Strategy<Value = Report> {
+    (
+        prop_oneof![Just(Spelling::Real), Just(Spelling::Linked)],
+        prop_oneof![3 => Just(None), 1 => (0usize..6).prop_map(Some)],
+    )
+        .prop_map(|(spelt, fails)| Report { spelt, fails })
 }
 
 impl Op {
@@ -612,11 +817,19 @@ impl Op {
             Op::MoveAndLink(from) => vec![path(*from), PathBuf::from("/w/z")],
             Op::Swap(p, q) => vec![path(*p), path(*q), PathBuf::from(SWAP)],
             // A directory moved into place is one event, naming it.
-            Op::Relink(p, _) | Op::Replace(p, _) => vec![path(*p)],
+            Op::Relink(p, _) | Op::Replace(p, _) | Op::ReplaceRewritten(p, _) => vec![path(*p)],
             Op::Protect(dir, _) => vec![PathBuf::from(CHURNED[*dir])],
             _ => Vec::new(),
         }
     }
+}
+
+/// Every pair of [`PATHS`], by index, the second spelt below the first.
+fn below() -> Vec<(usize, usize)> {
+    (0..PATHS.len())
+        .flat_map(|above| (0..PATHS.len()).map(move |below| (above, below)))
+        .filter(|&(above, below)| above != below && path(below).starts_with(path(above)))
+        .collect()
 }
 
 fn change() -> impl Strategy<Value = Op> {
@@ -633,6 +846,29 @@ fn change() -> impl Strategy<Value = Op> {
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Relink(a, b)),
         1 => (0..CHURNED.len(), any::<bool>()).prop_map(|(dir, on)| Op::Protect(dir, on)),
         1 => (p.clone(), p).prop_map(|(a, b)| Op::Replace(a, b)),
+        2 => prop::sample::select(below()).prop_map(|(a, b)| Op::Replace(a, b)),
+        2 => prop::sample::select(below()).prop_map(|(a, b)| Op::ReplaceRewritten(a, b)),
+    ]
+}
+
+/// A change to the bytes of a file of [`base_tree`], in place or by a copy
+/// of a directory above it: one that a text alone can show, and that no
+/// stamp does where inodes are given out again.
+fn rewrite() -> impl Strategy<Value = Op> {
+    let files: Vec<usize> = base_tree()
+        .iter()
+        .filter_map(|op| match op {
+            Op::File(p) => Some(*p),
+            _ => None,
+        })
+        .collect();
+    let above: Vec<(usize, usize)> = below()
+        .into_iter()
+        .filter(|(_, file)| files.contains(file))
+        .collect();
+    prop_oneof![
+        prop::sample::select(files).prop_map(Op::Write),
+        prop::sample::select(above).prop_map(|(dir, file)| Op::ReplaceRewritten(dir, file)),
     ]
 }
 
@@ -642,7 +878,8 @@ fn op() -> impl Strategy<Value = Op> {
         6 => change(),
         1 => (after(), change()).prop_map(|(after, op)| Op::Interleave(after, Box::new(op))),
         1 => (after(), change()).prop_map(|(after, op)| Op::InterleaveAtStat(after, Box::new(op))),
-        2 => change().prop_map(|op| Op::Stealth(Box::new(op))),
+        2 => (change(), report()).prop_map(|(op, report)| Op::Stealth(Box::new(op), report)),
+        2 => (rewrite(), report()).prop_map(|(op, report)| Op::Stealth(Box::new(op), report)),
         4 => Just(Op::Generation),
     ]
 }
@@ -700,14 +937,21 @@ struct Seen {
     narrow_moved: usize,
 }
 
-/// Every non-text query at every path, recorded against the model as it is.
-fn checks(model: &Model) -> Vec<Check> {
-    let queries = [
+/// Every query a checker confirms by asking the model, or by the text cache
+/// over it, with an answer that does not matter.
+fn queries() -> [Observation; 5] {
+    [
         Observation::Kind(Ok(EntryKind::File)),
         Observation::LinkKind(Ok(EntryKind::File)),
         Observation::Listing(Ok(Vec::new())),
         Observation::Canonical(Ok(PathBuf::new())),
-    ];
+        Observation::Text(Ok(TextDigest::of(""))),
+    ]
+}
+
+/// Every query at every path, recorded against the model as it is.
+fn checks(model: &Model) -> Vec<Check> {
+    let queries = queries();
     PATHS
         .iter()
         .flat_map(|p| {
@@ -720,6 +964,27 @@ fn checks(model: &Model) -> Vec<Check> {
         .collect()
 }
 
+/// `checker`'s look at the paths of an event for `change`, and whether a
+/// change no event names landed while it looked ([`Op::InterleaveAtStat`]).
+/// Such a change can take the file an event reports away from its path
+/// before the look and put it back after, and a text read by another name is
+/// then matched by nothing. A witness holds the walk to its answer,
+/// and knows a path spelt by no symlink by its spelling, whatever the look
+/// finds there, so it is owed the truth all the same. A text holds only the
+/// path asked and the file it led to, so a run asserts nothing more of its texts; and nothing but
+/// the look says what a path spelt through a symlink named, so a run whose
+/// event was spelt so ends there.
+fn look_at(
+    model: &RefCell<Model>,
+    checker: &ReadChecks<Rc<RefCell<Model>>>,
+    change: &Op,
+    report: Report,
+) -> (Named, bool) {
+    let pending = model.borrow().interleaved.is_some();
+    let (named, _) = report.look(model, checker, change.named());
+    (named, pending && model.borrow().interleaved.is_none())
+}
+
 fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(), TestCaseError> {
     let model = Rc::new(RefCell::new(Model::new(granularity)));
     for op in setup {
@@ -727,6 +992,9 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     }
     let checks = checks(&model.borrow());
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    // The server's source texts, held to what the disk holds, through the
+    // same events.
+    let mut sources = Vfs::with_disk(Rc::clone(&model));
     // Listings the checker made itself, as a reader that depends on them
     // does (`ReadChecks::list`): one more per generation, held to the same
     // property in every later generation.
@@ -734,13 +1002,18 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     // Whether a change no stamp saw has been made since the last
     // generation, and whether any other change has.
     let (mut stealthy, mut seen_by_stamps) = (false, false);
+    // See `look_at`.
+    let mut moved_under_look = false;
     for op in ops {
-        if let Op::Stealth(change) = op {
+        if let Op::Stealth(change, report) = op {
             model.borrow_mut().apply(op);
-            checker.hint(
-                &checker.event(),
-                change.named().iter().map(PathBuf::as_path),
-            );
+            let (named, moved) = look_at(&model, &checker, change, *report);
+            if moved && matches!(report.spelt, Spelling::Linked) {
+                return Ok(());
+            }
+            moved_under_look |= moved;
+            checker.hint(&checker.event(&Mounts::default()), &named);
+            sources.hint(&named);
             stealthy = true;
             continue;
         }
@@ -766,6 +1039,8 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                     .answer(&check.read().path, &check.read().observation)
             })
             .collect();
+        let texts = |model: &Model| PATHS.map(|p| model.text(Path::new(p)).ok());
+        let texts_before = texts(&model.borrow());
         checker.begin_generation(Nanos(now));
         // First in the generation, so that an interleaved change due at once
         // lands around its stamp and its listing. Every other one is spelt
@@ -784,6 +1059,9 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             let truth = model
                 .borrow()
                 .answer(&check.read().path, &check.read().observation);
+            if moved_under_look && matches!(check.read().observation, Observation::Text(_)) {
+                continue;
+            }
             if holds {
                 prop_assert!(
                     truth == check.read().observation || *before == check.read().observation,
@@ -801,6 +1079,21 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                 }
             }
         }
+        sources.begin_generation(Nanos(now));
+        for (p, before) in PATHS.iter().zip(&texts_before) {
+            let text = sources.disk_text(Path::new(p));
+            let truth = model.borrow().text(Path::new(p)).ok();
+            prop_assert!(
+                moved_under_look
+                    || text.as_deref() == truth.as_deref()
+                    || text.as_deref() == before.as_deref(),
+                "{:?} reads {:?}, but the disk holds {:?}",
+                p,
+                text,
+                truth
+            );
+        }
+        sources.end_generation();
         let counts = checker.end_generation();
         if counts.listings + counts.canonicalizations < 2 * PATHS.len() as u64 {
             seen.witnessed += 1;
@@ -938,16 +1231,10 @@ struct Recorded {
     shared_moved: usize,
 }
 
-/// Every non-text query at every path, recorded against the model as it is,
-/// each as `checker`'s check of it, which must be a check of that read: a
+/// Every query at every path, recorded against the model as it is, each as `checker`'s check of it, which must be a check of that read: a
 /// check shared with another read would confirm the other's answer.
 fn recorded(model: &Model, checker: &ReadChecks<Rc<RefCell<Model>>>) -> Vec<Check> {
-    let queries = [
-        Observation::Kind(Ok(EntryKind::File)),
-        Observation::LinkKind(Ok(EntryKind::File)),
-        Observation::Listing(Ok(Vec::new())),
-        Observation::Canonical(Ok(PathBuf::new())),
-    ];
+    let queries = queries();
     PATHS
         .iter()
         .flat_map(|p| {
@@ -990,13 +1277,21 @@ fn run_recording_again(
         .collect();
     // Which holders were recorded since the last generation.
     let mut fresh = [false; HOLDERS];
+    // See `look_at`.
+    let mut moved_under_look = false;
     for step in steps {
         match step {
-            Step::Op(Op::Stealth(change)) => {
-                model.borrow_mut().apply(&Op::Stealth(change.clone()));
-                let named = change.named();
-                checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
-                other.hint(&other.event(), named.iter().map(PathBuf::as_path));
+            Step::Op(op @ Op::Stealth(change, report)) => {
+                model.borrow_mut().apply(op);
+                // One look, by which every checker is hinted, as the
+                // workspace hints its two.
+                let (named, moved) = look_at(&model, &checker, change, *report);
+                if moved && matches!(report.spelt, Spelling::Linked) {
+                    return Ok(());
+                }
+                moved_under_look |= moved;
+                checker.hint(&checker.event(&Mounts::default()), &named);
+                other.hint(&other.event(&Mounts::default()), &named);
             }
             Step::Op(op) => model.borrow_mut().apply(op),
             Step::Record {
@@ -1063,6 +1358,9 @@ fn run_recording_again(
                         }
                         let now = truth(check);
                         let recorded = &check.read().observation;
+                        if moved_under_look && matches!(recorded, Observation::Text(_)) {
+                            continue;
+                        }
                         if inside {
                             prop_assert!(
                                 !holds || now == *recorded || before == recorded,
@@ -1157,6 +1455,468 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
             && seen.narrow_moved > 50,
         "{seen:?}"
     );
+}
+
+/// The base tree with inodes given out again, and beside it `/w/s`, a symlink
+/// to the file `/w/x`, and `/w/h`, a hard link to it: old enough that no stamp
+/// is racy.
+fn linked_tree() -> Rc<RefCell<Model>> {
+    let mut model = Model::new(1);
+    for op in std::iter::once(Op::ReuseInodes).chain(base_tree()) {
+        model.apply(&op);
+    }
+    model.create(Path::new("/w/s"), Node::Link(PathBuf::from("/w/x")));
+    let file = model.entries[Path::new("/w/x")].clone();
+    model.entries.insert(PathBuf::from("/w/h"), file);
+    model.apply(&Op::Advance(10_000));
+    Rc::new(RefCell::new(model))
+}
+
+/// What a hint puts a text in doubt by, a row for each way, on a file system
+/// whose stamps do not move: the text is read again after the
+/// event, and a `Vfs` the event does not reach still serves it as it was, so
+/// nothing but the event showed the change.
+#[test]
+fn a_text_changed_behind_its_stamp_is_read_again_after_its_event() {
+    let rewrite = |files: &'static [&'static str]| {
+        move |model: &mut Model| files.iter().for_each(|file| model.rewrite(Path::new(file)))
+    };
+    let moved_into_place = |model: &mut Model| {
+        model.replace(Path::new("/w/a"), Path::new(SWAP));
+        model.rewrite(Path::new("/w/a/b/x"));
+    };
+    type Row<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut Model),
+        &'a str,
+        Option<usize>,
+        &'a str,
+    );
+    let rows: [Row<'_>; 12] = [
+        // By its file's device and inode: read through a symlink to a
+        // directory, through one to the file, by a hard link; and the event
+        // naming one.
+        (
+            "/l/b/x",
+            &rewrite(&["/w/a/b/x"]),
+            "/w/a/b/x",
+            None,
+            "a directory symlink",
+        ),
+        ("/w/s", &rewrite(&["/w/x"]), "/w/x", None, "a file symlink"),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            None,
+            "a file symlink named",
+        ),
+        ("/w/h", &rewrite(&["/w/x"]), "/w/x", None, "a hard link"),
+        // By a directory above it, moved into its place (#1667), named by
+        // itself or by a symlink to it.
+        ("/w/a/b/x", &moved_into_place, "/w/a", None, "a directory"),
+        (
+            "/l/b/x",
+            &moved_into_place,
+            "/w/a",
+            None,
+            "a directory, through a symlink",
+        ),
+        (
+            "/w/a/b/x",
+            &moved_into_place,
+            "/w/c/a",
+            None,
+            "a directory symlink named",
+        ),
+        // By a call of the look that fails: the `lstat` of a file; and at a
+        // symlink the `lstat`, the one that tells a directory beyond it from
+        // a file, and the `stat` that says which file.
+        (
+            "/l/b/x",
+            &rewrite(&["/w/a/b/x"]),
+            "/w/a/b/x",
+            Some(0),
+            "a failed look",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(0),
+            "a failed look at a symlink",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(1),
+            "a failed look for a directory",
+        ),
+        (
+            "/w/x",
+            &rewrite(&["/w/x"]),
+            "/w/s",
+            Some(2),
+            "a failed look at the file",
+        ),
+        // By its spelling, normalised as an event's URI is: `/l/../x` is
+        // `/w/x`, and a look finds nothing at `/x`.
+        (
+            "/l/../x",
+            &rewrite(&["/w/x"]),
+            "/x",
+            None,
+            "its normalised spelling",
+        ),
+    ];
+    for (text, change, event, fails, row) in rows {
+        let model = linked_tree();
+        let checker = ReadChecks::with_disk(Rc::clone(&model));
+        let [mut hinted, mut unhinted] = [(); 2].map(|()| Vfs::with_disk(Rc::clone(&model)));
+        let now = Nanos(model.borrow().clock);
+        let read = |vfs: &mut Vfs<_>| {
+            vfs.begin_generation(now);
+            let read = vfs.disk_text(Path::new(text));
+            vfs.end_generation();
+            read
+        };
+        for vfs in [&mut hinted, &mut unhinted] {
+            assert_eq!(read(vfs).as_deref(), Some("x"), "{row}");
+        }
+        model.borrow_mut().keeping_stamps(change);
+        assert_eq!(
+            model.borrow().text(Path::new(text)).as_deref(),
+            Ok("y"),
+            "{row}"
+        );
+        model.borrow_mut().failing = fails;
+        hinted.hint(&checker.look([Path::new(event)]));
+        assert_eq!(
+            model.borrow().failing,
+            None,
+            "{row}: the look made no such call"
+        );
+        assert_eq!(read(&mut hinted).as_deref(), Some("y"), "{row}");
+        assert_eq!(read(&mut unhinted).as_deref(), Some("x"), "{row}: no event");
+    }
+}
+
+/// A witness knows a path an event spells by no symlink by its spelling: the
+/// directory changed is taken away from its path before the event's look,
+/// and put back after, so the look finds neither it nor what it holds.
+#[test]
+fn a_witness_is_distrusted_by_a_path_the_look_finds_nothing_at() {
+    let [dir, file, aside] =
+        ["/w/a/b", "/w/a/b/x", "/w/a/y"].map(|p| PATHS.iter().position(|path| *path == p).unwrap());
+    let setup: Vec<Op> = std::iter::once(Op::ReuseInodes)
+        .chain(base_tree())
+        .collect();
+    // An entry of the directory named, and the directory itself.
+    for change in [Op::Remove(file), Op::Replace(dir, file)] {
+        let ops = [
+            Op::Generation,
+            Op::Generation,
+            Op::InterleaveAtStat(0, Box::new(Op::Rename(dir, aside))),
+            Op::Stealth(Box::new(change), Report::PLAIN),
+            Op::Rename(aside, dir),
+            Op::Generation,
+        ];
+        run(1, &setup, &ops, &mut Seen::default()).unwrap();
+    }
+}
+
+/// An event that spells a path through a symlink puts a witness in doubt by
+/// what the look finds there, no spelling saying which step it names: here a
+/// directory replaced by one with an entry less, or an entry of it removed.
+/// Where the call that would say so fails, what the event named is unknown,
+/// and every witness is in doubt. (Codex, round 1.) A checker the event does
+/// not reach still holds each.
+#[test]
+fn a_witness_is_distrusted_by_an_event_spelt_through_a_symlink() {
+    let [dir, file] = ["/w/a/b", "/w/a/b/x"].map(Path::new);
+    let replaced = |model: &mut Model| model.replace(dir, file);
+    let removed = |model: &mut Model| model.remove(file);
+    type Row<'a> = (&'a dyn Fn(&mut Model), &'a str, Option<usize>);
+    let rows: [Row<'_>; 4] = [
+        (&replaced, "/l/b", None),
+        (&removed, "/l/b/x", None),
+        // The `lstat` of the path, and the `stat` of the directory holding it.
+        (&replaced, "/l/b", Some(0)),
+        (&removed, "/l/b/x", Some(1)),
+    ];
+    for (change, event, fails) in rows {
+        let model = linked_tree();
+        let mut twins = [(); 2].map(|()| {
+            let observation = model
+                .borrow()
+                .answer(file, &Observation::Kind(Ok(EntryKind::File)));
+            let check = Check::new(Read {
+                path: file.to_path_buf(),
+                observation,
+            });
+            (ReadChecks::with_disk(Rc::clone(&model)), check)
+        });
+        let now = Nanos(model.borrow().clock);
+        let holds = |(checker, check): &mut (ReadChecks<_>, Check)| {
+            checker.begin_generation(now);
+            let holds = checker.holds(check);
+            checker.end_generation();
+            holds
+        };
+        for twin in &mut twins {
+            assert!(holds(twin) && holds(twin));
+            assert_eq!(twin.1.wide(), Some(false));
+        }
+        model.borrow_mut().keeping_stamps(change);
+        model.borrow_mut().failing = fails;
+        let [hinted, unhinted] = &mut twins;
+        let named = hinted.0.look([Path::new(event)]);
+        assert_eq!(model.borrow().failing, None, "{event}: no such call");
+        hinted.0.hint(&hinted.0.event(&Mounts::default()), &named);
+        assert!(!holds(hinted), "{event}, {fails:?}");
+        assert!(holds(unhinted), "{event}, {fails:?}: no event");
+    }
+}
+
+/// A listing spelt through a symlink is distrusted by an event that spells a
+/// directory above it the same way, even where another check's look at that
+/// directory has failed since the listing's witness was taken, so that its
+/// entry says nothing of which directory it is. (Codex, round 2.) A read
+/// spelt otherwise is not.
+#[test]
+fn a_listing_is_distrusted_by_its_own_spelling_after_a_failed_look() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    for op in std::iter::once(Op::ReuseInodes).chain(base_tree()) {
+        model.borrow_mut().apply(&op);
+    }
+    let [replaced, listed, entry] = ["/w/a/b", "/w/a/b/d", "/w/a/b/d/x"].map(Path::new);
+    model.borrow_mut().create(listed, Node::Dir);
+    model.borrow_mut().create(entry, Node::File(b"x".to_vec()));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let check = |path: &str, query: Observation| {
+        let path = PathBuf::from(path);
+        let observation = model.borrow().answer(&path, &query);
+        Check::new(Read { path, observation })
+    };
+    let listing = check("/l/b/d", Observation::Listing(Ok(Vec::new())));
+    let other = check("/w/a/b/d", Observation::Kind(Ok(EntryKind::Dir)));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let mut generation = |check: &Check, fails: Option<usize>| {
+        model.borrow_mut().clock += 1;
+        checker.begin_generation(Nanos(model.borrow().clock));
+        model.borrow_mut().failing = fails;
+        let holds = checker.holds(check);
+        model.borrow_mut().failing = None;
+        checker.end_generation();
+        holds
+    };
+    for _ in 0..3 {
+        assert!(generation(&listing, None) && generation(&other, None));
+    }
+    assert_eq!(listing.wide(), Some(false));
+    // Its looks are at `/`, `/w`, `/w/a`, then the directory replaced.
+    generation(&other, Some(3));
+    model
+        .borrow_mut()
+        .keeping_stamps(|model| model.replace(replaced, entry));
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([Path::new("/l/b")]),
+    );
+    model.borrow_mut().clock += 1;
+    checker.begin_generation(Nanos(model.borrow().clock));
+    assert!(!checker.holds(&listing), "the listing lost an entry");
+}
+
+/// A generation that has read a text through a symlink reads it again after
+/// an event for its file, by the path the symlink leads to: the file is
+/// gone, or another is there, and neither the event's spelling nor what its
+/// look finds says that the text read was that file's. So is one read with no
+/// generation open, before the first and after. (Codex, round 2.)
+#[test]
+fn a_generation_reads_a_text_again_after_its_file_is_gone_or_replaced() {
+    let (file, alias) = (Path::new("/w/a/b/x"), Path::new("/l/b/x"));
+    for replacement in [None, Some("y")] {
+        for (opened, open) in [(0, false), (0, true), (1, false), (3, true)] {
+            let model = Rc::new(RefCell::new(Model::new(1)));
+            for op in base_tree() {
+                model.borrow_mut().apply(&op);
+            }
+            let checker = ReadChecks::with_disk(Rc::clone(&model));
+            let [mut vfs, mut unhinted] = [(); 2].map(|()| Vfs::with_disk(Rc::clone(&model)));
+            let now = Nanos(model.borrow().clock);
+            for vfs in [&mut vfs, &mut unhinted] {
+                for _ in 0..opened {
+                    vfs.begin_generation(now);
+                    assert_eq!(vfs.disk_text(alias).as_deref(), Some("x"));
+                    vfs.end_generation();
+                }
+                if open {
+                    vfs.begin_generation(now);
+                }
+                assert_eq!(vfs.disk_text(alias).as_deref(), Some("x"));
+            }
+            model.borrow_mut().remove(file);
+            if let Some(text) = replacement {
+                model
+                    .borrow_mut()
+                    .create(file, Node::File(text.as_bytes().to_vec()));
+            }
+            vfs.hint(&checker.look([file]));
+            assert_eq!(
+                vfs.disk_text(alias).as_deref(),
+                replacement,
+                "after {opened} generations, another open: {open}"
+            );
+            // What an open generation confirmed it serves until an event;
+            // with none open, nothing is kept.
+            assert_eq!(
+                unhinted.disk_text(alias).as_deref(),
+                if open { Some("x") } else { replacement },
+                "after {opened} generations, another open: {open}, no event"
+            );
+        }
+    }
+}
+
+/// One spell of [`run_rereading`].
+#[derive(Clone, Debug)]
+struct Spell {
+    /// The time that passes before it, in milliseconds.
+    advance: u32,
+    /// Whether it is a generation, or runs with none open: before the first
+    /// one, if it is among the first.
+    generation: bool,
+    /// The changes made in it, each on a file system whose stamps move or
+    /// (`true`) do not, and its report.
+    changes: Vec<(Op, bool, Report)>,
+}
+
+fn spell() -> impl Strategy<Value = Spell> {
+    let changes = (prop_oneof![change(), rewrite()], any::<bool>(), report());
+    (
+        prop_oneof![Just(0), 1u32..4_000],
+        any::<bool>(),
+        prop::collection::vec(changes, 0..4),
+    )
+        .prop_map(|(advance, generation, changes)| Spell {
+            advance,
+            generation,
+            changes,
+        })
+}
+
+/// Every text a [`Vfs`] serves is the disk's, whether first read in a
+/// generation or read again in it after an event: each change is reported as
+/// it is made, and every path read after each report.
+fn run_rereading(granularity: i128, setup: &[Op], spells: &[Spell]) -> Result<(), TestCaseError> {
+    let model = Rc::new(RefCell::new(Model::new(granularity)));
+    for op in setup {
+        model.borrow_mut().apply(op);
+    }
+    let checker = ReadChecks::with_disk(Rc::clone(&model));
+    let mut vfs = Vfs::with_disk(Rc::clone(&model));
+    let read = |vfs: &Vfs<_>, after: &dyn std::fmt::Debug| {
+        for p in PATHS.map(Path::new) {
+            let text = vfs.disk_text(p);
+            let truth = model.borrow().text(p).ok();
+            prop_assert_eq!(
+                text.as_deref(),
+                truth.as_deref(),
+                "{:?} after {:?}",
+                p,
+                after
+            );
+        }
+        Ok(())
+    };
+    for spell in spells {
+        model.borrow_mut().apply(&Op::Advance(spell.advance));
+        if spell.generation {
+            vfs.begin_generation(Nanos(model.borrow().clock));
+        }
+        read(&vfs, &"nothing")?;
+        for (change, stealthy, report) in &spell.changes {
+            if *stealthy {
+                model
+                    .borrow_mut()
+                    .keeping_stamps(|model| model.apply(change));
+            } else {
+                model.borrow_mut().apply(change);
+            }
+            vfs.hint(&report.look(&model, &checker, change.named()).0);
+            read(&vfs, change)?;
+        }
+        if spell.generation {
+            vfs.end_generation();
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// For all changes reported as they are made ([`run_rereading`]).
+    #[test]
+    fn a_text_read_again_after_an_event_is_the_disks(
+        granularity in granularity(),
+        setup in setup(),
+        spells in prop::collection::vec(spell(), 1..8),
+    ) {
+        run_rereading(granularity, &setup, &spells)?;
+    }
+}
+
+/// An event naming files opens the texts of those files, by whatever path
+/// each was read, and no other: a save does not read every source again. A
+/// file named through a symlink to it is one of them, and one named where
+/// nothing is opens nothing. An event naming a directory, or a symlink to
+/// one, reads every text again, and so does one a look failed at.
+#[test]
+fn an_event_opens_the_texts_it_can_have_moved() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    for op in base_tree() {
+        model.borrow_mut().apply(&op);
+    }
+    let to_file = Path::new("/w/s");
+    model
+        .borrow_mut()
+        .create(to_file, Node::Link(PathBuf::from("/w/x")));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let checker = ReadChecks::with_disk(Rc::clone(&model));
+    let mut vfs = Vfs::with_disk(Rc::clone(&model));
+    // Two files, by five paths.
+    let texts = ["/w/x", "/w/s", "/w/a/b/x", "/w/c/a/b/x", "/l/b/x"].map(Path::new);
+    let mut opens_after = |named: &[&str], fails: Option<usize>| {
+        model.borrow_mut().failing = fails;
+        vfs.hint(&checker.look(named.iter().map(Path::new)));
+        assert_eq!(model.borrow().failing, None, "{named:?} made no such call");
+        vfs.begin_generation(Nanos(model.borrow().clock));
+        for text in texts {
+            assert_eq!(vfs.disk_text(text).as_deref(), Some("x"), "{text:?}");
+        }
+        vfs.end_generation().counts.opens
+    };
+    // A call of the look that fails says nothing of what the event named.
+    // At a symlink the first finds the link, the second tells a directory
+    // beyond it from a file, and the third says which file.
+    assert_eq!(opens_after(&["/w/none"], Some(0)), 5, "the first reads");
+    for (named, calls) in [("/w/x", 2), ("/w/s", 4), ("/w/c/a", 3)] {
+        for call in 0..calls {
+            assert_eq!(opens_after(&[named], Some(call)), 5, "{named} at {call}");
+        }
+    }
+    let mut opens = |named: &[&str]| opens_after(named, None);
+    assert_eq!(opens(&[]), 0);
+    assert_eq!(opens(&["/w/a/b/x"]), 3);
+    assert_eq!(opens(&["/w/x"]), 2);
+    assert_eq!(opens(&["/w/s"]), 2);
+    assert_eq!(opens(&["/w/x", "/w/a/b/x"]), 5);
+    assert_eq!(opens(&["/w/none", "/none/x", "/w/x/none"]), 0);
+    assert_eq!(opens(&["/w/a"]), 5);
+    assert_eq!(opens(&["/w/c/a"]), 5);
 }
 
 /// A listing confirmed by its witness alone costs an `lstat` of each directory
@@ -1299,7 +2059,10 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     );
     // An event puts the stamp in doubt, and the file is read.
     std::fs::write(&path, b"abcd").unwrap();
-    checker.hint(&checker.event(), [tmp.path().join("elsewhere").as_path()]);
+    checker.hint(
+        &checker.event(&Mounts::default()),
+        &checker.look([tmp.path().join("elsewhere").as_path()]),
+    );
     checker.begin_generation(Nanos(i128::MAX / 2 + 4));
     assert!(
         checker.holds(&check),
@@ -1576,7 +2339,9 @@ const SIBLINGS: [&str; 2] = ["s", "t"];
 struct Churn {
     dir: usize,
     change: Sibling,
-    stealthy: bool,
+    /// Made on a file system whose stamps do not move, then named by an event
+    /// that reports it so.
+    stealthy: Option<Report>,
 }
 
 #[derive(Clone, Debug)]
@@ -1624,7 +2389,7 @@ impl Churn {
                 vec![self.at(from), self.at(to)]
             }
         };
-        if self.stealthy {
+        if self.stealthy.is_some() {
             let mut named = Vec::new();
             model.keeping_stamps(|model| named = change(model));
             named
@@ -1644,10 +2409,12 @@ fn churn() -> impl Strategy<Value = Churn> {
         n.clone().prop_map(Sibling::Write),
         (n.clone(), n).prop_map(|(a, b)| Sibling::Rename(a, b)),
     ];
-    (0..CHURNED.len(), sibling, any::<bool>()).prop_map(|(dir, change, stealthy)| Churn {
-        dir,
-        change,
-        stealthy,
+    (0..CHURNED.len(), sibling, prop::option::of(report())).prop_map(|(dir, change, stealthy)| {
+        Churn {
+            dir,
+            change,
+            stealthy,
+        }
     })
 }
 
@@ -1734,11 +2501,12 @@ impl Component {
 enum Change {
     Sibling(Churn),
     /// A [`Component`] change, as these model operations, made on a file
-    /// system whose stamps move or (`stealthy`) do not, then hinted.
+    /// system whose stamps move or (`stealthy`) do not, then hinted
+    /// under an event that reports it so.
     Component {
         kind: Component,
         ops: Vec<Op>,
-        stealthy: bool,
+        stealthy: Option<Report>,
     },
 }
 
@@ -1754,7 +2522,7 @@ fn component() -> impl Strategy<Value = Change> {
         dir.prop_map(|p| (Component::Recreated, vec![Op::Rename(p, 12), Op::Dir(p)])),
         (0..CHURNED.len()).prop_map(|dir| (Component::Protected, vec![Op::Protect(dir, true)])),
     ];
-    (ops, any::<bool>()).prop_map(|((kind, ops), stealthy)| Change::Component {
+    (ops, prop::option::of(report())).prop_map(|((kind, ops), stealthy)| Change::Component {
         kind,
         ops,
         stealthy,
@@ -1828,12 +2596,17 @@ fn run_ancestor_changes(
     let narrowed: Vec<bool> = checks.iter().map(|c| c.wide() == Some(false)).collect();
     let mut churned: Vec<PathBuf> = Vec::new();
     let mut kinds: Vec<Component> = Vec::new();
+    // Whether a look failed: what its event named is then unknown, and any
+    // check may be asked again.
+    let mut looked_in_vain = false;
     for change in changes {
         match change {
             Change::Sibling(churn) => {
                 let named = churn.apply(&mut model.borrow_mut());
-                if churn.stealthy {
-                    checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
+                if let Some(report) = churn.stealthy {
+                    let (named, failed) = report.look(&model, &checker, named);
+                    checker.hint(&checker.event(&Mounts::default()), &named);
+                    looked_in_vain |= failed;
                 }
                 churned.push(PathBuf::from(CHURNED[churn.dir]));
             }
@@ -1844,13 +2617,15 @@ fn run_ancestor_changes(
             } => {
                 kinds.push(*kind);
                 let named: Vec<PathBuf> = ops.iter().flat_map(Op::named).collect();
-                if *stealthy {
+                if let Some(report) = stealthy {
                     model.borrow_mut().keeping_stamps(|model| {
                         for op in ops {
                             model.apply(op);
                         }
                     });
-                    checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
+                    let (named, failed) = report.look(&model, &checker, named);
+                    checker.hint(&checker.event(&Mounts::default()), &named);
+                    looked_in_vain |= failed;
                 } else {
                     for op in ops {
                         model.borrow_mut().apply(op);
@@ -1883,7 +2658,7 @@ fn run_ancestor_changes(
             *seen.caught.entry(*kind).or_default() += 1;
         }
         let Some(deciding) = deciding else { continue };
-        if !kinds.is_empty() {
+        if !kinds.is_empty() || looked_in_vain {
             continue;
         }
         if churned.contains(deciding) {

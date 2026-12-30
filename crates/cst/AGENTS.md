@@ -13,7 +13,18 @@ that the raw token table rebuilds the full-trivia driver iterator's stream
 parse asserts that the diagnostics' partial scans (the warn directives off the
 raw table, the feature gates' kind-filtered walk) find what a walk over every
 element of the tree finds, and `view-reference`, under which every parse
-asserts that the exhaustive child views agree with the tree (below).
+asserts that the exhaustive child views agree with the tree (below), and
+`fsyacc-reference`, which compiles in FCS's own parser tables
+(`parser::fsyacc`, FsYacc's output for pars.fsy) to grade our parser's
+recovery by. Those tables are checked in from the FSharp.Compiler.Service
+that `tools/fcs-dump` pins, and `tests/all/fsyacc_tables.rs` holds them to
+it (`fcs-dump parser-tables`) and to pars.fsy; after bumping that package,
+regenerate them with `BORZOI_REGENERATE_FSYACC_TABLES=1 nix develop -c cargo
+test -p borzoi-cst --test all fsyacc_tables::`. On top of the tables,
+`fsyacc-engine` runs FsYacc's engine (`parser::fsyacc::engine`) over the
+terminals FCS's own lex filter returns (`common::fcs_terminals_at`), running no
+grammar action; `tests/all/fsyacc_engine.rs` holds it to where F# reports
+FS0010 and to how F#'s parse ends.
 Self-contained: depends only on `logos` and
 `text-size` (and, behind that test-only feature, `rowan`). Intended to be
 reusable outside this repo, through its *substrate*: the untyped tree
@@ -44,6 +55,11 @@ under the `unstable-union` feature. `borzoi-sema`, the LSP,
 `borzoi-corpus-diff` and cst's own tests turn it on, and sema and the LSP
 turn on no facade; workspace builds therefore always have the union, so CI's
 lint job also builds, lints and documents the crate without it.
+Publishing a facade publishes its wire form too (`crates/syntax-wire`,
+`docs/syntax-wire.md`): astgen generates a schema, a reader and a writer from
+each published lock, so an accessor a lock gains (but for one that answers with
+a range alone) makes another schema, which refuses the wires of the one before.
+`tests/all/syntax_wire` holds the wire to the facade.
 `tests/all/facade_properties` holds every facade's node types, enums and
 accessors to the union's (P2–P4 of `docs/ast-versioning-plan.md`) over a
 table astgen generates from the locks.

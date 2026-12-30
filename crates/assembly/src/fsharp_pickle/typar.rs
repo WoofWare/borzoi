@@ -1,5 +1,7 @@
-//! `u_ident`, `u_tyar_spec_data`, and the osgn-decl wrappers
-//! `u_tyar_spec` / `u_tyar_specs`.
+//! Read identifiers and type parameter declarations.
+//!
+//! The compiler can repeat a type parameter declaration in several
+//! `Forall` types. Every declaration at the same index must agree.
 //!
 //! ### FCS source map
 //!
@@ -10,13 +12,6 @@
 //! - `u_tyar_spec`      — `:2413-2414`: `u_osgn_decl itypars
 //!   u_tyar_spec_data`.
 //! - `u_tyar_specs`     — `:2416`: `u_list u_tyar_spec`.
-//!
-//! The osgn-decl wrapper reads a compressed-int stamp index, decodes
-//! the body, and writes it into the typar OSGN table. FCS re-links a
-//! stamp idempotently (the same generalised typar is pickled inline in
-//! several `TType_forall`s), so an identical re-link is a no-op; only a
-//! *conflicting* re-link is a hard error
-//! (`ImportError::OsgnConflictingRelink`).
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::access::read_range;
@@ -35,17 +30,8 @@ pub(crate) fn read_ident(reader: &mut PickleReader<'_>) -> Result<PickledIdent, 
     Ok(PickledIdent { name, range })
 }
 
-/// `u_tyar_spec_data` (`:2389-2411`). 5-tuple in order:
-/// 1. `u_ident` — source identifier.
-/// 2. `u_attribs` — attributes (e.g. `[<Measure>]`).
-/// 3. `u_int64` — `TyparFlags` packed bitfield.
-/// 4. `u_tyar_constraints` — F# constraints (primary stream tail
-///    concatenated with the B-stream tail; see 6b1's `read_tyar_constraints`).
-/// 5. `u_xmldoc` — documentation lines.
-///
-/// Takes `&mut PhaseOneState` because `u_attribs` recurses through
-/// `u_attrib_expr` → `u_expr` → `u_ty`, which can hit `TType_forall`
-/// and write to the typar OSGN table.
+/// Read the identifier, attributes, flags, constraints and XML documentation
+/// for a type parameter. Constraints can come from both signature streams.
 pub(crate) fn read_tyar_spec_data(
     state: &mut PhaseOneState<'_>,
 ) -> Result<PickledTyparSpecData, ImportError> {
@@ -63,10 +49,8 @@ pub(crate) fn read_tyar_spec_data(
     })
 }
 
-/// `u_tyar_spec` (`:2413-2414`). Reads the osgn-decl prefix (compressed
-/// int into `itypars`), decodes the body, and links it into the table.
-/// Returns the freshly-linked stamp index so callers can record stable
-/// handles into the typar table.
+/// Read a declaration, store it in the type parameter table and return
+/// its index.
 pub(crate) fn read_tyar_spec(state: &mut PhaseOneState<'_>) -> Result<u32, ImportError> {
     let idx = state.reader.read_uint32("u_tyar_spec osgn index")?;
     state.itypars.check_index_in_range(idx)?;
@@ -74,8 +58,8 @@ pub(crate) fn read_tyar_spec(state: &mut PhaseOneState<'_>) -> Result<u32, Impor
     state.itypars.link(idx, body)
 }
 
-/// `u_tyar_specs` (`:2416`). A list of `u_tyar_spec`s, each one
-/// declaring a fresh typar in the OSGN table.
+/// Read a list of type parameter declarations and return their table
+/// indices in declaration order.
 pub(crate) fn read_tyar_specs(state: &mut PhaseOneState<'_>) -> Result<Vec<u32>, ImportError> {
     state.read_array("u_tyar_specs element", read_tyar_spec)
 }

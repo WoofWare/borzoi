@@ -1,52 +1,36 @@
-//! A child process confined to an explicit set of reads and programs, on
-//! macOS.
+//! Control which files an oracle may read and which programs it may start
+//! on macOS. The oracle answer cache uses this to check its assumptions
+//! about which inputs can affect an answer.
 //!
-//! The oracle answer cache (`docs/oracle-answer-cache-plan.md`) keys an
-//! oracle's answer by everything the oracle read. A trace of what one read is
-//! evidence, not proof, so the cached oracle runs under `sandbox-exec` with a
-//! [`Policy`] naming what it may read and run, and dies on anything else.
+//! Build a [`Policy`] from the files and programs your test needs, then
+//! use [`Sandbox::run`] to run each case in its own directory. For example,
+//! if a tool reads a project directory except for its build output, grant
+//! the project with [`Policy::tree`] and exclude `obj` with
+//! [`Policy::carve_out`].
 //!
-//! What a policy grants a path is decided by its deepest entry that covers the
-//! path ([`Policy::permits`]): a [`tree`](Policy::tree) covers everything at
-//! or under it, a [`carve_out`](Policy::carve_out) withholds everything at or
-//! under it, and the other entries cover their one path. At equal depth a
-//! grant beats a carve-out. [`Policy::profile`] renders the policy so the
-//! sandbox decides the same, and `tests/sandbox.rs` holds the real sandbox to
-//! [`Policy::permits`] over generated policies.
+//! ```
+//! use borzoi_oracle_harness::sandbox::{Access, Policy, judged};
 //!
-//! What that rests on, each fact pinned by a test there:
+//! let project = tempfile::tempdir().unwrap();
+//! let root = judged(project.path()).unwrap();
+//! let obj = root.join("obj");
+//! std::fs::create_dir(&obj).unwrap();
 //!
-//! - Of the rules that match an access, the sandbox applies the last.
-//! - It judges a path by where it resolves. A symlink needs its own node and
-//!   its target granted; a firmlinked spelling (`/System/Volumes/Data/…`) or
-//!   a name in another case is judged as the path it names ([`judged`]). A
-//!   file with more than one name has no one spelling, so no entry names one.
-//! - An access to an existing path the policy does not grant kills the
-//!   process that makes it. A probe of a path that does not exist answers
-//!   `ENOENT` unjudged, so an input that is a file's absence becomes a kill
-//!   once the file exists. A rule matches by spelling, so one written while
-//!   its path does not exist applies once the path does.
-//! - The kill is of the process that makes the access. A parent that runs the
-//!   killed process as a child sees only that child die, and may go on.
-//! - A descriptor the child was handed that cannot read (a stream redirected
-//!   to a file for writing) is judged by its file's path, and `bash` inspects
-//!   its standard streams as it starts. So a child gets streams of the
-//!   sandbox's own, never the parent's.
-//! - Starting a program reads the program. The first start of a file since
-//!   it was written also reads the metadata of the link at the root through
-//!   which its path is reached too (`/tmp` for a file under `/private/tmp`).
-//!   A script also starts its interpreter, and a binary's loader reads what
-//!   it loads; neither is the program's entry's to grant.
+//! let policy = Policy::new().tree(&root).unwrap().carve_out(&obj).unwrap();
+//! assert!(policy.permits(&root, Access::Read));
+//! assert!(!policy.permits(&obj, Access::Read));
+//! ```
 //!
-//! A sandbox starts a child only through [`Sandbox::run`], which waits for
-//! it, so a child never outlives its directory, and sets each of its streams.
+//! # What happens when a rule denies access?
 //!
-//! A firmlink puts the data volume's mutable directories (`/usr/local`,
-//! `/System/Library/Caches`, …) under system trees a policy grants whole;
-//! [`Policy::carve_out_firmlinks`] withholds each.
+//! The process that tries to read an existing path or start a program
+//! without permission is killed. If a shell starts that process, the shell
+//! can continue. A lookup of a missing path still reports that it's missing.
 //!
-//! Writes, the network and inter-process communication are not confined: a
-//! policy speaks only of reads and of the programs a child may start.
+//! The policy covers reads and program launches only. It leaves writes,
+//! network access and inter-process communication unrestricted. You can
+//! construct and query policies on other platforms, but running a child
+//! requires macOS.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -64,7 +48,7 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// volume, a tab, and the data-volume directory it names.
 const FIRMLINKS: &str = "/usr/share/firmlinks";
 
-/// What a confined process does to a path.
+/// The kind of read a process wants to perform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     /// Read its contents (and its metadata): open a file, list a directory.
@@ -73,7 +57,7 @@ pub enum Access {
     Stat,
 }
 
-/// What an entry of a [`Policy`] says about the paths it covers.
+/// Which operations a rule allows for matching paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grant {
     /// Every path at or under the entry may be read.
@@ -113,43 +97,42 @@ impl Rule {
     }
 }
 
-/// What a sandboxed child may read and start. Built entry by entry; each
-/// entry's path is checked as it is added ([`PolicyError`]).
+/// Rules for file reads and program launches. Each method checks the
+/// path when you add it and returns the updated policy or a [`PolicyError`].
+///
+/// Use existing absolute paths with the spelling [`judged`] returns.
+/// Reading through a symlink requires access to the link and its target.
+/// For a rule about the link itself, use [`Self::file`] or [`Self::stat`].
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     rules: Vec<Rule>,
 }
 
-/// Why a path cannot be an entry of a [`Policy`].
+/// Why the policy rejected a path.
 #[derive(Debug)]
 pub enum PolicyError {
-    /// Not valid UTF-8, or holds a `"`, a `\` or a control character, which a
-    /// profile's string cannot carry as it is.
+    /// The path isn't valid UTF-8 or contains a double quote, backslash
+    /// or control character.
     Unquotable(PathBuf),
-    /// Does not start at `/`.
+    /// The path must start with `/`.
     NotAbsolute(PathBuf),
-    /// Holds an empty, `.` or `..` component, or ends in `/`: the sandbox
-    /// compares spellings, so the entry must be spelt as a path resolves.
+    /// The path has a trailing slash or an empty, `.` or `..` component.
     NotNormal(PathBuf),
-    /// Does not exist. A path that does not exist is never judged, so an
-    /// entry for one would only let it be read once it appears.
+    /// The path doesn't exist or the lookup failed.
     Missing(PathBuf, std::io::Error),
-    /// Exists, but could not be opened to learn how the sandbox spells it.
+    /// The driver couldn't inspect the path.
     Uninspectable(PathBuf, std::io::Error),
-    /// Is not spelt as the sandbox judges it ([`judged`]): through a link, a
-    /// firmlink or another case, the entry would match nothing. A tree, a
-    /// program and a carve-out are judged as what they resolve to, so must
-    /// not be links; a file and a stat may name a link node, judged as the
-    /// node.
+    /// The path differs from the one the sandbox checks. For example,
+    /// the path might use different capitalisation or refer to a
+    /// directory through a symlink.
     NotAsJudged {
         /// The entry as given.
         path: PathBuf,
         /// How the sandbox spells it.
         judged: PathBuf,
     },
-    /// Names, or resolves to, a file with more than one name (a hard link):
-    /// which of its names the kernel reports for it, and so which one is
-    /// judged, depends on which was looked up last.
+    /// The file has several hard links, so the kernel may report a
+    /// different path for the same file.
     HardLinked(PathBuf),
 }
 
@@ -163,17 +146,17 @@ impl fmt::Display for PolicyError {
             PolicyError::NotAbsolute(p) => write!(f, "{p:?} is not absolute"),
             PolicyError::NotNormal(p) => write!(
                 f,
-                "{p:?} is not spelt as it resolves (an empty, `.` or `..` component, or a trailing `/`)"
+                "{p:?} contains an empty, `.` or `..` component or ends in `/`"
             ),
             PolicyError::Missing(p, e) => write!(f, "{p:?} does not exist: {e}"),
             PolicyError::Uninspectable(p, e) => write!(f, "{p:?} cannot be opened: {e}"),
             PolicyError::NotAsJudged { path, judged } => write!(
                 f,
-                "{path:?} is not spelt as the sandbox judges it, {judged:?}"
+                "the sandbox checks {judged:?}. Use that path in place of {path:?}"
             ),
             PolicyError::HardLinked(p) => write!(
                 f,
-                "{p:?} is a file with more than one name, any of which may be the one judged"
+                "{p:?} has multiple hard links. The sandbox needs a unique path"
             ),
         }
     }
@@ -181,9 +164,9 @@ impl fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
-/// `path`, checked for a [`Policy`] entry of kind `grant`.
-fn checked(path: &Path, grant: Grant) -> Result<PathBuf, PolicyError> {
-    let owned = spelt(path)?;
+/// Validate a policy entry and check that its path matches the kernel's.
+fn validate_rule_path(path: &Path, grant: Grant) -> Result<PathBuf, PolicyError> {
+    let owned = validate_path_syntax(path)?;
     std::fs::symlink_metadata(path).map_err(|e| PolicyError::Missing(owned.clone(), e))?;
     let node = matches!(grant, Grant::File | Grant::Stat);
     let one_name =
@@ -201,11 +184,8 @@ fn checked(path: &Path, grant: Grant) -> Result<PathBuf, PolicyError> {
     Ok(owned)
 }
 
-/// The links at the root whose target, as the link spells it, is `path` or
-/// holds it: `/tmp`, for a path under `/private/tmp`. No target is opened: a
-/// root link may name what cannot be (`/home`, an automount). `path` is as
-/// judged, so a link spelt otherwise than its target is judged holds
-/// nothing here, and a program reached through one dies at its first start.
+/// List symlinks in `/` whose targets include `path`. For example,
+/// `/tmp` points to `/private/tmp` on macOS.
 fn root_links_to(path: &Path) -> Result<Vec<PathBuf>, PolicyError> {
     let root = Path::new("/");
     let uninspectable = |p: &Path| {
@@ -219,6 +199,8 @@ fn root_links_to(path: &Path) -> Result<Vec<PathBuf>, PolicyError> {
         if !node.file_type().is_symlink() {
             continue;
         }
+        // Compare the stored target directly. Opening every target
+        // could trigger an automount such as /home.
         let target = std::fs::read_link(&link).map_err(uninspectable(&link))?;
         if path.starts_with(root.join(target)) {
             links.push(link);
@@ -227,9 +209,9 @@ fn root_links_to(path: &Path) -> Result<Vec<PathBuf>, PolicyError> {
     Ok(links)
 }
 
-/// `path`, checked to be one a profile can carry and spelt in normal form,
-/// whether or not it exists.
-fn spelt(path: &Path) -> Result<PathBuf, PolicyError> {
+/// Check that `path` is absolute, has no redundant components and can
+/// appear in a profile. The path needn't exist.
+fn validate_path_syntax(path: &Path) -> Result<PathBuf, PolicyError> {
     let owned = || path.to_path_buf();
     let text = path
         .to_str()
@@ -248,11 +230,17 @@ fn spelt(path: &Path) -> Result<PathBuf, PolicyError> {
     Ok(owned())
 }
 
-/// How the sandbox spells the existing path `path`: what it resolves to,
-/// through every link, firmlink and case-insensitive name, as the kernel
-/// reports it. `std::fs::canonicalize` keeps a firmlinked spelling
-/// (`/System/Volumes/Data/Users`) and a name's case as given; this does not.
-/// Refused for a file with more than one name, which has no one spelling.
+/// Return the path the sandbox uses for an existing file or directory.
+///
+/// On macOS this resolves symlinks and firmlinks and uses the case of
+/// the actual file name. For example, `/System/Volumes/Data/Users` can
+/// resolve to `/Users` even when [`std::fs::canonicalize`] keeps the
+/// longer spelling. Other platforms use [`std::fs::canonicalize`].
+///
+/// # Errors
+///
+/// Returns an error if the path can't be inspected or if a file has
+/// more than one hard link.
 pub fn judged(path: &Path) -> io::Result<PathBuf> {
     if !has_one_name(path, false)? {
         return Err(io::Error::new(
@@ -263,11 +251,12 @@ pub fn judged(path: &Path) -> io::Result<PathBuf> {
     spelling(path, false)
 }
 
-/// Whether `path` (with `node`, its own node; else what it resolves to) is a
-/// directory or a file with one name. The kernel reports a hard-linked
-/// file's path as whichever of its names was looked up last.
+/// Is `path` a directory or a file with a single name? When `node` is
+/// true, inspect the link itself.
 fn has_one_name(path: &Path, node: bool) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
+    // For a hard-linked file the kernel can return whichever name
+    // was looked up most recently.
     let meta = if node {
         std::fs::symlink_metadata(path)?
     } else {
@@ -276,8 +265,7 @@ fn has_one_name(path: &Path, node: bool) -> io::Result<bool> {
     Ok(meta.is_dir() || meta.nlink() == 1)
 }
 
-/// [`judged`], or with `node` the spelling of `path`'s own node, a link
-/// itself rather than what it names.
+/// Get the kernel's path. Set `node` to inspect a final symlink itself.
 #[cfg(target_os = "macos")]
 fn spelling(path: &Path, node: bool) -> io::Result<PathBuf> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -318,53 +306,58 @@ fn spelling(path: &Path, node: bool) -> io::Result<PathBuf> {
 }
 
 impl Policy {
-    /// The policy that grants nothing.
+    /// Start with no permission to read files or execute programs.
     pub fn new() -> Self {
         Policy::default()
     }
 
     fn with(mut self, path: impl AsRef<Path>, grant: Grant) -> Result<Self, PolicyError> {
-        let path = checked(path.as_ref(), grant)?;
+        let path = validate_rule_path(path.as_ref(), grant)?;
         self.rules.push(Rule { path, grant });
         Ok(self)
     }
 
-    /// Grant every path at or under `dir`.
+    /// Allow reads of `dir` and its entire subtree.
     pub fn tree(self, dir: impl AsRef<Path>) -> Result<Self, PolicyError> {
         self.with(dir, Grant::Tree)
     }
 
-    /// Grant `path` itself (a file, a directory's listing, a link node).
+    /// Allow reads of this path only. For a directory this allows listing
+    /// its entries. For a symlink this covers the link itself.
     pub fn file(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
         self.with(path, Grant::File)
     }
 
-    /// Grant `path`'s metadata only.
+    /// Allow access to metadata such as file size and type.
     pub fn stat(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
         self.with(path, Grant::Stat)
     }
 
-    /// Grant `path` as a program: it may be read and started, and the
-    /// metadata read of each link at the root through which it is reached
-    /// too, which its first start after it is written reads.
+    /// Allow the child to read and start `path` and to inspect the metadata
+    /// of root symlinks leading to it. For a script, grant its interpreter
+    /// separately. Allow reads of any libraries the program loads too.
     pub fn program(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
         let path = path.as_ref();
         let mut policy = self.with(path, Grant::Program)?;
+        // On the first launch after a program is written, macOS may
+        // inspect the symlink at the root that leads to that program.
         for link in root_links_to(path)? {
             policy = policy.with(link, Grant::Stat)?;
         }
         Ok(policy)
     }
 
-    /// Withhold every path at or under `dir` that no deeper entry grants.
+    /// Exclude `dir` and its contents from a broader grant. For exceptions
+    /// inside this directory, add more specific rules.
     pub fn carve_out(self, dir: impl AsRef<Path>) -> Result<Self, PolicyError> {
         self.with(dir, Grant::CarveOut)
     }
 
-    /// [`Self::carve_out`] each firmlink of this machine
-    /// (`/usr/share/firmlinks`). One that exists is checked as any entry is;
-    /// one that does not is carved out as spelt, so that it is withheld if it
-    /// appears. Refused if whether one exists cannot be told.
+    /// Exclude each path in `/usr/share/firmlinks`. For example, a policy
+    /// can allow reads of `/usr` but exclude mutable data under `/usr/local`.
+    ///
+    /// The rule also applies if a missing directory appears later. Returns
+    /// an error if the list can't be read or a lookup fails.
     pub fn carve_out_firmlinks(self) -> Result<Self, PolicyError> {
         let list = std::fs::read_to_string(FIRMLINKS)
             .map_err(|e| PolicyError::Missing(PathBuf::from(FIRMLINKS), e))?;
@@ -377,7 +370,7 @@ impl Policy {
             if exists {
                 policy = policy.carve_out(link)?;
             } else {
-                let path = spelt(Path::new(link))?;
+                let path = validate_path_syntax(Path::new(link))?;
                 policy.rules.push(Rule {
                     path,
                     grant: Grant::CarveOut,
@@ -387,8 +380,9 @@ impl Policy {
         Ok(policy)
     }
 
-    /// Whether a child under this policy may make `access` to the resolved
-    /// path `path` and live: its deepest covering entry grants it.
+    /// Does this policy allow `access` to the resolved path `path`?
+    /// The most specific matching rule wins. At equal depth a grant wins
+    /// over an exclusion. Without a match, access is denied.
     pub fn permits(&self, path: &Path, access: Access) -> bool {
         self.rules
             .iter()
@@ -397,22 +391,19 @@ impl Policy {
             .is_some_and(Rule::grants)
     }
 
-    /// Whether a child under this policy may start `program`: an entry grants
-    /// it as a program. A script's interpreter needs its own, and what a
-    /// program reads as it loads, the policy grants as any other read.
+    /// Does this policy list `program` as an executable? The program may
+    /// still need permission to read other files as it starts.
     pub fn may_start(&self, program: &Path) -> bool {
         self.rules
             .iter()
             .any(|r| r.grant == Grant::Program && r.path == program)
     }
 
-    /// The `sandbox-exec` profile that enforces this policy: every read and
-    /// every start of a program killed, then each entry's rule, shallowest
-    /// first and a carve-out before a grant at its own depth. The sandbox
-    /// applies the last rule that matches an access, so the deepest covering
-    /// entry decides, as [`Self::permits`] says.
+    /// Render the rules as a `sandbox-exec` profile.
     pub fn profile(&self) -> String {
         let mut rules: Vec<&Rule> = self.rules.iter().collect();
+        // macOS applies the last matching rule. Order rules so that
+        // the winner is the one selected by `permits`.
         rules.sort_by_key(|r| (r.depth(), r.grants()));
         let mut profile = String::from(
             "(version 1)\n\
@@ -421,7 +412,7 @@ impl Policy {
              (deny process-exec (with send-signal SIGKILL))\n",
         );
         for rule in rules {
-            // `checked` admitted only UTF-8 with no quote, backslash or
+            // `validate_rule_path` admitted only UTF-8 with no quote, backslash or
             // control character.
             let path = rule.path.to_str().expect("a checked entry is UTF-8");
             let line = match rule.grant {
@@ -441,15 +432,14 @@ impl Policy {
     }
 }
 
-/// Why a [`Sandbox`] cannot be made, or cannot start a program.
+/// Why the sandbox could not be created or the program could not run.
 #[derive(Debug)]
 pub enum SandboxError {
-    /// This machine has no `sandbox-exec`: it is not macOS.
+    /// The platform is not macOS or `sandbox-exec` is missing.
     Unavailable,
     /// An entry the sandbox adds for itself was refused.
     Policy(PolicyError),
-    /// Whether `sandbox-exec` exists could not be told, or the sandbox's or a
-    /// child's directory could not be made.
+    /// Checking for `sandbox-exec` or preparing a directory failed.
     Io(std::io::Error),
     /// The program is not one the policy lets the child start.
     NotAProgram(PathBuf),
@@ -460,16 +450,18 @@ pub enum SandboxError {
 impl fmt::Display for SandboxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SandboxError::Unavailable => write!(f, "no {SANDBOX_EXEC}: the sandbox is macOS's"),
-            SandboxError::Policy(e) => write!(f, "a child's own directory: {e}"),
+            SandboxError::Unavailable => write!(f, "the sandbox requires {SANDBOX_EXEC} on macOS"),
+            SandboxError::Policy(e) => {
+                write!(f, "cannot add the child directory to the policy: {e}")
+            }
             SandboxError::Io(e) => {
                 write!(
                     f,
-                    "inspecting {SANDBOX_EXEC}, or making the sandbox's or a child's directory: {e}"
+                    "could not check {SANDBOX_EXEC} or prepare a sandbox directory: {e}"
                 )
             }
             SandboxError::NotAProgram(p) => {
-                write!(f, "{p:?} is not a program the policy lets the child start")
+                write!(f, "the policy does not allow the child to start {p:?}")
             }
             SandboxError::Child(e) => write!(f, "the sandboxed child: {e}"),
         }
@@ -478,25 +470,26 @@ impl fmt::Display for SandboxError {
 
 impl std::error::Error for SandboxError {}
 
-/// Starts children under one [`Policy`], each in a directory of its own,
-/// `<root>/<n>`, that the sandbox makes empty for it: its working directory
-/// is `<n>/cwd`, its `TMPDIR` `<n>/tmp`, and its environment that `TMPDIR`
-/// alone. Each child's profile grants
-/// it that directory and no other child's, so what one child leaves behind
-/// no later child can read. The directories go when the sandbox is dropped.
+/// Run a series of programs under one [`Policy`]. Each child starts
+/// with an empty working directory and a separate temporary directory.
+/// The only environment variable supplied is `TMPDIR`.
+///
+/// A child can't read the files a previous child left in its private
+/// directory. Dropping the sandbox removes these directories.
 pub struct Sandbox {
     policy: Policy,
     /// Holds the sandbox's own directory for the sandbox's life.
     _own: tempfile::TempDir,
     /// That directory's path as the sandbox judges it.
     root: PathBuf,
-    /// How many children have been started, which names the next one's
-    /// directory.
+    /// Number to use for the next child directory.
     started: usize,
 }
 
 impl Sandbox {
-    /// A sandbox enforcing `policy`.
+    /// Create a sandbox with the given policy. Returns
+    /// [`SandboxError::Unavailable`] if `sandbox-exec` isn't available on
+    /// macOS or the current platform is unsupported.
     pub fn new(policy: Policy) -> Result<Self, SandboxError> {
         if !cfg!(target_os = "macos")
             || !Path::new(SANDBOX_EXEC)
@@ -518,23 +511,27 @@ impl Sandbox {
         })
     }
 
-    /// The sandbox's own directory, under which the `n`th child started has
-    /// `n` (from 0) as its directory.
+    /// The directory containing each child's working and temporary
+    /// directories, numbered from zero (`0/cwd`, `0/tmp`, `1/cwd`, …).
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The policy the sandbox was made with, which each child gets with its
-    /// own directory added.
+    /// The original policy, before granting each child its own directory.
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
 
-    /// Run `program args` in this sandbox, in a directory of its own, to its
-    /// end or `timeout`, whichever is first: stdin empty, and stdout and
-    /// stderr captured into the [`Output`]. Refused, unstarted, unless the
-    /// policy lets the child start `program`. A descendant the child leaves
-    /// running is not waited for once it has closed the child's streams.
+    /// Run `program` with `args` and empty stdin. The returned [`Output`]
+    /// includes the exit status, stdout and stderr, even for a nonzero exit.
+    /// The sandbox stops waiting for descendants once they close the
+    /// child's streams and the child exits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::NotAProgram`] without starting the program
+    /// if it lacks a [`Policy::program`] entry. Also returns an error if
+    /// setup fails or the child exceeds `timeout`.
     pub fn run<A: AsRef<OsStr>>(
         &mut self,
         program: &Path,
@@ -569,6 +566,9 @@ impl Sandbox {
             .env_clear()
             .env("TMPDIR", &tmp)
             .current_dir(&cwd);
+        // The child needs its own streams. For instance, bash checks
+        // its descriptors on startup and could be killed for inspecting
+        // the parent's redirected output outside the policy.
         BoundedCommand::new(command)
             .timeout(timeout)
             .run()

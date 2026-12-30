@@ -76,3 +76,16 @@ fn diff_filtered_let_anon_record_closer_left_of_let_then_aligned_ident() {
 fn diff_filtered_type_struct_end_dedented() {
     assert_filtered_streams_match("type T = struct\n    val x : int\n  end\nlet y = 2\n");
 }
+
+/// The `)` of a parenthesised lambda is dropped after the lambda's block
+/// ends, where FCS reads its `RPAREN_IS_HERE`, not before them.
+#[test]
+fn a_dropped_paren_after_a_lambda_sits_after_its_block_ends() {
+    assert_filtered_streams_match("let x = (fun x -> x)\n");
+}
+
+/// Two closers dropped at one place, `}` then `)`, are read in source order.
+#[test]
+fn two_closers_dropped_at_one_place_keep_their_order() {
+    assert_filtered_streams_match("let x = ({ a = 1 })\n");
+}

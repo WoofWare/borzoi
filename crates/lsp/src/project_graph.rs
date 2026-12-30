@@ -1,31 +1,12 @@
-//! Pure inter-project dependency-graph builder (consumer #3, stage 3.0 of
-//! `docs/completed/fsproj-project-graph-plan.md`).
+//! Follow a project's references to find the projects it depends on.
 //!
-//! Given an entry F# project and an **injected resolver** that maps an F#
-//! project path to its `<ProjectReference>` edges, [`build_graph`] produces the
-//! transitive project→project graph: the nodes in the dependency closure
-//! (classified F# / C# / other), plus the problems found while walking
-//! (missing targets, reference cycles, unsupported project kinds). It does no
-//! IO — the resolver is the only door to the filesystem (dependency
-//! rejection), so the traversal, cycle-breaking, and ordering are
-//! property-testable in isolation. The filesystem-backed resolver
-//! (`Workspace`-evaluated `project_references`) is wired in stage 3.1.
+//! [`build_graph`] asks the supplied resolver for each F# project's references. It
+//! records C# projects but leaves their dependencies to the C# sidecar. A missing
+//! project, unsupported project type or cycle becomes a [`GraphProblem`] so the
+//! caller can still use the rest of the graph.
 //!
-//! Two structural rules (`docs/completed/fsproj-project-graph-plan.md` E3, E5):
-//! - **Recurse only through F# nodes.** A `.csproj` is a *terminal boundary* —
-//!   the C# sidecar owns that subtree (it builds its own `<ProjectReference>`
-//!   closure), so we record the edge and stop rather than re-deriving C#
-//!   project semantics in Rust.
-//! - **Report, don't abort.** A cycle or missing/unsupported target becomes a
-//!   [`GraphProblem`] (carrying the offending edge's XML span) and the walk
-//!   continues, so the rest of the graph still surfaces.
-//!
-//! Node identity is the [`lexically_normalize`]d path. Like consumer #1's
-//! membership check this folds `.`/`..`/separator spelling but not symlinks;
-//! unlike it, it is *not* case-folded — two references to one project written
-//! with different casing would be seen as two nodes on a case-insensitive
-//! filesystem. Project-reference paths are authored consistently in practice,
-//! so this is a documented residual rather than handled here.
+//! The graph normalizes `.` and `..` in paths. It treats paths with different casing
+//! or symlinks as separate nodes, even if they point to the same file.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -85,12 +66,8 @@ pub struct Edge {
     pub kind: EdgeKind,
 }
 
-/// How the resolver pinned (or failed to pin) the target framework a node's
-/// edges were read under. The builder copies it verbatim onto the node; the
-/// assembly-env fold uses it to locate the node's output DLL — a
-/// [`NodeTfm::Unresolved`] node's outputs cannot be trusted (any single
-/// on-disk variant may be a stale build of a TFM the real build wouldn't
-/// select), so the fold skips them (under-resolve, never wrong).
+/// Which target framework the resolver selected for this project, if it could choose
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeTfm {
     /// Evaluated under this specific TFM: a caller-owned global, the
@@ -123,6 +100,9 @@ pub enum NodeResult {
         /// See [`ProjectNode::output_name`]; from the same evaluation the
         /// TFM verdict came from.
         output_name: Option<String>,
+        /// See [`ProjectNode::compiled`]; from the same evaluation as
+        /// `output_name`.
+        compiled: Option<Vec<PathBuf>>,
         /// See [`ProjectNode::references_uncertain`].
         references_uncertain: bool,
         /// See [`ProjectNode::references_incomplete`].
@@ -141,6 +121,7 @@ impl NodeResult {
             edges,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: false,
             references_incomplete: false,
         }
@@ -171,6 +152,13 @@ pub struct ProjectNode {
     /// `<AssemblyName>` may leave a stale stem-named DLL on disk, and
     /// folding it would fabricate.
     pub output_name: Option<String>,
+    /// The node's `Compile` items (with `CompileBefore` and `CompileAfter`),
+    /// from the same evaluation as [`Self::output_name`]: the sources the
+    /// build whose output is located compiles, as far as evaluation says.
+    /// `None` wherever `output_name` is, where that evaluation is unsure of
+    /// the list ([`borzoi_msbuild::ParsedProject::items_uncertain`]), and
+    /// where MSBuild rejects the project.
+    pub compiled: Option<Vec<PathBuf>>,
     /// Whether this node's `<ProjectReference>` list was **suppressed** rather
     /// than empty: the evaluator could not trust it
     /// ([`borzoi_msbuild::ParsedProject::project_references()`] withholds it — an
@@ -190,22 +178,18 @@ pub struct ProjectNode {
     /// the build has
     /// ([`borzoi_msbuild::ParsedProject::project_references_incomplete`]: an
     /// `Include` the evaluator dropped behind a gate it could not decide,
-    /// say), or a kept reference's compile contribution turns on metadata the
-    /// evaluator could not resolve
-    /// ([`borzoi_msbuild::ItemMetadataValue::Unknown`]), whose edge is dropped
-    /// or degraded (`workspace::compile_edge_kind`). The edges it keeps are
+    /// say), or a kept reference's compile contribution is not one the edges
+    /// can express exactly: it turns on metadata the evaluator could not
+    /// resolve ([`borzoi_msbuild::ItemMetadataValue::Unknown`]), or the build
+    /// references through it what no [`EdgeKind`] is, and its edge is
+    /// dropped or degraded (`workspace::compile_edge_kind`). The edges it keeps are
     /// real; the env built over them is not complete, for the same reason
     /// [`Self::references_uncertain`]'s is not.
     pub references_incomplete: bool,
 }
 
-/// A problem found while building the graph. Each carries the offending
-/// `<ProjectReference>`'s `target`, the `referrer` project whose XML contains
-/// that element, and the `span` of the element **within `referrer`'s text**.
-/// The diagnostics layer (stage 3.2) anchors the squiggle at `span` *in
-/// `referrer`* — transitive problems live in a referrer other than the entry,
-/// so the referrer is what disambiguates a (target, span) pair that could
-/// otherwise occur in more than one file.
+/// A problem with one project reference and the XML location to highlight in a
+/// diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphProblem {
     /// A `<ProjectReference>` target file does not exist on disk.
@@ -310,6 +294,7 @@ impl Builder {
                 edges: references,
                 tfm,
                 output_name,
+                compiled,
                 references_uncertain,
                 references_incomplete,
             } => {
@@ -322,6 +307,7 @@ impl Builder {
                     references: references.clone(),
                     tfm,
                     output_name,
+                    compiled,
                     references_uncertain,
                     references_incomplete,
                 });
@@ -396,6 +382,7 @@ impl Builder {
                         references: Vec::new(),
                         tfm: NodeTfm::NotEvaluated,
                         output_name: None,
+                        compiled: None,
                         references_uncertain: false,
                         references_incomplete: false,
                     });
@@ -440,6 +427,7 @@ impl Builder {
                         edges: references,
                         tfm,
                         output_name,
+                        compiled,
                         references_uncertain: _,
                         references_incomplete: _,
                     } => {
@@ -450,6 +438,7 @@ impl Builder {
                             references,
                             tfm,
                             output_name,
+                            compiled,
                             // Reached only through an output-only edge, whose
                             // whole point is that this target's references do
                             // *not* flow to the consumer — MSBuild keeps them
@@ -681,6 +670,7 @@ mod tests {
             edges,
             tfm: NodeTfm::NotEvaluated,
             output_name: None,
+            compiled: None,
             references_uncertain: true,
             references_incomplete: false,
         };

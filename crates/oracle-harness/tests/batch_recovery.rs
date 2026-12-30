@@ -1,15 +1,7 @@
-//! Recovery behaviour of [`BatchChild`].
-//!
-//! These tests never touch a real oracle: they drive `BatchChild` over fake `sh`
-//! "oracles" to pin the timeout + respawn-retry logic added after a real
-//! `cargo test` run hung for ~5h on a *wedged* oracle — a child that stayed
-//! alive, burned ~no CPU, and never answered (an internal FCS deadlock). A bare
-//! `read_line` has no bound, so the whole suite hung; this code must instead
-//! recover, or fail loudly, within a bounded time.
-//!
-//! (Ported from `crates/cst/tests/fcs_batch_recovery.rs` when the harness moved
-//! here to be shared with the msbuild and nuget oracles, which had each
-//! re-derived the unbounded version.)
+//! Check how [`BatchChild`] handles a missing reply, a crash or a blocked
+//! write. Shell scripts stand in for the oracle so each test can choose
+//! when the child reads, replies or exits.
+
 #![cfg(unix)]
 
 use std::process::Command;
@@ -18,7 +10,7 @@ use std::time::Duration;
 use borzoi_oracle_harness::{BatchChild, BatchFailure};
 use tempfile::tempdir;
 
-/// A healthy fake oracle: echoes `ok:<request>` for each input line, exits on EOF.
+/// Reply with `ok:<request>` for every line and exit at end of input.
 fn responder() -> Command {
     let mut c = Command::new("sh");
     c.arg("-c")
@@ -26,21 +18,17 @@ fn responder() -> Command {
     c
 }
 
-/// A fake oracle whose first spawn reads one request, writes it to `record`,
-/// and then runs `then` under `sh -c`, and whose later spawns are
-/// [`responder`]s.
-///
-/// The record shows that the first child started and was handed the request;
-/// an `ok:` answer to the same request then comes from a respawned child. The
-/// driver's own spawn count picks each child, and the record is only evidence:
-/// a marker file written by the first child to pick its successor would make
-/// the choice depend on how far that child got before the driver killed it.
+/// The first child saves one request in `record` and runs `then`.
+/// Subsequent children respond normally. The file lets us verify that
+/// the first child received the request.
 fn first_spawn_then_responder(
     then: &str,
     record: &std::path::Path,
 ) -> impl FnMut() -> Command + Send + 'static {
     let first = format!(r#"IFS= read -r l; printf '%s\n' "$l" > "$R"; {then}"#);
     let record = record.to_owned();
+    // Choose the next child by the number of launches. Checking for
+    // a marker on disk would race with the first child being killed.
     let mut spawns = 0u32;
     move || {
         spawns += 1;
@@ -54,14 +42,14 @@ fn first_spawn_then_responder(
     }
 }
 
-/// The request the first [`first_spawn_then_responder`] child wrote down.
+/// Read the request saved by the first child.
 fn recorded(record: &std::path::Path) -> String {
     std::fs::read_to_string(record).expect("the first child recorded its request")
 }
 
-/// The happy path: one request, one response line.
+/// One request should produce exactly one line of output.
 #[test]
-fn batch_happy_path_returns_response() {
+fn batch_returns_one_reply_per_request() {
     let mut child = BatchChild::with_factory(
         Box::new(responder),
         "fake-oracle",
@@ -71,9 +59,7 @@ fn batch_happy_path_returns_response() {
     assert_eq!(child.request("/tmp/foo.fs").trim_end(), "ok:/tmp/foo.fs");
 }
 
-/// Requests are answered *positionally*, so a child driven repeatedly must keep
-/// pairing each response with its own request — a late or dropped line would show
-/// up here as a shifted answer.
+/// A late or missing reply would shift every subsequent answer by one line.
 #[test]
 fn batch_pairs_each_response_with_its_request() {
     let mut child = BatchChild::with_factory(
@@ -88,17 +74,12 @@ fn batch_pairs_each_response_with_its_request() {
     }
 }
 
-/// A *transient* wedge recovers: the first spawn reads the request and never
-/// answers, the request times out, the child is respawned, and the second
-/// (healthy) child answers — exactly the flake observed in the wild, which
-/// passed on a fresh process.
-///
-/// The budget is the 5 s that the healthy children elsewhere in this file get,
-/// not a short one to make the wedge cheap: the healthy successor answers
-/// within the same budget the wedge exhausts, so a short budget fails whenever
-/// the machine is slow to schedule a fresh `sh`.
+/// The first child reads the request but never replies. A second child
+/// must answer the same request after the first times out.
 #[test]
-fn batch_recovers_from_a_transient_wedge() {
+fn batch_retries_after_a_timeout() {
+    // Both attempts get five seconds so the replacement process
+    // has time to start on a busy machine.
     let dir = tempdir().unwrap();
     let record = dir.path().join("first-request");
     let factory = first_spawn_then_responder("IFS= read -r x", &record);
@@ -108,10 +89,8 @@ fn batch_recovers_from_a_transient_wedge() {
     assert_eq!(recorded(&record), "/tmp/bar.fs\n");
 }
 
-/// A crash (stdout closed without answering) is also recovered from: the first
-/// spawn reads the request and exits, the second responds. Reading first
-/// makes the failure the closed stdout, never a write into a pipe that a faster
-/// crash already closed.
+/// The first child exits after reading the request. This tests a closed
+/// output stream while the driver is waiting for a reply.
 #[test]
 fn batch_recovers_from_a_crash() {
     let dir = tempdir().unwrap();
@@ -123,15 +102,8 @@ fn batch_recovers_from_a_crash() {
     assert_eq!(recorded(&record), "/tmp/qux.fs\n");
 }
 
-/// The *write* has to be bounded too, not just the read.
-///
-/// A request larger than the pipe buffer (~64 KiB) against an oracle that has
-/// stopped reading blocks in the write itself — before the response deadline ever
-/// starts ticking. The retry machinery sits downstream of that, so it never runs:
-/// the suite hangs with all the recovery logic intact and unreached. Requests are
-/// arbitrary strings (the msbuild oracle sends JSON carrying whole property sets),
-/// so "requests are always small" is not an invariant worth betting the guarantee
-/// on.
+/// A large request fills the pipe if the child never reads it.
+/// The timeout must apply to the write itself.
 #[test]
 #[should_panic(expected = "unreading-oracle")]
 fn batch_bounds_a_write_to_an_oracle_that_never_reads() {
@@ -151,15 +123,10 @@ fn batch_bounds_a_write_to_an_oracle_that_never_reads() {
     child.request(&"x".repeat(1 << 20));
 }
 
-/// A *permanent* wedge is not survivable — but it must fail loudly rather than
-/// hang. After exhausting its attempts, `request` panics naming the oracle.
-///
-/// (Asserting on the *wall-clock* bound here would be flaky under a saturated
-/// machine, and was removed once before for that reason; the bound is covered in
-/// `bounded.rs`, where the timeout is the only thing being timed.)
+/// After the last timeout, the panic message must identify the oracle.
 #[test]
 #[should_panic(expected = "wedging-oracle")]
-fn batch_gives_up_loudly_on_a_permanent_wedge() {
+fn batch_names_the_unresponsive_oracle_when_retries_run_out() {
     let factory = || {
         let mut c = Command::new("sh");
         // Reads nothing, answers nothing, stays alive: the wedge.
@@ -175,8 +142,7 @@ fn batch_gives_up_loudly_on_a_permanent_wedge() {
     child.request("/tmp/never.fs");
 }
 
-/// `try_request` reports exhausted attempts as a value instead of panicking, so
-/// a caller can treat one unanswerable request as that request's failure.
+/// After the last attempt, `try_request` returns an error.
 #[test]
 fn batch_try_request_reports_exhausted_attempts() {
     let factory = || {
@@ -194,15 +160,8 @@ fn batch_try_request_reports_exhausted_attempts() {
     ));
 }
 
-/// A child that reads the request and then neither answers nor exits is
-/// reported as [`BatchFailure::Wedged`], carrying the per-attempt budget it
-/// blew, not as a crash.
-///
-/// Nothing here races the clock: the child never answers, so the attempt ends
-/// at the deadline however loaded the machine is, and `after` is the budget
-/// the driver was given, not a measured time. The child blocks reading a
-/// second line rather than in a `sleep`, so killing it leaves no grandchild
-/// behind.
+/// A child that stays alive but never answers should trigger a timeout.
+/// Check the configured timeout in the error, regardless of elapsed time.
 #[test]
 fn batch_try_request_reports_a_silent_child_as_wedged() {
     let budget = Duration::from_millis(700);
@@ -218,8 +177,7 @@ fn batch_try_request_reports_a_silent_child_as_wedged() {
     }
 }
 
-/// Giving up on one request does not give up on the child: the next request
-/// is put to a fresh process, not to the one killed for the last.
+/// After one request exhausts its attempts, a fresh child handles the next.
 #[test]
 fn batch_serves_the_next_request_after_giving_up() {
     let dir = tempdir().unwrap();
@@ -236,8 +194,7 @@ fn batch_serves_the_next_request_after_giving_up() {
     );
 }
 
-/// An oracle that cannot be started fails the request, as a value: nothing is
-/// spawned at construction, so building the driver cannot panic either.
+/// Starting a missing program fails on the first request.
 #[test]
 fn batch_try_request_reports_a_spawn_failure() {
     let dir = tempdir().unwrap();
@@ -254,12 +211,8 @@ fn batch_try_request_reports_a_spawn_failure() {
     ));
 }
 
-/// Requests are matched to responses by position, one line each, so a request
-/// that is not exactly one line is refused before it is written: a blank one
-/// draws no answer from an oracle that skips blank lines (the caller would
-/// wait out the whole budget), and one holding a line break draws several
-/// answers, the surplus handed to the next request. The child stays in step
-/// afterwards.
+/// A blank line could get no reply. A multiline request could get two.
+/// Verify that neither reaches the child and the next answer is correct.
 #[test]
 fn a_request_that_is_not_one_line_is_refused_before_it_is_sent() {
     let mut child = BatchChild::with_factory(
@@ -277,10 +230,7 @@ fn a_request_that_is_not_one_line_is_refused_before_it_is_sent() {
     assert_eq!(child.request("req").trim_end(), "ok:req");
 }
 
-/// `finish` closes the child's stdin and lets it exit on its own: an oracle
-/// that ends its batch loop at EOF exits, with its own status, rather than
-/// being killed (a .NET process killed outright leaves its debugger pipes in
-/// `TMPDIR`).
+/// Closing stdin lets the child exit with its own status.
 #[test]
 fn finish_lets_a_child_exit_at_end_of_input() {
     let mut child = BatchChild::with_factory(
@@ -297,21 +247,35 @@ fn finish_lets_a_child_exit_at_end_of_input() {
     );
 }
 
-/// A child that does not exit at end of input is killed once the grace runs
-/// out, so `finish` is bounded.
+/// If a child keeps running, `finish` must wait out the grace period,
+/// then kill the child and wait for it to exit before returning `None`.
 #[test]
 fn finish_kills_a_child_that_outlives_its_grace() {
     let factory = || {
         let mut c = Command::new("sh");
         c.arg("-c")
-            .arg(r#"IFS= read -r line; printf 'ok:%s\n' "$line"; exec sleep 60"#);
+            .arg(r#"IFS= read -r line; printf '%s\n' "$$"; exec sleep 60"#);
         c
     };
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
-    assert_eq!(child.request("a").trim_end(), "ok:a");
+    let pid = child.request("a").trim().parse::<u32>().unwrap();
+    let alive = || {
+        borzoi_spawn::status_serialised(
+            Command::new("kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .stderr(std::process::Stdio::null()),
+        )
+        .expect("kill runs")
+        .success()
+    };
+    assert!(alive());
     let start = std::time::Instant::now();
-    assert_eq!(child.finish(Duration::from_millis(300)), None);
+    let grace = Duration::from_millis(300);
+    assert_eq!(child.finish(grace), None);
+    assert!(start.elapsed() >= grace);
+    assert!(!alive(), "the child {pid} still exists after finish");
     assert!(
         start.elapsed() < Duration::from_secs(30),
         "finish is bounded by its grace: {:?}",
@@ -319,7 +283,26 @@ fn finish_kills_a_child_that_outlives_its_grace() {
     );
 }
 
-/// A child that was never spawned has nothing to finish.
+/// A child takes a second to exit after `finish` closes its input.
+/// With a ten-second grace period, `finish` should return the child's
+/// successful exit status.
+#[test]
+fn finish_waits_for_a_delayed_success_within_the_grace_period() {
+    let factory = || {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(
+            r#"IFS= read -r line; printf 'ok:%s\n' "$line"; read more && exit 1; exec sleep 1"#,
+        );
+        c
+    };
+    let mut child =
+        BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
+    assert_eq!(child.request("a").trim_end(), "ok:a");
+    let status = child.finish(Duration::from_secs(10));
+    assert!(status.is_some_and(|s| s.success()), "{status:?}");
+}
+
+/// Calling `finish` before the first request returns `None`.
 #[test]
 fn finish_of_an_unspawned_child_is_none() {
     let child = BatchChild::with_factory(
@@ -331,12 +314,10 @@ fn finish_of_an_unspawned_child_is_none() {
     assert_eq!(child.finish(Duration::from_secs(1)), None);
 }
 
-/// A request given a longer bound than its child's own is answered by a child
-/// that takes longer than the child's bound and less than the request's, and
-/// the bound is the request's alone: the next request, put to the same slow
-/// child under the child's own bound, is reported wedged after that bound.
+/// The child replies after one second. Allow extra time for the first
+/// request and check that the next one still times out after 300 ms.
 #[test]
-fn a_request_given_a_longer_bound_than_its_childs_is_answered() {
+fn a_timeout_override_applies_to_only_one_request() {
     let child_bound = Duration::from_millis(300);
     let factory = || {
         let mut c = Command::new("sh");

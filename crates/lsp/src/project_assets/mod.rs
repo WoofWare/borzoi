@@ -1,3 +1,11 @@
+//! Read a NuGet restore's `project.assets.json` to find the DLLs used at compile
+//! time.
+//!
+//! For a project that targets both `net8.0` and `net10.0`, pass the framework you're
+//! evaluating to [`resolve_assemblies_for_tfm`]. If a restore has just one target,
+//! [`resolve_assemblies_root_only`] needs only the project's own assets file. Use
+//! [`resolve_assemblies`] when all referenced projects have also been restored.
+
 pub mod closure;
 pub mod enumerate;
 pub mod error;
@@ -29,31 +37,19 @@ pub struct ResolvedAssemblies {
     pub package_folders: Vec<PathBuf>,
     /// Absolute paths to reference assemblies from shared frameworks.
     pub framework_dlls: Vec<PathBuf>,
-    /// The producer TFM (short form, e.g. `net10.0`) NuGet's restore selected
-    /// for each project reference, keyed by the *canonicalised* project path.
-    /// The key set doubles as the assets-recorded project-reference set.
-    /// Sourced from each project-kind target entry's `framework` field (see
-    /// [`enumerate::Reference::ProjectRef`]). The C#-sidecar consumer needs it
-    /// to build a `.csproj` reference under the TFM its consumer selected; the
-    /// F# consumer ignores it (a built output DLL is TFM-invariant in the common
-    /// case). A ref whose canonicalisation failed is absent.
+    /// The target framework NuGet selected for each referenced project, such as
+    /// `net10.0`. Keys are canonical project paths. A project whose path we couldn't
+    /// resolve is absent.
     pub project_ref_tfms: BTreeMap<PathBuf, String>,
-    /// The producer's **evaluated** output assembly simple name per project
-    /// reference, keyed like [`Self::project_ref_tfms`]. Sourced from the
-    /// project-kind target entry's `compile` asset (see
-    /// [`enumerate::Reference::ProjectRef`]); NuGet evaluated the producer to
-    /// write it, so `<AssemblyName>` overrides are already applied. The F#
-    /// output-DLL locator uses it to find renamed outputs; a ref absent here
-    /// (no usable compile asset) degrades to the project-file-stem assumption.
+    /// The output assembly name of each referenced project, including any
+    /// `<AssemblyName>` override. If the restore has no usable compile entry, callers
+    /// can fall back to the project file's stem.
     pub project_ref_assembly_names: BTreeMap<PathBuf, String>,
 }
 
-/// A project's assets file, and the project's own directory.
-///
-/// NuGet writes the path of a referenced project relative to the project, so
-/// the directory is the base for one, and the assets file's place says nothing
-/// about it: `obj` or the file may be a link into another tree, and an
-/// on-demand restore writes the file outside the project altogether.
+/// The location of `project.assets.json` and the directory of the project it belongs
+/// to. Resolve relative project references from the project's directory, even if a
+/// temporary restore wrote the assets file elsewhere.
 #[derive(Debug, Clone)]
 pub struct AssetsFile {
     /// `project.assets.json` itself.
@@ -72,18 +68,11 @@ impl AssetsFile {
     }
 }
 
-/// Walk a `project.assets.json` and everything it transitively references.
+/// Collect package and framework DLLs from the root project and its dependencies. A
+/// missing assets file in any referenced project is an error. We visit each assets
+/// file only once, even if there is a cycle.
 ///
-/// Reads `root`, then for every project reference inside it
-/// follows the link to that project's own `obj/project.assets.json`,
-/// accumulating compile-time DLLs and framework-pack DLLs as it goes.
-/// Cycles are broken by visiting each assets file at most once
-/// (compared by canonicalised path).
-///
-/// `dotnet_root` is the directory containing `packs/{name}.Ref/...` for
-/// shared framework reference assemblies — usually `/usr/local/share/dotnet`
-/// on macOS or `$DOTNET_ROOT` if set. The caller passes it in explicitly;
-/// this layer does no env-var sniffing.
+/// Pass the .NET installation containing `packs/` as `dotnet_root`.
 pub fn resolve_assemblies(
     root: &AssetsFile,
     dotnet_root: &Path,
@@ -92,20 +81,8 @@ pub fn resolve_assemblies(
     resolve_assemblies_impl(root, dotnet_root, true, None, observer)
 }
 
-/// [`resolve_assemblies`] minus the transitive `<ProjectReference>` walk.
-/// Reads `root` alone — accumulating its package and framework
-/// DLLs, recording project-ref producer TFMs in
-/// [`ResolvedAssemblies::project_ref_tfms`] without descending into them.
-///
-/// Use when the caller doesn't need the transitive closure *and* would
-/// rather degrade gracefully under partial restores: a referenced sibling
-/// project that hasn't been restored makes [`resolve_assemblies`] fail with
-/// [`ProjectAssetsError::MissingTransitiveAssets`], whereas this function
-/// returns the root project's own DLLs regardless. The LSP semantic layer
-/// is the canonical caller — it sources project-reference *edges* from the
-/// parsed graph (assets contribute only artifacts) and needs the
-/// package/framework set to stay available even when a sibling project is
-/// mid-restore.
+/// Read the root project's assets file, including the frameworks NuGet chose for its
+/// project references. This still works when another project hasn't been restored.
 pub fn resolve_assemblies_root_only(
     root: &AssetsFile,
     dotnet_root: &Path,
@@ -114,14 +91,9 @@ pub fn resolve_assemblies_root_only(
     resolve_assemblies_impl(root, dotnet_root, false, None, observer)
 }
 
-/// [`resolve_assemblies_root_only`] for a caller-chosen TFM (fsproj 3.3c,
-/// plan E3): the assets target is selected by `tfm` (via
-/// [`enumerate::enumerate_one_for_tfm`], alias fallback included) instead of
-/// requiring the restore to be single-target — the multi-TFM entry case. A
-/// single-TFM restore whose one target matches `tfm` resolves identically to
-/// [`resolve_assemblies_root_only`]; a restore *without* a target for `tfm`
-/// errors (plan E6: the caller degrades to an empty env rather than serving a
-/// different TFM's assemblies against a parse evaluated under `tfm`).
+/// Like [`resolve_assemblies_root_only`], but select the requested target framework
+/// from a restore that may have several targets. A missing target is an error, even
+/// when another target is available.
 pub fn resolve_assemblies_for_tfm(
     root: &AssetsFile,
     dotnet_root: &Path,
@@ -301,38 +273,12 @@ fn resolve_assemblies_impl(
     })
 }
 
-/// Build the closure-wide TFM map from on-disk `project.assets.json`
-/// files alone. Disk-side counterpart to [`transitive_project_tfms`]:
+/// Find the target framework NuGet chose for the top C# project and each project it
+/// depends on, directly or indirectly. Keys are paths relative to the top project's
+/// directory joined to that directory, without resolving symlinks.
 ///
-/// 1. Read `obj/project.assets.json` next to `top_csproj_path`.
-/// 2. For every project-kind target entry, look the producer csproj up
-///    via `msbuildProject` (preferred) or `path`, then read *that*
-///    producer's own assets file to extract the keys of
-///    `project.frameworks` — the producer's declared TFM list.
-/// 3. Hand the resulting `producer_declared_tfms` map to
-///    [`transitive_project_tfms`] for the actual resolution (including
-///    Phase 2b platform-suffix recovery).
-///
-/// The returned map keys every closure node — the top csproj included —
-/// to the short-form TFM NuGet selected for it. NuGet's restore already
-/// flattens `<ProjectReference>` transitively into the consumer's
-/// `targets`, so a one-level loop here covers an arbitrarily deep
-/// chain.
-///
-/// Path keys are built as `top_csproj_path.parent().join(rel)` and are
-/// *not* canonicalised. This matches the keying convention of
-/// [`transitive_project_tfms`], so a caller can use either function and
-/// get path-equal keys for the same producers.
-///
-/// # Errors
-///
-/// - [`ProjectAssetsError::Io`] / [`ProjectAssetsError::Json`] if any
-///   assets file is unreadable or malformed. The path on the error is
-///   the offending file (top *or* producer), so the caller can tell
-///   which `dotnet restore` to re-run.
-/// - Plus every variant [`transitive_project_tfms`] can surface,
-///   verbatim (e.g. [`ProjectAssetsError::RestoreMismatch`] when a
-///   producer's declared TFMs have drifted from what restore recorded).
+/// If a restore is missing or stale, the error identifies the affected project or
+/// assets file.
 pub fn resolve_transitive_project_tfms(
     top_csproj_path: &Path,
     consumer_tfm: &str,

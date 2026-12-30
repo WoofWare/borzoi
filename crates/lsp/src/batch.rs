@@ -1,81 +1,25 @@
-//! Coalescing in the dispatch loop (`docs/incremental-lsp-plan.md`, D6 and
-//! Stage 8): what to do with the messages the loop has read and not yet
-//! handled, decided as a pure function of those messages.
+//! Plan which LSP messages to handle next. An *epoch* starts when the server reads a
+//! message with no work pending and ends when it finishes the batch. More messages
+//! can arrive in the meantime. The server calls [`plan`] again before each step.
 //!
-//! The loop ([`crate::server::run_inbox`]) reads every message waiting in its
-//! inbox ([`crate::inbox`]) before it handles one, and again before each
-//! message it handles after that. The messages it holds are one **epoch**: it
-//! starts with the first message read while nothing was pending and ends when
-//! every message read since has been handled. [`plan`] orders the epoch's messages
-//! and decides each one's fate; the loop executes the first step whose message
-//! it has not yet handled, reads what has arrived since, plans again, and so
-//! on.
+//! For example, suppose a client sends a hover request and then changes that
+//! document. If both messages are waiting, the server applies the edit and replies
+//! `ContentModified` to the hover request. Its cursor position refers to the old
+//! text.
 //!
-//! The plan, for the messages before the epoch's first `shutdown` request or
-//! `exit` notification (its **live** part):
+//! Before `shutdown` or `exit`, process notifications and responses in arrival order,
+//! then requests. Apply all document changes, but only publish diagnostics for the
+//! last change to a URI. A cancellation takes priority over a document change.
+//! Identical [shareable] requests already waiting can share one result,
+//! each under its own ID.
 //!
-//! 1. Every notification and every response to a server request, in arrival
-//!    order. A text sync of a document (`didOpen`, `didChange`, `didClose`)
-//!    that a later live text sync of the same URI supersedes is applied but
-//!    publishes no diagnostics: the later one publishes for the text that
-//!    stands.
-//! 2. Then every request, in arrival order, except that a request whose run
-//!    stopped at a checkpoint (`restarted`, in [`plan`]) waits behind every request the
-//!    epoch held when it stopped. One that a later live `$/cancelRequest`
-//!    names is answered `RequestCancelled` without running. Otherwise one
-//!    that names a document (`params.textDocument.uri`) which a later live
-//!    text sync changes is answered `ContentModified` without running: its
-//!    positions count a text the client no longer holds. Every other request
-//!    runs. "Later" is by arrival, whether or not the request was restarted.
-//! 3. Requests that run and are **identical** (the same [`shareable`] method
-//!    and equal parameters, [`ShareKey`]), and that are not yet handled,
-//!    share one run: the first of them in that order runs, and the others
-//!    ([`Step::Share`]) are answered with its answer, each under its own id,
-//!    in the same step, straight after it. A request handled before the plan
-//!    was made shares nothing, and nor does one read after it.
+//! An interrupted request waits behind requests that arrived while it ran. It can
+//! still be cancelled or invalidated by an edit. See [`crate::inbox`] for when a
+//! request stops.
 //!
-//! A request therefore runs only after every notification the loop has read,
-//! wherever that notification sat in the epoch, so the texts it reads (its own
-//! document's and every other document's its answer depends on) are the newest
-//! the client has sent. Its own document's text is still the one its positions
-//! count, because a later change to it would have refused it.
-//!
-//! **Why a shared answer is exact.** Identical requests in one epoch do not
-//! all see one state: the epoch grows while the loop works, so a notification
-//! read after one of them ran is applied before the next runs, and each step
-//! is a generation of its own, which sees the disk as it is then. What does
-//! hold is narrower. Take the requests the plan has them share, all read and
-//! all planned to run when the loop takes the first of them. Running the
-//! second straight after the first, in the first's generation, answers what
-//! the first answered: no notification is applied within a step; within a
-//! generation every read of a path returns the same text ([`crate::vfs`]); a shareable handler's answer is a function of its
-//! parameters and those texts, never of its id; and what a run leaves behind
-//! is memo entries whose hits equal recomputing them, and what the client is
-//! owed (refreshes, a moved evaluation's republish), which no answer reads.
-//! So each member is answered exactly as it would be run alone at its place
-//! in the plan, which is straight after the first: requests are already
-//! ordered freely among themselves (a restart moves one), and no notification
-//! lies between two requests of one plan. A request read after the step
-//! began is not a member, identical or not: the run may have read the disk
-//! before the request was sent.
-//!
-//! From the barrier on (and for the whole epoch once `shutdown` was
-//! acknowledged in an earlier one) the lifecycle rules apply as they did to
-//! one message at a time: a `shutdown` is acknowledged, every other request is
-//! refused `InvalidRequest`, every notification but `exit` is dropped, a
-//! response is handled, and `exit` ends the session; nothing after `exit` is
-//! read.
-//!
-//! **A request that is running** stops at its next checkpoint when a
-//! notification that stops its run arrives (a text sync, a watch event,
-//! `exit`, or a cancellation of a request the run answers;
-//! [`crate::inbox`], Stage 9), and is unhandled again:
-//! the loop reads what arrived, plans again with the request as a
-//! restart, and refuses it or runs it again. The requests that arrived
-//! while it ran go first: they are the client's newer interest, and usually
-//! cheaper than the run they interrupted. A `workspace/diagnostic` sweep in
-//! flight is not stopped; its interleaving with later messages is described
-//! in [`crate::handlers::workspace_diagnostic`].
+//! After `shutdown`, acknowledge shutdown requests and reject other requests with
+//! `InvalidRequest`. Continue processing responses, ignore other notifications and
+//! stop at `exit`.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -96,8 +40,7 @@ use serde_json::Value;
 
 use crate::vfs::DocumentKey;
 
-/// A message the loop has read, parsed as far as [`plan`] and the handler
-/// that applies it need.
+/// A decoded message with the information needed to plan and handle it.
 #[derive(Debug)]
 pub enum Incoming {
     /// A text sync, with its parameters parsed.
@@ -151,16 +94,15 @@ impl TextSync {
 }
 
 impl Incoming {
-    /// Parse `message`. A text sync's parameters are parsed here, once, and
-    /// the handler applies the parsed value, so planning can never disagree
-    /// with the handler about whether, and to which document, a sync applies.
+    /// Decode a message once so the planner and handler use the same document URI and
+    /// text changes.
     pub fn read(message: Message) -> Incoming {
         match message {
             Message::Request(request) if request.method == Shutdown::METHOD => {
                 Incoming::Shutdown(request.id)
             }
             Message::Request(request) => {
-                let document = named_document(&request);
+                let document = requested_document(&request);
                 let share = ShareKey::of(&request);
                 Incoming::Request {
                     request,
@@ -174,9 +116,8 @@ impl Incoming {
     }
 }
 
-/// What [`plan`] reads of a message: its kind, and the URI, document or
-/// request id that decide its fate. Kept after the message itself is handled,
-/// since a handled text sync still refuses an earlier request it superseded.
+/// The parts of a message that affect scheduling. Keep this after handling the
+/// message. An applied edit can still invalidate an earlier request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shape {
     /// A text sync of `uri`.
@@ -203,7 +144,7 @@ pub enum Shape {
 }
 
 impl Incoming {
-    /// What [`plan`] reads of this message.
+    /// Extract the information needed by [`plan`].
     pub fn shape(&self) -> Shape {
         match self {
             Incoming::Sync(sync) => Shape::Sync {
@@ -319,24 +260,16 @@ pub(crate) fn arrival(notification: &Notification) -> Arrival {
     }
 }
 
-/// The document a request's parameters name (`params.textDocument.uri`), as
-/// every document-scoped request in the protocol spells it. Read from the
-/// parameters whatever the method, so a request the server does not know
-/// yet, or one whose other parameters are malformed, is still refused when
-/// its document changes under it.
-fn named_document(request: &Request) -> Option<DocumentKey> {
+/// Look for the document URI even in unknown or malformed requests. If that
+/// document changes, the client needs a fresh answer.
+fn requested_document(request: &Request) -> Option<DocumentKey> {
     let uri = request.params.get("textDocument")?.get("uri")?;
     let uri: Uri = serde_json::from_value(uri.clone()).ok()?;
     Some(DocumentKey::of(&uri))
 }
 
-/// The methods whose requests may share one run (module docs, rule 3). Each
-/// handler answers synchronously ([`crate::server::Dispatch::Reply`]), from
-/// its parameters and the texts it reads, and leaves nothing behind but memo
-/// entries and what the client is owed. `textDocument/definition` is not
-/// among them: its answer can be a SourceLink fetch handed to a pool, which
-/// answers one id. Nor is `workspace/diagnostic`, a sweep that answers when it
-/// completes, nor any method the server does not know.
+/// Methods whose outstanding requests can share an answer. Go-to-definition and
+/// workspace diagnostics can reply asynchronously, so each request needs its own run.
 pub const SHAREABLE: [&str; 7] = [
     HoverRequest::METHOD,
     Completion::METHOD,
@@ -352,13 +285,8 @@ pub fn shareable(method: &str) -> bool {
     SHAREABLE.contains(&method)
 }
 
-/// What a request of a [`shareable`] method must equal for two of them to
-/// share one run: the method, and the parameters as JSON values, compared
-/// whole. Two spellings of one document are two keys, as are `1` and `1.0`:
-/// a key is a claim that the handler sees the same input, so it errs towards
-/// running twice.
-///
-/// The hash only finds a candidate; equality decides.
+/// The method and complete JSON parameters of a request. Two different spellings of a
+/// URI produce distinct keys, even if both refer to the same file.
 #[derive(Clone, Debug)]
 pub struct ShareKey(Arc<ShareKeyParts>);
 
@@ -370,7 +298,8 @@ struct ShareKeyParts {
 }
 
 impl ShareKey {
-    /// The key of `request`, when its method is [`shareable`].
+    /// Build a key for a [shareable] request. Return `None` for other
+    /// methods.
     pub fn of(request: &Request) -> Option<ShareKey> {
         if !shareable(&request.method) {
             return None;
@@ -472,7 +401,7 @@ pub enum Refusal {
     AfterShutdown,
 }
 
-/// One thing the loop does, naming the epoch message it does it to by index.
+/// One action to take on a message in the batch. Indices refer to arrival order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Apply the text sync at `index`, publishing its diagnostics to a push
@@ -483,12 +412,10 @@ pub enum Step {
     Notify { index: usize },
     /// Handle the client's response at `index`.
     Reply { index: usize },
-    /// Run the request at `index` and answer it, and with the same answer
-    /// every request the plan's [`Step::Share`]s name it the leader of.
+    /// Run this request and reuse its answer for any [`Step::Share`] entries that follow.
     Run { index: usize },
-    /// Answer the request at `index` with the answer of the run of the
-    /// request at `leader`, which it is identical to. Planned straight after
-    /// that [`Step::Run`] and done by it, never on its own.
+    /// Reply to `index` with the result of `leader`. Do this as part of the
+    /// same step, before handling more notifications or reading the disk again.
     Share { index: usize, leader: usize },
     /// Answer the request at `index` without running it.
     Refuse { index: usize, refusal: Refusal },
@@ -499,7 +426,7 @@ pub enum Step {
 }
 
 impl Step {
-    /// The epoch message this step handles.
+    /// Index of the message handled by this step.
     pub fn index(self) -> usize {
         match self {
             Step::Sync { index, .. }
@@ -514,24 +441,22 @@ impl Step {
     }
 }
 
-/// The plan for an epoch's messages, given as their [`Shape`]s in arrival
-/// order, in the order to execute it (see the module docs). `handled` says,
-/// for each message, whether the loop has handled it already: a handled
-/// request shares no run. `restarted` says, for each message, whether a run
-/// of it stopped at a checkpoint ([`crate::inbox::Superseded`]), and if so how
-/// many messages the epoch held when its last run stopped: it runs again
-/// after every request among those, and before any read after them. One
-/// entry per message, so a request stopped many times weighs on the plan
-/// once. `shutting_down` is whether `shutdown` was
-/// acknowledged before the epoch began. Every request before the first `exit`
-/// gets exactly one step; an [`Shape::Ignored`] message, and a notification
-/// after `shutdown`, get none.
+/// Return steps in execution order. Supply `messages` in arrival order with one
+/// `handled` flag and one `restarted` entry per message. Set `shutting_down` if the
+/// server already acknowledged shutdown before this batch.
+///
+/// Use `None` for a request that hasn't stopped at a checkpoint. Otherwise supply the
+/// number of messages in the batch when it last stopped. It will run after requests
+/// in that group and before later arrivals. Already handled requests can't share
+/// results with new ones.
 pub fn plan(
     messages: &[Shape],
     handled: &[bool],
     restarted: &[Option<usize>],
     shutting_down: bool,
 ) -> Vec<Step> {
+    // A handler can reuse an answer only within one step. A later step can
+    // read a new disk version even when the client sends no notification.
     assert_eq!(
         messages.len(),
         handled.len(),
@@ -1151,7 +1076,7 @@ mod tests {
             "borzoi/unknown",
         ] {
             assert_eq!(
-                named_document(&request(
+                requested_document(&request(
                     method,
                     json!({ "textDocument": { "uri": uri(0).as_str() } })
                 )),
@@ -1160,11 +1085,11 @@ mod tests {
             );
         }
         assert_eq!(
-            named_document(&request("workspace/symbol", json!({ "query": "x" }))),
+            requested_document(&request("workspace/symbol", json!({ "query": "x" }))),
             None
         );
         assert_eq!(
-            named_document(&request(
+            requested_document(&request(
                 "textDocument/hover",
                 json!({ "textDocument": { "uri": 3 } })
             )),

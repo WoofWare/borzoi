@@ -1,0 +1,273 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-assembly --test all pdb_build_documents::
+debug debug file	sidecar
+debug fsc options	debug:portable optimize- deterministic+
+debug source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+debug source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+debug source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+debug source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+debug source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+debug source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+debug source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+debug source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+debug source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+debug unhanded document <project>/Elsewhere.fs	no checksum
+deterministic-source-paths debug file	sidecar
+deterministic-source-paths fsc options	debug:portable optimize- pathmap:<a root outside the fixture>=/_/ deterministic+
+deterministic-source-paths source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+deterministic-source-paths unhanded document <project>/Elsewhere.fs	no checksum
+edited debug file	sidecar
+edited fsc options	debug:portable optimize- deterministic+
+edited source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names a file with other bytes
+edited source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+edited source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+edited source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+edited source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+edited source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+edited source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+edited source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+edited source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+edited unhanded document <project>/Elsewhere.fs	no checksum
+embedded debug file	embedded
+embedded fsc options	debug:embedded optimize- deterministic+
+embedded source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+embedded source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+embedded source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+embedded source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+embedded unhanded document <project>/Elsewhere.fs	no checksum
+moved debug file	sidecar
+moved fsc options	debug:portable optimize- deterministic+
+moved source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names no file
+moved source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names no file
+moved source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names no file
+moved source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names no file
+moved source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names no file
+moved source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names no file
+moved source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names no file
+moved source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names no file
+moved source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+moved source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names no file
+moved source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names no file
+moved source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+moved source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+moved source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names no file
+moved source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names no file
+moved unhanded document <project>/Elsewhere.fs	no checksum
+none debug file	sidecar
+none fsc options	optimize- deterministic+
+none source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+none source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+none source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+none source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+none source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+none source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+none source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+none source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+none source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+none source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+none source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+none source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+none source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+none source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+none source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+none unhanded document <project>/Elsewhere.fs	no checksum
+path-map debug file	sidecar
+path-map fsc options	debug:portable optimize- pathmap:<project>=/_/ deterministic+
+path-map source <project>/Bom.fs	/_//Bom.fs	sha256 of the bytes built	names no file
+path-map source <project>/Crlf.fs	/_//Crlf.fs	sha256 of the bytes built	names no file
+path-map source <project>/Empty.fs	/_//Empty.fs	sha256 of the bytes built	names no file
+path-map source <project>/Latin1.fs	/_//Latin1.fs	sha256 of the bytes built	names no file
+path-map source <project>/Lib.fs	/_//Lib.fs	sha256 of the bytes built	names no file
+path-map source <project>/LineDirective.fs	/_//LineDirective.fs	sha256 of the bytes built	names no file
+path-map source <project>/Sig.fs	/_//Sig.fs	sha256 of the bytes built	names no file
+path-map source <project>/Sig.fsi	/_//Sig.fsi	sha256 of the bytes built	names no file
+path-map source <project>/Sub dir é/Spaced.fs	/_//Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+path-map source <project>/TypesOnly.fs	/_//TypesOnly.fs	sha256 of the bytes built	names no file
+path-map source <project>/Utf16.fs	/_//Utf16.fs	sha256 of the bytes built	names no file
+path-map source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	/_//obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+path-map source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	/_//obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+path-map source <project>/src/Nested.fs	/_//src/Nested.fs	sha256 of the bytes built	names no file
+path-map source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+path-map unhanded document /_//Elsewhere.fs	no checksum
+path-map-above debug file	sidecar
+path-map-above fsc options	debug:portable optimize- pathmap:<root>=/_/ deterministic+
+path-map-above source <project>/Bom.fs	/_//proj/Bom.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Crlf.fs	/_//proj/Crlf.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Empty.fs	/_//proj/Empty.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Latin1.fs	/_//proj/Latin1.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Lib.fs	/_//proj/Lib.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/LineDirective.fs	/_//proj/LineDirective.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Sig.fs	/_//proj/Sig.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Sig.fsi	/_//proj/Sig.fsi	sha256 of the bytes built	names no file
+path-map-above source <project>/Sub dir é/Spaced.fs	/_//proj/Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/TypesOnly.fs	/_//proj/TypesOnly.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/Utf16.fs	/_//proj/Utf16.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	/_//proj/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	/_//proj/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+path-map-above source <project>/src/Nested.fs	/_//proj/src/Nested.fs	sha256 of the bytes built	names no file
+path-map-above source <root>/shared/Linked.fs	/_//shared/Linked.fs	sha256 of the bytes built	names no file
+path-map-above unhanded document /_//proj/Elsewhere.fs	no checksum
+path-map-above-dots debug file	sidecar
+path-map-above-dots fsc options	debug:portable optimize- pathmap:<project>/..=/_/ deterministic+
+path-map-above-dots source <project>/Bom.fs	/_//proj/Bom.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Crlf.fs	/_//proj/Crlf.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Empty.fs	/_//proj/Empty.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Latin1.fs	/_//proj/Latin1.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Lib.fs	/_//proj/Lib.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/LineDirective.fs	/_//proj/LineDirective.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Sig.fs	/_//proj/Sig.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Sig.fsi	/_//proj/Sig.fsi	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Sub dir é/Spaced.fs	/_//proj/Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/TypesOnly.fs	/_//proj/TypesOnly.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/Utf16.fs	/_//proj/Utf16.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	/_//proj/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	/_//proj/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <project>/src/Nested.fs	/_//proj/src/Nested.fs	sha256 of the bytes built	names no file
+path-map-above-dots source <root>/shared/Linked.fs	/_//shared/Linked.fs	sha256 of the bytes built	names no file
+path-map-above-dots unhanded document /_//proj/Elsewhere.fs	no checksum
+path-map-part debug file	sidecar
+path-map-part fsc options	debug:portable optimize- pathmap:<project>/src=/_/src deterministic+
+path-map-part source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+path-map-part source <project>/src/Nested.fs	/_/src/Nested.fs	sha256 of the bytes built	names no file
+path-map-part source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+path-map-part unhanded document <project>/Elsewhere.fs	no checksum
+release debug file	sidecar
+release fsc options	debug:portable optimize+ deterministic+
+release source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+release source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+release source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+release source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+release source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+release source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+release source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+release source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+release source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+release source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+release source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+release source <project>/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+release source <project>/obj/Release/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Release/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+release source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+release source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+release unhanded document <project>/Elsewhere.fs	no checksum
+repository debug file	sidecar
+repository fsc options	debug:portable optimize- deterministic+
+repository source <project>/Bom.fs	<project>/Bom.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Empty.fs	<project>/Empty.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Lib.fs	<project>/Lib.fs	sha256 of the bytes built	names the source as built
+repository source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Sig.fs	<project>/Sig.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the bytes built	names the source as built
+repository source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the bytes built	names the source as built
+repository source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the bytes built	names the source as built
+repository source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the bytes built	names the source as built
+repository source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names the source as built
+repository source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names the source as built
+repository source <project>/src/Nested.fs	<project>/src/Nested.fs	sha256 of the bytes built	names the source as built
+repository source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the bytes built	names the source as built
+repository unhanded document <project>/Elsewhere.fs	no checksum
+repository-ci debug file	sidecar
+repository-ci fsc options	debug:portable optimize- pathmap:<a root outside the fixture>=/_1/,<root>/=/_/ deterministic+
+repository-ci source <project>/Bom.fs	/_//proj/Bom.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Crlf.fs	/_//proj/Crlf.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Empty.fs	/_//proj/Empty.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Latin1.fs	/_//proj/Latin1.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Lib.fs	/_//proj/Lib.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/LineDirective.fs	/_//proj/LineDirective.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Sig.fs	/_//proj/Sig.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Sig.fsi	/_//proj/Sig.fsi	sha256 of the bytes built	names no file
+repository-ci source <project>/Sub dir é/Spaced.fs	/_//proj/Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/TypesOnly.fs	/_//proj/TypesOnly.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/Utf16.fs	/_//proj/Utf16.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	/_//proj/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	/_//proj/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+repository-ci source <project>/src/Nested.fs	/_//proj/src/Nested.fs	sha256 of the bytes built	names no file
+repository-ci source <root>/shared/Linked.fs	/_//shared/Linked.fs	sha256 of the bytes built	names no file
+repository-ci unhanded document /_//proj/Elsewhere.fs	no checksum
+repository-deterministic-source-paths debug file	sidecar
+repository-deterministic-source-paths fsc options	debug:portable optimize- pathmap:<a root outside the fixture>=/_1/,<root>/=/_/ deterministic+
+repository-deterministic-source-paths source <project>/Bom.fs	/_//proj/Bom.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Crlf.fs	/_//proj/Crlf.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Empty.fs	/_//proj/Empty.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Latin1.fs	/_//proj/Latin1.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Lib.fs	/_//proj/Lib.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/LineDirective.fs	/_//proj/LineDirective.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Sig.fs	/_//proj/Sig.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Sig.fsi	/_//proj/Sig.fsi	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Sub dir é/Spaced.fs	/_//proj/Sub dir é/Spaced.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/TypesOnly.fs	/_//proj/TypesOnly.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/Utf16.fs	/_//proj/Utf16.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	/_//proj/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	/_//proj/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <project>/src/Nested.fs	/_//proj/src/Nested.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths source <root>/shared/Linked.fs	/_//shared/Linked.fs	sha256 of the bytes built	names no file
+repository-deterministic-source-paths unhanded document /_//proj/Elsewhere.fs	no checksum
+sha1 debug file	sidecar
+sha1 fsc options	debug:portable optimize- checksumalgorithm:Sha1 deterministic+
+sha1 source <project>/Bom.fs	<project>/Bom.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Crlf.fs	<project>/Crlf.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Empty.fs	<project>/Empty.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Latin1.fs	<project>/Latin1.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Lib.fs	<project>/Lib.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/LineDirective.fs	<project>/LineDirective.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Sig.fs	<project>/Sig.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Sig.fsi	<project>/Sig.fsi	sha1 of the bytes built	names the source as built
+sha1 source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/Utf16.fs	<project>/Utf16.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha1 of the bytes built	names the source as built
+sha1 source <project>/src/Nested.fs	<project>/src/Nested.fs	sha1 of the bytes built	names the source as built
+sha1 source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha1 of the bytes built	names the source as built
+sha1 unhanded document <project>/Elsewhere.fs	no checksum

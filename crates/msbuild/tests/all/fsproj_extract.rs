@@ -1,10 +1,7 @@
-//! End-to-end smoke test for `src/fsproj` against a tiny in-tree fsproj.
-//! The project is `<Project Sdk="Microsoft.NET.Sdk">`-style — phase 7a
-//! defers SDK resolution, so we expect exactly one diagnostic (the
-//! SDK shorthand, spanning the root element and nothing around it) and the
-//! explicit Compile item, spelt exactly.
-//! Larger corpus walks against vendored F# compiler fsproj live in
-//! `tests/all/fsproj_corpus.rs`.
+//! Read an SDK project with `parse_fsproj`, which does no file system I/O.
+//! The test checks the explicit source file and the diagnostic on the
+//! project element for the SDK we didn't load. See `fsproj_corpus` for
+//! larger projects from the F# compiler.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;

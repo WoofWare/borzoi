@@ -1,18 +1,16 @@
-//! Hostile file-system states, and the fixture builder that makes them
-//! ([`Kind::FsState`](super::Kind::FsState),
-//! [`Kind::FsChange`](super::Kind::FsChange),
-//! [`Kind::FsRace`](super::Kind::FsRace)).
+//! Build a test directory and change its contents between requests.
 //!
-//! [`HostileFs`] puts any [`State`] at any name under a tree, and applies any
-//! [`Change`] to a file between two requests. A state or a name the platform
-//! cannot make comes back as [`Unmakeable`] with the reason, which the caller
-//! hands to its census ([`super::census::Census::unmakeable`]): a state is
-//! never skipped silently, and an error the builder does not expect is a
-//! panic, not a skip.
+//! For example, a test can check whether a tool notices a file edit when
+//! the size and modification time stay the same. Use [`HostileFs::place`]
+//! to create a [`State::Regular`] file, let the tool read it, then call
+//! [`HostileFs::change`] with [`Change::SameStampRewrite`] and different
+//! bytes of the same length. Ask the tool to read the file again.
 //!
-//! The states of [`Race`] happen *during* a request, so no builder outside
-//! the subject can make them: each boundary makes them with a hook in its own
-//! file-system layer.
+//! If the platform can't create a fixture, pass the [`Unmakeable`] error
+//! to [`super::census::Census::unmakeable`]. Unexpected errors panic.
+//!
+//! To change a file *during* a request, use a hook in the file system
+//! code under test. [`Race`] lists the cases that need such a hook.
 
 use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
@@ -26,34 +24,34 @@ use std::time::SystemTime;
 use super::Dimension;
 use super::name::{NotAComponent, Rendered};
 
-/// What sits at a path.
+/// What the test should find at a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
-    /// A regular file holding the content.
+    /// A regular file with the supplied contents.
     Regular,
-    /// A regular file of no bytes.
+    /// An empty regular file.
     Empty,
     /// A FIFO.
     Fifo,
     /// A socket.
     Socket,
-    /// A link to `/dev/null`: a character device to whatever follows links.
+    /// A symlink to the character device `/dev/null`.
     CharDevice,
-    /// A link to a regular file in the tree, which holds the content.
+    /// A symlink to a file inside the tree with the supplied contents.
     Symlink,
-    /// A link to a path where nothing is.
+    /// A symlink to a missing file.
     DanglingSymlink,
-    /// A link to itself.
+    /// A symlink pointing to itself.
     SymlinkLoop,
-    /// A link to a regular file outside the tree, which holds the content.
+    /// A symlink to a file outside the tree with the supplied contents.
     SymlinkOutOfTree,
     /// An empty directory.
     Directory,
-    /// A regular file holding the content, which its owner may not read.
+    /// A regular file with the supplied contents that the current user can't read.
     Unreadable,
-    /// A regular file holding the content, which its owner may not write.
+    /// A regular file with the supplied contents that the current user can't write.
     ReadOnly,
-    /// Nothing, in a directory that exists.
+    /// A missing file in an existing directory.
     Missing,
 }
 
@@ -75,7 +73,7 @@ impl State {
         State::Missing,
     ];
 
-    /// The state's dimension.
+    /// The dimension to record when testing this state.
     pub fn dimension(self) -> Dimension {
         match self {
             State::Regular => Dimension::Regular,
@@ -95,10 +93,8 @@ impl State {
     }
 }
 
-/// The alphabet of file-system states: every [`State`], under its dimension,
-/// for a harness that enumerates them ([`super::Alphabet::entries`]) or mixes
-/// them into its own at [`super::RATE`] ([`super::Alphabet::sample`]). A
-/// state is made with [`HostileFs::place`].
+/// All file system states, each paired with its dimension.
+/// Pass an entry's [`State`] to [`HostileFs::place`] to set up the case.
 pub fn alphabet() -> &'static super::Alphabet<State> {
     static ALPHABET: std::sync::OnceLock<super::Alphabet<State>> = std::sync::OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -116,21 +112,21 @@ pub fn alphabet() -> &'static super::Alphabet<State> {
     })
 }
 
-/// A file changing between two requests.
+/// A change to make between two requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Change {
-    /// Rewritten in place with other bytes of the same length, the
-    /// modification time put back.
+    /// Rewrite the file in place with different bytes of the same length.
+    /// Preserve the modification time.
     SameStampRewrite,
-    /// Rewritten in place with bytes of another length, the modification
-    /// time put back.
+    /// Rewrite the file in place with a different length.
+    /// Preserve the modification time.
     SameStampResize,
-    /// Replaced by renaming another file over it, which is given the old
-    /// modification time.
+    /// Rename a replacement file over the original, preserving the
+    /// original modification time.
     SameStampReplace,
-    /// Created where nothing was.
+    /// Create a file at a previously unused path.
     Appears,
-    /// Removed.
+    /// Remove the file.
     Disappears,
 }
 
@@ -144,7 +140,7 @@ impl Change {
         Change::Disappears,
     ];
 
-    /// The change's dimension.
+    /// The dimension to record when testing this change.
     pub fn dimension(self) -> Dimension {
         match self {
             Change::SameStampRewrite => Dimension::SameStampRewrite,
@@ -156,18 +152,18 @@ impl Change {
     }
 }
 
-/// A file changing while one request reads it. Made by a hook in the
-/// boundary's own file-system layer, not by [`HostileFs`].
+/// A change to trigger during a single request using a hook in the
+/// file system code under test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Race {
-    /// Deleted between the listing that named it and the open.
+    /// Delete a file after listing its directory but before opening it.
     DeletedAfterListing,
-    /// Rewritten between two reads of one request.
+    /// Rewrite a file between two reads.
     RewrittenDuringRequest,
-    /// Replaced between the read that identified it and the read that used
-    /// it.
+    /// Replace a file after the tool computes its hash and before it
+    /// reads the file again to use the contents.
     ReplacedAfterHash,
-    /// Recorded absent, and present before the request ends.
+    /// Create a file after the tool records it as missing.
     AppearsDuringRequest,
 }
 
@@ -180,7 +176,7 @@ impl Race {
         Race::AppearsDuringRequest,
     ];
 
-    /// The race's dimension.
+    /// The dimension to record when testing this race.
     pub fn dimension(self) -> Dimension {
         match self {
             Race::DeletedAfterListing => Dimension::DeletedAfterListing,
@@ -191,16 +187,16 @@ impl Race {
     }
 }
 
-/// Why no file can have a name here.
+/// Why the fixture can't use this file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameRefusal {
-    /// It is not one path component.
+    /// The name can't be used as one path component.
     NotAComponent(NotAComponent),
-    /// The file system takes no name this long.
+    /// The name exceeds the file system's length limit.
     TooLong,
-    /// The file system takes no name that is not UTF-8 (APFS).
+    /// The file system requires UTF-8 names.
     NotUtf8,
-    /// The file system takes the name and its twin for one file.
+    /// The file system treats the name and its twin as identical.
     Folded,
 }
 
@@ -217,39 +213,40 @@ impl std::fmt::Display for NameRefusal {
     }
 }
 
-/// What the platform could not make, and why. Printed by the census that is
-/// handed it; never dropped.
+/// Why the platform couldn't create a fixture. Pass the error to
+/// [`super::census::Census::unmakeable`] to record the failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unmakeable {
-    /// No file can have the name here.
+    /// The file system won't accept the requested name.
     Name {
-        /// Why.
+        /// What made this name unusable.
         why: NameRefusal,
     },
-    /// The name is fine and the state cannot be made here.
+    /// The fixture couldn't create the requested state at this path.
     State {
-        /// The state.
+        /// The requested state.
         state: State,
-        /// Why.
+        /// What prevented the setup.
         reason: String,
-        /// Whether the platform can make the state under no name at all
-        /// (as opposed to not under this one).
+        /// Whether this limitation applies to every name. For example,
+        /// a path too long for a socket leaves shorter paths to try.
         whole: bool,
     },
-    /// The change cannot be made here.
+    /// The file system couldn't reproduce the requested change.
     Change {
-        /// The change.
+        /// The requested change.
         change: Change,
-        /// Why.
+        /// What prevented the change.
         reason: String,
     },
 }
 
 impl Unmakeable {
-    /// The dimension of which the platform can make *no* value, if this
-    /// refusal shows that: what a census may excuse on its strength. A
-    /// refusal of one value (a name with a NUL, a name too long) shows
-    /// nothing about the other values of its dimension, and excuses none.
+    /// Returns the dimension the census may omit if this failure rules
+    /// out every example in that dimension. Otherwise returns `None`.
+    ///
+    /// For example, a file system that requires UTF-8 rules out every
+    /// non-UTF-8 name. A length limit may still allow shorter names.
     pub fn excuses(&self) -> Option<Dimension> {
         match self {
             Unmakeable::Name {
@@ -278,35 +275,31 @@ impl std::fmt::Display for Unmakeable {
     }
 }
 
-/// What [`HostileFs::place`] made.
+/// Paths prepared by [`HostileFs::place`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
-    /// The path the state sits at.
+    /// The requested path, even for [`State::Missing`].
     pub path: PathBuf,
-    /// The file a link points at, where the state is a link to a file that
-    /// exists.
+    /// The target file for [`State::Symlink`] or [`State::SymlinkOutOfTree`].
     pub target: Option<PathBuf>,
 }
 
-/// A fixture tree that can hold every [`State`].
+/// A fixture with two directories. Show [`Self::tree`] to the tool under
+/// test. [`Self::aside`] holds targets for links that point outside the tree.
 ///
-/// It has two directories: the *tree*, which is what the subject is shown,
-/// and a directory *aside* from it, where the targets of links out of the
-/// tree live. A link to a file in the tree points into `linked/` under the
-/// tree's root, so a subject that walks the whole tree meets those targets as
-/// files in their own right.
+/// Links to files inside the tree point into `linked/` at the root. A tool
+/// that walks the entire tree will encounter those target files separately.
 #[derive(Debug)]
 pub struct HostileFs {
     tree: PathBuf,
     aside: PathBuf,
-    /// Numbers the link targets, so two links never share one.
+    /// A unique number for each link target.
     next: AtomicUsize,
-    /// Owns the directories when the fixture made them.
+    /// Keeps the temporary directory alive when we created it.
     _owned: Option<tempfile::TempDir>,
 }
 
-/// The directory under the tree's root holding the targets of
-/// [`State::Symlink`].
+/// Subdirectory at the root of the tree for targets of [`State::Symlink`].
 pub const LINKED: &str = "linked";
 
 impl Default for HostileFs {
@@ -316,7 +309,12 @@ impl Default for HostileFs {
 }
 
 impl HostileFs {
-    /// A fresh fixture in a temporary directory of its own.
+    /// Creates a fixture in a fresh temporary directory. Dropping the
+    /// fixture removes that directory and its contents.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the directories can't be created or resolved.
     pub fn new() -> Self {
         let owned = tempfile::tempdir().expect("create a temporary directory");
         // The canonical path: a harness compares paths with a subject that
@@ -336,13 +334,13 @@ impl HostileFs {
         }
     }
 
-    /// A fixture over a tree the harness made, with `aside` a directory
-    /// outside it on the same file system.
+    /// Uses two existing directories that the caller will clean up.
+    /// Provide an `aside` directory outside `tree` on the same file system.
     ///
     /// # Panics
     ///
-    /// If either directory does not exist, or if `aside` is inside `tree`: a
-    /// link "out of the tree" would then point into it.
+    /// Panics if either path can't be resolved, or `aside` is the same
+    /// directory as `tree` or lies inside it.
     pub fn over(tree: &Path, aside: &Path) -> Self {
         // Canonical and absolute: a link's target is read against the link's
         // own directory, and containment is checked against real paths.
@@ -365,26 +363,28 @@ impl HostileFs {
         }
     }
 
-    /// The tree's root.
+    /// The root directory to show the tool under test.
     pub fn tree(&self) -> &Path {
         &self.tree
     }
 
-    /// The directory aside from the tree, where the targets of links out of
-    /// it live.
+    /// A separate directory for targets of links that point outside the tree.
     pub fn aside(&self) -> &Path {
         &self.aside
     }
 
-    /// Whether the tree's file system holds `a` and `b` apart as two names.
-    /// A name and its twin ([`super::name::Name::twin`]) are one file to a
-    /// file system that folds case or normal forms, and a fixture cannot
-    /// hold both there.
+    /// Checks whether the fixture can contain two files with these names.
+    /// For example, on a case-insensitive file system, `Lib.fs` and `lib.fs`
+    /// can refer to the same file.
     ///
     /// # Errors
     ///
-    /// [`Unmakeable::Name`] if either name cannot be made, or if the file
-    /// system takes the two for one.
+    /// Returns [`Unmakeable::Name`] if the file system rejects either
+    /// name or treats both as identical.
+    ///
+    /// # Panics
+    ///
+    /// Panics on unexpected I/O errors.
     pub fn holds_apart(&self, first: &Rendered, second: &Rendered) -> Result<(), Unmakeable> {
         let name = |r: &Rendered| {
             r.component()
@@ -399,8 +399,8 @@ impl HostileFs {
             Some(why) => Unmakeable::Name { why },
             None => panic!("probe {a:?}: {e}"),
         })?;
-        // Made, not looked up: a name that cannot be found may still be one
-        // that cannot be made.
+        // A failed lookup alone wouldn't tell us whether we could create
+        // the second name. Try to create both files in the same directory.
         match write_new(&dir.join(&b), b"") {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(Unmakeable::Name {
@@ -413,20 +413,19 @@ impl HostileFs {
         }
     }
 
-    /// The directory `dir` names under the tree, created if need be.
+    /// Creates any missing directories along `dir` under the tree.
     ///
     /// # Panics
     ///
-    /// If `dir` could name a directory outside the tree: if it is rooted,
-    /// holds a `..`, or goes through anything that is not a real directory
-    /// of the tree (a link, which may point out of it). A fixture must not
-    /// write outside its own directory, whatever its caller generated, so
-    /// each component is checked before anything is made below it.
+    /// Panics if the path is absolute, includes `..`, goes through a link
+    /// or file, or can't be inspected or created.
     pub(super) fn directory(&self, dir: &Path) -> PathBuf {
         assert!(
             dir.components().all(|c| matches!(c, Component::Normal(_))),
             "{dir:?} is not a plain relative path, so it may name a directory outside the tree"
         );
+        // A symlink could point outside our tree. Check each component
+        // before creating anything below it.
         let mut path = self.tree.clone();
         for component in dir.components() {
             path.push(component);
@@ -452,8 +451,7 @@ impl HostileFs {
         path
     }
 
-    /// A directory nothing else holds, for one link's target, under `base`
-    /// (which exists).
+    /// Creates a fresh directory under `base` for one symlink target.
     pub(super) fn target_dir(&self, base: &Path) -> PathBuf {
         loop {
             let n = self.next.fetch_add(1, Ordering::Relaxed);
@@ -468,20 +466,24 @@ impl HostileFs {
         }
     }
 
-    /// Put `state` at `name` in the directory `dir` under the tree. `content`
-    /// is what a regular file there holds, or the file a link there points
-    /// at; the states with no content ignore it.
+    /// Sets up `state` at `dir/name` under the tree. Pass a relative
+    /// directory and a single file name. The directory can be empty
+    /// to place the entry at the root.
+    ///
+    /// `content` supplies the bytes for a regular, unreadable or read-only
+    /// file, or for the target of a link to a regular file. Other states
+    /// ignore it.
     ///
     /// # Errors
     ///
-    /// [`Unmakeable`] if the platform cannot hold the name or make the state.
-    /// Nothing is left at the path then.
+    /// Returns [`Unmakeable`] if the platform rejects the name or can't
+    /// create the requested state. The requested path remains empty.
     ///
     /// # Panics
     ///
-    /// If something is at the path already, if `dir` is not a plain relative
-    /// path, or on any error other than the platform refusing the name or
-    /// the state.
+    /// Panics if the path is already occupied, `dir` isn't a plain
+    /// relative path, a component of `dir` is a file or link, or an
+    /// unexpected I/O error occurs.
     pub fn place(
         &self,
         dir: impl AsRef<Path>,
@@ -611,24 +613,25 @@ impl HostileFs {
         Ok(Placed { path, target })
     }
 
-    /// Apply `change` to the file at `path`, which must be under the tree.
-    /// `new` is what the file holds afterwards (ignored by
-    /// [`Change::Disappears`]).
+    /// Changes a file between requests. Use the [`Placed::path`] returned
+    /// by [`Self::place`] and pass the new contents in `new`. Removing the
+    /// file ignores `new`.
     ///
     /// # Errors
     ///
-    /// [`Unmakeable`] if the file system does not give back the stamp it was
-    /// asked to keep.
+    /// Returns [`Unmakeable::Change`] if the modification time couldn't
+    /// be preserved. The file has already changed in this case.
     ///
     /// # Panics
     ///
-    /// If the file is not in the state the change starts from (a rewrite
-    /// needs a regular file and new bytes that differ, of the same length or
-    /// not as the change says; an appearance needs nothing at the path), or
-    /// on an I/O error.
+    /// Panics on an I/O error, a path outside the tree or a file in the
+    /// wrong initial state. To create a file, start with an unused path.
+    /// To change a file and preserve its modification time, start with
+    /// a regular file and different bytes of the length required by
+    /// [`Change`]. An in-place rewrite also requires a single hard link.
     pub fn change(&self, path: &Path, change: Change, new: &[u8]) -> Result<(), Unmakeable> {
-        // Where the change lands, not how the path is spelt: a `..` or a
-        // link to a directory would take it out of the tree.
+        // Resolve the parent first. A `..` or a symlink could put the
+        // file outside the fixture even with the right path prefix.
         let parent = path
             .parent()
             .filter(|_| path.file_name().is_some())
@@ -727,9 +730,7 @@ impl HostileFs {
     }
 }
 
-/// Write `content` to a file made at `path`, where nothing may be: two
-/// placements of one name collide here instead of one silently replacing the
-/// other.
+/// Creates a file with `content`. Fails if the path already exists.
 fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
     use std::io::Write;
     File::create_new(path)?.write_all(content)
@@ -744,9 +745,8 @@ fn set_modified(path: &Path, stamp: SystemTime) {
         .unwrap_or_else(|e| panic!("set the modification time of {}: {e}", path.display()));
 }
 
-/// Why the platform refused to make a file of some name, if `error` is that
-/// refusal: the name is too long, or is not text on a file system that
-/// requires text (APFS).
+/// Recognises file names that exceed the length limit or fail a
+/// file system's UTF-8 requirement.
 fn name_refusal(error: &io::Error) -> Option<NameRefusal> {
     match error.raw_os_error()? {
         libc::ENAMETOOLONG => Some(NameRefusal::TooLong),
@@ -755,10 +755,11 @@ fn name_refusal(error: &io::Error) -> Option<NameRefusal> {
     }
 }
 
-/// [`name_refusal`], and the refusal some sandboxes give a name that is not
-/// text: a plain permission error. That is the name's if another name can be
-/// made in `dir`, the directory `name` was to be made in.
+/// Like [`name_refusal`], but checks for a sandbox that reports a
+/// permission error when it rejects a non-UTF-8 name.
 fn name_refusal_in(error: &io::Error, name: &Rendered, dir: &Path) -> Option<NameRefusal> {
+    // Check that we can create a file with an ordinary name in this
+    // directory before attributing a permission error to the name.
     name_refusal(error).or_else(|| {
         (error.kind() == io::ErrorKind::PermissionDenied
             && name.to_str().is_none()
@@ -785,13 +786,11 @@ enum SocketFailure {
     Io(io::Error),
 }
 
-/// Bind a socket named `name` in `dir`, and leave it there.
-///
-/// A socket address holds about a hundred bytes of path, fewer than a
-/// temporary directory's own path on macOS, so the bind goes through a short
-/// link to `dir`: one under the temporary directory, and if that is itself
-/// too long, one under `/tmp`.
+/// Creates a socket entry under `dir` and leaves it in place.
 fn bind_socket(dir: &Path, name: &OsStr) -> Result<(), SocketFailure> {
+    // A socket address has room for roughly 100 bytes of path. Even
+    // the temporary directory on macOS can be longer. Bind through
+    // a short symlink, trying /tmp if the usual location is too long.
     let mut too_long = None;
     #[allow(
         clippy::disallowed_methods,
@@ -831,7 +830,7 @@ mod tests {
         .render(text, "")
     }
 
-    /// What the file system says is at `path`: the state as a reader meets it.
+    /// Reports the file system state that a reader would observe.
     fn observed(path: &Path) -> &'static str {
         let Ok(link) = fs::symlink_metadata(path) else {
             return "nothing";
@@ -864,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn every_state_is_what_it_says() {
+    fn place_creates_each_requested_state() {
         let fs_ = HostileFs::new();
         for (i, state) in State::ALL.iter().enumerate() {
             let placed = match fs_.place("d", &plain(&format!("f{i}")), *state, b"content") {
@@ -920,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn every_state_has_its_own_dimension_and_every_fs_dimension_a_state() {
+    fn file_system_states_and_dimensions_correspond_one_to_one() {
         use crate::hostile::Kind;
         use std::collections::BTreeSet;
         let states: BTreeSet<_> = State::ALL.iter().map(|s| s.dimension()).collect();
@@ -943,11 +942,10 @@ mod tests {
         assert_eq!(races, Kind::FsRace.dimensions().collect());
     }
 
-    /// The twin probe says of every name of the alphabet what `place` says:
-    /// one the platform refuses comes back as the name's refusal, where it
-    /// is a name's refusal at all, and the probe never panics on one.
+    /// For each example, compare the twin check with actual file creation.
+    /// An invalid name must produce a refusal in both cases.
     #[test]
-    fn the_twin_probe_refuses_a_name_as_placing_it_does() {
+    fn twin_check_and_place_reject_the_same_names() {
         let fs_ = HostileFs::new();
         let plain = name::Name {
             parts: name::PLAIN,
@@ -980,8 +978,7 @@ mod tests {
         }
     }
 
-    /// Every name of the alphabet is made, or refused for a reason that is
-    /// the name's: nothing else stops a hostile name from being a file.
+    /// A file name should either work or fail for a reason specific to the name.
     #[test]
     fn every_hostile_name_is_made_or_refused_by_name() {
         let fs_ = HostileFs::new();
@@ -1087,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_several_components_is_unmakeable_not_made_elsewhere() {
+    fn place_rejects_a_name_with_multiple_components() {
         let fs_ = HostileFs::new();
         let name = name::Name {
             parts: &[name::Part::Lit(b"../escape")],
@@ -1110,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_outside_the_tree_is_refused_however_it_is_spelt() {
+    fn change_rejects_every_spelling_of_an_outside_path() {
         let fs_ = HostileFs::new();
         let outside = fs_.aside().join("victim");
         fs::write(&outside, b"mine").unwrap();
@@ -1149,7 +1146,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "has other hard links")]
-    fn a_rewrite_in_place_of_a_file_with_another_link_is_refused() {
+    fn in_place_rewrites_reject_files_with_multiple_hard_links() {
         let fs_ = HostileFs::new();
         let path = fs_
             .place("", &plain("f"), State::Regular, b"abc")

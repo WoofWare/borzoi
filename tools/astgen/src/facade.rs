@@ -1,45 +1,21 @@
-//! The per-version typed facades (`docs/ast-versioning-plan.md` D4, D6, D8):
-//! one module per `LanguageVersion`, each owning every node type and enum of
-//! its surface.
+//! Generate a typed syntax tree API (a *facade*) for each F# language version.
 //!
-//! A facade is generated from its **lock** (`crates/cst/facades/<module>.lock`,
-//! [`crate::lock`]) and the union's lock, and nothing else. For an unpublished
-//! facade the lock is itself derived from the union's ([`derived_lock`]):
-//! every type whose kinds the feature table's live `Kind` rows admit at the
-//! version, and every accessor whose owner and return type survive.
+//! The union contains the node types and accessors for all versions. A
+//! facade exposes the ones a caller can use for a particular version.
+//! For example, F# 8 introduced `while!`, so `v8::Expr` has a `WhileBang`
+//! variant and `v7::Expr` doesn't.
 //!
-//! A **published** facade ([`PUBLISHED`]) is frozen. Its lock is derived and
-//! written once, stamped with [`FREEZE_EPOCH`], and from then on astgen reads
-//! it and never writes it ([`Standing`]); a consumer fixture written beside it
-//! ([`crate::consumer`]) is never rewritten either. Each generation still
-//! derives the surface the version would have today and holds the frozen lock
-//! to it ([`facade_locks`]): an accessor or derive the union has gained is
-//! the frozen facade's to opt into ([`is_opt_in`]), an enum the frozen lock
-//! does not declare at all is one it does not offer
-//! ([`Generation::not_offered`]), and any other difference,
-//! which would break the facade or leave a hole in it, fails, naming each
-//! line, until the lock takes it or [`ACCEPTED_DIVERGENCES`] records why the
-//! frozen facade keeps its surface. `tools/ci/facade-lock-check.sh`
-//! holds the lock's history to the same allowed additions.
+//! Each facade has a [lock file](crate::lock) in `crates/cst/facades/` that
+//! lists its public API. Two versions can share an API. For example, `v10`
+//! is an alias of `v9`, so a function that takes a `v9::Expr` can also take
+//! a `v10::Expr`.
 //!
-//! A version whose derived lock equals the one before it is an **alias**: its
-//! lock is `alias-of <module>` and its module is `pub use super::<module>::*`,
-//! the same types. `preview` is never an alias and never aliased, so a stable
-//! facade's `Facade::VERSIONS` never names the unstable preview version, and
-//! an unpublished version never aliases a published one, so a frozen
-//! facade's `VERSIONS` never follows an unpublished version.
-//!
-//! In the code, a node is a newtype over the union's node, and an accessor is
-//! one line: call the union accessor its lock line delegates to, and re-cast
-//! the result into the facade's types. A re-cast of a node or dispatch enum is
-//! taken to be able to fail even where the union holds nothing more today, so
-//! the code depends on the union only for whether it still backs the lock, and
-//! the union's growth leaves a frozen facade's code byte-identical. A failed
-//! re-cast drops the element: an `Option` becomes `None`, an iterator or `Vec`
-//! skips it, which is how a node outside the surface reads as an absent child.
-//! An accessor returning such a type bare cannot drop it, and the generator
-//! refuses it, as it refuses a facade type or accessor with no union
-//! counterpart: those need a hand-written compat shim.
+//! Use [`facade_locks`] to check the locks or [`outputs_from`] to generate
+//! the Rust source as well. Before publication, astgen derives a version's
+//! API from the union and the language feature table on every run. After
+//! publication, it uses the checked-in lock to keep existing callers working.
+//! See “Publishing a facade” in `docs/ast-versioning-plan.md` for how to add
+//! a version or update a published API.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,21 +23,22 @@ use crate::consumer;
 use crate::features::{self, FeatureRow};
 use crate::lock::{self, Line, Lock, Payload};
 use crate::shape::{Elem, Names, Shape};
+use crate::wire;
 use crate::{CATEGORIES, reformat};
 
-/// One `LanguageVersion` and its facade module.
+/// An F# language version and the names used for it in the compiler and in Rust.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Version {
-    /// The table's spelling, `"4.6"` … `"11.0"`, `"preview"`.
+    /// Version in the feature table, such as `"4.6"` or `"preview"`.
     pub text: &'static str,
-    /// The `LanguageVersion` variant, `"V4_6"`.
+    /// Name of the `LanguageVersion` variant, such as `"V4_6"`.
     pub variant: &'static str,
-    /// FCS's decimal for it (`preview` is 9999).
+    /// Number FCS uses to compare versions. Preview is `9999`.
     pub decimal: f64,
 }
 
 impl Version {
-    /// The facade module: `v4_6`, `v5`, `v10`, `preview`.
+    /// Returns the Rust module name, such as `v4_6`, `v8` or `preview`.
     pub fn module(&self) -> String {
         if self.is_preview() {
             return "preview".to_string();
@@ -70,8 +47,9 @@ impl Version {
         format!("v{}", text.replace('.', "_"))
     }
 
-    /// The cargo feature that exposes the module: the module's name, or
-    /// `unstable-preview` for preview.
+    /// Returns the Cargo feature that exposes this module. For numbered
+    /// versions the feature has the module's name. For preview it's
+    /// `unstable-preview`.
     pub fn cargo_feature(&self) -> String {
         if self.is_preview() {
             "unstable-preview".to_string()
@@ -80,17 +58,17 @@ impl Version {
         }
     }
 
-    /// Whether this is FCS's `preview`.
+    /// Returns whether this version is F# preview.
     pub fn is_preview(&self) -> bool {
         self.text == "preview"
     }
 
-    /// The facade's lock, repo-relative.
+    /// Returns the path to the lock file, relative to the repository root.
     pub fn lock_path(&self) -> String {
         format!("crates/cst/facades/{}.lock", self.module())
     }
 
-    /// The facade's code, repo-relative.
+    /// Returns the path to the generated Rust module, relative to the repository root.
     pub fn code_path(&self) -> String {
         format!(
             "crates/cst/src/syntax/generated/facades/{}.rs",
@@ -99,7 +77,7 @@ impl Version {
     }
 }
 
-/// Every language version, ascending: one facade each.
+/// Lists the supported F# versions in ascending order, with preview last.
 pub fn versions() -> Vec<Version> {
     features::VERSIONS
         .iter()
@@ -111,130 +89,122 @@ pub fn versions() -> Vec<Version> {
         .collect()
 }
 
-/// The published facades, by module. A published facade is frozen: astgen
-/// generates it from its checked-in lock, which it reads and never writes
-/// (once [`FREEZE_EPOCH`] has stamped it), and `tools/ci/facade-lock-check.sh`
-/// lets the lock change only by the additions a consumer cannot observe as a
-/// break. Each of these modules has a frozen consumer fixture
-/// (`crates/cst/tests/all/facade_consumers/`) if it is a distinct facade.
+/// Module names of the facades whose public APIs we promise to preserve.
 ///
-/// The numbered versions up to F# 11.0 are published, and `preview` is never
-/// published.
+/// To publish a numbered version, add it here and run the generator. It
+/// writes a lock file and, for each distinct API, a [consumer fixture](crate::consumer).
+/// Later runs use the published lock as input. Preview stays unpublished.
 pub const PUBLISHED: &[&str] = &["v4_6", "v4_7", "v5", "v6", "v7", "v8", "v9", "v10", "v11"];
 
-/// The freeze epoch: the only route by which a published facade's lock is
-/// re-baselined rather than evolved. Every published lock and consumer
-/// fixture records the epoch it was written at (`# freeze-epoch: N`); one
-/// older than this constant is derived and written afresh by the next
-/// generation, as at its first publication. Bumping it therefore rewrites
-/// every published lock and fixture, and the CI lock check waives its rules
-/// for a change that bumps it. That is allowed only until the first external
-/// release of `borzoi-cst`; after it a published surface only grows.
+/// The epoch stamped on published locks and consumer fixtures.
+///
+/// Increasing this number makes the next run replace all published locks
+/// and fixtures. CI then skips its usual compatibility checks. This reset
+/// is allowed only before the first external release of `borzoi-cst`.
 pub const FREEZE_EPOCH: u32 = 1;
 
-/// A difference between a frozen facade's lock and the surface astgen derives
-/// for its version today, kept deliberately: the frozen facade keeps its
-/// surface, and this records why. [`facade_locks`] refuses any divergence that
-/// is neither accepted here nor reconciled by appending lines to the lock, and
-/// any accepted one that no longer diverges.
+/// A deliberate difference between a published API and the one astgen
+/// would generate from the current union and feature table.
+///
+/// [`facade_locks`] reports an error if the difference goes away and the
+/// entry remains.
 #[derive(Debug, Clone, Copy)]
 pub struct Accepted {
-    /// The facade module whose lock diverges.
+    /// Name of the facade module, such as `v8`.
     pub module: &'static str,
-    /// The diverging lock line, as rendered (tab-separated).
+    /// Exact tab-separated lock record that differs.
     pub line: &'static str,
-    /// Why the frozen facade keeps its surface.
+    /// Why the published API should stay as it is.
     pub reason: &'static str,
 }
 
-/// Every accepted divergence of a frozen facade ([`Accepted`]).
+/// Differences we have reviewed and agreed to keep.
 pub const ACCEPTED_DIVERGENCES: &[Accepted] = &[];
 
-/// What freezes the facades: which are published, at which epoch, and which
-/// divergences of theirs are accepted. [`CURRENT_FREEZE`] is the checked-in
-/// one; tests build others.
+/// Publication settings for a run of the generator.
 #[derive(Debug, Clone, Copy)]
 pub struct Freeze<'a> {
+    /// Names of the modules to publish or keep frozen.
     pub published: &'a [&'a str],
+    /// Epoch to stamp on new locks and fixtures. See [`FREEZE_EPOCH`].
     pub epoch: u32,
+    /// Differences to allow when checking the published locks.
     pub accepted: &'a [Accepted],
 }
 
-/// [`PUBLISHED`], [`FREEZE_EPOCH`] and [`ACCEPTED_DIVERGENCES`].
+/// The repository's publication settings.
 pub const CURRENT_FREEZE: Freeze<'static> = Freeze {
     published: PUBLISHED,
     epoch: FREEZE_EPOCH,
     accepted: ACCEPTED_DIVERGENCES,
 };
 
-/// How a facade's lock is produced by a generation.
+/// How the generator gets a version's lock on this run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
-    /// Unpublished: derived from the union's lock and written every time.
+    /// The version is unpublished. Derive a fresh lock on every run.
     Derived,
-    /// Published, and stamped by this generation: derived, and written with
-    /// the current epoch, beside a fresh consumer fixture if it is a distinct
-    /// facade. A published facade is in this standing exactly when its lock
-    /// is missing, carries no epoch, or carries an older one.
+    /// Publish a new lock because the existing lock is missing, has no
+    /// epoch or has an older epoch. Also generate a consumer fixture if
+    /// this version has its own types.
     Publishing,
-    /// Published and stamped at the current epoch: read from its lock, which
-    /// is never written.
+    /// The published lock has the current epoch. Use it unchanged.
     Frozen,
 }
 
-/// What a generation reads.
+/// Inputs for generating and checking the facades.
 pub struct Inputs<'a> {
-    /// The feature table's rows.
+    /// Rows of the language feature table.
     pub rows: &'a [FeatureRow],
-    /// The union's lock.
+    /// Lock describing the syntax tree API across all F# versions.
     pub union: &'a Lock,
-    /// Every language version, ascending; one facade each.
+    /// F# versions to generate, in ascending order.
     pub versions: &'a [Version],
+    /// Publication settings for these versions.
     pub freeze: Freeze<'a>,
-    /// A facade's lock text as checked in, if it has one.
+    /// Returns the checked-in lock text for a version, or `None` if unavailable.
     pub on_disk: &'a dyn Fn(&Version) -> Option<String>,
 }
 
-/// Every facade's lock, ascending by version, with how this generation
-/// produces it.
+/// Locks for all requested versions and the results of comparing the
+/// published APIs with the current union and feature table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Generation {
+    /// One lock per version in the order given by [`Inputs::versions`].
     pub locks: Vec<(Version, Lock)>,
+    /// How each lock was obtained, in the same order as [`Self::locks`].
     pub standings: Vec<Standing>,
-    /// `(module, line)`: each line a frozen head facade may opt into
-    /// ([`is_opt_in`]) by appending it to its lock, which it does not offer
-    /// until then. Appending every one leaves the lock coherent.
+    /// Optional additions to a published API, as `(module, line)` pairs.
+    /// For example, if the union gains an accessor that returns an existing
+    /// type, you can add its record to the published lock to expose it.
+    /// You can add all the records in this list together.
     pub opt_in: Vec<(String, Line)>,
-    /// `(module, line)`: each line derived for a frozen head facade that it
-    /// does not offer and cannot take: a variant of a dispatch or value enum
-    /// the frozen lock does not declare at all (a new enum), and a derive or
-    /// accessor naming a type the lock does not declare. No divergence: no
-    /// caller of the frozen facade can have matched an enum it never had, and
-    /// a lock gains no `enum` or `value` line (`tools/ci/facade-lock-check.sh`),
-    /// so a new enum is offered only by the facades derived or published after
-    /// it. Disjoint from [`Self::opt_in`].
+    /// Records that the generator can derive but the published API cannot
+    /// adopt, as `(module, line)` pairs. For example, a published lock
+    /// cannot add a new enum, so it also cannot add an accessor that
+    /// returns that enum.
     pub not_offered: Vec<(String, Line)>,
-    /// `(module, line)`: each divergence of a frozen facade that
-    /// [`ACCEPTED_DIVERGENCES`] accepts. The property suite exempts what each
-    /// one touches from the facade's comparison with the union and the table
-    /// ([`exemptions`]).
+    /// Differences allowed by the publication settings, as `(module, line)`
+    /// pairs. The property tests use [`exemptions`] to account for these.
     pub accepted: Vec<(String, Line)>,
 }
 
-/// The facade module declarations, repo-relative.
+/// Path to the file that declares the facade modules, relative to the repository root.
 pub const FACADES_MOD_PATH: &str = "crates/cst/src/syntax/generated/facades/mod.rs";
 
-/// Whether `node`'s kinds are all legal at `lang` by the live `Kind` rows.
-fn kinds_in_surface(rows: &[FeatureRow], kinds: &[&String], lang: f64) -> bool {
+/// Checks whether the feature table permits every kind of a node at `lang`.
+fn all_kinds_available(rows: &[FeatureRow], kinds: &[&String], lang: f64) -> bool {
     kinds
         .iter()
         .all(|k| features::live_kind_introduced(rows, k).is_none_or(|intro| lang >= intro))
 }
 
-/// The lock of `union` restricted to what is legal at `lang`: every node all
-/// of whose kinds are, the enum and value-enum variants over what survives,
-/// and the accessors whose owner and return type survive, each delegating to
-/// the union accessor of its own name.
+/// Derives the API for `lang` from the union and feature table, ignoring
+/// any published lock.
+///
+/// A node is available only if `lang` supports all its syntax kinds. Enum
+/// variants and accessors are available only if the version includes each
+/// type they use. Every accessor calls the union method of the same name.
 pub fn derived_lock(union: &Lock, rows: &[FeatureRow], lang: f64) -> Lock {
     let mut node_kinds: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
     for line in &union.lines {
@@ -244,7 +214,7 @@ pub fn derived_lock(union: &Lock, rows: &[FeatureRow], lang: f64) -> Lock {
     }
     let nodes: BTreeSet<&String> = node_kinds
         .iter()
-        .filter(|(_, kinds)| kinds_in_surface(rows, kinds, lang))
+        .filter(|(_, kinds)| all_kinds_available(rows, kinds, lang))
         .map(|(node, _)| *node)
         .collect();
     let mut lines: BTreeSet<Line> = union
@@ -257,8 +227,8 @@ pub fn derived_lock(union: &Lock, rows: &[FeatureRow], lang: f64) -> Lock {
         })
         .cloned()
         .collect();
-    // A value-enum variant survives when every type its payload names does,
-    // and a value enum may carry another, so iterate to the fixpoint.
+    // A variant can carry another value enum. Keep adding variants until
+    // a pass through the table finds no more that can use the known types.
     loop {
         let names = Lock {
             lines: lines.clone(),
@@ -309,7 +279,7 @@ fn payload_resolves(payload: &Payload, names: &Names) -> bool {
     }
 }
 
-/// The checked-in lock text of `version`, if it has one.
+/// Reads a version's lock file. Returns `None` if the file is missing or unreadable.
 pub fn checked_in_lock(version: &Version) -> Option<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -317,30 +287,23 @@ pub fn checked_in_lock(version: &Version) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Why a frozen facade's lock and today's derived surface differ by one line.
+/// Why a lock record needs a decision from the maintainer of a published facade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drift {
-    /// Derived but not locked: a kind the frozen facade does not cast (a new
-    /// kind for one of its nodes, or a new node type). Nodes of that kind
-    /// would read through it as holes no gate diagnostic covers.
+    /// The parser accepts this syntax kind, but the facade would skip its nodes.
     Hole,
-    /// Derived but not locked, and no allowed evolution adds it: a new
-    /// variant of an enum the frozen lock declares, which its consumers
-    /// match exhaustively. (A variant of an enum the lock does not declare at
-    /// all is no drift: the frozen facade does not offer that enum,
-    /// [`Generation::not_offered`].)
+    /// Adding a variant would break exhaustive matches on a published enum.
     Blocked,
-    /// Locked but no longer derived.
+    /// The published lock contains a record that astgen no longer derives.
     Departed,
-    /// The version is frozen as an alias, but its derived surface and its
-    /// head's differ by this line.
+    /// An alias and the version it points to now have different APIs.
     AliasBroken,
 }
 
-/// Whether a lock line may be added to a published lock: a new accessor, a
-/// new kind for a node (or a new node type, which no frozen enum holds), or a
-/// new trait on a value enum. `tools/ci/facade-lock-check.sh` allows exactly
-/// these tags.
+/// Checks whether CI permits adding this kind of record to a published lock.
+///
+/// You can add nodes, syntax kinds for existing nodes, accessors and derived
+/// traits. The resulting lock must still pass [`Lock::check`].
 pub fn is_allowed_addition(line: &Line) -> bool {
     matches!(
         line,
@@ -348,15 +311,12 @@ pub fn is_allowed_addition(line: &Line) -> bool {
     )
 }
 
-/// Whether a line derived for a frozen facade but missing from its lock is
-/// the facade's to opt into, rather than a divergence: a new accessor or a
-/// new trait on a value enum, naming only types the lock declares
-/// (`locked`). Leaving it out breaks no caller and leaves no node
-/// unreadable; the frozen facade just does not offer it until the line is
-/// appended, which leaves the lock coherent. A derive or accessor naming a
-/// type the lock does not declare cannot be appended, and is not offered
-/// ([`Generation::not_offered`]). A new kind is not opt-in: left out, it is
-/// a hole.
+/// Checks whether a published facade can safely omit a new record or add it
+/// without changing any other records.
+///
+/// For example, a new accessor that only mentions types in `locked` is
+/// optional. A new syntax kind needs a decision because omitting it could
+/// hide a child node from callers.
 pub fn is_opt_in(line: &Line, locked: &Names) -> bool {
     match line {
         Line::Derive { name, .. } => locked.values.contains(name),
@@ -367,31 +327,33 @@ pub fn is_opt_in(line: &Line, locked: &Names) -> bool {
     }
 }
 
-/// An accessor line a frozen lock keeps for a renamed union accessor: its
-/// delegate names another method, which the derivation never does.
-fn is_compat_line(line: &Line) -> bool {
+/// Checks whether an accessor keeps its published name while calling a
+/// renamed method in the union.
+fn calls_renamed_accessor(line: &Line) -> bool {
     matches!(line, Line::Accessor { name, delegate: Some(d), .. } if d != name)
 }
 
-/// How the frozen head facade's `locked` surface and today's `derived` one
-/// differ ([`head_drift`]).
+/// Differences between a published lock and the current derivation for a
+/// version that defines its own types.
 struct HeadDrift {
-    /// Each divergence.
+    /// Records that require a decision.
     drift: Vec<(Line, Drift)>,
-    /// The derived lines the facade may opt into ([`is_opt_in`]).
+    /// Records that can be added independently.
     opt_in: Vec<Line>,
-    /// The derived lines it does not offer ([`Generation::not_offered`]).
+    /// Records that refer to types the published API doesn't expose.
     not_offered: Vec<Line>,
 }
 
-/// The divergence of the frozen head facade's `locked` surface from today's
-/// `derived` one, the derived lines it may opt into ([`is_opt_in`]), and
-/// those it does not offer. A variant of a dispatch or value enum `locked`
-/// does not declare is not offered, unless an acceptance of the facade names
-/// that enum (`accepted_enums`): an enum whose lines are accepted one by one
-/// stays a divergence, so each further variant needs an acceptance too.
-fn head_drift(locked: &Lock, derived: &Lock, accepted_enums: &BTreeSet<String>) -> HeadDrift {
+/// Classifies differences between the published lock and the API derived
+/// from the current union and feature table.
+fn compare_published_lock(
+    locked: &Lock,
+    derived: &Lock,
+    accepted_enums: &BTreeSet<String>,
+) -> HeadDrift {
     let names = locked.names();
+    // If we already review this enum one variant at a time, each new
+    // variant still needs a decision, even if the entire enum is absent.
     let new_enum = |name: &String| {
         !names.nodes.contains(name)
             && !names.enums.contains(name)
@@ -422,15 +384,14 @@ fn head_drift(locked: &Lock, derived: &Lock, accepted_enums: &BTreeSet<String>) 
         }
     }
     for line in locked.lines.difference(&derived.lines) {
-        if !is_compat_line(line) {
+        if !calls_renamed_accessor(line) {
             out.drift.push((line.clone(), Drift::Departed));
         }
     }
     out
 }
 
-/// The dispatch and value enums the accepted divergences of `module` name:
-/// each `enum` or `value` line's enum.
+/// Lists enums whose variants appear in the accepted differences for `module`.
 fn accepted_enums(accepted: &[Accepted], module: &str) -> BTreeSet<String> {
     accepted
         .iter()
@@ -444,36 +405,39 @@ fn accepted_enums(accepted: &[Accepted], module: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The explanation a frozen facade's unaccepted divergence fails with.
+/// Explains how to resolve the differences for a single facade.
 fn drift_report(version: &Version, alias_of: Option<&str>, drift: &[(Line, Drift)]) -> String {
     let module = version.module();
     let mut out = match alias_of {
         Some(head) => format!(
-            "the published `{module}` facade is frozen as an alias of `{head}`, but the \
-             surface astgen derives for {} no longer equals {head}'s:\n",
-            fsharp(version)
+            "`{module}` is frozen as an alias of `{head}`, but astgen now derives \
+             a different API for {}.\n",
+            version_label(version)
         ),
         None => format!(
-            "the published `{module}` facade's lock ({}) is frozen, but it no longer \
-             matches the surface astgen derives for {}:\n",
+            "the published `{module}` API in {} differs from the API astgen derives for {}.\n",
             version.lock_path(),
-            fsharp(version)
+            version_label(version)
         ),
     };
     for (kind, heading) in [
         (
             Drift::Hole,
-            "derived but not locked; a kind the frozen facade would read as a hole that no \
-             gate covers, so append it to the lock (an allowed addition, in its sorted \
-             place) or accept it:",
+            "The facade would silently skip these nodes. Insert the following records \
+             into the lock in sorted order or explain why the nodes should be omitted.",
         ),
         (
             Drift::Blocked,
-            "derived but not locked; no allowed evolution adds it (a new variant of an \
-             enum the lock declares breaks every exhaustive match on it):",
+            "Adding these variants would break exhaustive matches in existing code.",
         ),
-        (Drift::Departed, "locked but no longer derived:"),
-        (Drift::AliasBroken, "in one surface and not the other:"),
+        (
+            Drift::Departed,
+            "The lock includes records that astgen no longer derives.",
+        ),
+        (
+            Drift::AliasBroken,
+            "These records appear in only one version.",
+        ),
     ] {
         let lines: Vec<String> = drift
             .iter()
@@ -485,32 +449,32 @@ fn drift_report(version: &Version, alias_of: Option<&str>, drift: &[(Line, Drift
         }
     }
     out.push_str(
-        "  A published lock is the generator's input: astgen reads it and never writes \
-         it, and `tools/ci/facade-lock-check.sh` lets it change only by added `accessor`, \
-         `node` and `derive` lines. For each line above that the lock does not take, add \
-         an `Accepted` entry to `ACCEPTED_DIVERGENCES` (tools/astgen/src/facade.rs) saying \
-         why the frozen facade keeps its surface; a union accessor the facade still needs \
-         under a new name takes a delegate (`union.<new>`) in place of an entry. Until the \
-         first external release, bumping `FREEZE_EPOCH` instead re-derives every published \
-         lock (docs/ast-versioning-plan.md, \"Publishing a facade\").",
+        "  astgen reads the published lock without rewriting it. CI permits adding only \
+         `accessor`, `node` and `derive` records.\n\
+         If the union renamed an accessor, keep its published name and set its delegate \
+         to `union.<new_name>`.\n\
+         For each remaining difference, add an `Accepted` entry to `ACCEPTED_DIVERGENCES` \
+         in tools/astgen/src/facade.rs explaining why the published API should stay \
+         unchanged. See \"Publishing a facade\" in docs/ast-versioning-plan.md.",
     );
     out
 }
 
-/// Every facade's lock, ascending by version, and how the generation
-/// produces each ([`Standing`]); or every reason the freeze is broken.
+/// Builds the locks for the requested versions and checks the published APIs.
 ///
-/// A numbered version whose lock equals the current run's head lock is an
-/// alias of it, unless it is frozen, when its lock says what it is, or it is
-/// unpublished and the head is published: an alias's versions are its head's
-/// `Facade::VERSIONS`, so an unpublished alias of a frozen head would tie
-/// that frozen code to whatever the unpublished version derives. A frozen
-/// facade's lock is held to today's derivation: a frozen head's to its own
-/// version's, every difference appended to the lock or accepted
-/// ([`Accepted`]) except the lines it may opt into ([`is_opt_in`]), which
-/// [`Generation::opt_in`] lists, and the new enums and what names them, which
-/// it does not offer ([`Generation::not_offered`]); a frozen alias's derived
-/// surface to its head's.
+/// A published lock decides which types and methods the facade exposes.
+/// The generator also derives an API from the current union and feature
+/// table to check whether it still agrees with that lock. For an alias it
+/// compares the APIs derived for the two versions.
+///
+/// The result distinguishes [optional additions](Generation::opt_in) from
+/// [items the frozen API cannot expose](Generation::not_offered).
+///
+/// # Errors
+///
+/// Returns a report if a lock is invalid, the publication settings are
+/// inconsistent or a difference needs review. Every entry in
+/// [`Freeze::accepted`] must still describe an actual difference.
 pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
     let Inputs {
         rows,
@@ -522,7 +486,7 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
     let mut errors: Vec<String> = Vec::new();
     for module in freeze.published {
         match versions.iter().find(|v| v.module() == *module) {
-            None => errors.push(format!("PUBLISHED names `{module}`, which is no facade")),
+            None => errors.push(format!("PUBLISHED names `{module}`, an unknown facade")),
             Some(v) if v.is_preview() => {
                 errors.push("`preview` is never published".to_string());
             }
@@ -536,7 +500,7 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
     let mut opt_in: Vec<(String, Line)> = Vec::new();
     let mut not_offered: Vec<(String, Line)> = Vec::new();
     let mut accepted_lines: Vec<(String, Line)> = Vec::new();
-    // The module, lock and standing of the current run of equal surfaces.
+    // The first version in a sequence of versions that share one API.
     let mut head: Option<(String, Lock, Standing)> = None;
     for version in versions.iter() {
         let module = version.module();
@@ -562,8 +526,8 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
             (true, _) => Standing::Publishing,
             (false, Some(e)) if e >= freeze.epoch => {
                 errors.push(format!(
-                    "{} is published (freeze epoch {e}), but `{module}` is not in PUBLISHED: \
-                     a published facade is withdrawn only by bumping FREEZE_EPOCH",
+                    "{} has freeze epoch {e}, but `{module}` is not in PUBLISHED. \
+                     Withdrawing a published facade requires a new FREEZE_EPOCH.",
                     version.lock_path()
                 ));
                 Standing::Derived
@@ -589,6 +553,8 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
             ));
             continue;
         }
+        // An alias adds its version to the target's Facade::VERSIONS. Keep
+        // unpublished versions independent so they can't change a frozen API.
         let alias = match standing {
             Standing::Frozen => lock.alias_of().map(str::to_string),
             Standing::Derived | Standing::Publishing => head
@@ -607,12 +573,12 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
                 .find(|((v, l), _)| v.module() == *target && l.alias_of().is_none());
             match head_standing {
                 None => errors.push(format!(
-                    "`{module}` is an alias of `{target}`, which is no earlier distinct facade"
+                    "`{module}` can only alias an earlier version that defines its own types. \
+                     Check the target `{target}`."
                 )),
                 Some((_, Standing::Derived)) if published => errors.push(format!(
-                    "the published `{module}` is an alias of `{target}`, which is not \
-                     published: an alias's types are its head's, so the head must be \
-                     frozen too"
+                    "`{module}` re-exports types from `{target}`, which is not published. \
+                     Publish both modules to keep those types stable."
                 )),
                 Some(_) => {}
             }
@@ -634,8 +600,11 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
                     }
                 }
                 None => {
-                    let head =
-                        head_drift(&lock, &derived, &accepted_enums(freeze.accepted, &module));
+                    let head = compare_published_lock(
+                        &lock,
+                        &derived,
+                        &accepted_enums(freeze.accepted, &module),
+                    );
                     opt_in.extend(head.opt_in.into_iter().map(|l| (module.clone(), l)));
                     not_offered.extend(head.not_offered.into_iter().map(|l| (module.clone(), l)));
                     head.drift
@@ -677,8 +646,8 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
     for a in freeze.accepted {
         if !used_acceptances.contains(&(a.module.to_string(), a.line.to_string())) {
             errors.push(format!(
-                "ACCEPTED_DIVERGENCES has `{}` {:?}, which is no divergence of a frozen \
-                 facade: remove it",
+                "remove the entry for `{}` {:?} from ACCEPTED_DIVERGENCES. \
+                 It no longer describes a difference in a published facade.",
                 a.module, a.line
             ));
         }
@@ -697,7 +666,7 @@ pub fn facade_locks(inputs: &Inputs<'_>) -> Result<Generation, String> {
     }
 }
 
-/// The versions a facade module serves: itself and its aliases.
+/// Lists the versions that share this module's types, including the version itself.
 fn served_versions<'a>(module: &str, locks: &'a [(Version, Lock)]) -> Vec<&'a Version> {
     locks
         .iter()
@@ -706,9 +675,12 @@ fn served_versions<'a>(module: &str, locks: &'a [(Version, Lock)]) -> Vec<&'a Ve
         .collect()
 }
 
-/// Every generated facade file as `(repo-relative path, contents)`, from the
-/// checked-in table, union and locks ([`outputs_from`]). Panics with every
-/// reason the facades cannot be generated.
+/// Generates the files for this repository using the checked-in facade locks.
+/// Returns each file's path relative to the repository root and its contents.
+///
+/// # Panics
+///
+/// Panics if generation fails. Use [`outputs_from`] to handle errors instead.
 pub fn outputs(rows: &[FeatureRow], union: &Lock) -> Vec<(String, String)> {
     let versions = versions();
     outputs_from(&Inputs {
@@ -721,8 +693,8 @@ pub fn outputs(rows: &[FeatureRow], union: &Lock) -> Vec<(String, String)> {
     .unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The generation of the checked-in table, union and locks
-/// ([`facade_locks`]).
+/// Checks the repository's facade locks against `rows` and `union` using
+/// [`CURRENT_FREEZE`]. See [`facade_locks`] for the checks and error report.
 pub fn checked_in_generation(rows: &[FeatureRow], union: &Lock) -> Result<Generation, String> {
     let versions = versions();
     facade_locks(&Inputs {
@@ -734,7 +706,8 @@ pub fn checked_in_generation(rows: &[FeatureRow], union: &Lock) -> Result<Genera
     })
 }
 
-/// The modules whose consumer fixture is on disk.
+/// Lists the module names found in the consumer fixture directory, in sorted order.
+/// Returns an empty list if the directory can't be read.
 pub fn checked_in_fixtures() -> Vec<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -752,11 +725,12 @@ pub fn checked_in_fixtures() -> Vec<String> {
     out
 }
 
-/// The fixtures, repo-relative, of the modules in `present` that are no
-/// distinct published facade in `generation`: a re-baseline that turns a
-/// head into an alias, or withdraws it, leaves them behind, and the generator
-/// removes them. (Removing a frozen fixture outside a re-baseline is what
-/// `tools/ci/facade-lock-check.sh` refuses.)
+/// Lists the fixture and wire format files to remove after a reset of the
+/// freeze epoch. Paths are relative to the repository root.
+///
+/// For example, a version that becomes an alias now shares the earlier
+/// version's fixture, schema, reader and writer. Pass the module names from
+/// [`checked_in_fixtures`] as `present` to find the obsolete files.
 pub fn obsolete_fixtures(generation: &Generation, present: &[String]) -> Vec<String> {
     let heads: BTreeSet<String> = generation
         .locks
@@ -770,26 +744,32 @@ pub fn obsolete_fixtures(generation: &Generation, present: &[String]) -> Vec<Str
     present
         .iter()
         .filter(|m| !heads.contains(*m))
-        .map(|m| consumer::fixture_path(m))
+        .flat_map(|m| std::iter::once(consumer::fixture_path(m)).chain(wire::paths_of(m)))
         .collect()
 }
 
-/// The lines each frozen head facade may opt into ([`Generation::opt_in`]),
-/// from the checked-in table, union and locks: what the generator reports
-/// beside what it writes. Empty when the freeze is broken, which
-/// [`outputs`] reports.
+/// Lists optional additions to the published APIs, grouped by module.
+/// Returns an empty list if the locks fail validation. Use
+/// [`checked_in_generation`] to see any errors.
 pub fn opt_in(rows: &[FeatureRow], union: &Lock) -> Vec<(String, Line)> {
     checked_in_generation(rows, union)
         .map(|g| g.opt_in)
         .unwrap_or_default()
 }
 
-/// Every generated facade file as `(repo-relative path, contents)`: each
-/// unpublished facade's lock; each published facade's lock and consumer
-/// fixture when this generation stamps it ([`Standing::Publishing`]), and
-/// never otherwise; each facade's code; and the module declarations, the
-/// consumer fixtures' declarations and the property table. Fails with every
-/// reason the freeze is broken or a facade cannot be generated from its lock.
+/// Generates each file's contents and path relative to the repository root.
+/// The caller decides where to write the files.
+///
+/// The result includes the facade modules, test tables and code and schemas
+/// for sending syntax trees to generators. It also includes a fresh lock for
+/// each unpublished version. A published version gets a new lock and, if it
+/// defines its own types, a consumer fixture only when [`Standing::Publishing`]
+/// applies.
+///
+/// # Errors
+///
+/// Returns a report if [`facade_locks`] fails, if the union can't implement
+/// a published API or if the wire format generator rejects a lock.
 pub fn outputs_from(inputs: &Inputs<'_>) -> Result<Vec<(String, String)>, String> {
     let Generation {
         locks,
@@ -857,29 +837,50 @@ pub fn outputs_from(inputs: &Inputs<'_>) -> Result<Vec<(String, String)>, String
             &exemptions(&locks, inputs.union, &accepted),
         ),
     ));
+    out.extend(wire_outputs(&locks, &standings)?);
     Ok(out)
 }
 
-/// What the property suite holds a distinct facade to less strictly, because
-/// an accepted divergence ([`Accepted`]) made the frozen facade depart from
-/// the union and the table there on purpose.
+/// Generates the schemas, readers, writers and tests for the published versions.
+fn wire_outputs(
+    locks: &[(Version, Lock)],
+    standings: &[Standing],
+) -> Result<Vec<(String, String)>, String> {
+    let (published, unpublished): (Vec<_>, Vec<_>) = locks
+        .iter()
+        .zip(standings)
+        .partition(|(_, standing)| **standing != Standing::Derived);
+    let heads: Vec<wire::Head<'_>> = published
+        .iter()
+        .filter(|((_, lock), _)| lock.alias_of().is_none())
+        .map(|((version, lock), _)| wire::Head {
+            module: version.module(),
+            lock,
+            serves: served_versions(&version.module(), locks),
+        })
+        .collect();
+    let unpublished: Vec<&Version> = unpublished.iter().map(|((v, _), _)| v).collect();
+    wire::outputs(&heads, &unpublished)
+}
+
+/// Exceptions to the property tests that compare one facade with the union
+/// and the feature table. Each exception comes from an [`Accepted`] record.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Exemption {
-    /// Kinds whose nodes the facade may read apart from the union and the
-    /// table: not cast where the table admits them, cast where it does not,
-    /// or left out of a dispatch enum the union's holds them in.
+    /// Syntax kinds for which the facade may accept a different set of nodes
+    /// or omit a variant of a dispatch enum.
     pub kinds: BTreeSet<String>,
-    /// Value enums the facade may read apart from the union: an accessor
-    /// whose shape names one is not compared.
+    /// Value enums that may differ from the union's. The tests skip comparisons
+    /// for accessors whose return types mention one of these enums.
     pub values: BTreeSet<String>,
 }
 
-/// Each distinct facade's [`Exemption`], by module: what the accepted lines
-/// touch, credited to the facade that serves their module (an alias's to its
-/// head). A `node` line touches its kind; an `enum` line its node's kinds, in
-/// the union and in the facade; a `value` line its value enum. An `accessor`
-/// or `derive` line touches nothing the comparison reads beyond what its
-/// owner's or its enum's lines touch.
+/// Groups the exceptions for the property tests by module. A difference
+/// accepted for an alias applies to the module that defines its types.
+///
+/// A node record exempts its syntax kind. A dispatch enum variant exempts
+/// all the kinds of its node in either API. A value enum variant exempts
+/// the entire value enum. Accessor and derive records add no exceptions.
 pub fn exemptions(
     locks: &[(Version, Lock)],
     union: &Lock,
@@ -924,23 +925,20 @@ pub fn exemptions(
     out
 }
 
-/// The property suite's table of every facade, repo-relative.
+/// Path to the table used by the facade property tests, relative to the repository root.
 pub const MATRIX_PATH: &str = "crates/cst/tests/all/facade_properties/matrix.rs";
 
-/// The property suite's table (`crates/cst/tests/all/facade_properties`):
-/// for each version, its `Parse::view`; for each distinct facade, every node
-/// type and dispatch enum (its casts, beside the union's) and every accessor
-/// (its result, beside the union accessor's); and every union node type. The
-/// macros it invokes are the suite's.
+/// Generates test cases for each version and pairs each facade's casts and
+/// accessors with the corresponding operations in the union.
 fn generate_matrix(
     locks: &[(Version, Lock)],
     union: &Lock,
     exemptions: &BTreeMap<String, Exemption>,
 ) -> String {
     let mut out = format!(
-        "{HEADER}//!\n\
-         //! The facade property suite's table: every facade, node type, dispatch enum\n\
-         //! and accessor, from the locks, so the properties range over all of them.\n\n\
+        "{HEADER}\n\
+         //! The property tests use this table to compare each facade's node types,\n\
+         //! dispatch enums and accessors with their counterparts in the union.\n\n\
          use borzoi_cst::language_version::LanguageVersion;\n\n\
          use super::{{Accessor, Cast, FacadeCase, UnionNode, View}};\n\n"
     );
@@ -1019,24 +1017,24 @@ fn generate_matrix(
     reformat(&out)
 }
 
-const HEADER: &str = "//! GENERATED by `tools/astgen` — do not edit by hand.\n\
-                      //! Regenerate with `cargo run -p borzoi-astgen --example generate`; kept honest\n\
-                      //! by borzoi-astgen's `tests/up_to_date.rs` staleness test.\n";
+const HEADER: &str = "// Generated by `tools/astgen`. Do not edit by hand.\n\
+                      // Regenerate with `cargo run -p borzoi-astgen --example generate`.\n";
 
-/// `F# 8.0`, `F# preview`.
-fn fsharp(version: &Version) -> String {
+/// Formats a version for display, such as `F# 8.0` or `F# preview`.
+fn version_label(version: &Version) -> String {
     format!("F# {}", version.text)
 }
 
-/// The facade module declarations: each distinct facade compiled when its own
-/// feature or any alias's is on, each alias under its own.
+/// Declares one module per version and enables each alias's target whenever
+/// the alias is enabled.
 fn generate_mod(locks: &[(Version, Lock)]) -> String {
     let mut out = format!(
-        "{HEADER}//!\n\
-         //! The per-version typed facades (`docs/ast-versioning-plan.md` D4, D8): one\n\
-         //! module per `LanguageVersion`, each behind the cargo feature of its name\n\
-         //! (`unstable-preview` for `preview`). An alias's feature also compiles, and\n\
-         //! so exposes, the module it aliases.\n\n"
+        "{HEADER}\n\
+         //! Typed syntax trees for each F# language version.\n\
+         //!\n\
+         //! Enable the Cargo feature with the module's name, such as `v8` for F# 8.\n\
+         //! Use `unstable-preview` for `preview`. Enabling an alias also exposes the\n\
+         //! module that defines its types.\n\n"
     );
     for (version, lock) in locks {
         let module = version.module();
@@ -1063,21 +1061,22 @@ fn generate_mod(locks: &[(Version, Lock)]) -> String {
     reformat(&out)
 }
 
-/// An alias facade: the earlier facade's types.
+/// Generates a module that re-exports the types of an earlier version.
 fn generate_alias(version: &Version, target: &str) -> String {
     reformat(&format!(
-        "{HEADER}//!\n\
-         //! The **{fsharp}** typed facade. Its surface equals [`{target}`](super::{target})'s,\n\
-         //! so it is that module's types (`crates/cst/facades/{module}.lock` is\n\
-         //! `alias-of {target}`).\n\n\
+        "{HEADER}\n\
+         //! Typed syntax trees for {fsharp}.\n\
+         //!\n\
+         //! Call `parse.view::<syntax::{module}::ParsedInput>()` to read a file parsed\n\
+         //! with this language version. This module re-exports [`{target}`](super::{target}),\n\
+         //! so you can pass its nodes directly to code that uses `{target}`.\n\n\
          pub use super::{target}::*;\n",
-        fsharp = fsharp(version),
+        fsharp = version_label(version),
         module = version.module(),
     ))
 }
 
-/// What the union's lock says about each type and accessor, for the checks
-/// and re-casts a facade's code needs.
+/// The union's node kinds, variants and accessor signatures, indexed by name.
 struct Union<'a> {
     node_kinds: BTreeMap<&'a str, BTreeSet<&'a str>>,
     enum_variants: BTreeMap<&'a str, BTreeMap<&'a str, &'a str>>,
@@ -1130,8 +1129,8 @@ impl<'a> Union<'a> {
     }
 }
 
-/// A facade's own types, read from its lock.
-struct Own<'a> {
+/// The types and accessors that the facade's lock requires us to generate.
+struct FacadeTypes<'a> {
     node_kinds: BTreeMap<&'a str, Vec<&'a str>>,
     enum_variants: BTreeMap<&'a str, Vec<(&'a str, &'a str)>>,
     value_variants: BTreeMap<&'a str, Vec<(&'a str, &'a Payload)>>,
@@ -1140,9 +1139,9 @@ struct Own<'a> {
     accessors: BTreeMap<&'a str, Vec<(&'a str, &'a Shape, &'a str)>>,
 }
 
-impl<'a> Own<'a> {
+impl<'a> FacadeTypes<'a> {
     fn new(lock: &'a Lock) -> Self {
-        let mut own = Own {
+        let mut own = FacadeTypes {
             node_kinds: BTreeMap::new(),
             enum_variants: BTreeMap::new(),
             value_variants: BTreeMap::new(),
@@ -1188,41 +1187,32 @@ impl<'a> Own<'a> {
     }
 }
 
-/// How the facade turns a union value into its own: `None` when the value is
-/// the same type in both (a token or scalar), otherwise the function to apply,
-/// and whether it can fail (returns an `Option`).
+/// How to convert one element from the union to the facade.
 #[derive(Clone)]
-struct Conv {
+struct Conversion {
+    /// Rust function or closure to call. `None` means the types already match.
     func: Option<String>,
+    /// Whether the conversion can fail and therefore returns an `Option`.
     partial: bool,
 }
 
-/// Re-cast planning for one facade: which conversions can fail, and which
-/// types' `from_union` the code calls.
-struct Plan<'a> {
+/// Tracks the conversions the generated accessors need and which ones can fail.
+struct ConversionPlan<'a> {
     union: &'a Union<'a>,
-    own: &'a Own<'a>,
+    own: &'a FacadeTypes<'a>,
     partial: BTreeMap<String, bool>,
     needed: BTreeSet<String>,
     errors: Vec<String>,
 }
 
-impl Plan<'_> {
-    /// Whether converting a union value of the facade type `name` can fail.
-    ///
-    /// A node or dispatch enum always can, whatever the union holds today:
-    /// the union gains a kind or a variant whenever a construct is modelled,
-    /// and a frozen facade cannot follow it. Assuming so up front keeps a
-    /// facade's code a function of its own lock, so the union's growth leaves
-    /// every published facade byte-identical (astgen's synthetic-feature
-    /// test), and keeps an accessor that would one day need a compat shim
-    /// from ever being published. A value enum fails when the union's has a
-    /// variant the facade lacks, or a variant's bare field can fail.
-    fn is_partial(&mut self, name: &str) -> bool {
+impl ConversionPlan<'_> {
+    /// Returns whether conversion from the union to `name` can fail.
+    fn conversion_can_fail(&mut self, name: &str) -> bool {
         if let Some(&p) = self.partial.get(name) {
             return p;
         }
-        // A type is never its own payload, but guard the recursion anyway.
+        // Mark the conversion as fallible before visiting its fields in
+        // case we encounter the same type recursively.
         self.partial.insert(name.to_string(), true);
         let p = if let Some(variants) = self.own.value_variants.get(name) {
             let union_count = self.union.value_variants.get(name).map_or(0, BTreeMap::len);
@@ -1231,45 +1221,49 @@ impl Plan<'_> {
                 || variants.iter().any(|(_, payload)| {
                     payload_shapes(payload)
                         .into_iter()
-                        .any(|s| self.shape_drops(s))
+                        .any(|s| self.field_conversion_can_fail(s))
                 })
         } else {
+            // A future union can add node kinds and dispatch variants that
+            // the facade can't represent. Always generate a fallible cast
+            // so such additions leave published code unchanged.
             true
         };
         self.partial.insert(name.to_string(), p);
         p
     }
 
-    /// Whether a payload field of shape `s` fails when its element does: only
-    /// a bare element does (a container absorbs the failure).
-    fn shape_drops(&mut self, s: &Shape) -> bool {
+    /// Checks whether a failed element conversion also prevents conversion of
+    /// its enclosing field.
+    fn field_conversion_can_fail(&mut self, s: &Shape) -> bool {
         match s {
-            Shape::One(e) => self.elem(e).partial,
+            Shape::One(e) => self.element_conversion(e).partial,
             Shape::Option(_) | Shape::Iter(_) | Shape::Vec(_) => false,
         }
     }
 
-    /// The conversion of one element.
-    fn elem(&mut self, e: &Elem) -> Conv {
+    /// Plans the conversion of one element and records any required `from_union` methods.
+    fn element_conversion(&mut self, e: &Elem) -> Conversion {
         match e {
             Elem::Node(n) => {
                 self.needed.insert(n.clone());
-                Conv {
+                Conversion {
                     func: Some(format!("{n}::from_union")),
                     partial: true,
                 }
             }
             Elem::Enum(n) | Elem::Value(n) => {
                 self.needed.insert(n.clone());
-                Conv {
+                Conversion {
                     func: Some(format!("{n}::from_union")),
-                    partial: self.is_partial(n),
+                    partial: self.conversion_can_fail(n),
                 }
             }
             Elem::Tuple(items) => {
-                let convs: Vec<Conv> = items.iter().map(|i| self.elem(i)).collect();
+                let convs: Vec<Conversion> =
+                    items.iter().map(|i| self.element_conversion(i)).collect();
                 if convs.iter().all(|c| c.func.is_none()) {
-                    return Conv {
+                    return Conversion {
                         func: None,
                         partial: false,
                     };
@@ -1279,7 +1273,7 @@ impl Plan<'_> {
                 let parts: Vec<String> = convs
                     .iter()
                     .zip(&vars)
-                    .map(|(c, v)| apply_one(c, v, partial))
+                    .map(|(c, v)| apply_conversion(c, v, partial))
                     .collect();
                 let body = format!("({})", parts.join(", "));
                 let body = if partial {
@@ -1287,7 +1281,7 @@ impl Plan<'_> {
                 } else {
                     body
                 };
-                Conv {
+                Conversion {
                     func: Some(format!("|({})| {body}", vars.join(", "))),
                     partial,
                 }
@@ -1297,17 +1291,17 @@ impl Plan<'_> {
             | Elem::Usize
             | Elem::I32
             | Elem::TextRange
-            | Elem::StaticStr => Conv {
+            | Elem::StaticStr => Conversion {
                 func: None,
                 partial: false,
             },
         }
     }
 
-    /// The expression re-casting `input`, a union value of shape `shape`, into
-    /// the facade's; `inside_option` when the expression may use `?` (the
-    /// enclosing function returns an `Option`).
-    fn shape_expr(
+    /// Builds the expression that converts `input` into a value of the facade's
+    /// corresponding type. Set `inside_option` if the enclosing function can
+    /// propagate a failed conversion with `?`.
+    fn convert_field(
         &mut self,
         shape: &Shape,
         input: &str,
@@ -1316,18 +1310,18 @@ impl Plan<'_> {
     ) -> String {
         match shape {
             Shape::One(e) => {
-                let conv = self.elem(e);
+                let conv = self.element_conversion(e);
                 if conv.partial && !inside_option {
                     self.errors.push(format!(
-                        "{what} returns `{}` bare, but the union's can hold a value \
-                         outside this facade; it needs a compat shim",
+                        "{what} requires a `{}` value, but this facade may be unable \
+                         to represent it. Provide a handwritten conversion.",
                         shape.render()
                     ));
                 }
-                apply_one(&conv, input, inside_option)
+                apply_conversion(&conv, input, inside_option)
             }
             Shape::Option(e) => {
-                let conv = self.elem(e);
+                let conv = self.element_conversion(e);
                 match conv.func {
                     None => input.to_string(),
                     Some(f) if conv.partial => format!("{input}.and_then({f})"),
@@ -1335,7 +1329,7 @@ impl Plan<'_> {
                 }
             }
             Shape::Iter(e) => {
-                let conv = self.elem(e);
+                let conv = self.element_conversion(e);
                 match conv.func {
                     None => input.to_string(),
                     Some(f) if conv.partial => format!("{input}.filter_map({f})"),
@@ -1343,7 +1337,7 @@ impl Plan<'_> {
                 }
             }
             Shape::Vec(e) => {
-                let conv = self.elem(e);
+                let conv = self.element_conversion(e);
                 match conv.func {
                     None => input.to_string(),
                     Some(f) if conv.partial => {
@@ -1356,8 +1350,8 @@ impl Plan<'_> {
     }
 }
 
-/// `f(input)`, with `?` when `f` can fail and the caller propagates.
-fn apply_one(conv: &Conv, input: &str, propagate: bool) -> String {
+/// Applies the conversion to `input`. Adds `?` when the caller propagates failure.
+fn apply_conversion(conv: &Conversion, input: &str, propagate: bool) -> String {
     match &conv.func {
         None => input.to_string(),
         Some(f) if f.starts_with('|') => {
@@ -1381,7 +1375,7 @@ fn payload_shapes(payload: &Payload) -> Vec<&Shape> {
     }
 }
 
-/// The Rust spelling of an element in the facade's namespace.
+/// Returns the Rust type of an element in the generated module.
 fn elem_type(e: &Elem) -> String {
     match e {
         Elem::Node(n) | Elem::Enum(n) | Elem::Value(n) => n.clone(),
@@ -1398,7 +1392,7 @@ fn elem_type(e: &Elem) -> String {
     }
 }
 
-/// The Rust spelling of a shape in the facade's namespace.
+/// Returns the Rust return type of an accessor in the generated module.
 fn shape_type(s: &Shape) -> String {
     match s {
         Shape::One(e) => elem_type(e),
@@ -1408,28 +1402,16 @@ fn shape_type(s: &Shape) -> String {
     }
 }
 
-/// The value enum `name`'s doc and its variants' docs, from astgen's tables
-/// (docs are not part of a lock).
-fn value_docs(name: &str) -> Option<&'static crate::ValueEnum> {
+/// Looks up the documentation for a value enum and its variants in the generator's tables.
+pub(super) fn value_docs(name: &str) -> Option<&'static crate::ValueEnum> {
     CATEGORIES
         .iter()
         .flat_map(|c| c.value_enums)
         .find(|v| v.name == name)
 }
 
-fn push_doc_lines(doc: &[&str], indent: &str, out: &mut String) {
-    for line in doc {
-        if line.is_empty() {
-            out.push_str(&format!("{indent}///\n"));
-        } else {
-            out.push_str(&format!("{indent}/// {line}\n"));
-        }
-    }
-}
-
-/// The union-lock checks a facade type or accessor must pass to be re-cast
-/// mechanically.
-fn check_against_union(own: &Own<'_>, union: &Union<'_>, errors: &mut Vec<String>) {
+/// Lists the types, variants and accessors that the union can't supply for this facade.
+fn check_against_union(own: &FacadeTypes<'_>, union: &Union<'_>, errors: &mut Vec<String>) {
     for (node, kinds) in &own.node_kinds {
         match union.node_kinds.get(node) {
             None => errors.push(format!("node `{node}` is not in the union")),
@@ -1437,7 +1419,7 @@ fn check_against_union(own: &Own<'_>, union: &Union<'_>, errors: &mut Vec<String
                 for kind in kinds {
                     if !u.contains(kind) {
                         errors.push(format!(
-                            "node `{node}` casts `{kind}`, which the union's `{node}` does not"
+                            "the facade accepts `{kind}` as `{node}`, but the union rejects that cast"
                         ));
                     }
                 }
@@ -1457,7 +1439,7 @@ fn check_against_union(own: &Own<'_>, union: &Union<'_>, errors: &mut Vec<String
         for (variant, payload) in variants {
             if union.value_variants.get(name).and_then(|v| v.get(variant)) != Some(payload) {
                 errors.push(format!(
-                    "value `{name}::{variant}` is not the union's (same name and payload)"
+                    "the union has no `{name}::{variant}` variant with the required fields"
                 ));
             }
         }
@@ -1466,17 +1448,26 @@ fn check_against_union(own: &Own<'_>, union: &Union<'_>, errors: &mut Vec<String
         for (name, shape, delegate) in accessors {
             if union.accessors.get(&(*owner, *delegate)) != Some(shape) {
                 errors.push(format!(
-                    "accessor `{owner}::{name}` delegates to `union.{delegate}`, which the \
-                     union's `{owner}` lacks or declares with another shape"
+                    "accessor `{owner}::{name}` calls `{owner}::{delegate}` in the union, \
+                     but that method is missing or returns a different type"
                 ));
             }
         }
     }
 }
 
-/// The code of the distinct facade `version` from its lock and the union's,
-/// serving `served` (itself and its aliases) through `Parse::view`; or every
-/// reason it cannot be generated mechanically.
+/// Generates a Rust module for a version that defines its own types.
+/// Pass the version itself first in `served`, followed by any aliases.
+/// You can then call `Parse::view` on files parsed at any of those versions.
+///
+/// An accessor returns `None` for an optional child the facade can't
+/// represent. An iterator or vector skips such children.
+///
+/// # Errors
+///
+/// Returns the reasons the union cannot implement this API. For example,
+/// if an accessor must return a single node, there is no way to report a
+/// missing child. Such an accessor needs a handwritten conversion.
 pub fn generate_facade(
     version: &Version,
     lock: &Lock,
@@ -1484,13 +1475,13 @@ pub fn generate_facade(
     served: &[&Version],
 ) -> Result<String, Vec<String>> {
     let union = Union::new(union_lock);
-    let own = Own::new(lock);
+    let own = FacadeTypes::new(lock);
     let mut errors = Vec::new();
     check_against_union(&own, &union, &mut errors);
     if !own.enum_variants.contains_key("ParsedInput") {
-        errors.push("the facade has no `ParsedInput`, the root `Parse::view` returns".into());
+        errors.push("the facade needs a `ParsedInput` enum for `Parse::view`".into());
     }
-    let mut plan = Plan {
+    let mut plan = ConversionPlan {
         union: &union,
         own: &own,
         partial: BTreeMap::new(),
@@ -1503,7 +1494,7 @@ pub fn generate_facade(
     for (owner, methods) in &own.accessors {
         accessors.push_str(&format!("impl {owner} {{\n"));
         for (name, shape, delegate) in methods {
-            let body = plan.shape_expr(
+            let body = plan.convert_field(
                 shape,
                 &format!("self.0.{delegate}()"),
                 false,
@@ -1517,13 +1508,13 @@ pub fn generate_facade(
         accessors.push_str("}\n\n");
     }
 
-    // Each type's `from_union`, for every type the code converts, closing over
-    // the types those convert in turn.
+    // A conversion can itself need another conversion. Keep generating
+    // methods until all the required types have a `from_union` method.
     let mut conversions = String::new();
     let mut done: BTreeSet<String> = BTreeSet::new();
     while let Some(name) = plan.needed.iter().find(|n| !done.contains(*n)).cloned() {
         done.insert(name.clone());
-        let partial = plan.is_partial(&name);
+        let partial = plan.conversion_can_fail(&name);
         let ret = if partial { "Option<Self>" } else { "Self" };
         let wrap = |body: String| {
             if partial {
@@ -1533,7 +1524,7 @@ pub fn generate_facade(
             }
         };
         if own.node_kinds.contains_key(name.as_str()) {
-            // Every node conversion can fail (see `Plan::is_partial`).
+            // Every node conversion can fail (see `ConversionPlan::conversion_can_fail`).
             conversions.push_str(&format!(
                 "impl {name} {{\n\
                  pub(crate) fn from_union(node: u::{name}) -> Option<Self> {{\n\
@@ -1542,14 +1533,13 @@ pub fn generate_facade(
         } else if let Some(variants) = own.enum_variants.get(name.as_str()) {
             let mut arms = String::new();
             for (variant, node) in variants {
-                let conv = plan.elem(&Elem::Node(node.to_string()));
+                let conv = plan.element_conversion(&Elem::Node(node.to_string()));
                 arms.push_str(&format!(
                     "u::{name}::{variant}(n) => {name}::{variant}({}),\n",
-                    apply_one(&conv, "n", partial)
+                    apply_conversion(&conv, "n", partial)
                 ));
             }
-            // Whatever the union's enum holds today, it may grow (see
-            // `Plan::is_partial`), so the fallback is unconditional.
+            // Keep the fallback even if the union currently has no extra variants.
             arms.push_str("#[allow(unreachable_patterns)]\n_ => return None,\n");
             conversions.push_str(&format!(
                 "impl {name} {{\n\
@@ -1570,7 +1560,7 @@ pub fn generate_facade(
                         let exprs: Vec<String> = shapes
                             .iter()
                             .zip(&vars)
-                            .map(|(s, v)| plan.shape_expr(s, v, partial, &what))
+                            .map(|(s, v)| plan.convert_field(s, v, partial, &what))
                             .collect();
                         arms.push_str(&format!(
                             "u::{name}::{variant}({}) => {name}::{variant}({}),\n",
@@ -1583,7 +1573,7 @@ pub fn generate_facade(
                         let exprs: Vec<String> = fields
                             .iter()
                             .map(|(f, s)| {
-                                let expr = plan.shape_expr(s, f, partial, &what);
+                                let expr = plan.convert_field(s, f, partial, &what);
                                 if expr == *f {
                                     f.clone()
                                 } else {
@@ -1620,7 +1610,7 @@ pub fn generate_facade(
     }
 
     let module = version.module();
-    let served_text: Vec<String> = served.iter().map(|v| fsharp(v)).collect();
+    let served_text: Vec<String> = served.iter().map(|v| version_label(v)).collect();
     let aliases: Vec<String> = served[1..]
         .iter()
         .map(|v| format!("`{}`", v.module()))
@@ -1629,29 +1619,31 @@ pub fn generate_facade(
         String::new()
     } else {
         format!(
-            "\n//! {} {} the same surface, so {} this module's types.",
-            aliases.join(", "),
-            if aliases.len() == 1 { "has" } else { "have" },
+            "\n//! {} {} this module's types.",
+            aliases.join(" and "),
             if aliases.len() == 1 {
-                "it re-exports"
+                "re-exports"
             } else {
-                "they re-export"
+                "re-export"
             },
         )
     };
     let mut out = format!(
-        "{HEADER}//!\n//! Generated from `crates/cst/facades/{module}.lock` and the union's lock.\n\
+        "{HEADER}// Inputs include `crates/cst/facades/{module}.lock` and the union's lock.\n\n\
+         //! Typed syntax trees for {fsharp}.\n\
          //!\n\
-         //! The **{fsharp}** typed facade (`docs/ast-versioning-plan.md` D4): every node\n\
-         //! type and enum of the {served} surface, each a newtype over the union's, with\n\
-         //! accessors that re-cast the union's results. A node outside the surface\n\
-         //! reads as an absent child. Read a parse through it with\n\
-         //! [`Parse::view`](crate::parser::Parse::view).{alias_note}\n\n\
+         //! Call `parse.view::<syntax::{module}::ParsedInput>()` to read the root of a\n\
+         //! parsed file. [`Parse::view`](crate::parser::Parse::view) accepts files\n\
+         //! parsed with {served}.{alias_note}\n\
+         //!\n\
+         //! If the file uses syntax this API can't represent, an accessor for an\n\
+         //! optional child returns `None` and a list of children skips that node.\n\
+         //! Check [`Parse::errors`](crate::parser::Parse::errors) for diagnostics.\n\n\
          use crate::language_version::LanguageVersion;\n\
          use crate::syntax::union as u;\n\
          use crate::syntax::{{AstNode, SyntaxKind, SyntaxNode}};\n\n",
-        fsharp = fsharp(version),
-        served = served_text.join(" / "),
+        fsharp = version_label(version),
+        served = served_text.join(" or "),
     );
 
     for (node, kinds) in &own.node_kinds {
@@ -1679,7 +1671,7 @@ pub fn generate_facade(
             .collect();
         out.push_str(&format!(
             "\nimpl {name} {{\n\
-             /// This value as the union's [`{name}`](crate::syntax::{name}).\n\
+             /// Converts this value to the [`{name}`](crate::syntax::{name}) type shared by all versions.\n\
              #[cfg(feature = \"unstable-union\")]\n\
              pub fn to_union(&self) -> u::{name} {{\nmatch self {{\n{}\n}}\n}}\n}}\n\n",
             arms.join("\n")
@@ -1689,7 +1681,7 @@ pub fn generate_facade(
     for (name, variants) in &own.value_variants {
         let docs = value_docs(name);
         if let Some(docs) = docs {
-            push_doc_lines(docs.doc, "", &mut out);
+            crate::push_doc(docs.doc, "", &mut out);
         }
         out.push_str(&format!(
             "#[derive({})]\npub enum {name} {{\n",
@@ -1700,7 +1692,7 @@ pub fn generate_facade(
         ));
         for (variant, payload) in variants {
             if let Some(v) = docs.and_then(|d| d.variants.iter().find(|v| v.name == *variant)) {
-                push_doc_lines(v.doc, "    ", &mut out);
+                crate::push_doc(v.doc, "    ", &mut out);
             }
             match payload {
                 Payload::Unit => out.push_str(&format!("    {variant},\n")),
@@ -1745,7 +1737,7 @@ mod tests {
         crate::union_lock()
     }
 
-    /// A freeze publishing `published` at `epoch`, accepting nothing.
+    /// Builds publication settings with no accepted differences.
     fn freeze<'a>(published: &'a [&'a str], epoch: u32) -> Freeze<'a> {
         Freeze {
             published,
@@ -1754,8 +1746,7 @@ mod tests {
         }
     }
 
-    /// A generation over `rows` and `union` at the real versions, reading
-    /// lock texts from `disk` (by module).
+    /// Checks all supported versions against the lock files in `disk`, keyed by module name.
     fn generation(
         rows: &[FeatureRow],
         union: &Lock,
@@ -1772,7 +1763,7 @@ mod tests {
         })
     }
 
-    /// [`outputs_from`] for [`generation`]'s inputs, by path.
+    /// Calls [`outputs_from`] and indexes the generated files by path.
     fn outputs_with(
         rows: &[FeatureRow],
         union: &Lock,
@@ -1790,9 +1781,8 @@ mod tests {
         .map(|out| out.into_iter().collect())
     }
 
-    /// The lock texts a generation writes, by module: what the disk holds
-    /// after it.
-    fn written(out: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    /// Returns the lock files from the generator's output, keyed by module name.
+    fn generated_locks(out: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         versions()
             .iter()
             .filter_map(|v| {
@@ -1802,7 +1792,7 @@ mod tests {
             .collect()
     }
 
-    /// The disk after a first publication of `published` at `epoch`.
+    /// Simulates the first publication of these versions and returns the lock files.
     fn published_disk(published: &[&str], epoch: u32) -> BTreeMap<String, String> {
         let rows = features::feature_table();
         let out = outputs_with(
@@ -1813,7 +1803,7 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        written(&out)
+        generated_locks(&out)
     }
 
     const UP_TO_V8: &[&str] = &["v4_6", "v4_7", "v5", "v6", "v7", "v8"];
@@ -1837,10 +1827,9 @@ mod tests {
         }
     }
 
-    /// Publishing is a change of who writes the lock, not of the code: a
-    /// first publication stamps each published lock and writes a fixture per
-    /// distinct one, and a generation reading those locks back produces the
-    /// same code and aliasing and writes neither again.
+    /// Publish the facades, then generate them again from the saved locks.
+    /// The Rust code must be identical and the second run must leave the
+    /// published locks and fixtures untouched.
     #[test]
     fn a_published_lock_round_trips() {
         let rows = features::feature_table();
@@ -1849,7 +1838,7 @@ mod tests {
         let derived = outputs_with(&rows, &union, &versions, freeze(&[], 1), &|_| None).unwrap();
         let publishing =
             outputs_with(&rows, &union, &versions, freeze(UP_TO_V8, 1), &|_| None).unwrap();
-        let disk = written(&publishing);
+        let disk = generated_locks(&publishing);
         let frozen = outputs_with(&rows, &union, &versions, freeze(UP_TO_V8, 1), &|v| {
             disk.get(&v.module()).cloned()
         })
@@ -1902,9 +1891,8 @@ mod tests {
         );
     }
 
-    /// Every facade's lock is a subset of the union's, delegates aside, and a
-    /// derived facade drops exactly the types a live `Kind` row introduced
-    /// after its version, and whatever names them.
+    /// Check that each version exposes a subset of the union. For example,
+    /// `WhileBangExpr` appears in F# 8 and is absent from F# 7.
     #[test]
     fn derived_locks_restrict_the_union() {
         let rows = features::feature_table();
@@ -1927,7 +1915,7 @@ mod tests {
                 if !matches!(line, Line::AliasOf { .. }) {
                     assert!(
                         union.lines.contains(&undelegated(line)),
-                        "{}: {line:?} is not the union's",
+                        "{}: the union has no record matching {line:?}",
                         version.module()
                     );
                 }
@@ -1950,11 +1938,10 @@ mod tests {
         assert!(v9.lines.is_subset(&preview.lines));
     }
 
-    /// The epoch decides a published lock's standing: unstamped or older is
-    /// (re)published, current is frozen, newer is refused; and a lock stamped
-    /// at the current epoch whose facade is not published is refused.
+    /// Compare an existing lock with an older, equal or newer generator epoch.
+    /// Also check whether a version can be withdrawn.
     #[test]
-    fn the_freeze_epoch_decides_a_published_lock_s_standing() {
+    fn freeze_epoch_controls_when_locks_are_rewritten() {
         let rows = features::feature_table();
         let union = union();
         let disk = published_disk(UP_TO_V8, 2);
@@ -1976,10 +1963,9 @@ mod tests {
         assert_eq!(bumped.standings[5], Standing::Derived);
     }
 
-    /// A published alias needs a published head, and `preview` and unknown
-    /// modules are never published.
+    /// Reject an alias of an unpublished version, preview and unknown versions.
     #[test]
-    fn what_may_be_published() {
+    fn publication_rejects_invalid_versions_and_aliases() {
         let rows = features::feature_table();
         let union = union();
         let none = BTreeMap::new();
@@ -1993,7 +1979,7 @@ mod tests {
         }
     }
 
-    /// The lock of the frozen `v8`, with `edit` applied to its records.
+    /// Returns published locks through F# 8 with `edit` applied to the F# 8 lock.
     fn v8_disk(edit: impl FnOnce(&mut Lock)) -> BTreeMap<String, String> {
         let mut disk = published_disk(UP_TO_V8, 1);
         let mut lock = lock::parse(&disk["v8"]).unwrap();
@@ -2002,11 +1988,9 @@ mod tests {
         disk
     }
 
-    /// Union lines for two new enums, as a change modelling a construct adds
-    /// them: a dispatch enum `SyntheticItem` over the existing `old_node`
-    /// (and over `new_node`, if any), a value enum `SyntheticValue` (one
-    /// variant carrying the dispatch enum) with two derives, and an accessor
-    /// on `ParenType` returning each.
+    /// Builds two related enums and accessors for them on `ParenType`.
+    /// `SyntheticItem` wraps an existing node and optionally a new node.
+    /// `SyntheticValue` carries a `SyntheticItem` and derives two traits.
     fn new_enum_lines(old_node: &str, new_node: Option<&str>) -> BTreeSet<Line> {
         let s = String::from;
         let mut lines: BTreeSet<Line> = [
@@ -2057,8 +2041,7 @@ mod tests {
         lines
     }
 
-    /// `line` as a derived facade's lock spells it: an accessor delegates to
-    /// the union accessor of its own name.
+    /// Gives an accessor the same delegate it would get in a derived lock.
     fn delegated(line: &Line) -> Line {
         match line {
             Line::Accessor {
@@ -2073,7 +2056,7 @@ mod tests {
         }
     }
 
-    /// The lines of `list` for `module`.
+    /// Selects the records for one module.
     fn lines_of(list: &[(String, Line)], module: &str) -> BTreeSet<Line> {
         list.iter()
             .filter(|(m, _)| m == module)
@@ -2081,10 +2064,10 @@ mod tests {
             .collect()
     }
 
-    /// Every module `g` lists an `opt_in` or `not_offered` line for is a
-    /// frozen head facade; its two lists are disjoint; and appending every
-    /// `opt_in` line to its lock leaves the lock coherent.
-    fn assert_offers_are_appendable(g: &Generation) {
+    /// Checks that only frozen versions with their own types have optional or
+    /// unavailable records. Adding all optional records must leave each lock
+    /// valid, and no record can appear on both lists.
+    fn assert_optional_additions_are_valid(g: &Generation) {
         let heads: BTreeMap<String, &Lock> = g
             .locks
             .iter()
@@ -2093,32 +2076,36 @@ mod tests {
             .map(|((v, l), _)| (v.module(), l))
             .collect();
         for (module, _) in g.opt_in.iter().chain(&g.not_offered) {
-            assert!(heads.contains_key(module), "{module} is no frozen head");
+            assert!(
+                heads.contains_key(module),
+                "{module} must be a frozen facade with its own types"
+            );
         }
         for (module, lock) in heads {
             let opt_in = lines_of(&g.opt_in, &module);
             let not_offered = lines_of(&g.not_offered, &module);
             let both: Vec<&Line> = opt_in.intersection(&not_offered).collect();
-            assert!(both.is_empty(), "{module}: {both:?} is both");
+            assert!(
+                both.is_empty(),
+                "{module} lists {both:?} as both optional and unavailable"
+            );
             let mut appended = lock.clone();
             appended.lines.extend(opt_in);
             assert_eq!(appended.check(), Vec::<String>::new(), "{module}");
         }
     }
 
-    /// The checked-in generation's offers are appendable.
     #[test]
-    fn the_checked_in_offers_are_appendable() {
+    fn checked_in_locks_can_accept_all_optional_additions() {
         let g = checked_in_generation(&features::feature_table(), &union())
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_offers_are_appendable(&g);
+        assert_optional_additions_are_valid(&g);
     }
 
-    /// Every accessor and derive a frozen lock names is one it could opt
-    /// into: with all of them removed, each comes back as `opt_in` and none
-    /// as `not_offered`, and appending them restores the lock.
+    /// Remove every accessor and derive record from the frozen F# 8 lock.
+    /// The generator should list exactly those records as optional additions.
     #[test]
-    fn every_locked_accessor_and_derive_is_an_offer() {
+    fn removed_accessors_and_derives_reappear_as_optional_additions() {
         let rows = features::feature_table();
         let union = union();
         let mut removed = BTreeSet::new();
@@ -2136,10 +2123,10 @@ mod tests {
             generation(&rows, &union, freeze(UP_TO_V8, 1), &disk).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(lines_of(&g.opt_in, "v8"), removed);
         assert_eq!(lines_of(&g.not_offered, "v8"), BTreeSet::new());
-        assert_offers_are_appendable(&g);
+        assert_optional_additions_are_valid(&g);
     }
 
-    fn some_accessor(lock: &Lock) -> Line {
+    fn first_paren_type_accessor(lock: &Lock) -> Line {
         lock.lines
             .iter()
             .find(|l| matches!(l, Line::Accessor { owner, .. } if owner == "ParenType"))
@@ -2147,13 +2134,10 @@ mod tests {
             .unwrap()
     }
 
-    /// A frozen facade whose derived surface has moved in a way that would
-    /// break it or open a hole fails, naming each line and what can be done,
-    /// unless it is accepted; a stale acceptance fails too. A line it may
-    /// opt into (an accessor, a derive) and a renamed accessor's compat line
-    /// are no divergence.
+    /// Check which differences require a decision, what the diagnostic says
+    /// and when an entry in `ACCEPTED_DIVERGENCES` becomes obsolete.
     #[test]
-    fn a_frozen_lock_that_diverges_is_refused_until_reconciled() {
+    fn generation_requires_review_of_incompatible_changes() {
         let rows = features::feature_table();
         let union = union();
         let run = |union: &Lock, disk: &BTreeMap<String, String>, accepted: &[Accepted]| {
@@ -2170,11 +2154,10 @@ mod tests {
         };
         let clean = published_disk(UP_TO_V8, 1);
 
-        // The union grew an accessor and a derive the frozen lock lacks: the
-        // facade may opt into them, and nothing fails.
+        // Existing callers can ignore a new accessor or derived trait.
         let mut missing = None;
         let disk = v8_disk(|lock| {
-            let line = some_accessor(lock);
+            let line = first_paren_type_accessor(lock);
             lock.lines.remove(&line);
             missing = Some(line);
         });
@@ -2204,7 +2187,7 @@ mod tests {
             });
         });
         let e = run(&union, &disk, &[]).unwrap_err();
-        assert!(e.contains("read as a hole"), "{e}");
+        assert!(e.contains("facade would silently skip these nodes"), "{e}");
         assert!(e.contains("node\tAppExpr\tINFIX_APP_EXPR"), "{e}");
         let mut grown = union.clone();
         grown.lines.insert(Line::Node {
@@ -2214,15 +2197,15 @@ mod tests {
         let e = run(&grown, &clean, &[]).unwrap_err();
         assert!(e.contains("node\tFreshNode\tFRESH_NODE"), "{e}");
 
-        // The union grew a variant the frozen lock cannot take; accepting it
-        // reconciles it.
+        // Callers may match every variant of Expr. Omitting a new variant
+        // in this facade needs an explicit explanation.
         let disk = v8_disk(|lock| {
             lock.lines
                 .retain(|l| !matches!(l, Line::Enum { variant, .. } if variant == "WhileBang"));
         });
         let blocked = "enum\tExpr\tWhileBang\tWhileBangExpr";
         let e = run(&union, &disk, &[]).unwrap_err();
-        assert!(e.contains("no allowed evolution adds it"), "{e}");
+        assert!(e.contains("would break exhaustive matches"), "{e}");
         assert!(e.contains(blocked), "{e}");
         let accepted = [Accepted {
             module: "v8",
@@ -2231,10 +2214,8 @@ mod tests {
         }];
         assert!(run(&union, &disk, &accepted).is_ok());
 
-        // The union grew enums the frozen locks never declared: a dispatch
-        // enum over a node they have, a value enum, and accessors returning
-        // each. That is no divergence, unlike the new variant of `Expr`
-        // above: no frozen head offers any of it, or may opt into it.
+        // An entirely new enum has no callers in any frozen facade. Keep
+        // that enum and any methods returning it out of all frozen locks.
         let fresh = new_enum_lines("AppExpr", None);
         let mut grown = union.clone();
         grown.lines.extend(fresh.iter().cloned());
@@ -2244,10 +2225,9 @@ mod tests {
             assert_eq!(lines_of(&g.not_offered, module), expected, "{module}");
             assert_eq!(lines_of(&g.opt_in, module), BTreeSet::new(), "{module}");
         }
-        assert_offers_are_appendable(&g);
-        // An enum an acceptance names stays a divergence: its lines are
-        // accepted one by one, so the acceptance is not stale, and each
-        // further variant needs one too.
+        assert_optional_additions_are_valid(&g);
+        // Once we record a decision about one of the variants, we must
+        // review each additional variant as well.
         let accepted_enum = [Accepted {
             module: "v8",
             line: "enum\tSyntheticItem\tOld\tAppExpr",
@@ -2271,8 +2251,7 @@ mod tests {
         assert!(e.contains("enum\tSyntheticItem\tParen\tParenExpr"), "{e}");
         assert!(run(&two, &clean, &[]).is_ok());
 
-        // The acceptance reaches the property suite: the generated table
-        // exempts the variant's kind in `v8`, and in no other facade.
+        // Only the F# 8 property tests should skip this syntax kind.
         let out = outputs_with(
             &rows,
             &union,
@@ -2297,18 +2276,21 @@ mod tests {
         let v8_case = &v8_case[..v8_case.find("FacadeCase {").unwrap_or(v8_case.len())];
         assert!(v8_case.contains("SyntaxKind::WHILE_BANG_EXPR"), "{v8_case}");
 
-        // The derivation dropped what the frozen lock keeps.
+        // The F# 9 lock exposes types that F# 8 should omit.
         let v9 = derived_lock(&union, &rows, 9.0);
         let disk = v8_disk(|lock| *lock = v9.clone());
         let e = run(&union, &disk, &[]).unwrap_err();
-        assert!(e.contains("locked but no longer derived"), "{e}");
+        assert!(
+            e.contains("lock includes records that astgen no longer derives"),
+            "{e}"
+        );
         assert!(e.contains("node\tWithNullType\tWITH_NULL_TYPE"), "{e}");
 
         // An accessor the lock names whose union delegate changed shape.
         let mut reshaped = union.clone();
         let Line::Accessor {
             owner, name, shape, ..
-        } = some_accessor(&lock::parse(&clean["v8"]).unwrap())
+        } = first_paren_type_accessor(&lock::parse(&clean["v8"]).unwrap())
         else {
             unreachable!()
         };
@@ -2325,18 +2307,21 @@ mod tests {
             delegate: None,
         });
         let e = run(&reshaped, &clean, &[]).unwrap_err();
-        assert!(e.contains("locked but no longer derived"), "{e}");
+        assert!(
+            e.contains("lock includes records that astgen no longer derives"),
+            "{e}"
+        );
         assert!(e.contains(&format!("accessor\t{owner}\t{name}")), "{e}");
 
         // A stale acceptance.
         let e = run(&union, &clean, &accepted).unwrap_err();
-        assert!(e.contains("which is no divergence"), "{e}");
+        assert!(e.contains("no longer describes a difference"), "{e}");
 
-        // A compat line for a renamed union accessor is no divergence.
+        // A published accessor can delegate to a renamed union method.
         let disk = v8_disk(|lock| {
             let Line::Accessor {
                 owner, name, shape, ..
-            } = some_accessor(lock)
+            } = first_paren_type_accessor(lock)
             else {
                 unreachable!()
             };
@@ -2350,11 +2335,9 @@ mod tests {
         assert!(run(&union, &disk, &[]).is_ok());
     }
 
-    /// An unpublished version never aliases a published head, whose
-    /// `Facade::VERSIONS` would otherwise follow it; a version being
-    /// published does.
+    /// Check the alias between F# 9 and F# 10 with neither, one or both versions published.
     #[test]
-    fn only_a_published_version_aliases_a_published_head() {
+    fn unpublished_versions_cannot_alias_published_versions() {
         let rows = features::feature_table();
         let union = union();
         let disk = published_disk(UP_TO_V8, 1);
@@ -2365,8 +2348,7 @@ mod tests {
                 .find(|(v, _)| v.module() == module)
                 .and_then(|(_, l)| l.alias_of().map(str::to_string))
         };
-        // v9 equals v8's surface plus `WithNull`, so it is distinct either way;
-        // v10 equals v9's.
+        // F# 9 adds `WithNull`. F# 10 uses the same types as F# 9.
         assert_eq!(alias_of(&g, "v10"), Some("v9".to_string()));
         let published = &["v4_6", "v4_7", "v5", "v6", "v7", "v8", "v9"];
         let disk = published_disk(published, 1);
@@ -2379,10 +2361,10 @@ mod tests {
         assert_eq!(alias_of(&g, "v10"), Some("v9".to_string()), "v10 published");
     }
 
-    /// A re-baseline that turns a distinct published facade into an alias
-    /// leaves its fixture obsolete, and only that one.
+    /// Reset the epoch and make `v9` an alias of `v8`. Only `v9`'s fixture
+    /// and wire format files should become obsolete.
     #[test]
-    fn a_rebaseline_that_merges_a_head_obsoletes_its_fixture() {
+    fn turning_a_facade_into_an_alias_retires_its_fixture_and_wire_files() {
         let mut rows = features::feature_table();
         let union = union();
         let published = &["v4_6", "v4_7", "v5", "v6", "v7", "v8", "v9"];
@@ -2390,7 +2372,7 @@ mod tests {
         let present: Vec<String> = ["v4_6", "v5", "v8", "v9"].map(String::from).into();
         let g = generation(&rows, &union, freeze(published, 1), &disk).unwrap();
         assert_eq!(obsolete_fixtures(&g, &present), Vec::<String>::new());
-        // Without the nullness interval, `v9`'s surface is `v8`'s.
+        // Without nullness checking, F# 9 and F# 8 have the same API.
         let row = rows
             .iter_mut()
             .find(|r| r.kinds().any(|k| k == "WITH_NULL_TYPE"))
@@ -2405,20 +2387,25 @@ mod tests {
         );
         assert_eq!(
             obsolete_fixtures(&g, &present),
-            [consumer::fixture_path("v9")]
+            [
+                "crates/cst/tests/all/facade_consumers/v9.rs",
+                "crates/syntax-wire/schemas/v9.txt",
+                "crates/syntax-wire/src/generated/v9.rs",
+                "crates/syntax-wire/src/generated/write/v9.rs",
+            ]
         );
     }
 
-    /// The property table calls the union accessor a compat line delegates
-    /// to, not the frozen name.
+    /// Check that the property table pairs an old accessor name in the facade
+    /// with its new name in the union.
     #[test]
-    fn the_property_table_follows_a_compat_delegate() {
+    fn property_tests_use_the_renamed_union_accessor() {
         let rows = features::feature_table();
         let union = union();
         let disk = v8_disk(|lock| {
             let Line::Accessor {
                 owner, name, shape, ..
-            } = some_accessor(lock)
+            } = first_paren_type_accessor(lock)
             else {
                 unreachable!()
             };
@@ -2433,7 +2420,8 @@ mod tests {
             disk.get(&v.module()).cloned()
         })
         .unwrap_or_else(|e| panic!("{e}"));
-        let Line::Accessor { owner, name, .. } = some_accessor(&lock::parse(&disk["v8"]).unwrap())
+        let Line::Accessor { owner, name, .. } =
+            first_paren_type_accessor(&lock::parse(&disk["v8"]).unwrap())
         else {
             unreachable!()
         };
@@ -2441,10 +2429,10 @@ mod tests {
         assert!(out[MATRIX_PATH].contains(&needle), "no {needle:?}");
     }
 
-    /// A frozen alias stays an alias only while its version's derived surface
-    /// equals its head's.
+    /// Make a feature available in F# 4.7 but absent in F# 4.6. That should
+    /// invalidate the alias between the two versions.
     #[test]
-    fn a_frozen_alias_whose_surface_moves_is_refused() {
+    fn frozen_aliases_must_still_have_matching_apis() {
         let mut rows = features::feature_table();
         let union = union();
         let disk = published_disk(UP_TO_V8, 1);
@@ -2459,16 +2447,10 @@ mod tests {
         assert!(e.contains("WhileBangExpr"), "{e}");
     }
 
-    /// The extensibility proof in miniature: a new language version, 12.0,
-    /// whose one feature introduces one new kind of expression; a new union
-    /// accessor on a node every facade has; and two new enums, a dispatch
-    /// enum over an old node and the new one and a value enum, each returned
-    /// by a new accessor. Every published facade's generated files are
-    /// byte-identical with and without them, and nothing fails. Each frozen
-    /// head may opt into the accessor and does not offer the new enums. The
-    /// new facade's surface is the one the latest numbered version derives
-    /// plus exactly the new kind's lines, and preview's is its own plus all
-    /// of it.
+    /// Simulate F# 12 by adding an expression kind, an accessor for an existing
+    /// type and two enums with accessors. F# 12 and preview should expose the
+    /// new syntax. Every published facade should keep exactly the same code
+    /// and offer the new accessor for the existing type as an optional addition.
     #[test]
     fn a_new_language_version_leaves_every_published_facade_byte_identical() {
         let rows = features::feature_table();
@@ -2560,9 +2542,8 @@ mod tests {
         let real_generation = generation_of(&rows, &union, &versions);
         let fake_generation = generation_of(&fake_rows, &fake_union, &fake_versions);
         let new_enums_derived: BTreeSet<Line> = new_enums.iter().map(delegated).collect();
-        // The new facade against what the latest numbered version derives
-        // from the same union (frozen or not), and preview against itself
-        // without the new version.
+        // Compare F# 12 with the latest numbered version using the same
+        // union. Compare preview with its API before adding F# 12.
         let latest = derived_lock(
             &fake_union,
             &fake_rows,
@@ -2570,9 +2551,9 @@ mod tests {
         );
         for (module, before) in [
             ("v12", &latest),
-            ("preview", resolved(&real_generation, "preview")),
+            ("preview", resolved_lock(&real_generation, "preview")),
         ] {
-            let lock = resolved(&fake_generation, module);
+            let lock = resolved_lock(&fake_generation, module);
             let mut expected = added.clone();
             if module == "preview" {
                 expected.insert(accessor(Some("synthetic_child".to_string())));
@@ -2620,8 +2601,7 @@ mod tests {
                 "{module}"
             );
             assert!(opt_in.is_disjoint(&new_enums_derived), "{module}");
-            // What it does not offer grows by exactly the new enums' lines
-            // over its surface.
+            // The newly unavailable records should all belong to the new enums.
             let mut expected = lines_of(&real_generation.not_offered, module);
             expected.extend(not_offered.iter().cloned());
             assert_eq!(
@@ -2630,15 +2610,11 @@ mod tests {
                 "{module}"
             );
         }
-        assert_offers_are_appendable(&fake_generation);
+        assert_optional_additions_are_valid(&fake_generation);
     }
 
-    /// The synthetic-feature test's twin for a compiler that *deletes* a
-    /// feature: retiring rows (`docs/ast-versioning-plan.md`, D12) leaves
-    /// every facade output byte-identical, published or not. Against the
-    /// table with every retirement cleared, it checks the table as checked
-    /// in, `WhileBang` (whose `Kind` separates `v7` from `v8`) retired, and
-    /// every row retired at once.
+    /// Compare the output before and after retiring features. Try the actual
+    /// retirements, retiring `WhileBang` and retiring every feature at once.
     #[test]
     fn a_retired_feature_leaves_every_facade_byte_identical() {
         let checked_in = features::feature_table();
@@ -2692,8 +2668,8 @@ mod tests {
         );
     }
 
-    /// The lock of `module`'s distinct facade in `generation`.
-    fn resolved<'a>(generation: &'a Generation, module: &str) -> &'a Lock {
+    /// Returns the lock that defines this module's types, following an alias if needed.
+    fn resolved_lock<'a>(generation: &'a Generation, module: &str) -> &'a Lock {
         let lock = |module: &str| {
             &generation
                 .locks
@@ -2706,10 +2682,8 @@ mod tests {
         own.alias_of().map_or(own, lock)
     }
 
-    /// The facade generator refuses, naming it, a facade type or accessor the
-    /// union cannot back mechanically.
     #[test]
-    fn a_lock_the_union_cannot_back_is_refused() {
+    fn generation_names_the_accessor_whose_delegate_is_missing() {
         let rows = features::feature_table();
         let union = union();
         let version = versions()[5];
@@ -2743,10 +2717,10 @@ mod tests {
         );
     }
 
-    /// An accessor that returns a narrowed dispatch enum bare cannot drop an
-    /// out-of-surface value, so it needs a compat shim and the generator says so.
+    /// An accessor returning `Type` directly cannot use `None` for a node
+    /// that the facade doesn't recognise.
     #[test]
-    fn a_bare_narrowed_return_needs_a_shim() {
+    fn a_required_node_needs_a_conversion_that_always_succeeds() {
         let rows = features::feature_table();
         let mut union = union();
         union.lines.insert(Line::Accessor {
@@ -2759,9 +2733,9 @@ mod tests {
         let lock = derived_lock(&union, &rows, version.decimal);
         let errors = generate_facade(&version, &lock, &union, &[&version]).unwrap_err();
         assert!(
-            errors
-                .iter()
-                .any(|e| e.contains("ParenType::bare_inner") && e.contains("compat shim")),
+            errors.iter().any(
+                |e| e.contains("ParenType::bare_inner") && e.contains("handwritten conversion")
+            ),
             "{errors:#?}"
         );
     }

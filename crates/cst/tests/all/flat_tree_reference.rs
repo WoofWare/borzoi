@@ -116,6 +116,11 @@ fn check_element(p: &Pair, i: usize, depth: Depth) {
     assert_eq!(f.text_range(), r.text_range(), "{}: range", ctx());
     assert_eq!(f.index(), r.index(), "{}: index", ctx());
     assert_eq!(p.fo(f.parent()), p.ro(r.parent()), "{}: parent", ctx());
+    let root = match f {
+        NodeOrToken::Node(n) => n.tree_top(),
+        NodeOrToken::Token(t) => t.tree_top(),
+    };
+    assert_eq!(Some(&root), p.flat[0].as_node(), "{}: tree_top", ctx());
     if depth == Depth::Full {
         assert_eq!(f.to_string(), r.to_string(), "{}: Display", ctx());
         assert_eq!(
@@ -475,7 +480,7 @@ fn corpus_agrees_with_rowan() {
         crate::common::collect_fsharp_corpus_files(std::path::Path::new(&root)).expect("walk");
     let outcomes = borzoi_oracle_harness::par_map::par_map(files.len(), |i| {
         let path = &files[i];
-        let src = std::fs::read_to_string(path).ok()?;
+        let src = crate::common::read_utf8_corpus_source(path)?;
         let kind = if path.extension().is_some_and(|e| e == "fsi") {
             FileKind::Sig
         } else {

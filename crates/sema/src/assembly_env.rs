@@ -6828,9 +6828,11 @@ impl AssemblyEnv {
     /// The three outcomes:
     ///
     /// - exactly one candidate at `handle`'s own level, **static** and decidably
-    ///   present ⇒ [`StaticLookup::Resolved`];
+    ///   present, beside no base's member of the name
+    ///   (`own_static_is_the_whole_group`) ⇒ [`StaticLookup::Resolved`];
     /// - one or more own-level static candidates that do not meet that bar — an
-    ///   overload set, a metadata ambiguity, or an undecidable augmentation (whose
+    ///   overload set, a lone static beside a base's member of the name, a
+    ///   metadata ambiguity, or an undecidable augmentation (whose
     ///   name is *occupied*, we simply cannot say by what) ⇒ [`StaticLookup::Uncertain`];
     /// - no own-level static candidate, but the name is still reachable by FCS's
     ///   qualified lookup (`qualified_path_occupied` — for a *type*, the
@@ -6851,7 +6853,14 @@ impl AssemblyEnv {
             .map(|(i, m)| (i, self.presence_of(handle, m, Channel::Qualified)))
             .filter(|(_, p)| *p != Presence::Absent);
         match (candidates.next(), candidates.next()) {
-            (Some((idx, Presence::Present)), None) => StaticLookup::Resolved(MemberIndex::new(idx)),
+            (Some((idx, Presence::Present)), None) => {
+                let idx = MemberIndex::new(idx);
+                if self.own_static_is_the_whole_group(handle, idx, name) {
+                    StaticLookup::Resolved(idx)
+                } else {
+                    StaticLookup::Uncertain
+                }
+            }
             // Occupied, but not uniquely selectable (a second candidate) or not
             // decidable at all (`Presence::Uncertain`).
             (Some(_), _) => StaticLookup::Uncertain,
@@ -6860,6 +6869,64 @@ impl AssemblyEnv {
             (None, _) if self.qualified_path_occupied(handle, name) => StaticLookup::Uncertain,
             (None, _) => StaticLookup::Absent,
         }
+    }
+
+    /// Whether `idx`, the one public static named `name` that `handle` itself
+    /// declares, is all FCS's qualified lookup of `name` through `handle` can
+    /// find among the type's own members and its bases'. The extensions in
+    /// scope, which that lookup reaches too, are not asked here.
+    ///
+    /// It is, without asking how FCS merges or hides members across levels,
+    /// exactly when no base declares a member of the name at all, of any kind
+    /// and either membership kind (private ones aside, which no other assembly
+    /// sees), and every level could be read: the base chain is known to its
+    /// root, and no level dropped a member of the name it could not decode.
+    /// Hiding by signature, a property over a property and accessors are never
+    /// reasoned about: a base's member of the name declines the lookup.
+    ///
+    /// A **field** is the one member that stands alone beside its bases' members
+    /// of the name: `static_overload_grid` shows FCS binding the type's own
+    /// field at every depth it plants and beside every kind of member, in the
+    /// base and in a level between.
+    ///
+    /// A module's contents have no hierarchy FCS walks, so its own static is
+    /// always the whole answer. An interface's parents are not in its base
+    /// chain, so its own static is the whole answer only where it has none.
+    fn own_static_is_the_whole_group(
+        &self,
+        handle: EntityHandle,
+        idx: MemberIndex,
+        name: &str,
+    ) -> bool {
+        let entity = self.entity(handle);
+        if entity.kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle) {
+            return true;
+        }
+        if matches!(entity.members[idx.index()], Member::Field(_)) {
+            return true;
+        }
+        // An interface's parents are its `interfaces`, not a `base_type`, so
+        // `base_chain` would see nothing above it; and FCS's lookup in an
+        // interface also reaches `Object`'s members. So an interface's own
+        // static stands alone only where it has no parent interface at all
+        // and the name is none of `Object`'s.
+        if entity.kind == EntityKind::Interface {
+            return entity.interfaces.is_empty() && !is_object_method_name(name);
+        }
+        let chain = match self.base_chain(handle) {
+            BaseChain::Complete(c) => c,
+            BaseChain::ObjectCapped(c) if !is_object_method_name(name) => c,
+            BaseChain::ObjectCapped(_) | BaseChain::Incomplete => return false,
+        };
+        !chain
+            .iter()
+            .any(|&level| self.has_skipped_member(level, name))
+            && !chain.iter().skip(1).any(|&level| {
+                self.entity(level)
+                    .members
+                    .iter()
+                    .any(|m| member_name(m) == name && member_access(m) != Access::Private)
+            })
     }
 
     /// The uniquely-selectable public static named `name`, or `None` when the lookup
@@ -7714,6 +7781,61 @@ impl AssemblyEnv {
         // are ignored — they do not participate in this call shape, and a deeper
         // non-method is hidden by the owning level's method), **nearest level
         // first**.
+        //
+        // FCS merges the methods of the levels below the owning one only while
+        // each level it passes declares the name as methods: a level declaring
+        // it as anything else (a property, a field or an event) ends the merge,
+        // and the methods past it are not in FCS's group. So a level below the
+        // owning one that declares the name, other than as methods or
+        // privately, declines the group rather than merging past it
+        // (`static_overload_grid`'s middle-level cells). Methods of the other
+        // membership kind do not end the merge: FCS binds a base's static
+        // through a middle level whose only method of the name is an instance
+        // one (the grid's `_mimu` cells), and `Object.Equals(object)` stands
+        // beside the static `Equals(object, object)`.
+        if chain[start + 1..].iter().any(|&level| {
+            self.entity(level).members.iter().any(|m| {
+                member_name(m) == name
+                    && member_access(m) != Access::Private
+                    && !matches!(m, Member::Method(_))
+            })
+        }) {
+            return None;
+        }
+        // They do hide by signature, though: a middle level's instance `Tail()`
+        // hides a base's static `Tail()` from a static call (the grid's
+        // `C2m_smu_pub_mimu`). Rather than compare signatures, the group
+        // declines where a method of the name of the other membership kind, at
+        // the owning level or below it, has as many parameters as a public
+        // method of the wanted kind at a deeper level: a hiding signature has
+        // the same parameter count.
+        let mut hiding_arities: HashSet<usize> = HashSet::default();
+        for &level in &chain[start..] {
+            let methods = || {
+                self.entity(level).members.iter().filter_map(|m| match m {
+                    Member::Method(mm) if member_name(m) == name => {
+                        Some((m, mm.signature.parameters.len()))
+                    }
+                    _ => None,
+                })
+            };
+            // This level's wanted methods against the levels nearer than it,
+            // before its own of the other kind join them.
+            if methods().any(|(m, arity)| {
+                member_is_static(m) == want_static
+                    && member_is_public(m)
+                    && hiding_arities.contains(&arity)
+            }) {
+                return None;
+            }
+            hiding_arities.extend(
+                methods()
+                    .filter(|(m, _)| {
+                        member_is_static(m) != want_static && member_access(m) != Access::Private
+                    })
+                    .map(|(_, arity)| arity),
+            );
+        }
         let mut group: Vec<(EntityHandle, MemberIndex, &MethodLike)> = Vec::new();
         for &level in &chain[start..] {
             for (idx, m) in self.entity(level).members.iter().enumerate() {
@@ -7756,10 +7878,20 @@ impl AssemblyEnv {
                 Some(k) => k,
             };
             // Hidden only if a *different* (necessarily nearer, since we walk
-            // nearest-first) level already claimed this partial signature.
+            // nearest-first) level already claimed this partial signature. The
+            // key is read off IL, which erases units of measure, so two keys
+            // are the same F# signature only where both levels' member types
+            // keep their measures: `Tail (float<m>)` and `Tail (float<s>)` key
+            // alike and are two overloads. Where either may have lost one, the
+            // group declines rather than drop a member FCS may pick.
             if let Some(&claimed_level) = claimed.get(&key)
                 && claimed_level != level
             {
+                if !(self.member_types_keep_their_measures(claimed_level)
+                    && self.member_types_keep_their_measures(level))
+                {
+                    return None;
+                }
                 continue;
             }
             claimed.entry(key).or_insert(level);
@@ -8220,6 +8352,16 @@ fn member_is_static(member: &Member) -> bool {
         Member::Field(f) => f.is_static,
         Member::Property(p) => p.is_static,
         Member::Event(e) => e.is_static,
+    }
+}
+
+/// A member's accessibility, across the four member kinds.
+fn member_access(member: &Member) -> Access {
+    match member {
+        Member::Method(m) => m.access,
+        Member::Field(f) => f.access,
+        Member::Property(p) => p.access,
+        Member::Event(e) => e.access,
     }
 }
 

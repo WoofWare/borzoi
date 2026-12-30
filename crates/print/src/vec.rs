@@ -1,11 +1,13 @@
-//! Vectors with a length floor, for the places F#'s grammar has one.
+//! Some F# constructs require a minimum number of items. For example,
+//! a qualified name needs at least one identifier ([`Vec1`]) and a tuple
+//! needs at least two elements ([`Vec2`]).
 
 /// A vector with at least one element.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Vec1<T>(Vec<T>);
 
 impl<T> Vec1<T> {
-    /// `first` followed by `rest`.
+    /// Puts `first` before the elements of `rest`. Pass an empty `rest` for a single item.
     pub fn new(first: T, rest: Vec<T>) -> Self {
         let mut v = Vec::with_capacity(1 + rest.len());
         v.push(first);
@@ -13,7 +15,7 @@ impl<T> Vec1<T> {
         Vec1(v)
     }
 
-    /// `items`, or `None` if it is empty.
+    /// Wraps an existing vector. Returns `None` if it is empty.
     pub fn from_vec(items: Vec<T>) -> Option<Self> {
         if items.is_empty() {
             None
@@ -22,12 +24,12 @@ impl<T> Vec1<T> {
         }
     }
 
-    /// The elements, in order.
+    /// Borrows all the elements in order.
     pub fn as_slice(&self) -> &[T] {
         &self.0
     }
 
-    /// The elements, in order.
+    /// Returns the underlying vector without copying its elements.
     pub fn into_vec(self) -> Vec<T> {
         self.0
     }
@@ -38,7 +40,7 @@ impl<T> Vec1<T> {
 pub struct Vec2<T>(Vec<T>);
 
 impl<T> Vec2<T> {
-    /// `first`, then `second`, then `rest`.
+    /// Puts `first` and `second` before the elements of `rest`.
     pub fn new(first: T, second: T, rest: Vec<T>) -> Self {
         let mut v = Vec::with_capacity(2 + rest.len());
         v.push(first);
@@ -47,7 +49,7 @@ impl<T> Vec2<T> {
         Vec2(v)
     }
 
-    /// `items`, or `None` if it has fewer than two elements.
+    /// Wraps an existing vector. Returns `None` if it has fewer than two elements.
     pub fn from_vec(items: Vec<T>) -> Option<Self> {
         if items.len() < 2 {
             None
@@ -56,12 +58,12 @@ impl<T> Vec2<T> {
         }
     }
 
-    /// The elements, in order.
+    /// Borrows all the elements in order.
     pub fn as_slice(&self) -> &[T] {
         &self.0
     }
 
-    /// The elements, in order.
+    /// Returns the underlying vector without copying its elements.
     pub fn into_vec(self) -> Vec<T> {
         self.0
     }

@@ -233,6 +233,22 @@ fn check_positions(raw: &RawTokens<'_>) {
     }
 }
 
+/// [`check_positions`] over the bare lexer's stream of `source` and over its
+/// full-trivia table with the `#if` arms both active and inactive, and,
+/// for the hostile alphabet's conditionals, with `EDITING`, `COMPILED` and
+/// `INTERACTIVE` defined too.
+fn check_every_stream(source: &str) {
+    check_positions(&RawTokens::from_active(source, lex(source)));
+    let defined = ["X", "EDITING", "COMPILED", "INTERACTIVE"].map(str::to_owned);
+    for symbols in [
+        HashSet::new(),
+        HashSet::from(["X".to_string()]),
+        defined.into(),
+    ] {
+        check_positions(&lex_full_trivia(source, &symbols).tokens);
+    }
+}
+
 proptest::proptest! {
     /// For every token (including EOF), the cursor's computed `start`/`end`
     /// equal the independent reference oracle, over the bare lexer's stream
@@ -241,11 +257,34 @@ proptest::proptest! {
     /// regions, regardless of token kind or lex success.
     #[test]
     fn positions_match_reference_oracle(source in arb_source()) {
-        check_positions(&RawTokens::from_active(&source, lex(&source)));
-        for symbols in [HashSet::new(), HashSet::from(["X".to_string()])] {
-            check_positions(&lex_full_trivia(&source, &symbols).tokens);
-        }
+        check_every_stream(&source);
     }
+}
+
+/// [`positions_match_reference_oracle`] over hostile source text
+/// (`hostile::source`, the `position_source` census): a few fixed sources
+/// under every mutation, then [`arb_source`]'s, a mutation mixed into one in
+/// `hostile::RATE`.
+#[test]
+fn positions_match_the_oracle_over_hostile_source() {
+    use borzoi_oracle_harness::hostile::{coverage, source};
+    let census = coverage::open(file!(), "position_source", &[]);
+    let fixed = [
+        "",
+        "let x = 1\n",
+        "(* a\r\nb *) \"\"\"m\nl\"\"\" é😃\r\n#if X\nlet y =\n  1\n#endif\n",
+    ];
+    source::sweep(
+        census,
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+         lexfilter::position_tests::positions_match_the_oracle_over_hostile_source",
+        &fixed,
+        arb_source(),
+        |text| {
+            check_every_stream(text);
+            Ok("positions match")
+        },
+    );
 }
 
 /// Source strings built from lexable fragments, several of which embed

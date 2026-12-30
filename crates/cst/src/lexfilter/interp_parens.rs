@@ -2,14 +2,15 @@
 //! (dummy drop, OBLOCKBEGIN passthrough, CtxtVanilla push).
 
 use super::{
-    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, TokenContent, TokenTup, Virtual,
+    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, SwallowedKind, TokenContent, TokenTup,
+    Virtual,
 };
 use crate::lexer::TokenKind;
 
 impl<'a> Filter<'a> {
     /// Interpolated-string fill scopes, paren openers/closers, the dummy drop,
     /// the OBLOCKBEGIN passthrough, and the catch-all CtxtVanilla push.
-    pub(super) fn interp_and_paren(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn interp_and_paren(&mut self, &tt: &TokenTup) -> Step {
         // INTERP_STRING_BEGIN_PART (FCS LexFilter.fs:2280-2287, folded
         // into the same arm as TokenLExprParen/SIG). The fill body is a
         // fresh expression scope: push CtxtParen(InterpFill) *anchored at
@@ -221,7 +222,12 @@ impl<'a> Filter<'a> {
                 }
             }
             if swallowed {
-                self.last_real_end = tt.span.end;
+                let kind = if matches!(tt.token, TokenContent::Real(TokenKind::RParen)) {
+                    SwallowedKind::RParen
+                } else {
+                    SwallowedKind::RBrace
+                };
+                self.swallow(kind, &tt);
                 return Step::Restart;
             } else {
                 return Step::Emit(tt);
@@ -275,6 +281,6 @@ impl<'a> Filter<'a> {
             );
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }

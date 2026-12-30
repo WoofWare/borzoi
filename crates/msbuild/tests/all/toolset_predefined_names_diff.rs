@@ -29,20 +29,16 @@ use tempfile::TempDir;
 fn self_default_names() -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for file in common::sdk_chain::msbuild_files(&common::sdk_chain::sdk_dir()) {
-        let Ok(text) = borzoi_msbuild::observed::host_fs::read_to_string(&file) else {
-            continue;
-        };
-        let Ok(doc) = borzoi_msbuild::document::parse(&text) else {
-            continue;
-        };
+        let text = common::sdk_chain::read_sdk_file(&file);
+        let doc = common::sdk_chain::parse_sdk_file(&file, &text);
         for node in doc.descendants().filter(|n| n.is_element()) {
             let in_property_group = node
                 .parent_element()
-                .is_some_and(|p| p.tag_name().name() == "PropertyGroup");
+                .is_some_and(|p| borzoi_msbuild::document::element_name(p) == "PropertyGroup");
             let Some(condition) = borzoi_msbuild::document::attribute(node, "Condition") else {
                 continue;
             };
-            let name = node.tag_name().name();
+            let name = borzoi_msbuild::document::element_name(node);
             let condition: String = condition.chars().filter(|c| !c.is_whitespace()).collect();
             let gate = format!("'$({name})'==''");
             if in_property_group && condition.eq_ignore_ascii_case(&gate) {

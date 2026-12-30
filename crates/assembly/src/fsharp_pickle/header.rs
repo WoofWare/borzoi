@@ -1,7 +1,9 @@
-//! Decode the F# pickle phase-2 header.
+//! Read the header of an F# signature. The header contains the shared
+//! tables and an encoded copy of the declarations. The compiler calls the
+//! header phase 2 because it writes it after encoding the declarations.
 //!
-//! Wire format (from `unpickleObjWithDanglingCcus` at
-//! `dotnet/fsharp/src/Compiler/TypedTree/TypedTreePickle.fs:1037-1085`):
+//! The layout follows `unpickleObjWithDanglingCcus` in
+//! `TypedTreePickle.fs:1037-1085`.
 //!
 //! ```text
 //! phase-2 := ccu_refs           // u_array u_encoded_ccuref

@@ -1,59 +1,19 @@
-//! The one owner of source text (`docs/incremental-lsp-plan.md`, D1): the
-//! client's open buffers, and what every other source held on disk when the
-//! server last looked.
+//! Read source files as the editor sees them, including unsaved changes.
 //!
-//! **Generations.** The dispatch loop does its work for one message (or one
-//! step of a `workspace/diagnostic` sweep) in a **generation**, which it opens
-//! with [`Vfs::begin_generation`] and closes with [`Vfs::end_generation`]. The
-//! first read of a disk file in a generation `stat`s it; it re-reads the file
-//! only if the stamp moved, or if the stamp is racy (below). Every later read
-//! in that generation returns the same `Arc<str>` without touching the disk.
-//! So within a generation every read of a path returns the same text, and an
-//! unchanged file costs one `stat` per generation and keeps its allocation,
-//! which is what lets the parse cache and the cached folds compare texts by
-//! pointer.
+//! Use [`Vfs::request_text`] for a request about an open document and
+//! [`Vfs::text_of`] to load a source file by path. That keeps the request's line and
+//! column numbers in sync with the text used to resolve names.
 //!
-//! Outside a generation (the server's work before its loop starts, and code
-//! that drives the semantic layer directly, as unit tests do) nothing is
-//! remembered: every read reads the file.
-//!
-//! **Stamp, then read.** A read opens the file, stamps the open file
-//! (`fstat`), and only then reads it. A write that lands after the stamp moves
-//! the file's stamp, so the next generation re-reads it. Stamping after the
-//! read could record a new stamp beside old text, which nothing would ever
-//! re-read.
-//!
-//! **Racy stamps.** A filesystem's timestamps tick at its own granularity, so
-//! two same-size writes within one tick can leave the stamp unchanged. Git's
-//! racy-timestamp rule closes that hole: each stamp records the generation's
-//! time, and a stamp whose mtime or ctime lies within [`RACY_WINDOW`] of it is
-//! **racy**, and is re-read in every generation until one more than the window
-//! past it. Any write after a non-racy stamp was taken then carries a
-//! timestamp after the stamp's, provided the filesystem's granularity is at
-//! most the window and its timestamps come from the server's clock. The time
-//! is a value the shell passes to [`Vfs::begin_generation`], read before any
-//! stamp of the generation, so the rule can be tested with a generated clock.
-//!
-//! **Guarantee.** The first read of a path in a generation returns the buffer
-//! if the client has the file open, and otherwise what the disk held when the
-//! read stamped it. It holds on local filesystems whose timestamp granularity
-//! is at most [`RACY_WINDOW`] and which move `ctime` on every write (Linux's
-//! ext4, xfs, btrfs and tmpfs; APFS and HFS+; NTFS). It does not hold where
-//! timestamps come from another machine's clock (NFS or SMB with skew past the
-//! window), or where `ctime` is not maintained; there a watch event, which
-//! drops the entry ([`Vfs::hint`]), still covers a write.
-//!
-//! Every disk call is counted per generation ([`ReadCounts`]), and
-//! [`Vfs::end_generation`] sends the ended [`Generation`] to the log a caller
-//! attached ([`Vfs::log_generations`]) and emits it as the
-//! [`GENERATION_EVENT`] `tracing` event. The disk itself is a [`Disk`]: [`HostDisk`] in the server,
-//! and a model with a generated clock in the tests.
+//! Start each dispatch step with [`Vfs::begin_generation`] and finish it with
+//! [`Vfs::end_generation`] or [`Vfs::end_generation_with`]. Even when two requests
+//! arrive together, the file on disk can change between steps. A new generation
+//! lets the next step check the file again before using its cached contents.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::collections::hash_map;
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
@@ -62,6 +22,7 @@ use lsp_types::Uri;
 
 use borzoi_msbuild::observed::{Failure, TextDigest};
 
+use crate::named::{EntryId, Named};
 use crate::observed::{
     EnvCounts, EvaluationCounts, GENERATION_EVENT, Generation, HostDisk, ReadCounts,
 };
@@ -89,7 +50,7 @@ impl Nanos {
 /// use (FAT's).
 pub const RACY_WINDOW: Duration = Duration::from_secs(2);
 
-/// What identifies one version of a file without reading it.
+/// File metadata used to detect changes without reading the contents again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub dev: u64,
@@ -104,9 +65,8 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// Whether this stamp, taken at `taken`, could still be shared by a later
-    /// write: its mtime or ctime is within [`RACY_WINDOW`] of `taken`, or
-    /// after it, or it has no ctime.
+    /// Could another write share these timestamps? A recent modification, a future
+    /// timestamp or a missing change time makes the stamp unsafe to reuse on its own.
     pub fn is_racy(&self, taken: Nanos) -> bool {
         let window = RACY_WINDOW.as_nanos() as i128;
         let recent = |time: Nanos| time.0 + window >= taken.0;
@@ -121,6 +81,42 @@ pub trait Disk {
     /// Open `path`, stamp the open file, then read all of it: the stamp
     /// describes a version no newer than the bytes.
     fn read(&self, path: &Path) -> io::Result<(Stamp, Vec<u8>)>;
+    /// Whether the mount holding the device `dev` is known now: whether its
+    /// stamps show every change to a file (D1). `path` is one whose stamp had
+    /// that device. A device number can name another mount later, so the
+    /// answer is not to be kept past the event it is asked for.
+    ///
+    /// A disk that cannot say knows none.
+    fn mount_is_known(&self, _path: &Path, _dev: u64) -> bool {
+        false
+    }
+}
+
+/// Which of the mounts that cached answers rest on are known, as one watch
+/// event finds them: each is asked about once, for the first cache with an
+/// answer that rests on it. It is made for the event and goes with it, since a
+/// device number can name another mount later.
+#[derive(Debug, Default)]
+pub struct Mounts {
+    known: RefCell<HashMap<u64, bool>>,
+}
+
+impl Mounts {
+    /// Whether the mount holding `dev` is known ([`Disk::mount_is_known`]),
+    /// `path` being one whose stamp had that device. If `disk` is asked,
+    /// `count` counts it.
+    pub(crate) fn is_known(
+        &self,
+        disk: &impl Disk,
+        path: &Path,
+        dev: u64,
+        count: impl FnOnce(),
+    ) -> bool {
+        *self.known.borrow_mut().entry(dev).or_insert_with(|| {
+            count();
+            disk.mount_is_known(path, dev)
+        })
+    }
 }
 
 /// Where the shell takes each generation's time from.
@@ -173,12 +169,51 @@ enum DiskEntry {
     Failed(Failure),
 }
 
+/// What the disk held for one path, and what stands for its still holding
+/// it.
+#[derive(Debug)]
+struct Cached {
+    /// The key of the path read, lexically normalised: what a watch event's
+    /// paths are matched against ([`DiskCache::hint`]).
+    key: PathKey,
+    entry: DiskEntry,
+    confirmed: Confirmed,
+}
+
+/// When a [`DiskEntry`] was last known to be what the disk holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirmed {
+    /// In this generation: a later one confirms it by its stamp.
+    In(u64),
+    /// Not since a watch event that did not put it in doubt
+    /// ([`DiskCache::hint`]): the next read confirms it by its stamp, in any
+    /// generation.
+    ByStamp,
+    /// Not since a watch event that put it in doubt ([`DiskCache::event`],
+    /// [`DiskCache::hint`]): its stamp does not speak for it, and the file is
+    /// read again.
+    InDoubt,
+}
+
 impl DiskEntry {
-    fn text(&self) -> Option<Arc<str>> {
+    /// The text the file held, if it held one.
+    fn held(&self) -> Option<&Arc<str>> {
         match self {
-            DiskEntry::Present { text, .. } => text.as_ref().ok().cloned(),
+            DiskEntry::Present { text, .. } => text.as_ref().ok(),
             DiskEntry::Absent(_) | DiskEntry::Failed(_) => None,
         }
+    }
+
+    /// The file the path led to, if it led to one.
+    fn file(&self) -> Option<EntryId> {
+        match self {
+            DiskEntry::Present { stamp, .. } => Some(EntryId::of(stamp)),
+            DiskEntry::Absent(_) | DiskEntry::Failed(_) => None,
+        }
+    }
+
+    fn text(&self) -> Option<Arc<str>> {
+        self.held().cloned()
     }
 
     /// What a whole-file read of the bytes this entry saw answers, as
@@ -204,17 +239,15 @@ impl DiskEntry {
     }
 }
 
-/// What files held on disk when a generation last looked, each stamped, so a
-/// later generation confirms an unchanged file with one `stat` (see the
-/// module docs). The [`Vfs`] reads unopened sources through one; the
-/// [`crate::workspace::Workspace`] confirms what its evaluations read through
-/// another.
+/// Cached file contents and metadata. Reads within a dispatch step can
+/// share the work of checking whether a file has changed.
 #[derive(Debug)]
 pub struct DiskCache<D: Disk = HostDisk> {
     disk: D,
-    /// What each path read held, keyed by the spelling it was read under,
-    /// with the generation that last confirmed it.
-    entries: RefCell<HashMap<PathBuf, (DiskEntry, u64)>>,
+    /// What each path read held, keyed by the spelling it was read under: raw,
+    /// since `Path`'s equality ignores a trailing separator, which the kernel
+    /// does not.
+    entries: RefCell<HashMap<OsString, Cached>>,
     /// The latest generation's number. Generation 0 is the work done before
     /// the first one begins.
     generation: u64,
@@ -264,20 +297,32 @@ impl<D: Disk> DiskCache<D> {
             return answer(&self.read(path, Nanos(0), None));
         };
         let mut entries = self.entries.borrow_mut();
-        match entries.get_mut(path) {
-            Some((entry, checked)) => {
-                if *checked != self.generation {
-                    if let Some(fresh) = self.revalidate(path, now, entry) {
-                        *entry = fresh;
+        match entries.get_mut(path.as_os_str()) {
+            Some(cached) => {
+                let fresh = match cached.confirmed {
+                    Confirmed::In(generation) if generation == self.generation => None,
+                    Confirmed::In(_) | Confirmed::ByStamp => {
+                        self.revalidate(path, now, &cached.entry)
                     }
-                    *checked = self.generation;
+                    Confirmed::InDoubt => Some(self.read(path, now, cached.entry.held())),
+                };
+                if let Some(fresh) = fresh {
+                    cached.entry = fresh;
                 }
-                answer(entry)
+                cached.confirmed = Confirmed::In(self.generation);
+                answer(&cached.entry)
             }
             None => {
                 let entry = self.read(path, now, None);
                 let result = answer(&entry);
-                entries.insert(path.to_path_buf(), (entry, self.generation));
+                entries.insert(
+                    path.as_os_str().to_owned(),
+                    Cached {
+                        key: path_dedup_key(&lexically_normalize(path)),
+                        entry,
+                        confirmed: Confirmed::In(self.generation),
+                    },
+                );
                 result
             }
         }
@@ -309,10 +354,14 @@ impl<D: Disk> DiskCache<D> {
 
     /// `stat` `path`, counted.
     fn stat(&self, path: &Path) -> io::Result<Stamp> {
+        self.count_stat();
+        self.disk.stat(path)
+    }
+
+    fn count_stat(&self) {
         let mut counts = self.counts.get();
         counts.stats += 1;
         self.counts.set(counts);
-        self.disk.stat(path)
     }
 
     /// Read `path` (stamp, then read), counted, as an entry stamped at `now`.
@@ -349,19 +398,64 @@ impl<D: Disk> DiskCache<D> {
         }
     }
 
-    /// Forget what the disk held at every remembered spelling path-equal to
-    /// one of `paths`, so the next read re-reads it whatever its stamp says.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
-        let keys: std::collections::HashSet<PathKey> = paths
+    /// A watch event has arrived, whatever it names, if it can be read: put in
+    /// doubt every text of a file on a mount that is not known, as `mounts`
+    /// finds them, so its next read reads the file whatever its stamp says. A
+    /// path that led to no file, or to none that could be read, is on no mount
+    /// known of, and is asked about again.
+    pub fn event(&self, mounts: &Mounts) {
+        let mut entries = self.entries.borrow_mut();
+        // Each device is asked about by the least path to a file on it, by its
+        // bytes, so that an event makes the same calls whatever order a map has.
+        // A text in doubt already needs no asking for, and may never be read
+        // again: a file since deleted would have every event doubt its device.
+        let mut paths: BTreeMap<u64, &OsStr> = BTreeMap::new();
+        for (path, cached) in entries.iter() {
+            if let Some(file) = cached.entry.file()
+                && cached.confirmed != Confirmed::InDoubt
+            {
+                let path = path.as_os_str();
+                let least = paths.entry(file.dev()).or_insert(path);
+                *least = (*least).min(path);
+            }
+        }
+        let known: BTreeSet<u64> = paths
             .into_iter()
-            .map(|path| path_dedup_key(&lexically_normalize(path)))
+            .filter(|&(dev, path)| {
+                mounts.is_known(&self.disk, Path::new(path), dev, || self.count_stat())
+            })
+            .map(|(dev, _)| dev)
             .collect();
-        if keys.is_empty() {
+        for cached in entries.values_mut() {
+            match cached.entry.file() {
+                Some(file) if known.contains(&file.dev()) => {}
+                Some(_) => cached.confirmed = Confirmed::InDoubt,
+                None => {
+                    if let Confirmed::In(_) = cached.confirmed {
+                        cached.confirmed = Confirmed::ByStamp;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A watch event named `named`: put in doubt what the disk held at every
+    /// path that `named` matches ([`Named::may_move`]), so the next read of
+    /// each reads the file, even in the same generation and
+    /// whatever its stamp says. The next read of every other confirms it by
+    /// its stamp, in the same generation too: its file may be gone, or
+    /// another there.
+    pub fn hint(&self, named: &Named) {
+        if named.is_empty() {
             return;
         }
-        self.entries
-            .borrow_mut()
-            .retain(|spelling, _| !keys.contains(&path_dedup_key(&lexically_normalize(spelling))));
+        for cached in self.entries.borrow_mut().values_mut() {
+            if named.may_move(&cached.key, cached.entry.file()) {
+                cached.confirmed = Confirmed::InDoubt;
+            } else if let Confirmed::In(_) = cached.confirmed {
+                cached.confirmed = Confirmed::ByStamp;
+            }
+        }
     }
 
     /// Start a new generation at time `now`, with nothing observed yet. `now`
@@ -408,11 +502,7 @@ fn file_key(uri: &Uri) -> Option<PathKey> {
     Some(path_dedup_key(&lexically_normalize(&path)))
 }
 
-/// Which document a URI names, as far as its text goes: two `file:` URIs
-/// share a key exactly when their paths are path-equal, which is when
-/// [`Vfs::text_of`] reads one buffer for both, and any other URI is a key of
-/// its own. A text sync of one URI can change the text a request on another
-/// reads only if the two share a key.
+/// Identifies documents that can supply text for the same path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DocumentKey {
     /// A `file:` URI, by its lexically normalised path under the platform's
@@ -431,7 +521,7 @@ impl DocumentKey {
     }
 }
 
-/// The client's open buffers, and what every other source held on disk.
+/// The client's open documents and a cache of files read from disk.
 #[derive(Debug, Default)]
 pub struct Vfs<D: Disk = HostDisk> {
     /// The client's text for each open document, keyed by the URI it was
@@ -461,6 +551,7 @@ impl FromIterator<(Uri, String)> for Vfs {
 }
 
 impl Vfs {
+    /// Start with no open documents and read files from the host's filesystem.
     pub fn new() -> Self {
         Self::default()
     }
@@ -501,25 +592,19 @@ impl<D: Disk> Vfs<D> {
         Some(text)
     }
 
-    /// The client's text for `uri`, if it has the document open under exactly
-    /// that URI. It need not be the text a project fold reads for the path
-    /// ([`Self::text_of`]), so `crates/lsp/clippy.toml` bans it outside this
-    /// module: a reader that parses this text alone carries an `#[expect]`
-    /// saying so, and every other reader takes [`Self::request_text`].
+    /// Look up an open buffer by exact URI. Use [`Self::request_text`] for positions
+    /// in a request because another spelling of the same path can have a different
+    /// buffer.
     pub fn get(&self, uri: &Uri) -> Option<&Arc<str>> {
         self.buffers.get(uri)
     }
 
-    /// The text a request on `uri` reads: the buffer open under exactly
-    /// `uri`, provided it is also the text every project fold reads for its
-    /// path ([`Self::text_of`]). A request's positions count in the buffer of
-    /// the URI it names, and a handler looks them up in trees a fold parsed,
-    /// so the two must be one text.
+    /// Return the text for an open `uri` if it agrees with the text used to resolve
+    /// names. Return `None` if the URI isn't open or the two buffers differ.
     ///
-    /// `None` when nothing is open under `uri`, or when a path-equal
-    /// document opened earlier under another spelling holds another text
-    /// (`A.fs` and `a.fs` on a case-insensitive file system): no answer is
-    /// in both texts' coordinates, so the request declines (#754).
+    /// For instance, on a case-insensitive filesystem a client can open `A.fs` and
+    /// `a.fs` and edit only one. A position in that buffer could point at a different
+    /// name in the other one. Decline the request until the texts agree.
     pub fn request_text(&self, uri: &Uri) -> Option<Arc<str>> {
         let text = self.buffers.get(uri)?;
         let folded = file_key(uri)
@@ -548,15 +633,8 @@ impl<D: Disk> Vfs<D> {
         self.buffers.keys()
     }
 
-    /// The text of the file at `path`: the open buffer whose path is
-    /// path-equal to it, else the file on disk ([`Self::disk_text`]).
-    ///
-    /// Buffer lookup is by **platform path equality**, not by exact `Uri`
-    /// match: on case-insensitive filesystems (Windows, macOS) the client may
-    /// open `lib.fs` while the project lists `Lib.fs`, and the buffer must
-    /// still win over disk. It is the rule
-    /// [`crate::workspace::Workspace::owning_project`] uses, so an open buffer
-    /// that decides project ownership also supplies the text that is folded.
+    /// Read a source file, preferring an open buffer to disk. Compare paths using the
+    /// platform's case rules. If several open buffers match, use the first opened.
     pub fn text_of(&self, path: &Path) -> Option<Arc<str>> {
         if let Some(text) = self.path_buffer(path) {
             return Some(Arc::clone(text));
@@ -572,12 +650,9 @@ impl<D: Disk> Vfs<D> {
         self.buffer_paths.get(&key).and_then(|uris| uris.first())
     }
 
-    /// A document's current text: the buffer the client has open under
-    /// exactly `uri`, else its path's text on disk ([`Self::disk_text`]).
-    /// `None` for a non-`file:` URI that is not open, or an unreadable path.
-    ///
-    /// Like [`Self::get`], it need not be the text a fold reads for the path,
-    /// and `crates/lsp/clippy.toml` bans it outside this module.
+    /// Return the buffer open under this exact URI, falling back to disk for a local
+    /// file. Return `None` if neither is available. Use [`Self::text_of`] when
+    /// matching a project's source paths.
     pub fn document_text(&self, uri: &Uri) -> Option<Arc<str>> {
         if let Some(text) = self.buffers.get(uri) {
             return Some(Arc::clone(text));
@@ -586,20 +661,24 @@ impl<D: Disk> Vfs<D> {
         self.disk_text(&path)
     }
 
-    /// `path`'s text on disk without a leading byte-order mark, the document
-    /// a client would hold for it ([`crate::disk_text`]); `None` if it is
-    /// absent, unreadable or not UTF-8. Within a generation, the same answer
-    /// every time (see the module docs).
+    /// Read the file from disk and strip any leading byte-order mark. Return `None`
+    /// if it is missing, unreadable or invalid UTF-8. Repeated reads in one
+    /// generation share the answer.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.disk.disk_text(path)
     }
 
-    /// Watch events named `paths`: forget what the disk held at each, so the
-    /// next read re-reads it whatever its stamp says. That covers a write the
-    /// stamp cannot see (see the module docs). Every remembered spelling that
-    /// is path-equal to one of `paths` is forgotten.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
-        self.disk.hint(paths);
+    /// A watch event has arrived: put in doubt what the disk held on every
+    /// mount that is not known ([`DiskCache::event`]).
+    /// [`crate::workspace::Workspace::watch_event`] is what calls it.
+    pub(crate) fn event(&self, mounts: &Mounts) {
+        self.disk.event(mounts);
+    }
+
+    /// Check the paths named by a file watcher again, even if their metadata looks
+    /// unchanged.
+    pub fn hint(&self, named: &Named) {
+        self.disk.hint(named);
     }
 
     /// Start a new generation at time `now`, with nothing observed yet. `now`
@@ -609,12 +688,8 @@ impl<D: Disk> Vfs<D> {
         self.disk.begin_generation(now);
     }
 
-    /// Send every generation that ends from now on to `log`, replacing any
-    /// log attached before.
-    ///
-    /// The channel is unbounded, and the dispatch loop never waits on it: the
-    /// caller drains it, at one entry per message handled (and per sweep
-    /// step). A receiver that hangs up stops the logging.
+    /// Send a summary of each completed generation to `log`, replacing any previous
+    /// destination.
     pub fn log_generations(&mut self, log: Sender<Generation>) {
         self.log = Some(log);
     }

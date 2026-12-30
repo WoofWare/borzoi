@@ -1,15 +1,8 @@
-//! Differential test for the assembly reader.
+//! Compare the declarations Borzoi and F# Compiler Service read from a DLL.
 //!
-//! Phase 1 has no real backend on either side. The harness is exercised
-//! end-to-end by hand-building both inputs:
-//!
-//! - a `Vec<Entity>` standing in for what the Rust importer will produce
-//!   in phase 2;
-//! - the equivalent JSON, standing in for what `tools/fcs-dump` will
-//!   produce in phase 2.
-//!
-//! Both project to the same [`NormalisedAssembly`] tree, which is the
-//! contract the phase-2 work must keep.
+//! The MiniLib tests build C# and F# fixtures and compare Borzoi's results
+//! with `fcs-dump entities`. Smaller tests supply both the declarations
+//! and the expected JSON directly so we can check the comparison itself.
 
 use borzoi_assembly::test_support::{normalise_entities, parse_fcs_dump};
 use borzoi_assembly::{

@@ -1,22 +1,13 @@
-//! Differential: `String.IndexOf`, `LastIndexOf`, `StartsWith`, `EndsWith` and
-//! `Substring` against MSBuild's evaluator, certain-implies-exact.
+//! Compare string searches and `Substring` with MSBuild across SDKs and
+//! cultures. For example, in Czech, `ch` can count as one letter, so a
+//! search for `c` at the start of `chab` can fail. Borzoi doesn't know
+//! the build's culture and should only answer when that can't affect the
+//! result. See `crates/msbuild/AGENTS.md` for the exception for Thai.
 //!
-//! All but `Substring` compare by the build's culture, which the walk does not
-//! know: Czech reads `ch` as one letter, so there `'chab'.IndexOf('c')` is -1
-//! and `'chab'.StartsWith('c')` is false. The walk commits only where every
-//! culture agrees: on a search for one ASCII punctuation character other than
-//! `'`, found in ASCII text; and on a prefix or suffix of ASCII text unless it
-//! matches and ends inside what may be one letter ([`one_letter`]). Thai's
-//! searches ignore punctuation, and are out of domain
-//! (`crates/msbuild/AGENTS.md`). So each commit is held to the MSBuild of every
-//! SDK, and to MSBuild under the cultures of [`LOCALES`], which between them
-//! read letters, a `'` and a minus sign otherwise than the invariant culture.
-//!
-//! `Substring` takes positions: a literal of digits, or one `$(…)` that is an
-//! integer. A position out of range throws, and the walk declines.
-//!
-//! The Native AOT compiler's package names the OS it targets this way
-//! ([`TARGET_OS`]), and chooses the file it imports by it.
+//! `Substring` takes positions directly. Include both literal indices and
+//! integer-valued property expressions, with cases outside the string bounds.
+//! The Native AOT package uses these operations to select an OS-specific
+//! import.
 
 use crate::common;
 
@@ -222,7 +213,7 @@ impl Grader {
         };
         self.committed += 1;
         for (which, oracle) in &mut self.oracles {
-            let theirs = oracle.expand(&body, &props);
+            let theirs = oracle.expand_held(&body, &props);
             if theirs.as_deref() != Some(committed.as_str()) {
                 self.violations.push(format!(
                     "{call} of {text:?}: we commit {committed:?}, MSBuild ({which}) gives {theirs:?}"

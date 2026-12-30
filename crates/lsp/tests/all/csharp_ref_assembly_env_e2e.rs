@@ -69,12 +69,11 @@ fn assembly_env_includes_csharp_project_reference_types() {
         &workspace,
     );
 
-    assert!(
-        env.has_namespace(&["BundledE2E".to_string()]),
-        "expected the C# reference's `BundledE2E` namespace (via the sidecar) in \
-         the assembly env; env len = {}",
-        env.len()
-    );
+    let greeter = env
+        .lookup_type(&["BundledE2E".to_string()], "Greeter", 0)
+        .expect("the sidecar's BundledE2E.Greeter in the referencing assembly env");
+    let members = env.public_instance_member_names(greeter);
+    assert!(members.contains(&"Hello"), "Greeter members {members:?}");
 }
 
 /// C# references keep their event-driven invalidation
@@ -157,7 +156,7 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
     );
     std::fs::write(&source, edited).expect("rewrite Lib.cs");
     state.apply_watched_changes(
-        state.workspace.watch_event(),
+        state.workspace.watch_event(&state.docs),
         &[FileEvent {
             uri: Uri::from_file_path(&source).expect("an absolute path"),
             typ: FileChangeType::CHANGED,

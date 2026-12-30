@@ -1,53 +1,16 @@
-//! Read sets dated by when their reads began.
+//! Record when a computation starts reading its inputs. Start the observer before the
+//! first read so you can't miss a file watcher notification between the read and the
+//! timestamp.
 //!
-//! A check of a whole-file read is dated by how many watch events had
-//! reached the workspace's checker when the read was taken: an event since
-//! puts the read's stamp in doubt ([`crate::read_checks`]). A package a read
-//! lies in is trusted only if it was complete before then. A date later than
-//! a read would hide an event between the two, so the date is part of the read
-//! set: the functions of [`crate::workspace::Workspace`] that make checks of
-//! one (`env_checks`, `contents_checks`, `cache_checks`, `buffer_reads`) take a
-//! [`DatedReads`], and no date beside it. Pairing a set with a date taken after
-//! its reads does not compile (below).
+//! ```
+//! use borzoi::workspace::Workspace;
+//! let workspace = Workspace::default();
+//! let reads = workspace.reads_begin();
+//! borzoi_msbuild::observed::exists(reads.observer(), "/a".as_ref());
+//! workspace.cache_checks(&reads.finish().0);
+//! ```
 //!
-//! Where a set's date comes from:
-//!
-//! - [`ReadsBegan`] is a date, taken from a checker as of now
-//!   ([`ReadsBegan::now`]). Nothing makes one of another time but the earlier
-//!   of two.
-//! - [`DatedObserver`] is made from a date already taken
-//!   ([`ReadsBegan::observer`]), so what it asks the file system, it asks
-//!   since. A computation that reads on several threads makes one per thread
-//!   from one date, and joins them ([`DatedObserver::absorb`]).
-//! - [`DatedReads`] is what a dated observer recorded, or what an evaluation
-//!   run here read ([`ReadsBegan::evaluate`]): `borzoi-msbuild` knows no dates,
-//!   so an evaluation's own read set ([`ParsedProject::read_set`]) has none,
-//!   and gets one from the function that runs it. Two sets joined take the
-//!   earlier date.
-//! - A cached set is kept with checks of its reads (`CheckedReads`), and dated
-//!   again when they hold: a read that gets its recorded answer again is a read
-//!   made again.
-//!
-//! A reader nothing confirms names itself through
-//! [`crate::observed::Unobserved::msbuild_observer`], and its read set, being
-//! undated, can be made into no check; the crate's `clippy.toml` bans a bare
-//! [`Observer::new`], which would name no reader.
-//!
-//! That the date is right for the reads in the set also rests on these
-//! callers, which nothing here checks:
-//!
-//! - [`borzoi_msbuild::observed::read_opened_digest`] records the metadata its
-//!   caller took when it opened the file, which must be since the observer was
-//!   made. `PackageReader::read_below` opens the file itself, handed the
-//!   observer.
-//! - `CheckedReads::new` asserts that every read has a check, not what date the
-//!   checks were made as of, which must be the set's. `cached_or_evaluated`
-//!   makes them by `Evaluation::checks_and_exempt`, which uses it.
-//! - `CheckedReads::confirm` is told whether a watch event has arrived since
-//!   the exempt reads were last confirmed. `Workspace::validate` tells it what
-//!   `Workspace::note_structural_event` recorded.
-//!
-//! A read set does not pair with a date taken after its reads:
+//! An undated set of reads can't be paired with a timestamp taken later.
 //!
 //! ```compile_fail,E0308
 //! use borzoi::{observed::Unobserved, workspace::Workspace};
@@ -58,7 +21,7 @@
 //! workspace.cache_checks(&observer.finish().0);
 //! ```
 //!
-//! nor is an undated set joined to the observer a date came with:
+//! Nor can an observer absorb undated reads after the fact.
 //!
 //! ```compile_fail,E0596
 //! use borzoi::{observed::Unobserved, workspace::Workspace};
@@ -70,15 +33,23 @@
 //! workspace.cache_checks(&too_late.finish().0);
 //! ```
 //!
-//! Reading through that observer compiles:
+//! Use [`DatedReads::union`] to combine computations. This keeps the earlier start
+//! time. To read files on several threads, create one observer per thread from the
+//! same [`ReadsBegan`].
 //!
-//! ```
-//! use borzoi::workspace::Workspace;
-//! let workspace = Workspace::default();
-//! let reads = workspace.reads_begin();
-//! borzoi_msbuild::observed::exists(reads.observer(), "/a".as_ref());
-//! workspace.cache_checks(&reads.finish().0);
-//! ```
+//! # Caller responsibilities
+//!
+//! - Open a DLL after creating its observer.
+//!   [`borzoi_msbuild::observed::opened_for_cache`] relies on metadata from that open.
+//!   `PackageReader::open` does both in order.
+//! - Give `CheckedReads::new` checks made at the original start time. It checks
+//!   coverage only. `Evaluation::checks_and_exempt` supplies those checks for project
+//!   evaluation.
+//! - When calling `CheckedReads::confirm`, report any watcher notification since the
+//!   last confirmation of inputs normally exempt from checking. `Workspace::validate`
+//!   uses the events recorded by `Workspace::note_structural_event`.
+//! - DLLs served from the assembly cache can predate the observer.
+//!   `Workspace::contents_checks` treats those reads as preceding every notification.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -93,10 +64,7 @@ use crate::read_checks::{Check, Epoch, Probe, ReadChecks};
 use crate::sdk_discovery::SdkDiscovery;
 use crate::vfs::Nanos;
 
-/// When a computation's reads began: the open generation's time, or `None`
-/// between generations, by which a package it read is trusted only if it was
-/// complete before then; and how many watch events had reached the checker,
-/// after which an event puts each whole-file read's stamp in doubt.
+/// The generation time and watcher state when a computation started reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadsBegan {
     /// The [`ReadChecks`] whose events and generations it counts in.
@@ -199,7 +167,7 @@ impl ReadsBegan {
     }
 }
 
-/// An observer with the date its reads began by ([`ReadsBegan::observer`]).
+/// Records reads together with when the computation began.
 #[derive(Debug)]
 pub struct DatedObserver {
     /// A date taken before `observer` was made, or an earlier one where it
@@ -230,7 +198,7 @@ impl DatedObserver {
         self.joined.borrow_mut().push((reads.reads, counts));
     }
 
-    /// The read set, dated, and the counts.
+    /// Return the recorded reads, their start time and the number of observations.
     pub fn finish(self) -> (DatedReads, ReadCounts) {
         let Self {
             began,
@@ -249,7 +217,7 @@ impl DatedObserver {
     }
 }
 
-/// A read set, and the date checks of it are made as of.
+/// The reads a computation made and when it started making them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatedReads {
     reads: ReadSet,
@@ -271,7 +239,7 @@ impl DatedReads {
         self.began
     }
 
-    /// Both sets' reads as one ([`ReadSet::union`]), as of the earlier date.
+    /// Combine both sets of reads and keep the earlier start time.
     pub fn union(self, other: DatedReads) -> DatedReads {
         DatedReads {
             began: self.began.earlier(other.began),

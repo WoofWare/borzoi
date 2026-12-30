@@ -25,6 +25,17 @@ accessor-trace = []
 # the rowan reference differential (`tests/all/flat_tree_reference.rs`).
 # Test-only, on for this crate's own tests through the self-reference below.
 rowan-reference = ["dep:rowan"]
+# FCS's own parser tables (`parser::fsyacc`), checked in from the
+# FSharp.Compiler.Service package the differentials run against, to grade our
+# parser's recovery by. Test-only, on for this crate's own tests through the
+# self-reference below.
+fsyacc-reference = []
+# FsYacc's engine over the terminals FCS's parser reads
+# (`parser::fsyacc::engine`), and the tests that use it. Test-only, on for
+# this crate's own tests through the self-reference below; a revision without
+# the engine has no such feature, so `tools/cst-grid-base.sh` compiles those
+# tests out there.
+fsyacc-engine = ["fsyacc-reference"]
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -79,6 +90,8 @@ unstable-preview = []
 [dev-dependencies]
 borzoi-cst = { path = ".", features = [
     "accessor-trace",
+    "fsyacc-reference",
+    "fsyacc-engine",
     "rowan-reference",
     "token-reference",
     "walk-reference",
@@ -95,10 +108,24 @@ borzoi-cst = { path = ".", features = [
     "v11",
     "unstable-preview",
 ] }
+# What a source generator and its host say, held to its document, beside the two
+# wires it carries.
+borzoi-generator = { workspace = true, features = ["host", "test-support"] }
+# The generators it is run on, natively and as a module.
+borzoi-generator-fixture.workspace = true
+# What a generator is written with, and the first one written.
+borzoi-generator-author.workspace = true
+borzoi-remove-options.workspace = true
+# What reads the manifest of the files that a project generates.
+borzoi-generate.workspace = true
 borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.
 borzoi-print = { workspace = true, features = ["test-support"] }
+# The wire form of its trees, held to them and to its document beside it.
+borzoi-print-wire.workspace = true
+# The wire form of the facades' trees, held to the facades over the corpus.
+borzoi-syntax-wire = { workspace = true, features = ["write"] }
 # The feature table's parser, so `tests/all/language_features.rs` reads
 # `language-features.tsv` exactly as the generator does.
 borzoi-astgen.workspace = true
@@ -109,6 +136,10 @@ proptest.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 tempfile.workspace = true
+# Measure fuel independently of the generator host's budget.
+wasmi.workspace = true
+# The hand-written modules `generator::module` gives the host.
+wat.workspace = true
 # Parses `src/syntax/union.rs` and the consumers' sources for the accessor
 # coverage check (`tests/all/accessor_coverage.rs`).
 proc-macro2.workspace = true

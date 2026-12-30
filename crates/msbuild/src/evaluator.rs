@@ -1,57 +1,18 @@
-//! Two-pass evaluation of a parsed `.fsproj` XML tree, mirroring
-//! MSBuild's own pass ordering:
+//! Evaluate properties before items across the project and its imports.
 //!
-//!   1. **Property pass** — a document-order walk over the project body
-//!      and (in the with-imports variant) every followed import.
-//!      `<PropertyGroup>`s evaluate as encountered, so a property VALUE's
-//!      forward reference to a name defined later in the file reads empty
-//!      and emits [`DiagnosticKind::UndefinedProperty`]. Each
-//!      `<ItemGroup>` encountered is *deferred* — recorded, in encounter
-//!      order, for the second pass ([`State::defer_item_group`]).
-//!   2. **Item pass** ([`item_pass::replay_deferred_item_groups`]) — the
-//!      deferred groups evaluate against the now-final property table, so
-//!      an item's `Include`, `Condition`, and metadata see properties no
-//!      matter where in the import graph they were written. This matches
-//!      MSBuild, which finalises every property before evaluating any
-//!      item.
+//! For example, suppose a project uses `$(Dir)` in both a property value and
+//! a `Compile` item, then sets `Dir` later in the file. The earlier property
+//! sees the value at the point of assignment. The item sees the final value.
 //!
-//! `Condition` attributes are evaluated on every gated construct
-//! (`<ItemGroup>`, `<PropertyGroup>`, individual `<Compile>` items,
-//! individual property elements), each against the property table of its
-//! own pass. Conditions outside the supported subset surface as
-//! [`DiagnosticKind::UnsupportedCondition`] and treat the containing
-//! construct as **excluded** — plan D5's "never silently include"
-//! stance, since we can't tell whether the construct would have
-//! contributed any items. Conditions that we *can* evaluate but only
-//! by treating an unknown `$(Name)` reference as the empty string
-//! emit [`DiagnosticKind::UndefinedProperty`] for each such name, so
-//! the project is marked partial: our property map may be missing
-//! values MSBuild itself would have seen.
+//! [`walk`] reads only the project text. [`walk_with_imports`] follows each
+//! import at its position in the document, sharing the same [`State`] so that
+//! later properties can use earlier assignments. Both defer item groups with
+//! [`State::defer_item_group`]. Once the property pass finishes,
+//! [`item_pass::replay_deferred_item_groups`] evaluates the groups in order.
 //!
-//! Property values and item attributes have `$(Name)` substituted
-//! against a map seeded with caller globals and well-known MSBuild
-//! path properties, then extended by the project's own
-//! `<PropertyGroup>` writes.
-//!
-//! What the pure entry point still doesn't model: `<Import>`, `<Choose>`,
-//! glob expansion, item-list `@(...)` and metadata `%(...)` references.
-//! Each emits a [`Diagnostic`] and marks the project partial.
-//!
-//! ## Two entry points
-//!
-//! [`walk`] is the pure document-order walker reached from
-//! [`super::parse_fsproj`]: no IO, `<Import>` elements emit
-//! [`DiagnosticKind::UnresolvedImport`].
-//!
-//! [`walk_with_imports`] is the filesystem-touching variant reached from
-//! [`super::parse_fsproj_with_imports`]. It follows explicit `<Import>`
-//! (substituting `$(...)` in the path, resolving relative to the
-//! importing file, recursing depth-limited, with duplicate imports —
-//! cycles included — skipped exactly as MSBuild skips them), the SDK's
-//! own `Directory.Build.props` / `Directory.Build.targets` imports among
-//! them. Walked-imported files share the same [`State`] as the project
-//! body, so properties they define become visible to substitutions
-//! further down the project file.
+//! Evaluate each condition in the pass that processes the corresponding
+//! element. When a condition can't be decided, record which answers might
+//! change. Callers can then check the particular result they need.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -59,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
 
-use crate::document::attribute;
+use crate::document::{attribute, element_name, every_child, msbuild_children};
 use crate::{HiddenContent, HidingConstruct};
 
 use super::condition;
@@ -119,9 +80,8 @@ const MAX_IMPORT_DEPTH: usize = 64;
 #[cfg(any(test, feature = "test-support"))]
 const MSBUILD_TASKS_ASSEMBLY: &str = "Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
 
-/// Pure walker reachable from [`super::parse_fsproj`]: no IO, every
-/// `<Import>` element produces an [`DiagnosticKind::UnresolvedImport`]
-/// diagnostic and is *not* followed.
+/// Evaluate the entry file without accessing the file system. Report
+/// explicit imports as [`DiagnosticKind::UnresolvedImport`].
 pub fn walk(
     doc: &Document<'_>,
     project_path: &Path,
@@ -140,7 +100,7 @@ pub fn walk(
     project
 }
 
-/// [`walk`]'s walk, up to its publication.
+/// Collect the state of an in-memory evaluation before producing the result.
 fn pure_walk<'r>(
     doc: &Document<'_>,
     project_path: &Path,
@@ -188,25 +148,13 @@ fn pure_walk<'r>(
     state
 }
 
-/// With-imports walker reachable from [`super::parse_fsproj_with_imports`].
+/// Evaluate the entry project and its imports, including the entry files
+/// of any SDK the resolver can locate. A missing SDK leaves a diagnostic.
+/// The evaluator continues with the project body.
 ///
-/// The import graph is the document's own, as MSBuild's is. A root `Sdk`
-/// attribute imports the SDK's `Sdk.props` before the body and `Sdk.targets`
-/// after it; every other file arrives through an `<Import>` some file makes,
-/// under that import's own condition, at that import's position. All share
-/// one [`State`], so properties written by an earlier file are visible to
-/// substitutions in later ones, as in MSBuild's left-to-right evaluation.
-///
-/// `Directory.Build.props` and `.targets` arrive the same way: through the
-/// SDK's own imports in `Microsoft.Common.props` and `.targets`, so a project
-/// no SDK reaches gets neither. Where the walk cannot decide such an import
-/// point, the whole evaluation is uncertain from there, and the file is
-/// walked doubted ([`directory_build`]).
-///
-/// When the resolver does not know the SDK the walker emits
-/// [`DiagnosticKind::SdkNotFound`]; when `sdk_resolver` is `None`, the SDK
-/// attribute surfaces as [`DiagnosticKind::SdkResolverAbsent`], as in the
-/// pure walker. Either way the body is still walked.
+/// An SDK can import `Directory.Build.props` and `Directory.Build.targets`
+/// at different points in the evaluation. See [`directory_build`] for how
+/// to handle a path or condition we couldn't determine.
 #[allow(clippy::too_many_arguments)]
 pub fn walk_with_imports<'r>(
     doc: &Document<'_>,
@@ -258,7 +206,7 @@ pub fn walk_with_imports<'r>(
     }
 }
 
-/// [`walk_with_imports`]'s walk, up to its publication.
+/// Collect the state of an evaluation with imports before producing the result.
 #[allow(clippy::too_many_arguments)]
 fn walk_imported<'r>(
     doc: &Document<'_>,
@@ -431,11 +379,10 @@ fn walk_imported<'r>(
     state
 }
 
-/// [`walk_with_imports`]'s result.
+/// The evaluated project and any extra information requested by a test.
 pub struct Walked {
     pub project: ParsedProject,
-    /// The walk's answer to the caller's [`ReadProbe`], when it passed one.
-    /// Only the differential tests probe the walk.
+    /// Answers to the test's [`ReadProbe`], if it supplied one.
     #[cfg(any(test, feature = "test-support"))]
     pub reads: Option<EvaluationReads>,
 }
@@ -640,7 +587,7 @@ fn find_explicit_sdk_promotion(
     }
     let resolver = state.sdk_resolver?;
 
-    let mut element_children = root.children().filter(Node::is_element);
+    let mut element_children = msbuild_children(root);
     let first = element_children.next()?;
     let (props_node, sdk_name) = canonical_sdk_import(first, "Sdk.props")?;
     // Promotion needs the canonical entry points; a locator-style
@@ -656,7 +603,7 @@ fn find_explicit_sdk_promotion(
     // `props_node` and is a matching canonical `Sdk.targets`, promote
     // it. (A project with only `Sdk.props` and no `Sdk.targets` still
     // promotes the props import; targets stays unspliced.)
-    let last = root.children().rfind(Node::is_element)?;
+    let last = msbuild_children(root).rfind(Node::is_element)?;
     let targets_range = if last.range() == props_node.range() {
         // Only one element child total — `Sdk.props` itself. No
         // `Sdk.targets` to promote.
@@ -682,7 +629,7 @@ fn canonical_sdk_import<'a, 'input>(
     node: Node<'a, 'input>,
     expected_project: &str,
 ) -> Option<(Node<'a, 'input>, std::borrow::Cow<'a, str>)> {
-    if node.tag_name().name() != "Import" {
+    if element_name(node) != "Import" {
         return None;
     }
     if node.has_attribute("Condition") {
@@ -820,8 +767,8 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         let sdk = attribute(root, "Sdk")?;
         state.sdk_resolver.is_none().then(|| sdk.to_string())
     });
-    for child in root.children().filter(Node::is_element) {
-        if child.tag_name().name() == "Sdk" {
+    for child in msbuild_children(root) {
+        if element_name(child) == "Sdk" {
             let sdk = attribute(child, "Name").unwrap_or_default().to_string();
             unseen_sdk.get_or_insert_with(|| sdk.clone());
             state.push(
@@ -836,7 +783,7 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
             );
         }
     }
-    for child in root.children().filter(Node::is_element) {
+    for child in msbuild_children(root) {
         walk_top_level(child, current_file_dir, state);
     }
     // The unseen `Sdk.targets` runs after everything this document bound,
@@ -3324,13 +3271,13 @@ impl<'r> State<'r> {
             state.mark_skipped_write_stale(&name, cause);
             written.push(name);
         };
-        for child in branch.children().filter(Node::is_element) {
-            match child.tag_name().name() {
+        for child in msbuild_children(branch) {
+            match element_name(child) {
                 "PropertyGroup" if !self.ruled_out(child, current_file_dir) => {
                     // One at a time: a write may enable a later one's gate.
-                    for property in child.children().filter(Node::is_element) {
+                    for property in every_child(child).filter(Node::is_element) {
                         if property_child_could_write(property, self) {
-                            mark(self, property.tag_name().name().to_owned());
+                            mark(self, element_name(property).to_owned());
                         }
                     }
                 }
@@ -3358,9 +3305,8 @@ impl<'r> State<'r> {
     ) -> Vec<Node<'a, 'input>> {
         let entry_dir = self.entry_project_dir.clone();
         let mut branches = Vec::new();
-        let whens = choose
-            .children()
-            .filter(|child| child.is_element() && child.tag_name().name() == "When");
+        let whens = msbuild_children(choose)
+            .filter(|child| child.is_element() && element_name(*child) == "When");
         let mut count = 0;
         for (index, when) in whens.enumerate() {
             count = index + 1;
@@ -3382,9 +3328,8 @@ impl<'r> State<'r> {
         }
         if walked != Some(count) {
             branches.extend(
-                choose
-                    .children()
-                    .find(|child| child.is_element() && child.tag_name().name() == "Otherwise"),
+                msbuild_children(choose)
+                    .find(|child| child.is_element() && element_name(*child) == "Otherwise"),
             );
         }
         branches
@@ -3901,7 +3846,7 @@ impl<'r> State<'r> {
             && node
                 .attributes()
                 .all(|a| matches!(a.name(), "TaskName" | "AssemblyName" | "Condition"))
-            && !node.children().any(|c| c.is_element());
+            && !every_child(node).any(|c| c.is_element());
         if built_in {
             return;
         }
@@ -4050,7 +3995,7 @@ struct ThisFileFrame {
     saved: Vec<(&'static str, Escaped)>,
 }
 fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
-    match node.tag_name().name() {
+    match element_name(node) {
         // Items belong to a later evaluation pass than properties: MSBuild
         // finalises every property (across the whole import graph) before
         // evaluating any `<ItemGroup>`. Record the group; the item pass
@@ -4072,10 +4017,10 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // condition fires or not. Suppress diagnostics and skip
             // walking in that case — there's nothing the condition
             // could affect. (Empty groups trivially satisfy this.)
-            let all_protected = node.children().filter(Node::is_element).all(|c| {
+            let all_protected = every_child(node).filter(Node::is_element).all(|c| {
                 state
                     .protected
-                    .contains(&c.tag_name().name().to_ascii_lowercase())
+                    .contains(&element_name(c).to_ascii_lowercase())
             });
             if all_protected {
                 return;
@@ -4155,7 +4100,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                         state.enclosing_condition_stale = group_stale;
                     }
                     state.reach_doubted += usize::from(!gate_certain);
-                    for child in node.children().filter(Node::is_element) {
+                    for child in every_child(node).filter(Node::is_element) {
                         walk_property_child(
                             child,
                             sdk_group_condition_taint,
@@ -4185,9 +4130,9 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     // build, which then runs every write a child's own gate
                     // does not rule out.
                     if let Some(cause) = state.stale_gate_cause(node, gate_certain) {
-                        for child in node.children().filter(Node::is_element) {
+                        for child in every_child(node).filter(Node::is_element) {
                             if property_child_could_write(child, state) {
-                                state.mark_skipped_write_stale(child.tag_name().name(), &cause);
+                                state.mark_skipped_write_stale(element_name(child), &cause);
                             }
                         }
                     }
@@ -4249,13 +4194,13 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     // routes through `handle_import`.
                     directory_build::within_route(route_decided, state, |state| {
                         directory_build::within_followed_import(undecided, state, |state| {
-                            for child in node.children().filter(Node::is_element) {
-                                if child.tag_name().name() == "Import" {
+                            for child in msbuild_children(node) {
+                                if element_name(child) == "Import" {
                                     handle_import(child, current_file_dir, state);
                                 } else {
                                     state.push(
                                         DiagnosticKind::UnsupportedConstruct {
-                                            element: child.tag_name().name().to_string(),
+                                            element: element_name(child).to_string(),
                                         },
                                         child.range(),
                                     );
@@ -4270,11 +4215,8 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     // The imports the walk did not see may run, unless each
                     // one's own gate fails whatever the uncertain names hold.
                     if let Some(cause) = stale_gate {
-                        let any_may_run = node
-                            .children()
-                            .filter(|child| {
-                                child.is_element() && child.tag_name().name() == "Import"
-                            })
+                        let any_may_run = msbuild_children(node)
+                            .filter(|child| child.is_element() && element_name(*child) == "Import")
                             .any(|import| !state.ruled_out(import, current_file_dir));
                         if any_may_run {
                             state.latch_walk_opaque(
@@ -4304,14 +4246,14 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
             #[cfg(any(test, feature = "test-support"))]
-            if node.tag_name().name() == "Target" {
+            if element_name(node) == "Target" {
                 state.record_target_definition(node);
             } else {
                 state.record_using_task(node);
             }
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
-                    element: node.tag_name().name().to_string(),
+                    element: element_name(node).to_string(),
                 },
                 node.range(),
             );
@@ -4387,15 +4329,11 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         state.project_references_uncertain = true;
         return;
     }
-    let whens: Vec<Node<'_, '_>> = node
-        .children()
-        .filter(Node::is_element)
-        .filter(|c| c.tag_name().name() == "When")
+    let whens: Vec<Node<'_, '_>> = msbuild_children(node)
+        .filter(|c| element_name(*c) == "When")
         .collect();
-    let otherwise: Option<Node<'_, '_>> = node
-        .children()
-        .filter(Node::is_element)
-        .find(|c| c.tag_name().name() == "Otherwise");
+    let otherwise: Option<Node<'_, '_>> =
+        msbuild_children(node).find(|c| element_name(*c) == "Otherwise");
 
     // Mirror the `<PropertyGroup>` gate discipline while the `<When>`
     // conditions evaluate: a branch write to `DefineConstants` (or a CPM
@@ -4608,7 +4546,7 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     if state.enclosing_condition_stale.is_none() {
         state.enclosing_condition_stale = choice_stale;
     }
-    for child in branch.children().filter(Node::is_element) {
+    for child in msbuild_children(branch) {
         // `choose_shape_is_valid` guaranteed every branch child is a
         // `PropertyGroup`, `ItemGroup`, or nested `Choose`; each evaluates
         // exactly as if it appeared at the Choose's position.
@@ -4657,7 +4595,8 @@ fn choose_shape_is_valid(node: Node<'_, '_>) -> bool {
 const MAXIMUM_CHOOSE_NESTING: usize = 50;
 
 /// [`choose_shape_is_valid`] for a `<Choose>` with `nesting` `<Choose>`
-/// elements on its path within the file, itself included.
+/// elements on its path within the file, itself included. A prefixed child of
+/// the `<Choose>` or of a branch is not there ([`msbuild_children`]).
 fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
     if nesting > MAXIMUM_CHOOSE_NESTING {
         return false;
@@ -4674,8 +4613,8 @@ fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
     }
     let mut saw_when = false;
     let mut saw_otherwise = false;
-    for child in node.children().filter(Node::is_element) {
-        let branch = match child.tag_name().name() {
+    for child in msbuild_children(node) {
+        let branch = match element_name(child) {
             "When" => {
                 if saw_otherwise
                     || !attrs_ok(child, true)
@@ -4697,8 +4636,8 @@ fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
             }
             _ => return false,
         };
-        for grandchild in branch.children().filter(Node::is_element) {
-            match grandchild.tag_name().name() {
+        for grandchild in msbuild_children(branch) {
+            match element_name(grandchild) {
                 "PropertyGroup" | "ItemGroup" => {}
                 "Choose" => {
                     if !choose_shape_is_valid_at(grandchild, nesting + 1) {
@@ -4716,17 +4655,11 @@ fn choose_shape_is_valid_at(node: Node<'_, '_>, nesting: usize) -> bool {
 /// through nested `<Choose>` branches — satisfies `pred`. Used to decide
 /// whether a `<When>` gate is preprocessor- or package-affecting.
 fn choose_branch_writes(branch: Node<'_, '_>, pred: &dyn Fn(Node<'_, '_>) -> bool) -> bool {
-    branch
-        .children()
-        .filter(Node::is_element)
-        .any(|child| match child.tag_name().name() {
-            "PropertyGroup" => pred(child),
-            "Choose" => child
-                .children()
-                .filter(Node::is_element)
-                .any(|nested| choose_branch_writes(nested, pred)),
-            _ => false,
-        })
+    msbuild_children(branch).any(|child| match element_name(child) {
+        "PropertyGroup" => pred(child),
+        "Choose" => msbuild_children(child).any(|nested| choose_branch_writes(nested, pred)),
+        _ => false,
+    })
 }
 
 /// Whether `choose` is the F# SDK's write of `TRACE`
@@ -4747,9 +4680,9 @@ fn choose_branch_writes(branch: Node<'_, '_>, pred: &dyn Fn(Node<'_, '_>) -> boo
 fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
     /// The one child element of `node`, if it is a `name`.
     fn only_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
-        let mut children = node.children().filter(Node::is_element);
+        let mut children = every_child(node).filter(Node::is_element);
         let child = children.next()?;
-        (children.next().is_none() && child.tag_name().name() == name).then_some(child)
+        (children.next().is_none() && element_name(child) == name).then_some(child)
     }
     let writes = |branch: Node<'_, '_>, value: &str| {
         only_child(branch, "PropertyGroup")
@@ -4759,12 +4692,12 @@ fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
             .and_then(collect_element_text)
             .is_some_and(|text| text == value)
     };
-    let branches: Vec<Node<'_, '_>> = choose.children().filter(Node::is_element).collect();
+    let branches: Vec<Node<'_, '_>> = every_child(choose).filter(Node::is_element).collect();
     let [when, otherwise] = branches[..] else {
         return false;
     };
-    when.tag_name().name() == "When"
-        && otherwise.tag_name().name() == "Otherwise"
+    element_name(when) == "When"
+        && element_name(otherwise) == "Otherwise"
         && when.attributes().len() == 1
         && attribute(when, "Condition")
             .is_some_and(|condition| condition.trim() == "'$(DefineConstants)' == ''")
@@ -4786,15 +4719,15 @@ fn scan_undecided_choose_branch(
     state: &mut State<'_>,
     items: &mut item_pass::UndecidedChooseItems,
 ) {
-    for child in branch.children().filter(Node::is_element) {
-        match child.tag_name().name() {
+    for child in msbuild_children(branch) {
+        match element_name(child) {
             "PropertyGroup" => {
                 mark_property_group_children_provenance(child, unpinned_root, state);
             }
             "ItemGroup" => items.note_item_group(child),
             "Choose" => {
                 // A nested Choose's branches are all undecided too.
-                for nested in child.children().filter(Node::is_element) {
+                for nested in msbuild_children(child) {
                     scan_undecided_choose_branch(nested, unpinned_root, state, items);
                 }
             }
@@ -4813,7 +4746,7 @@ fn walk_property_child(
     inherited_unpinned_root: Option<&UnpinnedRoot>,
     state: &mut State<'_>,
 ) {
-    let name = node.tag_name().name().to_string();
+    let name = element_name(node).to_string();
     let lower = name.to_ascii_lowercase();
     if state.protected.contains(&lower) {
         // Reserved (well-known) or caller-supplied (extra_properties) name.
@@ -5209,10 +5142,9 @@ fn evaluate_property_group_condition(
     current_file_dir: &Path,
     state: &mut State<'_>,
 ) -> CondGate {
-    let written_names: Vec<String> = node
-        .children()
+    let written_names: Vec<String> = every_child(node)
         .filter(Node::is_element)
-        .map(|child| child.tag_name().name().to_string())
+        .map(|child| element_name(child).to_string())
         .collect();
     evaluate_condition_with_exemptions(node, current_file_dir, state, &written_names)
 }
@@ -5428,7 +5360,7 @@ fn evaluate_property_condition(node: Node<'_, '_>, state: &mut State<'_>) -> Con
     // The element's own name is default-fill exempt in its own condition
     // (`<X Condition="'$(X)' == ''">…`) — see
     // `evaluate_condition_with_exemptions`.
-    let self_name = [node.tag_name().name().to_string()];
+    let self_name = [element_name(node).to_string()];
     evaluate_condition_with_exemptions(node, &base_dir, state, &self_name)
 }
 
@@ -5922,7 +5854,7 @@ const IGNORE_OPT_OUTS: &str = "MSBUILDIGNORETREATASLOCALPROPERTY";
 /// The `<Import>` or `<ImportGroup>` at `node` as the construct its condition
 /// makes the walk doubt.
 fn gate_construct(node: Node<'_, '_>) -> HidingConstruct {
-    let mut tag = format!("<{}", node.tag_name().name());
+    let mut tag = format!("<{}", element_name(node));
     for name in ["Sdk", "Project", "Condition"] {
         if let Some(value) = attribute(node, name) {
             tag.push_str(&format!(" {name}=\"{value}\""));
@@ -6099,9 +6031,9 @@ fn reads_list_as_whole_fragments(value: &str) -> bool {
 /// treating the group's own condition as preprocessor-affecting (case-
 /// insensitive, matching MSBuild's property-name comparison).
 fn property_group_writes_define_constants(node: Node<'_, '_>) -> bool {
-    node.children()
+    every_child(node)
         .filter(Node::is_element)
-        .any(|c| c.tag_name().name().eq_ignore_ascii_case("DefineConstants"))
+        .any(|c| element_name(c).eq_ignore_ascii_case("DefineConstants"))
 }
 
 /// Whether a `<PropertyGroup>` writes a Central Package Management flag. A write
@@ -6110,9 +6042,9 @@ fn property_group_writes_define_constants(node: Node<'_, '_>) -> bool {
 /// package-affecting (case-insensitive, matching MSBuild's property-name
 /// comparison).
 fn property_group_writes_cpm_flag(node: Node<'_, '_>) -> bool {
-    node.children()
+    every_child(node)
         .filter(Node::is_element)
-        .any(|c| is_cpm_flag_property_name(c.tag_name().name()))
+        .any(|c| is_cpm_flag_property_name(element_name(c)))
 }
 
 fn is_cpm_flag_property_name(name: &str) -> bool {
@@ -6182,11 +6114,11 @@ fn mark_property_group_children_provenance(
     unpinned_root: Option<&UnpinnedRoot>,
     state: &mut State<'_>,
 ) {
-    for child in node.children().filter(Node::is_element) {
+    for child in every_child(node).filter(Node::is_element) {
         if !property_child_could_write(child, state) {
             continue;
         }
-        let name = child.tag_name().name();
+        let name = element_name(child);
         if state.protected.contains(&name.to_ascii_lowercase()) {
             continue;
         }

@@ -2327,7 +2327,9 @@ fn every_arm_in_every_context_is_certain_implies_exact() {
                 }
             }
             // What each cell claims of its access ([`Claim`]).
+            let overloads = std::cell::OnceCell::new();
             let line_of = |offset: usize| src[..offset].matches('\n').count() as u32 + 1;
+            let clean_at = |start| !dumps.errors.iter().any(|e| e.line == line_of(start));
             for (start, case) in &cases {
                 let abs = |(s, e): (usize, usize)| (start + s, start + e);
                 let cell = case.cell;
@@ -2338,7 +2340,37 @@ fn every_arm_in_every_context_is_certain_implies_exact() {
                     );
                     inferred.member_resolution_at(range)
                 });
-                let clean = !dumps.errors.iter().any(|e| e.line == line_of(*start));
+                let clean = clean_at(*start);
+                if clean
+                    && cell.arm == Arm::MethodOverloaded
+                    && let Some(res) = resolved_member
+                {
+                    let calls = overloads.get_or_init(|| {
+                        // FCS converts the whole file to enumerate calls. An
+                        // unsolved constraint in another cell can stop that
+                        // conversion. These bindings depend only on HEADER.
+                        // Blank their neighbours without moving any span.
+                        let mut isolated = src.clone();
+                        for (offset, row) in &cases {
+                            if row.cell.arm != Arm::MethodOverloaded || !clean_at(*offset) {
+                                let len = row.text.len();
+                                isolated.replace_range(*offset..offset + len, &" ".repeat(len));
+                            }
+                        }
+                        let path = fixture_file("alphabet_overloads", &isolated);
+                        let json = crate::common::invoke_fcs_dump("overloads", &path);
+                        let (calls, errors) =
+                            crate::common::parse_fcs_overloads_with_errors(&json, &isolated);
+                        assert!(errors.is_empty(), "FCS rejects isolated calls: {errors:?}");
+                        calls
+                    });
+                    crate::infer_member_access_diff::check_starts_with(
+                        env,
+                        res,
+                        abs(case.member.unwrap()),
+                        calls,
+                    );
+                }
                 match cell.arm.claim() {
                     Claim::Graded => {}
                     // Nothing at the access, however FCS fares.

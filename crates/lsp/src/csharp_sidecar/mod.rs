@@ -1,18 +1,11 @@
-//! Client for the C# project-reference sidecar.
+//! Ask a separate .NET process to build metadata for a referenced C# project.
 //!
-//! The sidecar is a separate managed (.NET) process the LSP spawns to load
-//! and bind C# `.csproj` files via Roslyn. This module supplies the Rust-side
-//! supervisor: spawn, handshake, request-response, shutdown. See
-//! `docs/completed/csharp-sidecar-plan.md` for the overall design.
+//! Start a [`SidecarHandle`], call [`SidecarHandle::build_metadata`] for each
+//! project, and finish with [`SidecarHandle::shutdown`]. Only build trusted projects.
+//! Loading a project can run its MSBuild targets, analyzers and source generators.
 //!
-//! Phase 4 carries `initialize`, `buildMetadata`, and `shutdown`. On the
-//! happy path `build_metadata` returns a [`BuildMetadataResult`] with the
-//! emitted DLL's absolute path, its 32-byte SHA-256 content hash, and a
-//! `from_cache` flag. The sidecar derives the cache key from the build's
-//! inputs (csproj bytes, source content, reference hashes, compilation
-//! options) and publishes DLLs at
-//! `<workspace>/obj/borzoi/csharp-sidecar/<prefix>/<hash>.dll`;
-//! identical inputs hit the cache on the second call.
+//! The result identifies a DLL under `obj/borzoi/csharp-sidecar/` in the workspace.
+//! The sidecar can reuse a DLL when all the build inputs match.
 
 mod error;
 mod process;

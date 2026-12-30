@@ -1,63 +1,19 @@
-//! ECMA-335 II.7.1.1 as a *metamorphic* property over the projector.
+//! Test how the reader handles .NET signature modifiers (ECMA-335 II.7.1.1).
 //!
-//! The custom-modifier rule is a statement about two projections of the same
-//! program, which makes it mechanically checkable against any real assembly
-//! without a single hand-written expectation:
+//! Each test reads an assembly twice, once as a baseline and once with an
+//! unknown modifier added to the decoded signatures. For example, if a
+//! property returns `int`, adding an optional modifier (`modopt`) should let
+//! you keep reading the property as an `int`. A required modifier (`modreq`)
+//! can change what that type means. The reader has to skip the declaration
+//! if it doesn't understand the modifier.
 //!
-//! > *An optional modifier may be ignored by a tool that does not understand
-//! > it; a required one must be understood.* (paraphrased)
+//! Use [`modopt_saturation_is_inert`] and [`unknown_modreq_saturation_refuses`]
+//! to check every position at once. Also test members and constraints
+//! separately. For example, skipping an entire type because of a modifier on
+//! its base type tells you nothing about how the reader handles its methods.
 //!
-//! Read as a transformation on a decoded image, that is two properties:
-//!
-//! * **P1 — an ignorable `modopt` is inert.** Decorate *every* node of *every*
-//!   signature in the image with a `modopt` naming a type the projector has
-//!   never heard of. The projection — the whole `Entity` tree and the whole
-//!   skip record, byte for byte — must be unchanged.
-//! * **P2 — an unrecognised `modreq` is fatal.** Do the same with a `modreq`.
-//!   Every member is now unprojectable, so *no* member may survive: a survivor
-//!   is a signature position that reached the model without passing through the
-//!   modifier policy at all.
-//!
-//! Why this shape. Custom-modifier support was *first* added as a
-//! `TypeSig::Modified` wrapper variant — a modifier as a node in front of the
-//! type — and a wrapper variant is the one kind of enum growth the compiler
-//! cannot police: every pre-existing `matches!(sig, TypeSig::ByRef(_))`
-//! head-shape guard stayed well-typed while silently changing meaning, because
-//! the byref it guarded against now hid one node down. Five such guards broke;
-//! four were found one at a time in review, the fifth by this probe.
-//!
-//! The encoding has since moved the run *beside* the type (`ModifiedType`, which
-//! is what ECMA-335's grammar says: `CustomMod* Type` is a prefix on a
-//! **position**), so that particular bug is now unrepresentable rather than
-//! merely detectable. These properties remain the check on everything the type
-//! cannot state: that the *policy* — drop an unrecognised `modopt` (P1), refuse
-//! an unrecognised `modreq` (P2) — is actually applied at **every** position the
-//! model consumes, including ones no compiler emits.
-//!
-//! **The corpus is part of the property.** A real assembly only exercises the
-//! guards a real compiler can provoke, and several of the projector's
-//! modifier-sensitive guards are *defensive*: they refuse shapes no compiler
-//! emits (a byref event type, a byref F# record field). Decorating a stock BCL
-//! would leave exactly those untested — which is how two of them were shipped
-//! broken and found by review. So the probe can pre-transform the image into a
-//! [`HostileShape`] first, and then assert P1 over *that*: the baseline refuses
-//! the shape, and the `modopt`-decorated image must refuse it identically. A
-//! guard that inspects the head of a signature without peeling accepts the
-//! decorated one, and P1 catches it. The transforms are model-level, so no
-//! metadata emitter can bottleneck what we can forge.
-//!
-//! Both probes decorate the *decoded* `TypeSig` rather than re-encoding a
-//! blob, so they need no metadata emitter — the corpus is whatever assemblies
-//! the caller already has (the fixtures, the reference pack, the shared
-//! runtime). Every decorated position is one the decoder itself can produce: a
-//! `CustomMod` run is accepted at the head of any `Type` (II.23.2.12 spells one
-//! out for `PTR`/`SZARRAY`; C++/CLI emits them inside generic arguments; and
-//! `reader::signature` accepts one wherever a `Type` starts), so a divergence
-//! here is a state some real or forged image can hand the projector, not a
-//! state that exists only in the test.
-//!
-//! Gated behind the `test-support` feature: it reaches into the reader's
-//! in-crate model, and no runtime consumer wants it.
+//! Inspect [`ProbeOutcome::findings`] for failures and the baseline counts
+//! to check that the assembly actually exercised the rule.
 
 use crate::reader::{
     CustomMod, Event, Field, GenericParam, Image, InterfaceMemberImpl, MemberRef, Method,
@@ -66,71 +22,44 @@ use crate::reader::{
 };
 use crate::{Ecma335Assembly, EcmaView, Entity, ImportError, Member};
 
-/// What one probe saw. `findings` is empty on success; each entry names a
-/// position and the way the projection moved, so a sweep over many assemblies
-/// can aggregate rather than panicking on the first one.
+/// Results of comparing one assembly before and after adding modifiers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOutcome {
-    /// Types kept by the *undecorated* projection (nested types included).
+    /// Types the reader kept before adding modifiers, including nested types.
     pub baseline_types: usize,
-    /// Members kept by the *undecorated* projection. A probe over an assembly
-    /// with no members proves nothing; callers assert this is non-zero.
+    /// Members the reader kept before adding modifiers. A test of member
+    /// signatures needs at least one.
     pub baseline_members: usize,
-    /// Refusals recorded by the **undecorated** projection: dropped types plus
-    /// skipped members.
-    ///
-    /// For a [`HostileShape`] this is the load-bearing number, and it is an
-    /// *absolute* expectation, not a metamorphic one. P1 says the two
-    /// projections agree — and two projections that both wrongly *accept* a
-    /// byref field agree perfectly. Invariance cannot see a guard that is gone;
-    /// only "the baseline refused this" can. (It did not, once: the byref
-    /// synthetic-field guard was deleted in a botched edit and every metamorphic
-    /// test still passed.)
+    /// Types and members the reader skipped before adding modifiers.
+    /// For a [`HostileShape`], check that the expected skips actually occurred.
+    /// A reader that accepted an invalid declaration both times would otherwise
+    /// pass the comparison.
     pub baseline_refusals: usize,
-    /// The decorated projection refused the *whole assembly* rather than
-    /// enumerating it.
-    ///
-    /// Only P2 can see this, and for P2 it is a **pass**: refusing outright is
-    /// the strongest possible way to not-ignore a `modreq`. It happens on
-    /// F#-kinded assemblies, where the decoration also lands on the
-    /// `FSharpInterfaceDataVersionAttribute` constructor — an assembly whose
-    /// F#-ness marker will not decode is deliberately refused rather than
-    /// mis-classified as C# (`Ecma335Assembly::fsharp_interface_data_version`),
-    /// and that stance is not something a synthetic input should be allowed to
-    /// erode. It does make P2 vacuous *for that assembly*: the member-level
-    /// survivor check has its teeth in the C# corpus (the reference pack), which
-    /// enumerates normally under the same decoration.
+    /// The reader rejected the entire assembly after the change. This is a
+    /// failure for an optional modifier. It's allowed for a required modifier,
+    /// but gives no information about how the reader handled individual members.
     pub refused_wholesale: bool,
-    /// Empty iff the property held.
+    /// Each entry explains one unexpected result. Empty if the probe found none.
     pub findings: Vec<String>,
 }
 
-/// A structural mutation applied to the decoded image *before* the modifier
-/// decoration, to reach the projector's defensive guards.
-///
-/// Each of these makes a signature into a shape the projector is supposed to
-/// refuse. Refusing it is not what is being tested here — the fail-loud tests
-/// own that. What is being tested is that the refusal is *stable under an
-/// ignorable modifier*: a guard written as `matches!(sig, TypeSig::ByRef(_))`
-/// stops firing the moment a modifier sits in front of the byref, and the
-/// member it was supposed to refuse gets projected instead.
+/// A change to make before adding an optional modifier. For example, a
+/// by-reference field should be rejected both with and without the modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostileShape {
-    /// The image as it came off disk.
+    /// Use the original signatures.
     None,
-    /// Every event's delegate type becomes `T&`. Guards `project_event`.
+    /// Make every event's delegate type a by-reference type.
     ByRefEventTypes,
-    /// Every field's type becomes `T&`. Guards the field projection (and, on an
-    /// F#-kinded image, the byref check in the F# overlay).
+    /// Make every field a by-reference field.
     ByRefFieldTypes,
-    /// Every property's type becomes `T&`. Guards `project_property` and — on an
-    /// F#-kinded image, where a record/exception logical field *is* a property
-    /// carrying the field flag — `property_as_synthetic_field`.
+    /// Make every property return by reference. This also tests F# record
+    /// and exception fields that the compiler represents as properties.
     ByRefPropertyTypes,
 }
 
 impl HostileShape {
-    /// Every shape, for a caller that wants to sweep them all.
+    /// All four cases, including the original signatures.
     pub const ALL: [HostileShape; 4] = [
         HostileShape::None,
         HostileShape::ByRefEventTypes,
@@ -170,21 +99,16 @@ enum Scope {
     Constraints,
 }
 
-/// **P1**: decorating every signature node with an unrecognised `modopt` must
-/// not move the projection, beyond each decorated method, property and event
-/// recording that it dropped one (`drops_optional_modifier`, #339).
-///
-/// The modifier names a type the projector has no policy for, which is the
-/// whole point: II.7.1.1 licenses dropping exactly those.
+/// Add an unknown optional modifier to every signature position. Check
+/// that the same declarations and omissions come back and that methods,
+/// properties and events record the discarded modifier.
 pub fn modopt_saturation_is_inert(bytes: &[u8]) -> Result<ProbeOutcome, ImportError> {
     modopt_saturation_is_inert_on(bytes, HostileShape::None)
 }
 
-/// **P1**, over an image first mutated into `shape` — see [`HostileShape`].
-///
-/// The comparison is still baseline-vs-decorated *of the mutated image*, so the
-/// (usually refusing) projection of the hostile shape is the expectation. This
-/// needs no oracle: the image is its own control.
+/// Run [`modopt_saturation_is_inert`] after applying `shape` to both copies
+/// of the assembly. This lets you check that adding an optional modifier
+/// can't make an invalid declaration look valid.
 pub fn modopt_saturation_is_inert_on(
     bytes: &[u8],
     shape: HostileShape,
@@ -192,40 +116,40 @@ pub fn modopt_saturation_is_inert_on(
     probe(bytes, false, shape, Scope::Everything)
 }
 
-/// **P2**: decorating every signature node with an unrecognised `modreq` must
-/// leave no member standing.
-///
-/// A member that survives has a signature position the projector consumed
-/// without applying the modifier policy to it — the modifier was silently
-/// dropped, and a `modreq` may not be. (`volatile`, a read-only ref, or a
-/// C++/CLI calling-convention marker would then be invisible in the model.)
+/// Add an unknown required modifier throughout the assembly. Report any
+/// members or types that still use a signature with that modifier.
 pub fn unknown_modreq_saturation_refuses(bytes: &[u8]) -> Result<ProbeOutcome, ImportError> {
     probe(bytes, true, HostileShape::None, Scope::Everything)
 }
 
-/// **P2, targeted at generic-parameter constraints**: an unrecognised `modreq`
-/// on a *constraint* must refuse whatever declares it — the type, for a
-/// type-level typar; the method, for a method-level one.
-///
-/// Nothing else is decorated, so nothing else can drop the type first. Without
-/// this, a constraint path that consumes the `unmanaged` marker and discards an
-/// unrecognised `modreq` alongside it passes the saturating probe untouched
-/// (verified: it does).
+/// Add an unknown required modifier only to generic parameter constraints.
+/// A constraint on a type parameter should rule out the type. A constraint
+/// on a method's own parameter should rule out the method.
 pub fn unknown_modreq_on_constraints_refuses(bytes: &[u8]) -> Result<ProbeOutcome, ImportError> {
     probe(bytes, true, HostileShape::None, Scope::Constraints)
 }
 
-/// **P2, targeted at member signatures**: an unrecognised `modreq` on a field,
-/// property, event, return, or parameter type must refuse that member — with the
-/// enclosing type's own signatures left undecorated, so the type projects and
-/// cannot mask the member paths.
-///
-/// This is where the survivor check has its teeth. Under whole-image saturation a
-/// decorated `extends` refuses nearly every concrete type up front, and "no
-/// member survived" would hold even if every member path silently ignored the
-/// modifier.
+/// Add an unknown required modifier to member signatures only. Report
+/// any members the reader still accepts. Leaving the enclosing type alone
+/// gives the reader a chance to check each member.
 pub fn unknown_modreq_on_members_refuses(bytes: &[u8]) -> Result<ProbeOutcome, ImportError> {
     probe(bytes, true, HostileShape::None, Scope::Members)
+}
+
+/// Add an unknown required modifier to the generic parameter constraints
+/// in `assembly`. Use this to check individual declarations. For example,
+/// call [`EcmaView::enumerate_type_defs_with_skips`] afterwards to check
+/// which types the reader kept and why it skipped the others.
+pub fn decorate_constraints(assembly: &mut Ecma335Assembly) {
+    decorate(assembly, true, Scope::Constraints);
+}
+
+fn decorate(assembly: &mut Ecma335Assembly, required: bool, scope: Scope) {
+    let modifier = CustomMod {
+        required,
+        modifier: unrecognised_modifier(assembly),
+    };
+    decorate_image(assembly.image_mut(), modifier, scope);
 }
 
 fn probe(
@@ -241,21 +165,17 @@ fn probe(
     let baseline_members = count_members(&baseline);
     let baseline_refusals = baseline_skips.dropped_types.len() + count_member_skips(&baseline);
 
-    let modifier = CustomMod {
-        required,
-        modifier: unrecognised_modifier(&baseline_asm),
-    };
     let mut decorated_asm = baseline_asm.clone();
-    decorate_image(decorated_asm.image_mut(), modifier, scope);
+    decorate(&mut decorated_asm, required, scope);
 
     let mut findings = Vec::new();
     let mut refused_wholesale = false;
     match decorated_asm.enumerate_type_defs_with_skips() {
         Err(e) => {
             refused_wholesale = true;
-            // Under P1 this is a divergence — an ignorable modifier sank the
-            // assembly. Under P2 it is the refusal the property demands (see
-            // `ProbeOutcome::refused_wholesale`).
+            // Only a required modifier can justify rejecting the assembly.
+            // For example, it can prevent us from reading the constructor
+            // of the attribute that identifies an F# assembly.
             if !required {
                 findings.push(format!("decorated enumeration failed outright: {e}"));
             }
@@ -372,6 +292,8 @@ fn decorate_image(image: &mut Image, modifier: CustomMod, scope: Scope) {
         // Name-only rows (namespace/name/target-assembly strings): no
         // signature to decorate.
         type_forwarders: _,
+        // A count, not a signature.
+        charged_bytes: _,
     } = image;
     if scope == Scope::Constraints {
         for td in type_defs {
@@ -606,13 +528,7 @@ fn decorate_result(sig: &mut Result<ModifiedType, SigError>, modifier: CustomMod
     }
 }
 
-/// Push `modifier` onto this position's run *and* onto every position under it.
-///
-/// Under the old encoding this had to wrap each node in a `Modified` layer, and
-/// the whole point of the probe was that such a layer hides the node's head from
-/// a guard. It cannot any more — which is exactly why this is still worth
-/// running: it now checks that the *policy* (drop a `modopt`, refuse a `modreq`)
-/// is applied at every position, rather than that the guards peel.
+/// Add the modifier at this position and every position nested within it.
 fn decorate_position(mt: &mut ModifiedType, modifier: CustomMod) {
     mt.mods.insert(0, modifier);
     match &mut mt.ty {

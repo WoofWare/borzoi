@@ -32,22 +32,29 @@
 
 set -euo pipefail
 
-# Each filter maps to one or more path prefixes. A changed file belongs to a
-# filter when it equals a prefix or lies under it (prefix + "/"). These mirror
-# the globs the dorny config used; keep them in lockstep with the per-job gates
-# in ci.yml.
+# Each filter maps to one or more path prefixes. Keep them in lockstep with
+# the per-job gates in ci.yml.
 filter_prefixes() {
   case "$1" in
     # crates/print's correctness oracle is in crates/cst's tests, which grade
-    # it against FCS, so the printer lives under cst's filter.
-    cst)       echo "crates/cst crates/print" ;;
+    # it against FCS, so the printer lives under cst's filter. So does the wire
+    # form of its trees, whose tests are over that oracle's generator and read
+    # the format's document. The wire form of crates/cst's facades is tested
+    # beside them.
+    cst)       echo "crates/cst crates/print crates/print-wire docs/print-wire.md crates/syntax-wire docs/syntax-wire.md" ;;
+    # Doggerel consumes the parser and printer. Its tests and their hostile
+    # censuses live under crates/cst but only need the generator gate.
+    generator) echo "crates/generator docs/generator-protocol.md docs/generator-manifest.md crates/cst/tests/all/generator crates/cst/tests/manifests/hostile/generate_command.txt crates/cst/tests/manifests/hostile/generate_step.txt" ;;
     # The condition/property oracle and the workload oracle exist solely for
     # crates/msbuild's differential tests, so they live under its filter
     # (mirrors nuget). crates/msbuild's corpus differential and its restore
     # cone census read NuGet's settings and write its restore graph through
     # crates/nuget, so that crate is in this filter as well as nuget's.
     msbuild)   echo "crates/msbuild tools/msbuild-condition-oracle tools/workload-oracle crates/nuget" ;;
-    assembly)  echo "crates/assembly" ;;
+    # crates/assembly's `pdb_build_documents` reads fsc's arguments through
+    # the condition oracle, so the oracle is under this filter as well as
+    # msbuild's.
+    assembly)  echo "crates/assembly tools/msbuild-condition-oracle" ;;
     # The inheritdoc oracle exists solely for crates/lsp's differential
     # tests, so both live under one filter (mirrors nuget). crates/lsp's
     # restore-graph fixtures grade crates/nuget's dgspec resolver against the
@@ -77,23 +84,32 @@ filter_prefixes() {
   esac
 }
 
-FILTERS="cst msbuild assembly lsp sema nuget astgen stats fcs sidecar workspace"
+FILTERS="cst generator msbuild assembly lsp sema nuget astgen stats fcs sidecar workspace"
+
+matches_prefix() { # path space-separated-prefixes
+  local prefix
+  for prefix in $2; do
+    if [[ "$1" == "$prefix" || "$1" == "$prefix"/* ]]; then return 0; fi
+  done
+  return 1
+}
 
 # Read a changed-file list on stdin; print "name=true|false" per filter.
 classify() {
-  local changed name prefix line matched
+  local changed name prefixes line matched generator
   changed="$(cat)"
+  generator="$(filter_prefixes generator)"
   for name in $FILTERS; do
+    prefixes="$(filter_prefixes "$name")"
     matched=false
     while IFS= read -r line; do
       [[ -n "$line" ]] || continue
-      for prefix in $(filter_prefixes "$name"); do
-        if [[ "$line" == "$prefix" || "$line" == "$prefix"/* ]]; then
-          matched=true
-          break
-        fi
-      done
-      if [[ "$matched" == true ]]; then break; fi
+      # Exclude only this path. A second path in the diff can still select cst.
+      if [[ "$name" == cst ]] && matches_prefix "$line" "$generator"; then continue; fi
+      if matches_prefix "$line" "$prefixes"; then
+        matched=true
+        break
+      fi
     done <<<"$changed"
     printf '%s=%s\n' "$name" "$matched"
   done

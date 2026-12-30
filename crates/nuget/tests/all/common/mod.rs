@@ -1,6 +1,6 @@
-//! The shared pieces of the differential tests: the `nuget-oracle` driver
-//! (which lives in [`borzoi_oracle_harness::nuget_oracle`], since the LSP's
-//! restore-graph oracle drives it too) and deterministic input generation.
+//! Generate reproducible inputs and ask the SDK's NuGet libraries how they
+//! interpret each one. See [`borzoi_oracle_harness::nuget_oracle`] for the
+//! shared driver.
 
 #![allow(dead_code)] // each importer uses a different subset.
 
@@ -8,11 +8,71 @@ pub use borzoi_oracle_harness::nuget_oracle::{EnvironmentChange, Oracle, sdk_dir
 
 pub mod host_fs;
 
-/// While held, a panic on this thread is followed by how to replay the
-/// fresh-seed soak that held it: the environment that fixes its seed and
-/// volume. A failure deep in a soak (an assertion, or the oracle wedging)
-/// then names the seed beside it, not only in the line the soak printed
-/// when it began.
+/// Count how often NuGet accepts or rejects a candidate framework for a
+/// project. Each pair needs its own compatibility check.
+#[derive(Default)]
+pub struct CompatibilityChecks {
+    compatible: usize,
+    incompatible: usize,
+}
+
+impl CompatibilityChecks {
+    /// Ask NuGet whether a project targeting `project` can use a library
+    /// targeting `candidate`. Panic if NuGet gives no answer.
+    pub fn ask(&mut self, oracle: &mut Oracle, project: &str, candidate: &str) -> bool {
+        let reply = oracle.request(&serde_json::json!({
+            "op": "isCompatible", "project": project, "candidate": candidate,
+        }));
+        self.record(project, candidate, &reply)
+    }
+
+    fn record(&mut self, project: &str, candidate: &str, reply: &serde_json::Value) -> bool {
+        let (Some(true), Some(compatible)) = (reply["ok"].as_bool(), reply["compatible"].as_bool())
+        else {
+            panic!("isCompatible({project:?}, {candidate:?}) gave no verdict: {reply}");
+        };
+        if compatible {
+            self.compatible += 1;
+        } else {
+            self.incompatible += 1;
+        }
+        compatible
+    }
+
+    /// Check that NuGet answered all `expected` queries. For 1,000 or more
+    /// queries, also check that each answer occurred more than 1% of the time.
+    pub fn assert_coverage(self, expected: usize) {
+        let Self {
+            compatible,
+            incompatible,
+        } = self;
+        assert!(expected > 0, "no compatibility pairs");
+        assert_eq!(compatible + incompatible, expected, "compatibility replies");
+        eprintln!("compatibility: {compatible} compatible, {incompatible} incompatible");
+        // A deliberately shortened replay may draw just one pair. Require a
+        // distribution only at volumes where both outcomes are routine.
+        if expected < 1_000 {
+            return;
+        }
+        assert!(
+            compatible > expected / 100 && incompatible > expected / 100,
+            "degenerate compatibility sample: {compatible} compatible, {incompatible} incompatible"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "gave no verdict")]
+fn compatibility_rejects_an_oracle_that_refuses_every_pair() {
+    let mut checks = CompatibilityChecks::default();
+    for candidate in ["net8.0", "net9.0"] {
+        checks.record("net8.0", candidate, &serde_json::json!({"ok": false}));
+    }
+}
+
+/// Keep this guard alive for the duration of a randomised test. If the
+/// thread panics, it prints the environment settings needed to repeat
+/// the run, including the seed and number of cases.
 pub struct ReplayOnPanic(pub String);
 
 impl Drop for ReplayOnPanic {
@@ -27,12 +87,11 @@ impl Drop for ReplayOnPanic {
 // Deterministic input generation (shared by the differential tests)
 // ============================================================================
 
-/// SplitMix64: tiny, deterministic, good-enough mixing for input generation.
-/// Fixed seeds keep every differential run identical, so a failure
-/// reproduces exactly; the *random* exploration lives in the proptest files.
+/// Generate the same sequence of inputs each time you use the same seed.
 pub struct SplitMix64(pub u64);
 
 impl SplitMix64 {
+    /// Generate the next 64-bit value.
     pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
         let mut z = self.0;
@@ -41,16 +100,18 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
+    /// Pick an integer from `0..n`. Supply a positive `n`.
     pub fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
+    /// Choose an element of a nonempty slice.
     pub fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[self.below(xs.len())]
     }
 }
 
-/// Structured-ish version strings biased towards NuGet's fiddly corners.
+/// Generate version strings, including unusual spellings and invalid inputs.
 pub fn gen_version_string(rng: &mut SplitMix64) -> String {
     const NUMS: &[&str] = &[
         "0",
@@ -145,7 +206,7 @@ pub fn gen_version_string(rng: &mut SplitMix64) -> String {
     s
 }
 
-/// Range-shaped strings biased towards bracket/float corners.
+/// Generate ranges, including unusual combinations of brackets and wildcards.
 pub fn gen_range_string(rng: &mut SplitMix64) -> String {
     fn gen_floatish(rng: &mut SplitMix64) -> String {
         const BASES: &[&str] = &[
@@ -223,25 +284,13 @@ pub fn gen_range_string(rng: &mut SplitMix64) -> String {
     }
 }
 
-/// Version spellings chosen to exercise every corner of
-/// `VersionComparer.Default`'s ordering rule: numeric release labels
-/// including negative ones, labels that overflow `Int32` (which silently
-/// degrade to string comparison), labels differing only in ASCII case,
-/// multi-segment label lists, 3- versus 4-part numeric sections, build
-/// metadata, and whitespace-bearing spellings of a value spelled plainly
-/// elsewhere in the pool.
+/// Versions for checking how NuGet orders pairs and triples. The sample
+/// includes spellings of the same version, different casing, build metadata,
+/// and release labels that look like numbers but overflow `Int32`.
 ///
-/// Small and heavily overlapping *on purpose*. `version_properties.rs`
-/// checks the total-order laws over every triple drawn from this pool; a
-/// wide-alphabet pool would satisfy transitivity's antecedent (`a < b &&
-/// b < c`) so rarely that the check would pass vacuously. `version_diff.rs`
-/// compares every *pair* from it against `NuGet.Versioning`, so the two
-/// together say something the properties alone cannot: our comparator is a
-/// total order, and NuGet agrees with it on every pair here, therefore
-/// NuGet's own comparator is a total order on this domain — which is what
-/// the resolver's `Iterator::max` over candidate versions, and
-/// `VersionRange`'s bound comparisons, need in order to have a
-/// well-defined answer at all.
+/// Keep the sample small enough to check every triple for transitivity and
+/// every pair against NuGet. For example, when `a < b` and `b < c`, the
+/// resolver relies on `a < c` when it chooses a version.
 pub const COMPARATOR_POOL: &[&str] = &[
     // Numeric section: partial, padded, legacy 4-part, and re-spellings of
     // one value (all four of these are the same version).
@@ -303,9 +352,8 @@ pub const COMPARATOR_POOL: &[&str] = &[
     "1.0.0.1-2147483648",
 ];
 
-/// The TFM zoo: every framework family NuGet's mappings know, in short,
-/// long, platformed, portable, and historical forms — plus adversarial
-/// spellings.
+/// Short and long names for target frameworks, including legacy frameworks,
+/// portable profiles, platform versions and malformed names.
 pub const FRAMEWORK_ZOO: &[&str] = &[
     // Modern .NET (no platform).
     "net5.0",
@@ -526,7 +574,8 @@ pub const FRAMEWORK_ZOO: &[&str] = &[
     "_._",
 ];
 
-/// Mutate zoo entries: case flips, separator swaps, digit tweaks, splices.
+/// Vary a framework name by changing its case, separators or digits,
+/// or by combining parts of two names.
 pub fn gen_framework_string(rng: &mut SplitMix64) -> String {
     let base = *rng.pick(FRAMEWORK_ZOO);
     match rng.below(10) {

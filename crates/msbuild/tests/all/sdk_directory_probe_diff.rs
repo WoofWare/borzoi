@@ -1,4 +1,5 @@
-//! The directory an SDK reference resolves to, held to `dotnet msbuild`.
+//! Check that we choose the same directory for an SDK reference as
+//! `dotnet msbuild`.
 //!
 //! `locate_dotnet_sdk` stands for two resolvers. For a name with no version,
 //! MSBuild's default resolver serves `$(MSBuildSDKsPath)/{name}/Sdk` of the
@@ -142,6 +143,10 @@ fn grade(
     theirs: &Built,
     failures: &mut Vec<String>,
 ) -> bool {
+    if let Ok(paths) = &ours {
+        assert_eq!(paths.props, paths.root.join("Sdk.props"), "{case}");
+        assert_eq!(paths.targets, paths.root.join("Sdk.targets"), "{case}");
+    }
     let verdict = match (&ours, theirs) {
         (Ok(paths), Built::Picked(picked)) if &name_of(&paths.root) == picked => None,
         (Ok(paths), _) => Some(format!(
@@ -265,9 +270,9 @@ fn the_default_resolver_serves_the_running_sdk_s_directory() {
 
     let sdk_dir = |version: &str| fake.join("sdk").join(version).join("Sdks").join(SDK);
     let name_of = |root: &Path| {
-        if root.starts_with(sdk_dir(high)) {
+        if root == sdk_dir(high).join("Sdk") {
             "high".to_owned()
-        } else if root.starts_with(sdk_dir(low)) {
+        } else if root == sdk_dir(low).join("Sdk") {
             "low".to_owned()
         } else {
             format!("elsewhere: {}", root.display())
@@ -1925,9 +1930,16 @@ fn names_written_under(dir: &Path) -> BTreeSet<String> {
             names.extend(
                 document
                     .descendants()
-                    .filter(|group| group.tag_name().name() == "PropertyGroup")
-                    .flat_map(|group| group.children().filter(|child| child.is_element()))
-                    .map(|property| property.tag_name().name().to_ascii_lowercase()),
+                    .filter(|group| {
+                        borzoi_msbuild::document::element_name(group) == "PropertyGroup"
+                    })
+                    .flat_map(|group| {
+                        borzoi_msbuild::document::every_child(group)
+                            .filter(|child| child.is_element())
+                    })
+                    .map(|property| {
+                        borzoi_msbuild::document::element_name(property).to_ascii_lowercase()
+                    }),
             );
         }
     }

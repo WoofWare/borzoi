@@ -1,14 +1,8 @@
-//! Stage 6 correctness oracles for the custom-attribute decoder.
+//! Check that decoding a custom attribute recovers the values we encoded.
 //!
-//! - **Round-trip** (the prime property): a naive CA-blob encoder emits the
-//!   spec's bytes for the supported value set, and `decode_blob(encode(x)) == x`
-//!   for every generated `x`. Strings span all length bands — crucially the
-//!   ≥ 128-byte band — so the corrected `SerString` length read is proven here
-//!   directly.
-//! - **Fixtures**: a ≥ 128-byte string attribute decodes to its exact text; an
-//!   enum-typed argument decodes against a supplied [`EnumWidths`].
-//! - **Refusal / fuzz**: unsupported element types and unknown enum widths are
-//!   refused; arbitrary bytes never panic.
+//! We generate strings in all three length ranges. A 128-byte string, for
+//! example, needs two bytes to encode its length. We also check enum widths
+//! and unsupported types, and feed the decoder arbitrary bytes to catch panics.
 
 use super::attributes::{
     AttrError, DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth, NamedArg,

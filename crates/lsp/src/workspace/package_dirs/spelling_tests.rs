@@ -2,7 +2,8 @@
 //! the path is spelt and whatever links it goes through, and is one whose
 //! contents the rule for every other read would trust too
 //! ([`partition_reads`](super::super::partition_reads), by the commit marker);
-//! or it is not read through a handle.
+//! or it is not read through a handle. One opened through a handle and served
+//! from the assembly cache instead is recorded as that same read.
 //!
 //! One DLL, `<tree>/nuget/foo/1.0.0-rc/lib/F.dll`. Every hostile spelling
 //! ([`borzoi_oracle_harness::hostile::spelling`]) is written at each
@@ -23,8 +24,10 @@ use std::os::unix::fs::symlink;
 use super::super::{Workspace, nuget_committed_before, partition_reads};
 use super::tests::{now, settle};
 use super::*;
-use borzoi_msbuild::observed::Read;
+use borzoi_msbuild::observed::{Read, link_limit};
 
+use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use crate::dated_reads::{DatedReads, ReadsBegan};
 use crate::observed::host_fs;
 use crate::semantic::ProjectId;
 
@@ -34,9 +37,18 @@ const NAMES: [&str; 5] = ["nuget", "foo", "1.0.0-rc", "lib", "F.dll"];
 /// Where a spelling is written: at each name that is a directory's.
 const CUTS: usize = NAMES.len() - 1;
 
-/// A chain of this many links is within what the kernel follows in one path
-/// (32 on macOS, 40 on Linux), and two are not.
-const CHAIN: usize = 25;
+/// A chain of this many links is within what one path may lead through, and two
+/// are not: 32 on macOS, which is what the kernel follows, and on Linux
+/// [`LIMIT`], as no path near the kernel's 40 resolves every time
+/// ([`link_limit`]).
+const CHAIN: usize = if cfg!(target_os = "linux") { 10 } else { 25 };
+
+/// The test's own limit on the links of one path, where it has one.
+const LIMIT: Option<usize> = if cfg!(target_os = "linux") {
+    Some(16)
+} else {
+    None
+};
 
 /// A way to the tree through a link in it to another directory of it: there is
 /// no package folder in `named`, where this leads by its names alone.
@@ -172,6 +184,39 @@ fn lay(root: &Path, layout: &Layout, marker: Marker) -> PathBuf {
     tree
 }
 
+/// What is recorded of `dll`, opened through `dirs` again and served from
+/// `cache` the entry of `read`, an earlier read of it: `None` where it is not
+/// served so.
+fn cached_read(
+    cache: &AssemblyCache,
+    dirs: &PackageDirs,
+    dll: &Path,
+    (bytes, digest): &(Vec<u8>, u128),
+    began: ReadsBegan,
+) -> Option<DatedReads> {
+    let observer = began.observer();
+    let mut reader = dirs.reader();
+    let opened = reader.open(dll, observer.observer())?;
+    let stamp = SettledStamp::of(opened.stamp())?;
+    cache.populate(dll, || {
+        Some(ComputedFrom {
+            value: bytes.clone(),
+            stamp: *opened.stamp(),
+            digest: *digest,
+        })
+    });
+    let Served::Cached { value, digest } =
+        cache.get_or_populate(dll, stamp, || None::<ComputedFrom<Vec<u8>>>)?
+    else {
+        return None;
+    };
+    opened.record_cached_read(digest);
+    // Joined as another thread's is.
+    let mut through = ReadThrough::default();
+    through.absorb(reader.finish());
+    (value == *bytes && through.holds(dll) && through.served(dll)).then(|| observer.finish().0)
+}
+
 /// Every spelling at every cut over every layout: a read through a handle
 /// gives the bytes and records the stamp that a read of the path does, or it
 /// is refused; what is trusted, an env's checks being made of the read, the
@@ -182,6 +227,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     let census = coverage::open(file!(), "package_dll_paths", &[]);
     let tmp = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let _limit = LIMIT.map(|most| link_limit::limit_links_below(&root, most));
     let trees: Vec<((Layout, Marker), PathBuf)> = MARKERS
         .into_iter()
         .flat_map(|marker| layouts().into_iter().map(move |layout| (layout, marker)))
@@ -209,6 +255,8 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
     // failure hides no other.
     let mut failures: BTreeMap<_, Vec<String>> = BTreeMap::new();
     let mut refused_by_the_kernel = 0;
+    let cache = AssemblyCache::at(root.join("cache"));
+    let mut served = 0;
     // What the checks trust and what the marker rule does, of the reads that
     // got the DLL.
     let mut trusts: BTreeMap<(Marker, bool, bool), usize> = BTreeMap::new();
@@ -237,6 +285,10 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 let mut reader = dirs.reader();
                 let through = reader.read(&dll, observer.observer());
                 let through = through.map(|read| (read, observer.finish().0));
+                let cached = through.as_ref().and_then(|(read, _)| {
+                    served += 1;
+                    cached_read(&cache, &dirs, &dll, read, began)
+                });
                 let observer = began.observer();
                 let by_path = msbuild_observed::read_stamped_whole(observer.observer(), &dll).ok();
                 let recorded = observer.finish().0;
@@ -256,7 +308,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     &reader.finish(),
                 );
                 let trusted = checks.exempt_paths().any(|path| path == dll);
-                let immutable = ws.env_roots(&project, None, folders).immutable;
+                let immutable = ws.env_roots(&project, None, folders);
                 let by_marker = partition_reads(reads.reads().reads(), &immutable, |version| {
                     nuget_committed_before(&ws.checker, version, began.time())
                 });
@@ -297,7 +349,9 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     });
                 refused_by_the_kernel += usize::from(ordinary && by_path.is_none());
                 let shown: String = dll.to_string_lossy().chars().take(200).collect();
-                let wrong = if through.is_some() && by_path.is_none() {
+                let wrong = if cached != through.as_ref().map(|(_, reads)| reads.clone()) {
+                    "not recorded as the read it stands for where served from the cache"
+                } else if through.is_some() && by_path.is_none() {
                     "read through a handle, and not by its path"
                 } else if through.is_some() && through != by_path {
                     "not read through a handle as by its path"
@@ -309,13 +363,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     "read through a handle, though it has a `..`"
                 } else if trusted != (through.is_some() && by_marker) {
                     "not trusted just where read through a handle and the marker rule trusts it"
-                } else if ordinary
-                    && by_marker
-                    // Which the marker rule takes for one, and a handle not.
-                    && layout.1 != Marker::Directory
-                    && by_path.is_some()
-                    && through.is_none()
-                {
+                } else if ordinary && by_marker && by_path.is_some() && through.is_none() {
                     "not read through a handle"
                 } else {
                     continue;
@@ -357,6 +405,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
             "{marker:?}: {trusts:?}"
         );
     }
+    assert!(served > 1000, "{served} DLLs served from the cache");
     assert!(
         refused_by_the_kernel > 0,
         "no layout has more links than the kernel follows"

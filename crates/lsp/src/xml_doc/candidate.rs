@@ -1,49 +1,19 @@
-//! Which symbol a bare `<inheritdoc/>` inherits from: Roslyn's IDE rule
-//! (`ISymbolExtensions.RewriteInheritdocElement`'s `GetCandidateSymbol`),
-//! read over the project's [`AssemblyEnv`].
+//! Choose the symbol that supplies documentation for `<inheritdoc/>` with no `cref`
+//! attribute.
 //!
-//! The rule, in Roslyn's order:
+//! For example, an override can inherit its base method's documentation, and a method
+//! implementing an interface can inherit the interface member's documentation.
+//! [`candidate`] follows Roslyn's rules. It distinguishes a symbol with nothing to
+//! inherit from one whose metadata is insufficient to identify the source.
 //!
-//! 1. a member that explicitly implements interface members (a `MethodImpl`
-//!    row) inherits from the first of them;
-//! 2. an override inherits from the member it overrides;
-//! 3. an instance constructor inherits from the base type's constructor of
-//!    the same signature;
-//! 4. any other method, property or event inherits from the first interface
-//!    member it implements, implicitly or explicitly, in the containing type's
-//!    `AllInterfaces` order;
-//! 5. a class inherits from its base type, an interface from its first
-//!    declared interface, and a struct, enum or delegate from nothing.
+//! The choice can depend on type arguments. If a class implements `IList<string>`,
+//! compare signatures after substituting `string` for `T` in `IList<T>`. We use
+//! documentation type names for this comparison. If several candidates still match,
+//! we can't identify the source safely.
 //!
-//! **The domain.** Every type the walk touches must be read as IL
-//! ([`il_faithful`]) and be compiler-shaped
-//! ([`borzoi_assembly::shape::compiler_shape`]): its accessors named and
-//! typed as compilers write them, no `fire` accessor, no optional modifier,
-//! no type parameter its owner lacks. Outside that domain the candidate is
-//! [`Undecidable::Unshaped`], whatever Roslyn would make of it, so metadata
-//! no compiler writes is never a question of reproducing Roslyn.
-//!
-//! Inside it, each rule is reproduced from the metadata the way Roslyn's PE
-//! importer reads it — the C# overriding and interface-mapping rules
-//! (`OverriddenOrHiddenMembersHelpers`, `TypeSymbol
-//! .ComputeImplementationForInterfaceMember`, `MakeAllInterfaces`), not the
-//! CLR's. Where the env cannot settle the answer exactly the result is
-//! [`Candidate::Undecidable`], never a near miss. The recurring traps this
-//! avoids (`member-resolution-soundness`):
-//!
-//! - **Type identity.** Every type reference is bound with
-//!   [`AssemblyEnv::il_type_definition`] — by assembly simple name and
-//!   public-key token, through forwarders — never by a first-wins name slot.
-//! - **Hiding.** A base level holding the name as another kind of member, a
-//!   dropped member of the name, or an internal member of another assembly
-//!   (accessible only through `InternalsVisibleTo`, which the env does not
-//!   model) is undecidable rather than stepped over.
-//! - **Signature comparison.** Signatures are compared in one currency: each
-//!   parameter, return and property type rendered as a documentation-comment
-//!   type after substituting the declaring type's instantiation into the
-//!   context the walk started from. That rendering names types by namespace
-//!   and name, as Roslyn's binding through forwarders does, and anything it
-//!   cannot tell apart (two candidates at one level) is undecidable.
+//! This comparison requires metadata shaped the way a C# compiler writes it. We
+//! decline when [`borzoi_assembly::shape::compiler_shape`] rejects a type, for
+//! example when an event has a `fire` accessor.
 
 use borzoi_assembly::doc_id::type_enc;
 use borzoi_assembly::shape::{Unshaped, compiler_shape};
@@ -55,13 +25,7 @@ use borzoi_sema::{AssemblyEnv, EntityHandle, IlTypeDefinition, MemberIndex};
 
 use super::key::DocTarget;
 
-/// How a reached symbol's declaring type is instantiated: its cumulative
-/// type parameters, in order, as types in the context of `context` — the type
-/// whose own type parameters the [`TypeRef::Var`]s in `args` name.
-///
-/// The walk starts at a definition (each parameter standing for itself) and
-/// composes as it follows base types and interfaces, so a member reached
-/// through `class D : B<List<int>>` carries `[List<int>]` for `B`'s `T`.
+/// The type arguments in effect when we reach a symbol's declaring type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Instantiation {
     pub context: EntityHandle,
@@ -99,9 +63,7 @@ impl Instantiation {
         &self.key
     }
 
-    /// `ty`, written in the declaring type's metadata, as a type of
-    /// [`Self::context`]. `None` when `ty` names a type parameter the
-    /// instantiation does not have (malformed metadata).
+    /// Substitute the declaring type's arguments into `ty`.
     pub fn apply(&self, ty: &TypeRef) -> Option<TypeRef> {
         Some(match ty {
             TypeRef::Var {
@@ -313,8 +275,7 @@ fn names_a_special_type(entity: &Entity) -> bool {
         )
 }
 
-/// A symbol a walk has reached, with the instantiation of its declaring type
-/// (for an entity, of the entity itself).
+/// A symbol and the type arguments in effect where we found it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Reached {
     pub target: DocTarget,
@@ -331,7 +292,7 @@ impl Reached {
     }
 }
 
-/// What a bare `<inheritdoc/>` on a symbol inherits from.
+/// Which symbol should supply the documentation for a bare `<inheritdoc/>`?
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Candidate {
     /// The symbol it inherits from.
@@ -361,7 +322,8 @@ pub enum NoCandidate {
     ImplementsNothing,
 }
 
-/// Why the env cannot settle the candidate.
+/// Why the available assembly metadata doesn't tell us which symbol Roslyn would
+/// choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Undecidable {
     /// A type on the walk is projected in F#'s source view, not as IL.
@@ -451,7 +413,7 @@ pub fn il_faithful(env: &AssemblyEnv, handle: EntityHandle) -> bool {
         )
 }
 
-/// The candidate of `at` (see the module docs).
+/// Find the source of inherited documentation for `at` when no `cref` is given.
 pub fn candidate(env: &AssemblyEnv, at: &Reached) -> Candidate {
     match at.target {
         DocTarget::Entity(handle) => type_candidate(env, handle, &at.inst),

@@ -23,6 +23,7 @@ pub mod normalised_ast;
 pub mod oracle;
 mod range_audit;
 pub mod recovery;
+pub mod swallowed;
 
 #[allow(unused_imports)]
 pub use range_audit::{assert_ast_ranges_match, assert_sig_ast_ranges_match, ast_ranges_match};
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
-use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect};
+use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect_swallowed};
 use borzoi_cst::parser::{
     FileKind, Parse, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
 };
@@ -374,6 +375,139 @@ pub fn fcs_tokens_parser_stream_batch_at(source: &Path, lang_text: &str) -> Stri
         .request_line(&format!("{}\t{lang_text}", source.display()))
 }
 
+/// One terminal FCS's parser reads: its name in the parser tables
+/// (FsYacc's `token_to_string`), its tag (`tagOfToken`, its index in
+/// `parser::fsyacc::tables::TERMINALS`), and the bytes of the source it spans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FcsTerminal {
+    pub name: String,
+    pub tag: usize,
+    pub span: std::ops::Range<usize>,
+}
+
+/// The terminals FCS's parser reads for the file at `path`, whose text is
+/// `source`, at `<LangVersion>` `lang_text`: what FCS's own lex filter returns
+/// to its parser, `*_COMING_SOON` copies included, ending with `EOF`. The
+/// shared parser-stream pool's terminals request.
+///
+/// `fcs-dump` defines the conditional-compilation symbols that `ast-batch`
+/// reads a file of `path`'s name under, so the two are about one program: a
+/// source copied to a temporary file keeps its extension.
+///
+/// Panics where [`Oracle::for_lang_text`] grades `lang_text` by the legacy
+/// compiler: the terminals, like the tables that read them, are the current
+/// compiler's, whose lex filter need not agree with the one `ast-batch` asks.
+pub fn fcs_terminals_at(path: &Path, source: &str, lang_text: &str) -> Vec<FcsTerminal> {
+    let line_index = LineIndex::new(source);
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| FcsTerminal {
+            name: t.kind,
+            tag: t.tag,
+            span: line_index.offset(t.range.start.line, t.range.start.col)
+                ..line_index.offset(t.range.end.line, t.range.end.col),
+        })
+        .collect()
+}
+
+/// The tags of [`fcs_terminals_at`]'s terminals, without their spans: all
+/// FsYacc's engine reads, so it needs no text of the file's, which need not
+/// be UTF-8.
+pub fn fcs_terminal_tags_at(path: &Path, lang_text: &str) -> Vec<usize> {
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| t.tag)
+        .collect()
+}
+
+/// Whether `fcs-dump` reads the file at `path` as a script, with the
+/// `INTERACTIVE` symbol: its `isScriptPath`, .NET's `Path.GetExtension`
+/// (from the last `.` of the file name, so `.fsx` alone has one), compared
+/// lower-cased with `.fsx` and `.fsscript`.
+pub fn is_fcs_script_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match name.rfind('.') {
+        Some(dot) => matches!(&name[dot..], ".fsx" | ".fsscript"),
+        None => false,
+    }
+}
+
+/// Where FCS puts something: its start and end as (line, column), lines
+/// from 1 and columns from 0, as FCS's ranges count them, before any
+/// `#line` directive is applied.
+pub type FcsPlace = ((u32, u32), (u32, u32));
+
+impl FcsRange {
+    fn place(&self) -> FcsPlace {
+        (
+            (self.start.line, self.start.col),
+            (self.end.line, self.end.col),
+        )
+    }
+}
+
+/// [`fcs_terminal_tags_at`]'s terminals, each with its place as FCS's lexer
+/// buffer holds it (no `#line` directive applied), which is the range F#
+/// reports a syntax error at when that terminal is the parser's lookahead.
+/// Needs no text of the file's, which need not be UTF-8.
+pub fn fcs_terminal_places_at(path: &Path, lang_text: &str) -> Vec<(usize, FcsPlace)> {
+    fcs_terminal_dump(path, lang_text)
+        .into_iter()
+        .map(|t| (t.tag, t.range.place()))
+        .collect()
+}
+
+/// The places of the FS0010 errors in an `fcs-dump ast` record: the syntax
+/// errors FsYacc's engine reports (pars.fsy's `parse_error_rich`, at the
+/// lexer buffer's range), with the file's `#line` directives applied, as F#
+/// applies them to every diagnostic it reports.
+pub fn fcs_syntax_error_places(json: &str) -> Vec<FcsPlace> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    dump.diagnostics
+        .iter()
+        .filter(|d| d.error_number == 10)
+        .map(|d| d.range.place())
+        .collect()
+}
+
+/// One terminal of `fcs-dump`'s terminals request, as it writes it.
+#[derive(Deserialize)]
+struct DumpedTerminal {
+    #[serde(rename = "Kind")]
+    kind: String,
+    #[serde(rename = "Tag")]
+    tag: usize,
+    #[serde(rename = "Range")]
+    range: FcsRange,
+}
+
+/// `fcs-dump`'s terminals request for the file at `path` at `lang_text`
+/// ([`fcs_terminals_at`] has what it holds and when it panics).
+fn fcs_terminal_dump(path: &Path, lang_text: &str) -> Vec<DumpedTerminal> {
+    assert!(
+        matches!(Oracle::for_lang_text(lang_text), Oracle::Current),
+        "the terminals are the current compiler's, which does not grade {lang_text}"
+    );
+    let request = format!("{}\t{lang_text}\tterminals", path.display());
+    let json = parser_stream_pool(Oracle::Current).request_line(&request);
+    #[derive(Deserialize)]
+    struct Dump {
+        #[serde(rename = "Tokens")]
+        tokens: Vec<DumpedTerminal>,
+    }
+    let dump: Dump = serde_json::from_str(&json).unwrap_or_else(|e| {
+        panic!(
+            "fcs-dump has no terminal stream for {}: {e}: {json}",
+            path.display()
+        )
+    });
+    dump.tokens
+}
+
 /// [`fcs_ast_batch`] at the `<LangVersion>` `lang_text`, which the request
 /// line carries after a tab. The oracle is the one that grades `lang_text`
 /// ([`Oracle::for_lang_text`]); a legacy record is returned in the current
@@ -674,6 +808,30 @@ pub fn read_corpus_source(path: &Path) -> Result<String, CorpusSourceReadError> 
     })
 }
 
+/// Sweeps over UTF-8 text can skip other encodings. An I/O error on a
+/// discovered file means the sweep did not cover its inputs.
+pub fn read_utf8_corpus_source(path: &Path) -> Option<String> {
+    match read_corpus_source(path) {
+        Ok(source) => Some(source),
+        Err(CorpusSourceReadError::NonUtf8 { .. }) => None,
+        Err(err) => panic!("{err}"),
+    }
+}
+
+#[test]
+fn corpus_reader_skips_unsupported_encodings() {
+    let file = NamedTempFile::new().expect("create fixture");
+    std::fs::write(file.path(), [0xff]).expect("write invalid UTF-8");
+    assert_eq!(read_utf8_corpus_source(file.path()), None);
+}
+
+#[test]
+#[should_panic(expected = "read corpus source")]
+fn corpus_reader_rejects_missing_files() {
+    let dir = tempfile::tempdir().expect("create corpus directory");
+    read_utf8_corpus_source(&dir.path().join("missing.fs"));
+}
+
 #[derive(Debug)]
 pub enum CorpusSourceReadError {
     Io {
@@ -799,10 +957,36 @@ struct FcsAstDiagnostic {
     severity: String,
 }
 
+/// The numbers of the errors (not warnings) in an `fcs-dump ast` payload,
+/// sorted, each once.
+pub fn fcs_error_numbers(json: &str) -> Vec<i64> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    let mut numbers: Vec<i64> = dump
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == "Error")
+        .map(|d| d.error_number)
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
+}
+
 pub fn fcs_parse_had_errors(json: &str) -> bool {
     let dump: FcsAstParseStatus =
         serde_json::from_str(json).expect("fcs-dump ast parse status shape");
     dump.parse_had_errors
+}
+
+/// How many of `fcs-dump ast`'s diagnostics are errors.
+pub fn fcs_error_count(json: &str) -> usize {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    dump.diagnostics
+        .iter()
+        .filter(|d| d.severity == "Error")
+        .count()
 }
 
 fn assert_fcs_parse_clean(json: &str, source: &str) {
@@ -909,11 +1093,12 @@ pub fn fcs_all_diagnostics(
 /// FCS's `LexFilter` replaces each `OBLOCKEND` with six `OBLOCKEND_COMING_SOON`
 /// and one `OBLOCKEND_IS_HERE` at the same position, so the `_IS_HERE` token
 /// is the block end, and is named as one (`OffsideBlockEnd`); the look-ahead
-/// copies are dropped. It does the same to `)`, `}`, and to the `type` and
-/// `module` keywords in some contexts. Our filter emits none of those (the
-/// parser reads them off the raw stream), so their `_IS_HERE` tokens are
-/// dropped too, as is the stream's `EOF`. `OAND_BANG` has no public kind; ours
-/// is named `OffsideAndBang`.
+/// copies are dropped. It does the same to the `)`, `}`, `type` and `module`
+/// tokens it swallows. Our filter drops those from its stream and records
+/// where ([`borzoi_cst::lexfilter::filter_collect_swallowed`]), so their
+/// `_IS_HERE` tokens are kept, to be compared with that record put back into
+/// our stream ([`swallowed::with_swallowed`]). The stream's `EOF` is dropped.
+/// `OAND_BANG` has no public kind; ours is named `OffsideAndBang`.
 pub fn parse_fcs_parser_stream(json: &str, source: &str) -> Vec<NormalisedToken> {
     parse_fcs_dump(json, source)
         .into_iter()
@@ -921,7 +1106,12 @@ pub fn parse_fcs_parser_stream(json: &str, source: &str) -> Vec<NormalisedToken>
             let kind = match t.kind.as_str() {
                 k if k.ends_with("_COMING_SOON") => return None,
                 "OBLOCKEND_IS_HERE" => "OffsideBlockEnd",
-                k if k.ends_with("_IS_HERE") => return None,
+                "RPAREN_IS_HERE" | "RBRACE_IS_HERE" | "TYPE_IS_HERE" | "MODULE_IS_HERE" => {
+                    return Some(t);
+                }
+                k if k.ends_with("_IS_HERE") => {
+                    panic!("FCS's parser stream holds a {k}, which no swallow of ours stands for")
+                }
                 "EOF" => return None,
                 "OAND_BANG" => "OffsideAndBang",
                 _ => return Some(t),
@@ -1428,7 +1618,7 @@ pub fn assert_parse_verdicts_and_recovery_match(source: &str) -> bool {
 
 /// The body of [`assert_parse_verdicts_match`], over FCS's `json` record of
 /// `source` and our `parse` of it.
-fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {
+pub fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {
     let fcs_rejects = fcs_parse_had_errors(json);
     let we_reject = !parse.errors.is_empty();
 
@@ -1909,7 +2099,10 @@ pub const LEXFILTER_VERSION_BANDS: &[(LanguageVersion, &str)] = &[
 
 /// Assert our lex-filter output matches the token stream FCS's parser reads
 /// for `source`, block ends (`OBLOCKEND`) and `OAND_BANG` included (see
-/// [`parse_fcs_parser_stream`]), at every [`LEXFILTER_VERSION_BANDS`] version.
+/// [`parse_fcs_parser_stream`]), and with each token our filter drops at the
+/// place, in the order and at the span of the `*_IS_HERE` FCS's parser reads
+/// for it ([`swallowed::with_swallowed`]), at every [`LEXFILTER_VERSION_BANDS`]
+/// version.
 /// At each version the lex-filter's offside diagnostics (FS0058: span,
 /// severity, message) must also match the FS0058s FCS's parse reports, which
 /// is what grades the warning-only version gates (the undentation limits).
@@ -1998,6 +2191,9 @@ fn filtered_streams_at(
     (Vec<NormalisedToken>, Offside),
     (Vec<NormalisedToken>, Offside),
 ) {
+    if let Err(failures) = swallowed::swallowed_partition(source, lang) {
+        panic!("the swallowed tokens of {source:?} at {lang_text}:\n{failures}");
+    }
     let fcs_json = fcs_tokens_parser_stream_batch_at(path, lang_text);
     let fcs_tokens = parse_fcs_parser_stream(&fcs_json, source);
 
@@ -2006,10 +2202,8 @@ fn filtered_streams_at(
     // inactive `#if` region are trivia, as FCS's lexer skips them. The
     // filter consumes trivia internally (for offside line/column tracking)
     // and never emits it, so no trivia filter is needed on the output.
-    let run = filter_collect(
-        &lex_full_trivia_at(source, &HashSet::new(), lang).tokens,
-        lang,
-    );
+    let raw = lex_full_trivia_at(source, &HashSet::new(), lang).tokens;
+    let (run, swallowed) = filter_collect_swallowed(&raw, lang);
     let rust_offside: Offside = run
         .diagnostics
         .iter()
@@ -2033,6 +2227,7 @@ fn filtered_streams_at(
             }
         })
         .collect();
+    let rust_tokens = swallowed::with_swallowed(rust_tokens, &raw, &swallowed);
 
     let fcs_offside: Offside =
         fcs_diagnostics_with_severity(&fcs_ast_batch_at(path, lang_text), source, 58)
@@ -2044,8 +2239,9 @@ fn filtered_streams_at(
 
 /// How our lex-filter's output at [`LanguageVersion::DEFAULT`] first differs
 /// from FCS's for `source`: `stream@<i>` at the first differing token, else
-/// `fs0058` when the offside diagnostics differ, else `None`. For a sweep that
-/// pins each divergent cell rather than stopping at the first, as
+/// `fs0058` when the offside diagnostics differ, else `None`. The tokens the
+/// filters swallow are left out, so this says nothing about those. For a sweep
+/// that pins each divergent cell rather than stopping at the first, as
 /// [`assert_filtered_streams_match`] does.
 pub fn filtered_stream_divergence(source: &str) -> Option<String> {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
@@ -2056,6 +2252,13 @@ pub fn filtered_stream_divergence(source: &str) -> Option<String> {
         LanguageVersion::DEFAULT,
         &LanguageVersion::DEFAULT.to_string(),
     );
+    let passed = |tokens: Vec<NormalisedToken>| -> Vec<NormalisedToken> {
+        tokens
+            .into_iter()
+            .filter(|t| !t.kind.ends_with("_IS_HERE"))
+            .collect()
+    };
+    let (rust_tokens, fcs_tokens) = (passed(rust_tokens), passed(fcs_tokens));
     if rust_tokens != fcs_tokens {
         let at = rust_tokens
             .iter()

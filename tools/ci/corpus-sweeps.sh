@@ -9,7 +9,7 @@
 #
 #   corpus-sweeps.sh                every step, in order
 #   corpus-sweeps.sh CRATE...       every step of those crates' jobs
-#                                   (cst, msbuild, nuget, sema, lsp)
+#                                   (cst, print, msbuild, nuget, sema, lsp)
 #   corpus-sweeps.sh STEP...        just those steps
 #   corpus-sweeps.sh --list [CRATE] the steps as `CRATE STEP`, one per line
 #
@@ -36,15 +36,16 @@ steps=(
   "cst parser-corpus-diff"           # ~5.5 min
   "cst feature-gates"                # ~2 min
   "cst version-dependence"           # ~3 min
-  "cst print-roundtrip"              # ~1.5 min
-  "cst recovery"                     # ~3 min
+  "cst recovery"                     # ~5.5 min
   "cst decl-sequence-streams"        # ~3 min
   "cst flat-tree"                    # ~2.5 min
   "cst facade-properties"            # ~4 min
+  "cst syntax-wire"                  # ~2 min
   "cst panic-fresh-seed"             # ~10 s
   "cst layout-perturbation"          # ~2 min
   "cst utf16-width"                  # ~10 s
   "cst ident-class"                  # ~2 min
+  "print print-roundtrip"            # ~1.5 min
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
   "msbuild hostile-text-soak"        # ~1 min
@@ -67,11 +68,14 @@ steps=(
   "lsp inheritdoc"                   # ~4 min
 )
 
-crates=(cst msbuild nuget sema lsp)
+crates=(cst print msbuild nuget sema lsp)
 
+# The package whose tests hold a crate's sweeps. The printer's oracle is in
+# `borzoi-cst`'s test binary, beside the FCS harness it needs.
 package_of() { # crate
   case "$1" in
     lsp) echo borzoi ;;
+    print) echo borzoi-cst ;;
     *) echo "borzoi-$1" ;;
   esac
 }
@@ -107,6 +111,7 @@ run_step() { # name
       ;;
     flat-tree) ignored --profile gate --test all flat_tree_reference::corpus ;;
     facade-properties) ignored --profile gate --test all facade_properties::corpus ;;
+    syntax-wire) ignored --profile gate --test all syntax_wire::written:: ;;
     panic-fresh-seed) ignored --profile gate --test all parser_panic_sweep::fresh_seed ;;
     layout-perturbation) ignored --profile gate --test all layout_perturbation_sweep:: ;;
     utf16-width) ignored --profile gate --test all utf16_width_invariance::corpus ;;
@@ -141,10 +146,11 @@ run_step() { # name
     infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
     lsp-parser-corpus) ignored --test all parser_corpus_sweep:: ;;
     path-equal-buffers)
-      # With it, the library's own deep sweep: every three swaps of a package's
-      # directory around an env build.
+      # With it, the library's own deep sweeps: every three swaps of a package's
+      # directory around an env build, and every two changes to files under
+      # two mounts, one of whose stamps may never show a change.
       nix develop --command cargo test -p "$pkg" --lib --test all -- --ignored --nocapture \
-        path_equal_buffers::deep_ package_swap_tests::deep_
+        path_equal_buffers::deep_ package_swap_tests::deep_ read_checks::tests::mounts::deep_
       ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;

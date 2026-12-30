@@ -1,20 +1,13 @@
-//! Differential: `[System.IO.Path]::GetFileName` and `GetDirectoryName`
-//! against MSBuild's evaluator, through the `tools/msbuild-condition-oracle`
-//! `expand` and `project` ops, certain-implies-exact.
+//! Compare `System.IO.Path.GetFileName` and `GetDirectoryName` with
+//! MSBuild on Unix. The `Microsoft.Testing.*` packages use these functions
+//! to select which file to import from a target framework directory.
 //!
-//! The domain the property evaluator commits on is closed: on a Unix host, a
-//! whole `$(…)` that is one of the two calls on `$(Name)`, or on one of the two
-//! calls on `$(Name)`, where the property decodes to an absolute path below the root, holding no `\`, no control
-//! character, no character above U+FFFF, no empty component but the last (one
-//! trailing slash) and no `.` or `..`. There the two split the path at its last
-//! slash. Every
-//! such point must commit, to a value computed here independently, and
-//! MSBuild must give the same; every other point may decline, and any it
-//! commits on MSBuild must agree with.
-//!
-//! The `Microsoft.Testing.*` packages import the file of their own
-//! target-framework folder this way ([`PACKAGE_IMPORT`]), so a decline leaves
-//! the import set of every project holding one undecided.
+//! For simple absolute paths, calculate the expected results by splitting at
+//! the last slash. Check single calls and two nested calls on a property.
+//! These cases allow one trailing slash and exclude other empty components,
+//! `.`, `..`, backslashes, control characters and characters above U+FFFF.
+//! Borzoi must answer these cases. For other inputs, any answer Borzoi
+//! gives must still agree with MSBuild.
 #![cfg(unix)]
 
 use crate::common;
@@ -28,23 +21,12 @@ use borzoi_msbuild::{ProjectFile, PropertyRead};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 use common::Oracle;
 
-/// The hostile values the sweep does not draw, for the reasons
-/// `version_to_string_diff` gives (#1227).
+/// The hostile values the sweep does not draw.
 const EXCLUDED: &[(Dimension, &str)] = &[
     (
         Dimension::OverwrittenLater,
         "the sweep expands one expression against a property table, where no later write puts \
          a value back",
-    ),
-    (
-        Dimension::SelfSetProperty,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-    (
-        Dimension::ReadsTheBuild,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
     ),
     (
         Dimension::NonUtf8,
@@ -210,9 +192,7 @@ fn path_split_sweep() {
         .map(|entry| (entry.dimension, entry.value.render("net8.0")));
     let names = name::as_text("net8", ".0")
         .into_iter()
-        // A `$(` spelt so that a property body holds it as text, as the table
-        // on our side does (#1227).
-        .map(|entry| (entry.dimension, entry.value.replace("$(", "%24(")));
+        .map(|entry| (entry.dimension, entry.value));
     for (dimension, hostile) in values.chain(names) {
         if excluded.contains(&dimension) {
             continue;
@@ -259,7 +239,7 @@ fn path_split_sweep() {
             let Some(committed) = committed else { continue };
             committed_count += 1;
             // Between sentinels, so a property body's trimming hides nothing.
-            let theirs = oracle.expand(&format!("|{call}|"), &props);
+            let theirs = oracle.expand_held(&format!("|{call}|"), &props);
             if theirs.as_deref() != Some(format!("|{committed}|").as_str()) {
                 violations.push(format!(
                     "{call} of {path:?}: we commit {committed:?}, MSBuild gives {theirs:?}"

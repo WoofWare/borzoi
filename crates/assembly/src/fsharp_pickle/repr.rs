@@ -1,7 +1,5 @@
-//! Tycon representation decoders: `u_tycon_repr`, `u_tycon_objmodel_data`,
-//! `u_tycon_objmodel_kind`, `u_unioncase_spec`, `u_recdfield_spec`,
-//! `u_rfield_table`, `u_exnc_repr`, plus the `u_attribs_ext u_xmldoc`
-//! helper used by both record-field and union-case specs.
+//! Read how the F# compiler represents a type, including the fields
+//! of a record, union case or exception.
 //!
 //! ### FCS source map
 //!
@@ -197,9 +195,8 @@ pub(crate) enum PickledTyconReprClosure {
     NoRepr,
     Record(Vec<PickledRecdField>),
     Union(Vec<PickledUnionCase>),
-    /// Outer 1 / inner 2. `flag_bit=false` ⇒ `TAsmRepr`;
-    /// `flag_bit=true` ⇒ provider type (hard-error in 6b4 —
-    /// MiniLibFs has none).
+    /// A flag in the enclosing entity distinguishes an IL type from
+    /// a type supplied by a type provider.
     ILTypeOrProvider(PickledILType),
     FSharpObjectModel(PickledTyconObjModelData),
     Measureable(PickledType),
@@ -256,11 +253,8 @@ pub(crate) fn read_tycon_repr(
     }
 }
 
-/// Apply the flag bit to a [`PickledTyconReprClosure`] to produce the
-/// final [`PickledTyconRepr`]. The flag bit only affects the
-/// inner-tag-2 / outer-tag-1 branch: `false` ⇒ `AsmRepr`, `true` ⇒
-/// provider type (which FCS handles by walking the `iILModule` cache;
-/// we don't carry one in 6b4, so it's a hard error).
+/// Use the enclosing entity's format bit to interpret the representation.
+/// Return an error for a type supplied by a type provider.
 pub(crate) fn resolve_repr(
     closure: PickledTyconReprClosure,
     flag_bit: bool,

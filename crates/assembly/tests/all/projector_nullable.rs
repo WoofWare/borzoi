@@ -1,14 +1,9 @@
-//! Value-type nullability gating: value-type positions stay `Oblivious` even
-//! when an enclosing `#nullable enable` scope defaults reference positions to
-//! `NotAnnotated`, asserted against the real `MemberShapes.dll` read through
-//! the public byte entry point `Ecma335Assembly::parse`.
+//! Check that enabling nullable references leaves the nullability of
+//! value types at `Oblivious`. For example, a list of integers can itself
+//! be nullable, but the reference annotation does not apply to its integer
+//! elements. The fixtures also cover structs and `System.Nullable<T>`.
 //!
-//! MiniLib's `minilib_nullable_index_parameter_projects_from_getter` already
-//! pins reference-type outer/inner annotation against a real DLL; this file is
-//! the value-type complement it never reaches (primitives, named structs,
-//! `System.Nullable<T>`, and value-typed generic arguments).
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Field, Member, MethodLike, Nullability, NullableType,

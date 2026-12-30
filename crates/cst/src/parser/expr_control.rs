@@ -354,8 +354,22 @@ impl<'src> Parser<'src> {
         // a paren-wrapped constructor pattern such as `(Some x)`). That
         // rewrite is not a syntax-tree concern here; the differential
         // normaliser reproduces it (`normalise_fun`) to compare bodies.
+        //
+        // A list glued to an argument (`fun x[b] -> …`) is FCS's `atomicPattern
+        // HIGH_PRECEDENCE_BRACK_APP atomicPatterns` (pars.fsy:3833): another
+        // argument, with the "Successive patterns" error at the one before it
+        // ([`Self::skip_glued_list_marker`]).
         let mut arg_count: u32 = 0;
-        while self.try_emit_atomic_pat() {
+        let mut prev_arg: Option<std::ops::Range<usize>> = None;
+        loop {
+            if let Some(prev) = &prev_arg {
+                self.skip_glued_list_marker(prev.clone());
+            }
+            let start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
+            if !self.try_emit_atomic_pat() {
+                break;
+            }
+            prev_arg = Some(start..self.raw_consumed_end.max(start));
             arg_count += 1;
         }
         if arg_count == 0 {

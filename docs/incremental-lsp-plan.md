@@ -403,7 +403,15 @@ after it sees it. Per platform:
 - **Not covered**: filesystems whose timestamps come from another machine's
   clock (NFS and SMB mounts with clock skew greater than `G`), and those that
   do not maintain `ctime`. A write there can be missed until its stamp moves
-  for another reason. A watch event, which is a hint (below), still covers it.
+  for another reason. There any watch event, whatever it names, has every text
+  and every witnessed read asked of the disk again (the follow-up "any event
+  doubts what rests on a mount that is not known").
+- **overlayfs** counts as Linux's others do, at an accepted risk: its stamps
+  are as good as those of the file system beneath, which a container cannot
+  ask about, and which can be a remote one.
+
+`Disk::mount_is_known` tells the mounts that are covered from the others, by a
+closed list per platform (`crates/lsp/src/observed/mounts.rs`).
 
 The existing on-disk caches accept a wider hole: they have no racy rule.
 
@@ -413,8 +421,10 @@ directory's mtime, and the racy rule applies as for files. Listings for
 `<Compile>` glob expansion are **deferred**. No stage consumes them until the
 evaluator's read set does (D3), which records them itself.
 
-A watched-file event becomes a hint: it marks the named paths for an immediate
-re-`stat`, and stops being the only way the server learns that the disk moved.
+A watched-file event becomes a hint: it marks what its paths match to be read
+again whatever its stamp says (the follow-up "an event's paths are looked
+at once, and matched by more than spelling"), and stops being the only way the server learns that the
+disk moved.
 So for every input class it witnesses (D7), the server needs no file-watch
 support from its client to be correct. Agent clients, which this server is
 scoped for, mostly have none. One class stays unwitnessed:
@@ -1481,7 +1491,20 @@ dozen, and the counts report it.
   not confirmed: `<dotnet>/sdk/<v>/`, `<dotnet>/packs/<pack>/<v>/`,
   `<dotnet>/sdk-manifests/<band>/<manifest>/<v>/`, and `<id>/<v>/` under the
   NuGet folder, for every dotnet root SDK discovery consulted or the SDK
-  resolved from, and the folder discovery names. A version directory reached
+  resolved from, and the folder discovery names. Which one a read lies in is one
+  function of its path as it is spelt (`VersionDirs::placing`). The innermost
+  package folder the path is under decides, whatever order the folders are in and
+  whatever dotnet version that folder is in: the read lies in that folder's
+  `<id>/<v>/`, or in no version (#1771). So it does under a dotnet root that lies
+  strictly inside the folder, into which an SDK can be installed later. Which
+  folder a path is under is said with case folded where the platform folds it, and
+  a version is matched as spelt. A path with a `..`, which the kernel takes from
+  what the name before it leads to, lies in no version, and nothing does where a
+  root or a folder is relative. An import is read by its canonical path, which a
+  link can lead inside an SDK: so a path that a canonicalisation in the read set
+  gave for one under a package folder lies in no version either, unless a folder
+  decides it. All this rests on the package folders the evaluation or the env
+  knows. A version directory reached
   through a symlink (Nix's combined installs are symlink farms) is matched in
   its canonical spelling too, taken from a canonicalisation of the version
   directory itself in the read set, which is confirmed. (A canonicalisation
@@ -1493,7 +1516,9 @@ dozen, and the counts report it.
   (`Evaluation::checks`, found by Codex). A NuGet package is extracted in
   place, and is complete only once NuGet writes its `.nupkg.metadata`, so a
   package version is trusted only when that file was written before the
-  evaluation began, outside the racy window (`nuget_committed_before`;
+  evaluation began, outside the racy window, and is a regular file, links
+  followed: NuGet asks `File.Exists`, to which a directory is no file
+  (`nuget_committed_before`, #2151;
   Codex: an evaluation racing an extraction would otherwise keep a half
   package). An SDK, pack or workload manifest installed *while* an
   evaluation reads it has no such marker; that race is the axiom's
@@ -2470,8 +2495,8 @@ immutable-root contents exempt as in D3. A `.dll` event marks paths for
 re-`stat`. It no longer clears every env. `pdb_images` is keyed by the DLL's
 stamp.
 
-**C# references** keep their event-driven invalidation. With
-`enableCSharpProjectReferences`, a `.cs` edit changes neither the F#
+**C# references** keep their event-driven invalidation. With C# references
+read (which the server offers no host yet, #2279), a `.cs` edit changes neither the F#
 project's evaluation nor any DLL in the env's read set. The sidecar
 re-derives its content-addressed metadata only when the env is rebuilt
 (`metadata_dlls_for_csproj`). So a `.cs`/`.csproj` event still drops every
@@ -3091,8 +3116,9 @@ and the env's confirmation notices the move
   structural clear covered such a file system for every evaluation; a hint
   covers it for the paths the event names, and for each directory holding
   one, under the spelling the event uses or the inode it resolves to now.
-  A change on such a file system that no event names is outside the
-  guarantee, as D1 says.
+  A change on such a file system that no event names was outside the
+  guarantee; the follow-up "any event doubts what rests on a mount that is not
+  known" brings in every change that some event follows.
 - **An env is dropped by an event only for a DLL whose stamp it read**
   (above). Stage 6b's broader rule rebuilt the env of a project whose own
   `.fsproj` was saved unchanged.
@@ -5197,37 +5223,77 @@ confirm it by. It is its own observation (`Observation::Identity`), held
 while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
-**The assembly cache serves only the dotnet root's installed contents.**
+**A DLL served from the assembly cache stands for a read of it.**
 An entry is found by the exact bytes of the DLL's path, and serves only a
 DLL with the whole stamp (device, inode, size, modification and change
 time) that the file it was computed from had when it was opened, once that
-had settled (`assembly_cache::SettledStamp`). So a DLL replaced or rewritten
-with its size and modification time kept is a miss; so, once, is every DLL
-after the entries' format changes, or on a volume whose device number has.
-What an entry keeps across restarts is D1's assumption, that a settled stamp
-stands for a file's bytes, so it speaks for them only where the checks take
-that on trust: inside the installed contents, under D3's axiom. An env build asks the workspace which of its DLLs it may
-serve from the cache (`Workspace::installed_dlls`), which judges each by
-its own path: the version directory the partition of the build's reads
-places it in must be a `packs/<pack>/<version>` of a dotnet root, and it must
-lie under no package folder, matched with the platform's case folded. Where
-any dotnet root or package folder is given as a relative path, no DLL is
-eligible: which DLLs such a folder holds cannot be said from the paths. Reference packs are the only installed
-contents an env reads. It serves only those from the cache, as before: a
-hit opens nothing, and records the read the entry was computed from, its
-digest kept in the entry. The checks of what the build read
-(`Workspace::contents_checks`) assert that every settled read of such a
-DLL is exempt, which needs no verdict: eligibility reads the version the
-partition itself chose, even where dotnet roots overlap, and that version
-lies under no package folder since the DLL does not, so it is trusted
-wherever a read shows it. Which version directory
-the partition places any other read in is its own question: a package
-folder nested in the dotnet root's layouts is taken for SDK contents
-there, as on main (#1771). A package's DLL is trusted only as read through its
-version's directory (D3), which a hit does not read, a verdict the checks
-complete after the reads, too late for a hit already served; so it, like a project-reference output, neither asks nor writes the cache,
-and is read, parsed and projected on every build. Caching it needs the
-marker checked before and after the reads (#1770).
+had settled (`assembly_cache::SettledStamp`). A settled stamp stands for a
+file's bytes (D1), so an entry is what reading and projecting that file would
+give; and it keeps the digest of the bytes it was computed from, so the env
+records the read it stands for, that stamp and that digest. What the env then
+makes of the read, to trust it or to confirm it by its contents, does not
+depend on which it was. A DLL replaced or rewritten with its size and
+modification time kept, as an extraction made again from the same archive
+leaves it, is a miss (#1769); so, once, is every DLL after the entries' format
+changes, or on a volume whose device number has. A racy stamp stands for no
+bytes: under one the cache is neither asked nor written.
+
+Two kinds of DLL are served so, both asked for at one place
+(`semantic::DllCache::serve`):
+
+- *A package's*, opened through a handle on its version's directory (D3), by
+  the open file's own stamp. The file is opened, and its path seen to lead to
+  it, as for a read; a hit saves reading, parsing and projecting it. The
+  version's marker says whether the env trusts the DLL, after the reads, and
+  says nothing of the entry: a hit in a version whose marker moved during the
+  build stays in the env, confirmed by its contents as a read of it would be, but
+  dated before every event the server has seen, since its bytes were read by then
+  (`read_checks::Epoch::FIRST`). So it stands for no other env's check of the same
+  read after an event, and once there has been an event its own next
+  confirmation reads the DLL's bytes. A
+  package DLL that no handle opens (it lies in no version, its version was not
+  seen committed, the build is in no generation) is read by its path and touches
+  no cache.
+- *A reference pack's*, found by its path and stamped by a `stat`; a hit opens
+  nothing. An env build asks the workspace which these are
+  (`Workspace::installed_dlls`), which judges each by its own path: it must lie in
+  a `packs/<pack>/<version>` of a dotnet root, by the function that places every
+  read (`VersionDirs::placing`), so under no package folder. The checks of what
+  the build read (`Workspace::contents_checks`) assert that every settled read of
+  such a DLL is exempt: the partition places it alike, and asks for no verdict in
+  a pack, so it is trusted wherever a read shows its version.
+
+A project reference's output is read on every build.
+
+**A doubted DLL is read, whatever entry it has.** A watch event is what covers a
+change a DLL's stamp does not show, and an entry stands on that stamp, so the env
+built after the event would take the same entry again. `SemanticState::doubted`
+holds the paths of the DLLs whose entries are served no more: each compile asset
+(`.dll`, `.exe`, `.winmd`) an event names (a DLL of any other name, which an
+assets file can give, has no entry at all), whether or not an env has read it yet,
+its path folded as an env's own match of an event is; and each DLL that some env
+confirms by its contents when an event arrives, whatever the event names, or when
+such an env does not hold. The event has that env read those DLLs again, and an
+env built before it is asked for could take the entry, trust the DLL and never
+ask. Where a notification's paths cannot all be read (its params do not
+deserialise, or a URI is no path of this machine) every DLL is in doubt. The read
+of a doubted DLL writes its entry over, for the next server. No path leaves the
+set, as that write can fail (a read-only cache, or bytes that no longer project).
+
+*What it gives up.* A package DLL whose bytes change while its device, inode,
+size, modification time and change time all stay equal, and settled, is served
+from its old entry by a server started later, which would have read it before the
+cache held it; and by a build in the same session made for some other reason,
+where no watch event named the DLL and none came while an env confirmed it by its
+contents. An event names a DLL by the path the env's list gives it, in any case the
+platform folds and through any `.` or `..`; one that reaches the file by another
+path, through a link, or that names a directory above it, does not, so an env
+built after it can be served the old entry (#2132). Within a session, what D3
+guarantees does not change. D1 rules such a change out for every file the server
+reads. Its exceptions are a file system that reports no change time, where every
+stamp is racy and nothing is cached, and one
+whose clock is not this machine's (NFS, SMB). A reference pack's DLL has had this
+exposure since it was first cached.
 
 **Every confirmer goes through a checker.** Besides `ReadChecks`, two
 things confirm a recorded whole-file read. The PDB-image cache that
@@ -5253,7 +5319,7 @@ run by the function that dates it (`ReadsBegan::evaluate`); and a cached
 evaluation's reads, which an env's graph walk joins to its own, are dated by
 when they were last confirmed (`CheckedReads`). The date also rests on
 callers the module's docs name: the one that hands an opened file's
-metadata to `read_opened_digest`, the one that makes a cached set's checks,
+metadata to `opened_for_cache`, the one that makes a cached set's checks,
 and the one that says whether an event has arrived since. A reader nothing
 confirms observes through `Unobserved::msbuild_observer`, whose read set is
 undated and makes no check.
@@ -5323,13 +5389,13 @@ Oracle:
   as a measurement over one restored project inside a generation
   (`MEASURE_FSPROJ`), which must have no project references and a reference
   set unification leaves whole (the test asserts both, and claims nothing
-  of another shape), the cold build writes an entry for every DLL under
-  the dotnet root, and the warm one opens only the packages' DLLs and
-  rewrites no entry. On WoofWare.Incremental (net5.0, whose reference pack
-  is a NuGet package) no DLL is under the dotnet root, so nothing is cached
-  and a warm build costs what a cold one does until #1770.
+  of another shape), the cold build writes an entry for every DLL of a
+  reference pack under the dotnet root and of a committed package version, and
+  the warm one reads only the others and rewrites no entry. On
+  WoofWare.Incremental (net5.0, whose reference pack is a NuGet package) that is
+  all 157 DLLs.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
-  not installed is projected afresh after a rewrite that keeps its size and
+  read by its path and not installed is projected afresh after a rewrite that keeps its size and
   modification time, though the cache holds an entry that stamp matches,
   and no entry is written for it.
 - `workspace::installed_dlls_tests`: `installed_dlls` equals a naive
@@ -5346,28 +5412,65 @@ Oracle:
   asks only that the cache and the partition agree: every cached DLL's read is
   exempt with no verdict asked, inside a pack version the partition chose.
   With any of the evaluation's and the env's roots and folders relative,
-  crossed with where the folder lies, nothing is cached; that is graded
-  through `EnvRoots::new`, which leaves a relative package folder out of the
-  roots the partition trusts.
-- `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
+  crossed with where the folder lies, nothing is cached.
+- `workspace::place_tests`: `VersionDirs::placing` equals a reference written
+  from the rule over names, crossed over where package folders and dotnet roots
+  lie in each other, the order they are given in, what a path under a folder was
+  resolved to, and every hostile spelling written at each directory of the path.
+  And an evaluation that read a package half extracted is not served once it is
+  whole, over where the package's files are (beside the dotnet root, in an SDK, in
+  a pack's version), whether the folder or each version is a link to there, and
+  which file changed: the `.props` the project imports, or one it goes on to
+  import, ask for or list, or another package's.
+- `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
   committed package's and a sibling's DLL, in a generation and out of one:
-  a cold build writes one entry, the pack's, and a warm build opens exactly
-  the other DLLs and leaves the entry the same file with the same
-  modification time; probed one DLL at a time, only the pack's is a hit.
+  a cold build writes one entry for the pack's, and in a generation one for the
+  package's, and a warm build reads exactly the other DLLs and leaves each entry
+  the same file with the same modification time; probed one DLL at a time, only
+  those are hits.
+- `semantic::package_cache_tests`: over a pack's DLL and packages', an entry
+  planted under a DLL's present stamp stands for a change that stamp does not
+  show. An event naming the DLL has every later build of the session read it,
+  before any env has read it or after, by its path as the env has it, through a
+  `.` or in another case, and with the cache read-only; every other DLL is still
+  a hit. A DLL confirmed by its contents is read after any event, whichever way
+  its env went, and by another project's env built before the first is confirmed.
+  A notification some path of which cannot be read has every DLL read. A hit
+  confirms no read of another holder's (a PDB image's). A hit whose version's
+  marker moved is confirmed by the stamp and digest of the file at its path. A
+  package extracted again, sizes and modification times kept, is read
+  again (#1769).
 - `semantic::package_swap_tests`: an env's life over package directories
   swapped for others, by a rename or a link at the version, its id or the
   package folder, at every set of up to two points (three in a `deep_` twin
   the sweeps run) before, between and after its reads and between the next two
-  generations. The env each later generation serves is held to a fresh
-  server's; the cells where it is not are named in
-  `tests/manifests/package_swaps.txt` with their issue (#1800).
+  generations. Beside a swap, a version's extraction is finished in place, at one
+  of those points; or the same directory is reached by a way so long that the
+  kernel resolves all that is in it but the DLLs, by links at every such set of
+  points, and on macOS by length at one. Each is run with no assembly cache, with
+  one filled from the packages as they stand and with one filled from the others,
+  every DLL of one size and modification time, and what is served in each
+  generation, the build's own included, is the same in all three; and what the
+  build records of each DLL is the read of what stood at its path.
+  All that each later generation serves is held to a fresh server's: the DLLs of
+  the env, in order, by path and assembly; those that could not be read, in order
+  (not the error's text); whether it is marked incomplete, and its shortfall; and
+  the readers that recorded nothing, though no cell runs one.
+  `tests/manifests/package_swaps.txt` names each cell served wrongly, with what
+  was served and what a fresh server served, and counts the cells of each kind and
+  op. Which kinds and ops have such cells is a table (`MAY_BE_WRONG`): a wrong
+  answer of any other kind and op fails, and so does a pair put right until it is
+  taken out. Each known defect has a test of its own that names cells served
+  wrongly and controls served rightly: #1800 a framework package swapped, and #1951
+  a longer way to a package or to the dotnet root. Where a package folder is does
+  not matter: inside an SDK, a pack's version or another folder's package, spelt so
+  or through a link.
   The env a build returns is held to less: each DLL is the one that stood at
-  its path when it was read. Every cell of ordinary packages is served
-  rightly, those with a swap between a directory's opening and what is read of
-  it included; the cells pinned wrong are of a framework package, whose DLLs
-  the resolution lists. A swap while the resolution lists them is no point of
-  the grader's, and can leave a wrong list however the package is named (#1800).
+  its path when it was read. Every swap of ordinary packages is served rightly,
+  one between a directory's opening and what is read of it included. A swap while
+  the resolution lists a framework package's DLLs is no point of the grader's, and
+  can leave a wrong list however the package is named (#1800).
   Files, packages and versions made around a package,
   and its ancestors moved away and back, cost no trust; a file made in the
   version's directory costs that version's, and no other's. A pack's
@@ -5387,14 +5490,21 @@ Oracle:
   not. Over those and seven kinds of commit marker (behind a link or a chain,
   behind a long target, missing, a directory, racy), the contents trusted are
   ones the partition alone trusts, and each check it makes is made or implied.
+  Each DLL opened through a handle, served from the cache instead, is recorded
+  as the same read.
 - `semantic::commit_marker_tests`: an env build's seam on the host file
   system, two package versions, each marker removed, rewritten, put back
   with its old modification time, or appearing with an old one, before,
-  between or after the reads: no package DLL may be served from the cache,
-  a read is exempt only if its version's marker stood across the span, and
-  every present DLL of a version whose marker stood is exempt. The marker
+  between or after the reads, over an assembly cache already filled: no package
+  DLL may be served by its path, each is recorded as a read of the bytes on disk
+  whether read or served, a read is exempt only if its version's marker stood
+  across the span, and every present DLL of a version whose marker stood is exempt. The marker
   put back with its old modification time after the reads is a test of its
   own: its change time moved, so it is not trusted.
+  And where a directory, a link to one or to nothing, a FIFO or nothing stands in
+  the marker's place, an env sees a DLL added to a version's list, and an
+  evaluation a change to a file it imported; a file and a link to one are trusted
+  (#2151).
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.
@@ -5408,6 +5518,356 @@ Oracle:
   an env's and a cache's checks made after an event, of reads taken before
   it, read the file on their first confirmation.
 
+### Follow-up: an event's paths are looked at once, and matched by more than spelling
+
+**Dependencies**: Stage 7's hints; the follow-up "a change beside a read's
+path asks it nothing again".
+
+A hint covers a file system whose stamps do not move (D1's "not covered") for
+the paths an event names. A witness of `ReadChecks` was matched at or below a
+named path by spelling, and by inode. The text cache (`DiskCache`, which serves
+the `Vfs`'s sources and the `Text` reads of evaluations and envs) was matched by
+path equality alone. It kept a text over changed bytes in two cases (#1667):
+
+- the text lies below a directory moved into place with inodes given out
+  again, whose event names only the directory;
+- the text was read through a symlink, and the event names the file by the
+  path the symlink leads to.
+
+**What a hint puts in doubt.** `crate::named::Named` is an event's paths as one
+look at each found them: their spellings, the entries at them, and what they
+lead to. The caches share the look and ask it two questions.
+
+A witness asks of each step whether it, or a path above it by spelling, is
+named (`names`, `names_entry_of`), as before.
+
+A cached text holds only the path asked and the file it led to. It asks
+(`may_move`) whether
+
+- its path is named, by spelling, as before;
+- its file is where a named path leads, by device and inode;
+- a named path is now a directory, or a symlink to one. Any path may lead on
+  through that, so every text is in doubt.
+
+Where the look cannot tell which entry is at a named path, or which directory
+holds it (a call failed, and not for want of an entry), what the event names is
+unknown, and every witness and every text is in doubt. Where it cannot tell only
+what a named symlink leads to, every text is.
+
+A text in doubt is read again by its next read, in the same generation or a
+later one. It is no longer dropped, so unchanged bytes keep their allocation.
+Every other text is confirmed by its stamp again, even in a generation that had
+confirmed it: its file may have been taken away, or another put there.
+
+**The claim** is about what a hint did before. Every text and witness that was
+put in doubt still is, by construction: each term it was matched by is a term
+now. What the paragraphs above add comes beside them. These are not matched, as
+before. The next follow-up covers them where stamps do not move, and elsewhere
+the stamps do:
+
+- The device and inode are those the look finds at the named path when the event
+  is handled. A path gone or replaced by then is matched by its spelling alone,
+  whether or not an event named that change too (#2127).
+- A witness's step is known by its last look, which need not be the one the
+  witness rests on (#2100).
+- An event that names a symlink to a directory does not name the steps of
+  witnesses that hold the directory. And a server's event arrives with its dot
+  segments resolved from the URI's spelling, so a `..` after a symlink names
+  another file (#2117).
+
+**The env half of #1667** was closed before, for the DLLs an env confirms by
+their bytes: any event puts their stamps in doubt ("a whole-file read's stamp
+rests on its bytes after any event"). A DLL confirmed by its stamp, or by its
+package version directory's, is trusted under D3's axiom, and an event drops
+its env at once only by naming the DLL as the env spelt it
+(`EnvChecks::named_by`). That is unchanged.
+
+**Cost.** An event looks once at each path it names, an `lstat` and a `stat`
+of its directory (and up to two more calls for a symlink), where the
+evaluations' checker and the ownership walks' each looked. A cached path costs
+no file-system call: a text two lookups, of a key made when it was first read
+and of its device and inode, and a witness's entry one for each of its path's
+ancestors, as before. An event naming files opens the texts of those files and
+no other. One naming a directory opens every cached text once, at its next
+read; the watchers the server registers are globs over file names and
+extensions.
+
+`edit_counts` on WoofWare.Incremental (82 Compile items), before and after: the
+minimum of a round over 20 rounds, the median of five runs.
+
+| script | the event | the round | `stat`s for ownership |
+|---|---:|---:|---:|
+| `keystroke` | | 42.8 M to 43.1 M | 58 to 58 |
+| a save of an open source | 4.6 M to 4.1 M | 63.6 M to 62.1 M | 60 to 58 |
+| a save of a closed source | 4.6 M to 4.1 M | 63.8 M to 62.2 M | 60 to 58 |
+| `unrelated-save` (a `.fsproj`) | 29.2 M to 28.0 M | 76.0 M to 74.7 M | 72 to 70 |
+
+Every other file-system count is the same. A keystroke sends no event and does
+the same work; its runs vary by 1.3 M.
+
+Oracle:
+
+- `named::tests::a_hint_puts_in_doubt_whatever_it_did_before`: the terms the
+  hint matched by before, written out as they were, imply those it matches by
+  now, over a small closed universe of paths and identities: for an event of one
+  path with every outcome of its look, and of two with three outcomes each.
+- `a_text_changed_behind_its_stamp_is_read_again_after_its_event`,
+  `a_witness_is_distrusted_by_an_event_spelt_through_a_symlink` and
+  `a_generation_reads_a_text_again_after_its_file_is_gone_or_replaced`: rows
+  for what is added. The hinted cache asks again, and a twin the event does not
+  reach gives the stale answer wherever a cache keeps one, so only the event can
+  have shown it.
+- `read_checks::tests`' properties, a search for wrong answers: the model's
+  reads gain texts, and each run also reads every path through a `Vfs` hinted by
+  the same looks. Its changes gain a same-length rewrite, in place or in a copy
+  of a directory moved into its place; its events are spelt through symlinks
+  too, and a call of the look may fail. Each event names one change, and its
+  look follows at once.
+  `a_text_read_again_after_an_event_is_the_disks` reads every path, reports a
+  change and reads every path again, several times over in one generation or
+  with none open.
+- `an_event_opens_the_texts_it_can_have_moved`: the opens an event costs, by
+  what it names.
+- `server::tests::a_watched_files_notification_reads_the_sources_it_can_have_moved`:
+  the notification reaches the server's own sources.
+
+### Follow-up: any event doubts what rests on a mount that is not known
+
+**Dependencies**: the follow-up "an event's paths are looked at once, and matched
+by more than spelling".
+
+What an event names cannot say all that changed: a path is gone by the time it
+is looked at (#2127), a witness's entry was last seen as another (#2100), an
+event names a symlink where the witness holds the directory (#2117), or the
+event cannot be read. Where stamps show every change that costs nothing. Where
+they may not, no matching rule is enough.
+
+**The rule.** A mount is *known* if its file system is on D1's list
+(`Disk::mount_is_known`). Any watch event, whatever it names and whether or not
+it can be read, puts in doubt every text and every witness that rests on a mount
+that is not known. So on such a mount nothing cached before an event is served
+after it without the disk being asked, and what is left out is a change that no
+event follows at all.
+
+- A text rests on the mount of its file, by the device in its stamp. Each
+  generation `stat`s the file through its path, so on a known mount a stamp that
+  holds is of that version of that file, however the path leads there.
+- A witness rests on the mount of every step it holds, not of its last alone.
+- `Workspace::watch_event` raises the doubt before the notification's params are
+  read, for the evaluations' checker, the ownership walks' and the server's
+  sources.
+- Each device is asked about once per event (`Mounts`), and the answer goes with
+  the event: the number can name another mount later. A path gone from the device
+  leaves it to its parent, and if that is gone too the device is unknown for that
+  event, which doubts its answers once.
+
+What the hints match is as it was, and on a known mount they are all an event
+does to texts and witnesses.
+
+**Not covered here** (#2132): a DLL trusted as installed content, the envs and
+evaluations that trust one, and the on-disk assembly cache.
+
+**Cost.** Where every mount is known, an event looks at each device that a cached
+answer rests on, once: an open, an `fstat` and an `fstatfs` (and on macOS a
+`stat` first), counted as one `stat`. Nothing is asked after it that was not
+before. `edit_counts` on WoofWare.Incremental (82 Compile items, two devices):
+the minimum of a round over 5 rounds, the median of five interleaved runs.
+
+| | before | after | every mount taken as unknown |
+|---|---:|---:|---:|
+| `keystroke`, the round | 41.9 M | 42.0 M | no event, so the same |
+| `unrelated-save`, the event | 28.0 M | 28.3 M | 184 M |
+| `unrelated-save`, the round | 74.7 M | 75.0 M | 251 M |
+| the round's files opened | 9 | 9 | 293 |
+| `stat`s | 1,549 | 1,551 | 2,367 |
+| directories listed | 0 | 0 | 48 |
+| paths canonicalised | 0 | 0 | 158 |
+
+Of the event's 0.3 M more, the two looks are 0.2 M. The last column is what every
+event costs on a file system that is not known, the SDK and the packages on it
+too.
+
+Oracle:
+
+- `read_checks::tests::mounts`: over two mounts, one of whose stamps never show
+  a change, nothing is stale after every one change and the routes above, every
+  two changes, and sampled longer runs. `tests/manifests/quiet_mount_hints.txt`
+  pins how many cases the suite makes. The rows of the tables in #2100, #2117 and
+  #2127 are tests by name, of reads that a server told of no event answers stale.
+  Where every mount's stamps show every change, nothing is stale without the
+  events either.
+- `an_event_on_known_mounts_costs_a_look_at_each`: where every mount is known, an
+  event that cannot be read has the next generation ask what it would have asked
+  anyway.
+- `a_mount_is_asked_about_at_every_event`: a mount whose stamps show nothing
+  takes the place and the device number of a known one.
+- `server::tests::every_watched_files_notification_asks_again_on_a_mount_that_is_not_known`:
+  the notification reaches each cache, with whatever params it carries.
+
+
+### Follow-up: a file's modification time is a read of its own
+
+A reader whose answer turns on when a file was modified (a source saved
+since the build that compiled it, #1473) has no read to record that by. A
+whole-file read's stamp carries the time, but it is confirmed by the file's
+bytes after an event or while racy, so the time can move with the read
+still holding; a `stat` recorded as the file's identity says nothing of the
+time.
+
+Two reads record it, each of one path, so each is held by every rule a read
+already is (its path's raw spelling, the paths a perturbation touches, the
+creation of a missing path, the sweep's root, the counts):
+
+- `Observation::ModifiedAt`: the file's modification time, or the `stat`
+  that failed (`observed::modified_at`);
+- `Observation::ModifiedAfter`: whether the file was modified later than a
+  fixed instant (`observed::modified_after`). A reader that compares one
+  file's time with another's reads the other's with `ModifiedAt` and gives
+  that answer as the instant: a change to the other file moves its own read,
+  and a file modified again once after the instant leaves its comparison
+  standing.
+
+Neither is a fact a witness or an installed version speaks for
+(`read_checks::a_fact`), so a checker asks each again in every generation
+that confirms it: a `stat`, and no open. Neither names a file whose stamp an
+env read, so a watch event drops no env for one; the generation's
+confirmation decides. The observer asks each once per evaluation
+(`reuse::one_query_per_read`).
+
+The soundness sweep moves each recorded time and turns each comparison over
+(`Why::Retime`): the file given a second later than its recorded time, or a
+time on the other side of the instant, its bytes kept. A restore puts a
+file's time back with its bytes, so that no restore leaves such a read
+stale; a time the sweep could not set is not put back. A dependence on a
+time that no read records is caught where a perturbation moves that time
+and no recorded read of the file (a rewrite of a file the read set does not
+name); a file whose bytes are recorded but whose time is read unrecorded is
+not, since every perturbation of it but a retime moves its bytes too.
+
+### Follow-up: a hostfxr server outlives an event only on a known mount
+
+**Dependencies**: the follow-up "any event doubts what rests on a mount that is
+not known".
+
+Each generation that confirms an evaluation asks hostfxr again which SDK it
+resolves, in one resident server (`sdk_host::ResidentHostfxr`). The server loaded
+the library once, and answers from what it loaded for as long as the library's
+stamp stands. On a mount that is not known the stamp can stand through a change.
+
+**The rule.** After any watch event, whatever it names and whether or not it can
+be read, no answer comes from a server started before the event for a library on a
+mount that is not known. The event drops the server, and the next ask starts
+another. On a known mount an event starts no server and drops none.
+
+- The mount is the one holding the device in the stamp the server was started
+  under, asked about through the event's `Mounts`. If the path has moved to
+  another file since, the next ask finds another stamp and replaces the server.
+- An event and an ask are never concurrent: both run on the dispatch thread, and
+  an ask keeps that thread until the server has answered or is dropped. So an
+  event finds no server that is still starting.
+- An event ends the answers kept for its generation too.
+
+**Not covered here:** a library that is another file for a moment while its
+server starts (#1461).
+
+**Cost.** On known mounts an event's own instructions are what they were: 28.0 M
+for `edit_counts`' `unrelated-save` on WoofWare.Incremental, where the library is
+on a device the event looks at anyway. On one that is not known the event ends the
+server, 0.2 ms, and the next ask starts another: 2.6 ms where the live server
+takes 0.05 ms (medians, a debug build).
+
+Oracle:
+
+- `sdk_host_resident::every_watch_event_drops_the_server_of_a_library_on_a_mount_that_is_not_known`:
+  a library changed behind its stamp, and notifications that name another file,
+  the library, its directory or nothing, or that cannot be read; which library
+  answers, and how many servers have started, on both kinds of mount.
+- `sdk_host_crosscheck::an_evaluation_outlives_no_silent_change_to_its_hostfxr_past_an_event`:
+  the evaluation goes with the library, as a fresh workspace's does.
+- `sdk_host_crosscheck::an_event_ends_the_answers_of_its_generation`, which also
+  holds the look to the event's own table, and
+  `resident::tests::an_event_asks_of_the_device_the_server_was_spawned_under`.
+
+### Follow-up: a referenced library's saved sources are checked against its build
+
+An F# project reference is served from its last built DLL, and a source
+saved since that build makes the DLL a build of other sources (#1473). A
+library is left out of its consumers' envs, graded
+`ReferenceOutcome::NotBuilt`, where a source F has changed
+(`crate::built_from`):
+
+1. F is in the `Compile` list of the evaluation that found the output, where
+   that evaluation is sure of the list;
+2. a path the DLL's own debug file records names F, the two compared as
+   the platform compares paths (`paths::path_dedup_key`, so with case folded
+   on macOS and Windows);
+3. F's contents are not those of any checksum the build recorded, under any
+   path, and so not those of the checksum recorded under F's (a target that
+   substitutes a source and maps it back, or a path map that names one file
+   with another's contents, recorded them elsewhere);
+4. F was modified later than the DLL.
+
+The one assumption is that a source saved after the build held, at the
+build, the bytes that were compiled. A source a build target substituted and
+mapped back breaks it once saved again, even with the bytes it held: nothing
+read tells that from an edit, so the library is left out (a decline) until a
+build writes the DLL again; an incremental build that leaves the DLL as it
+was does not. The real-build grid pins both.
+An unsaved edit, an edit to a source that is not UTF-8, a source deleted,
+renamed or added since the build, a file rewritten with the bytes it was built from, and a file edited and given a
+time no later than the DLL's are not seen as changes.
+
+The check runs in `fsharp_project_ref_outcome`, on the `Compile` list the
+graph node carries (`FsharpRefTarget::compiled`), and its reads join the
+resolution's read set: the DLL and the debug file, as whole-file reads; the
+DLL's modification time (`Observation::ModifiedAt`, which is the build's
+time the check judges by: whatever the check uses is what its reads
+recorded, so the next confirmation asks it again); for each recorded
+source it compiles, whether it was modified after that time
+(`Observation::ModifiedAfter`); and, for a source that was, its contents,
+as text (one that is not UTF-8 is no evidence), hashed once for each
+algorithm the debug file uses. Both time reads are asked again in every
+generation, so a source written again with the bytes it held, with no
+event and within the racy window, is seen once it is modified after the
+DLL, and a DLL written again moves its own read. So with nothing changed,
+and every source older than its build, a generation costs one `stat` per
+recorded source, and one for the DLL's time, when it confirms the env, and
+reads no source's contents. The DLL is read whole twice whenever an env is
+built, once by the resolution to judge its build and once by the env's
+build, and so is held by both the resolution's reads and the env's
+contents, each set confirmed by itself: one `stat` more for each referenced
+F# library in every generation, and within the racy window after its build
+one more whole read of its DLL. A source's
+reads are no input whose watch event drops the env, so a save of a recorded
+source moves the read set at the next confirmation, and the consumer's
+references are resolved again. In the sessions fixture that save, watched
+or not, costs one resolution and no env build (the inputs come out the same
+once the library is left out again, or served again). A further edit to the
+source that left a library out resolves once more; an edit to one of its
+other sources resolves nothing, since the check stopped at the first
+changed source and never read it.
+A consumer with C# references asks the sidecar again on that resolution,
+which answers from its content-addressed cache.
+
+What it promises: in any generation that begins after the library's files
+(its DLL, its debug file and its sources) stop changing, the answer is a
+fresh server's. A request during which they are written may miss the
+change; the next one does not. A build writes those files with no common
+snapshot, so nothing stronger can hold, and this is the limit D3 states for
+an installed package. An env kept by resolving its references again is
+kept only while its DLLs still hold once the resolution is done, so a build
+that lands between confirming the env and judging it is not served as the
+build before (`semantic::stale_build_tests`).
+
+What it opens, in the sessions fixture
+(`a_cold_env_reads_its_librarys_dll_whole_twice`): a cold env's resolution
+opens App's assets file, Lib's (absent), Lib's DLL and its debug file, and
+its build opens the reference pack's DLL and Lib's DLL again, where a server
+that did not judge the build opens the two assets files in the resolution
+and both DLLs in the build. Resolving again after a save opens the same four, and the
+saved source, and builds nothing: the library's DLL and debug file are read
+whole once more on each such resolution, which a server that did not judge
+the build would not make at all.
 
 ## Non-goals
 

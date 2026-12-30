@@ -231,7 +231,7 @@ fn diff_ast_match_clause_lowercase_reports_fs623() {
 }
 
 /// Quoted `Other_Alphabetic` non-letter case — `U+0345` is alphabetic under
-/// Rust's derived property but is not a .NET `Char.IsLetter`, so FCS reports
+/// Unicode's derived property but is not a .NET `Char.IsLetter`, so FCS reports
 /// FS0623.
 #[test]
 fn diff_ast_quoted_other_alphabetic_case_reports_fs623() {

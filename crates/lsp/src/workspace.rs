@@ -1,54 +1,26 @@
-//! Per-file project lookup + symbol-set resolution.
+//! Find the F# project that supplies a file's build settings.
 //!
-//! The LSP needs to know which preprocessor symbols are active for each
-//! open file so its diagnostics agree with what the F# compiler would
-//! produce. The symbol set comes from the file's owning `.fsproj`'s
-//! evaluated `$(DefineConstants)`, plus the default `COMPILED` (matching
-//! FCS's `Driver/fsc.fs:514`).
+//! Use [`Workspace::file_symbols`] to choose which branches of an `#if` to parse and
+//! [`Workspace::lang_version_for`] to choose the language version. If you already
+//! have a project that links to a file outside its directory, use the `_linked`
+//! methods. A search through the file's parent directories won't find that project.
 //!
-//! [`Workspace`] is the front door:
+//! A [`Workspace`] caches project evaluations. The [dispatcher](crate::server::Dispatcher)
+//! starts a new generation for each step that uses the workspace. If you drive the
+//! workspace yourself, call [`Workspace::begin_generation`] before each such step
+//! and [`Workspace::end_generation`] afterwards.
 //!
-//! - [`Workspace::symbols_for`] given a file path, returns the active
-//!   symbol set as a [`HashSet<String>`]. Lazily evaluates the owning
-//!   `.fsproj` on first lookup and caches the result.
-//! - [`Workspace::owning_project`] finds the project that owns a file: the
-//!   nearest ancestor project that lists it, else the first ancestor
-//!   directory holding a `.fsproj` (`find_owning_project`). Multiple
-//!   `.fsproj`s in the same directory are tie-broken alphabetically for
-//!   determinism.
-//!
-//! The cache needs no file watching: each evaluation keeps every file-system
-//! query it and the reads preparing it made, with the answers, and within a
-//! dispatch-loop generation the first lookup of a cached evaluation confirms
-//! them ([`Workspace::validate`], through [`crate::read_checks`]). One whose
-//! answers moved is evaluated afresh. Reads strictly inside an installed SDK,
-//! pack, workload manifest or package version are not confirmed: an installer
-//! never changes a version in place. A watch event is a hint
-//! ([`Workspace::hint`]): it names paths to ask again whatever their stamps
-//! say, and a structural one ([`Workspace::note_structural_event`]) makes the
-//! next confirmation of every evaluation cover the installed contents it
-//! trusts too. NuGet's settings, which choose the packages folder versioned
-//! SDKs resolve from, are read through the discovery's observer
-//! ([`SdkDiscovery::for_project`]) and confirmed like the rest.
-//!
-//! SDK resolution is wired through [`SdkDiscovery`]: each project gets
-//! its own discovery context (built from a [`SdkDiscoveryEnv`] held on
-//! the workspace) and the resulting resolver is handed to
-//! `parse_fsproj_with_imports`. When discovery fails — most commonly
-//! because `$DOTNET_ROOT` isn't set and no `dotnet` is on `$PATH` — we
-//! log to stderr and fall back to evaluating the project without an SDK
-//! resolver. The msbuild evaluator reports `SdkResolverAbsent` for
-//! `<Project Sdk="...">` in that case (which the `.fsproj` buffer's
-//! diagnostics render with the discovery error, see
-//! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
-//! body's own `<DefineConstants>` are still collected.
+//! For example, two requests can arrive together, but a project file can change
+//! between handling one and handling the other. Starting a new generation lets
+//! the second request detect that change even if the file watcher missed it.
 
 use crate::dated_reads::{CheckedReads, DatedObserver, DatedReads, ReadsBegan};
 use crate::inbox::{Superseded, Watch, never_superseded};
+use crate::named::Named;
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
-use crate::vfs::{Nanos, Stamp};
+use crate::vfs::{Mounts, Nanos, Stamp, Vfs};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
 };
@@ -77,62 +49,47 @@ use borzoi_verdict::Verdict;
 const COMPILED: &str = "COMPILED";
 const INTERACTIVE: &str = "INTERACTIVE";
 
-/// The implicit preprocessor symbol the compiler defines for a file of the
-/// given kind, before any project `DefineConstants` are layered on:
+/// Return the symbols that the compiler defines even for a file with no project.
 ///
-/// - a compiled `.fs` / `.fsi` → `COMPILED` (fsc, `Driver/fsc.fs`)
-/// - a `.fsx` / `.fsscript`    → `INTERACTIVE` (fsi)
-///
-/// `EDITING` is in neither. FCS's editor-facing parse and per-file check
-/// define it, but fsc and fsi do not, so code under `#if EDITING` is code the
-/// build never compiles, and the LSP reads the branches the build reads.
-///
-/// Public so the server's non-`file:` buffer fallback and the FCS
-/// differentials share it rather than hand-building their own set.
+/// An interactive script starts with `INTERACTIVE`. A compiled file starts with
+/// `COMPILED`. Neither compiler defines `EDITING`, so the server leaves it out too.
 pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
     HashSet::from([if is_script { INTERACTIVE } else { COMPILED }.to_string()])
 }
 
-/// The `#if` symbols a file is parsed under, and which names that set decides
-/// of the build's ([`Workspace::file_symbols`]).
+/// The symbols to use when parsing a file and the names whose definitions we know.
+///
+/// For example, a compiled file always has `COMPILED`. If project evaluation failed,
+/// we can still parse `#if COMPILED` but we can't tell which branch of `#if
+/// FEATURE_X` the build would choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSymbols {
-    /// The set the single-file paths parse under: the implicit symbols, and
-    /// a `Certain` verdict's `DefineConstants`. Where the verdict decides
-    /// less, the implicit symbols alone: a parse that asked only about
-    /// [`Self::decided`] names is the same under every set the verdict
-    /// admits, and one that asked about another is declined whatever it was
-    /// parsed under.
+    /// Parse the file with these symbols. This includes the project's
+    /// `DefineConstants` only when we know the full list.
     pub symbols: HashSet<String>,
-    /// Which names [`Self::symbols`] holds as the build holds them.
+    /// Check the names the parser actually queried against this set before using the
+    /// parse.
     pub decided: DecidedSymbols,
 }
 
-/// Which `#if` symbol names a file's set decides of the build's, from its
-/// project's served defines verdict (#1176).
+/// Which symbols can we classify as defined or undefined for this file?
+///
+/// This covers the file kind and the project's `DefineConstants`. It excludes symbols
+/// that SDK targets add at build time, such as `NET8_0_OR_GREATER`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// Every name the evaluation decides: the file has no project, so its set
-    /// is its kind's implicit one, or the project's served defines are
-    /// `Certain`, read as the project fold reads them
-    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
-    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
-    /// which a `Certain` list does not cover and neither reader models
-    /// (#1250).
+    /// We know the status of every name covered by project evaluation, or the file is
+    /// standalone and uses only its implicit symbols.
     Every,
-    /// Only these names, the file kind's implicit symbols, which the build
-    /// defines whatever its `DefineConstants` hold: the served defines are
-    /// unknown, or the project does not evaluate, so the build may define any
-    /// other name or not.
+    /// We can rely only on the implicit symbols listed here. Project evaluation
+    /// couldn't establish the remaining definitions.
     Only(HashSet<String>),
 }
 
 impl DecidedSymbols {
-    /// Whether a parse that asked about exactly `queried`
-    /// (`borzoi_cst::directives::Preprocessed::queried_symbols`) is the same
-    /// under every symbol set this admits: every name it asked about is one
-    /// this decides. A parse with no record (the parser panicked) is decided
-    /// only where every name is.
+    /// Can we trust every `#if` choice in this parse? Pass the names the preprocessor
+    /// queried. If parsing panicked and there is no record of the names, pass `None`.
+    /// Only [`Self::Every`] accepts that case.
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
@@ -142,7 +99,7 @@ impl DecidedSymbols {
         }
     }
 
-    /// Whether this decides `name`.
+    /// Do we know whether `name` is defined?
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
@@ -165,14 +122,15 @@ fn is_script_path(file: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("fsx"))
 }
 
-/// Lazy cache mapping owning-`.fsproj` path → evaluated [`ParsedProject`]
-/// (or `None` if evaluation failed). One instance lives in the LSP server
-/// state; it grows as the user opens files from new projects.
-/// A generation of [`Workspace`]'s project-evaluation cache; see
+/// A version of the workspace's project cache. See
 /// [`Workspace::projects_generation`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ProjectsGeneration(u64);
 
+/// Find projects, evaluate them on demand and reuse the results across requests.
+///
+/// Use [`Self::new`] to discover SDKs on this machine. [`Self::default`] supplies an
+/// empty environment for tests.
 pub struct Workspace {
     /// Keyed by [`ProjectId`], whose spelling is what was evaluated. The
     /// evaluation is `None` when it failed for any reason (IO, malformed
@@ -521,10 +479,8 @@ struct CachedEvaluation {
     validated_in: Option<u64>,
 }
 
-/// The identity of one cached evaluation (`CachedEvaluation::id`): what a
-/// value derived from an evaluation records, so that it can tell whether the
-/// evaluation it was derived from is the one the workspace serves now
-/// ([`Workspace::evaluation_id`]).
+/// Identifies a particular evaluation of a project. Compare IDs to check whether a
+/// cached result and the current project settings came from the same evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvaluationId(u64);
 
@@ -653,7 +609,7 @@ impl Evaluation {
 
     /// The reads a cached copy must confirm: every read, except those
     /// inside a version directory some read showed to exist
-    /// ([`VersionDirs::containing`]), and for each such version, that it
+    /// ([`VersionDirs::placing`]), and for each such version, that it
     /// still does. A read inside a version no read showed to exist (an
     /// `Exists` probe of a version not installed) is confirmed like any
     /// other, since installing the version moves it.
@@ -728,19 +684,19 @@ fn partition_reads<'r>(
 ) -> Partition<'r> {
     let versions = immutable.versions(reads);
     // The version directory each read lies strictly inside, found once.
-    let containing: Vec<Option<std::borrow::Cow<Path>>> = reads
+    let containing: Vec<Option<(std::borrow::Cow<Path>, Option<Layout>)>> = reads
         .iter()
-        .map(|read| versions.containing(&read.path))
+        .map(|read| versions.placing(&read.path))
         .collect();
     // Each version some read was answered inside, once, keyed by its
     // spelling, which is the same for every read under one root.
     let mut verdicts: HashMap<&std::ffi::OsStr, bool> = HashMap::new();
     for (read, version) in reads.iter().zip(&containing) {
-        if let Some(version) = version
+        if let Some((version, layout)) = version
             && answered(&read.observation)
             && !verdicts.contains_key(version.as_os_str())
         {
-            let shown = !immutable.is_package(version) || committed(version);
+            let shown = *layout != Some(Layout::Package) || committed(version);
             verdicts.insert(version.as_os_str(), shown);
         }
     }
@@ -750,8 +706,8 @@ fn partition_reads<'r>(
         reads.iter().zip(&containing).partition(|(read, version)| {
             a_fact(&read.observation)
                 && version
-                    .as_deref()
-                    .is_some_and(|version| verdicts.get(version.as_os_str()) == Some(&true))
+                    .as_ref()
+                    .is_some_and(|(version, _)| verdicts.get(version.as_os_str()) == Some(&true))
         });
     let mut shown: Vec<&std::ffi::OsStr> = verdicts
         .iter()
@@ -773,9 +729,8 @@ fn partition_reads<'r>(
     }
 }
 
-/// A watch event that has reached the workspace's checkers
-/// ([`Workspace::watch_event`]), under which the paths it names are hinted
-/// ([`Workspace::hint`]).
+/// A file watcher notification registered with [`Workspace::watch_event`]. Pass it to
+/// [`Workspace::hint`] along with the paths the client reported.
 #[derive(Debug)]
 #[must_use = "an event names its paths through `Workspace::hint`"]
 pub struct WatchEvent {
@@ -783,9 +738,8 @@ pub struct WatchEvent {
     listings: crate::read_checks::Event,
 }
 
-/// What a cached assembly env confirms before it is served again
-/// ([`Workspace::env_checks`], [`Workspace::confirm_env`]), and what a
-/// watch event must name to drop it at once ([`EnvChecks::named_by`]).
+/// The files and directories to check before reusing a project's assembly references.
+/// See [`Workspace::confirm_env`].
 #[derive(Debug)]
 pub struct EnvChecks {
     /// The [`ReadChecks`] the checks' witnesses belong to.
@@ -814,31 +768,19 @@ impl EnvChecks {
         self.exempt.iter().map(|check| check.read().path.clone())
     }
 
-    /// The reads confirmed before the env is served again.
+    /// The reads to confirm before reusing the references.
     pub fn reads(&self) -> impl Iterator<Item = &Read> {
         self.checks.iter().map(Check::read)
     }
 
-    /// Whether a watch event naming `path`, as spelt, names a file whose
-    /// stamp the env's resolution read: a DLL. What drops the env at once,
-    /// inside a generation or out of one, rather than at its next
-    /// confirmation. Correctness rests on that confirmation, not on this
-    /// match of spellings: an event, whatever path it names, puts every
-    /// whole-file read's stamp outside the installed contents in doubt, and
-    /// the next confirmation reads its file ([`ReadChecks`]); every other
-    /// read an event names is asked again ([`Workspace::hint`]); and an event
-    /// widens the confirmation to the installed contents
-    /// ([`Workspace::confirm_env`]).
+    /// Did resolving the references read a DLL at this exact path?
     pub fn named_by(&self, path: &Path) -> bool {
         self.stamped.contains(&path_key(path))
     }
 }
 
-/// What a value cached from reads of referenced assemblies' files (a PDB
-/// image) confirms before it is served again ([`Workspace::cache_checks`],
-/// [`Workspace::confirm_cache`]): every read, on [`Basis::Content`], so a
-/// whole-file read's stamp speaks for its bytes only until a watch event,
-/// after which its file is read again. It trusts no installed contents.
+/// The reads to confirm before reusing a cached value such as the debug information
+/// for an assembly. See [`Workspace::confirm_cache`].
 #[derive(Debug)]
 pub struct CacheChecks {
     /// The [`ReadChecks`] the checks belong to.
@@ -846,76 +788,44 @@ pub struct CacheChecks {
     checks: Vec<Check>,
 }
 
-/// The DLLs an env build may serve from the assembly cache
-/// ([`Workspace::installed_dlls`]): those inside an installed version under
-/// the dotnet root, whose contents the env's checks trust (D3's axiom)
-/// whenever a read shows the version, with no verdict to take. A package
-/// version's DLLs are never among them: NuGet extracts it in place, and its
-/// contents are trusted only once its commit marker shows the extraction
-/// was complete, which the checks decide after the reads
-/// ([`Workspace::contents_checks`]), too late for a hit the build already
-/// served.
+/// Assemblies that [`Workspace::installed_dlls`] identified as part of an installed
+/// SDK or package version. The assembly cache can look these up by path.
 #[derive(Debug)]
 pub struct InstalledDlls {
     dlls: HashSet<PathBuf>,
 }
 
 impl InstalledDlls {
-    /// The DLLs the build may serve from the assembly cache.
+    /// The assemblies the cache can look up by path.
     pub fn dlls(&self) -> &HashSet<PathBuf> {
         &self.dlls
     }
 }
 
 /// [`Workspace::installed_dlls`]' rule over `roots`.
-fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
-    if !roots.all_absolute {
-        return HashSet::new();
-    }
-    let immutable = &roots.immutable;
-    let folders: Vec<crate::paths::PathKey> = immutable
-        .nuget
-        .iter()
-        .map(|folder| path_key(folder))
-        .collect();
-    let versions = immutable.versions(std::iter::empty());
+fn cache_eligible(roots: &ImmutableRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+    let versions = roots.versions(std::iter::empty());
     dlls.iter()
-        .filter(|dll| {
-            let in_pack = matches!(versions.placing(dll), Some((_, Some(Layout::Pack))));
-            let eligible = in_pack && {
-                let key = path_key(dll);
-                !folders
-                    .iter()
-                    .any(|folder| key.as_path().starts_with(folder.as_path()))
-            };
-            debug_assert!(
-                !eligible
-                    || versions.containing(dll).is_some_and(|version| {
-                        !immutable.nuget.iter().any(|root| version.starts_with(root))
-                    }),
-                "a cache-eligible DLL lies in a package version: {}",
-                dll.display()
-            );
-            eligible
-        })
+        .filter(|dll| matches!(versions.placing(dll), Some((_, Some(Layout::Pack)))))
         .cloned()
         .collect()
 }
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
-fn path_key(path: &Path) -> crate::paths::PathKey {
+pub(crate) fn path_key(path: &Path) -> crate::paths::PathKey {
     crate::paths::path_dedup_key(&lexically_normalize(path))
 }
 
 /// Whether the package version at `version` under the NuGet folder was
 /// extracted completely before `started`: its `.nupkg.metadata`, which NuGet
-/// writes last, is there with a stamp no later than [`crate::vfs::RACY_WINDOW`]
+/// writes last, is there, a regular file (one a link leads to, as NuGet follows
+/// it, and no directory: #2151), with a stamp no later than [`crate::vfs::RACY_WINDOW`]
 /// before `started`. Never outside a generation, where there is no `started`.
 fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<Nanos>) -> bool {
     started.is_some_and(|started| {
         checker
-            .stamp(&version.join(".nupkg.metadata"))
+            .regular_stamp(&version.join(".nupkg.metadata"))
             .is_some_and(|stamp| !stamp.is_racy(started))
     })
 }
@@ -958,6 +868,8 @@ fn answered(observation: &Observation) -> bool {
         Observation::Canonical(answer) => answer.is_ok(),
         Observation::Stamp(answer) => answer.is_ok(),
         Observation::Identity(answer) => answer.is_ok(),
+        Observation::ModifiedAt(answer) => answer.is_ok(),
+        Observation::ModifiedAfter { answer, .. } => answer.is_ok(),
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -972,11 +884,8 @@ struct ImmutableRoots {
     nuget: Vec<PathBuf>,
 }
 
-/// What the diagnostics computed for one `.fsproj` buffer read
-/// ([`Workspace::buffer_reads`]), carried with them to the message that
-/// sends them to the client: the checks confirmed in every generation once
-/// the client shows them, the installed contents trusted until a watch
-/// event, and the project generation they were computed under.
+/// The inputs used to compute diagnostics for one open `.fsproj`. Keep these with the
+/// diagnostics so the workspace can tell when the client needs an update.
 #[derive(Debug)]
 pub struct BufferReads {
     checks: Vec<Check>,
@@ -984,24 +893,20 @@ pub struct BufferReads {
     generation: ProjectsGeneration,
 }
 
-/// What the diagnostics in one message to the client read, for each
-/// `.fsproj` buffer they cover. Carried from the computation to the place the
-/// message is sent, where the workspace is told the client shows them
-/// ([`Workspace::show_buffer_diagnostics`]): diagnostics computed and never
-/// sent, as a stopped or cancelled request's or an abandoned sweep's, never
-/// reach it.
+/// The inputs to all the `.fsproj` diagnostics in a message. Record them with
+/// [`Workspace::show_buffer_diagnostics`] when the message reaches the client.
 #[derive(Debug, Default)]
 #[must_use = "the workspace must be shown what the diagnostics sent read"]
 pub struct ShownBuffers(Vec<(lsp_types::Uri, BufferReads)>);
 
 impl ShownBuffers {
-    /// The buffer at `uri`'s diagnostics, which read `reads`.
+    /// Record the inputs to the diagnostics for `uri`.
     pub fn one(uri: lsp_types::Uri, reads: BufferReads) -> Self {
         ShownBuffers(vec![(uri, reads)])
     }
 
-    /// `self`, then `other`: of two entries for one buffer, `other`'s is the
-    /// one the client shows.
+    /// Combine two sets of diagnostics in the order the client receives them. If both
+    /// cover the same buffer, `other` takes precedence.
     pub fn and(mut self, other: ShownBuffers) -> Self {
         self.0.extend(other.0);
         self
@@ -1015,51 +920,6 @@ struct BufferChecks {
     checks: Vec<Check>,
     exempt: Vec<Check>,
     event_since: bool,
-}
-
-/// The installed roots an env trusts ([`Workspace::env_roots`]).
-#[derive(Clone, Debug)]
-struct EnvRoots {
-    immutable: ImmutableRoots,
-    /// Whether every dotnet root and package folder given was absolute, those
-    /// `immutable` leaves out included. Where one was not, which DLLs a
-    /// package folder holds cannot be said from the paths, so none may be
-    /// served from the assembly cache.
-    all_absolute: bool,
-}
-
-impl EnvRoots {
-    /// `evaluation`'s roots and folder as it spelt them, then the env's own
-    /// `dotnet_root` and `package_folders`, lexically normal. A package
-    /// folder that is not absolute is left out.
-    fn new(
-        evaluation: ImmutableRoots,
-        dotnet_root: Option<&Path>,
-        package_folders: &[PathBuf],
-    ) -> Self {
-        let all_absolute = evaluation
-            .dotnet
-            .iter()
-            .chain(&evaluation.nuget)
-            .chain(package_folders)
-            .map(PathBuf::as_path)
-            .chain(dotnet_root)
-            .all(Path::is_absolute);
-        let mut immutable = evaluation;
-        immutable
-            .dotnet
-            .extend(dotnet_root.map(lexically_normalize));
-        immutable.nuget.extend(
-            package_folders
-                .iter()
-                .filter(|folder| folder.is_absolute())
-                .map(|folder| lexically_normalize(folder)),
-        );
-        Self {
-            immutable,
-            all_absolute,
-        }
-    }
 }
 
 /// Which layout a version directory lies in ([`ImmutableRoots::version_of`]).
@@ -1105,19 +965,22 @@ impl ImmutableRoots {
         }
     }
 
-    /// Whether the version directory `version` is a package's, whose contents
-    /// are trusted only once it is committed: it lies under a NuGet folder.
-    fn is_package(&self, version: &Path) -> bool {
-        self.nuget.iter().any(|root| version.starts_with(root))
+    /// These, as an evaluation spelt them, and an env's own `dotnet_root` and
+    /// `package_folders`, lexically normal.
+    fn with(mut self, dotnet_root: Option<&Path>, package_folders: &[PathBuf]) -> Self {
+        self.dotnet.extend(dotnet_root.map(lexically_normalize));
+        let folders = package_folders
+            .iter()
+            .map(|folder| lexically_normalize(folder));
+        self.nuget.extend(folders);
+        self
     }
 
-    /// The version directory `path` lies in or names, its layout, and how
-    /// many components of `path` lie below it. The version directories are
-    /// `<dotnet>/sdk/<version>`, `<dotnet>/packs/<pack>/<version>` and
-    /// `<dotnet>/sdk-manifests/<band>/<manifest>/<version>` under a .NET
-    /// install root, and `<id>/<version>` under the NuGet global packages
-    /// folder; a version starts with an ASCII digit. `path` is taken
-    /// lexically normal ([`lexically_normalize`]).
+    /// The version directory of a .NET install root `path` lies in or names, its
+    /// layout, and how many components of `path` lie below it. The version
+    /// directories are `<dotnet>/sdk/<version>`, `<dotnet>/packs/<pack>/<version>`
+    /// and `<dotnet>/sdk-manifests/<band>/<manifest>/<version>`; a version starts
+    /// with an ASCII digit.
     fn version_of(&self, path: &Path) -> Option<(PathBuf, Layout, usize)> {
         // The names of `path` below `root`: the first four, and how many in
         // all; `None` unless `path` lies under `root` and every component
@@ -1176,17 +1039,12 @@ impl ImmutableRoots {
     /// says for a root the first four names of the path below it and how
     /// many there are ([`Self::version_of`]): the root it lies under, the
     /// names below the root, the layout, and how many of the path's names lie
-    /// below the version directory. The first root to match wins, the dotnet
-    /// roots before the NuGet folders.
+    /// below the version directory. The first root to match wins.
     fn version_layout<'p>(
         &self,
         below: impl Fn(&Path) -> Option<([&'p std::ffi::OsStr; 4], usize)>,
     ) -> Option<(&Path, [&'p std::ffi::OsStr; 4], Layout, usize)> {
-        let version = |name: &std::ffi::OsStr| {
-            name.as_encoded_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_digit)
-        };
+        let version = is_version_name;
         for root in &self.dotnet {
             let Some((names, count)) = below(root) else {
                 continue;
@@ -1203,64 +1061,75 @@ impl ImmutableRoots {
             };
             return Some((root, names, layout, count - layout.depth()));
         }
-        for root in &self.nuget {
-            let Some((names, count)) = below(root) else {
-                continue;
-            };
-            if count >= 2 && version(names[1]) {
-                let layout = Layout::Package;
-                return Some((root, names, layout, count - layout.depth()));
-            }
-        }
         None
     }
 
-    /// Every version directory `reads` reach: those under the roots, and
-    /// the spelling a canonicalisation in `reads` of a version directory
-    /// itself resolved it to (an install whose version directories are
-    /// symlinks into another tree, as Nix's combined installs are, is read
-    /// through both spellings). Only the version directory's own
-    /// canonicalisation names its other spelling: a symlink below a version
-    /// can lead anywhere.
+    /// Every version directory `reads` reach, as the canonicalisations among them
+    /// have it: those under the roots, and the spelling one of a version directory
+    /// itself resolved it to (an install whose version directories are symlinks
+    /// into another tree, as Nix's combined installs are, is read through both
+    /// spellings). Only the version directory's own canonicalisation names its
+    /// other spelling: a symlink below a version can lead anywhere.
     fn versions<'r>(&self, reads: impl IntoIterator<Item = &'r Read>) -> VersionDirs<'_> {
         let spelt = |path: &Path| spelt_as_components(path.as_os_str().as_encoded_bytes());
-        // A path is placed among the roots by its bytes only when they are
-        // all spelt as their components too.
-        let roots_spelt = self
-            .dotnet
-            .iter()
-            .chain(&self.nuget)
-            .all(|root| spelt(root));
-        let aliases: Vec<PathBuf> = reads
-            .into_iter()
-            .filter_map(|read| {
-                let Observation::Canonical(Ok(canonical)) = &read.observation else {
-                    return None;
-                };
-                let bytes = read.path.as_os_str().as_encoded_bytes();
-                let (dir, _, below) = if roots_spelt && spelt_as_components(bytes) {
-                    let (len, layout, below) = self.version_of_spelt(bytes)?;
-                    (PathBuf::from(name_of(&bytes[..len])), layout, below)
-                } else {
-                    self.version_of(&lexically_normalize(&read.path))?
-                };
-                let installed = self.dotnet.iter().any(|root| dir.starts_with(root));
-                (below == 0 && installed && *canonical != dir).then(|| canonical.clone())
-            })
-            .collect();
-        VersionDirs {
+        let mut dirs = VersionDirs {
             roots: self,
-            bytes: roots_spelt && aliases.iter().all(|alias| spelt(alias)),
-            aliases,
+            absolute: self
+                .dotnet
+                .iter()
+                .chain(&self.nuget)
+                .all(|root| root.is_absolute()),
+            folders: self.nuget.iter().map(|f| lexically_normalize(f)).collect(),
+            dotnet: self.dotnet.iter().map(|r| lexically_normalize(r)).collect(),
+            of_packages: HashSet::new(),
+            aliases: Vec::new(),
+            // A path is placed among the roots by its bytes only when they are
+            // all spelt as their components too.
+            bytes: self.dotnet.iter().all(|root| spelt(root)),
+        };
+        let mut aliases = Vec::new();
+        for read in reads {
+            let Observation::Canonical(Ok(canonical)) = &read.observation else {
+                continue;
+            };
+            if dirs.folder_of(&lexically_normalize(&read.path)).is_some() {
+                // A folder this lies under too decides it.
+                if dirs.folder_of(&lexically_normalize(canonical)).is_none() {
+                    dirs.of_packages.insert(path_key(canonical));
+                }
+            } else if let Some((dir, _, 0)) = dirs.install(&read.path, spelt(&read.path))
+                && *canonical != *dir
+            {
+                aliases.push(canonical.clone());
+            }
         }
+        dirs.bytes &= aliases.iter().all(|alias| spelt(alias));
+        dirs.aliases = aliases;
+        dirs
     }
+}
+
+/// Whether a directory of this name is a version's: it starts with a digit.
+fn is_version_name(name: &std::ffi::OsStr) -> bool {
+    let first = name.as_encoded_bytes().first();
+    first.is_some_and(u8::is_ascii_digit)
 }
 
 /// The version directories an evaluation's reads reach ([`ImmutableRoots::versions`]).
 struct VersionDirs<'a> {
     roots: &'a ImmutableRoots,
+    /// Whether every root and folder is absolute. Where one is not, what lies
+    /// under it cannot be said from the paths, and nothing lies in a version.
+    absolute: bool,
+    /// The package folders, in the roots' order, and the dotnet roots, lexically
+    /// normal.
+    folders: Vec<PathBuf>,
+    dotnet: Vec<PathBuf>,
+    /// What each path under a package folder that a read canonicalised is with
+    /// its links followed, where that is under none.
+    of_packages: HashSet<crate::paths::PathKey>,
     aliases: Vec<PathBuf>,
-    /// Every root and alias is spelt as its components
+    /// Every dotnet root and alias is spelt as its components
     /// ([`spelt_as_components`]), so a path so spelt is placed among them by
     /// its bytes.
     bytes: bool,
@@ -1268,13 +1137,34 @@ struct VersionDirs<'a> {
 
 impl VersionDirs<'_> {
     /// The version directory a read of `path` lies strictly inside, if it
-    /// does, which makes the read one of an immutable content: `path`, taken
-    /// lexically normal, lies strictly inside a version directory. An
-    /// installer writes a new version beside the old ones and never changes
-    /// one in place, so whatever an evaluation saw inside one (a file's
-    /// text, what a path names, a listing, an absence) stands for as long as
-    /// the version does. The axiom covers what a version links to as well:
-    /// a `..` below a version is taken lexically.
+    /// does ([`Self::placing`]).
+    #[cfg(test)]
+    fn containing<'p>(&'p self, path: &'p Path) -> Option<std::borrow::Cow<'p, Path>> {
+        self.placing(path).map(|(version, _)| version)
+    }
+
+    /// The version directory a read of `path` lies strictly inside, if it does,
+    /// which makes the read one of an immutable content, and the layout it lies
+    /// in; `None` for one named by an alias, which lies in no root's layout. An
+    /// installer writes a new version beside the old ones and never changes one in
+    /// place, so whatever an evaluation saw inside one (a file's text, what a path
+    /// names, a listing, an absence) stands for as long as the version does.
+    ///
+    /// It is a leading part of `path` as it is spelt, and is said by the names
+    /// alone. A path with a `..`, which the kernel takes from what the name before
+    /// it leads to, lies in no version, and nor does one that is not absolute.
+    ///
+    /// The innermost package folder `path` is under decides, whatever dotnet
+    /// version that lies in and whatever order the folders are in: it lies in a
+    /// version of that folder ([`Self::package`]) or in none. An installer's
+    /// contents are trusted as they are, and a package's only once it is
+    /// committed, so a folder inside an installed version makes no package the
+    /// installer's, nor one inside a package another's (#1771).
+    ///
+    /// Nor does a package's file lie in an installed version where a link leads
+    /// there: a read that is made of a path with its links followed is not under
+    /// the folder as it is spelt, but the canonicalisation it was made by is
+    /// recorded beside it.
     ///
     /// What installing or removing a version does change is the listing of
     /// the directory holding the versions, and whether a version directory
@@ -1282,58 +1172,129 @@ impl VersionDirs<'_> {
     /// confirmed like any other read. So are the band and manifest
     /// directories of `sdk-manifests`, which a workload update writes into,
     /// and a version directory's canonical spelling, which an alias rests on.
-    fn containing<'p>(&'p self, path: &'p Path) -> Option<std::borrow::Cow<'p, Path>> {
-        self.placing(path).map(|(version, _)| version)
-    }
-
-    /// [`Self::containing`]'s version directory with the layout it lies in;
-    /// `None` for one named by an alias, which lies in no root's layout.
     fn placing<'p>(
         &'p self,
         path: &'p Path,
     ) -> Option<(std::borrow::Cow<'p, Path>, Option<Layout>)> {
         use std::borrow::Cow;
-        // Most reads are spelt as their components, and placing those by
-        // their bytes saves parsing every root's and alias's components for
-        // each; the version directory is then a leading part of the path.
         let bytes = path.as_os_str().as_encoded_bytes();
-        if self.bytes && spelt_as_components(bytes) {
-            if let Some((len, layout, below)) = self.roots.version_of_spelt(bytes)
-                && below > 0
-            {
-                return Some((
-                    Cow::Borrowed(Path::new(name_of(&bytes[..len]))),
-                    Some(layout),
-                ));
-            }
-            return self
-                .aliases
-                .iter()
-                .find(|alias| {
-                    below_spelt(bytes, alias.as_os_str().as_encoded_bytes())
-                        .is_some_and(|rest| !rest.is_empty())
-                })
-                .map(|alias| (Cow::Borrowed(alias.as_path()), None));
+        let spelt = spelt_as_components(bytes);
+        let plain =
+            spelt || path.is_absolute() && !path.components().any(|c| c == Component::ParentDir);
+        if !self.absolute || !plain {
+            return None;
         }
-        // Without a `..`, a path compares by its components as its lexically
-        // normal spelling does, so only a path with one is spelt again.
-        let normal;
-        let path = if path.components().any(|c| c == Component::ParentDir) {
-            normal = lexically_normalize(path);
-            normal.as_path()
-        } else {
-            path
-        };
-        if let Some((version, layout, below)) = self.roots.version_of(path)
+        if !self.folders.is_empty() {
+            let normal = if spelt {
+                Cow::Borrowed(path)
+            } else {
+                Cow::Owned(lexically_normalize(path))
+            };
+            if let Some(folder) = self.folder_of(&normal) {
+                let version = self.package(path, &normal, folder)?;
+                return Some((Cow::Owned(version), Some(Layout::Package)));
+            }
+            if !self.of_packages.is_empty() && self.of_packages.contains(&path_key(path)) {
+                return None;
+            }
+        }
+        if let Some((version, layout, below)) = self.install(path, spelt)
             && below > 0
         {
-            return Some((Cow::Owned(version), Some(layout)));
+            return Some((version, Some(layout)));
         }
-        self.aliases
-            .iter()
-            .find(|alias| path.starts_with(alias) && path != alias.as_path())
-            .map(|alias| (Cow::Borrowed(alias.as_path()), None))
+        let inside = |alias: &&PathBuf| {
+            if self.bytes && spelt {
+                below_spelt(bytes, alias.as_os_str().as_encoded_bytes())
+                    .is_some_and(|rest| !rest.is_empty())
+            } else {
+                path.starts_with(alias) && path != alias.as_path()
+            }
+        };
+        let alias = self.aliases.iter().find(inside)?;
+        Some((Cow::Borrowed(alias.as_path()), None))
     }
+
+    /// The version directory of a dotnet root's layouts that `path`, absolute and
+    /// with no `..`, lies in or names, with its layout and how many of the path's
+    /// names lie below it, whatever package folder it is under.
+    /// `spelt`: whether it is spelt as its components.
+    fn install<'p>(
+        &self,
+        path: &'p Path,
+        spelt: bool,
+    ) -> Option<(std::borrow::Cow<'p, Path>, Layout, usize)> {
+        use std::borrow::Cow;
+        // Most reads are spelt as their components, and placing those by
+        // their bytes saves parsing every root's components for each; the
+        // version directory is then a leading part of the path.
+        let bytes = path.as_os_str().as_encoded_bytes();
+        if self.bytes && spelt {
+            let (len, layout, below) = self.roots.version_of_spelt(bytes)?;
+            return Some((
+                Cow::Borrowed(Path::new(name_of(&bytes[..len]))),
+                layout,
+                below,
+            ));
+        }
+        let (version, layout, below) = self.roots.version_of(path)?;
+        Some((Cow::Owned(version), layout, below))
+    }
+
+    /// The innermost package folder `normal`, lexically normal, is under.
+    fn folder_of(&self, normal: &Path) -> Option<&Path> {
+        self.folders
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(|folder| is_under(normal, folder))
+            .max_by_key(|folder| folder.components().count())
+    }
+
+    /// The version `<folder>/<id>/<version>` that `path` lies strictly inside, as
+    /// it is spelt, `folder` being the innermost package folder it is under, and
+    /// `normal` the path lexically normal. None where it is under a dotnet root
+    /// that lies strictly inside the folder: what is installed there later is
+    /// written into whatever package holds the root, of which the package's marker
+    /// says nothing.
+    fn package(&self, path: &Path, normal: &Path, folder: &Path) -> Option<PathBuf> {
+        let in_a_root = self.dotnet.iter().any(|root| {
+            is_under(root, folder) && !is_under(folder, root) && is_under(normal, root)
+        });
+        if in_a_root {
+            return None;
+        }
+        let spellings = self.roots.nuget.iter().zip(&self.folders);
+        spellings
+            .filter(|(_, normal)| crate::paths::paths_equal(normal, folder))
+            .find_map(|(folder, _)| {
+                let mut names = path.strip_prefix(folder).ok()?.components();
+                let (id, version) = (names.next()?, names.next()?);
+                names.next()?;
+                is_version_name(version.as_os_str()).then(|| folder.join(id).join(version))
+            })
+    }
+}
+
+/// Whether `path` is `dir` or lies under it by its names, compared as the platform
+/// compares them ([`crate::paths::paths_equal`]). Both are lexically normal, and
+/// `dir` is absolute.
+fn is_under(path: &Path, dir: &Path) -> bool {
+    if !cfg!(unix) {
+        return path_key(path)
+            .as_path()
+            .starts_with(path_key(dir).as_path());
+    }
+    // In place, by the bytes: this is asked of every read of an evaluation. A
+    // normal path has one separator between two names, and none after the last.
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let len = dir.as_os_str().len();
+    if len == 1 {
+        // The root.
+        return path.is_absolute();
+    }
+    bytes.len() >= len
+        && matches!(bytes.get(len), None | Some(b'/'))
+        && crate::paths::paths_equal(Path::new(name_of(&bytes[..len])), dir)
 }
 
 /// Whether `path` is spelt as its components: on Unix, absolute, every
@@ -1376,43 +1337,26 @@ fn below_spelt<'p>(path: &'p [u8], prefix: &[u8]) -> Option<&'p [u8]> {
     rest.strip_prefix(b"/")
 }
 
-/// The workspace's served-TFM verdict for an entry project
-/// ([`Workspace::served_tfm_for_project`], fsproj 3.3d round 19). The
-/// assembly-env layer keys its assets-target selection on this, and the
-/// three states degrade differently — which is why the env consumes the
-/// tri-state rather than the [`Option`] projection
-/// ([`Workspace::target_framework_for_project`]):
+/// Which target framework can we use to select assembly references?
 ///
-/// - [`ServedTfm::Tfm`]: a trustworthy chosen TFM (caller-owned global,
-///   trusted body singular, or first-declared) — select exactly that
-///   assets target; a restore without it errors into the empty env rather
-///   than serving a different TFM's assemblies (plan E6).
-/// - [`ServedTfm::NoneDeclared`]: the project declares no TFM (or failed to
-///   evaluate) — the restore is the *only* evidence, so requiring a
-///   single-target restore and serving its sole target is sound.
-/// - [`ServedTfm::Untrusted`]: the evaluation's TFM exists but its
-///   provenance is untrusted. The evidence *conflicts*: an evaluated value
-///   we declined to serve, and a restore that may lag it (assets files are
-///   explicitly allowed to be stale). Nothing proves the real build's
-///   target — the sole-target fallback could fold an unrelated TFM's
-///   assemblies precisely when the declined guess was right — so the env
-///   serves nothing (D5: under-resolve, never wrong).
+/// If a project declares no target framework, we can use a restore with just one
+/// target. If a condition might have selected a different framework, even a single
+/// target could belong to the wrong build. In that case, omit the references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ServedTfm {
-    /// A trustworthy chosen TFM: select its assets target (E3/E6).
+    /// Use the assets for this target framework.
     Tfm(String),
-    /// No TFM declared (or evaluation failed): single-target-restore
-    /// fallback.
+    /// The project declares no framework or evaluation failed. Use a restore only if
+    /// it has a single target.
     NoneDeclared,
-    /// A TFM whose provenance is untrusted: serve no assemblies at all.
+    /// We can't verify the choice of target framework. Don't supply assembly
+    /// references.
     Untrusted,
 }
 
 impl ServedTfm {
-    /// The TFM string when one is trustworthily chosen, else `None` — the
-    /// shape consumers outside the assets-target selection want (e.g. the
-    /// producer-TFM recovery, which is merely *absent* rather than
-    /// dangerous under both TFM-less states).
+    /// Return the selected framework, if known. To decide whether a single restore
+    /// target is a safe fallback, match on [`ServedTfm`] instead.
     pub fn as_deref(&self) -> Option<&str> {
         match self {
             ServedTfm::Tfm(tfm) => Some(tfm),
@@ -1434,15 +1378,13 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    /// Construct a workspace whose SDK discovery uses the current
-    /// process environment ([`SdkDiscoveryEnv::from_process_env`]).
+    /// Create an empty project cache and discover SDKs using the process environment.
+    /// Call [`Self::ask_hostfxr_in`] before evaluating SDK projects.
     pub fn new() -> Self {
         Self::with_env(SdkDiscoveryEnv::from_process_env())
     }
 
-    /// Construct a workspace with an explicit SDK discovery environment.
-    /// Used by tests to avoid leaking host env vars into project
-    /// evaluation; production code should use [`Workspace::new`].
+    /// Create an empty project cache with the supplied SDK search paths.
     pub fn with_env(env: SdkDiscoveryEnv) -> Self {
         Self::with_env_and_extra_build_properties(env, HashMap::new())
     }
@@ -1476,19 +1418,14 @@ impl Workspace {
         }
     }
 
-    /// This workspace, its ownership walks ([`Self::owning_project`]) climbing
-    /// no higher than `ceiling`: they list `ceiling` and stop there, never
-    /// reading the directories above it. For a test whose tree sits in a
-    /// directory it does not own, such as the shared temporary directory,
-    /// where any process may leave a `.fsproj`: with `ceiling` the tree's
-    /// root, what the walks find depends only on the tree.
+    /// Stop the search for an owning project after checking `ceiling`. A test can set
+    /// this to the root of its temporary tree to ignore unrelated projects higher up.
     ///
-    /// Every file later asked about must lie under `ceiling`, spelt as
-    /// `ceiling` followed by plain names (the comparison is by components, not
-    /// through the file system): a walk for any other file panics, since it
-    /// would otherwise climb past the ceiling unnoticed. It is set before the
-    /// first walk lists a directory (it panics otherwise), inside a
-    /// generation or out of one, so no answer was read above it.
+    /// # Panics
+    ///
+    /// Set the limit before the first directory search. Every subsequent file path
+    /// must start with `ceiling` followed by ordinary path components. A different
+    /// spelling of the same directory can cause a panic.
     pub fn with_ownership_ceiling(mut self, ceiling: &Path) -> Self {
         assert!(
             self.dir_listings.next == 0,
@@ -1498,24 +1435,14 @@ impl Workspace {
         self
     }
 
-    /// The SDK discovery environment in use. Borrowed by the fsproj-buffer
-    /// diagnostic path (which needs to build its own `SdkDiscovery` for
-    /// the entry project) so it sees the same `$DOTNET_ROOT`/`$PATH` the
-    /// workspace's symbol resolution does. Without this accessor the
-    /// two paths could diverge — a workspace constructed via
-    /// [`Workspace::with_env`] for tests would still hit the host env
-    /// when the fsproj diagnostics fired.
+    /// The SDK search settings used for project evaluation.
     pub fn env(&self) -> &SdkDiscoveryEnv {
         &self.env
     }
 
-    /// Ask hostfxr through `asker` ([`crate::sdk_discovery::HostfxrHelper`]):
-    /// its helper is a binary of this build that dispatches the helper's
-    /// subcommand, which passes its own path. Every route that names one runs
-    /// this build's helper code (listed on
-    /// [`crate::sdk_discovery::HostfxrHelper`]), so which one is named, and
-    /// when, changes no answer. The asker counts its own asks
-    /// ([`crate::sdk_host::HostfxrAsker::asks`]); its owner reads them.
+    /// Use `asker` to check SDK choices with the .NET host. Configure this before
+    /// evaluating any SDK project. The helper must be a binary of this build that
+    /// understands the SDK helper commands, such as `borzoi`.
     pub fn ask_hostfxr_in(&mut self, asker: crate::sdk_host::HostfxrAsker) {
         self.hostfxr_at_begin = asker.counts();
         self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(asker);
@@ -1592,12 +1519,8 @@ impl Workspace {
         self.projects_generation.0 += 1;
     }
 
-    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
-    /// evaluated through `discovery`, to carry with them to the client: every
-    /// read but the installed contents the discovery's roots hold, by the
-    /// rule a cached evaluation follows (`Evaluation::checks_and_exempt`), is
-    /// confirmed in each generation once the client shows them
-    /// ([`Self::show_buffer_diagnostics`], [`Self::moved_buffer_diagnostics`]).
+    /// Record the inputs to diagnostics for an edited `.fsproj`. Keep this record
+    /// with the diagnostics until the client receives them.
     pub fn buffer_reads(
         &self,
         reads: &DatedReads,
@@ -1617,14 +1540,8 @@ impl Workspace {
         }
     }
 
-    /// A message carrying the diagnostics `shown` covers has been sent to the
-    /// client: what they read is now what the client's buffers' diagnostics
-    /// rest on, confirmed in every generation while each buffer is open
-    /// ([`Self::moved_buffer_diagnostics`]). A buffer's diagnostics computed
-    /// under an earlier project generation, as a sweep's step computes its
-    /// report's, are confirmed with the installed contents they trust at the
-    /// next confirmation, as after a watch event: one may have arrived since
-    /// they were computed.
+    /// Remember the diagnostics the client received so we can detect changes to their
+    /// inputs.
     pub fn show_buffer_diagnostics(&mut self, shown: ShownBuffers) {
         for (uri, reads) in shown.0 {
             let BufferReads {
@@ -1643,22 +1560,17 @@ impl Workspace {
         }
     }
 
-    /// Whether the client is shown diagnostics for some `.fsproj` buffer
-    /// whose reads are still to be confirmed
-    /// ([`Self::moved_buffer_diagnostics`]): without one, there is nothing
-    /// to confirm.
+    /// Are we tracking any `.fsproj` diagnostics currently visible to the client?
     pub fn holds_buffer_diagnostics(&self) -> bool {
         !self.buffers.is_empty()
     }
 
-    /// The `.fsproj` buffers among `open` whose diagnostics, as last sent to
-    /// the client, read something that has since moved, as of the open
-    /// generation: what the client shows for them is stale, and they are
-    /// owed fresh diagnostics. Each one returned is forgotten until fresh
-    /// diagnostics reach the client, and so is every buffer not in `open`.
-    /// A watch event since a buffer was last confirmed makes its
-    /// confirmation cover the installed contents it trusts too, as for a
-    /// cached evaluation. Outside a generation nothing is confirmed.
+    /// Return the open `.fsproj` buffers whose last published diagnostics need
+    /// updating. Forget closed buffers and the ones returned here until we publish
+    /// diagnostics for them again.
+    ///
+    /// Outside a generation, this only forgets closed buffers and returns an empty
+    /// list.
     pub fn moved_buffer_diagnostics(
         &mut self,
         open: &HashSet<lsp_types::Uri>,
@@ -1685,69 +1597,49 @@ impl Workspace {
         moved
     }
 
-    /// A watch event has arrived, whatever it names: every stamp of a
-    /// whole-file read the workspace's checkers confirm, outside the
-    /// installed contents, is in doubt until the file's bytes are read
-    /// again ([`ReadChecks::event`]), and every env's next confirmation
-    /// covers the installed contents it trusts
-    /// ([`Self::epoch`], [`Self::confirm_env`]). What it names is hinted
-    /// under the event returned ([`Self::hint`]).
-    pub fn watch_event(&self) -> WatchEvent {
-        WatchEvent {
-            checker: self.checker.event(),
-            listings: self.dir_listings.checks.event(),
-        }
+    /// Register a watcher notification with the workspace and open documents, even if
+    /// no paths are available. Use the result with [`Self::hint`] for any paths the
+    /// notification named.
+    pub fn watch_event(&self, docs: &Vfs) -> WatchEvent {
+        let mounts = Mounts::default();
+        let event = WatchEvent {
+            checker: self.checker.event(&mounts),
+            listings: self.dir_listings.checks.event(&mounts),
+        };
+        docs.event(&mounts);
+        event
     }
 
-    /// How many watch events have reached the workspace
-    /// ([`Self::watch_event`]): a value confirmed at one epoch has seen an
-    /// event since when the workspace's is later.
+    /// How many file watcher notifications has this workspace received?
     pub fn epoch(&self) -> Epoch {
         self.checker.epoch()
     }
 
-    /// The watch event `event` named `paths`: ask what the evaluations, the
-    /// envs and the ownership walks read at each again, whatever the stamps
-    /// say ([`ReadChecks::hint`]). That covers, for the paths an event
-    /// names, a file system whose stamps do not move.
-    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) {
-        let paths: Vec<&Path> = paths.into_iter().collect();
-        self.checker.hint(&event.checker, paths.iter().copied());
-        self.dir_listings
-            .checks
-            .hint(&event.listings, paths.iter().copied());
+    /// Force a fresh check of the paths named in `event` even if their timestamps
+    /// haven't changed. Pass the result to other caches that read the same files,
+    /// including [`Vfs::hint`].
+    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) -> Named {
+        let named = self.checker.look(paths);
+        self.checker.hint(&event.checker, &named);
+        self.dir_listings.checks.hint(&event.listings, &named);
+        named
     }
 
-    /// The identity of the evaluation of `project` the workspace serves now,
-    /// as last confirmed, without confirming it: `None` when none is cached.
-    /// A value derived from an evaluation records the identity it was
-    /// derived from, and stands only while this is it.
+    /// Which evaluation of `project` did we last confirm? Returns `None` if none is
+    /// cached. This doesn't check for changes on disk.
     pub fn evaluation_id(&self, project: &ProjectId) -> Option<EvaluationId> {
         self.projects.get(project).map(|cached| cached.id)
     }
 
-    /// Which generation of the project-evaluation cache lookups are served
-    /// from now. Two lookups observed under one generation read the same
-    /// on-disk project state — the cache is the only path to an evaluation,
-    /// and a generation ends whenever an evaluation it served is dropped (a
-    /// validation that finds its reads moved), whenever a file's owner it served
-    /// moves ([`Self::owning_project`]), and whenever a structural watch
-    /// event arrives ([`Self::note_structural_event`]) — so a consumer
-    /// accumulating facts across many lookups (the stepped
-    /// `workspace/diagnostic` sweep) checks it to know its facts are
-    /// mutually consistent.
+    /// The version of the project cache used for lookups. Check it again before
+    /// reusing a result that depends on which project owns a file.
     pub fn projects_generation(&self) -> ProjectsGeneration {
         self.projects_generation
     }
 
-    /// Start a dispatch-loop generation at time `now`
-    /// ([`crate::vfs`]): from now until [`Self::end_generation`], the first
-    /// lookup of each cached evaluation confirms its reads against the disk,
-    /// and every later lookup in the generation trusts that answer.
-    ///
-    /// Outside a generation (the server's work before its loop starts, and
-    /// code that drives the workspace directly, as unit tests do) a cached
-    /// evaluation is served as it is.
+    /// Start one dispatch step at `now`. Lookups in this step can share
+    /// the results of checking cached inputs until [`Self::end_generation`].
+    /// Give each step of a workspace diagnostic sweep its own generation.
     pub fn begin_generation(&mut self, now: Nanos) {
         self.checker.begin_generation(now);
         self.dir_listings.checks.begin_generation(now);
@@ -1756,9 +1648,8 @@ impl Workspace {
         self.hostfxr_at_begin = hostfxr_counts(&self.env);
     }
 
-    /// End the generation, returning what reading evaluations, finding the
-    /// projects that own files, confirming assembly envs and asking hostfxr
-    /// cost it.
+    /// End the current step and return the work spent evaluating projects,
+    /// identifying file owners and checking cached inputs.
     pub fn end_generation(&mut self) -> WorkspaceCounts {
         let envs = self.env_counts.take();
         let now = hostfxr_counts(&self.env);
@@ -1785,17 +1676,13 @@ impl Workspace {
         checks.checker == self.checker.id()
     }
 
-    /// The open generation's number, or `None` between generations: a
-    /// value confirmed in it ([`Self::confirm_env`]) need not be confirmed
-    /// again until the next.
+    /// The current generation number, or `None` between dispatch steps.
     pub fn generation(&self) -> Option<u64> {
         self.checker.generation()
     }
 
-    /// Reads begin: an observer, dated by now, for a computation to read
-    /// through. What it read is what the functions that make checks take
-    /// ([`Self::env_checks`], [`Self::contents_checks`],
-    /// [`Self::cache_checks`], [`Self::buffer_reads`]).
+    /// Start recording which inputs a computation reads so we can check them before
+    /// reusing the result.
     pub fn reads_begin(&self) -> DatedObserver {
         ReadsBegan::now(&self.checker).observer()
     }
@@ -1817,9 +1704,7 @@ impl Workspace {
         package_folders: &[PathBuf],
         reads: &DatedReads,
     ) -> EnvChecks {
-        let immutable = self
-            .env_roots(project, dotnet_root, package_folders)
-            .immutable;
+        let immutable = self.env_roots(project, dotnet_root, package_folders);
         let partition = self.partition_env_reads(reads, &immutable);
         self.env_checks_of(reads, &partition)
     }
@@ -1879,20 +1764,14 @@ impl Workspace {
     /// The DLLs of `dlls`, to be read to build an env for `project` against
     /// `dotnet_root` and `package_folders`, that the env build may serve
     /// from the assembly cache ([`InstalledDlls`]): each judged by its own
-    /// path, which the partition of the build's reads must place strictly
-    /// inside a `packs/<pack>/<version>` of a dotnet root, and which must not
-    /// lie under any package folder, matched with the platform's case folded.
-    /// Reference packs are the only installed contents an env reads
-    /// (`project_assets::framework`), so no other layout is eligible. Where
-    /// any dotnet root or package folder is not absolute, no DLL is.
+    /// path, which `VersionDirs::placing` must place strictly inside a
+    /// `packs/<pack>/<version>` of a dotnet root. Reference packs are the only
+    /// installed contents an env reads (`project_assets::framework`), so no other
+    /// layout is eligible.
     ///
-    /// Why the checks then trust every cached read without asking for a
-    /// package verdict ([`Self::contents_checks`]' assert): the version is
-    /// the one the partition itself finds (`VersionDirs::placing`), whichever
-    /// root it chose among several that hold the DLL, so the read lies in a
-    /// version as far as the partition goes; and since the DLL lies under no
-    /// package folder, nor does that version, an ancestor of it, so it is no
-    /// package and is trusted wherever a read shows it.
+    /// The partition of the build's reads places them by the same function, and
+    /// asks for no package verdict in a pack, so the checks trust every cached read
+    /// wherever a read shows its version ([`Self::contents_checks`]' assert).
     pub fn installed_dlls(
         &self,
         project: &ProjectId,
@@ -1910,7 +1789,7 @@ impl Workspace {
     /// build an env for `project` against `dotnet_root` and
     /// `package_folders`: what the build reads them through
     /// ([`PackageDirs`]). Which version a DLL lies in is the partition's to
-    /// say (`VersionDirs::containing`).
+    /// say (`VersionDirs::placing`).
     pub fn package_dirs(
         &self,
         project: &ProjectId,
@@ -1919,15 +1798,12 @@ impl Workspace {
         dlls: &[PathBuf],
         began: ReadsBegan,
     ) -> PackageDirs {
-        let immutable = self
-            .env_roots(project, dotnet_root, package_folders)
-            .immutable;
+        let immutable = self.env_roots(project, dotnet_root, package_folders);
         self.counted_to_envs(|| {
             let mut calls = Calls::default();
             let dirs = PackageDirs::look(
                 dlls,
                 &immutable.versions(std::iter::empty()),
-                |version| immutable.is_package(version),
                 began.time(),
                 &mut calls,
             );
@@ -1962,9 +1838,13 @@ impl Workspace {
     ///
     /// A DLL in a version under the dotnet root is trusted as
     /// [`Self::env_checks`] trusts it. A settled read of one of `installed`'s
-    /// must be, since the build may have served it from the assembly cache,
-    /// which no check by content can stand for; such a version needs no
-    /// verdict to be, so it is.
+    /// must be: such a version needs no verdict to be, so it is. A package's DLL
+    /// served from the assembly cache is recorded as the read it stands for, and
+    /// is trusted, or confirmed by its contents, as that read is; but its bytes
+    /// were read before now, by this server or by one before it, so its check by
+    /// contents is made as of [`Epoch::FIRST`]. It takes no other holder of the
+    /// same read to have been confirmed since an event, and is itself confirmed
+    /// by the DLL's bytes once there has been one.
     #[allow(clippy::too_many_arguments)]
     pub fn contents_checks(
         &self,
@@ -1976,9 +1856,7 @@ impl Workspace {
         packages: &PackageDirs,
         through: &ReadThrough,
     ) -> EnvChecks {
-        let immutable = self
-            .env_roots(project, dotnet_root, package_folders)
-            .immutable;
+        let immutable = self.env_roots(project, dotnet_root, package_folders);
         let mut partition = self.partition_env_reads(reads, &immutable);
         let standing = self.counted_to_envs(|| {
             let mut calls = Calls::default();
@@ -1990,8 +1868,10 @@ impl Workspace {
         let mut directories: BTreeMap<&Path, Stamp> = BTreeMap::new();
         let (exempt, demoted): (Vec<&Read>, Vec<&Read>) =
             partition.exempt.into_iter().partition(|read| {
-                let version = versions.containing(&read.path);
-                if !version.is_some_and(|version| immutable.is_package(&version)) {
+                if !matches!(
+                    versions.placing(&read.path),
+                    Some((_, Some(Layout::Package)))
+                ) {
                     return true;
                 }
                 let stands = through
@@ -2006,20 +1886,29 @@ impl Workspace {
             });
         partition.exempt = exempt;
         partition.confirmed.extend(demoted);
+        let (cached, confirmed): (Vec<&Read>, Vec<&Read>) =
+            partition.confirmed.into_iter().partition(|read| {
+                matches!(read.observation, Observation::Stamp(_)) && through.served(&read.path)
+            });
+        partition.confirmed = confirmed;
         // Its directory's stamp says that it is one.
         partition
             .versions
             .retain(|version| !directories.contains_key(version.path.as_path()));
         let mut checks = self.env_checks_of(reads, &partition);
+        checks.checks.extend(
+            cached
+                .into_iter()
+                .map(|read| self.checker.check(read, Epoch::FIRST, Basis::Content)),
+        );
         checks.directories = directories
             .into_iter()
             .map(|(directory, stamp)| (directory.to_path_buf(), stamp))
             .collect();
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
-        // the partition. Asserted in every build: a DLL the cache served
-        // and the checks confirm by its bytes is a hit that outlives a
-        // rewrite.
+        // the partition. Asserted in every build: eligibility and the partition
+        // are two rules, which must place a DLL alike.
         let exempt: HashSet<&Path> = checks
             .exempt
             .iter()
@@ -2045,28 +1934,16 @@ impl Workspace {
         project: &ProjectId,
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
-    ) -> EnvRoots {
+    ) -> ImmutableRoots {
         let evaluation = self
             .projects
             .get(project)
             .map(|cached| cached.immutable.clone())
             .unwrap_or_default();
-        EnvRoots::new(evaluation, dotnet_root, package_folders)
+        evaluation.with(dotnet_root, package_folders)
     }
 
-    /// Whether every read `checks` names still gets its recorded answer, as
-    /// of the open generation: confirmed through the checker the
-    /// evaluations' reads are, so what both read is asked once. Outside a
-    /// generation nothing is confirmed, and an env is served as it is, as a
-    /// cached evaluation is. Inside one, checks this workspace did not make
-    /// never hold.
-    ///
-    /// `after_event`: a watch event has arrived since the env was last
-    /// confirmed, so the installed contents it trusts are confirmed too. An
-    /// installer never changes an installed version in place (D3), and a
-    /// watch event is what covers one that does; confirming them, rather
-    /// than matching the event's path to them, leaves the spelling the
-    /// event used (another case, a symlink, a separator) out of it.
+    /// Do the inputs to this assembly index still match the ones it was built from?
     pub fn confirm_env(&self, checks: &EnvChecks, after_event: bool) -> bool {
         if self.checker.generation().is_none() {
             return true;
@@ -2086,8 +1963,7 @@ impl Workspace {
         holds
     }
 
-    /// What a value computed from `reads` confirms before it is served again
-    /// ([`Self::confirm_cache`]).
+    /// Record which reads to check before reusing a cached value.
     pub fn cache_checks(&self, reads: &DatedReads) -> CacheChecks {
         let epoch = reads.began().epoch_in(&self.checker);
         CacheChecks {
@@ -2101,11 +1977,7 @@ impl Workspace {
         }
     }
 
-    /// Whether every read `checks` names still gets its recorded answer,
-    /// confirmed through the checker the evaluations' reads are, inside a
-    /// generation or out of one. Checks this workspace did not make never
-    /// hold. What confirming them costs a generation counts as confirming
-    /// envs.
+    /// Do the files used to compute this cached result still give the same answers?
     pub fn confirm_cache(&self, checks: &CacheChecks) -> bool {
         if checks.checker != self.checker.id() {
             return false;
@@ -2119,14 +1991,14 @@ impl Workspace {
         holds
     }
 
-    /// Confirm the cached evaluation of `project` for the open generation:
-    /// every read it depends on (bar the immutable contents it was told it
-    /// may skip, see `Evaluation::checks_and_exempt`, unless a structural watch event
-    /// has arrived since it was last confirmed) is asked again, once per
-    /// generation, and an entry any of whose answers moved is dropped, so the
-    /// lookup that follows evaluates afresh. Dropping it ends the
-    /// [`Self::projects_generation`]. Nothing happens outside a generation, or
-    /// for a project not cached.
+    /// Check whether we can still use the cached settings for `project`.
+    /// If an input changed, discard the settings and advance
+    /// [`Self::projects_generation`]. The next lookup evaluates the project again.
+    ///
+    /// A successful check lasts for this generation unless a file event
+    /// prompts another check. A structural change also makes us recheck
+    /// inputs we normally treat as immutable. This does nothing outside
+    /// a generation or if we have no cached settings for this project.
     pub fn validate(&mut self, project: &ProjectId) {
         let Some(generation) = self.checker.generation() else {
             return;
@@ -2154,20 +2026,9 @@ impl Workspace {
         }
     }
 
-    /// The target framework the project at `project_path` was evaluated
-    /// under, or `None` when it declares no TFM or failed to evaluate. This
-    /// is the **single source of truth** for the served-TFM policy (fsproj
-    /// 3.3c, plan E5): the parse side agrees by construction (the evaluation
-    /// itself was seeded with this value), and the assembly env must key its
-    /// assets-target selection on it so a project's files are never parsed
-    /// under one TFM's defines while its types resolve against another TFM's
-    /// assemblies.
-    ///
-    /// A TFM whose provenance is untrusted reads as `None` here; consumers
-    /// that must distinguish that decline from "no TFM declared" (the
-    /// assembly-env layer — the two degrade differently) use
-    /// [`Workspace::served_tfm_for_project`] instead, of which this is the
-    /// two-state projection.
+    /// Return the target framework if we know which one the build uses. Use
+    /// [`Self::served_tfm_for_project`] to decide what to do when this returns
+    /// `None`.
     pub fn target_framework_for_project(&mut self, project_path: &Path) -> Option<String> {
         match self.served_tfm_for_project(project_path) {
             ServedTfm::Tfm(tfm) => Some(tfm),
@@ -2175,44 +2036,20 @@ impl Workspace {
         }
     }
 
-    /// The target framework the project's evaluation actually **ran under** —
-    /// the one its `DefineConstants` and Compile items came from.
+    /// Which target framework did we use to evaluate `DefineConstants` and the list
+    /// of files to compile? Use this for diagnostics on a `.fsproj` buffer.
     ///
-    /// Distinct from [`Workspace::served_tfm_for_project`], and the distinction
-    /// is load-bearing. That one answers "may the *assembly env* key assets
-    /// selection on this?", and declines an untrusted TFM outright; this one
-    /// answers "which inner build did we parse?", which has an answer even
-    /// then, because the parse still had to pick something (the untrusted arm
-    /// keeps pass 1, with every TFM-derived conclusion withheld). The
-    /// two agree whenever the verdict is [`ServedTfm::Tfm`].
-    ///
-    /// This is the currency the *parse-side* coherence invariant is stated in
-    /// (plan E7): the `.fsproj`-buffer diagnostics must describe this
-    /// evaluation, not the publish-side verdict — see
-    /// `buffer_diagnostics_follow_the_workspace_parsed_tfm`.
+    /// A condition we couldn't evaluate can leave us unsure whether the real build
+    /// uses the same framework. For assembly references, use
+    /// [`Self::served_tfm_for_project`].
     pub fn parsed_tfm_for_project(&mut self, project_path: &Path) -> Option<String> {
         self.evaluated(project_path)
             .and_then(|e| e.chosen_tfm.clone())
     }
 
-    /// The full served-TFM verdict for the project at `project_path` — the
-    /// input the assembly-env layer keys its assets-target selection on
-    /// (fsproj 3.3d round 19). [`ServedTfm`] documents the three states and
-    /// their degradation semantics; the untrusted arm exists because the
-    /// real build may select a different TFM than the evaluated one
-    /// (`EvaluatedProject::tfm_untrusted` — a body `TargetFramework` written
-    /// under a gate the evaluator couldn't pin), so serving the evaluated
-    /// value would let the env pick that TFM's assets target on trust (and
-    /// seed the whole producer-TFM recovery from it). A caller-supplied
-    /// non-empty `TargetFramework` global is immune — the caller owns the
-    /// choice and its value needs no provenance, the same ordering
-    /// `resolve_node_uncached` applies to graph nodes.
-    ///
-    /// Coherence with the parses survives observably: any parse input that
-    /// leans on the untrusted `TargetFramework` has already flipped its own
-    /// uncertainty flag: `items_uncertain` refuses the fold outright, and
-    /// `define_constants_uncertain` refuses it where a file asks about a symbol
-    /// that leaves undecided, so a fold has the same parses either way.
+    /// Choose the target framework for looking up assembly references in
+    /// `project.assets.json`. If evaluating a condition could change that choice,
+    /// [`ServedTfm::Untrusted`] tells the caller to withhold references.
     pub fn served_tfm_for_project(&mut self, project_path: &Path) -> ServedTfm {
         let caller_owns_tfm = caller_owns_target_framework(&self.extra_build_properties);
         match self.evaluated(project_path) {
@@ -2238,28 +2075,13 @@ impl Workspace {
         }
     }
 
-    /// The dotnet **install root** (the directory containing `sdk/` and
-    /// `packs/`) that the SDK the fsproj evaluator resolved for this project
-    /// really lies in. The semantic layer's assembly env looks up framework
-    /// packs under it, so it must be the install the project really built
-    /// against: a build finds them beside its SDK (`$(NetCoreTargetingPackRoot)`),
-    /// which a link can lead to from the root the build is started from
-    /// ([`crate::sdk_discovery::HostLauncher`]).
+    /// Find the .NET installation containing the SDK used to evaluate this project.
+    /// Look for framework packs under its `packs/` directory. A `global.json` can
+    /// list several installations, so the first SDK on the machine may give the wrong
+    /// packs.
     ///
-    /// **Single source of truth.** Evaluating the project records the install
-    /// root of the SDK its `<Project Sdk=...>` resolved to (the cached
-    /// `EvaluatedProject::sdk_install_root`); we return that recorded root
-    /// rather than re-deriving one. Re-deriving — probing a bare
-    /// `Microsoft.NET.Sdk` — is what the old implementation did, and in a
-    /// multi-root `global.json` `sdk.paths` workspace it can land on a
-    /// *different* root than the project's actual SDK (a differently-named or
-    /// differently-versioned SDK living under another root), silently pointing
-    /// framework resolution at the wrong install.
-    ///
-    /// Falls back to `probe_dotnet_root` only when evaluation recorded no SDK
-    /// — a project with no `<Project Sdk=...>`, or one whose resolver was
-    /// disabled / failed (offline, no `$DOTNET_ROOT`). `None` when even the
-    /// fallback can't name a root.
+    /// If evaluation recorded no SDK, try the default SDK search. Return `None` if
+    /// that also fails.
     pub fn dotnet_root_for_project(&mut self, project_path: &Path) -> Option<PathBuf> {
         self.dotnet_root_and_reads_for_project(project_path).0
     }
@@ -2319,30 +2141,18 @@ impl Workspace {
         disc.roots().first().cloned()
     }
 
-    /// The active preprocessor symbol set for `file`.
+    /// Return the symbols to define when parsing `file`. A standalone script gets
+    /// `INTERACTIVE`. A project that explicitly compiles a script gives it `COMPILED`
+    /// and the project's defines, just like an `.fs` file.
     ///
-    /// - A script (`.fsx`) gets the script implicit set (`INTERACTIVE`) —
-    ///   FCS resolves scripts by extension and applies no sibling
-    ///   project's options — *unless* a project **conclusively** compiles it
-    ///   (an explicit `<Compile Include="…fsx">`, which the SDK never globs), in
-    ///   which case it gets that project's compiled set. Mere proximity to an
-    ///   `.fsproj` does not count: `owning_project`'s nearest-ancestor fallback
-    ///   would otherwise claim a standalone script.
-    /// - A compiled file (`.fs`/`.fsi`) under a project gets that project's set
-    ///   ([`Self::symbols_for_project`]): `COMPILED` plus its
-    ///   `$(DefineConstants)` (best-effort, so a not-yet-listed `.fs` still
-    ///   picks up the nearest project's defines). An orphan compiled file, or
-    ///   one whose owning `.fsproj` failed to evaluate, gets the compiled base.
+    /// If the project settings are uncertain, this only returns the implicit symbols.
+    /// Use [`Self::file_symbols`] to check which `#if` choices you can rely on.
     pub fn symbols_for(&mut self, file: &Path) -> HashSet<String> {
         self.file_symbols(file).symbols
     }
 
-    /// [`Self::symbols_for`], with which names it decides of the build's
-    /// ([`FileSymbols`]): one resolution, so the set and its decision come
-    /// from the same project. A file served standalone decides every name.
-    /// Which project a file is served under is this resolution's guess where
-    /// the ownership walk cannot conclude (#1248); the decision is that
-    /// project's defines verdict.
+    /// Get the symbols for parsing `file` and the names whose definitions we know,
+    /// both from the same evaluation.
     pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
             if let Some(project_path) = self.compiling_project(file) {
@@ -2362,21 +2172,9 @@ impl Workspace {
         }
     }
 
-    /// The project whose *declines* affect `file` — what
-    /// [`crate::project_deferral`] reports on.
-    ///
-    /// Looser than [`Self::compiling_project`], and deliberately: that one asks
-    /// "may I serve this script under the project's settings?", which needs a
-    /// conclusive `Member`. This asks "will the handlers try to serve this file
-    /// through that project, and could they fail?" — and they will, for anything
-    /// the ancestor walk selects. The one exclusion is a definite `NotMember`
-    /// for a script, which is a standalone `.fsx` sitting under an unrelated
-    /// `.fsproj`: telling it that project's problems would be nonsense.
-    ///
-    /// An *inconclusive* membership (`Unknown`, from an `items_uncertain`
-    /// project) therefore stays in scope. That is exactly the case where the
-    /// handlers do select the project and `build_parses` then refuses on the
-    /// same uncertainty, so it is the case that most needs explaining.
+    /// Which project's problems might explain why the server can't answer a request
+    /// about `file`? Include a project when we can't tell whether it compiles a
+    /// script. Exclude it when we know the script is standalone.
     pub fn reporting_project(&mut self, file: &Path) -> Option<PathBuf> {
         let project_path = self.owning_project(file)?;
         if is_script_path(file)
@@ -2387,21 +2185,9 @@ impl Workspace {
         Some(project_path)
     }
 
-    /// The project whose settings `file` is served under, or `None` when it is
-    /// served standalone.
-    ///
-    /// This is [`Self::owning_project`] with the **script guard**: a `.fsx` is
-    /// claimed only by a project that *conclusively* compiles it (an explicit
-    /// `<Compile Include="…fsx">`, which the SDK never globs). Mere proximity
-    /// does not count — `owning_project`'s nearest-ancestor fallback would
-    /// otherwise hand a standalone script to whichever `.fsproj` happens to sit
-    /// up-tree, and then serve it that project's defines, its language version,
-    /// and (via [`crate::project_deferral`]) *its* problems, none of which have
-    /// anything to do with the script.
-    ///
-    /// Every caller that answers "what does this file belong to?" should use
-    /// this rather than `owning_project`, which answers the narrower "which
-    /// project's directory encloses it?".
+    /// Find the project whose settings apply to `file`. A script uses project
+    /// settings only if we know the project compiles it. Return `None` for a
+    /// standalone file.
     pub fn compiling_project(&mut self, file: &Path) -> Option<PathBuf> {
         let project_path = self.owning_project(file)?;
         if is_script_path(file)
@@ -2412,30 +2198,16 @@ impl Workspace {
         Some(project_path)
     }
 
-    /// [`Self::symbols_for`], refined by a *linking project* the caller knows
-    /// enumerates `file` in its `<Compile>` list (the `workspace/diagnostic`
-    /// sweep reads each file out of a project it has just evaluated, so the
-    /// owner is in hand even when `file` sits outside the project's directory
-    /// and [`Self::owning_project`]'s ancestor walk cannot find it).
-    ///
-    /// Precedence:
-    ///
-    /// 1. A **conclusive ancestor owner** (a Member verdict from the walk)
-    ///    wins, so the answer agrees with plain [`Self::symbols_for`] — and
-    ///    with `textDocument/diagnostic` — wherever that already resolves
-    ///    ownership.
-    /// 2. Otherwise, a **conclusive membership in `linking_project`** wins:
-    ///    its evaluated `<Compile>` list contains `file` and is trustworthy
-    ///    (`!items_uncertain`), so its `DefineConstants` govern. An uncertain
-    ///    or failed evaluation proves nothing (the listed item may be stale
-    ///    under an unapplied `<Compile Remove>`) and donates nothing.
-    /// 3. Otherwise, fall back to [`Self::symbols_for`]'s heuristic exactly.
+    /// Choose symbols for a file a project may link to from another directory. A
+    /// project in an ancestor directory that definitely compiles the file takes
+    /// precedence. Otherwise use `linking_project` if it definitely compiles the
+    /// file, then fall back to [`Self::symbols_for`].
     pub fn symbols_for_linked(&mut self, file: &Path, linking_project: &Path) -> HashSet<String> {
         self.file_symbols_linked(file, linking_project).symbols
     }
 
-    /// [`Self::symbols_for_linked`], with which names it decides
-    /// ([`FileSymbols`]).
+    /// Like [`Self::symbols_for_linked`], but also report which symbol definitions we
+    /// know.
     pub fn file_symbols_linked(&mut self, file: &Path, linking_project: &Path) -> FileSymbols {
         match self.linked_owner(file, linking_project) {
             Some(project_path) => self.file_symbols_for_project(&project_path),
@@ -2443,10 +2215,8 @@ impl Workspace {
         }
     }
 
-    /// [`Self::lang_version_for`], refined by a linking project — the same
-    /// precedence as [`Self::symbols_for_linked`], so a linked file's `#if`
-    /// branches and its language-version feature gates come from the same
-    /// project.
+    /// Choose the language version for a linked file using the same project as
+    /// [`Self::symbols_for_linked`].
     pub fn lang_version_for_linked(
         &mut self,
         file: &Path,
@@ -2475,26 +2245,14 @@ impl Workspace {
             .then(|| linking_project.to_path_buf())
     }
 
-    /// The active preprocessor symbol set for the project at `project_path` —
-    /// `{COMPILED} ∪ DefineConstants`. Cached the same way
-    /// [`Self::symbols_for`] is. Returns the implicit `{COMPILED}` set
-    /// when the project failed to evaluate.
-    ///
-    /// `<Compile>` items are compiled `.fs`/`.fsi`, never scripts, so the base
-    /// is the non-script implicit set.
-    ///
-    /// Used by the single-file paths, which parse under the implicit symbols
-    /// alone where the verdict is unknown, and answer only for a parse that
-    /// asked about no name the verdict leaves undecided
-    /// ([`Self::file_symbols_for_project`]), as the project fold does
-    /// (`semantic::ParseInputs::of`).
+    /// Return `COMPILED` plus the project's `DefineConstants` if we know them. If the
+    /// list is uncertain or evaluation failed, return just `COMPILED`.
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
         self.file_symbols_for_project(project_path).symbols
     }
 
-    /// [`Self::symbols_for_project`], with which names it decides: every name
-    /// where the served defines are `Certain`, and otherwise only the implicit
-    /// ones ([`DecidedSymbols`]).
+    /// Return the project's symbols and which names we can rely on. When the
+    /// project's defines are uncertain, the only name we know is `COMPILED`.
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
@@ -2514,18 +2272,8 @@ impl Workspace {
         FileSymbols { symbols, decided }
     }
 
-    /// The F# language version for `file`, mirroring [`Self::symbols_for`]: a
-    /// file with an owning project gets that project's version
-    /// ([`Self::lang_version_for_project`]); an orphan — no owning project, or a
-    /// standalone script — gets [`LanguageVersion::Preview`] (every feature on).
-    ///
-    /// The orphan default is deliberately the *permissive* one: with no project
-    /// context we cannot know the intended version, so we decline to guess-flag
-    /// (e.g. report a spurious `#elif` feature error on a scratch buffer). A file
-    /// that *does* resolve to a project, by contrast, gets that project's version
-    /// — defaulting to its compiler's default when the project sets none (F# 10.0
-    /// for SDK 10), which correctly flags an `#elif` in a project that never
-    /// opted into F# 11.
+    /// Which F# language version should we use for `file`? Use its project's version
+    /// or [`LanguageVersion::Preview`] for a standalone file.
     pub fn lang_version_for(&mut self, file: &Path) -> LanguageVersion {
         if is_script_path(file) {
             if let Some(project_path) = self.owning_project(file)
@@ -2548,11 +2296,8 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
-    /// The SDK whose F# compiler builds the project at `project_path`
-    /// ([`crate::sdk_language::project_compiler`]), or `None` when it cannot be said
-    /// or the project failed to evaluate. With
-    /// [`SdkLanguageFacts::for_sdk`](crate::sdk_language::SdkLanguageFacts::for_sdk)
-    /// it says what that compiler makes of each language version.
+    /// Which SDK supplies the project's F# compiler? Return `None` if the project
+    /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
         self.evaluated(project_path)?
             .compiler
@@ -2560,13 +2305,7 @@ impl Workspace {
             .map(|c| c.sdk.clone())
     }
 
-    /// The oldest language version the compiler that builds the project at
-    /// `project_path` checks a file at
-    /// ([`checked_floor`](crate::sdk_language::checked_floor)):
-    /// [`LanguageVersion::MIN`] unless that compiler is known, has a graded row
-    /// and keeps its floor in the build's environment, and the build switches
-    /// no language feature apart from the version. A project that failed to
-    /// evaluate has no known compiler.
+    /// What's the oldest F# language version the project's compiler might use?
     pub fn compiler_floor_for_project(&mut self, project_path: &Path) -> LanguageVersion {
         self.evaluated(project_path)
             .map_or(LanguageVersion::MIN, |evaluated| {
@@ -2574,40 +2313,8 @@ impl Workspace {
             })
     }
 
-    /// The language version the project at `project_path` parses at, and
-    /// whether its compiler refuses it ([`LangVersionSelection::of`]). The
-    /// evaluated `<LangVersion>` is read the way the compiler of the project's
-    /// resolved SDK reads it ([`crate::sdk_language`]): an unset value is that
-    /// compiler's default, and a value it refuses (FS3880, FS0246) is a
-    /// [`LangVersionSelection::refusal`]. Where the compiler is unknown, the
-    /// value is read the pinned compiler's way, and an unset or unrecognised
-    /// value falls back to [`LanguageVersion::DEFAULT`] (an unrecognised one is
-    /// logged). A project that failed to evaluate also yields `DEFAULT`.
-    ///
-    /// **Provenance is deliberately not consulted here** (unlike
-    /// [`Workspace::served_tfm_for_project`], 3.3d round 19): an untrusted
-    /// `LangVersion` has no safe fallback to decline *to*. No version is
-    /// uniformly permissive — `Preview` raises the strict-indentation and
-    /// invalid-decls-in-types severities
-    /// (`StrictIndentation` / `ErrorOnInvalidDeclsInTypeDefinitions`, see
-    /// [`LanguageFeature`](borzoi_cst::language_version::LanguageFeature)), and
-    /// `DEFAULT` discards
-    /// an evaluated value that is still the best single guess (the gate the
-    /// walker couldn't pin usually *does* run). Untrusted provenance is the
-    /// exception rather than the rule: an ordinary SDK project's is trusted,
-    /// because the SDK's own `LangVersion` writes sit under gates the walker
-    /// decides (`sdk_project_fold_e2e::ordinary_sdk_projects_have_trusted_langversion_provenance`),
-    /// so it marks a project whose own (or imported) write sits under a gate
-    /// the walker cannot pin. The version does shape the *token
-    /// stream* (the lex-filter's `relaxWhitespace2` pops at F# 6 and its
-    /// strict-indentation push decision at F# 8); the cross-file fold
-    /// covers that exactly, refusing only a doubted version
-    /// ([`LangVersionDoubt`](crate::sdk_language::LangVersionDoubt): untrusted
-    /// provenance, a refusal or a feature switch) × a file
-    /// whose parse shape provably depends on the version
-    /// (`Parse::shape_depends_on_language_version` in `build_parses`), while
-    /// this accessor keeps serving the best-guess value to the single-file
-    /// surface.
+    /// Choose the version to parse with and report whether the compiler rejects the
+    /// project's `LangVersion`.
     pub fn lang_version_selection(&mut self, project_path: &Path) -> LangVersionSelection {
         let Some(evaluated) = self.evaluated(project_path) else {
             return LangVersionSelection {
@@ -2631,67 +2338,20 @@ impl Workspace {
         selection
     }
 
-    /// The `.fsproj` that owns `file`, preferring **membership over
-    /// proximity**. Climb `file`'s ancestor directories nearest-first; the
-    /// first project whose evaluated `<Compile>` list contains `file` wins, so
-    /// a project higher up that *links* a lower file (e.g.
-    /// `<Compile Include="src/sub/Foo.fs"/>` in a repo-root project) can claim
-    /// it when the nearer directory's project does not list it. When several
-    /// ancestor projects list `file` (rare), the closest one wins.
+    /// Search the file's parent directories for a project that compiles it. For
+    /// instance, if `src/App.fsproj` excludes `src/Shared.fs` but `Lib.fsproj` in the
+    /// parent directory includes it, choose `Lib.fsproj`.
     ///
-    /// Membership is only *conclusive* for a project that evaluated
-    /// **completely**. A project we could only evaluate partially (unresolved
-    /// SDK/imports, `TargetFramework`-gated items, …) or not at all yields
-    /// `Membership::Unknown`: its `items` list is unreliable in both directions
-    /// (a real item may have been dropped, and a listed one may be stale), so
-    /// it neither proves nor disproves ownership. We never climb past a
-    /// directory holding such a project to hand ownership to a farther one,
-    /// nor let its listed items claim the file — we stop and fall back to
-    /// `find_owning_project`'s nearest-ancestor, alphabetically-first rule,
-    /// exactly as the pre-refinement heuristic would.
-    ///
-    /// When no ancestor project conclusively lists `file` (e.g. a brand-new
-    /// file not yet added to its project), the same fallback applies. This
-    /// therefore only ever *refines* the heuristic's pick — it never returns
-    /// `None` where the heuristic returned `Some`.
-    ///
-    /// The climb stops at the first listing (or inconclusive) directory, so
-    /// the common case (a file its own project lists) reads no further than
-    /// that project; only a file every ancestor *completely* excludes pays the
-    /// full walk to the filesystem root. Evaluations populate the project
-    /// cache as a side effect, so the immediate `symbols_for` follow-up is a
-    /// cache hit.
-    ///
-    /// Inside a generation the answer is remembered per file, with the
-    /// listings the walk read and the evaluations it consulted
-    /// (`docs/incremental-lsp-plan.md`, D4). The first ask in each later
-    /// generation confirms it: every listing by its directory's stamp
-    /// ([`ReadChecks::list`]), and every consulted evaluation by its own
-    /// validation and its identity. One that moved is walked again, and a
-    /// walk that finds another owner than before ends the
-    /// [`Self::projects_generation`], since what was derived from the old
-    /// owner (what the client is shown for the file) is stale. Outside a
-    /// generation every ask walks.
-    ///
-    /// Out of scope: a project that links `file` but is *not* an ancestor
-    /// directory (a sibling linking a shared file). Closing it *in general*
-    /// needs a workspace-wide project index, which was explored and shelved
-    /// (`docs/workspace-index-plan.md` has the post-mortem and the current
-    /// status). Where a caller already holds the linking project in hand —
-    /// the `workspace/diagnostic` sweep, which enumerates each file from a
-    /// just-evaluated project — [`Self::symbols_for_linked`] refines the
-    /// answer; every other path degrades such a file to the implicit symbol
-    /// set for its kind.
+    /// If membership is uncertain or no project lists the file, choose the first
+    /// project alphabetically in the nearest directory with a project. Return `None`
+    /// if there is no such directory. To apply a project's settings to a script, use
+    /// [`Self::compiling_project`].
     pub fn owning_project(&mut self, file: &Path) -> Option<PathBuf> {
         never_superseded(self.owning_project_watched(file, &Watch::unwatched()))
     }
 
-    /// [`Self::owning_project`], stopping at a checkpoint before each
-    /// evaluation it may run (each project a remembered answer consulted,
-    /// each candidate the walk weighs) once `watch` sees a notification
-    /// ([`crate::inbox`]). The evaluations run by then stay cached; a
-    /// remembered answer the walk was replacing is kept, so the next walk
-    /// still notices the owner moved.
+    /// Look for an owning project, stopping before the next evaluation if `watch`
+    /// sees a notification. Evaluations already completed stay in the cache.
     pub fn owning_project_watched(
         &mut self,
         file: &Path,
@@ -2832,38 +2492,26 @@ impl Workspace {
         })
     }
 
-    /// The evaluated project at `project_path`, lazily computed and cached
-    /// (keyed by [`ProjectId`]). `None` when evaluation failed; the
-    /// failure is cached too, so we don't re-read on every keystroke.
+    /// Evaluate a project on demand and cache the result. Return `None` if evaluation
+    /// fails.
     pub fn project(&mut self, project_path: &Path) -> Option<&ParsedProject> {
         self.evaluated(project_path).map(|e| &e.parsed)
     }
 
-    /// Everything the LSP's per-project decline decisions read, as one value —
-    /// see [`ProjectEvaluation`]. This is the *only* supported way to build one:
-    /// assembling it by hand from [`Self::project`] loses `not_an_inner_build`,
-    /// and a capability declined on a fact the explainer cannot see is a
-    /// capability that goes away silently.
+    /// Return the evaluation together with any uncertainty that limits what the
+    /// server can answer about this project.
     pub fn project_evaluation(&mut self, project_path: &Path) -> ProjectEvaluation<'_> {
         self.project_evaluation_of(&ProjectId::new(project_path))
     }
 
-    /// [`Self::project_evaluation`] for a project already identified. The
-    /// deferral refresh runs after every dispatched message and already holds
-    /// [`ProjectId`]s, so re-deriving them would be pure cost there.
+    /// Like [`Self::project_evaluation`] when the caller already has the project's
+    /// ID.
     pub fn project_evaluation_of(&mut self, project: &ProjectId) -> ProjectEvaluation<'_> {
         self.validate(project);
         self.project_evaluation_as_last_confirmed(project)
     }
 
-    /// [`Self::project_evaluation_of`] without confirming a cached evaluation
-    /// for the open generation: what the last generation that read it found.
-    ///
-    /// For the deferral refresh, which runs after every dispatched message: a
-    /// message that read the project has confirmed it already, and one that
-    /// did not (a `didChange`, a refresh reply) would otherwise pay a
-    /// validation for a report. A report built on a project whose files moved
-    /// unwatched is corrected by the next message that reads the project.
+    /// Read the last confirmed evaluation without checking its inputs again.
     pub fn project_evaluation_as_last_confirmed(
         &mut self,
         project: &ProjectId,
@@ -2871,10 +2519,8 @@ impl Workspace {
         self.project_evaluation_and_id_as_last_confirmed(project).0
     }
 
-    /// [`Self::project_evaluation_as_last_confirmed`], with the identity of
-    /// the evaluation it describes ([`Self::evaluation_id`]): what a value
-    /// derived from an evaluation is checked against before it is reported
-    /// beside it.
+    /// Read the last confirmed evaluation and its ID without checking its inputs
+    /// again.
     pub fn project_evaluation_and_id_as_last_confirmed(
         &mut self,
         project: &ProjectId,
@@ -2989,34 +2635,9 @@ impl Workspace {
         }
     }
 
-    /// The transitive inter-project dependency graph rooted at `entry` (an F#
-    /// project), built from each project's resolved `<ProjectReference>` items.
-    /// See [`crate::project_graph`] for the graph shape and traversal rules
-    /// (recurse only through `.fsproj`; `.csproj` is a terminal boundary owned
-    /// by the C# sidecar).
-    ///
-    /// **Evaluates every node fresh and leaves the project cache untouched**,
-    /// except that the entry reads its cached evaluation when this
-    /// generation has confirmed it (the same evaluation, already shown
-    /// current). Unlike [`Workspace::project`], this does not populate
-    /// `Workspace.projects`; every other node is parsed from disk via
-    /// `evaluate_project`. That is load-bearing for its consumer, the `.fsproj`
-    /// reference-cycle diagnostics:
-    /// - **No pinning.** A `.fsproj` diagnostic must not pin the project cache —
-    ///   there is no file-watch guarantee, so a cached evaluation could later be
-    ///   served stale to `.fs` diagnostics (see
-    ///   `fsproj_sync_does_not_pin_the_project_cache`). Building the graph
-    ///   off-cache keeps that invariant.
-    /// - **Freshness.** The graph must reflect current disk so it can't disagree
-    ///   with the buffer-derived reference diagnostics. The consumer only builds
-    ///   it when the entry buffer matches disk, so a fresh disk read of the
-    ///   entry equals the buffer.
-    ///
-    /// Re-evaluating the closure on each call is acceptable: cycle diagnostics
-    /// fire only on `.fsproj` open/change/pull, not per source keystroke.
-    ///
-    /// Every query the walk makes is recorded in `observer`, which the
-    /// `.fsproj` buffer's diagnostics confirm while the buffer is open.
+    /// Find projects reachable from the F# project `entry` and record the inputs in
+    /// `observer`. Use this for project diagnostics before a restore. If a reference
+    /// depends on an unknown target framework, we can't safely follow it.
     pub fn project_graph(&self, entry: &Path, observer: &DatedObserver) -> ProjectGraph {
         self.project_graph_impl(
             entry,
@@ -3026,30 +2647,13 @@ impl Workspace {
         )
     }
 
-    /// [`Workspace::project_graph`] with each node's evaluation seeded by the
-    /// producer TFM NuGet's restore selected for it. `producer_tfms` is keyed
-    /// by **canonicalised** project path (the shape
-    /// [`crate::project_assets::resolve_transitive_project_tfms`] — and the
-    /// semantic layer's recovery on top of it — produces); the map is
-    /// best-effort (empty before a restore).
+    /// Follow project references using the target framework that restore selected for
+    /// each dependency. Key `producer_tfms` by canonical project path. It can be
+    /// empty before the first restore.
     ///
-    /// Seeding matters when a multi-targeted dependency gates a
-    /// `<ProjectReference>` on `$(TargetFramework)`: the real build evaluates
-    /// that condition in an inner pass under the TFM its *consumer* selected,
-    /// so walking the node under a guessed TFM could follow an edge the build
-    /// wouldn't (or miss one it would). This walk therefore maintains the
-    /// invariant that **no edge whose presence depends on an unknown TFM
-    /// choice is followed**: a multi-targeted node the map doesn't cover
-    /// keeps only its TFM-invariant edges
-    /// (`GraphWalkPurpose::CompileClosure`). The env fold — whose
-    /// reference set is pinned against MSBuild's — is the consumer; the
-    /// `.fsproj` cycle diagnostics walk [`Workspace::project_graph`], unseeded
-    /// (they predate any restore), which keeps the same TFM-invariant edges.
-    ///
-    /// Every query the walk makes is recorded in `observer`: its own probes,
-    /// the read set of each node it evaluates, and, for the entry when this
-    /// generation has confirmed its cached evaluation, the reads that
-    /// confirm it (its read set less the contents of installed versions).
+    /// For example, a library might reference a second library only when targeting
+    /// `net8.0`. If we don't know which target the build picked, omit that
+    /// conditional reference. Record the inputs to the walk in `observer`.
     pub fn project_graph_with_producer_tfms(
         &self,
         entry: &Path,
@@ -3263,6 +2867,33 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
     }
 }
 
+/// The `Compile` items (with `CompileBefore` and `CompileAfter`) of
+/// `evaluated`, where it is sure of them: the list a referenced library's
+/// debug file is held to (`crate::built_from`). `None` where the item set may
+/// diverge from MSBuild's (`items_uncertain`), and where MSBuild rejects the
+/// project, whose items keep the walk's values.
+fn evaluated_compiled(evaluated: &EvaluatedProject) -> Option<Vec<PathBuf>> {
+    let parsed = &evaluated.parsed;
+    if parsed.items_uncertain || parsed.rejection.is_some() {
+        return None;
+    }
+    Some(
+        parsed
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    borzoi_msbuild::ItemKind::Compile
+                        | borzoi_msbuild::ItemKind::CompileBefore
+                        | borzoi_msbuild::ItemKind::CompileAfter
+                )
+            })
+            .map(|item| item.include.clone())
+            .collect(),
+    )
+}
+
 /// The graph builder's filesystem-backed resolver, evaluating each project
 /// **fresh** (no caching — see [`Workspace::project_graph`]):
 /// [`NodeResult::NotFound`] if the file is absent, otherwise its
@@ -3368,6 +2999,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3380,6 +3012,7 @@ fn resolve_node_uncached(
                 None => NodeTfm::NoneDeclared,
             },
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3400,6 +3033,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Unresolved,
             output_name: None,
+            compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3411,6 +3045,7 @@ fn resolve_node_uncached(
             edges: outer_edges,
             tfm: NodeTfm::Known(body.clone()),
             output_name: evaluated_output_name(path, outer),
+            compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
         };
@@ -3438,6 +3073,7 @@ fn resolve_node_uncached(
             return NodeResult::Resolved {
                 edges: outer_edges,
                 output_name: evaluated_output_name(path, outer),
+                compiled: evaluated_compiled(outer),
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
@@ -3457,6 +3093,7 @@ fn resolve_node_uncached(
                     edges: outer_edges,
                     tfm: NodeTfm::Known(current.clone()),
                     output_name: evaluated_output_name(path, outer),
+                    compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
                 };
@@ -3473,6 +3110,7 @@ fn resolve_node_uncached(
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
+                    compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
@@ -3482,6 +3120,7 @@ fn resolve_node_uncached(
                     // The name must come from the same (inner) evaluation as
                     // the edges: `<AssemblyName>` may itself be TFM-gated.
                     output_name: evaluated_output_name(path, &inner),
+                    compiled: evaluated_compiled(&inner),
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
@@ -3568,6 +3207,7 @@ fn resolve_node_uncached(
                 edges: Vec::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
+                compiled: None,
                 // A branch we could not evaluate takes the whole
                 // intersection with it, so the emptied list is a
                 // suppression like any other — not a project that
@@ -3604,6 +3244,7 @@ fn resolve_node_uncached(
         edges: surviving,
         tfm: NodeTfm::Unresolved,
         output_name: None,
+        compiled: None,
         references_uncertain: any_suppressed,
         // Only the compile closure reads completeness ([`references_incomplete`]).
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
@@ -3678,170 +3319,299 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     // folds them, and the declared-structure walk reports build cycles
     // through them, which a reference the build may lack cannot close
     // (#1176).
-    let Some(items) = evaluated.evaluation().kept_references() else {
-        return Vec::new();
+    //
+    // The compile closure follows each with its contribution, the entry's
+    // under its transitive policy ([`ProjectEvaluation::contributions`]).
+    let evaluation = evaluated.evaluation();
+    let followed: Vec<(&ResolvedItem, Option<EdgeKind>)> = match purpose {
+        GraphWalkPurpose::DeclaredStructure => evaluation
+            .kept_references()
+            .unwrap_or_default()
+            .iter()
+            .map(|item| (item, Some(EdgeKind::Full)))
+            .collect(),
+        GraphWalkPurpose::CompileClosure => evaluation
+            .contributions(is_entry)
+            .into_iter()
+            .map(|(item, contribution)| (item, contribution.edge))
+            .collect(),
     };
-    items
-        .iter()
-        .filter_map(|item| {
-            let kind = match purpose {
-                GraphWalkPurpose::DeclaredStructure => EdgeKind::Full,
-                GraphWalkPurpose::CompileClosure => compile_edge_kind(item, is_entry).edge?,
-            };
+    followed
+        .into_iter()
+        .filter_map(|(item, kind)| {
             Some(Edge {
                 target: lexically_normalize(&item.include),
                 span: item.span.clone(),
-                kind,
+                kind: kind?,
             })
         })
         .collect()
 }
 
 /// What a `<ProjectReference>` contributes to the consumer's **compile**
-/// closure, or `None` if nothing. MSBuild ground truth (dotnet 10 probes,
-/// 2026-07, A→D→E fixtures):
+/// closure, and whether that is all the build references through it.
 ///
-/// - A `ReferenceOutputAssembly` that does not compare `true` is a
-///   build-order-only dependency: nothing lands in `ReferencePath`, not even
-///   transitively → `None`. "Compares true" is the common targets'
+/// Two separate decisions make up what the build references through one
+/// reference, and they read `ReferenceOutputAssembly` differently:
+///
+/// - **The direct output** (the target's own DLL, on the entry's own edge
+///   only): the common targets keep it under
 ///   `'%(ReferenceOutputAssembly)'=='true'` after an empty value defaults to
-///   `true` — MSBuild `==`, i.e. the boolean vocabulary, untrimmed (probed,
-///   dotnet 10.0.301, 2026-07-10: `on`/`yes`/`!false`/`TRUE` keep the DLL on
-///   `ReferencePath`; `false`/`no`/`off`/`0`/`1`/`" true "`/`" false "`
-///   remove it — see [`borzoi_msbuild::msbuild_boolean`]).
-/// - Otherwise the compile assets flow through the edge iff `compile` is in
-///   `IncludeAssets ∖ ExcludeAssets ∖ PrivateAssets` — where `IncludeAssets`
-///   defaults to everything, and `PrivateAssets` (default
-///   `contentfiles;analyzers;build`, which doesn't cover compile) only
-///   applies on **non-entry** edges: it governs the flow to the *owner's*
-///   consumers, and the entry has none in this walk. Flow →
-///   [`EdgeKind::Full`].
-/// - When compile does not flow but the edge is the **entry's own**, the
-///   target's output still lands in `ReferencePath` — the build adds direct
-///   `<ProjectReference>` outputs itself; the asset filters shape only what
-///   flows *through* the reference (probed for `ExcludeAssets="compile"`,
-///   `IncludeAssets="runtime"`, and even `IncludeAssets="none"`) →
-///   [`EdgeKind::OutputOnly`].
-/// - On a **non-entry** edge, stopped flow is fully opaque to the entry: the
-///   target's own output does not flow up either (the probe: A→D normal,
-///   D→E excluded leaves A referencing only D; likewise
-///   `PrivateAssets="all"`) → `None`.
-/// - Stopped flow on an entry edge to a **C#** target is also `None`: a
-///   `.csproj` boundary node's contract is "the sidecar expands its whole
-///   transitive subtree" (see `GraphRefTargets::csharp`), which would
-///   fabricate exactly the references the filter removes. Dropping
-///   under-resolves only the target's own DLL (D5: under-resolve, never
-///   wrong).
+///   `true` — an MSBuild `==`, decided through the boolean vocabulary,
+///   untrimmed ([`borzoi_msbuild::msbuild_boolean`]: `on`, `yes`, `!false`
+///   and `TRUE` keep it; `" true "`, `0` and `1` do not).
+/// - **The transitive flow** (the target's own references, and on a
+///   non-entry edge the target itself, reaching the entry through NuGet's
+///   restore graph): NuGet keeps the reference in the restore graph when the
+///   metadatum, trimmed, is empty or `true` in any case
+///   ([`nuget_keeps_reference`]). Restore evaluates the project apart from
+///   the build, under globals of its own (`ExcludeRestorePackageImports`,
+///   `MSBuildIsRestoring`) and without the packages' `build/` imports, so the
+///   value it reads may not be the one the build reads (probed, SDK
+///   10.0.401: `on` written only outside restore keeps Deep on). So NuGet's
+///   reading is taken only where it agrees with the build's: where the two
+///   read a value apart (`on`, `" true "`), the reference may keep its flow
+///   or lose it. The compile assets then flow iff
+///   `compile` is in `IncludeAssets ∖ ExcludeAssets ∖ PrivateAssets`, where
+///   `IncludeAssets` defaults to everything and a list with no non-empty
+///   token is the default ([`asset_list_covers_compile`]), and
+///   `PrivateAssets` applies only on non-entry edges (it governs the flow to
+///   the *owner's* consumers, and the entry has none in this walk).
 ///
-/// Metadata whose resolution is [`ItemMetadataValue::Unknown`] is read
-/// conservatively: an unknown `ReferenceOutputAssembly` may be `false` in the
-/// real build (nothing safe to fold — drop the edge), while unknown asset
-/// filters can only affect what flows *through* the edge, never the entry's
-/// direct output (probed for `none`/`runtime`/`compile` filters), so an
-/// entry edge degrades to [`EdgeKind::OutputOnly`] and a non-entry edge
-/// drops; either way the contribution is inexact
-/// ([`CompileContribution::exact`]), and the env built over it is marked
-/// incomplete. A `ReferenceOutputAssembly` known not to compare true decides
-/// the edge first, exactly, whatever else the reference carries.
+/// Probed (SDK 10.0.401, App→Lib→Deep, `-getItem:ReferencePath`): `on`,
+/// `yes` and `!false` give Lib and not Deep; `" true "`, `"TRUE "` and `" "`
+/// give Deep and not Lib; `IncludeAssets=";"` gives both. On a non-entry
+/// edge (App→Mid→Lib→Deep), `on` gives neither Lib nor Deep, and
+/// `" true "` both.
 ///
-/// Anything else — including known-absent metadata — is a normal
-/// [`EdgeKind::Full`] compile reference, matching MSBuild's `''!='false'`
-/// treatment. An **explicitly empty** asset filter (`IncludeAssets=""`, or
-/// an empty child clearing an earlier value) is the same as absent, not an
-/// empty allow-list: probed (dotnet 10, 2026-07-10) — A→Mid with
-/// `IncludeAssets=""` and Mid→Leaf still puts both Mid and Leaf on
-/// `ReferencePath`, identical to the unfiltered control — so collapsing
-/// unset/empty/cleared into [`ItemMetadataValue::Known`]`(None)` is exact
-/// (pinned live by `fsharp_empty_include_assets_matches_msbuild`).
+/// The edge is the largest [`EdgeKind`] every build the known metadata
+/// admits references, and it is exact when every such build references
+/// exactly it:
+///
+/// - output and flow → [`EdgeKind::Full`];
+/// - output alone, on an F# entry edge → [`EdgeKind::OutputOnly`];
+/// - neither → no edge;
+/// - flow without the output (`" true "` on an entry edge) has no edge kind,
+///   and neither has the output alone of an entry edge to a project that is
+///   not F#: a **C#** node stands for the sidecar's expansion of its whole
+///   subtree (`GraphRefTargets::csharp`). No edge, inexact.
+///
+/// The targets also emit the output into the item type `OutputItemType`
+/// names, whatever `ReferenceOutputAssembly` says, and a type that feeds
+/// `ResolveAssemblyReference` (`Reference`) puts it on `ReferencePath`
+/// (probed, SDK 10.0.401: `ReferenceOutputAssembly="false"
+/// OutputItemType="Reference"` gives Lib). Only an absent `OutputItemType`
+/// and the item types [`output_item_type_is_inert`] names are known to add
+/// nothing; any other leaves the edge as it is and inexact, on either kind of
+/// edge.
+///
+/// The edge is then held to what the metadata allows read literally
+/// ([`literal_ceiling`]), so no spelling NuGet's restore reads more widely
+/// makes the walk follow more; where the build references more, the edge is
+/// inexact.
+///
+/// Metadata whose resolution is [`ItemMetadataValue::Unknown`] ranges over
+/// every value: the edge is what every resolution references, inexact unless
+/// they all agree. Significant-but-unmodelled P2P metadata
+/// ([`ResolvedItem::unmodelled_reference_metadata`]: `BuildReference`,
+/// `Targets`, the `Set*` names) may take the target off `ReferencePath` or
+/// name another build of it, so it contributes no edge, inexact — unless the
+/// common targets' reading of its `ReferenceOutputAssembly` refuses the
+/// output, nothing reaches the entry through it whatever it does, and its
+/// `OutputItemType` is inert.
+///
+/// So every exact answer is one the literal reading of the metadata gives
+/// too (the common targets' `ReferenceOutputAssembly`, asset lists read as
+/// written, no `OutputItemType`), and every answer follows no more than that
+/// reading does.
 pub(crate) fn compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileContribution {
-    // `None` while unknowable.
-    let build_only = match &item.reference_output_assembly {
-        ItemMetadataValue::Unknown => None,
-        // Absent/empty: the common targets default it to `true` before the
-        // comparison below.
-        ItemMetadataValue::Known(None) => Some(false),
-        // The output lands on `ReferencePath` only under the common targets'
-        // `'%(ReferenceOutputAssembly)'=='true'` — an MSBuild `==`, decided
-        // through the boolean vocabulary (untrimmed, so `" true "` does NOT
-        // compare true; see [`borzoi_msbuild::msbuild_boolean`]).
-        ItemMetadataValue::Known(Some(v)) => Some(borzoi_msbuild::msbuild_boolean(v) != Some(true)),
+    // Each world: (the build references the direct output, the flow).
+    let roa_worlds: Vec<(bool, bool)> = match &item.reference_output_assembly {
+        ItemMetadataValue::Unknown => {
+            vec![(true, true), (true, false), (false, true), (false, false)]
+        }
+        // Absent or empty: both readings default it to `true`.
+        ItemMetadataValue::Known(None) => vec![(true, true)],
+        ItemMetadataValue::Known(Some(v)) => {
+            let direct = borzoi_msbuild::msbuild_boolean(v) == Some(true);
+            match nuget_keeps_reference(v) {
+                Some(restored) if restored == direct => vec![(direct, restored)],
+                // Read apart, or not read as NuGet reads: restore may have
+                // seen either.
+                _ => vec![(direct, true), (direct, false)],
+            }
+        }
     };
-    // A build-only reference contributes nothing, whatever else it carries:
-    // the metadata below shapes what lands on `ReferencePath`, and nothing
-    // does.
-    if build_only == Some(true) {
-        return CompileContribution::exact(None);
-    }
-    // Significant-but-unmodelled P2P metadata makes the edge's contribution
-    // unknowable: probed (dotnet 10, 2026-07-10), `BuildReference="false"`
-    // and `Targets="Clean"` remove the target from `ReferencePath` even on
-    // the entry's own edge with a prebuilt DLL, and the `Set*` /
-    // property-list names change which build of the target the real
-    // compiler sees. Nothing is safe to fold (D5: drop, under-resolve), and
-    // the build may reference anything through it.
-    if item.unmodelled_reference_metadata {
-        return CompileContribution::UNKNOWN;
-    }
     // Three-valued (`None` = unknowable): compile flows through the edge iff
     // it is included, not excluded, and (on non-entry edges) not private.
     let known = |value: &ItemMetadataValue, absent_default: bool| match value {
         ItemMetadataValue::Unknown => None,
         ItemMetadataValue::Known(None) => Some(absent_default),
-        ItemMetadataValue::Known(Some(v)) => Some(asset_list_covers_compile(v)),
+        // NuGet lower-cases each token with the invariant culture, which
+        // folds some non-ASCII letters (`İ`) onto ASCII ones, and decodes an
+        // escape the evaluation left: neither is modelled.
+        ItemMetadataValue::Known(Some(v)) if !v.is_ascii() || holds_escape(v) => None,
+        ItemMetadataValue::Known(Some(v)) => Some(asset_list_covers_compile(v, absent_default)),
     };
     let included = known(&item.include_assets, true);
     let excluded = known(&item.exclude_assets, false);
     let private = if is_entry {
-        // Governs flow to the *owner's* consumers; the entry has none here.
         Some(false)
     } else {
         known(&item.private_assets, false)
     };
-    let flows = match (included, excluded, private) {
+    let flows: Vec<bool> = match (included, excluded, private) {
         // A known blocker blocks regardless of the other filters.
-        (Some(false), _, _) | (_, Some(true), _) | (_, _, Some(true)) => Some(false),
-        (Some(true), Some(false), Some(false)) => Some(true),
-        _ => None,
+        (Some(false), _, _) | (_, Some(true), _) | (_, _, Some(true)) => vec![false],
+        (Some(true), Some(false), Some(false)) => vec![true],
+        _ => vec![true, false],
     };
-    // Blocked or unknowable flow: the entry's own edge still references the
-    // target's direct output (the build adds it outside the asset flow), so it
-    // degrades to OutputOnly rather than vanishing.
-    let blocked = (is_entry && classify(Path::new(&item.include)) == ProjectKind::FSharp)
-        .then_some(EdgeKind::OutputOnly);
-    // An unknown `ReferenceOutputAssembly` may be `false` in the real build
-    // (nothing safe to fold — drop the edge), so the contribution turns on it,
-    // unless a known filter blocks a non-entry edge: then nothing reaches the
-    // consumer whichever value the build computes, exactly as when it is
-    // known.
-    if build_only.is_none() {
-        return if !is_entry && flows == Some(false) {
+    let output_item_type_inert = match &item.output_item_type {
+        ItemMetadataValue::Known(None) => true,
+        ItemMetadataValue::Known(Some(v)) => output_item_type_is_inert(v),
+        ItemMetadataValue::Unknown => false,
+    };
+    // What each world references through the reference: (output, through).
+    let mut reaches = Vec::new();
+    for &(direct, restored) in &roa_worlds {
+        for &flow in &flows {
+            let through = restored && flow;
+            // Off the entry's own edge only the restore graph reaches the
+            // entry, and it carries the target with its subtree.
+            reaches.push(if is_entry {
+                (direct, through)
+            } else {
+                (through, through)
+            });
+        }
+    }
+    let nothing_reaches = reaches.iter().all(|&r| r == (false, false));
+    if item.unmodelled_reference_metadata {
+        // A blocking filter rests on NuGet's reading: only a value the common
+        // targets refuse is read the same by every build.
+        let output_refused = matches!(
+            &item.reference_output_assembly,
+            ItemMetadataValue::Known(Some(v)) if borzoi_msbuild::msbuild_boolean(v) != Some(true)
+        );
+        return if output_refused && nothing_reaches && output_item_type_inert {
             CompileContribution::exact(None)
         } else {
             CompileContribution::UNKNOWN
         };
     }
-    // Not claimed: that a `ReferenceOutputAssembly` known to compare true
-    // decides the direct output and the transitive flow alike, or that one
-    // known not to compare true leaves no route (`OutputItemType`) to
-    // `ReferencePath` (#1189).
-    match flows {
-        Some(true) => CompileContribution::exact(Some(EdgeKind::Full)),
-        // Not claimed: that a blocked C# entry edge's dropped output is all
-        // the build lacks — it references that output (#1189).
-        Some(false) => CompileContribution::exact(blocked),
-        // What flows through the edge may be more than its output.
-        None => CompileContribution {
-            edge: blocked,
-            exact: false,
-        },
+    let fsharp = classify(Path::new(&item.include)) == ProjectKind::FSharp;
+    // The largest edge whose reach is under `reach`.
+    let edge_under = |(output, through): (bool, bool)| match (output, through) {
+        (true, true) => Some(EdgeKind::Full),
+        (true, false) if is_entry && fsharp => Some(EdgeKind::OutputOnly),
+        _ => None,
+    };
+    let output = reaches.iter().all(|r| r.0);
+    let through = reaches.iter().all(|r| r.1);
+    let edge = edge_under((output, through));
+    let reach_of = |edge: Option<EdgeKind>| match edge {
+        None => (false, false),
+        Some(EdgeKind::OutputOnly) => (true, false),
+        Some(EdgeKind::Full) => (true, true),
+    };
+    let exact = output_item_type_inert && reaches.iter().all(|&r| r == reach_of(edge));
+    // Followed no further than the literal reading allows: where the build
+    // references more than that, the edge is short of it and inexact.
+    let followed = meet(edge, literal_ceiling(item, is_entry, fsharp));
+    CompileContribution {
+        edge: followed,
+        exact: exact && followed == edge,
     }
+}
+
+/// The most the walk follows through a reference: what its evaluated
+/// metadata allows read literally, as the common targets read
+/// `ReferenceOutputAssembly` (a value their `==` does not compare `true`
+/// allows nothing) and with an `IncludeAssets` that names no asset kind
+/// allowing none (the target's own output alone, on an F# entry edge).
+/// NuGet's restore reads both more widely (a padded `" true "` flows one step
+/// in; `IncludeAssets=";"` is its default), and the build then references
+/// more than this; [`compile_edge_kind`] keeps the edge to this and calls it
+/// inexact, so no spelling makes the walk follow an edge the literal reading
+/// does not.
+fn literal_ceiling(item: &ResolvedItem, is_entry: bool, fsharp: bool) -> Option<EdgeKind> {
+    if let ItemMetadataValue::Known(Some(v)) = &item.reference_output_assembly
+        && borzoi_msbuild::msbuild_boolean(v) != Some(true)
+    {
+        return None;
+    }
+    if let ItemMetadataValue::Known(Some(v)) = &item.include_assets
+        && v.split(';').all(|token| token.trim().is_empty())
+    {
+        return (is_entry && fsharp).then_some(EdgeKind::OutputOnly);
+    }
+    Some(EdgeKind::Full)
+}
+
+/// The most both contributions follow: no edge below `OutputOnly` below
+/// `Full`, the target's own output being part of what a `Full` edge folds.
+fn meet(a: Option<EdgeKind>, b: Option<EdgeKind>) -> Option<EdgeKind> {
+    match (a, b) {
+        (None, _) | (_, None) => None,
+        (Some(EdgeKind::OutputOnly), _) | (_, Some(EdgeKind::OutputOnly)) => {
+            Some(EdgeKind::OutputOnly)
+        }
+        (Some(EdgeKind::Full), Some(EdgeKind::Full)) => Some(EdgeKind::Full),
+    }
+}
+
+/// NuGet's reading of `ReferenceOutputAssembly` when it forms the restore
+/// graph: the value as `MSBuildTaskItem.GetProperty` gives it (trimmed),
+/// kept when empty or `true` in any case. A reference it refuses is absent
+/// from the restore graph, so nothing flows through it (probed, SDK
+/// 10.0.401: `on` keeps Lib off a consumer's consumers, `" true "` keeps
+/// it on). The restore reads this metadatum as evaluated, unlike the asset
+/// lists, which it decodes again (`edge_grid_matches_msbuild`: `%2574rue`
+/// keeps Deep off). `None` for a value holding anything but spaces and
+/// printable ASCII: .NET's trimming and boolean parsing (which also drops
+/// NUL padding) are not modelled for those.
+pub(crate) fn nuget_keeps_reference(value: &str) -> Option<bool> {
+    if !value.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+        return None;
+    }
+    let trimmed = value.trim_matches(' ');
+    Some(trimmed.is_empty() || trimmed.eq_ignore_ascii_case("true"))
+}
+
+/// Whether an evaluated metadata value still holds an MSBuild escape (`%`
+/// and two hex digits), which NuGet's restore decodes again before it reads
+/// the value: `ExcludeAssets="co%256dpile"` evaluates to `co%6dpile`, and the
+/// restore excludes `compile` (probed, SDK 10.0.401). That second decoding
+/// is not modelled, so NuGet's reading of such a value is unknown.
+pub(crate) fn holds_escape(value: &str) -> bool {
+    value
+        .as_bytes()
+        .windows(3)
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
+/// Whether an `OutputItemType` is known to put nothing on `ReferencePath`:
+/// `Analyzer`, the common way to reference an analyzer project, feeds the
+/// compiler's analyzers and not `ResolveAssemblyReference`, and `Content`,
+/// `None` and `EmbeddedResource`, the item types a project copies or embeds
+/// another's output by, feed none of the reference resolution
+/// (`edge_grid_matches_msbuild`: each, with and without
+/// `ReferenceOutputAssembly="false"`, leaves `ReferencePath` as an absent
+/// one does). Every other item type may feed it (`Reference` does), so is
+/// not known inert.
+pub(crate) fn output_item_type_is_inert(value: &str) -> bool {
+    ["Analyzer", "Content", "None", "EmbeddedResource"]
+        .iter()
+        .any(|inert| value.eq_ignore_ascii_case(inert))
 }
 
 /// What [`compile_edge_kind`] says a `<ProjectReference>` contributes to the
 /// compile closure: the edge the env follows, if any, and whether that is all
-/// the build references through it. A contribution that turns on metadata the
-/// evaluator could not resolve ([`ItemMetadataValue::Unknown`]), or on
-/// significant P2P metadata the walk does not model, is inexact: the build may
+/// the build references through it. A contribution is inexact where it turns
+/// on metadata the evaluator could not resolve
+/// ([`ItemMetadataValue::Unknown`]) or significant P2P metadata the walk does
+/// not model, where the build references through it what no [`EdgeKind`]
+/// expresses, or where an `OutputItemType` may add to it: the build may
 /// reference assemblies through it that the env lacks, so the node reads as
 /// incomplete ([`ProjectEvaluation::may_lack_reference_edges`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3866,13 +3636,71 @@ impl CompileContribution {
     }
 }
 
+/// The entry's `DisableTransitiveProjectReferences`, as far as borzoi takes
+/// it ([`ProjectEvaluation::transitive_policy`]). With it on, the SDK's
+/// `IncludeTransitiveProjectReferences` adds none of the projects the entry's
+/// restore graph reaches, and `ResolvePackageAssets` lists none, so the
+/// build references only the entry's own references' outputs (probed, SDK
+/// 10.0.401: App → Lib → Deep with the property `true` references Lib and
+/// not Deep).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransitivePolicy {
+    /// Unset, empty, or literally `false`: the build adds the transitive
+    /// projects.
+    Off,
+    /// Literally `true`.
+    On,
+    /// Anything else: another spelling, a read the walk does not trust, or a
+    /// target outside the SDK that names the property.
+    Unknown,
+}
+
+/// What an entry edge contributes under the entry's transitive policy, from
+/// `main`, its contribution without one ([`compile_edge_kind`]). The policy
+/// only takes away: an edge that is not [`EdgeKind::Full`] is unchanged, so
+/// is every edge under [`TransitivePolicy::Off`], and a `Full` edge keeps
+/// only the target's own output, an F# one with `main`'s exactness. A C#
+/// node stands for its whole subtree (`GraphRefTargets::csharp`), so it has
+/// no edge, inexact. Under [`TransitivePolicy::Unknown`] the edge is what
+/// [`TransitivePolicy::On`] gives, the most both settings follow, and
+/// inexact. So no policy makes a doubt certain.
+pub(crate) fn under_transitive_policy(
+    main: CompileContribution,
+    policy: TransitivePolicy,
+    fsharp: bool,
+) -> CompileContribution {
+    if main.edge != Some(EdgeKind::Full) || policy == TransitivePolicy::Off {
+        return main;
+    }
+    let on = if fsharp {
+        CompileContribution {
+            edge: Some(EdgeKind::OutputOnly),
+            exact: main.exact,
+        }
+    } else {
+        CompileContribution::UNKNOWN
+    };
+    match policy {
+        TransitivePolicy::On => on,
+        _ => CompileContribution { exact: false, ..on },
+    }
+}
+
 /// Whether a `;`-separated NuGet asset-kind list (`IncludeAssets` /
 /// `ExcludeAssets` / `PrivateAssets` metadata) covers the `compile` asset —
-/// either naming it or naming `all`.
-pub(crate) fn asset_list_covers_compile(v: &str) -> bool {
-    v.split(';')
+/// either naming it or naming `all`. A list with no non-empty token is no
+/// list: NuGet reads it as the metadatum's default, `if_empty` (probed, SDK
+/// 10.0.401: `IncludeAssets=";"` flows Deep, as an absent one does).
+pub(crate) fn asset_list_covers_compile(v: &str, if_empty: bool) -> bool {
+    let mut tokens = v
+        .split(';')
         .map(str::trim)
-        .any(|part| part.eq_ignore_ascii_case("compile") || part.eq_ignore_ascii_case("all"))
+        .filter(|part| !part.is_empty())
+        .peekable();
+    if tokens.peek().is_none() {
+        return if_empty;
+    }
+    tokens.any(|part| part.eq_ignore_ascii_case("compile") || part.eq_ignore_ascii_case("all"))
 }
 
 /// Read and evaluate `project_path`, and say what that read. The evaluation
@@ -4422,9 +4250,12 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
 }
 
 mod package_dirs;
-pub use package_dirs::{PackageDirs, PackageReader, ReadThrough};
+pub use package_dirs::{OpenedDll, PackageDirs, PackageReader, ReadThrough};
 #[cfg(test)]
 mod installed_dlls_tests;
+
+#[cfg(all(test, unix))]
+mod place_tests;
 
 #[cfg(test)]
 mod tests {
@@ -6384,7 +6215,10 @@ mod tests {
             !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         let env = ws.env_checks(&project, Some(&root), &[], &reads);
         let now = Nanos(
             std::time::SystemTime::now()
@@ -6410,7 +6244,10 @@ mod tests {
             !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         let cache = ws.cache_checks(&reads);
         ws.begin_generation(now);
         let cache_held = ws.confirm_cache(&cache);
@@ -6420,6 +6257,63 @@ mod tests {
             "a cache's check of a read before an event was not confirmed by its bytes: \
              held {cache_held}, at {cache_cost:?}"
         );
+    }
+
+    /// What confirming a library DLL's read costs a generation in which
+    /// nothing changed, when both of an env's sets hold it (the resolution,
+    /// whose judging of the library's build read it, and the contents, which
+    /// projected those bytes), each set confirmed by itself as
+    /// `SemanticState::confirmed_env` confirms them: two `stat`s once its
+    /// stamp has settled, and within the racy window two `stat`s and two reads
+    /// of its bytes. One of each is the library's cost beside an installed
+    /// DLL's, stated with the claim in `crate::built_from`. Whether the stamp
+    /// is racy is the test's choice, not the clock's: its racy window is none
+    /// for a settled stamp and never ends for a racy one
+    /// (`borzoi_msbuild::test_support::with_racy_window`).
+    #[test]
+    fn a_dll_read_both_an_envs_sets_hold_is_confirmed_by_each() {
+        let now = || {
+            Nanos(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as i128,
+            )
+        };
+        let confirmed_twice = |settled: bool| {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("dotnet");
+            let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+            let project = tmp.path().join("App/App.fsproj");
+            write_file(&built, "built");
+            let observer = Unobserved::Harness.msbuild_observer();
+            msbuild_observed::read_stamped(&observer, &built).unwrap();
+            let (reads, _) = observer.finish();
+            let read = reads.reads()[0].clone();
+            assert_eq!(
+                read.observation.is_racy_stamp(),
+                !settled,
+                "precondition: the stamp is racy exactly when it has not settled"
+            );
+            let mut ws = Workspace::default();
+            let resolution = env_checks_of(&ws, &project, &root, std::slice::from_ref(&read));
+            let contents = env_checks_of(&ws, &project, &root, &[read]);
+            ws.begin_generation(now());
+            let held = ws.confirm_env(&contents, false) && ws.confirm_env(&resolution, false);
+            let cost = ws.end_generation().envs;
+            assert!(held, "nothing moved: {cost:?}");
+            (cost.stats, cost.opens)
+        };
+        let cost = |settled: bool| {
+            let window = if settled {
+                std::time::Duration::ZERO
+            } else {
+                std::time::Duration::MAX
+            };
+            borzoi_msbuild::test_support::with_racy_window(window, || confirmed_twice(settled))
+        };
+        assert_eq!(cost(true), (2, 0), "settled");
+        assert_eq!(cost(false), (2, 2), "racy");
     }
 
     /// The stamp of a DLL no installed version holds (a project reference's
@@ -6482,7 +6376,10 @@ mod tests {
         assert!(ws.confirm_env(&built_checks, false), "no event yet");
         assert!(ws.confirm_env(&installed_checks, false), "no event yet");
         ws.end_generation();
-        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.hint(
+            &ws.watch_event(&Vfs::new()),
+            [tmp.path().join("elsewhere").as_path()],
+        );
         ws.begin_generation(now());
         let installed_held = ws.confirm_env(&installed_checks, true);
         let installed_cost = ws.end_generation().envs;
@@ -6534,7 +6431,7 @@ mod tests {
         assert_eq!(settled.evaluations.validation.opens, 0, "{settled:?}");
 
         ws.hint(
-            &ws.watch_event(),
+            &ws.watch_event(&Vfs::new()),
             [dir.join("sub").join("New.fs").as_path()],
         );
         let hinted = generation(&mut ws);
@@ -6542,7 +6439,7 @@ mod tests {
         assert_eq!(hinted.evaluations.validation.opens, 0, "{hinted:?}");
         assert_eq!(generation(&mut ws).ownership.listings, 0);
 
-        ws.hint(&ws.watch_event(), [root.as_path()]);
+        ws.hint(&ws.watch_event(&Vfs::new()), [root.as_path()]);
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 1, "{hinted:?}");
@@ -8094,6 +7991,9 @@ mod tests {
 
     /// A `<ProjectReference>` item with the given `ReferenceOutputAssembly`
     /// resolution (`None` = metadata absent) and otherwise-default metadata.
+    /// An entry edge whose project adds its transitive references, as most do.
+    const ENTRY: bool = true;
+
     fn project_reference_item(reference_output_assembly: Option<&str>) -> ResolvedItem {
         ResolvedItem {
             kind: ItemKind::ProjectReference,
@@ -8105,116 +8005,473 @@ mod tests {
             exclude_assets: ItemMetadataValue::ABSENT,
             include_assets: ItemMetadataValue::ABSENT,
             private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
             unmodelled_reference_metadata: false,
             span: 0..0,
         }
     }
 
-    /// What the build references through one `<ProjectReference>`, by
-    /// [`compile_edge_kind`]'s own probed rules, as a reference model:
-    /// nothing, the target's output alone, the output and what flows through,
-    /// or (for unmodelled P2P metadata) a build the walk cannot name.
+    /// What the build references through one `<ProjectReference>`, as a
+    /// reference model written from the common targets and NuGet's restore
+    /// (each rule probed on SDK 10.0.401, and the vocabulary pinned live by
+    /// `reference_set_msbuild_diff`): the target's direct output, what flows
+    /// through it, and whether an extra item type may add to `ReferencePath`;
+    /// or, for unmodelled P2P metadata, a build the walk cannot name.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Reach {
-        Nothing,
-        Output,
-        Full,
+        Refs {
+            output: bool,
+            through: bool,
+            more: bool,
+        },
         Unnamed,
     }
 
-    /// The reference model of one concrete reference (no unknown metadata).
+    /// MSBuild's unescaping: each `%` and two hex digits is the byte they
+    /// name. NuGet's restore applies it once more to the evaluated value.
+    fn decode(v: &str) -> String {
+        let bytes = v.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let hex = |b: u8| char::from(b).to_digit(16);
+            match (
+                bytes[i],
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            ) {
+                (b'%', Some(hi), Some(lo)) => {
+                    out.push(u8::try_from(hi * 16 + lo).expect("two hex digits"));
+                    i += 3;
+                }
+                (b, _, _) => {
+                    out.push(b);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(out).expect("the grid's escapes are ASCII")
+    }
+
+    /// The reference model of one concrete reference (no unknown metadata),
+    /// on an entry edge or not, in a build that adds the entry's transitive
+    /// references or not.
     fn build_reach(
         roa: Option<&str>,
         unmodelled: bool,
         assets: [Option<&str>; 3],
+        output_item_type: Option<&str>,
         is_entry: bool,
+        transitive: bool,
     ) -> Vec<Reach> {
-        let compares_true = roa.is_none_or(|v| borzoi_msbuild::msbuild_boolean(v) == Some(true));
-        if !compares_true {
-            return vec![Reach::Nothing];
-        }
-        let covers = |v: Option<&str>, absent: bool| v.map_or(absent, asset_list_covers_compile);
+        // The common targets: `'%(ReferenceOutputAssembly)'=='true'` after
+        // empty defaults to `true`, untrimmed.
+        let direct = roa.is_none_or(|v| borzoi_msbuild::msbuild_boolean(v) == Some(true));
+        // NuGet's restore graph: the trimmed value empty or `true`. The
+        // restore reads this metadatum as evaluated (`edge_grid_matches_msbuild`:
+        // `%2574rue` keeps Deep off), unlike the asset lists below.
+        let restored =
+            roa.is_none_or(|v| v.trim().is_empty() || v.trim().eq_ignore_ascii_case("true"));
+        // A list with no non-empty token is the default; NuGet decodes it
+        // again.
+        let covers = |v: Option<&str>, absent: bool| {
+            let decoded = decode(v.unwrap_or(""));
+            let tokens: Vec<&str> = decoded
+                .split(';')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.is_empty() {
+                absent
+            } else {
+                tokens
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case("compile") || t.eq_ignore_ascii_case("all"))
+            }
+        };
         let [include, exclude, private] = assets;
-        let flows = covers(include, true)
+        let flows = restored
+            && transitive
+            && covers(include, true)
             && !covers(exclude, false)
             && (is_entry || !covers(private, false));
-        let normal = match (flows, is_entry) {
-            (true, _) => Reach::Full,
-            (false, true) => Reach::Output,
-            (false, false) => Reach::Nothing,
+        let more = output_item_type.is_some_and(|t| {
+            !["Analyzer", "Content", "None", "EmbeddedResource"]
+                .iter()
+                .any(|inert| t.eq_ignore_ascii_case(inert))
+        });
+        let normal = if is_entry {
+            Reach::Refs {
+                output: direct,
+                through: flows,
+                more,
+            }
+        } else {
+            Reach::Refs {
+                output: flows,
+                through: flows,
+                more,
+            }
         };
-        if unmodelled {
+        let nothing = Reach::Refs {
+            output: false,
+            through: false,
+            more: false,
+        };
+        if unmodelled && normal != nothing {
             // `BuildReference="false"`/`Targets` may take it off
             // `ReferencePath`; the `Set*` names may build another target.
-            vec![Reach::Nothing, Reach::Unnamed]
+            vec![
+                Reach::Refs {
+                    output: false,
+                    through: false,
+                    more,
+                },
+                Reach::Unnamed,
+            ]
         } else {
             vec![normal]
         }
     }
 
     /// Every `<ProjectReference>` metadata shape over a small closed domain —
-    /// `ReferenceOutputAssembly` absent/true/false/unknown, each asset filter
-    /// absent/`compile`/`runtime`/unknown, unmodelled metadata or not, entry
-    /// edge or not, F# or C# target — held against [`build_reach`] over every
-    /// concretisation of its unknowns:
+    /// `ReferenceOutputAssembly` absent/`true`/`false`/`on`/`" true "`/
+    /// unknown, each asset filter absent/`compile`/`runtime`/`;`/unknown,
+    /// `OutputItemType` absent/`Analyzer`/`Reference`/unknown, unmodelled
+    /// metadata or not, entry edge or not, F# or C# target — held against
+    /// [`build_reach`] over every concretisation of its unknowns:
     ///
     /// - **sound**: the edge followed is never more than any build references;
     /// - **exact implies equal**: an exact contribution is what every build
-    ///   references;
-    /// - **must-exact**: with no unmodelled metadata, or a
-    ///   `ReferenceOutputAssembly` known not to compare true, the contribution
-    ///   is exact exactly when every concretisation of its unknowns references
-    ///   the same thing through it, and that is what the env follows: an
-    ///   unknown no world can move (an unknown `ReferenceOutputAssembly` on a
-    ///   non-entry edge a known `PrivateAssets` blocks, say) is no reason to
-    ///   call the env incomplete.
-    ///
-    /// The model is the classifier's own probed rules. Its fidelity to
-    /// MSBuild on known metadata (`OutputItemType`, a `ReferenceOutputAssembly`
-    /// spelt `on`, the direct-output/transitive-flow split) is #1189's.
-    ///
-    /// A C# entry edge blocked by known metadata is exempt from both exactness
-    /// properties: it drops the output the build references, as main does,
-    /// and is #1189's.
+    ///   references, and nothing more;
+    /// - **must-exact**: with no unmodelled metadata, or with nothing reaching
+    ///   the entry whatever it does, the contribution is exact exactly when
+    ///   every concretisation of its unknowns references the same thing
+    ///   through it, that is what the env follows, and no extra item type
+    ///   adds to it.
     #[test]
     fn compile_contribution_is_sound_and_exact_against_the_reference_model() {
         let roas = [
             ItemMetadataValue::ABSENT,
             ItemMetadataValue::known("true"),
             ItemMetadataValue::known("false"),
+            ItemMetadataValue::known("on"),
+            ItemMetadataValue::known(" true "),
+            ItemMetadataValue::known("%74rue"),
             ItemMetadataValue::Unknown,
         ];
         let filters = [
             ItemMetadataValue::ABSENT,
             ItemMetadataValue::known("compile"),
             ItemMetadataValue::known("runtime"),
+            ItemMetadataValue::known(";"),
+            ItemMetadataValue::known("co%6dpile"),
             ItemMetadataValue::Unknown,
         ];
-        let concrete = |v: &ItemMetadataValue| -> Vec<Option<String>> {
+        let output_item_types = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("Analyzer"),
+            ItemMetadataValue::known("Content"),
+            ItemMetadataValue::known("Reference"),
+            ItemMetadataValue::Unknown,
+        ];
+        let concrete = |v: &ItemMetadataValue, unknown: &[&str]| -> Vec<Option<String>> {
             match v {
                 ItemMetadataValue::Known(known) => vec![known.clone()],
-                ItemMetadataValue::Unknown => {
-                    vec![
-                        None,
-                        Some("true".into()),
-                        Some("false".into()),
-                        Some("compile".into()),
-                        Some("runtime".into()),
-                    ]
-                }
+                ItemMetadataValue::Unknown => std::iter::once(None)
+                    .chain(unknown.iter().map(|v| Some((*v).to_string())))
+                    .collect(),
             }
         };
-        let order = |r: Reach| match r {
-            Reach::Nothing => 0,
-            Reach::Output => 1,
-            Reach::Full => 2,
-            Reach::Unnamed => 3,
+        let roa_values = ["true", "false", "on", " true "];
+        let filter_values = ["compile", "runtime", ";"];
+        let item_types = ["Analyzer", "Reference"];
+        let followed = |e: Option<EdgeKind>| {
+            let (output, through) = match e {
+                None => (false, false),
+                Some(EdgeKind::OutputOnly) => (true, false),
+                Some(EdgeKind::Full) => (true, true),
+            };
+            Reach::Refs {
+                output,
+                through,
+                more: false,
+            }
         };
-        let followed = |e: Option<EdgeKind>| match e {
-            None => Reach::Nothing,
-            Some(EdgeKind::OutputOnly) => Reach::Output,
-            Some(EdgeKind::Full) => Reach::Full,
+        let mut failures = Vec::new();
+        let mut cases = 0;
+        for target in ["/proj/B/B.fsproj", "/proj/C/C.csproj"] {
+            for is_entry in [true, false] {
+                let transitive_worlds: &[bool] = &[true];
+                for unmodelled in [false, true] {
+                    for roa in &roas {
+                        for include in &filters {
+                            for exclude in &filters {
+                                for private in &filters {
+                                    for oit in &output_item_types {
+                                        cases += 1;
+                                        let item = ResolvedItem {
+                                            include: PathBuf::from(target),
+                                            reference_output_assembly: roa.clone(),
+                                            include_assets: include.clone(),
+                                            exclude_assets: exclude.clone(),
+                                            private_assets: private.clone(),
+                                            output_item_type: oit.clone(),
+                                            unmodelled_reference_metadata: unmodelled,
+                                            ..project_reference_item(None)
+                                        };
+                                        let got = compile_edge_kind(&item, is_entry);
+                                        let ours = followed(got.edge);
+                                        let mut reaches = Vec::new();
+                                        for &transitive in transitive_worlds {
+                                            for r in concrete(roa, &roa_values) {
+                                                for i in concrete(include, &filter_values) {
+                                                    for x in concrete(exclude, &filter_values) {
+                                                        for p in concrete(private, &filter_values) {
+                                                            for t in concrete(oit, &item_types) {
+                                                                reaches.extend(build_reach(
+                                                                    r.as_deref(),
+                                                                    unmodelled,
+                                                                    [
+                                                                        i.as_deref(),
+                                                                        x.as_deref(),
+                                                                        p.as_deref(),
+                                                                    ],
+                                                                    t.as_deref(),
+                                                                    is_entry,
+                                                                    transitive,
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        let case = format!(
+                                            "{target} entry={is_entry} unmodelled={unmodelled} \
+                                             roa={roa:?} include={include:?} exclude={exclude:?} \
+                                             private={private:?} oit={oit:?}: {got:?}"
+                                        );
+                                        let Reach::Refs {
+                                            output: our_output,
+                                            through: our_through,
+                                            ..
+                                        } = ours
+                                        else {
+                                            unreachable!()
+                                        };
+                                        let sound = reaches.iter().all(|r| match *r {
+                                            Reach::Refs {
+                                                output, through, ..
+                                            } => {
+                                                (!our_output || output) && (!our_through || through)
+                                            }
+                                            Reach::Unnamed => got.edge.is_none(),
+                                        });
+                                        if !sound {
+                                            failures.push(format!("unsound: {case}"));
+                                        }
+                                        let equal = reaches.iter().all(|r| *r == ours);
+                                        if got.exact && !equal {
+                                            failures.push(format!("exact but not equal: {case}"));
+                                        }
+                                        // Unmodelled metadata may always name
+                                        // another build, unless nothing reaches
+                                        // the entry whatever it does.
+                                        let nothing = Reach::Refs {
+                                            output: false,
+                                            through: false,
+                                            more: false,
+                                        };
+                                        // A value NuGet's restore decodes again
+                                        // is read as unknown wherever it is
+                                        // read, whatever the decoding gives.
+                                        let escaped = |v: &ItemMetadataValue| matches!(v, ItemMetadataValue::Known(Some(v)) if holds_escape(v));
+                                        let reads_an_escape = escaped(include)
+                                            || escaped(exclude)
+                                            || (!is_entry && escaped(private));
+                                        // A value the common targets and
+                                        // NuGet's restore read apart may be
+                                        // either to restore, which evaluates
+                                        // the project apart from the build.
+                                        let reads_apart = matches!(
+                                            roa,
+                                            ItemMetadataValue::Known(Some(v))
+                                                if nuget_keeps_reference(v)
+                                                    != Some(borzoi_msbuild::msbuild_boolean(v) == Some(true))
+                                        );
+                                        // Unmodelled metadata is answered
+                                        // exactly only where the common
+                                        // targets refuse the output.
+                                        let output_refused = matches!(
+                                            roa,
+                                            ItemMetadataValue::Known(Some(v))
+                                                if borzoi_msbuild::msbuild_boolean(v) != Some(true)
+                                        );
+                                        let decided = !reads_an_escape
+                                            && !reads_apart
+                                            && (!unmodelled
+                                                || (output_refused
+                                                    && reaches.iter().all(|r| *r == nothing)));
+                                        if decided && got.exact != equal {
+                                            failures
+                                                .push(format!("must be exact iff equal: {case}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 2 * 2 * 2 * 7 * 6 * 6 * 6 * 5);
+        assert!(
+            failures.is_empty(),
+            "{} of {cases}:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// The entry's transitive policy over every edge `main` may give, its
+    /// exactness, each policy and each kind of target: only a `Full` edge
+    /// under a policy that may be on changes, to the target's own output on
+    /// F# (`main`'s exactness where the setting is on, inexact where unknown)
+    /// and to no edge, inexact, on C#.
+    #[test]
+    fn the_transitive_policy_takes_only_what_flows() {
+        use TransitivePolicy::{Off, On, Unknown};
+        let c = |edge, exact| CompileContribution { edge, exact };
+        let (full, output) = (Some(EdgeKind::Full), Some(EdgeKind::OutputOnly));
+        let mut rows = 0;
+        for edge in [None, output, full] {
+            for exact in [true, false] {
+                for policy in [Off, On, Unknown] {
+                    for fsharp in [true, false] {
+                        rows += 1;
+                        let main = c(edge, exact);
+                        let expected = match (edge == full, policy, fsharp) {
+                            (false, _, _) | (true, Off, _) => main,
+                            (true, On, true) => c(output, exact),
+                            (true, Unknown, true) => c(output, false),
+                            (true, On | Unknown, false) => c(None, false),
+                        };
+                        assert_eq!(
+                            under_transitive_policy(main, policy, fsharp),
+                            expected,
+                            "{main:?} under {policy:?}, F# {fsharp}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(rows, 36);
+    }
+
+    /// The classifier that reads each `<ProjectReference>`'s metadata
+    /// literally, as the walk has always answered: a `ReferenceOutputAssembly`
+    /// that MSBuild's `==` does not compare `true` contributes nothing,
+    /// exactly; unmodelled P2P metadata nothing, inexact; an asset list covers
+    /// compile only by naming `compile` or `all`; flow gives `Full`, exactly;
+    /// a blocked F# entry edge its output alone, exactly; an unknown filter or
+    /// `ReferenceOutputAssembly` the most every value allows, inexact. Kept
+    /// here as the reference [`compile_edge_kind`] is held to.
+    fn literal_compile_edge_kind(item: &ResolvedItem, is_entry: bool) -> CompileContribution {
+        let build_only = match &item.reference_output_assembly {
+            ItemMetadataValue::Unknown => None,
+            ItemMetadataValue::Known(None) => Some(false),
+            ItemMetadataValue::Known(Some(v)) => {
+                Some(borzoi_msbuild::msbuild_boolean(v) != Some(true))
+            }
         };
+        if build_only == Some(true) {
+            return CompileContribution::exact(None);
+        }
+        if item.unmodelled_reference_metadata {
+            return CompileContribution::UNKNOWN;
+        }
+        let covers = |v: &str| {
+            v.split(';')
+                .map(str::trim)
+                .any(|t| t.eq_ignore_ascii_case("compile") || t.eq_ignore_ascii_case("all"))
+        };
+        let known = |value: &ItemMetadataValue, absent_default: bool| match value {
+            ItemMetadataValue::Unknown => None,
+            ItemMetadataValue::Known(None) => Some(absent_default),
+            ItemMetadataValue::Known(Some(v)) => Some(covers(v)),
+        };
+        let included = known(&item.include_assets, true);
+        let excluded = known(&item.exclude_assets, false);
+        let private = if is_entry {
+            Some(false)
+        } else {
+            known(&item.private_assets, false)
+        };
+        let flows = match (included, excluded, private) {
+            (Some(false), _, _) | (_, Some(true), _) | (_, _, Some(true)) => Some(false),
+            (Some(true), Some(false), Some(false)) => Some(true),
+            _ => None,
+        };
+        let blocked = (is_entry && classify(Path::new(&item.include)) == ProjectKind::FSharp)
+            .then_some(EdgeKind::OutputOnly);
+        if build_only.is_none() {
+            return if !is_entry && flows == Some(false) {
+                CompileContribution::exact(None)
+            } else {
+                CompileContribution::UNKNOWN
+            };
+        }
+        match flows {
+            Some(true) => CompileContribution::exact(Some(EdgeKind::Full)),
+            Some(false) => CompileContribution::exact(blocked),
+            None => CompileContribution {
+                edge: blocked,
+                exact: false,
+            },
+        }
+    }
+
+    /// Every exact answer is the literal reading's exact answer
+    /// ([`literal_compile_edge_kind`]), and no answer follows an edge it does
+    /// not: over padded, spaced and escaped `ReferenceOutputAssembly`
+    /// spellings; asset lists that are empty, name nothing, are escaped or
+    /// leave ASCII; every `OutputItemType` the classifier names inert and one
+    /// it does not; unmodelled metadata or not; an entry edge or not; an F# or
+    /// a C# target.
+    #[test]
+    fn exact_answers_are_the_literal_readings_and_follow_no_more() {
+        let roas = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("true"),
+            ItemMetadataValue::known("false"),
+            ItemMetadataValue::known("on"),
+            ItemMetadataValue::known(" true "),
+            ItemMetadataValue::known("TRUE "),
+            ItemMetadataValue::known(" "),
+            ItemMetadataValue::known("%74rue"),
+            ItemMetadataValue::Unknown,
+        ];
+        let filters = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("compile"),
+            ItemMetadataValue::known("runtime"),
+            ItemMetadataValue::known("none"),
+            ItemMetadataValue::known(";"),
+            ItemMetadataValue::known(" ; "),
+            ItemMetadataValue::known("co%6dpile"),
+            ItemMetadataValue::known("comp\u{0130}le"),
+            ItemMetadataValue::Unknown,
+        ];
+        let output_item_types = [
+            ItemMetadataValue::ABSENT,
+            ItemMetadataValue::known("Analyzer"),
+            ItemMetadataValue::known("Content"),
+            ItemMetadataValue::known("None"),
+            ItemMetadataValue::known("EmbeddedResource"),
+            ItemMetadataValue::known("Reference"),
+            ItemMetadataValue::Unknown,
+        ];
         let mut failures = Vec::new();
         let mut cases = 0;
         for target in ["/proj/B/B.fsproj", "/proj/C/C.csproj"] {
@@ -8224,71 +8481,31 @@ mod tests {
                         for include in &filters {
                             for exclude in &filters {
                                 for private in &filters {
-                                    cases += 1;
-                                    let item = ResolvedItem {
-                                        include: PathBuf::from(target),
-                                        reference_output_assembly: roa.clone(),
-                                        include_assets: include.clone(),
-                                        exclude_assets: exclude.clone(),
-                                        private_assets: private.clone(),
-                                        unmodelled_reference_metadata: unmodelled,
-                                        ..project_reference_item(None)
-                                    };
-                                    let got = compile_edge_kind(&item, is_entry);
-                                    let ours = followed(got.edge);
-                                    let mut reaches = Vec::new();
-                                    for r in concrete(roa) {
-                                        for i in concrete(include) {
-                                            for x in concrete(exclude) {
-                                                for p in concrete(private) {
-                                                    reaches.extend(build_reach(
-                                                        r.as_deref(),
-                                                        unmodelled,
-                                                        [i.as_deref(), x.as_deref(), p.as_deref()],
-                                                        is_entry,
-                                                    ));
-                                                }
-                                            }
+                                    for oit in &output_item_types {
+                                        cases += 1;
+                                        let item = ResolvedItem {
+                                            include: PathBuf::from(target),
+                                            reference_output_assembly: roa.clone(),
+                                            include_assets: include.clone(),
+                                            exclude_assets: exclude.clone(),
+                                            private_assets: private.clone(),
+                                            output_item_type: oit.clone(),
+                                            unmodelled_reference_metadata: unmodelled,
+                                            ..project_reference_item(None)
+                                        };
+                                        let ours = compile_edge_kind(&item, is_entry);
+                                        let literal = literal_compile_edge_kind(&item, is_entry);
+                                        let more = meet(ours.edge, literal.edge) != ours.edge;
+                                        let exact_but_not_literal = ours.exact && ours != literal;
+                                        if more || exact_but_not_literal {
+                                            failures.push(format!(
+                                                "{target} entry={is_entry} \
+                                                 unmodelled={unmodelled} roa={roa:?} \
+                                                 include={include:?} exclude={exclude:?} \
+                                                 private={private:?} oit={oit:?}: ours \
+                                                 {ours:?}, literal {literal:?}"
+                                            ));
                                         }
-                                    }
-                                    let case = format!(
-                                        "{target} entry={is_entry} unmodelled={unmodelled} roa={roa:?} \
-                                         include={include:?} exclude={exclude:?} private={private:?}: \
-                                         {got:?}, the build {reaches:?}"
-                                    );
-                                    let sound = reaches.iter().all(|r| {
-                                        ours == Reach::Nothing
-                                            || (*r != Reach::Unnamed && order(ours) <= order(*r))
-                                    });
-                                    if !sound {
-                                        failures.push(format!("unsound: {case}"));
-                                    }
-                                    let equal = reaches.iter().all(|r| *r == ours);
-                                    // Not claimed: a C# entry edge blocked by
-                                    // known metadata drops the output the build
-                                    // references, exactly as main does (#1189).
-                                    let csharp_blocked = is_entry
-                                        && target.ends_with(".csproj")
-                                        && !unmodelled
-                                        && ours == Reach::Nothing
-                                        && reaches.iter().all(|r| *r == Reach::Output);
-                                    if got.exact && !equal && !csharp_blocked {
-                                        failures.push(format!("exact but not equal: {case}"));
-                                    }
-                                    let build_only = matches!(
-                                        roa,
-                                        ItemMetadataValue::Known(Some(v))
-                                            if borzoi_msbuild::msbuild_boolean(v) != Some(true)
-                                    );
-                                    // Every world agreeing on one reach is a
-                                    // contribution that does not turn on what
-                                    // is unknown; unmodelled metadata may
-                                    // always name another build.
-                                    if (!unmodelled || build_only)
-                                        && got.exact != equal
-                                        && !csharp_blocked
-                                    {
-                                        failures.push(format!("must be exact iff equal: {case}"));
                                     }
                                 }
                             }
@@ -8297,7 +8514,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 2 * 2 * 2 * 4 * 4 * 4 * 4);
+        assert_eq!(cases, 2 * 2 * 2 * 9 * 9 * 9 * 9 * 7);
         assert!(
             failures.is_empty(),
             "{} of {cases}:\n{}",
@@ -8306,28 +8523,114 @@ mod tests {
         );
     }
 
-    /// The P2P protocol admits a reference's output onto `ReferencePath`
-    /// only under `'%(ReferenceOutputAssembly)'=='true'` (after an empty
-    /// value is defaulted to `true`) — an MSBuild `==`, so the boolean
-    /// vocabulary counts as true but `"0"`/`"1"`/padded spellings do not.
-    /// Probed (dotnet 10.0.301, 2026-07-10, prebuilt target, entry edge):
-    /// `on`/`yes`/`!false`/`TRUE` keep the DLL on `ReferencePath`;
-    /// `0`/`1`/`off`/`no`/`" true "`/`" false "` remove it. Dropping only
-    /// the literal `false` would fold a DLL the compiler never sees for
-    /// every other non-true spelling.
+    /// Unmodelled P2P metadata is answered as exactly nothing only where the
+    /// common targets refuse the output: a filter that blocks the flow, or
+    /// `on`, rests on NuGet's reading, which restore may make of another
+    /// evaluation. And `Content`, `None` and `EmbeddedResource` add nothing
+    /// to `ReferencePath`, as `Analyzer` does not: a
+    /// `ReferenceOutputAssembly="false"` reference of one is exactly nothing.
     #[test]
-    fn reference_output_assembly_uses_msbuild_boolean_comparison() {
-        let flows =
-            |value: Option<&str>| compile_edge_kind(&project_reference_item(value), true).edge;
-        for v in [
-            None,
-            Some("true"),
-            Some("TRUE"),
-            Some("on"),
-            Some("yes"),
-            Some("!false"),
-        ] {
-            assert_eq!(flows(v), Some(EdgeKind::Full), "{v:?} must compare true");
+    fn unmodelled_metadata_and_inert_item_types_answer_as_the_literal_reading() {
+        let with = |f: &dyn Fn(&mut ResolvedItem), is_entry: bool| {
+            let mut item = project_reference_item(None);
+            f(&mut item);
+            compile_edge_kind(&item, is_entry)
+        };
+        for is_entry in [true, false] {
+            assert_eq!(
+                with(
+                    &|i| {
+                        i.unmodelled_reference_metadata = true;
+                        i.exclude_assets = ItemMetadataValue::known("compile");
+                    },
+                    is_entry
+                ),
+                CompileContribution::UNKNOWN
+            );
+            assert_eq!(
+                with(
+                    &|i| {
+                        i.unmodelled_reference_metadata = true;
+                        i.reference_output_assembly = ItemMetadataValue::known("on");
+                    },
+                    is_entry
+                ),
+                CompileContribution::UNKNOWN
+            );
+            assert_eq!(
+                with(
+                    &|i| {
+                        i.unmodelled_reference_metadata = true;
+                        i.reference_output_assembly = ItemMetadataValue::known("false");
+                    },
+                    is_entry
+                ),
+                CompileContribution::exact(None)
+            );
+            for inert in ["Analyzer", "Content", "None", "EmbeddedResource", "content"] {
+                assert_eq!(
+                    with(
+                        &|i| {
+                            i.reference_output_assembly = ItemMetadataValue::known("false");
+                            i.output_item_type = ItemMetadataValue::known(inert);
+                        },
+                        is_entry
+                    ),
+                    CompileContribution::exact(None),
+                    "{inert}"
+                );
+            }
+            assert_eq!(
+                with(
+                    &|i| {
+                        i.reference_output_assembly = ItemMetadataValue::known("false");
+                        i.output_item_type = ItemMetadataValue::known("Compile");
+                    },
+                    is_entry
+                ),
+                CompileContribution::UNKNOWN
+            );
+        }
+    }
+
+    /// `ReferenceOutputAssembly` decides the direct output by the common
+    /// targets' MSBuild `==` (untrimmed) and the transitive flow by NuGet's
+    /// trimmed test, so the two disagree on a spelling one accepts and the
+    /// other refuses. Probed (SDK 10.0.401, App→Lib→Deep): `on`, `yes` and
+    /// `!false` reference Lib and not Deep; `" true "` and `"TRUE "`
+    /// reference Deep and not Lib; `false` and `0` reference neither. Restore
+    /// evaluates the project apart from the build, so where the two read a
+    /// spelling apart either flow is possible: `on` is the output alone,
+    /// inexact, on an entry edge and nothing, inexact, one step in. On a
+    /// non-entry edge only the restore graph counts: `on` contributes
+    /// nothing, `" true "` everything, which the walk does not follow
+    /// ([`literal_ceiling`]): it follows nothing there and is inexact.
+    #[test]
+    fn reference_output_assembly_splits_direct_output_from_transitive_flow() {
+        let entry = |value: Option<&str>| compile_edge_kind(&project_reference_item(value), ENTRY);
+        let non_entry =
+            |value: Option<&str>| compile_edge_kind(&project_reference_item(value), false);
+        let exact = CompileContribution::exact;
+        for v in [None, Some("true"), Some("TRUE")] {
+            assert_eq!(entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
+            assert_eq!(non_entry(v), exact(Some(EdgeKind::Full)), "{v:?}");
+        }
+        // Read apart: restore, which evaluates the project apart from the
+        // build, may have read the value it keeps the flow by.
+        for v in [Some("on"), Some("yes"), Some("!false")] {
+            assert_eq!(
+                entry(v),
+                CompileContribution {
+                    edge: Some(EdgeKind::OutputOnly),
+                    exact: false
+                },
+                "{v:?}"
+            );
+            assert_eq!(non_entry(v), CompileContribution::UNKNOWN, "{v:?}");
+        }
+        for v in [Some(" true "), Some("TRUE "), Some(" ")] {
+            assert_eq!(entry(v), CompileContribution::UNKNOWN, "{v:?}");
+            assert_eq!(non_entry(v), CompileContribution::UNKNOWN, "{v:?}");
         }
         for v in [
             Some("false"),
@@ -8335,11 +8638,137 @@ mod tests {
             Some("off"),
             Some("0"),
             Some("1"),
-            Some(" true "),
             Some(" false "),
         ] {
-            assert_eq!(flows(v), None, "{v:?} must be build-order-only");
+            assert_eq!(entry(v), exact(None), "{v:?}");
+            assert_eq!(non_entry(v), exact(None), "{v:?}");
         }
+    }
+
+    /// Spellings whose reading by NuGet is not modelled are no answer: a
+    /// `ReferenceOutputAssembly` holding a NUL or a control character (.NET's
+    /// boolean parse drops NUL padding), and an asset token outside ASCII
+    /// (NuGet's invariant lower-casing folds `İ` onto `i`).
+    #[test]
+    fn spellings_nuget_may_read_otherwise_are_inexact() {
+        for v in ["true\0", "\0true", "true\t", "tru\u{0130}"] {
+            let got = compile_edge_kind(&project_reference_item(Some(v)), false);
+            assert!(!got.exact, "{v:?}: {got:?}");
+            assert_eq!(got.edge, None, "{v:?}");
+        }
+        for (field, entry) in [("exclude", ENTRY), ("include", ENTRY), ("exclude", false)] {
+            let mut item = project_reference_item(None);
+            let value = ItemMetadataValue::known("comp\u{0130}le");
+            match field {
+                "exclude" => item.exclude_assets = value,
+                _ => item.include_assets = value,
+            }
+            let got = compile_edge_kind(&item, entry);
+            assert!(!got.exact, "{field} {entry:?}: {got:?}");
+            assert_ne!(got.edge, Some(EdgeKind::Full), "{field} {entry:?}");
+        }
+    }
+
+    /// An evaluated value that still holds an escape is one NuGet's restore
+    /// decodes again before it reads it (probed, SDK 10.0.401:
+    /// `ExcludeAssets="co%256dpile"` excludes compile), so NuGet's reading of
+    /// it is unknown, in every asset list; `ReferenceOutputAssembly` it reads
+    /// as evaluated.
+    #[test]
+    fn values_the_restore_decodes_again_are_inexact() {
+        for (field, owner) in [
+            ("include", ENTRY),
+            ("exclude", ENTRY),
+            ("include", false),
+            ("exclude", false),
+            ("private", false),
+        ] {
+            for v in ["co%6dpile", "%41ll", "runtime%3bcompile"] {
+                let mut item = project_reference_item(None);
+                let value = ItemMetadataValue::known(v);
+                match field {
+                    "include" => item.include_assets = value,
+                    "exclude" => item.exclude_assets = value,
+                    _ => item.private_assets = value,
+                }
+                let got = compile_edge_kind(&item, owner);
+                assert!(!got.exact, "{field}={v:?} {owner:?}: {got:?}");
+                assert_ne!(got.edge, Some(EdgeKind::Full), "{field}={v:?} {owner:?}");
+            }
+        }
+        // `ReferenceOutputAssembly` is read as evaluated: `%74rue` is no
+        // `true` to the common targets or to the restore.
+        for owner in [ENTRY, false] {
+            let got = compile_edge_kind(&project_reference_item(Some("%74rue")), owner);
+            assert_eq!(got, CompileContribution::exact(None), "{owner:?}");
+        }
+        // A `%` that is no escape is read as written.
+        let mut item = project_reference_item(None);
+        item.exclude_assets = ItemMetadataValue::known("runtime;%zz");
+        assert_eq!(
+            compile_edge_kind(&item, ENTRY),
+            CompileContribution::exact(Some(EdgeKind::Full))
+        );
+    }
+
+    /// The probed answers the classifier gives on an entry edge besides
+    /// `ReferenceOutputAssembly`'s spellings (SDK 10.0.401):
+    /// `ReferenceOutputAssembly="false" OutputItemType="Reference"` still
+    /// puts Lib on `ReferencePath`; with `Analyzer` nothing; `IncludeAssets=";"`
+    /// is the default filter, so Deep flows, which the walk does not follow
+    /// ([`literal_ceiling`]): the output alone, inexact; and a C# entry edge
+    /// whose flow a known filter blocks references the output the sidecar
+    /// cannot give alone.
+    #[test]
+    fn output_item_type_empty_asset_lists_and_blocked_csharp_edges() {
+        let with = |f: &dyn Fn(&mut ResolvedItem)| {
+            let mut item = project_reference_item(None);
+            f(&mut item);
+            compile_edge_kind(&item, ENTRY)
+        };
+        let exact = CompileContribution::exact;
+        assert_eq!(
+            with(&|i| {
+                i.reference_output_assembly = ItemMetadataValue::known("false");
+                i.output_item_type = ItemMetadataValue::known("Reference");
+            }),
+            CompileContribution {
+                edge: None,
+                exact: false
+            }
+        );
+        assert_eq!(
+            with(&|i| {
+                i.reference_output_assembly = ItemMetadataValue::known("false");
+                i.output_item_type = ItemMetadataValue::known("Analyzer");
+            }),
+            exact(None)
+        );
+        assert_eq!(
+            with(&|i| i.output_item_type = ItemMetadataValue::known("Reference")),
+            CompileContribution {
+                edge: Some(EdgeKind::Full),
+                exact: false
+            }
+        );
+        assert_eq!(
+            with(&|i| i.include_assets = ItemMetadataValue::known(";")),
+            CompileContribution {
+                edge: Some(EdgeKind::OutputOnly),
+                exact: false
+            }
+        );
+        assert_eq!(
+            with(&|i| i.exclude_assets = ItemMetadataValue::known(" ; ")),
+            exact(Some(EdgeKind::Full))
+        );
+        assert_eq!(
+            with(&|i| {
+                i.include = PathBuf::from("/proj/C/C.csproj");
+                i.exclude_assets = ItemMetadataValue::known("compile");
+            }),
+            CompileContribution::UNKNOWN
+        );
     }
 
     #[test]
@@ -8761,6 +9190,7 @@ mod tests {
             exclude_assets: ItemMetadataValue::ABSENT,
             include_assets: ItemMetadataValue::ABSENT,
             private_assets: ItemMetadataValue::ABSENT,
+            output_item_type: ItemMetadataValue::ABSENT,
             unmodelled_reference_metadata: false,
             span: 0..0,
         }
@@ -9432,8 +9862,7 @@ mod tests {
         ///   (`MSBuildSDKsPath`);
         /// - an `sdk` entry whose name the host reads as a version discovery
         ///   does not model;
-        /// - a `msbuild-sdks` pin where the global packages folder cannot be
-        ///   said (no home);
+        /// - a `msbuild-sdks` pin with no home directory to locate NuGet settings;
         /// - a `msbuild-sdks` pin the folder does not hold, under a root
         ///   whose SDK does not ship `Microsoft.NET.Sdk`, so NuGet's folder
         ///   is the only source.
@@ -9487,7 +9916,11 @@ mod tests {
             let tmp = TempDir::new().unwrap();
             let (dotnet, proj) = layout(tmp.path(), "Microsoft.NET.Sdk");
             pin(tmp.path());
-            declines(hermetic_env(dotnet), &proj, "cannot be said");
+            declines(
+                hermetic_env(dotnet),
+                &proj,
+                "cannot locate NuGet's global packages folder",
+            );
 
             let tmp = TempDir::new().unwrap();
             let (dotnet, proj) = layout(tmp.path(), "Other.Sdk");
@@ -9509,7 +9942,7 @@ mod tests {
 
     /// Stage 3b: a cached evaluation carries what it read, and is confirmed
     /// against the disk once per generation that reads it.
-    mod validation {
+    pub(super) mod validation {
         use super::*;
         use borzoi_msbuild::observed::ReadSet;
         use borzoi_msbuild::observed::soundness::{self, Edit, Perturbation, Why};
@@ -9541,7 +9974,10 @@ mod tests {
         /// `Directory.Build.props`; its `.fsproj`, and the SDK discovery
         /// environment. With `on_path`, the dotnet root is found by probing
         /// `$PATH` rather than named by `$DOTNET_ROOT`.
-        fn world(root: &Path, on_path: bool) -> (PathBuf, SdkDiscoveryEnv) {
+        pub(in crate::workspace) fn world(
+            root: &Path,
+            on_path: bool,
+        ) -> (PathBuf, SdkDiscoveryEnv) {
             let dotnet = root.join("dotnet");
             install_sdk(&dotnet, "10.0.100", "SDK_ONE");
             // The launcher `$PATH` discovery looks for.
@@ -10085,9 +10521,9 @@ mod tests {
                 ("/d/sdk/preview/x.props", false),
                 ("/d/packs/X/latest/x", false),
                 ("/d/metadata/workloads/10.0.100/userlocal", false),
-                // A `..` is taken lexically: one that stays inside the
-                // version, and ones that leave it.
-                ("/d/sdk/10.0.100/Sdks/X/Sdk/../../Y/Sdk/Sdk.props", true),
+                // A `..`, whether by the names it stays inside the version or
+                // leaves it.
+                ("/d/sdk/10.0.100/Sdks/X/Sdk/../../Y/Sdk/Sdk.props", false),
                 ("/d/sdk/10.0.100/Sdks/X/Sdk/../../../..", false),
                 ("/d/sdk/10.0.100/../../elsewhere/x", false),
                 // Not under a root.
@@ -10461,10 +10897,14 @@ mod tests {
             }
         }
 
-        /// [`ImmutableRoots::version_of`] as it was first written: `path`
-        /// spelt lexically normal, its names below each root collected.
+        /// The version `path` lies in or names, its names below each root
+        /// collected: a package folder's where it is under one, and otherwise a
+        /// dotnet root's. (Where folders and roots lie in each other is
+        /// `place_tests`' to grade.)
         fn version_of_reference(roots: &ImmutableRoots, path: &Path) -> Option<(PathBuf, usize)> {
-            let path = lexically_normalize(path);
+            if path.components().any(|name| name == Component::ParentDir) {
+                return None;
+            }
             let version = |name: &std::ffi::OsStr| {
                 name.as_encoded_bytes()
                     .first()
@@ -10480,33 +10920,30 @@ mod tests {
                     })
                     .collect()
             };
-            roots
-                .dotnet
-                .iter()
-                .find_map(|root| {
-                    let names = below(root)?;
-                    let depth = match names.as_slice() {
-                        [sdk, v, ..] if *sdk == "sdk" && version(v) => 2,
-                        [packs, _, v, ..] if *packs == "packs" && version(v) => 3,
-                        [m, _, _, v, ..] if *m == "sdk-manifests" && version(v) => 4,
-                        _ => return None,
-                    };
-                    let dir = names[..depth]
-                        .iter()
-                        .fold(root.clone(), |dir, name| dir.join(name));
-                    Some((dir, names.len() - depth))
-                })
-                .or_else(|| {
-                    roots
-                        .nuget
-                        .iter()
-                        .find_map(|root| match below(root)?.as_slice() {
-                            [id, v, rest @ ..] if version(v) => {
-                                Some((root.join(id).join(v), rest.len()))
-                            }
-                            _ => None,
-                        })
-                })
+            if let Some(folder) = roots.nuget.iter().find(|root| path.starts_with(root)) {
+                let in_a_root = roots.dotnet.iter().any(|root| {
+                    root.starts_with(folder) && root != folder && path.starts_with(root)
+                });
+                return match below(folder)?.as_slice() {
+                    [id, v, rest @ ..] if version(v) && !in_a_root => {
+                        Some((folder.join(id).join(v), rest.len()))
+                    }
+                    _ => None,
+                };
+            }
+            roots.dotnet.iter().find_map(|root| {
+                let names = below(root)?;
+                let depth = match names.as_slice() {
+                    [sdk, v, ..] if *sdk == "sdk" && version(v) => 2,
+                    [packs, _, v, ..] if *packs == "packs" && version(v) => 3,
+                    [m, _, _, v, ..] if *m == "sdk-manifests" && version(v) => 4,
+                    _ => return None,
+                };
+                let dir = names[..depth]
+                    .iter()
+                    .fold(root.clone(), |dir, name| dir.join(name));
+                Some((dir, names.len() - depth))
+            })
         }
 
         /// [`ImmutableRoots::versions`]' aliases as they were first found.
@@ -10519,12 +10956,14 @@ mod tests {
                     };
                     let (dir, below) = version_of_reference(roots, &read.path)?;
                     let installed = roots.dotnet.iter().any(|root| dir.starts_with(root));
-                    (below == 0 && installed && *canonical != dir).then(|| canonical.clone())
+                    let of_a_package = roots.nuget.iter().any(|root| dir.starts_with(root));
+                    (below == 0 && installed && !of_a_package && *canonical != dir)
+                        .then(|| canonical.clone())
                 })
                 .collect()
         }
 
-        /// [`VersionDirs::containing`] as it was first written, among
+        /// [`VersionDirs::placing`] as it was first written, among
         /// `roots` and the reference's `aliases`. The references
         /// [`a_version_is_found_as_the_reference_finds_it`] and
         /// [`reads_are_partitioned_as_the_reference_partitions_them`] hold
@@ -10539,10 +10978,12 @@ mod tests {
             {
                 return Some(version);
             }
-            let path = lexically_normalize(path);
+            let dotted = path.components().any(|name| name == Component::ParentDir);
+            let of_a_package = roots.nuget.iter().any(|root| path.starts_with(root));
             aliases
                 .iter()
-                .find(|alias| path.starts_with(alias) && path != **alias)
+                .find(|alias| path.starts_with(alias) && path != alias.as_path())
+                .filter(|_| !dotted && !of_a_package)
                 .cloned()
         }
 
@@ -11208,7 +11649,10 @@ mod tests {
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
             let evaluated = ws.reads_begin().began();
-            ws.hint(&ws.watch_event(), [root.join("elsewhere").as_path()]);
+            ws.hint(
+                &ws.watch_event(&Vfs::new()),
+                [root.join("elsewhere").as_path()],
+            );
             assert_ne!(ws.reads_begin().began(), evaluated, "precondition");
             assert_eq!(walked(&ws), evaluated, "the event hides the entry's reads");
             ws.end_generation();

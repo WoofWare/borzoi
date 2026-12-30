@@ -1,66 +1,18 @@
-//! B₁ of `docs/nuget-dgspec-boundary-plan.md`: the offline resolver
-//! ([`crate::resolve_offline_in`]) consuming a parsed
-//! dependency-graph spec.
+//! Select packages for one project from the dependency graph that MSBuild
+//! produced. See [`resolve_dgspec`] for the inputs and guarantees.
 //!
-//! [`resolve_dgspec`] commits only where NuGet's restore over the same spec
-//! (B₀: `RestoreRunner`, run by the NuGet the caller names) would succeed and
-//! write the same package closure for every target framework of the project.
-//! `tests/all/dgspec_resolve_diff.rs` holds it to that.
+//! Three things can prevent an answer even when every selected package is
+//! already installed.
 //!
-//! # Every field has a verdict
-//!
-//! The resolver models a project's direct package references, and its
-//! project references as nodes of the graph ([`project_graph`]), and nothing
-//! else. Every other field of the spec is in one of three classes, and
-//! [`unmodelled_fields`] destructures every struct the spec is made of, so a
-//! field added to the model does not compile until it has been put in one:
-//!
-//! - **Modelled.** Direct dependencies; project references, and the
-//!   referenced projects' frameworks, dependencies and references; each
-//!   framework's asset-target fallback list and packages to prune; the
-//!   restored project's transitive pinning and central versions; the
-//!   packages folder the resolver reads.
-//! - **Inert.** Fields that cannot move the closure, or turn a success into a
-//!   failure, of a restore the resolver commits to. Each one's reason is
-//!   stated at the point it is discarded. The reasons the differential cannot
-//!   check by construction are named there too.
-//! - **Declined when present.** Each is an [`UnmodelledField`], reported all at
-//!   once rather than at the first, so the corpus census can count how many
-//!   projects each one blocks (stages 5–7 are ordered by those counts).
-//!
-//! # Restore's compatibility check
-//!
-//! After resolving, restore fails (`NU1202`) on a package with `lib/` or `ref/`
-//! assets none of which suit the framework. The resolver reads only nuspecs, so
-//! [`resolve_dgspec`] reads each resolved package's files and commits only for
-//! packages with no assets, or with compile assets for the framework.
-//!
-//! # What a package must be
-//!
-//! Restore reads every version it considers, winners and losers, and throws
-//! or fails on a nuspec or commit marker it rejects. Which inputs it rejects
-//! is not something a list can bound, so B₁ states what it *admits* instead:
-//! [`super::nuspec`] walks every byte, declaration pseudo-attribute, element,
-//! attribute and text node of a nuspec and declines anything outside its
-//! domain, layer by layer, and [`commit_marker_is_admitted`] does the same for
-//! the marker's JSON. [`check_metadata`] holds every version restore may read
-//! ([`ResolvedPackageClosure::examined`]) to both.
-//!
-//! # The whole project, or nothing
-//!
-//! Restore succeeds or fails per *project*, not per framework: one framework
-//! failing (`NU1107`, say) fails the restore, and the LSP reads no assets file
-//! from a failed restore. So [`resolve_dgspec`] resolves every framework of the
-//! project and commits only when all of them commit.
-//!
-//! # The NuGet that would restore
-//!
-//! A NuGet release can change resolution while emitting the same spec, so the
-//! caller names the NuGet that would perform the restore ([`NuGetIdentity`])
-//! and only an identity on the verified list (`verified_nuget.txt`) commits.
-//! The list is exactly the set of identities the differential grades in CI:
-//! `dgspec_resolve_diff.rs` derives it from the oracle and fails when the two
-//! differ, so nothing reaches it by hand.
+//! - A different version of NuGet can make a different choice from the same
+//!   JSON. We only resolve graphs for [verified builds](verified_nuget_identities).
+//! - NuGet can reject a package it examined before choosing another version.
+//!   [`check_metadata`] checks the `.nuspec` file and `.nupkg.metadata` marker
+//!   of every version NuGet might read.
+//! - After choosing the packages, NuGet still checks their compatibility with
+//!   the project's target frameworks. For example, NuGet can reject a package
+//!   with `lib/` files that the project can't use. [`check_compatibility`]
+//!   therefore looks at the files in each selected package.
 
 use super::environment::{EnvironmentDecline, check_environment};
 use super::nuspec::{NuspecDecline, nuspec_is_admitted};
@@ -84,28 +36,31 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::Path;
 
-/// The checked-in verified list, in the manifest format of
-/// `borzoi_oracle_harness::manifest`: comment lines start with `#`, and every
-/// other line is one identity.
+/// One NuGet build per line. The integration tests compare this list with
+/// the builds they checked against NuGet itself.
 const VERIFIED: &str = include_str!("verified_nuget.txt");
 
-/// The identity of the NuGet that would perform a restore: the
-/// `AssemblyInformationalVersion` of the `NuGet.Commands.dll` in the SDK that
-/// `dotnet` resolves for the project. It names the commit the SDK's NuGet was
-/// built from, and is the same on every platform's build of one SDK.
+/// The build of NuGet that would perform the restore.
+///
+/// Use the full `AssemblyInformationalVersion` of the `NuGet.Commands.dll`
+/// that the restore task loads. This identifies the source commit. Two builds
+/// can have the same release number and resolve packages differently.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NuGetIdentity(String);
 
 impl NuGetIdentity {
+    /// Record the informational version, including any build suffix. Use
+    /// [`Self::is_verified`] to check whether Borzoi supports this build.
     pub fn new(informational_version: impl Into<String>) -> NuGetIdentity {
         NuGetIdentity(informational_version.into())
     }
 
+    /// Return the original informational version.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// Whether this identity is on the verified list.
+    /// Has Borzoi checked its restore behaviour against this NuGet build?
     pub fn is_verified(&self) -> bool {
         verified_nuget_identities().any(|verified| verified == self.0)
     }
@@ -117,7 +72,8 @@ impl fmt::Display for NuGetIdentity {
     }
 }
 
-/// The verified list: every NuGet identity [`resolve_dgspec`] commits for.
+/// List the NuGet builds supported by [`resolve_dgspec`] and
+/// [`write_restore_graph`](super::write_restore_graph).
 pub fn verified_nuget_identities() -> impl Iterator<Item = &'static str> {
     VERIFIED
         .lines()
@@ -125,68 +81,63 @@ pub fn verified_nuget_identities() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// A field of the spec, present with a value the resolver does not model, that
-/// makes [`resolve_dgspec`] decline.
+/// A restore setting that [`resolve_dgspec`] can't handle for this project.
+/// Several settings can prevent resolution at the same time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnmodelledField {
-    /// A project's `restore.projectName` is absent or empty (restore requires
-    /// it), a referenced project's is not a package id (its identity in the
-    /// graph), or two projects of the spec share one ignoring case.
+    /// A project name is missing, empty, or duplicates another name ignoring
+    /// case. When the graph includes project references, every project name
+    /// must also be a valid package ID.
     ProjectName,
-    /// `restore.packagesPath` is absent, so NuGet would find the packages
-    /// folder from the environment and config files, or holds a control
-    /// character.
+    /// The spec must give a nonempty `restore.packagesPath` without
+    /// control characters.
     PackagesPath,
-    /// A source that is not a local absolute path. A local folder is read
-    /// only for a package the graph names, which [`DgSpecResolveDecline::SourceHoldsPackage`]
-    /// declines; a remote source can fail the restore by being unreachable.
+    /// Every package source must be an absolute path to a local folder.
+    /// See [`DgSpecResolveDecline::SourceHoldsPackage`] for checks on its contents.
     Sources,
-    /// Fallback package folders, which NuGet reads packages from as though
-    /// they were the packages folder.
+    /// NuGet could find packages in a fallback folder outside the global
+    /// packages folder.
     FallbackFolders,
-    /// A lock file is in use, or might be: it is requested, locked mode is on,
-    /// its path is not stated, or a file exists at the stated path. Restore
-    /// then resolves the lock file's graph, not the dependencies'.
+    /// NuGet might use a lock file to choose package versions. Borzoi
+    /// requires an explicit absolute lock file path with no file at that
+    /// path. The project must also leave locked mode off and mustn't
+    /// request a lock file.
     LockFile,
-    /// Audit is not explicitly off. It reads vulnerability data from the
-    /// sources and can warn.
+    /// The spec must explicitly disable auditing. Otherwise NuGet can
+    /// consult package sources and issue warnings.
     Audit,
-    /// `usingMicrosoftNETSdk` is false.
+    /// The project sets `UsingMicrosoftNETSdk` to `false`.
     NotMicrosoftNetSdk,
-    /// Central package management in a shape B₁ does not admit: under it, a
-    /// dependency not centrally managed, an implicit one, or a floating
-    /// central version or override (restore fails on each); without it, a
-    /// centrally managed dependency, an override or a central entry.
+    /// When central package management is enabled, each dependency must be
+    /// centrally managed and explicit. Central versions and overrides must
+    /// be non-floating. With central management off, the project can't use
+    /// central versions, overrides or centrally managed dependencies.
     CentralPackageManagement,
-    /// A framework's `packagesToPrune` entry without an upper bound, or a
-    /// floating one, whose pruning is not modelled.
+    /// An entry in `packagesToPrune` has a floating range or no upper bound.
     PackagesToPrune,
-    /// An `imports` list that is not an asset-target fallback (the legacy
-    /// `PackageTargetFallback`).
+    /// The project lists fallback frameworks in `imports` without enabling
+    /// `AssetTargetFallback`.
     PackageTargetFallback,
-    /// A dependency whose `target` is not `Package`, which a project could
-    /// satisfy.
+    /// A dependency doesn't specify `"target": "Package"`. A project might
+    /// satisfy it instead.
     DependencyTarget,
     /// The project has no target framework.
     NoFrameworks,
-    /// Metadata NuGet requires is absent or inconsistent, so restore throws:
-    /// the project's unique name, path or output path, or `originalTargetFrameworks`
-    /// naming exactly the aliases of the frameworks and of the restore
-    /// metadata's frameworks, each alias once ignoring case, in the characters
-    /// the SDK writes, and each naming a different framework.
+    /// Required metadata is missing or inconsistent. For example, the unique
+    /// name must match the absolute project path. The framework aliases in
+    /// `originalTargetFrameworks`, `frameworks` and `restore.frameworks` must
+    /// agree, and each alias must identify a distinct, specific framework.
     RequiredMetadata,
-    /// A config file NuGet loads its settings from is outside the vocabulary
-    /// B₁ admits (see `config_is_admitted`).
+    /// NuGet reads a configuration file that Borzoi couldn't load or that
+    /// uses settings beyond simple source lists.
     Config,
-    /// The spec restores more than this project, or holds a project no chain
-    /// of references from this one reaches. NuGet validates the whole graph
-    /// before restoring any of it, so either can fail this project's restore
-    /// for a reason outside its own graph.
+    /// The spec asks NuGet to restore several projects, or includes a project
+    /// that can't be reached by following references from the requested one.
     OtherProjects,
 }
 
 impl UnmodelledField {
-    /// The field's name in the census.
+    /// The label used in reports to count this reason for skipping a restore.
     pub fn name(self) -> &'static str {
         match self {
             UnmodelledField::ProjectName => "project-name",
@@ -208,92 +159,82 @@ impl UnmodelledField {
     }
 }
 
-/// Why [`resolve_dgspec`] declined.
+/// Why Borzoi couldn't predict a successful restore. Some cases identify
+/// a known NuGet failure. Others mean NuGet might succeed but Borzoi
+/// can't tell which packages it would use.
 #[derive(Debug)]
 pub enum DgSpecResolveDecline {
-    /// The NuGet that would restore is not on the verified list.
+    /// Borzoi hasn't verified its results against this NuGet build.
     UnverifiedNuGet { identity: NuGetIdentity },
-    /// The spec's `restore` list does not name the project, or no project in
-    /// the spec has that unique name, so NuGet would not restore it.
+    /// The project must appear in both `restore` and `projects` under
+    /// the same unique name.
     ProjectNotRestored { project: String },
-    /// Fields the resolver does not model; never empty.
+    /// One or more settings prevent resolution. The set is never empty.
     Unmodelled { fields: BTreeSet<UnmodelledField> },
-    /// The resolver declined on one of the project's frameworks.
+    /// Package resolution failed for the named target framework.
     Resolve {
         target_alias: String,
         decline: Box<ResolveDecline>,
     },
-    /// A framework's project reference (the project's own, or a referenced
-    /// project's) names a project by a unique name the spec does not hold.
-    /// Restore fails on it (`NU1105`).
+    /// A project reference points to a project missing from the spec.
+    /// NuGet reports `NU1105`.
     ProjectReferenceMissing {
         target_alias: String,
         project: String,
     },
-    /// No framework of a referenced project is compatible with this
-    /// framework itself. Restore fails (`NU1201`) when none is compatible
-    /// through the fallback list either, and otherwise walks the one it
-    /// selects through that list, which B₁ does not model.
+    /// The referenced project has no compatible target framework. NuGet
+    /// may be able to use a fallback framework. If that fails too, NuGet
+    /// reports `NU1201`.
     ProjectIncompatible {
         target_alias: String,
         project: String,
     },
-    /// Restore would log a warning for a framework that the project's warning
-    /// policy promotes to an error, so it fails; `code` is `None` when B₁
-    /// cannot predict the framework's warnings exactly and the policy promotes
-    /// any.
+    /// The project treats the warning named by `code` as an error.
+    /// If `code` is `None`, the project treats some warnings as errors
+    /// and Borzoi couldn't predict exactly which warnings NuGet would issue.
     PromotedWarning {
         target_alias: String,
         code: Option<NuGetLogCode>,
     },
-    /// A package in a framework's closure carries assets, but none the
-    /// framework is shown to compile against, so restore's compatibility
-    /// check (`NU1202`) may fail it. `decline` says why compile-asset
-    /// selection could not answer, when it could not.
+    /// Borzoi couldn't confirm that the package's files are compatible
+    /// with this target framework. NuGet may report `NU1202`. If selecting
+    /// compile assets failed, `decline` gives the reason.
     CompatibilityUnproven {
         target_alias: String,
         package: Box<PackageIdentity>,
         decline: Option<Box<AssetSelectionDecline>>,
     },
-    /// A framework's download (one range of a `downloadDependencies` entry)
-    /// that B₁ cannot show is in the packages folder: its range is not one
-    /// exact version, or that version is not committed there. Restore fails
-    /// on a missing download (`NU1101`).
+    /// A download must request one exact version and that version must
+    /// be installed. NuGet reports `NU1101` for a missing package.
     DownloadUnavailable {
         target_alias: String,
         id: PackageId,
         range: Box<VersionRange>,
     },
-    /// A package restore would read (a winner or a losing version) has a
-    /// nuspec or a commit marker outside the domain B₁ admits (the nuspec's is
-    /// stated in `dgspec::nuspec`; the marker's in `commit_marker_is_admitted`).
+    /// Borzoi couldn't verify the metadata for a package NuGet might read.
+    /// This can include a version that NuGet ultimately rejects in favour
+    /// of another.
     PackageMetadata {
         target_alias: String,
         package: Box<PackageIdentity>,
         decline: PackageMetadataDecline,
     },
-    /// A package in a framework's closure could not be read back for the
-    /// compatibility check.
+    /// Borzoi couldn't read a package while checking the restore.
     PackageRead {
         target_alias: String,
         package: Box<PackageIdentity>,
         source: Box<PackageReadError>,
     },
-    /// A local folder source holds `entry`, named like a package restore looks
-    /// up past the packages folder (an edge whose inclusive lower bound is not
-    /// installed), or does not exist or could not be listed (`entry` is
-    /// `None`). Restore resolves such an edge to the lowest version satisfying
-    /// it across the packages folder and every source, and fails (`NU1301`)
-    /// on a source it cannot read, so the resolver's account of the graph and
-    /// of what restore reads ([`ResolvedPackageClosure::examined`]) holds only
-    /// while every source is a folder holding no version of the package. See
-    /// `check_sources`.
+    /// NuGet might consult a local source and find a different version.
+    /// `entry` names a file or directory that could supply the package.
+    /// `None` means Borzoi couldn't list the source. An unreadable source
+    /// can make NuGet fail with `NU1301`.
     SourceHoldsPackage {
         target_alias: String,
         source: String,
         entry: Option<String>,
     },
-    /// The environment restore would run under is outside what B₁ admits.
+    /// Borzoi can't reproduce the effect of the restore environment.
     Environment { decline: EnvironmentDecline },
 }
 
@@ -308,7 +249,7 @@ impl fmt::Display for DgSpecResolveDecline {
             }
             DgSpecResolveDecline::Unmodelled { fields } => {
                 let names: Vec<&str> = fields.iter().map(|field| field.name()).collect();
-                write!(f, "the spec uses unmodelled fields: {}", names.join(", "))
+                write!(f, "unsupported restore settings: {}", names.join(", "))
             }
             DgSpecResolveDecline::Resolve {
                 target_alias,
@@ -319,27 +260,26 @@ impl fmt::Display for DgSpecResolveDecline {
                 project,
             } => write!(
                 f,
-                "framework {target_alias:?}: a project reference names {project:?}, which the \
-                 spec does not hold (restore fails with NU1105)"
+                "framework {target_alias:?}: the referenced project {project:?} is missing from the \
+                 spec (NU1105)"
             ),
             DgSpecResolveDecline::ProjectIncompatible {
                 target_alias,
                 project,
             } => write!(
                 f,
-                "framework {target_alias:?}: no framework of the referenced project {project:?} \
-                 is compatible with it"
+                "framework {target_alias:?}: the referenced project {project:?} has no \
+                 compatible target framework"
             ),
             DgSpecResolveDecline::PromotedWarning { target_alias, code } => match code {
                 Some(code) => write!(
                     f,
-                    "framework {target_alias:?}: restore warns {code}, which the warning policy \
-                     makes an error"
+                    "framework {target_alias:?}: the project treats NuGet warning {code} as an error"
                 ),
                 None => write!(
                     f,
-                    "framework {target_alias:?}: the warning policy promotes warnings this \
-                     framework's may include"
+                    "framework {target_alias:?}: Borzoi can't tell whether NuGet would issue a \
+                     warning that the project treats as an error"
                 ),
             },
             DgSpecResolveDecline::CompatibilityUnproven {
@@ -349,8 +289,8 @@ impl fmt::Display for DgSpecResolveDecline {
             } => {
                 write!(
                     f,
-                    "framework {target_alias:?}: package {} {} has assets, but none it is shown \
-                     to compile against",
+                    "framework {target_alias:?}: Borzoi couldn't verify that package {} {} \
+                     is compatible with this framework",
                     package.id, package.version
                 )?;
                 match decline {
@@ -373,8 +313,8 @@ impl fmt::Display for DgSpecResolveDecline {
                 range,
             } => write!(
                 f,
-                "framework {target_alias:?}: download {id} {range} is not one exact version in \
-                 the packages folder"
+                "framework {target_alias:?}: download {id} {range} must specify one exact \
+                 version installed in the packages folder"
             ),
             DgSpecResolveDecline::PackageRead {
                 target_alias,
@@ -391,8 +331,8 @@ impl fmt::Display for DgSpecResolveDecline {
                 entry: Some(entry),
             } => write!(
                 f,
-                "framework {target_alias:?}: source {source} holds {entry}, named like a package \
-                 restore looks up past the packages folder, so it may read from it"
+                "framework {target_alias:?}: NuGet may select a package from {source} \
+                 because it contains an entry named {entry}"
             ),
             DgSpecResolveDecline::SourceHoldsPackage {
                 target_alias,
@@ -400,9 +340,8 @@ impl fmt::Display for DgSpecResolveDecline {
                 entry: None,
             } => write!(
                 f,
-                "framework {target_alias:?}: source {source} does not exist or could not be \
-                 listed, and restore consults it for a package it looks up past the packages \
-                 folder (NU1301)"
+                "framework {target_alias:?}: NuGet may need to search {source}, but Borzoi \
+                 couldn't list that directory (NU1301)"
             ),
             DgSpecResolveDecline::Environment { decline } => write!(f, "{decline}"),
         }
@@ -423,12 +362,13 @@ impl Error for DgSpecResolveDecline {
     }
 }
 
-/// Which of a package's files is outside the domain B₁ admits.
+/// Which part of an installed package prevented Borzoi from resolving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageMetadataDecline {
+    /// Borzoi couldn't verify the package's `.nuspec` file.
     Nuspec(NuspecDecline),
-    /// The `.nupkg.metadata` commit marker is outside the vocabulary of
-    /// `commit_marker_is_admitted`.
+    /// Borzoi couldn't read or recognise the `.nupkg.metadata` file that
+    /// marks a completed installation.
     CommitMarker,
 }
 
@@ -437,36 +377,47 @@ impl fmt::Display for PackageMetadataDecline {
         match self {
             PackageMetadataDecline::Nuspec(decline) => decline.fmt(f),
             PackageMetadataDecline::CommitMarker => {
-                f.write_str("the commit marker is outside the admitted vocabulary")
+                f.write_str("Borzoi couldn't verify the .nupkg.metadata file")
             }
         }
     }
 }
 
-/// One framework's resolved closure.
+/// The packages and any predicted warnings for one target framework.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedFramework {
-    /// The framework's alias, which keys its target in the assets file.
+    /// The framework alias as written in the spec, for example `net8.0`.
     pub target_alias: String,
     pub framework: NuGetFramework,
+    /// The selected package versions, including transitive dependencies.
     pub closure: ResolvedPackageClosure,
-    /// The warning codes restore logs for this framework's graph, after the
-    /// project's `noWarn`; `None` when B₁ cannot say exactly, which is when a
-    /// dependency carries its own `noWarn`.
+    /// Warning codes NuGet would report after applying the project's
+    /// `noWarn`. An empty set means no warnings. `None` means Borzoi couldn't
+    /// predict the set exactly, for example because a dependency suppresses
+    /// its own warnings.
     pub warnings: Option<BTreeSet<NuGetLogCode>>,
 }
 
-/// Resolve every framework of the project whose unique name is `project`, as
-/// NuGet `nuget` would restore `spec`, or decline. The frameworks are in the
-/// spec's order.
+/// Find the package versions NuGet would select for every target framework
+/// of one project. Results follow the order in the spec. If any framework
+/// fails, the whole call returns [`DgSpecResolveDecline`].
 ///
-/// `environment` is the one the restore would run under, every variable in
-/// it (see [`super::environment_variable`]).
+/// For example, suppose a project targets both `net8.0` and `net10.0`. The
+/// packages folder has everything `net10.0` needs, but lacks a targeting
+/// pack that `net8.0` requests as a download. You get an error for that
+/// download and no partial result for `net10.0`.
 ///
-/// The packages folder is the spec's own `packagesPath`; the file system is
-/// read there, at the config files the spec names, at the user config folder
-/// the environment locates, and at the spec's `nuGetLockFilePath`, which must
-/// hold no lock file.
+/// Pass the graph from [`parse_dgspec`](super::parse_dgspec) and the exact
+/// `projectUniqueName` of the project to restore. Its `restore` entry must
+/// be the only one, though the graph can include projects it references.
+/// Supply the [`NuGetIdentity`] and the complete environment the restore
+/// would run under. For example, `DOTNET_CLI_HOME` can change which user
+/// configuration files NuGet loads.
+///
+/// This function reads the packages folder at `packagesPath`, the project's
+/// and user's configuration files, and any local sources NuGet might
+/// consult. It checks that the specified lock file is absent. It doesn't
+/// contact feeds or write an assets file.
 pub fn resolve_dgspec(
     nuget: &NuGetIdentity,
     spec: &DependencyGraphSpec,
@@ -581,14 +532,17 @@ pub fn resolve_dgspec(
             let policy = &package_spec.restore.warning_properties;
             match &warnings {
                 Some(codes) => {
-                    if let Some(code) = codes.iter().find(|code| fails_restore(policy, code)) {
+                    if let Some(code) = codes
+                        .iter()
+                        .find(|code| warning_causes_failure(policy, code))
+                    {
                         return Err(DgSpecResolveDecline::PromotedWarning {
                             target_alias: framework.target_alias.clone(),
                             code: Some(*code),
                         });
                     }
                 }
-                None if promotes_anything(policy) => {
+                None if can_promote_warnings(policy) => {
                     return Err(DgSpecResolveDecline::PromotedWarning {
                         target_alias: framework.target_alias.clone(),
                         code: None,
@@ -606,26 +560,9 @@ pub fn resolve_dgspec(
         .collect()
 }
 
-/// Restore's compatibility check, in the direction that can only decline:
-/// every package of `closure` either has compile assets for `framework`, or
-/// has no file restore could select for a framework at all.
-///
-/// Restore fails (`NU1202`) on a package with `lib/` or `ref/` files none of
-/// which is an asset for the framework, and it takes a package's assets
-/// through the asset-target fallback list (warning `NU1701`) when none of its
-/// framework-specific assets, `build/` and `buildTransitive/` ones included,
-/// suits the framework itself. A package with compile assets for the framework
-/// needs neither. One without them is admitted only when it has no file in
-/// `lib/` or `ref/`, and none in a `build/` or `buildTransitive/` folder whose
-/// name restore's content model reads ([`content_model_framework`]: the short
-/// form, or the long `FrameworkName` form it falls back to) as a framework
-/// compatible with the project's or with one of its fallbacks. Its other
-/// files (`analyzers/`, `tools/`, `contentFiles/`, and `build/` folders named
-/// for nothing the project can take, such as Nerdbank.GitVersioning's
-/// `build/MSBuildCore/`, which the content model reads as a framework named
-/// `MSBuildCore`) neither fail the check nor warn.
-/// `asset_folder_shapes_are_graded` holds each shape to B₀, and
-/// `framework_folder_names_are_graded` sweeps the folder names.
+/// Check each selected package for compile assets that match `framework`.
+/// A package without compile assets can still be compatible, for example
+/// when it contains only analyzers.
 fn check_compatibility(
     packages: &Path,
     target_alias: &str,
@@ -674,6 +611,10 @@ fn check_compatibility(
         if !compile.items.is_empty() {
             continue;
         }
+        // Without compile assets, files under lib/ or ref/ can cause
+        // NU1202. A build file in a matching fallback framework can trigger
+        // NU1701. Other folders, such as build/MSBuildCore/, don't count
+        // unless NuGet reads the name as a framework this project can use.
         let framework_specific = files.iter().any(|file| {
             let mut segments = file.split('/');
             let (Some(folder), Some(next), rest) =
@@ -696,13 +637,9 @@ fn check_compatibility(
     Ok(())
 }
 
-/// The segment of a package file's path that restore's content model reads as
-/// a framework, if the file is in a folder that has one: `lib`, `ref`,
-/// `build`, `buildTransitive`, `tools`, `embed` and `analyzers` then
-/// `{framework}`; `contentFiles/{language}/{framework}`; and
-/// `runtimes/{rid}/lib` or `runtimes/{rid}/nativeassets` then `{framework}`;
-/// each followed by at least one more segment. Folder names compare ignoring
-/// case.
+/// Find the path component that names a target framework, if any.
+/// For example, `lib/net8.0/A.dll` and `contentFiles/fs/net8.0/A.fs`
+/// both give `net8.0`.
 fn framework_folder(file: &str) -> Option<&str> {
     let segments: Vec<&str> = file.split('/').collect();
     let named = |index: usize, names: &[&str]| {
@@ -733,19 +670,13 @@ fn framework_folder(file: &str) -> Option<&str> {
     }
 }
 
-/// Every download of `framework` (one per range of a `downloadDependencies`
-/// entry) names one exact version that is committed in the packages folder,
-/// with its nuspec.
-///
-/// Restore only checks that a download is present: it fails on a missing one
-/// (`NU1101`) and validates nothing else about it (not its package type, its
-/// minimum client version, nor its commit marker's contents, unlike a
-/// dependency's). The SDK writes each download as an exact range; restore's
-/// handling of any other range is not modelled, so one declines.
+/// Check that each requested download specifies an exact installed version.
 fn check_downloads(
     packages: &Path,
     framework: &TargetFrameworkInformation,
 ) -> Result<(), DgSpecResolveDecline> {
+    // Restore checks only that a download exists. It doesn't validate
+    // the package type, minimum client version or marker contents here.
     let downloads = framework
         .download_dependencies
         .iter()
@@ -778,13 +709,8 @@ fn check_downloads(
     Ok(())
 }
 
-/// Every version restore may read for `closure` ([`ResolvedPackageClosure::examined`])
-/// has a nuspec in the domain of [`super::nuspec`] and a commit marker in the
-/// vocabulary of [`commit_marker_is_admitted`].
-///
-/// Restore validates each version it reads, not only the ones it settles on: a
-/// losing version's minimum client version fails the restore as surely as the
-/// winner's.
+/// Check the `.nuspec` file and installation marker for every version NuGet
+/// may read while choosing the packages.
 fn check_metadata(
     nuget: &NuGetIdentity,
     packages: &Path,
@@ -799,6 +725,8 @@ fn check_metadata(
                 source: Box::new(source),
             }
         })?;
+        // Even a version NuGet won't select can fail the restore, for
+        // example if it requires a newer client.
         let declined = |decline: PackageMetadataDecline| DgSpecResolveDecline::PackageMetadata {
             target_alias: target_alias.to_owned(),
             package: Box::new(identity.clone()),
@@ -823,24 +751,7 @@ fn check_metadata(
     Ok(())
 }
 
-/// No local folder source holds anything named like a package that restore
-/// looks up past the packages folder.
-///
-/// Restore looks an edge up in the packages folder first and takes what it
-/// finds there when it is the edge's lower bound; otherwise it asks every
-/// source as well and reads the lowest version satisfying the edge across
-/// them. [`ResolvedPackageClosure::examined`] is that version among the
-/// installed ones, which is restore's only while no source holds a version
-/// of the package. So the edges that matter are those whose inclusive lower
-/// bound is not installed, among the graph's package edges and the
-/// dependencies of every version restore may read; an SDK's `library-packs`
-/// folder holds `FSharp.Core`, which every F# graph names through an edge
-/// whose lower bound is installed, and passes.
-///
-/// A folder feed's entries are `<id>.<version>.nupkg` files or `<id>`
-/// folders, so an entry is taken to name `id` when, ignoring case, it is `id`
-/// or starts with `id` followed by a dot; a package id containing another as
-/// a prefix declines more than restore would read.
+/// Check that no local source could affect NuGet's choice of package versions.
 fn check_sources(
     packages: &Path,
     sources: &[String],
@@ -871,7 +782,10 @@ fn check_sources(
             }
         }
     }
-    // The packages restore looks up past the packages folder.
+    // If the inclusive lower bound is installed, NuGet takes it. Otherwise
+    // it looks for the lowest suitable version across all sources, including
+    // the packages folder. A source can therefore change even a successful
+    // lookup in the cache.
     let mut consulted: BTreeSet<String> = BTreeSet::new();
     for (id, range) in &edges {
         let installed_bound = match range.min_version() {
@@ -913,6 +827,9 @@ fn check_sources(
             let Ok(entry) = entry else {
                 return Err(declined(None));
             };
+            // A local source stores <id> folders or <id>.<version>.nupkg
+            // files. An ID that starts with another ID plus a dot may
+            // trigger a conservative refusal here.
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if consulted
                 .iter()
@@ -927,13 +844,9 @@ fn check_sources(
     Ok(())
 }
 
-/// Whether a package's `.nupkg.metadata` commit marker is one restore reads
-/// without complaint: a JSON object whose `contentHash` is a string (empty is
-/// accepted: Nix-built caches write `{ "contentHash": "" }`), and whose only
-/// other keys are `version`, 1 or 2, and `source`, a string or null, none
-/// repeated. Restore
-/// throws on a marker without a content hash, or with a null one, which the
-/// package readers, checking only that the marker exists, cannot see.
+/// Can NuGet read this `.nupkg.metadata` file? Require a string `contentHash`
+/// and accept only an optional `version` of 1 or 2 and an optional `source`
+/// string or null alongside it. Reject duplicate keys.
 fn commit_marker_is_admitted(marker: &Path) -> bool {
     let Ok(text) = crate::regular_file::read_to_string(marker) else {
         return false;
@@ -957,11 +870,12 @@ fn commit_marker_is_admitted(marker: &Path) -> bool {
         })
 }
 
-/// Every field of `spec` present with a value the resolver does not model.
-///
-/// Each struct is destructured in full, so a field added to the model is a
-/// compile error here until it is classified.
+/// Collect all the project's unsupported settings so the report can count
+/// how many projects each setting affects.
 fn unmodelled_fields(spec: &PackageSpec) -> BTreeSet<UnmodelledField> {
+    // Destructure the whole spec so a new field requires a decision here.
+    // Each field either affects resolution, is harmless for the supported
+    // inputs, or gives a reason to decline.
     let mut fields = BTreeSet::new();
     let mut decline = |field: UnmodelledField| {
         fields.insert(field);
@@ -1000,7 +914,7 @@ fn unmodelled_fields(spec: &PackageSpec) -> BTreeSet<UnmodelledField> {
         cross_targeting: _,
         // Whether content files are written into the project's output.
         skip_content_file_write: _,
-        // Applied to the warnings B₁ predicts, after resolving.
+        // Applied to the warnings Borzoi predicts, after resolving.
         warning_properties: _,
         restore_lock_properties,
         central_package_versions_enabled,
@@ -1168,7 +1082,7 @@ fn unmodelled_fields(spec: &PackageSpec) -> BTreeSet<UnmodelledField> {
             imports,
             asset_target_fallback,
             // Whether restore warns (NU1701) when it takes a package's assets
-            // through the fallback list, which B₁ declines before then (its
+            // through the fallback list, which Borzoi declines before then (its
             // compatibility check admits only assets for the framework itself);
             // taking a dependency group through it logs nothing.
             warn: _,
@@ -1252,21 +1166,9 @@ fn unmodelled_fields(spec: &PackageSpec) -> BTreeSet<UnmodelledField> {
     fields
 }
 
-/// Whether a config file NuGet loads its settings from is in the closed
-/// vocabulary B₁ admits.
-///
-/// Restore loads every config file the spec names, and fails on one it cannot
-/// load (malformed XML, an empty package source mapping pattern) even when
-/// every package is in the packages folder. What it loads that bears on
-/// resolution is already in the spec: `RestoreSources` overrides the
-/// configured sources, and the packages folder and fallback folders are
-/// resolved into it. So B₁ admits a file holding only source lists, which it
-/// can show load, and declines anything else rather than model NuGet's
-/// settings validation: a well-formed XML document whose root is
-/// `configuration`, with only `packageSources` and `disabledPackageSources`
-/// sections, each holding only `clear` elements and `add` elements with a
-/// `key` and `value` that are non-empty and without surrounding whitespace
-/// (and, in `packageSources`, a `protocolVersion`), without text.
+/// Can we verify that NuGet would load this configuration? We support
+/// `packageSources` and `disabledPackageSources` lists of `add` and `clear`
+/// elements. Other sections can introduce validation rules we don't check.
 pub(super) fn config_is_admitted(path: &Path) -> bool {
     fn trimmed_and_present(value: &str) -> bool {
         !value.is_empty() && value.trim() == value
@@ -1339,7 +1241,7 @@ fn is_local_absolute_path(source: &str) -> bool {
 }
 
 /// The warning codes restore logs for one framework's graph, after the
-/// project's `noWarn`, or `None` when B₁ cannot say exactly.
+/// project's `noWarn`, or `None` when Borzoi cannot say exactly.
 ///
 /// Within the envelope the resolver commits in, restore fails rather than warns
 /// on everything else the resolver models (a downgrade, a conflict, a missing
@@ -1352,10 +1254,10 @@ fn is_local_absolute_path(source: &str) -> bool {
 /// lower bound logs nothing. And on `net10.0` there is `NU1510`: a direct
 /// reference the prune list covers, which restore keeps but warns about.
 ///
-/// A dependency's own `noWarn` suppresses warnings attributed to it, and B₁
+/// A dependency's own `noWarn` suppresses warnings attributed to it, and Borzoi
 /// does not model which warnings those are, so a framework with one predicts
 /// `None`. The differential holds every `Some` prediction to equal the codes
-/// B₀ logs.
+/// NuGet logs.
 #[allow(clippy::too_many_arguments)]
 fn predicted_warnings(
     packages: &Path,
@@ -1542,11 +1444,11 @@ fn not_pruned_warning(frameworks: &[TargetFrameworkInformation]) -> NotPrunedWar
     }
 }
 
-/// One framework's graph, and whether B₁ can predict its warnings.
+/// One framework's graph, and whether Borzoi can predict its warnings.
 struct FrameworkGraph {
     graph: ProjectGraph,
     /// `false` where a referenced project carries something whose warnings
-    /// B₁ does not model: a dependency with its own `noWarn`, a suppressed
+    /// Borzoi does not model: a dependency with its own `noWarn`, a suppressed
     /// edge, or a project reference the root's prune list covers (`NU1511`
     /// on `net10.0` and later).
     warnings_predictable: bool,
@@ -1581,7 +1483,7 @@ fn project_graph(
      -> Result<Vec<ProjectEdge>, DgSpecResolveDecline> {
         let own_context = target_context(selected);
         // A referenced project's own `noWarn` suppresses warnings along the
-        // paths it brings (`TransitiveNoWarnUtils`), which B₁ does not model.
+        // paths it brings (`TransitiveNoWarnUtils`), which Borzoi does not model.
         if !is_root && !project.restore.warning_properties.no_warn.is_empty() {
             warnings_predictable = false;
         }
@@ -1801,12 +1703,9 @@ fn target_context(framework: &TargetFrameworkInformation) -> TargetContext {
     }
 }
 
-/// Whether restore, logging `code` as a warning, fails under `policy`: the
-/// code is promoted by `warnAsError`, or by `allWarningsAsErrors` unless
-/// `warnNotAsError` demotes it. (`noWarn` has already removed the codes it
-/// suppresses.) A code both promoted and demoted by name counts as failing,
-/// since which wins is not modelled.
-fn fails_restore(policy: &WarningProperties, code: &NuGetLogCode) -> bool {
+/// Would treating `code` as an error cause the restore to fail?
+/// If the policy both promotes and demotes this code, assume it could fail.
+fn warning_causes_failure(policy: &WarningProperties, code: &NuGetLogCode) -> bool {
     let WarningProperties {
         all_warnings_as_errors,
         warnings_as_errors,
@@ -1818,9 +1717,8 @@ fn fails_restore(policy: &WarningProperties, code: &NuGetLogCode) -> bool {
             || (*all_warnings_as_errors && !warnings_not_as_errors.contains(code)))
 }
 
-/// Whether `policy` promotes any warning at all, so that a framework whose
-/// warnings B₁ cannot predict exactly could fail.
-fn promotes_anything(policy: &WarningProperties) -> bool {
+/// Could an unexpected warning cause the restore to fail?
+fn can_promote_warnings(policy: &WarningProperties) -> bool {
     policy.all_warnings_as_errors || !policy.warnings_as_errors.is_empty()
 }
 

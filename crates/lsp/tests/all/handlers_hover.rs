@@ -301,6 +301,45 @@ fn a_signature_file_in_its_project_is_not_explained_as_an_orphan() {
     assert!(body.contains("signature file"), "{body}");
 }
 
+/// A file whose project evaluates and compiles it is analysed on its own where
+/// the project's other files cannot all be read, and the explanation blames
+/// neither the evaluation nor the file's place in the project: it says what
+/// may stand behind it, and that the server's message about the project
+/// names it.
+#[test]
+fn a_file_beside_a_missing_one_is_not_told_its_project_failed() {
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("P.fsproj"),
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+            <Compile Include="Missing.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let text = "module A\nlet x = nowhere\n";
+    let path = tmp.path().join("A.fs");
+    write(&path, text);
+    let mut state = crate::common::state();
+    let uri = Uri::from_file_path(&path).unwrap();
+    state.docs.insert(uri.clone(), text.to_string());
+
+    let hover = run(&mut state, &uri, 1, 8).expect("an explanation for `nowhere`");
+    let body = body(&hover);
+    assert!(body.starts_with("**No definition available**"), "{body}");
+    assert!(body.contains("without project context"), "{body}");
+    assert!(!body.contains("didn't evaluate"), "{body}");
+    assert!(
+        !body.contains("isn't one of the project's compile items"),
+        "{body}"
+    );
+    assert!(
+        body.contains("couldn't analyze the file's project as a whole"),
+        "{body}"
+    );
+}
+
 /// A signature buffer is read under the signature grammar, so a `val`'s name
 /// is an identifier the analyzer explains, not the debris of a stray `val`
 /// under the implementation grammar. Signature files are not resolved, so the
@@ -1227,4 +1266,30 @@ fn an_orphans_own_name_in_its_own_builders_braces_is_not_called_unbound() {
         text.contains("can't tell which definition, if any, this name refers to"),
         "{text}"
     );
+}
+
+/// A statically resolved type parameter is shown with F#'s tick, as FCS's
+/// tooltip shows it (`'Z`; its symbol is named `Z`), at the corpus-diff
+/// handler differential's probes (a token's first, middle and last
+/// character): on its declaration and on the trait call's head, which
+/// resolve, and nowhere as the source's `^Z`.
+#[test]
+fn hovers_a_statically_resolved_type_parameter_with_a_tick() {
+    let src = "module Kinds\nlet inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())\n";
+    let (mut state, uri) = runtime_project_state(src);
+    let line = src.lines().nth(1).unwrap();
+    let mut ticked = Vec::new();
+    for (start, _) in line.match_indices("^Z") {
+        for character in [start, start + 1, start + 2] {
+            let Some(hover) = run(&mut state, &uri, 1, character as u32) else {
+                continue;
+            };
+            let body = body(&hover);
+            assert!(!body.contains("^Z"), "column {character}: {body}");
+            if body == "`'Z` — type parameter" {
+                ticked.push(character);
+            }
+        }
+    }
+    assert_eq!(ticked, [17, 18, 19, 61, 62, 63]);
 }

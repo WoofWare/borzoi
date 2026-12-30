@@ -1,9 +1,11 @@
-//! A bespoke ECMA-335 reader, built incrementally.
+//! Reads .NET metadata from a PE file into an owned [`Image`].
 //!
-//! Stage 1 lands the structural container: PE → CLI header → metadata root →
-//! the `#~`/`#Strings`/`#US`/`#Blob`/`#GUID` heaps and the `#~` table directory
-//! (row counts). No table rows are projected yet; later stages build the owned
-//! `Image` on top of this foundation.
+//! Call [`parse`] to read the assembly manifest, references, resources,
+//! types and members. A bad method signature, for example, leaves an error
+//! on that method. You can still inspect the other methods on the type.
+//! An [`Error`] from [`parse`] affects the whole file.
+//!
+//! Use [`crate::Ecma335Assembly`] for the names and types an F# program sees.
 
 mod attributes;
 mod cursor;
@@ -36,13 +38,13 @@ mod tests;
 #[cfg(test)]
 mod typedefs_tests;
 
-// The new reader's public-in-crate surface: the owned `Image`, the `parse`
-// entry point, and the raw manifest identity the projector (`Ecma335Assembly`) maps
-// onto the `Entity`-level `model::AssemblyIdentity`.
+// The projector reads the raw metadata and converts it to the public model.
 pub(crate) use image::{Image, parse};
 pub(crate) use manifest::AssemblyIdentity;
 #[cfg(test)]
 pub(crate) use manifest::ManifestResource;
+#[cfg(feature = "test-support")]
+pub(crate) use metadata::copy_budget;
 // The custom-attribute value model `Image::decode_attribute` produces, which the
 // projector classifies into `Entity`-level facts.
 pub(crate) use attributes::{DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth};
@@ -86,48 +88,33 @@ pub(crate) use model::TypeConstraint;
 
 use std::fmt;
 
-/// A structural failure decoding the PE/CLI/metadata container.
-///
-/// These are the *only* hard errors `parse` raises: per-item signature and
-/// custom-attribute decode failures are stored as `Result`s in the data model,
-/// never propagated, so one unreadable member cannot sink a whole assembly.
+/// A problem that prevents [`parse`] from reading the assembly as a whole.
+/// A valid file can also trigger one of these errors, for example if it
+/// uses an unsupported metadata layout or exceeds the copy budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not a PE/COFF image (missing `MZ`/`PE` signature or a malformed header).
     NotPortableExecutable,
-    /// The image declares **no** CLI (COM descriptor) data directory: its RVA
-    /// is zero, or the optional header is too short to carry the entry. Such a
-    /// file is not a managed assembly at all — a native DLL or EXE — and every
-    /// ECMA-335 reader refuses it, so this is a statement about the input
-    /// rather than a limitation of this one. Distinct from
-    /// [`Self::UnreadableCliHeader`] for exactly that reason.
+    /// The executable declares no CLI header. Its directory entry is
+    /// missing or has address zero. This is how we recognise a native DLL.
     NoCliHeader,
-    /// The image *does* declare a CLI header, but this reader could not follow
-    /// it: the RVA maps into no section, or the header is truncated within its
-    /// section. Unlike [`Self::NoCliHeader`] this says nothing about the input
-    /// being unmanaged — a managed assembly whose RVA mapping we get wrong
-    /// lands here, which is a reader gap and must never be mistaken for a
-    /// native file.
+    /// The executable declares a CLI header, but we cannot locate it or
+    /// read all of it. The file may still be a managed assembly.
     UnreadableCliHeader,
     /// The metadata root is malformed (bad `BSJB` signature, truncated stream
     /// headers, or an out-of-range stream region).
     BadMetadataRoot,
     /// A required metadata heap is absent. Carries the stream name (`#~`,
-    /// `#Strings`, `#Blob`, `#US`, `#GUID`).
+    /// `#Strings`, `#Blob`, `#GUID`).
     MissingHeap(&'static str),
     /// A heap offset (string/blob/GUID) fell outside its heap.
     HeapOffsetOutOfRange,
     /// A metadata table index referred to a row outside the table, or the `#~`
     /// stream declared more table rows than its byte region can hold.
     TableIndexOutOfRange,
-    /// The `#~` table stream uses a layout this reader does not handle. Two
-    /// cases: the `HeapSizes` `ExtraData` flag (`0x40`, EnC/unoptimized metadata)
-    /// inserts a 4-byte field between the row counts and the table rows, so the
-    /// rows cannot be located without skipping it; or a `*Ptr` indirection table
-    /// (`FieldPtr`/`MethodPtr`/`ParamPtr`/`PropertyPtr`/`EventPtr`, present only
-    /// in unoptimized metadata) is populated, which breaks the assumption that a
-    /// member's RID is its physical position. Either is refused rather than
-    /// mis-decoded.
+    /// The reader cannot determine the layout of a metadata table.
+    /// For example, the `ExtraData` flag adds a field before the rows,
+    /// and pointer tables such as `MethodPtr` change how rows are numbered.
     UnsupportedTableStream,
     /// A manifest resource was not embedded in the current file.
     UnsupportedResourceImplementation,
@@ -135,6 +122,10 @@ pub enum Error {
     /// data directory (unbacked RVA, short section, or a length/offset past the
     /// declared region).
     ResourceDataOutOfRange,
+    /// Reading the file would exceed [`metadata::copy_budget`]. This can
+    /// happen even in a small file if many rows refer to the same large
+    /// resource and the reader needs a copy for each row.
+    CopyBudgetExceeded,
 }
 
 impl fmt::Display for Error {
@@ -152,6 +143,12 @@ impl fmt::Display for Error {
                 write!(f, "manifest resource is not embedded in this file")
             }
             Error::ResourceDataOutOfRange => write!(f, "manifest resource data out of range"),
+            Error::CopyBudgetExceeded => {
+                write!(
+                    f,
+                    "copies out of the heaps and resources exceed the file's budget"
+                )
+            }
         }
     }
 }

@@ -1,23 +1,17 @@
-//! The instructions a process has retired: the measure of a walk's work for a
-//! test that holds its cost on a machine it shares.
+//! Measure how much work a test case does by counting CPU instructions.
 //!
-//! A clock, even the walking thread's CPU clock, reads a walk's cost as
-//! however fast the core ran it, which a loaded machine moves: shared caches
-//! and a sibling hyperthread slow each instruction, and a bound on the ratio
-//! of two runs fails at random. How many instructions a walk retires does not
-//! depend on the machine's load: a walk that does no I/O retires the same
-//! count on an idle machine and a busy one, give or take the few percent the
-//! kernel's own work in the process (page faults, interrupts) moves it.
+//! For example, to check whether doubling the input roughly doubles the
+//! work, measure the change in [`process_instructions`] for each input.
+//! On a busy machine, elapsed time can change considerably even when the
+//! instruction count stays much the same. Allow some variation for kernel
+//! work such as page faults.
 //!
-//! The kernel counts them per process (`proc_pid_rusage`'s `ri_instructions`),
-//! not per thread, so a measured call must be the only work its process does
-//! meanwhile: run it in a child copy of the test binary
-//! ([`stack_probe::run_case`](crate::stack_probe::run_case)), where no other
-//! test runs.
+//! The count includes every thread. Run the case alone in a child process
+//! with [`crate::stack_probe::run_case`] so that other tests don't contribute.
 
-/// The instructions this process has retired since it began, user and kernel
-/// mode both; `None` where the platform does not count them (only macOS
-/// does).
+/// Returns the number of instructions this process has completed since
+/// startup, including instructions in kernel mode. Returns `None` if the
+/// system call fails or the machine doesn't provide a count.
 #[cfg(target_os = "macos")]
 pub fn process_instructions() -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
@@ -28,20 +22,18 @@ pub fn process_instructions() -> Option<u64> {
     // SAFETY: every field is an integer or an array of them, for which all
     // zero bits (or what the call wrote) are a valid value.
     let info = unsafe { info.assume_init() };
-    instructions_of(rc, info.ri_instructions)
+    checked_instruction_count(rc, info.ri_instructions)
 }
 
-/// The instruction count a `proc_pid_rusage` call returned with code `rc`.
-/// A running process has retired instructions, so a count of zero says the
-/// kernel did not count them (a machine without the hardware counters, such
-/// as some virtual machines), and is `None`.
+/// Treat a failed call or a zero count as a missing measurement.
 #[cfg(target_os = "macos")]
-fn instructions_of(rc: i32, count: u64) -> Option<u64> {
+fn checked_instruction_count(rc: i32, count: u64) -> Option<u64> {
+    // The process has already executed instructions. A zero count
+    // means the counter is unavailable, as on some virtual machines.
     Some(count).filter(|&count| rc == 0 && count > 0)
 }
 
-/// The instructions this process has retired since it began; `None` where
-/// the platform does not count them (only macOS does).
+/// Returns `None` on platforms other than macOS.
 #[cfg(not(target_os = "macos"))]
 pub fn process_instructions() -> Option<u64> {
     None
@@ -66,21 +58,18 @@ mod tests {
         process_instructions().expect("macOS counts instructions") - before
     }
 
-    /// A result whose instruction count is zero, or whose call failed, is no
-    /// count: a walk measured by it would retire nothing at every length and
-    /// pass any bound.
+    /// A missing counter must not make every test report zero work.
     #[test]
-    fn a_zero_or_failed_count_is_no_count() {
-        assert_eq!(instructions_of(0, 0), None);
-        assert_eq!(instructions_of(0, 7), Some(7));
-        assert_eq!(instructions_of(-1, 7), None);
+    fn zero_counts_and_failed_calls_report_no_measurement() {
+        assert_eq!(checked_instruction_count(0, 0), None);
+        assert_eq!(checked_instruction_count(0, 7), Some(7));
+        assert_eq!(checked_instruction_count(-1, 7), None);
     }
 
     const VAR: &str = "BORZOI_INSTRUCTIONS_SELF_TEST";
     const CHILD: &str = "instructions::tests::child";
 
-    /// Child entry: count a million steps of the loop, ten million, and a
-    /// sleep, alone in this process, so no other test's work is counted.
+    /// Measure both loops and a sleep in a process with no other tests.
     #[test]
     #[ignore = "child-process entry for the instructions self-test"]
     fn child() {
@@ -93,9 +82,8 @@ mod tests {
         crate::stack_probe::report(&format!("{short} {long} {asleep}"));
     }
 
-    /// The counter reads retired instructions, not time: ten times the loop
-    /// retires about ten times as many, a million steps retire at least a
-    /// million, and a fifth of a second asleep retires next to nothing.
+    /// Ten times as many iterations should take about ten times as many
+    /// instructions. Sleeping should add very few.
     #[test]
     fn the_count_grows_with_the_work_and_not_with_time() {
         let facts = match crate::stack_probe::run_case(CHILD, VAR, "count") {

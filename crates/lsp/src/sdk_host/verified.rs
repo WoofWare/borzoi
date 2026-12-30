@@ -38,8 +38,8 @@ use super::{HOSTFXR_LIBRARY, HostfxrPath, canonical_version};
 /// other line is one canonical version.
 const VERIFIED: &str = include_str!("verified_hostfxr.txt");
 
-/// The verified list: every hostfxr version the server answers for in its
-/// own process.
+/// The hostfxr versions verified to give the same answers across repeated calls as in
+/// a fresh process.
 pub fn verified_hostfxr_versions() -> impl Iterator<Item = &'static str> {
     VERIFIED
         .lines()

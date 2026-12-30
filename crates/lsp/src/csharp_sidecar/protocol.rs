@@ -1,15 +1,5 @@
-//! Wire-format types for the JSON-RPC dialogue with the C# sidecar.
-//!
-//! The protocol is a strict subset of JSON-RPC 2.0 with LSP-style length-
-//! prefixed framing. The methods on the wire are `initialize`,
-//! `buildMetadata`, and `shutdown`; an earlier draft of the plan also
-//! included `invalidate`, but D9 of `docs/completed/csharp-sidecar-plan.md` now
-//! handles cache invalidation structurally (the content-addressed cache
-//! key re-derives on every call) so no client-side notification is
-//! needed.
-//!
-//! Property names on the wire are camelCase to match what the C# side emits
-//! when `JsonNamingPolicy.CamelCase` is in effect.
+//! JSON-RPC messages exchanged with the C# sidecar. Paths in a successful build
+//! response point to metadata DLLs on the local machine.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -97,12 +87,8 @@ pub(crate) struct BuildMetadataParams<'a> {
     pub project_tfms: &'a BTreeMap<PathBuf, String>,
 }
 
-/// Success-path response for `buildMetadata`. Phase 4 populates `from_cache`
-/// from the content-addressed lookup and `content_hash` with the 32-byte
-/// SHA-256 cache key over the build's inputs (D6). Phase 5 populates
-/// `transitive_project_refs` with one entry per project in the requested
-/// project's `<ProjectReference>` closure (sorted by csproj path for wire
-/// stability).
+/// The output of a successful `buildMetadata` request, including metadata for C#
+/// dependencies.
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildMetadataResult {
@@ -115,20 +101,15 @@ pub struct BuildMetadataResult {
     /// Two calls with byte-identical inputs return the same value.
     #[serde(deserialize_with = "deserialize_content_hash")]
     pub content_hash: [u8; 32],
-    /// Whether the sidecar reused a cached DLL (`true`) or re-emitted
-    /// (`false`). On a cache hit the `diagnostics` array is empty even if the
-    /// original emit produced warnings — those were attached to that call's
-    /// response, and a cache hit deliberately does not re-drive Roslyn.
+    /// Did the sidecar reuse a DLL? A cache hit skips compilation and returns no
+    /// diagnostics, even if the original build produced warnings.
     pub from_cache: bool,
     /// Roslyn diagnostics surfaced by the emit. Empty on cache hits (see
     /// `from_cache`); may be non-empty on cache misses even when the emit
     /// succeeds (warnings, informational diagnostics).
     pub diagnostics: Vec<CompilerDiagnostic>,
-    /// Metadata DLLs the sidecar emitted for transitively-referenced
-    /// csprojs. Sorted by `csproj_path` for wire stability. The list is
-    /// the transitive closure (so an N-deep chain produces N-1 entries
-    /// here, one per non-root project), with the root project's own
-    /// metadata DLL only appearing as `metadata_dll_path` above.
+    /// Metadata for every other C# project this build depends on, sorted by project
+    /// path. The requested project's own DLL is in [`Self::metadata_dll_path`].
     pub transitive_project_refs: Vec<TransitiveProjectRef>,
 }
 

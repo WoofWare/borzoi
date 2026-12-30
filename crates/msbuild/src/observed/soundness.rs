@@ -1,55 +1,22 @@
-//! The read-set soundness oracle (`docs/incremental-lsp-plan.md`, D7).
+//! Check whether a project's read set captures all its filesystem dependencies.
+//! Run these tests in a disposable fixture directory. [`sweep`] changes files
+//! under the supplied root, repeats the evaluation, then restores the files
+//! between cases.
 //!
-//! [`sweep`] perturbs the files under a directory one at a time and, after
-//! each perturbation, asks two things of an evaluation's read set. It
-//! asserts the first and counts failures of the second:
+//! Suppose a project would import `Directory.Build.props` if it existed.
+//! Adding that file might change the project's properties. If the original
+//! read set still validates after the change, the evaluator must return
+//! exactly the same result. A different result means the evaluator missed
+//! a dependency. The test panics and reports the edit.
 //!
-//! - **Sound**: if every answer in the read set still stands
-//!   ([`ReadSet::first_stale`] is `None`), evaluating again gives the same
-//!   `ParsedProject`, read set and counts included. A file-system query the
-//!   evaluation made without recording it is how this fails: the
-//!   perturbation moves the answer, the evaluation moves with it, and the
-//!   read set does not notice.
-//! - **Precise**: a perturbation that touches no path the read set names
-//!   (nor an ancestor of one), and adds no entry to a directory it listed,
-//!   leaves every answer standing. Deciding what a change touches means
-//!   knowing which spellings the file system takes for one file (through a
-//!   symlink, a `..` after one, a case-insensitive volume), and the check
-//!   compares spellings lexically; so a failure here may be the check's,
-//!   not the read set's, and is counted ([`Tally::imprecise`]) for a caller
-//!   whose tree has one spelling per file to assert on. An imprecise read
-//!   set costs a needless re-evaluation, never a wrong one.
+//! A change that appears unrelated can also invalidate a read set. That
+//! costs an unnecessary evaluation. [`Tally::imprecise`] counts these cases
+//! without failing the test because two different paths can refer to the
+//! same file, for example through a symlink.
 //!
-//! The perturbations are: every regular file rewritten (an MSBuild file with
-//! one more property written, anything else with a byte appended), rewritten
-//! at the same size (one character of its first text changed), and deleted;
-//! a file created in every directory under `root` under every name in a
-//! vocabulary (the implicit-import names, `global.json`, a new `.fs` and
-//! `.props` name, and the name of every file in the tree and every path the
-//! read set names), chosen without regard to what the read set recorded so
-//! that a query it failed to record still meets a perturbation; every path
-//! the read set recorded absent created, as an MSBuild file that writes a
-//! property, and every directory it listed given a new `.fs` entry and a new
-//! `.props` entry (which reach paths whose parent does not yet exist); and
-//! every symlink under `root` deleted, retargeted to a path that does not
-//! exist, and retargeted to every other symlink (so that it names whatever
-//! that one names), with a dangling symlink's missing target created where it
-//! lies under `root`. What a link names is the file system's to say: the
-//! sweep resolves no target itself, and checks a target it creates against
-//! the file system's resolution of the link. A caller adds
-//! its own (installing a new SDK version, or retargeting a link to a tree of
-//! its own, say) through `extra`.
-//!
-//! One such rule the sweep cannot make by itself, since `std` cannot make a
-//! FIFO: every regular file replaced by a link to a FIFO the caller made
-//! outside `root` ([`fifo_perturbations`]). Opening a FIFO to read it blocks
-//! until a writer arrives, so a query that opened one would hang the sweep.
-//! While a perturbation links to a FIFO, a watchdog opens it to write once
-//! the computation has run a while, so such an open returns (reading nothing)
-//! and the sweep panics, naming the perturbation, rather than hanging. The
-//! open cannot return before the watchdog writes, so none goes unseen.
-//!
-//! This is test support: it writes into `root` and restores what it changed.
+//! Use [`perturbations`] to see the standard cases. Pass additional cases
+//! in `extra` to exercise changes such as installing a new SDK. On Unix
+//! [`fifo_perturbations`] checks that readers don't open named pipes.
 
 use std::path::{Path, PathBuf};
 
@@ -60,26 +27,24 @@ use super::host_fs;
 use super::{Observation, Read, ReadSet};
 use crate::ParsedProject;
 
-/// One change to the files under the swept root.
-#[derive(Clone, Debug)]
+/// A change to make in the test directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
     /// Write the file, creating any missing parent directory.
     Write(PathBuf, Vec<u8>),
-    /// Delete the file, the symlink (not what it leads to), or the directory
-    /// and everything in it.
+    /// Delete a file, a symlink itself or a directory and all its contents.
     Delete(PathBuf),
-    /// Make the path a symlink whose target is the second path (relative to
-    /// the link's directory, unless absolute), replacing what is there and
-    /// creating any missing parent directory. Unix only: elsewhere it cannot
-    /// be made, and the perturbation is skipped.
+    /// Create a symlink from the first path to the second, replacing any
+    /// existing entry and creating missing parents. A relative target is
+    /// relative to the link's directory. Skipped outside Unix.
     Link(PathBuf, PathBuf),
-    /// Create, as a file, what the dangling symlink `link` names, as the file
-    /// system resolves it: in the directory the file system resolves the
-    /// target's directory to, under the target's last component. Made only
-    /// where that directory exists and lies under `within`, and where the
-    /// file system then resolves the link to the file made; otherwise the
-    /// perturbation is skipped.
+    /// Create the missing file at the end of a dangling link. Skip the
+    /// case unless the target directory exists under `within` and the
+    /// filesystem confirms that the link resolves to the new file.
     CreateTarget { link: PathBuf, within: PathBuf },
+    /// Change a regular file's modification time without changing its bytes.
+    /// Skip symlinks and other file types.
+    Retime(PathBuf, std::time::SystemTime),
 }
 
 impl Edit {
@@ -89,19 +54,20 @@ impl Edit {
             Edit::Write(path, _)
             | Edit::Delete(path)
             | Edit::Link(path, _)
-            | Edit::CreateTarget { link: path, .. } => path,
+            | Edit::CreateTarget { link: path, .. }
+            | Edit::Retime(path, _) => path,
         }
     }
 }
 
-/// A perturbation: some edits, applied together, and what made it.
+/// A group of edits to apply together and the reason for trying them.
 #[derive(Clone, Debug)]
 pub struct Perturbation {
     pub why: Why,
     pub edits: Vec<Edit>,
 }
 
-/// Which rule made a perturbation, so a caller can see each rule fire.
+/// Which kind of change the test is trying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Why {
     Rewrite,
@@ -114,29 +80,32 @@ pub enum Why {
     Relink,
     /// A regular file replaced by a link to a FIFO ([`fifo_perturbations`]).
     Fifo,
+    /// A file given another modification time, where the read set recorded
+    /// its time or compared it with an instant.
+    Retime,
     /// The caller's own.
     Extra,
 }
 
-/// What a sweep saw, by rule.
+/// How many changes the test tried and how often each affected the result.
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
-    /// Perturbations made.
+    /// Changes successfully applied, by kind.
     pub made: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations after which some answer moved.
+    /// Changes that invalidated a recorded read.
     pub stale: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations after which the evaluation itself moved (for
-    /// [`sweep_with`], its value, whatever its read set did).
+    /// Changes that altered the value returned by the computation.
     pub moved: std::collections::BTreeMap<Why, usize>,
-    /// Perturbations that touched nothing the read set names.
+    /// Changes that appear unrelated to any recorded read.
     pub untouched: usize,
-    /// Of those, the ones after which some answer moved anyway.
+    /// How many of the apparently unrelated changes invalidated a read.
     pub imprecise: usize,
-    /// Perturbations that could not be made.
+    /// Cases skipped because an edit couldn't be applied.
     pub skipped: usize,
 }
 
 impl Tally {
+    /// Add another test run's counts to this one.
     pub fn absorb(&mut self, other: &Tally) {
         for (why, n) in &other.made {
             *self.made.entry(*why).or_default() += n;
@@ -152,16 +121,20 @@ impl Tally {
         self.skipped += other.skipped;
     }
 
+    /// How often this kind of change altered the result. Zero if it never did.
     pub fn moved(&self, why: Why) -> usize {
         self.moved.get(&why).copied().unwrap_or(0)
     }
 }
 
-/// The sweep. `evaluate` must evaluate the same source with the same
-/// arguments each time (in particular, it must not re-read the entry project
-/// from disk: that read is the caller's input, not the evaluation's).
+/// Try each standard change under `root` and each group of edits in `extra`.
+/// Supply the same project text and arguments every time `evaluate` runs.
+/// In particular, keep the entry project text in memory throughout the test.
 ///
-/// Panics, naming the perturbation, on a soundness failure.
+/// # Panics
+///
+/// Panics if evaluation is inconsistent, if the read set misses a change
+/// that affects the result or if restoring the fixture fails.
 pub fn sweep(root: &Path, evaluate: &dyn Fn() -> ParsedProject, extra: &[Perturbation]) -> Tally {
     sweep_with(
         root,
@@ -174,12 +147,9 @@ pub fn sweep(root: &Path, evaluate: &dyn Fn() -> ParsedProject, extra: &[Perturb
     )
 }
 
-/// [`sweep`] for any computation that records what it read: `compute`
-/// returns its value, compared whole, and its read set. The value must be
-/// the computation's whole output, read set and counts included where it
-/// carries them, so that "the same" means the same.
-///
-/// Panics, naming the perturbation, on a soundness failure.
+/// Run [`sweep`] for any computation that records its reads. Return the
+/// complete output to compare as well as the read set to validate. For
+/// example, if the output includes operation counts, include them in `T`.
 pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
     root: &Path,
     compute: &dyn Fn() -> (T, ReadSet),
@@ -188,12 +158,9 @@ pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
     sweep_confirming(root, compute, extra, &Read::still_holds)
 }
 
-/// [`sweep_with`], a read standing where `holds` says it does: for a read
-/// set holding reads [`Read::still_holds`] cannot ask again (a hostfxr
-/// answer, [`Observation::Hostfxr`]), which the caller that recorded them
-/// confirms.
-///
-/// Panics, naming the perturbation, on a soundness failure.
+/// Run [`sweep_with`] with a custom check for whether each recorded read
+/// still holds. Use this for [`Observation::Hostfxr`] so the caller can
+/// repeat the lookup that [`Read::still_holds`] can't perform.
 pub fn sweep_confirming<T: PartialEq + std::fmt::Debug>(
     root: &Path,
     compute: &dyn Fn() -> (T, ReadSet),
@@ -290,9 +257,9 @@ pub fn sweep_confirming<T: PartialEq + std::fmt::Debug>(
     tally
 }
 
-/// Make `edits` as a sweep makes a perturbation's, run `f` on the changed
-/// tree, and restore it: `None` when an edit could not be made (and nothing
-/// is left changed). For a test of the perturbations themselves.
+/// Apply `edits`, call `f` on the changed tree and restore the tree when
+/// `f` returns. If an edit fails, undo the earlier edits and return `None`
+/// without calling `f`.
 pub fn with_edits<T>(edits: &[Edit], f: impl FnOnce() -> T) -> Option<T> {
     match apply(edits) {
         Ok(undo) => {
@@ -399,7 +366,12 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The perturbations the module docs list, which [`sweep`] makes.
+/// Build the standard list of cases for [`sweep`]. These include rewriting
+/// files at the same or a different size, deleting files, creating missing
+/// files, adding directory entries, changing timestamps and retargeting links.
+///
+/// Some cases use the recorded reads. Others use only the directory tree
+/// so that even a dependency absent from the read set can be exercised.
 pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
     let mut out = Vec::new();
     let mut files = Vec::new();
@@ -516,6 +488,11 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             | Observation::Prefix {
                 answer: Err(failure),
                 ..
+            }
+            | Observation::ModifiedAt(Err(failure))
+            | Observation::ModifiedAfter {
+                answer: Err(failure),
+                ..
             } => failure.is_absent(),
             _ => false,
         };
@@ -536,14 +513,59 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             }
         }
     }
+    // A time is the file's that the read's path leads to, which the file
+    // system names: through a link, and past a `..` behind one, it is another
+    // than the path spells. It is moved where it lies under the root.
+    let real_root = host_fs::canonicalize(root).ok();
+    for read in read_set.reads() {
+        if let Some(at) = retime(&read.observation)
+            && let Some(real_root) = &real_root
+            && let Ok(file) = host_fs::canonicalize(&read.path)
+            && let Ok(within) = file.strip_prefix(real_root)
+        {
+            out.push(Perturbation {
+                why: Why::Retime,
+                edits: vec![Edit::Retime(root.join(within), at)],
+            });
+        }
+    }
     out
 }
 
-/// Every regular file under `root` replaced by a link to `fifo`, a FIFO the
-/// caller made outside `root` (`std` cannot make one): perturbations for a
-/// sweep's `extra`, under which the sweep holds every query to not opening
-/// the FIFO (see the module docs). Empty off Unix, where a FIFO is no entry
-/// of the file system.
+/// The modification time that moves a recorded read of a file's time: a
+/// second later than [`Observation::ModifiedAt`]'s answer, and for
+/// [`Observation::ModifiedAfter`], the instant itself (which is not after
+/// it) where the file was after it, and a second past it where it was not.
+/// `None` for any other read, or a failed one.
+fn retime(observation: &Observation) -> Option<std::time::SystemTime> {
+    let ns = match observation {
+        Observation::ModifiedAt(Ok(at)) => at + 1_000_000_000,
+        Observation::ModifiedAfter {
+            instant,
+            answer: Ok(after),
+        } => {
+            if *after {
+                *instant
+            } else {
+                instant + 1_000_000_000
+            }
+        }
+        _ => return None,
+    };
+    let from_epoch = std::time::Duration::from_nanos(
+        u64::try_from(ns.unsigned_abs()).expect("a file's time is within 584 years of 1970"),
+    );
+    Some(if ns < 0 {
+        std::time::UNIX_EPOCH - from_epoch
+    } else {
+        std::time::UNIX_EPOCH + from_epoch
+    })
+}
+
+/// On Unix, build extra cases for [`sweep`] that replace each regular file
+/// in turn with a link to a named pipe. Pass the absolute path of a pipe
+/// you created outside `root`. A watchdog detects an attempt to open it
+/// for reading and lets the test fail without blocking indefinitely.
 pub fn fifo_perturbations(root: &Path, fifo: &Path) -> Vec<Perturbation> {
     assert!(
         is_fifo(fifo) && fifo.is_absolute() && !fifo.starts_with(root),
@@ -766,8 +788,10 @@ enum Prior {
         /// The topmost directory the perturbation had to create, if any.
         created: Option<PathBuf>,
     },
-    /// Its bytes and permissions.
-    File(Vec<u8>, std::fs::Permissions),
+    /// Its bytes, permissions and modification time.
+    File(Vec<u8>, std::fs::Permissions, std::time::SystemTime),
+    /// A regular file only retimed ([`Edit::Retime`]): its modification time.
+    Time(std::time::SystemTime),
     Dir(PathBuf),
     /// A symlink, with its target.
     Link(PathBuf),
@@ -789,12 +813,30 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             continue;
         }
         let path = edit.path();
+        if let Edit::Retime(path, at) = edit {
+            let Ok(meta) = host_fs::symlink_metadata(path) else {
+                return Err(Undo { priors });
+            };
+            let Ok(was) = meta.modified() else {
+                return Err(Undo { priors });
+            };
+            if !meta.is_file() {
+                return Err(Undo { priors });
+            }
+            // Only a time that was set is put back: a file that cannot be
+            // opened to set it (read-only, say) is left as it was.
+            if set_modified(path, *at).is_err() {
+                return Err(Undo { priors });
+            }
+            priors.push((path.clone(), Prior::Time(was)));
+            continue;
+        }
         let prior = match host_fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() => match host_fs::read(path) {
-                Ok(bytes) => Prior::File(bytes, meta.permissions()),
+            Ok(meta) if meta.is_file() => match (host_fs::read(path), meta.modified()) {
+                (Ok(bytes), Ok(modified)) => Prior::File(bytes, meta.permissions(), modified),
                 // An unreadable file (a test of unreadable trees) cannot be
                 // put back as it was, so it is not perturbed.
-                Err(_) => return Err(Undo { priors }),
+                _ => return Err(Undo { priors }),
             },
             Ok(meta) if meta.is_dir() => {
                 let aside = path.with_extension("perturbation-aside");
@@ -831,7 +873,9 @@ fn apply(edits: &[Edit]) -> Result<Undo, Undo> {
             }
             .and_then(|()| path.parent().map_or(Ok(()), std::fs::create_dir_all))
             .and_then(|()| symlink(target, path)),
-            Edit::CreateTarget { .. } => unreachable!("made above, without a prior of the link"),
+            Edit::CreateTarget { .. } | Edit::Retime(..) => {
+                unreachable!("made above, without a prior of the path's own")
+            }
         };
         priors.push((path.to_path_buf(), prior));
         if made.is_err() {
@@ -865,6 +909,10 @@ impl Undo {
 
     fn restore(self) {
         for (path, prior) in self.priors.into_iter().rev() {
+            if let Prior::Time(was) = prior {
+                set_modified(&path, was).expect("restore the modification time");
+                continue;
+            }
             if let Ok(meta) = host_fs::symlink_metadata(&path) {
                 if meta.is_dir() {
                     std::fs::remove_dir_all(&path).expect("remove");
@@ -878,15 +926,22 @@ impl Undo {
                         std::fs::remove_dir_all(created).expect("remove created directories");
                     }
                 }
-                Prior::File(bytes, permissions) => {
+                Prior::File(bytes, permissions, modified) => {
                     std::fs::write(&path, bytes).expect("restore");
+                    set_modified(&path, modified).expect("restore the modification time");
                     std::fs::set_permissions(&path, permissions).expect("restore permissions");
                 }
+                Prior::Time(_) => unreachable!("restored above"),
                 Prior::Dir(aside) => std::fs::rename(aside, &path).expect("restore"),
                 Prior::Link(target) => symlink(&target, &path).expect("restore the symlink"),
             }
         }
     }
+}
+
+/// Give the regular file at `path` the modification time `at`.
+fn set_modified(path: &Path, at: std::time::SystemTime) -> std::io::Result<()> {
+    host_fs::open_for_writing(path)?.set_modified(at)
 }
 
 /// [`Edit::CreateTarget`]: the file made, or `None` (with nothing made) where
@@ -989,6 +1044,221 @@ mod tests {
             borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
         assert!(
             panic.message.contains("which waits for a writer"),
+            "{}",
+            panic.message
+        );
+    }
+
+    /// The times two files are given in the tests of time reads: a base,
+    /// and a minute after it.
+    fn times() -> (std::time::SystemTime, std::time::SystemTime) {
+        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        (base, base + std::time::Duration::from_secs(60))
+    }
+
+    /// `b`'s time, and whether `a` was modified after it.
+    type TimeAnswers = (
+        Result<i128, crate::observed::Failure>,
+        Result<bool, crate::observed::Failure>,
+    );
+
+    /// A computation whose answer is whether `a` was modified after `b`,
+    /// recorded as `b`'s time ([`crate::observed::modified_at`]) and `a`'s
+    /// comparison with it ([`crate::observed::modified_after`]): the
+    /// answer, and `b`'s time with it.
+    fn a_after_b(a: &Path, b: &Path) -> impl Fn() -> (TimeAnswers, ReadSet) {
+        let (a, b) = (a.to_path_buf(), b.to_path_buf());
+        move || {
+            let observer = Observer::new();
+            let instant = crate::observed::modified_at(&observer, &b);
+            let after = instant
+                .clone()
+                .and_then(|instant| crate::observed::modified_after(&observer, &a, instant));
+            ((instant, after), observer.finish().0)
+        }
+    }
+
+    /// A time and a comparison with it pass the sweep, in both orders of the
+    /// two files. Each file is retimed (`b` moved, `a` across `b`'s time),
+    /// which leaves its read stale and moves the answer; every rewrite and
+    /// deletion is put back with the file's time, so that no restore leaves
+    /// a time read stale (which the sweep asserts); and every perturbation
+    /// that leaves a read stale touches a file the read names.
+    #[test]
+    fn a_time_and_a_comparison_with_it_are_moved_and_put_back() {
+        for after in [false, true] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let root = host_fs::canonicalize(tmp.path()).unwrap();
+            let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+            std::fs::write(&a, "module A").unwrap();
+            std::fs::write(&b, "dll").unwrap();
+            let (base, later) = times();
+            set_modified(&a, if after { later } else { base }).unwrap();
+            set_modified(&b, if after { base } else { later }).unwrap();
+            let compute = a_after_b(&a, &b);
+            assert_eq!(compute().0.1, Ok(after));
+            let tally = sweep_with(&root, &compute, &[]);
+            assert_eq!(tally.made.get(&Why::Retime), Some(&2), "{tally:?}");
+            assert_eq!(tally.moved(Why::Retime), 2, "{tally:?}");
+            assert_eq!(tally.imprecise, 0, "{tally:?}");
+        }
+    }
+
+    /// Where the file whose time is read is missing, the sweep creates it,
+    /// which moves the answer and leaves the failed read stale.
+    #[test]
+    fn a_time_read_of_a_missing_file_meets_its_creation() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        let compute = a_after_b(&a, &b);
+        assert!(compute().0.0.is_err(), "precondition: b is missing");
+        let tally = sweep_with(&root, &compute, &[]);
+        assert!(tally.moved(Why::CreateAbsent) >= 1, "{tally:?}");
+        assert_eq!(tally.imprecise, 0, "{tally:?}");
+    }
+
+    /// A time read through a link, or past a `..` behind one, is the time of
+    /// the file the file system names, and that file is the one retimed: not
+    /// one of the same spelling, and not none.
+    #[test]
+    fn a_time_read_through_a_link_is_moved_at_its_target() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("a/sub")).unwrap();
+        symlink(Path::new("a/sub"), &root.join("hop")).unwrap();
+        symlink(Path::new("a/f"), &root.join("direct")).unwrap();
+        for file in ["f", "a/f"] {
+            std::fs::write(root.join(file), file).unwrap();
+            set_modified(&root.join(file), times().0).unwrap();
+        }
+        for spelling in ["hop/../f", "direct"] {
+            let path = root.join(spelling);
+            let observer = Observer::new();
+            crate::observed::modified_at(&observer, &path).unwrap();
+            let retimed: Vec<_> = perturbations(&root, &observer.finish().0)
+                .into_iter()
+                .filter(|p| p.why == Why::Retime)
+                .map(|p| p.edits)
+                .collect();
+            let later = times().0 + std::time::Duration::from_secs(1);
+            assert_eq!(
+                retimed,
+                [vec![Edit::Retime(root.join("a/f"), later)]],
+                "{spelling}"
+            );
+            let compute = || {
+                let observer = Observer::new();
+                let at = crate::observed::modified_at(&observer, &path);
+                (at, observer.finish().0)
+            };
+            let tally = sweep_with(&root, &compute, &[]);
+            assert!(tally.moved(Why::Retime) >= 1, "{spelling}: {tally:?}");
+        }
+    }
+
+    /// Times before the Unix epoch are moved like any other, and so is a
+    /// comparison with an instant before it.
+    #[test]
+    fn times_before_the_epoch_are_moved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        let before = |seconds| std::time::UNIX_EPOCH - std::time::Duration::from_secs(seconds);
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        for (a_at, b_at) in [(100, 200), (200, 100)] {
+            set_modified(&a, before(a_at)).unwrap();
+            set_modified(&b, before(b_at)).unwrap();
+            let tally = sweep_with(&root, &a_after_b(&a, &b), &[]);
+            // `b`'s time, and `a` across it.
+            assert!(tally.moved(Why::Retime) >= 2, "{tally:?}");
+            assert_eq!(tally.imprecise, 0, "{tally:?}");
+        }
+    }
+
+    /// A directory has no time to read, so the sweep's comings and goings
+    /// inside one, which move the file system's, leave its read standing.
+    #[test]
+    fn a_directorys_time_is_refused_whatever_happens_inside() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, d) = (root.join("a.fs"), root.join("d"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::create_dir(&d).unwrap();
+        let compute = a_after_b(&a, &d);
+        assert!(compute().0.0.is_err(), "precondition: d has no time");
+        let tally = sweep_with(&root, &compute, &[]);
+        assert_eq!(tally.imprecise, 0, "{tally:?}");
+    }
+
+    /// A file whose time cannot be set (one the sweep may not open to
+    /// write) is not retimed, and nothing is undone for it: the sweep goes
+    /// on with the perturbations it can make.
+    #[test]
+    fn a_file_that_cannot_be_retimed_is_skipped() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        let (base, later) = times();
+        set_modified(&a, later).unwrap();
+        set_modified(&b, base).unwrap();
+        std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let writable = host_fs::open_for_writing(&b).is_ok();
+        let undone = apply(&[Edit::Retime(b.clone(), later)]);
+        let Err(partial) = undone else {
+            assert!(writable, "a read-only file was retimed");
+            return;
+        };
+        assert!(!writable, "a writable file was not retimed");
+        assert_eq!(
+            partial.priors.len(),
+            0,
+            "nothing was made, so nothing is undone"
+        );
+        partial.restore();
+        assert_eq!(
+            host_fs::metadata(&b).unwrap().modified().unwrap(),
+            base,
+            "the time is as it was"
+        );
+    }
+
+    /// The control: a computation that compares the two times without
+    /// recording them fails the sweep. Rewriting `b` moves its time past
+    /// `a`'s, and the read set, which names `a` alone, does not notice. A
+    /// retime is no such control: the sweep retimes only files whose time a
+    /// read recorded, which that retime leaves stale.
+    #[test]
+    fn a_time_read_unrecorded_fails_the_sweep() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a.fs"), root.join("b.dll"));
+        std::fs::write(&a, "module A").unwrap();
+        std::fs::write(&b, "dll").unwrap();
+        let (base, later) = times();
+        set_modified(&a, later).unwrap();
+        set_modified(&b, base).unwrap();
+        let compute = || {
+            let observer = Observer::new();
+            let _ = read_to_string(&observer, &a);
+            let time = |p: &Path| host_fs::metadata(p).and_then(|meta| meta.modified()).ok();
+            (time(&a) > time(&b), observer.finish().0)
+        };
+        let failed = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            sweep_with(&root, &compute, &[])
+        });
+        assert!(failed.is_err(), "an unrecorded comparison of times passed");
+        let panic =
+            borzoi_oracle_harness::panic_silence::take_silenced_panic().expect("the sweep's panic");
+        assert!(
+            panic
+                .message
+                .contains("left every answer in the read set standing"),
             "{}",
             panic.message
         );

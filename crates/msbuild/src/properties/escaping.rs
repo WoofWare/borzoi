@@ -1,44 +1,34 @@
-//! MSBuild's **escaped value domain**.
+//! Keep MSBuild escapes intact until you need the value.
 //!
-//! MSBuild stores every property, item spec and metadatum value *escaped*, and
-//! unescapes it exactly once, at the point of use. That single rule is the
-//! whole model; `docs/completed/msbuild-escaped-value-plan.md` derives the consequences
-//! (and the review findings that were, before this module, each modelled as a
-//! rule of its own).
+//! For example, `A%3bB;C` contains two items. First split at the literal
+//! semicolon, then decode each part to get `A;B` and `C`. Decoding first
+//! would give three items. Check for wildcards and item references before
+//! decoding for the same reason.
 //!
-//! Ported from dotnet/msbuild `src/Shared/EscapingUtilities.cs`:
-//!
-//! - [`escape`] ← `Escape` / `AppendEscapedString` (line 153/289). Rewrites each
-//!   of the **nine** reserved characters to `%XX`, with **lowercase** hex
-//!   (`HexDigitChar`, line 260: `x + (x < 10 ? '0' : 'a' - 10)`).
-//! - [`unescape`] ← `UnescapeAll` (line 59). Decodes `%` + two hex digits to a
-//!   single UTF-16 char (line 112: `(char)((digit1 << 4) + digit2)` — so `%e2`
-//!   is U+00E2, *not* a UTF-8 byte), left to right, **never re-scanning decoded
-//!   output**. A `%` with any other suffix stays literal.
-//!
-//! Three sources put text *into* the domain and one operation takes it out; see
-//! [`Escaped`]. The pair satisfies `unescape(escape(s)) == s` for all `s` — the
-//! law that makes the domain sound, property-tested below. Note the reverse does
-//! **not** hold (`escape(unescape(s)) != s` in general), so no caller may
-//! unescape and re-store.
-//!
-//! No consumer declines a value *because* it carries an escape. Each leaf
-//! either scans escaped text or decodes at its point of use, and text that
-//! leaves the domain is never scanned again as syntax: the glob resolver
-//! takes item fragments already split and still escaped
-//! ([`crate::SpecFragment`]), and whether a filespec globs is asked of its
-//! escaped text ([`filespec_has_wildcards`]). A new consumer that needs to
-//! decline on an escape has decoded too early.
+//! [`Escaped`] distinguishes text copied from a project from text computed
+//! by the evaluator. [`unescape`] undoes [`escape`], but decoding and then
+//! re-escaping an existing value can change its spelling. For example,
+//! `%41` decodes to `A`, which needs no escaping.
 
 /// `EscapingUtilities.cs:310` — `s_charsToEscape`. Nine characters, not one:
 /// a `;` or `*` reaching an item spec unescaped splits a list or globs a
 /// directory that MSBuild treats as literal text.
 const CHARS_TO_ESCAPE: &[u8] = b"%*?@$();'";
 
-/// Escape text that entered from *outside* the domain — a filesystem path, a
-/// toolset seed, a property-function result. MSBuild does exactly this when it
-/// seeds the reserved path properties (`Evaluator.cs:1186–1189`) and the
-/// toolset paths (`Toolset.cs:802`).
+/// Quote literal text for use in an MSBuild value. For example, if your
+/// application computes a path and supplies it as a property, escape the
+/// path first. Otherwise MSBuild could treat a semicolon as a separator or
+/// interpret a percent sign as the start of an escape.
+///
+/// ```
+/// use borzoi_msbuild::escape;
+///
+/// assert_eq!(escape("src/A;B.fs"), "src/A%3bB.fs");
+/// assert_eq!(escape("100%"), "100%25");
+/// ```
+///
+/// Project XML and global properties already use MSBuild's escape syntax.
+/// Pass those values through unchanged. XML escaping is a separate step.
 pub fn escape(unescaped: &str) -> String {
     if !unescaped.bytes().any(|b| CHARS_TO_ESCAPE.contains(&b)) {
         return unescaped.to_string();
@@ -74,15 +64,17 @@ fn decode_hex_digit(b: u8) -> Option<u8> {
     }
 }
 
-/// The point of use: take text *out* of the escaped domain, exactly once.
+/// Decode each `%` followed by two hexadecimal digits once. The digits
+/// represent a character, so `%e2` gives `â`. A malformed escape leaves
+/// its percent sign intact.
 ///
-/// A faithful port of `UnescapeAll`. Two behaviours are load-bearing and easy
-/// to get wrong by writing the "obvious" decoder instead:
+/// ```
+/// use borzoi_msbuild::test_support::unescape;
 ///
-/// - **Decoded output is never re-scanned.** `%2525` is `%25`, not `%`.
-/// - **The scan for the next `%` resumes one past the previous `%`**, not past
-///   the escape it consumed — so a failed decode leaves its `%` literal and the
-///   *next* character can still start one: `%%41` is `%A`.
+/// assert_eq!(unescape("A%3bB"), "A;B");
+/// assert_eq!(unescape("%2525"), "%25");
+/// assert_eq!(unescape("%%41"), "%A");
+/// ```
 pub fn unescape(escaped: &str) -> String {
     let bytes = escaped.as_bytes();
     let Some(first) = bytes.iter().position(|b| *b == b'%') else {
@@ -117,19 +109,13 @@ pub fn unescape(escaped: &str) -> String {
     out
 }
 
-/// Whether escaped text carries a **live** wildcard: a `*` or `?` that is
-/// syntax, not data (`FileMatcher.HasWildcards`). An escaped `%2a` is a literal
-/// star and is not live, which is why the question is asked of escaped text.
+/// Does the text contain a literal `*` or `?` before decoding? To decide
+/// whether to expand a pattern, use [`filespec_has_wildcards`].
 pub fn has_live_wildcard(escaped: &str) -> bool {
     escaped.contains(['*', '?'])
 }
 
-/// Whether escaped text carries an **escaped** wildcard: `%2a`/`%2A` or
-/// `%3f`/`%3F`. A port of `EscapingUtilities.ContainsEscapedWildcards`
-/// (`src/Framework/EscapingUtilities.cs`), which searches for those substrings
-/// at every `%`. A `%` is not a hex digit, so no such substring can sit inside
-/// another escape, and the search agrees with what [`unescape`] decodes
-/// (property-tested below).
+/// Does the text contain `%2a` or `%3f`, in either case?
 pub fn contains_escaped_wildcards(escaped: &str) -> bool {
     escaped.as_bytes().windows(3).any(|w| {
         w[0] == b'%'
@@ -138,57 +124,39 @@ pub fn contains_escaped_wildcards(escaped: &str) -> bool {
     })
 }
 
-/// Whether MSBuild expands an item or import filespec as a **glob**:
-/// `EngineFileUtilities.FilespecHasWildcards`, asked of escaped text.
-///
-/// A live wildcard alone is not enough. A filespec that *also* carries an
-/// escaped wildcard is taken literally, whole, because once decoded MSBuild
-/// could not tell the two kinds apart: `Include="a%2a*.fs"` is the one item
-/// `a**.fs`, and `Import Project="*.props%2a"` imports the file named
-/// `*.props*` (both pinned against `dotnet msbuild` 10.0.301). So a filespec
-/// this calls a glob decodes to a pattern whose every `*`/`?` is a wildcard, and
-/// one it does not call a glob decodes to a literal path.
+/// Would MSBuild expand this item or import path as a glob? A pattern
+/// with both a plain and an escaped wildcard is a literal path. For example,
+/// `Include="a%2a*.fs"` names one item, `a**.fs`.
 pub fn filespec_has_wildcards(escaped: &str) -> bool {
     has_live_wildcard(escaped) && !contains_escaped_wildcards(escaped)
 }
 
-/// A value in MSBuild's escaped domain.
-///
-/// The type exists to make "which domain is this string in?" a question the
-/// compiler answers rather than a reviewer. It deliberately has no `Display`,
-/// no `Deref`, and no `AsRef<str>`: text leaves only through [`Escaped::unescape`]
-/// (a point of use) or [`Escaped::as_escaped`] (a splice or a scan that MSBuild
-/// itself performs on escaped text — `;` splitting, glob classification,
-/// `@(…)`/`%(…)` detection).
+/// An MSBuild value with its escapes intact. Use [`Self::as_escaped`]
+/// when scanning or combining values. Use [`Self::unescape`] when you
+/// need the literal value.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Escaped(String);
 
 impl Escaped {
-    /// Project XML body/attribute text, or a caller-supplied global property.
-    /// Both are **already** escaped-domain text: `<P>a%20b</P>` evaluates to
-    /// `a b`, and `-p:P=a%20b` likewise. Taken verbatim.
+    /// Keep the spelling of a property body, attribute or global property.
+    /// For example, `<P>a%20b</P>` stores `a%20b` and evaluates to `a b`.
     pub fn from_xml(text: impl Into<String>) -> Self {
         Escaped(text.into())
     }
 
-    /// Text the evaluator computed from the world: a filesystem path, a
-    /// toolset/SDK seed, a property-function result. Escaped on the way in,
-    /// exactly as MSBuild escapes such values when it seeds them.
+    /// Escape a literal value, such as a filesystem path or a string
+    /// returned by a property function.
     pub fn from_computed(text: &str) -> Self {
         Escaped(escape(text))
     }
 
-    /// Leave the domain. The only exit — and it consumes nothing, so a caller
-    /// cannot accidentally unescape twice: the result is a `String`, which has
-    /// no `unescape`.
+    /// Decode the value once for use as literal text.
     pub fn unescape(&self) -> String {
         unescape(&self.0)
     }
 
-    /// The escaped text, for splicing into another escaped buffer and for the
-    /// scans MSBuild performs on escaped text (`;` splits, glob and
-    /// item/metadata-reference classification). Not for display, comparison
-    /// against user-facing text, or the filesystem.
+    /// Borrow the spelling used to scan for list separators, wildcards and
+    /// item or metadata references. Decode it before use as a filesystem path.
     pub fn as_escaped(&self) -> &str {
         &self.0
     }
@@ -197,25 +165,14 @@ impl Escaped {
         self.0.is_empty()
     }
 
-    /// Append another escaped value — composition *within* the domain, which is
-    /// what `$(A)$(B)` does.
+    /// Append an escaped value, as in `$(A)$(B)`.
     pub fn push(&mut self, other: &Escaped) {
         self.0.push_str(&other.0);
     }
 
-    /// Split a `;`-delimited list the way MSBuild does: **on the semicolons of
-    /// the escaped text**, so an escaped `%3b` is data and does not split.
-    ///
-    /// This is the rule for every list MSBuild builds out of a property — item
-    /// specs, and the property-to-list conversion a task parameter performs.
-    /// Oracle-pinned 2026-07-12: with `<D>A%3bB</D>`, `<X Include="$(D)"/>` is
-    /// **one** item whose identity is `A;B`; likewise
-    /// `TargetFrameworks=net8.0%3bnet9.0` is one (bogus) framework, not two.
-    ///
-    /// Decoding first and splitting after turns that one entry into two — which
-    /// is exactly why the split lives on this type rather than being re-derived,
-    /// correctly or otherwise, at each leaf. Fragments come back still escaped;
-    /// each leaves the domain at its own point of use.
+    /// Split at semicolons, trim each entry and discard empty entries.
+    /// The results still contain escapes. For example, `A%3bB` remains
+    /// a single entry whose decoded value is `A;B`.
     pub fn split_list(&self) -> impl Iterator<Item = Escaped> + '_ {
         self.0
             .split(';')
@@ -224,33 +181,22 @@ impl Escaped {
             .map(|s| Escaped(s.to_string()))
     }
 
-    /// Trim surrounding whitespace **in the domain**, then decode.
-    ///
-    /// The order is the whole content of this method. An escaped `%20` is a
-    /// literal space MSBuild keeps — a file really named `Custom.targets ` is
-    /// named `Custom.targets%20` — so trimming *after* decoding eats a character
-    /// that is data, and the caller then probes a different filename entirely.
-    /// Only whitespace the author actually wrote as whitespace is padding.
+    /// Trim surrounding whitespace, then decode. For example, a trailing
+    /// `%20` contributes a space to the filename `Custom.targets%20`.
     pub fn trimmed_unescaped(&self) -> String {
         unescape(self.0.trim())
     }
 
-    /// Whether MSBuild expands this value, as a filespec, as a glob
-    /// ([`filespec_has_wildcards`]). The question is asked of escaped text,
-    /// before decoding: classify first, unescape second.
+    /// Would MSBuild expand this item or import path as a glob?
+    /// See [`filespec_has_wildcards`].
     pub fn is_filespec_wildcard(&self) -> bool {
         filespec_has_wildcards(&self.0)
     }
 
-    /// Append text **raw**, bypassing escaping.
-    ///
-    /// MSBuild's own hole, and the only one: the `Char` a string indexer
-    /// returns (`$(P[3])`) goes back into the buffer unescaped, so its `%` can
-    /// still compose a `%XX` escape with whatever follows it in the body. With
-    /// `<Pct>100%</Pct>`, `$(Pct.ToString())20b` is the literal `100%20b` (a
-    /// function result, escaped) while `$(Pct[3])20b` is `" b"` (a `Char`, raw)
-    /// — both pinned against `dotnet msbuild` 10.0.301. The name is ugly on
-    /// purpose: every call site is a place the domain invariant is suspended.
+    /// Append the character returned by a string indexer without escaping
+    /// it. This lets a percent sign combine with the following digits.
+    /// For example, with `<Pct>100%</Pct>`, `$(Pct[3])20b` expands to `" b"`.
+    /// For ordinary string results, use [`Self::from_computed`] and [`Self::push`].
     pub fn push_unescaped_raw(&mut self, text: &str) {
         self.0.push_str(text);
     }

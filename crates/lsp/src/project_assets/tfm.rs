@@ -1,31 +1,13 @@
-//! Conversion of a Target Framework Moniker's long form to its short form,
-//! and the platform split of a short form.
-//!
-//! `project.assets.json` carries the *long* form in
-//! `targets[<consumer>][<lib>].framework` (e.g. `.NETStandard,Version=v2.0`),
-//! and may key `targets` by it too, whereas `project.frameworks` is keyed
-//! by the *short* alias (`netstandard2.0`).
-//! Downstream code (the LSP protocol, MSBuild dispatch, csproj
-//! enumeration) speaks the short form, so we normalise on read, as NuGet
-//! converts: `borzoi_nuget`'s parser, which `crates/nuget`'s
-//! `framework_diff` holds to the real NuGet.
+//! Convert target framework names between the spellings used in NuGet assets files.
 
 use borzoi_nuget::NuGetFramework;
 
-/// The short form of a framework name, as NuGet gives it: a name with a
-/// comma is a long form, converted as `NuGetFramework.Parse` followed by
-/// `GetShortFolderName` convert it; a name with none is returned unchanged
-/// (callers compare short names by their text, so normalising an alias or
-/// a user's spelling would change what they match).
+/// Convert a long framework name to NuGet's short folder name. Keep a name with no
+/// comma unchanged.
 ///
-/// `None` where a long form does not parse, parses to no specific framework
-/// (unsupported, any, agnostic), carries a profile, has no short folder
-/// name, or has one that NuGet parses back to another framework. Profiles
-/// are declined because callers cut a short form at its first hyphen, so
-/// `net40-client` would match a plain `net40`. The round trip is required
-/// because callers compare short names by their text: an identifier NuGet
-/// does not know (`N.E.T,Version=v4.7.2`) is given the short name
-/// `net472`, which names `.NETFramework` 4.7.2.
+/// Return `None` for an invalid long name, an unspecified framework, a profile, or a
+/// conversion that would lose the framework's identity. For example, stripping the
+/// profile from `net40-client` would make it match `net40`.
 pub fn short_framework_name(moniker: &str) -> Option<String> {
     if !moniker.contains(',') {
         return Some(moniker.to_string());

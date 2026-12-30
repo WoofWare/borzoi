@@ -1,16 +1,9 @@
-//! Phase-6a integration tests for the F# pickle unpickler.
+//! Check the F# signatures embedded in `MiniLibFs` and, when the corpus
+//! contains a build, `FSharp.Core.dll`.
 //!
-//! The hand-crafted unit tests inside the crate pin the wire format byte
-//! by byte. These tests do the complementary job: feed the framework
-//! *real* F# pickle bytes (extracted from MiniLibFs and from a vendored
-//! `FSharp.Core.dll`) and assert the decoded header is internally
-//! consistent and matches the user-declared shape we know to be in
-//! MiniLibFs.
-//!
-//! FCS does not publicly expose the raw pickle counts (it only surfaces
-//! visible entities, with internal/private ones folded away), so we do
-//! *not* compare against fcs-dump at this layer. The semantic-content
-//! comparison lands in 6b, where entity-level data is being decoded.
+//! FCS exposes declarations but omits the raw table sizes. Check those
+//! sizes against the decoded tables and look for known declarations from
+//! the fixture source.
 
 use borzoi_assembly::fsharp_pickle::model::PickledVRef;
 use borzoi_assembly::{
@@ -21,10 +14,7 @@ use std::path::PathBuf;
 
 use crate::common::{Lang, compile_generated, corpus_root, ensure_minilib_fs_built};
 
-/// Return the primary signature-data resource for a DLL. Phase 5 may
-/// surface several resources; the primary signature is whichever variant
-/// (compressed or uncompressed) ends in the assembly's logical name and
-/// does not have a `B`-stream suffix.
+/// Return the first primary F# signature resource in the fixture.
 fn primary_signature(resources: &[FSharpResource]) -> &FSharpResource {
     resources
         .iter()
@@ -39,12 +29,8 @@ fn primary_signature(resources: &[FSharpResource]) -> &FSharpResource {
         .expect("no primary signature resource on this DLL")
 }
 
-/// Return the sibling B-stream signature payload if the assembly carries
-/// one. Modern F# (≥ 9) emits a `…DataB` resource alongside the primary
-/// signature carrying nullness + extra typar-constraint annotations; FCS
-/// passes it to `unpickleObjWithDanglingCcus` as `phase1bytesB`. We
-/// thread it through `unpickle_signature`'s `stream_b` parameter so the
-/// returned `PickledCcu` carries both bytes (phase 6b decodes).
+/// Return the optional secondary signature with nullness annotations
+/// and additional type parameter constraints.
 fn b_stream_signature(resources: &[FSharpResource]) -> Option<&[u8]> {
     resources
         .iter()
@@ -57,11 +43,9 @@ fn b_stream_signature(resources: &[FSharpResource]) -> Option<&[u8]> {
         .map(|r| r.payload.as_slice())
 }
 
-/// MiniLibFs declares a known set of types in source. After phase 6a's
-/// header decode, the strings table must contain every one of their
-/// logical names, the ccu_refs must mention `FSharp.Core`, and the
-/// stamp-count fields must be at least the user-declared total (the
-/// pickle includes synthetic helpers, so this is a lower bound).
+/// The header must reference `FSharp.Core` and include the names from
+/// `Library.fs`. The compiler can add its own declarations, so the source
+/// provides a lower bound on the table sizes.
 #[test]
 fn header_decodes_minilib_fs() {
     let dll_path = ensure_minilib_fs_built();
@@ -141,14 +125,8 @@ fn header_decodes_minilib_fs() {
     );
 }
 
-/// Smoke test: the framework parses `FSharp.Core.dll` without crashing
-/// and the result is non-trivial.
-///
-/// We don't pin specific values — FSharp.Core's exact shape varies with
-/// the F# compiler version. We assert the magnitudes are credible (the
-/// real DLL contains thousands of types) and that the bookkeeping is
-/// internally consistent (the strings table is large; the phase-1 blob
-/// is non-empty).
+/// Check that the header's indices point into their respective tables.
+/// Use lower bounds for the sizes because FSharp.Core builds vary.
 #[test]
 fn header_decodes_fsharp_core() {
     // Skip when the corpus isn't available. The vendored submodule may
@@ -166,14 +144,7 @@ fn header_decodes_fsharp_core() {
     };
 
     let dll_bytes = std::fs::read(&fsharp_core_path).expect("read FSharp.Core.dll");
-    // `Ecma335Assembly::parse` builds the full entity tree, which currently
-    // trips on indexer properties (`property Item` with one parameter) —
-    // a limitation of the projection that future
-    // phases will lift. Phase 6a only needs the resource bytes, so when
-    // parse fails for that reason we skip the smoke test rather than
-    // mask a phase-6a regression with an unrelated failure. The test
-    // re-enables itself once the projection handles the
-    // indexer-property case.
+    // If we cannot parse the assembly, we cannot extract the signature.
     let view = match Ecma335Assembly::parse(&dll_bytes) {
         Ok(v) => v,
         Err(e) => {
@@ -251,10 +222,8 @@ fn header_decodes_fsharp_core() {
     }
 }
 
-/// Phase-6b4 smoke test: full phase-1 walk against `FSharp.Core.dll`.
-/// Catches any wire-shape divergence that MiniLibFs is too small to
-/// exercise. Skipped when the corpus isn't present (same gating as
-/// [`header_decodes_fsharp_core`]).
+/// Check the declarations in the corpus copy of `FSharp.Core.dll` when
+/// available. This larger signature exercises cases absent from MiniLibFs.
 #[test]
 fn full_walk_decodes_fsharp_core() {
     let fsharp_core_path = match locate_fsharp_core() {
@@ -336,12 +305,8 @@ fn full_walk_decodes_fsharp_core() {
     }
 }
 
-/// Phase-6b4: full phase-1 walk of MiniLibFs. After `unpickle_signature`
-/// returns, every OSGN slot must be linked, the root entity stamps the
-/// `MiniLibFs` namespace, and the nested module type must surface the
-/// user-declared types as descendant entities. We walk the entity tree
-/// from `root_entity` and assert each user-declared logical name shows up
-/// somewhere underneath.
+/// Follow references from the root to find the types declared in MiniLibFs.
+/// For this fixture we also expect all the reserved slots to be populated.
 #[test]
 fn full_walk_decodes_minilib_fs() {
     let dll_path = ensure_minilib_fs_built();
@@ -431,14 +396,11 @@ fn full_walk_decodes_minilib_fs() {
     }
 }
 
-/// FCS writes local references to val slots it never declares: in a
-/// `module rec` holding an `[<Extension>]` `let` beside a record (here with an
-/// intrinsic augmentation, the issue's producer), the record's `tcaug_equals`
-/// pair names two vals no `u_Val` in the signature links (#1081). FCS's reader accepts this:
-/// `check` (`TypedTreePickle.fs`, after `unpickleObjWithDanglingCcus`'s walk)
-/// only warns `pickleMissingDefinition` and leaves the node unlinked. So the
-/// signature decodes, those slots read as unlinked, and every val a module
-/// type declares reads as linked.
+/// A recursive module can contain a record next to an extension binding.
+/// In this example the compiler references two equality functions for the
+/// record but omits their declarations (#1081). Decoding should succeed and
+/// lookups of those two functions should report empty slots. Every value
+/// that the module actually declares must still resolve.
 #[test]
 fn dangling_val_references_decode_as_unlinked_slots() {
     let source = "module M\n\
@@ -507,10 +469,8 @@ fn dangling_val_references_decode_as_unlinked_slots() {
     );
 }
 
-/// Search the corpus root for `FSharp.Core.dll`. The F# repo lays them
-/// out in `artifacts/bin/FSharp.Core/<config>/<tfm>/FSharp.Core.dll`;
-/// the .NET SDK installs ship them under `packs/Microsoft.NETCore.App.Ref/.../`.
-/// We pick the first one we find, preferring `Release` over `Debug`.
+/// Find a copy of `FSharp.Core.dll` under the corpus root, preferring a
+/// Release build.
 fn locate_fsharp_core() -> Option<PathBuf> {
     fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>, depth: u32) {
         if depth == 0 {

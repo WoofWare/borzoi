@@ -1,4 +1,4 @@
-//! Spawn and supervise the C# sidecar process; speak its JSON-RPC dialect.
+//! Start a C# sidecar and exchange JSON-RPC messages with it.
 
 use crate::observed::Unobserved;
 use std::collections::BTreeMap;
@@ -18,9 +18,7 @@ use super::protocol::{
     JsonRpcResponse, PROTOCOL_VERSION, SIDECAR_ERROR_CODE, SidecarErrorKind,
 };
 
-/// Handle to a running sidecar process. Requests are dispatched synchronously
-/// (the sidecar processes one at a time) — multiple handles for the same
-/// sidecar are not supported.
+/// A running C# sidecar. Each request waits for the reply before another can start.
 pub struct SidecarHandle {
     child: Child,
     /// `None` only while a bounded writer thread owns the pipe. A write that
@@ -53,21 +51,13 @@ impl SidecarHandle {
         Ok(())
     }
 
-    /// Request a metadata-only DLL for a csproj.
+    /// Ask Roslyn to build a DLL containing the metadata of a trusted C# project. The
+    /// result contains its path inside `obj/borzoi/csharp-sidecar/`. On failure, the
+    /// error distinguishes project loading, compilation and cache failures.
     ///
-    /// On success, the sidecar has emitted a metadata-only DLL via Roslyn
-    /// and atomically published it inside the workspace's
-    /// `obj/borzoi/csharp-sidecar/` directory. On failure, the
-    /// error carries a typed [`SidecarErrorKind`] — `BuildFailed` for
-    /// Roslyn-detected compile errors, `LoadFailed` for MSBuild faults,
-    /// `CsprojNotFound` for a bad path, `CacheUnwritable` for IO problems.
-    ///
-    /// `project_tfms` is the closure-wide TFM map produced by
-    /// [`crate::project_assets::transitive_project_tfms`]: every csproj in
-    /// the requested project's `<ProjectReference>` closure (top csproj
-    /// included) keyed to the short-form TFM NuGet's restore selected for
-    /// it. Callers that don't yet have a closure (e.g. one-off integration
-    /// tests) may pass an empty map.
+    /// Pass the target framework selected for each dependency in `project_tfms`,
+    /// including the top project. See
+    /// [`crate::project_assets::transitive_project_tfms`]. An empty map is allowed.
     pub fn build_metadata(
         &mut self,
         csproj_path: &Path,
@@ -180,16 +170,10 @@ impl SidecarHandle {
     }
 }
 
-/// Spawn the sidecar by invoking `dotnet <sidecar_dll>` and complete the
-/// `initialize` handshake. The caller supplies a workspace root and a
-/// `dotnet` runtime root — both are validated for non-emptiness by the sidecar
-/// during the handshake. Every request uses [`crate::spawn::default_timeout`]
-/// as a whole-round-trip deadline.
-///
-/// Phase 2 reports them back through `initialize` but does not yet consume
-/// `dotnet_root` directly: the sidecar finds MSBuild via
-/// `MSBuildLocator.RegisterDefaults`, which discovers the SDK from PATH. The
-/// parameter is preserved so later phases can pin a specific SDK install.
+/// Run `dotnet <sidecar_dll>` and wait for the initial handshake. Pass a workspace
+/// root and a .NET installation directory. The sidecar still discovers MSBuild
+/// through `PATH`, so `dotnet_root` alone doesn't pin the SDK. Each request has a
+/// [deadline](crate::spawn::default_timeout).
 pub fn start_sidecar(
     dotnet_exe: &Path,
     sidecar_dll: &Path,
@@ -490,7 +474,8 @@ read_request() {
     length=${header#Content-Length: }
     length=${length%?}
     IFS= read -r blank || exit 1
-    dd bs=1 count="$length" of=/dev/null 2>/dev/null
+    if [ -n "$1" ]; then sleep "$1"; fi
+    head -c "$length" >/dev/null || exit 1
 }
 
 sleep 1
@@ -512,18 +497,60 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
     }
 
     #[cfg(unix)]
+    fn assert_prompt_timeout(elapsed: Duration, timeout: Duration) {
+        assert!(
+            elapsed >= timeout && elapsed < timeout + Duration::from_millis(350),
+            "request with budget {timeout:?} took {elapsed:?}"
+        );
+    }
+
+    /// A large body keeps the write blocked until the fake drains its pipe.
+    /// Both delays fit individually, but their sum exceeds one request budget.
+    #[cfg(unix)]
+    #[test]
+    fn write_and_response_share_one_deadline() {
+        let timeout = Duration::from_millis(1500);
+        for (write, read) in [(1, 0), (0, 1), (1, 1)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = format!(
+                r#"
+read_request {write}
+touch "$0.consumed"
+sleep {read}
+body='{{"jsonrpc":"2.0","id":2,"result":null}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${{#body}}" "$body"
+"#
+            );
+            let mut handle = start_fake_sidecar(&tmp, &script, timeout);
+            let body = "x".repeat(1 << 20);
+            let started = Instant::now();
+            let result = handle.request::<_, ()>("probe", body);
+            let elapsed = started.elapsed();
+            assert!(tmp.path().join("fake-sidecar.sh.consumed").host_exists());
+            if write + read == 2 {
+                assert!(matches!(result, Err(SidecarError::RequestTimedOut { .. })));
+                assert_prompt_timeout(elapsed, timeout);
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn build_metadata_is_bounded_when_the_sidecar_stops_answering() {
         let tmp = tempfile::tempdir().unwrap();
         let timeout = Duration::from_millis(100);
         let mut handle = start_fake_sidecar(&tmp, "read_request\nsleep 1", timeout);
 
+        let started = Instant::now();
         let result = handle.build_metadata(
             &tmp.path().join("Slow.csproj"),
             "Debug",
             "net10.0",
             &BTreeMap::new(),
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })
@@ -542,12 +569,14 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
         let huge_path = PathBuf::from("x".repeat(1 << 20));
         let project_tfms = BTreeMap::from([(huge_path, "net10.0".to_string())]);
 
+        let started = Instant::now();
         let result = handle.build_metadata(
             &tmp.path().join("Slow.csproj"),
             "Debug",
             "net10.0",
             &project_tfms,
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })
@@ -563,6 +592,7 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
         std::fs::write(&script, "sleep 1\n").unwrap();
         let timeout = Duration::from_millis(100);
 
+        let started = Instant::now();
         let result = start_sidecar_with_timeouts(
             Path::new("sh"),
             &script,
@@ -571,6 +601,7 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
             timeout,
             timeout,
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })

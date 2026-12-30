@@ -1,22 +1,13 @@
-//! Differential: `[System.Version]::Parse(v).CompareTo(…)` of another parsed
-//! version against MSBuild's evaluator, through the
-//! `tools/msbuild-condition-oracle` `expand` and `eval` ops,
-//! certain-implies-exact.
+//! Compare `System.Version.CompareTo` with MSBuild in property expressions
+//! and conditions. Code coverage packages use the result to choose targets.
 //!
-//! The domain the property evaluator commits on is closed: both versions are
-//! ones `[System.Version]::Parse` reads (2–4 fields of ASCII digits, each at
-//! most `Int32.MaxValue`), the one argument is a single `$(…)` that returns a
-//! version, and that version is no higher than the receiver. Every such point
-//! must commit, to 0 or 1 by the first field that differs, a missing field
-//! below 0, computed here independently, and MSBuild must give the same. Below
-//! the argument MSBuild gives -1, which we decline, as its sign in other text
-//! is the build's culture's. Every other argument (a string, a null, a
-//! version beside other text, none, two) may decline, and any it commits on
-//! MSBuild must agree with.
-//!
-//! `Microsoft.CodeCoverage` and `coverlet.collector` choose the targets they
-//! depend on by the condition [`COVERAGE_CONDITION`], so most test projects
-//! hold it.
+//! For versions with two to four decimal components in the `Int32` range,
+//! compare components in order, treating a missing one as less than zero.
+//! When a single parsed version argument is equal to or lower than the
+//! receiver, require the result `0` or `1` respectively. If the argument
+//! is higher, formatting the negative result can depend on culture.
+//! For inputs outside the required cases, check any answer Borzoi gives
+//! against MSBuild.
 
 use crate::common;
 
@@ -26,25 +17,12 @@ use borzoi_msbuild::test_support::{Issue, Outcome, PropertyMap, evaluate, substi
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 use common::{Oracle, SplitMix64};
 
-/// The hostile values the sweep does not draw, for the reasons
-/// `version_to_string_diff` gives (#1227).
-const EXCLUDED: &[(Dimension, &str)] = &[
-    (
-        Dimension::OverwrittenLater,
-        "the sweep expands one expression against a property table, where no later write puts \
+/// The hostile values the sweep does not draw.
+const EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "the sweep expands one expression against a property table, where no later write puts \
          a value back",
-    ),
-    (
-        Dimension::SelfSetProperty,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-    (
-        Dimension::ReadsTheBuild,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-];
+)];
 
 /// The condition the coverage packages write, over `V` and `W`.
 const COVERAGE_CONDITION: &str =
@@ -189,7 +167,7 @@ fn grade(
     let Some(committed) = committed else {
         return "decline";
     };
-    let theirs = oracle.expand(expression, props);
+    let theirs = oracle.expand_held(expression, props);
     if theirs.as_deref() != Some(committed.as_str()) {
         violations.push(format!(
             "{expression} under {props:?}: we commit {committed:?}, MSBuild gives {theirs:?}"

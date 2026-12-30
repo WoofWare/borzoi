@@ -1,31 +1,9 @@
-//! A small Markdown document model, and the printer that writes it.
+//! Format hover text as CommonMark. Put the author's prose in [`Inline::Text`] and
+//! use [`Block`] and [`Inline`] for formatting. For example, a sentence starting with
+//! `1.` should stay a sentence unless the caller requested a list.
 //!
-//! Documentation text is arbitrary prose an author wrote, and Markdown gives
-//! meaning to a great many characters: a leading `#` is a heading, `1.` a list,
-//! `*x*` emphasis, `<b>` raw HTML, `&amp;` an entity, `[a](b)` a link. Text from
-//! a doc file must reach the reader as the text it is, never as structure. The
-//! renderer therefore never writes Markdown directly: it builds a [`Block`]
-//! tree, and [`to_markdown`] prints it, escaping what needs escaping.
-//!
-//! The printer's contract is checked, not argued: the property tests parse the
-//! printed Markdown back with a CommonMark parser (with the GFM extensions an
-//! editor's renderer is likely to enable) and require the *same tree* back —
-//! every [`Inline::Text`] as text, every code span as a code span, no structure
-//! gained or lost.
-//!
-//! Escaping is deliberately *minimal*: hover text is read raw by agents as often
-//! as rendered, and `System\.String\.Join\(\)` is line noise. Only the
-//! characters that can open structure where they stand are escaped — the
-//! delimiters `` \ ` * _ [ ] < & | ~ `` everywhere, and the block markers
-//! (`#`, `>`, `+`, `-`, `=`, `1.`) only at the start of a line.
-//!
-//! Printing goes through [`normalize`] first. Some trees have no faithful
-//! Markdown spelling (`**` around text that starts with punctuation is not
-//! emphasis in CommonMark; two adjacent code spans read as one), so `normalize`
-//! rewrites them to the nearest tree that has one, keeping the text: whitespace
-//! runs collapse to one space, emphasis that cannot be spelled becomes plain
-//! text, adjacent code spans merge, empty blocks vanish. The round-trip property
-//! is stated over the normalised tree, and `normalize` is idempotent.
+//! [`to_markdown`] normalizes structures that Markdown can't represent directly, then
+//! escapes text where the reader could mistake it for formatting.
 
 /// A block-level element.
 #[derive(Debug, Clone, PartialEq, Eq)]

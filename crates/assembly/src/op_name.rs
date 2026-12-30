@@ -1,25 +1,12 @@
-//! F#'s operator-name mangling: the name FCS's name environment holds an
-//! operator under.
+//! Convert between the operators people write in F# and the names the compiler
+//! uses for lookup.
 //!
-//! FCS's parser never keeps an operator's spelling as the identifier: every
-//! operator ident — an infix use `a + b`, a parenthesised value `(+)`, a
-//! definition `let (+) a b = …` — carries `CompileOpName "+"` = `op_Addition`
-//! in `Ident.idText`, with the spelling kept only as trivia. So `+` and
-//! `op_Addition` are one name: `let (+) a b = a` is what `op_Addition 1 2`
-//! calls, and `let op_Addition a b = a` is what `1 + 2` calls. A resolver that
-//! keys a value by its spelling sees two names where F# sees one.
+//! For example, `let (+) a b = a` defines `op_Addition`. Both `1 + 2` and
+//! `op_Addition 1 2` refer to that definition. Use [`compile_op_name`] to look
+//! up `+` and [`operator_display_name`] to show `op_Addition` as `(+)`.
 //!
-//! A *prefix* application is the exception: FCS names the operator in `-x`
-//! `~-` (`op_UnaryNegation`), not `-`, so the name depends on the position, not
-//! only on the token. [`prefix_op_name`] is that position's name.
-//!
-//! Both directions are ports from `src/Compiler/SyntaxTree/PrettyNaming.fs`:
-//! [`compile_op_name`] of `CompileOpName`, restricted to operator spellings
-//! (FCS applies it only to operator tokens; on an identifier it is the
-//! identity, and on anything else, a keyword, it is never called, so this
-//! leaves every non-operator spelling alone rather than mangling it); and
-//! [`operator_display_name`] of `ConvertValLogicalNameToDisplayName`'s
-//! operator arm, the `(+)` a value's logical name `op_Addition` is shown as.
+//! For a prefix use such as `-x`, use [`prefix_op_name`]. The minus sign has a
+//! different name in `x - y`.
 
 use std::borrow::Cow;
 
@@ -118,10 +105,9 @@ fn op_char_name(c: char) -> Option<&'static str> {
         .find_map(|&(k, v)| (k == c).then_some(v))
 }
 
-/// The bytes of `OP_CHAR_TABLE`'s characters, as a set: bit `b` is set for
-/// each character whose code is `b`. Every one is ASCII (asserted here), so no
-/// byte of a multi-byte UTF-8 character is in the set, and a spelling's bytes
-/// are all in it exactly when its characters are all in the table.
+/// The ASCII characters in `OP_CHAR_TABLE`, with bit `b` set for byte `b`. A
+/// multibyte UTF-8 character has no ASCII bytes, so testing the bytes gives the
+/// same answer as testing characters.
 const OP_CHAR_BYTES: u128 = {
     let mut set = 0u128;
     let mut i = 0;
@@ -158,14 +144,13 @@ const _: () = {
     }
 };
 
-/// What a spelling is to `PrettyNaming.CompileOpName`.
+/// How F# compiles a spelling into a name.
 enum OpSpelling {
-    /// Not an operator: an identifier, a keyword, an active-pattern name.
+    /// An ordinary identifier, keyword or active pattern.
     NotOperator,
     /// An `OP_NAME_TABLE` entry, with its dedicated compiled name.
     Table(&'static str),
-    /// A non-empty run of operator characters, the space excluded, that is no
-    /// table entry: compiled character by character.
+    /// A custom operator. Compile each character separately.
     Custom,
 }
 
@@ -186,10 +171,8 @@ fn classify(spelling: &str) -> OpSpelling {
     }
 }
 
-/// Whether `spelling` is the range-step operator: two `..`s with one or more
-/// spaces between them (the table holds the one-space `.. ..`). F# reads its name from two `..` tokens whatever
-/// separates them, and a parser that keeps the name as one token spanning both
-/// spells it with the spaces the source has.
+/// Recognises the range-step operator with one or more spaces between its two
+/// `..` tokens. A parser may preserve the original spacing.
 fn is_spaced_range_step(spelling: &str) -> bool {
     spelling
         .strip_prefix("..")
@@ -197,20 +180,19 @@ fn is_spaced_range_step(spelling: &str) -> bool {
         .is_some_and(|gap| !gap.is_empty() && gap.bytes().all(|b| b == b' '))
 }
 
-/// Whether `spelling` is an operator: a table entry, or a non-empty run of
-/// operator characters (`PrettyNaming.IsOperatorDisplayName` on the core name,
-/// which excludes the space). An identifier, a keyword, and an active-pattern
-/// name (`|A|_|`, which has letters) are not.
+/// Returns whether F# treats this spelling as an operator name. Both `+` and a
+/// custom operator such as `>>=` qualify. Identifiers, keywords and active
+/// patterns such as `|A|_|` do not.
 pub fn is_operator_spelling(spelling: &str) -> bool {
     !matches!(classify(spelling), OpSpelling::NotOperator)
 }
 
-/// The name FCS's parser gives the operator spelled `spelling`
-/// (`PrettyNaming.CompileOpName`), or `spelling` itself when it is not an
-/// operator.
+/// Returns the name the F# compiler uses for an operator. Pass just the
+/// spelling, without parentheses. For example, `+` becomes `op_Addition`, `+.`
+/// becomes `op_PlusDot` and `>>=` becomes `op_GreaterGreaterEquals`. Other
+/// identifiers pass through unchanged.
 ///
-/// `+` is `op_Addition`; a custom operator spells each character, so `+.` is
-/// `op_PlusDot` and `>>=` is `op_GreaterGreaterEquals`.
+/// For an operator used before its operand, as in `-x`, use [`prefix_op_name`].
 pub fn compile_op_name(spelling: &str) -> Cow<'_, str> {
     match classify(spelling) {
         OpSpelling::NotOperator => Cow::Borrowed(spelling),
@@ -227,19 +209,16 @@ pub fn compile_op_name(spelling: &str) -> Cow<'_, str> {
     }
 }
 
-/// The name FCS's parser gives the operator of a *prefix* application whose
-/// token is spelled `spelling`.
+/// Returns the name to look up for a prefix operator. Pass the operator token
+/// alone. For example, pass `-` for `-x` to get `op_UnaryNegation`, the name of
+/// `(~-)`. In `!r` and `~~~n`, the operators keep the names of `(!)` and
+/// `(~~~)`.
 ///
-/// The grammar decides it by token class (`pars.fsy`'s `minusExpr`, `argExpr`
-/// and `atomicExpr` rules). A `!` or `~` operator (`PREFIX_OP`, through
-/// `mkSynPrefixPrim`) keeps its spelling, so `!r` uses `!` and `~~~n` uses
-/// `~~~` — the same names their definitions `( ! )` and `( ~~~ )` have. Every
-/// other prefix operator (`-`, `+`, `-.`, `+.`, `%`, `%%`, `?-`, through
-/// `mkSynPrefix`) is renamed `~` + its spelling, so `-x` uses `~-`
-/// (`op_UnaryNegation`), not the binary `-`. The token class is read past the
-/// lexer's `ignored_op_char`s (`.`, `$`, `?`), as `lex.fsl` reads it.
-/// `&`/`&&` prefixes are address-of expressions, never operator uses.
+/// Handle `&` and `&&` separately. In prefix position they take an address.
 pub fn prefix_op_name(spelling: &str) -> Cow<'_, str> {
+    // The F# lexer skips these leading characters when classifying a
+    // prefix operator. In pars.fsy, mkSynPrefixPrim keeps the spelling
+    // for ! and ~ operators. mkSynPrefix adds ~ for the others.
     let class = spelling.chars().find(|c| !matches!(c, '.' | '$' | '?'));
     if matches!(class, Some('!' | '~')) || !is_operator_spelling(spelling) {
         compile_op_name(spelling)
@@ -248,13 +227,10 @@ pub fn prefix_op_name(spelling: &str) -> Cow<'_, str> {
     }
 }
 
-/// The operator spelling a compiled name stands for
-/// (`ConvertValLogicalNameToDisplayNameCore`): a table name's operator, or a
-/// custom `op_*` name spelled back character by character. `None` when the
-/// name is not `op_*`, or does not decompile (`op_Implicit`).
-///
-/// Each step takes the first character name, in table order, that the rest
-/// of the name starts with, exactly as FCS's `decompileCustomOpName` does.
+/// Recovers the original operator spelling from a compiled name. For a custom
+/// operator, match the first character name in table order at each step, as in
+/// F#'s `decompileCustomOpName`. Returns `None` for names such as `op_Implicit`
+/// that have no operator spelling.
 fn decompile_op_name(logical: &str) -> Option<Cow<'static, str>> {
     if let Some(&(op, _)) = OP_NAME_TABLE.iter().find(|&&(_, c)| c == logical) {
         return Some(Cow::Borrowed(op));
@@ -271,11 +247,11 @@ fn decompile_op_name(logical: &str) -> Option<Cow<'static, str>> {
     (!out.is_empty()).then_some(Cow::Owned(out))
 }
 
-/// How FCS shows a value or member whose logical name is an operator's
-/// compiled name: `op_Addition` is `(+)`, and an operator that starts or ends
-/// with `*` (other than `*` itself) is spaced, `( ** )`, so it cannot open or
-/// close a comment. `None` for every other name, which renders as an ordinary
-/// identifier.
+/// Returns the parenthesised operator that F# displays for a compiled name,
+/// such as `(+)` for `op_Addition`. Operators such as `( ** )` need spaces to
+/// avoid starting or ending a comment. Multiplication alone displays as `(*)`.
+///
+/// Returns `None` when the name should be displayed as an ordinary identifier.
 pub fn operator_display_name(logical: &str) -> Option<String> {
     let op = decompile_op_name(logical)?;
     Some(if op != "*" && (op.starts_with('*') || op.ends_with('*')) {

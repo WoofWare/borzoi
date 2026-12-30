@@ -1,0 +1,23 @@
+[package]
+name = "borzoi-generator"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+borzoi-cst = { workspace = true, optional = true }
+borzoi-print-wire = { workspace = true, optional = true }
+borzoi-syntax-wire = { workspace = true, optional = true, features = ["write"] }
+wasmi = { workspace = true, optional = true }
+
+[features]
+# Hosts use `run` to answer requests and `Module` to run WebAssembly generators.
+# Generators can exchange messages without linking the parser or interpreter.
+host = ["dep:borzoi-cst", "dep:borzoi-print-wire", "dep:borzoi-syntax-wire", "dep:wasmi"]
+# Tests use `Module::step_within` to run a generator with a smaller fuel budget.
+test-support = []
+
+# The generator tests run in borzoi-cst's integration suite (tests/all/generator/).
+[lib]
+test = false
+doctest = false

@@ -126,11 +126,20 @@ differently:
   verdict, a tree, a stream) is a hard gate, and regenerating a manifest
   cannot bless it. A recovery heuristic that reaches valid input fails there,
   whatever the recovery manifests say.
-- **On broken input, losing a declaration FCS keeps is a regression.** A
-  change may not lose a declaration, or keep it as another kind, where `main`
-  keeps it. The FCS-graded recovery grids hold this through their base files
-  (`corpus_manifest::check_no_worse_than_base`), and a review finding of that
-  shape blocks a merge.
+- **On broken input, losing a declaration FCS keeps is a cost, recorded and
+  weighed.** FCS is the reference, and `main` is not: nobody depends on the
+  trees `main`'s parser gives. So a change may lose a declaration that `main`
+  keeps, or keep it as another kind, if it brings us closer to FCS on the
+  whole. That is shown by a random search, which edits real sources and the
+  grids' and compares FCS, `main` and the change: more of its cases must come
+  closer to FCS than move away. The pull request gives the counts, the
+  smallest source of each class that moves away, and the issue it is filed
+  under. In an FCS-graded recovery grid, each cell worse than its base file is
+  named in the grid's accepted list, with the reason and the issue
+  (`corpus_manifest::check_no_worse_than_base`), so that a loss nobody has
+  looked at still fails. A review finding of that shape is answered by
+  recording the class, not by blocking. One that shows a source FCS accepts
+  read worse is under the first rule, and blocks.
 - **On broken input, placement is pinned, not gated.** A declaration both
   parsers keep, but in different modules (FCS's error state closes a nested
   module body early, or doesn't), is a line in the grid's manifest and nothing
@@ -161,6 +170,24 @@ corpus manifest one line per file.
   file in twelve whose clean trees already agree with FCS. It grades one token
   deletion and one member deletion per file against FCS, and pins each case in
   `crates/cst/tests/manifests/recovery_sweep.txt`.
+- **`recovery_sweep::composed` and `recovery_sweep::random_edits`** hold sources
+  that nobody chose one by one to FCS, and to what the parser at the base file's
+  revision reads: a table of every kind of declaration after every other, random
+  programs made of declarations, members and expressions, and random damage to
+  valid files. Each difference from FCS is pinned in `composed_pairs.txt`,
+  `composed_programs.txt` and `random_edits_recovery.txt`, and those that make a
+  source worse must be in the base file beside it. We may panic on none of them.
+  - In code that FCS accepts, they grade the verdict and the tree. A source that
+    the base parser reads right must stay right, and one that it rejects may not
+    come to be accepted with the wrong tree.
+  - Outside the table, in any code, they grade which module-level declarations and
+    file headers FCS keeps that we lose or keep as another kind. One that we keep in
+    another module is recorded only. They do not look inside a declaration, and do
+    not report one that only we have.
+  - In code that FCS rejects, they grade a new accept.
+  - They do not see every change to code that FCS accepts and the base parser
+    misreads. One wrong tree that we accept can become another with no line moved,
+    and a program of the table that we reject can lose everything.
 
 ## Unfinished constructs
 
@@ -206,7 +233,8 @@ before each member or declaration a buffer may hold next, and pins every
 cell where a unit FCS keeps is lost (or a type keeps fewer members than
 FCS's) in `tests/manifests/unfinished_followers.txt`. Each must be a cell
 where `main`'s parser fails too (`unfinished_followers.base.txt`); most
-predate the ports. A cell worse than `main` is accepted only when the
+predate the ports. The grid itself accepts a cell worse than `main`, with no
+entry in an accepted list, only when the
 construct's finished twin (`abstract P: int` for a slot, `a * b` for `a *`,
 `when c ->` for a guardless `when`), before the same follower, loses a unit
 too: `main` then kept the declaration only because its recovery failed

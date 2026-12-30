@@ -134,8 +134,8 @@ The runner records whether `obj/project.assets.json` was missing or resolved.
 `AssemblyEnv` is built from — `SemanticState::reference_dlls_for_project`: the
 assets file's package and framework DLLs, each F# project reference's *built*
 output DLL (`bin/<config>/<tfm>/<TargetName>.dll`), and the C# sidecar's
-metadata DLLs (the runner opts into C# project references, which the LSP reads
-only for a host that sets `enableCSharpProjectReferences`). An unbuilt project reference is therefore absent from *both*
+metadata DLLs (the runner opts into C# project references, which the LSP offers
+no host yet, #2279). An unbuilt project reference is therefore absent from *both*
 sides: we under-resolve every use of the referenced project's types, and FCS
 answers FS0039 to each, so the project is skipped rather than compared.
 A `dotnet restore` alone cannot produce those outputs, which is why the CI
@@ -489,8 +489,11 @@ skip and coverage ratchets when treating the result as evidence.
 A skipped project contributes no evidence of correctness. Common skip reasons
 include:
 
-- uncertain MSBuild compile items or define constants, including the first
-  captured import/SDK/item/condition diagnostics that made them untrustworthy;
+- uncertain MSBuild compile items, including the first captured
+  import/SDK/item/condition diagnostics that made them untrustworthy;
+- a file whose `#if` asks about a symbol the define constants leave undecided,
+  naming both. A project whose files ask about none is compared: each has one
+  reading whatever the build defines, and the LSP serves it;
 - projects over `BORZOI_PROJECT_MAX_FILES`;
 - missing semantic project data;
 - an **uncacheable reference set** — a transient C# sidecar transport failure

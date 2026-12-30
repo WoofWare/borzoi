@@ -1,26 +1,26 @@
-//! Hostile requests on the wire to our own oracles ([`Kind::Wire`]).
+//! Vary JSON requests to an oracle ([`Kind::Wire`]).
 //!
-//! The oracles speak JSON lines: one request object on one line, one answer
-//! line back, matched by position. A request that is blank, spans lines, or
-//! is read differently by the two ends does more than fail: it shifts every
-//! later answer onto the wrong request. So both ends are subjects here: the
-//! Rust driver must refuse to send what the oracle would misread, and the
-//! oracle must refuse what it is sent wrongly, with an error on that
-//! request's own line.
+//! A batch oracle reads one request per line and returns one line per
+//! request. The driver pairs answers with requests in order. If it sends
+//! two requests in place of one, the next test could receive an answer
+//! to the previous test's request.
 //!
-//! [`mutations`] derives the hostile requests from a real one.
+//! Start with a valid request and use [`mutations`] to generate cases.
+//! Check that the driver refuses to send blank or multiline requests.
+//! For a malformed request that fits on one line, check that the oracle
+//! reports the error on the corresponding response line.
 
 use serde_json::Value;
 
 use super::{Alphabet, Dimension, Entry, Kind};
 
-/// The compact one-line JSON of `value`.
+/// Serialises a JSON value on one line without a line terminator.
 fn line(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("a JSON value serialises")
 }
 
-/// An object written by hand from `fields`, so that a key can occur twice.
-fn object_of(fields: &[(&str, &Value)]) -> Vec<u8> {
+/// Writes all fields in order, including duplicate keys.
+fn object_preserving_duplicate_keys(fields: &[(&str, &Value)]) -> Vec<u8> {
     let mut out = vec![b'{'];
     for (i, (key, value)) in fields.iter().enumerate() {
         if i > 0 {
@@ -34,9 +34,8 @@ fn object_of(fields: &[(&str, &Value)]) -> Vec<u8> {
     out
 }
 
-/// A value of another JSON type than `value`'s, as close to it as that
-/// allows: the text of a boolean or a number, a string wrapped in an array.
-fn of_another_type(value: &Value) -> Value {
+/// Changes the JSON type of a value. For example, `true` becomes `"true"`.
+fn change_json_type(value: &Value) -> Value {
     match value {
         Value::Null => Value::Bool(false),
         Value::Bool(b) => Value::String(b.to_string()),
@@ -47,13 +46,13 @@ fn of_another_type(value: &Value) -> Value {
     }
 }
 
-/// The hostile requests derived from `request`, each the bytes of what is
-/// sent in place of its one line (with no line terminator of its own).
+/// Generates variants of one request. Each entry contains the bytes to
+/// substitute for the request, without adding a line terminator. Some
+/// variants contain line breaks or invalid UTF-8.
 ///
 /// # Panics
 ///
-/// If `request` is not an object with at least one field: there is then no
-/// field to mistype, drop or repeat.
+/// Panics unless `request` is a JSON object with at least one field.
 pub fn mutations(request: &Value) -> Alphabet<Vec<u8>> {
     let object = request
         .as_object()
@@ -126,11 +125,11 @@ pub fn mutations(request: &Value) -> Alphabet<Vec<u8>> {
         let replaced = |new: &Value| {
             let mut all = fields.clone();
             all[i] = (key, new);
-            object_of(&all)
+            object_preserving_duplicate_keys(&all)
         };
         add(
             Dimension::WrongType,
-            replaced(&of_another_type(value)),
+            replaced(&change_json_type(value)),
             "a field of another JSON type",
         );
         if !value.is_null() {
@@ -145,23 +144,23 @@ pub fn mutations(request: &Value) -> Alphabet<Vec<u8>> {
         without.remove(i);
         add(
             Dimension::MissingField,
-            object_of(&without),
+            object_preserving_duplicate_keys(&without),
             "a field left out",
         );
 
-        let other = of_another_type(value);
+        let other = change_json_type(value);
         let mut first = vec![(*key, &other)];
         first.extend(fields.iter().copied());
         add(
             Dimension::DuplicateKey,
-            object_of(&first),
+            object_preserving_duplicate_keys(&first),
             "a key twice, the real value last",
         );
         let mut last = fields.clone();
         last.push((key, &other));
         add(
             Dimension::DuplicateKey,
-            object_of(&last),
+            object_preserving_duplicate_keys(&last),
             "a key twice, the real value first",
         );
 
@@ -180,7 +179,7 @@ pub fn mutations(request: &Value) -> Alphabet<Vec<u8>> {
             all[i] = (recased.as_str(), value);
             add(
                 Dimension::UnknownField,
-                object_of(&all),
+                object_preserving_duplicate_keys(&all),
                 "a known field's name in another case, which a case-insensitive reader takes for it",
             );
         }
@@ -190,7 +189,7 @@ pub fn mutations(request: &Value) -> Alphabet<Vec<u8>> {
     unknown.push(("borzoiUnknownField", &extra));
     add(
         Dimension::UnknownField,
-        object_of(&unknown),
+        object_preserving_duplicate_keys(&unknown),
         "a field no oracle knows",
     );
 
@@ -265,9 +264,9 @@ mod tests {
         mutations(&json!({"op": "x"}));
     }
 
-    /// Each mutation is what its dimension says, by a strict reader's lights.
+    /// Check the declared category of each mutation against a strict JSON reader.
     #[test]
-    fn each_mutation_is_what_its_dimension_says() {
+    fn a_strict_reader_confirms_the_mutation_category() {
         let request = request();
         let object = request.as_object().unwrap();
         for entry in mutations(&request).entries() {
@@ -339,7 +338,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "a JSON object with at least one field")]
-    fn a_request_that_is_no_object_is_refused() {
+    fn mutations_rejects_a_non_object_request() {
         mutations(&json!([1]));
     }
 }

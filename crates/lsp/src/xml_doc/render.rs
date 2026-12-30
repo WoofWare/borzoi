@@ -1,26 +1,15 @@
-//! Documentation trees to Markdown.
+//! Turn XML documentation into blocks of Markdown for hover text. [`render_member`]
+//! puts the summary first and groups parameters, return values, examples and other
+//! sections under headings. It keeps the contents of unknown tags and reports any
+//! fallback in [`RenderReport`].
 //!
-//! [`render_member`] turns one `<member>` element into [`Block`]s: the summary
-//! and any loose content first, then labelled sections in a fixed order (type
-//! parameters, parameters, returns, value, exceptions, permissions, remarks,
-//! examples, see-also), then any section tag this renderer does not know, under
-//! its own name. It is a total function over arbitrary element trees: every
-//! element either has a mapping here or falls back to its content, so nothing an
-//! author wrote is dropped except the handful of tags that are metadata rather
-//! than prose (`is_ignored`). Each fallback is recorded in the
-//! [`RenderReport`], which is what the shipped-file sweep censuses.
-//!
-//! `<inheritdoc>` and `<include>` are not resolved here: hover hands this the
-//! entry [`super::inherit`] expanded, so an `<inheritdoc>` that reaches the
-//! renderer is one that could not be expanded exactly (and `<include>` never
-//! can be). Where one appears, the rendering says so in place, and the report
-//! records it, so an incomplete documentation is never presented as a
-//! complete one.
+//! Expand inherited documentation before rendering. When `<inheritdoc>` or
+//! `<include>` remains, the reader sees where content was unavailable.
 
 use super::markdown::{Block, Inline, blank_label_text};
 use super::tree::{DocElement, DocNode};
 
-/// What rendering one tree had to fall back on.
+/// Which parts of an entry needed a fallback while rendering?
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RenderReport {
     /// Element names (lower-cased) with no mapping, rendered as their content —

@@ -1,114 +1,27 @@
-//! Offline package-closure resolver over a caller-supplied global packages root.
+//! Work out which packages a project needs for one target framework.
 //!
-//! This module is deliberately pure over process state: it never reads
-//! `$NUGET_PACKAGES`, `$HOME`, NuGet.config, feeds, or any other environment.
-//! The shell layer decides which cache root to use and passes it in.
+//! Start with the references from an evaluated project. Choose the entry
+//! point according to what the project uses.
 //!
-//! # The algorithm
+//! * For package references alone, call [`resolve_offline`].
+//! * To supply fallback frameworks or prune dependencies, call
+//!   [`resolve_offline_in`] with a [`TargetContext`].
+//! * For project references or central versions that also apply to
+//!   transitive dependencies, build a [`ProjectGraph`] and call [`resolve_graph`].
 //!
-//! This is NuGet's default dependency resolver, the .NET 10 SDK's
-//! `DependencyGraphResolver` (`NuGet.Commands`), which `dotnet restore` runs for
-//! a `PackageReference` project unless the `RestoreUseLegacyDependencyResolver`
-//! key selects the old walker. It is reimplemented pass for pass, with the
-//! packages folder standing in for every source restore would consult (see
-//! *What restore reads*):
+//! All three functions use the global packages folder you supply as the only
+//! source of packages. For example, suppose a project requests `Acme.IO` in
+//! the range `[1.0,2.0)`. If the folder contains only versions 1.1 and 1.2,
+//! the resolver picks 1.1. If a feed has version 1.0, an online restore
+//! could pick that version instead.
 //!
-//! 1. **Choosing** (`ResolveDependencyGraphItemsAsync`, `Engine::choose`).
-//!    An *item* is one dependency edge: a package name, a version range, and
-//!    the path of edges from the project down to the edge's parent, each edge
-//!    identified by its name and range (`RangeIndex`). Items are processed
-//!    breadth-first from the project's own references. The first item of a
-//!    name is *chosen*; a later item to a chosen name is skipped when the
-//!    chosen range is at least as high (by lower bound), *evicts* the chosen
-//!    item when it demands more, and at precisely the chosen range replaces
-//!    the chosen item with its own path unless the two paths share a prefix.
-//!    A direct package reference is never evicted. An eviction is keyed by the
-//!    evicted item's range, so every item at that range is skipped from then
-//!    on; it starts the whole pass over when a chosen item descends from the
-//!    evictee, and an evictee's own evictions go with it. An item skipped as
-//!    lower records the parent it came from as *eclipsed*, which from then on
-//!    protects the chosen item from demands below that parent.
-//!    `PrivateAssets="All"` suppressions aggregate down the subtree, a
-//!    transitive edge to a direct package reference is never enqueued, and an
-//!    edge to a name already chosen at that very range is not enqueued again.
-//! 2. **Flattening** (`CreateRestoreTargetGraphAsync`, `Engine::flatten`).
-//!    The chosen items are walked again, breadth-first by name, over every
-//!    dependency they declare: a dependency named like its parent or the
-//!    project, or whose range lies on the parent's path, is a cycle (NU1108);
-//!    a second visit to a name whose edge demands more than the chosen range
-//!    is a downgrade (NU1605, an error under the SDK's default
-//!    `WarningsAsErrors`) unless the chosen version satisfies it, a
-//!    suppression covers it, or an eclipsed parent does; a first visit whose
-//!    range the chosen version does not satisfy is a version conflict
-//!    (NU1107). Restore reports cycles before conflicts before downgrades, and
-//!    the decline here names the one it reports. The closure is the chosen
-//!    packages the flattening reaches.
-//!
-//! # Transitive pinning
-//!
-//! Under central package management with `CentralPackageTransitivePinningEnabled`
-//! ([`ProjectGraph::transitive_pinning`]), the choosing pass raises every
-//! transitive package edge whose name has a central version to that version's
-//! range, and gives the item the root's path, as though the root referenced
-//! it; a direct package reference keeps its own range. Every package item of
-//! a pinned name so carries one range, and is never evicted. A pinned item's
-//! own dependencies are walked whatever is suppressed above it, and the
-//! pinned item records each item found depending on its name (`Parents`).
-//! The flattening then changes in three ways: a downgrade of a pinned package
-//! is attributed to the first of its parents the demanding item descends
-//! from; a downgrade of a direct reference is not recorded at all; and a
-//! first visit whose edge demands more than the chosen range is a downgrade
-//! below the root. Downgrades of the first and third kind are `NU1109`, an
-//! error. A pin above an edge's upper bound is that edge's version conflict,
-//! which restore records but, with no other edge at the pinned range,
-//! never reports: the package leaves the graph, and restore succeeds without
-//! it. `dgspec_resolve_diff.rs` grades each of these against restore, and
-//! `resolver_diff.rs` sweeps pinned graphs.
-//!
-//! # What restore reads
-//!
-//! Restore starts a lookup of every edge it enqueues, chosen or not
-//! (`SourceRepositoryDependencyProvider.FindLibraryCoreAsync`): a range with
-//! an inclusive lower bound resolves to that very version when its folder is
-//! installed, and otherwise the range resolves to the lowest version
-//! satisfying it across the packages folder and the sources, a prerelease
-//! only where a bound of the range is one (`VersionRange.IsBetter`). With
-//! the packages folder its only source, every edge here resolves exactly so
-//! (`PackageCache::resolve`), the chosen ones included: an edge whose lower
-//! bound is not installed resolves to the next installed version, and one no
-//! installed version satisfies resolves to nothing, restore's *unresolved*
-//! item, which has no dependencies and fails the restore (NU1101) if it
-//! stays in the graph. Two installed versions that compare equal but are
-//! spelled apart (`1.0.0-0` and `1.0.0--0`) are told apart by the lower
-//! bound's spelling, and where no folder spells it restore keeps whichever
-//! it enumerated first, so the resolver declines. A version folder holding
-//! the `.nupkg.sha512` hash file but no `.nupkg.metadata` marker is
-//! installed to restore, which repairs it as it reads the package, and is
-//! unreadable here, so it declines too. Whether a source could answer
-//! differently is the caller's question: `dgspec::resolve::check_sources`
-//! declines on a source holding a package restore looks up past the packages
-//! folder. Every version an edge resolves to is listed in
-//! [`ResolvedPackageClosure::examined`], since restore reads its metadata as
-//! the edge is enqueued; a chosen item is read in full, and declines on
-//! anything unreadable, because its dependencies drive the walk.
-//!
-//! # Correctness envelope
-//!
-//! Floating ranges decline: their answer lives in feed state we cannot see,
-//! and NuGet compares them by release prefix. A dependency without a range,
-//! and a package depending on a project of the graph, decline as shapes the
-//! model does not hold. Everything else is the engine's own verdict: a closure
-//! is the one the default engine writes, and a decline that names a restore
-//! failure (a cycle, a version conflict, a downgrade) is one the default engine
-//! reports. `tests/all/resolver_diff.rs` holds both to a real restore under
-//! that engine, and `dgspec_resolve_diff.rs` holds project graphs to it. The
-//! legacy engine's verdicts are recorded there, not modelled: it walks a losing
-//! version's subtree before rejecting it and can fail on what it finds (a
-//! cycle below a rejected version, cousin conflicts its conflict pass cannot
-//! settle), and it adjudicates a potential downgrade against its ancestors'
-//! edges where the default engine adjudicates against what it chose.
-//! Dependency-level `include`/`exclude` asset filters decide which assets flow,
-//! not which packages are in the graph, and are ignored.
+//! The result gives the packages the .NET 10 SDK's default NuGet resolver
+//! would select under these assumptions. The legacy resolver can make
+//! different choices. A successful result alone doesn't tell you that
+//! restore will succeed. For example, these functions don't check your
+//! configured sources or which assemblies the compiler can use. If you
+//! have a NuGet dependency graph spec, [`crate::dgspec::resolve_dgspec`]
+//! checks additional restore inputs.
 
 use crate::{
     InstalledPackage, NuGetFramework, NuGetVersion, PackageCacheError, PackageId, PackageIdentity,
@@ -122,16 +35,13 @@ use std::fmt;
 use std::path::Path;
 use std::rc::Rc;
 
-/// The engine processes one item per dependency edge, and a package reached by
-/// several cousin paths at one range is chosen again for each (its children
-/// enqueued again each time), so a diamond-heavy graph grows the queue
-/// exponentially; NuGet has the same exposure. The number of items enqueued,
-/// across every pass, is bounded, and a graph past the bound declines rather
-/// than hangs. Real closures are orders of magnitude below it.
+/// Limit the total number of requests across all attempts to resolve a
+/// graph. A chain of diamonds can double the number of paths at each step,
+/// even though each step adds just three packages.
 const MAX_ITEMS: usize = 200_000;
 
-/// One direct package input after the caller has evaluated project files,
-/// Central Package Management, and package-reference metadata.
+/// A package the project references directly. Supply the version range
+/// after evaluating the project and any central package versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectPackageRequirement {
     pub id: PackageId,
@@ -139,39 +49,44 @@ pub struct DirectPackageRequirement {
 }
 
 impl DirectPackageRequirement {
+    /// Request `id` at a version in `range`.
     pub fn new(id: PackageId, range: VersionRange) -> DirectPackageRequirement {
         DirectPackageRequirement { id, range }
     }
 }
 
-/// What an edge a project declares names.
+/// Which kind of reference the project declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeTarget {
-    /// A package (`PackageReference`).
+    /// A `PackageReference` to a NuGet package.
     Package,
-    /// A project of the graph (`ProjectReference`), by its name.
+    /// A `ProjectReference` to another project.
     Project,
 }
 
-/// One edge a project declares, in the spec's order: a package reference, or
-/// a project reference to a [`ProjectNode`] of the graph.
+/// One reference from a project to a package or another project.
 #[derive(Debug, Clone)]
 pub struct ProjectEdge {
+    /// The package ID or the referenced project's name.
     pub id: PackageId,
-    /// For a project reference, `[version, )` of the referenced project.
+    /// The requested package range. For a project reference, use a range
+    /// starting at the referenced project's version with no upper bound,
+    /// for example `[1.0,)`.
     pub range: VersionRange,
+    /// Whether `id` names a package or a project.
     pub target: EdgeTarget,
-    /// Whether the edge's assets stop at the project (`PrivateAssets="All"`,
-    /// or the project's own prune list covers it): NuGet's
-    /// `SuppressParent == All`. A referenced project's such edge is left out
-    /// of the walk, and the name stays suppressed throughout its subtree; the
-    /// root project's edges are walked whatever this says, and the flag then
-    /// only exempts the edge from the downgrade and conflict checks.
+    /// Set this when the dependency's assets are private to the declaring
+    /// project (`PrivateAssets="All"`) or its own prune list covers the dependency.
+    ///
+    /// For example, if an app references a library and the library marks a
+    /// test package as private, the app doesn't inherit that dependency.
+    /// The resolver still follows the root project's own private references,
+    /// but skips downgrade and conflict checks for those references.
     pub suppressed: bool,
 }
 
 impl ProjectEdge {
-    /// A package reference restore walks.
+    /// Create a package reference whose assets can flow to other projects.
     pub fn package(id: PackageId, range: VersionRange) -> ProjectEdge {
         ProjectEdge {
             id,
@@ -182,51 +97,52 @@ impl ProjectEdge {
     }
 }
 
-/// A referenced project as a node of the graph, for one target framework of
-/// the root: NuGet walks the framework of the project nearest the root's,
-/// whose edges these are.
+/// A project that the root project references directly or indirectly.
+///
+/// If the referenced project targets several frameworks, use the references
+/// for the framework nearest to the root project's target framework.
 #[derive(Debug, Clone)]
 pub struct ProjectNode {
-    /// The project's name (its `projectName`), which is its id in the graph.
+    /// The project's `projectName` in the NuGet spec.
     pub name: PackageId,
-    /// The project's package version, which a reference's range `[version, )`
-    /// settles on.
+    /// The project's package version.
     pub version: NuGetVersion,
+    /// The project's references in the order they appear in the spec.
     pub edges: Vec<ProjectEdge>,
 }
 
-/// The graph a project's target framework resolves: the root's own edges and
-/// every project a chain of references from it reaches.
+/// The projects and package references needed to resolve one target
+/// framework of the root project.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectGraph {
-    /// The root project's name, when it is a package id: a dependency of that
-    /// name anywhere in the graph is a cycle to the root (`NU1108`) if the
-    /// flattening reaches it. A root named outside the package id vocabulary
-    /// is `None`, since no edge can carry such a name.
+    /// The root project's name, or `None` if it isn't a valid package ID.
+    /// The resolver uses the name to detect dependencies that lead back
+    /// to the root (`NU1108`).
     pub root: Option<PackageId>,
-    /// The root project's edges.
+    /// The root project's references in the order they appear in the spec.
     pub direct: Vec<ProjectEdge>,
-    /// The referenced projects, each named once.
+    /// Every project reachable from this target framework, each listed once.
     pub projects: Vec<ProjectNode>,
-    /// The names of the projects restore knows besides these (the spec's
-    /// other projects, which another framework of the root references).
-    /// NuGet binds a package edge of such a name to the project, whether or
-    /// not this framework's graph reaches it, so no package edge may carry
-    /// one here either.
+    /// Names of projects that only other target frameworks reference.
+    /// NuGet reserves these names across the entire spec. A package with
+    /// one of these names can be mistaken for a project, so the resolver
+    /// declines to resolve it.
     pub other_projects: Vec<PackageId>,
-    /// Central package management's transitive pinning, when the root
-    /// project enables it (`CentralPackageTransitivePinningEnabled` under
-    /// central package management): the root's central version of each
-    /// package, for this framework. `None` when pinning is off.
+    /// Set this to `Some` with the root project's central package versions
+    /// for this framework if `CentralPackageTransitivePinningEnabled` is on.
+    /// Use `None` when it's off. Even an empty map changes which downgrades
+    /// NuGet reports.
     ///
-    /// Restore raises every transitive package edge to a package with a
-    /// central version to that version, and walks it as though the root
-    /// referenced it: see *Transitive pinning* in the module docs.
+    /// For example, an app may reference a library that depends on `Acme.IO`
+    /// 1.0 or later. If the app pins `Acme.IO` to 2.0, NuGet uses the central
+    /// range as if the app referenced `Acme.IO` directly. An explicit reference
+    /// in the app keeps its own range.
     pub transitive_pinning: Option<BTreeMap<PackageId, VersionRange>>,
 }
 
 impl ProjectGraph {
-    /// The root's package references alone.
+    /// Build a graph for a project with package references alone and
+    /// transitive pinning disabled.
     pub fn of_packages(direct: &[DirectPackageRequirement]) -> ProjectGraph {
         ProjectGraph {
             root: None,
@@ -246,19 +162,17 @@ impl ProjectGraph {
         self.projects.iter().find(|project| &project.name == id)
     }
 
-    fn is_project(&self, id: &PackageId) -> bool {
+    fn is_project_in_this_framework(&self, id: &PackageId) -> bool {
         self.project(id).is_some()
     }
 
-    /// Whether `id` names a referenced project restore knows: one of the
-    /// graph, or one of the spec's others. No package edge may carry such a
-    /// name. (The root's own name is not one: a dependency carrying it is a
-    /// cycle, which the engine reports.)
-    fn names_a_project(&self, id: &PackageId) -> bool {
-        self.is_project(id) || self.other_projects.contains(id)
+    /// Does `id` name a referenced project in any target framework?
+    /// The root's own name is checked separately when detecting cycles.
+    fn is_project_in_any_framework(&self, id: &PackageId) -> bool {
+        self.is_project_in_this_framework(id) || self.other_projects.contains(id)
     }
 
-    /// Every package edge of the graph, the root's and each project's.
+    /// All package references declared by the root and its referenced projects.
     pub(crate) fn package_edges(&self) -> impl Iterator<Item = (&PackageId, &VersionRange)> {
         self.direct
             .iter()
@@ -267,14 +181,10 @@ impl ProjectGraph {
             .map(|edge| (&edge.id, &edge.range))
     }
 
-    /// The shapes the engine cannot model, checked before it: a project named
-    /// twice, a project reference to no project of the graph, a package
-    /// reference named like a referenced project (NuGet lets a project
-    /// override a same-named package in the same list, and otherwise chooses
-    /// between them by type-constraint rules this does not model), and a
-    /// floating central version, on which restore fails (`NU1011`) whether or
-    /// not any edge is pinned to it.
+    /// Check for ambiguous names, missing projects and floating central versions.
     fn check(&self) -> Result<(), ResolveDecline> {
+        // NuGet rejects a floating central version (NU1011) even if no
+        // dependency uses it.
         if let Some((id, range)) = self
             .transitive_pinning
             .iter()
@@ -301,13 +211,17 @@ impl ProjectGraph {
         for edge in edges {
             match edge.target {
                 EdgeTarget::Project
-                    if !self.is_project(&edge.id) && self.root.as_ref() != Some(&edge.id) =>
+                    if !self.is_project_in_this_framework(&edge.id)
+                        && self.root.as_ref() != Some(&edge.id) =>
                 {
                     return Err(ResolveDecline::UnknownProject {
                         name: edge.id.clone(),
                     });
                 }
-                EdgeTarget::Package if self.names_a_project(&edge.id) => {
+                // NuGet can prefer a project over a package with the same
+                // name. Its choice depends on the reference types allowed
+                // by each dependency, which we don't model here.
+                EdgeTarget::Package if self.is_project_in_any_framework(&edge.id) => {
                     return Err(ResolveDecline::DependencyNamesAProject {
                         package: None,
                         project: edge.id.clone(),
@@ -320,117 +234,112 @@ impl ProjectGraph {
     }
 }
 
-/// A package selected into the resolved closure.
+/// A package the project needs and where to find it on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPackage {
     pub identity: PackageIdentity,
     pub paths: PackagePaths,
 }
 
-/// A package of the final graph as restore records it (`ResolvedDependencyKey`,
-/// made when the flattening first meets the package): the range of the item
-/// chosen for it, which is the edge that chose it, and the version it
-/// resolved to. Restore judges its lower-bound warnings on these (`NU1602`, a
-/// range without an inclusive lower bound; `NU1603`, a lower bound that is not
-/// installed, so the package resolved above it).
+/// The version NuGet selected for a package and the request that led
+/// to that choice. Compare the two to check for a missing inclusive
+/// lower bound (`NU1602`) or a requested minimum that wasn't installed
+/// (`NU1603`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedDependency {
     pub id: PackageId,
-    /// The chosen item's range.
+    /// The range of the request that determined the selected version.
     pub range: VersionRange,
+    /// The installed version that satisfied the request.
     pub version: NuGetVersion,
 }
 
-/// The resolved package closure, sorted by package id for deterministic output.
+/// The packages selected for one target framework, including transitive
+/// dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPackageClosure {
+    /// The selected packages, sorted by package ID.
     pub packages: Vec<ResolvedPackage>,
-    /// Each package of the closure as restore records it, in the order the
-    /// flattening first met them.
+    /// The winning version request for each selected package, in the order
+    /// NuGet first encounters the packages in the final graph.
     pub resolved_dependencies: Vec<ResolvedDependency>,
-    /// Every installed version restore reads while resolving this closure,
-    /// sorted: for every edge the engine enqueues, in every pass, the
-    /// installed version the edge resolves to (the lowest satisfying it, a
-    /// prerelease only where a bound of the range is one), where there is
-    /// one. Restore reads a package's metadata as it enqueues the edge,
-    /// whether or not the edge's package is already chosen and whether or not
-    /// the item is ever dequeued, so a caller that must know restore accepts
-    /// every package it reads checks these.
+    /// All installed versions NuGet would inspect, sorted by package ID and
+    /// version folder name. Use this list to check that NuGet can read the
+    /// metadata of every package it encounters.
+    ///
+    /// For example, two libraries might request different versions of the
+    /// same package. NuGet can read both versions' metadata even though
+    /// only one version ends up in [`Self::packages`].
     pub examined: Vec<PackageIdentity>,
 }
 
-/// Why the offline resolver declined to produce a closure.
+/// Why the resolver couldn't give a package list. Some cases identify
+/// errors NuGet would report. Others mean an actual restore is needed
+/// to find out what NuGet would do.
 #[derive(Debug)]
 pub enum ResolveDecline {
-    UnsupportedProjectFramework {
-        framework: NuGetFramework,
-    },
-    /// An edge of the graph floats. A float resolves against feed state we
-    /// cannot see, and NuGet compares it by its release prefix.
+    /// The resolver doesn't support the target or a fallback framework.
+    UnsupportedProjectFramework { framework: NuGetFramework },
+    /// The requested version floats (for example, `1.*`). Choosing a
+    /// version can depend on the contents of a feed.
     FloatingRange {
         id: PackageId,
         range: Box<VersionRange>,
     },
-    /// A package the engine chose could not be read, a version folder restore
-    /// treats as installed is not committed
-    /// ([`PackageReadError::HashOnly`]), or a package no installed version
-    /// satisfies stayed in the graph (restore fails on it, `NU1101`).
+    /// A required package is missing or unreadable. This also includes
+    /// older installations that NuGet would need to repair before use
+    /// ([`PackageReadError::HashOnly`]).
     PackageRead {
         identity: PackageIdentity,
         source: Box<PackageReadError>,
     },
-    /// Two or more installed versions of `id` compare equal, none is the
-    /// range's inclusive lower bound by spelling, and the range resolves to
-    /// one of them: restore keeps whichever the folder enumerated first.
+    /// Several installed versions tie for the best match. For example,
+    /// `1.0.0-0` and `1.0.0--0` compare equal. If the lower bound doesn't
+    /// pick out one of them, NuGet's choice depends on directory order.
     EquivalentVersions {
         id: PackageId,
         range: Box<VersionRange>,
         versions: Vec<NuGetVersion>,
     },
-    /// Restore fails with NU1107: the first edge its flattening meets for a
-    /// package does not accept the version the engine chose.
+    /// The selected version violates a dependency's range and NuGet
+    /// reports a version conflict (`NU1107`).
     VersionConflict {
         id: PackageId,
         selected: Box<NuGetVersion>,
         range: Box<VersionRange>,
     },
-    /// Restore fails with NU1605: an edge demands more than the version the
-    /// engine chose for the package, which a nearer edge settled. Under
-    /// transitive pinning, a downgrade below a pinned package, or one found
-    /// at a first visit, is `NU1109` instead (`central`), an error whatever
-    /// the warning policy.
+    /// NuGet selected a version below another dependency's minimum.
+    /// For example, a project can reference version 1.0 directly while
+    /// a library it uses requires 2.0.
+    ///
+    /// A central downgrade (`central`) is an error (`NU1109`). Other
+    /// downgrades produce `NU1605`, which the SDK treats as an error
+    /// by default.
     Downgrade {
         id: PackageId,
         selected: Box<NuGetVersion>,
         required: Box<VersionRange>,
         central: bool,
     },
+    /// A package declares a dependency without a version range.
     DependencyWithoutRange {
         package: PackageIdentity,
         dependency: PackageId,
     },
-    /// Restore fails with NU1108: a dependency names its own parent, the root
-    /// project, or a package on the path that reached its parent.
-    DependencyCycle {
-        cycle: Vec<PackageId>,
-    },
-    /// The engine enqueued more items than the resolver's bound. A diamond-heavy
-    /// graph can grow the queue exponentially — NuGet has the same exposure —
-    /// so it is bounded, and declines rather than hangs.
+    /// A chain of dependencies leads back to the root project or to a
+    /// dependency already in that chain (`NU1108`).
+    DependencyCycle { cycle: Vec<PackageId> },
+    /// The resolver reached its work limit. Even a small graph can have
+    /// many different paths to the same package.
     GraphTooLarge,
-    /// Two projects of the graph share a name (ignoring case), which is a
-    /// project's identity in NuGet's graph.
-    DuplicateProjectName {
-        name: PackageId,
-    },
-    /// A project reference names a project the graph does not hold. Restore
-    /// fails on it (`NU1105`).
-    UnknownProject {
-        name: PackageId,
-    },
-    /// A package reference, or a dependency of `package` (a package of the
-    /// graph), names a referenced project. NuGet chooses a project over a
-    /// package by type-constraint rules this does not model.
+    /// Two referenced projects have the same name, ignoring case.
+    DuplicateProjectName { name: PackageId },
+    /// A project reference names a project missing from the graph (`NU1105`).
+    UnknownProject { name: PackageId },
+    /// A package ID matches a referenced project's name. The resolver
+    /// can't tell which one NuGet would use. `package` identifies the
+    /// package declaring the dependency, or is `None` for a project's
+    /// own package reference.
     DependencyNamesAProject {
         package: Option<PackageIdentity>,
         project: PackageId,
@@ -443,7 +352,7 @@ impl fmt::Display for ResolveDecline {
             ResolveDecline::UnsupportedProjectFramework { framework } => {
                 write!(
                     f,
-                    "target framework {:?} is outside the offline resolver project framework envelope",
+                    "the offline resolver does not support target framework {:?}",
                     framework.short_folder_name()
                 )
             }
@@ -477,8 +386,8 @@ impl fmt::Display for ResolveDecline {
                 let code = if *central { "NU1109" } else { "NU1605" };
                 write!(
                     f,
-                    "package {id} is held at {selected} by a nearer dependency, below the \
-                     {required} a deeper one needs (restore fails with {code})"
+                    "NuGet selected {id} {selected}, but another dependency requires \
+                     {required} (package downgrade, {code})"
                 )
             }
             ResolveDecline::EquivalentVersions {
@@ -493,9 +402,8 @@ impl fmt::Display for ResolveDecline {
                     .join(", ");
                 write!(
                     f,
-                    "the installed versions {versions} of package {id} compare equal, and which \
-                     of them restore resolves {range} to depends on the folder's enumeration \
-                     order"
+                    "installed versions {versions} of {id} tie for {range}. \
+                     NuGet picks whichever version it finds first"
                 )
             }
             ResolveDecline::DependencyWithoutRange {
@@ -520,27 +428,26 @@ impl fmt::Display for ResolveDecline {
                 )
             }
             ResolveDecline::GraphTooLarge => {
-                f.write_str("dependency graph grew past the resolver's bounds")
+                f.write_str("too many dependencies to resolve within the work limit")
             }
             ResolveDecline::DuplicateProjectName { name } => {
-                write!(f, "two projects of the graph are named {name}")
+                write!(f, "two referenced projects are named {name}")
             }
             ResolveDecline::UnknownProject { name } => {
                 write!(
                     f,
-                    "a project reference names {name}, which the graph does not hold (restore \
-                     fails with NU1105)"
+                    "referenced project {name} is missing from the graph (NU1105)"
                 )
             }
             ResolveDecline::DependencyNamesAProject { package, project } => match package {
                 Some(package) => write!(
                     f,
-                    "package {} {} depends on {project}, the name of a project of the graph",
+                    "package {} {} depends on {project}, which is also a referenced project",
                     package.id, package.version
                 ),
                 None => write!(
                     f,
-                    "a package reference names {project}, the name of a project of the graph"
+                    "package {project} has the same name as a referenced project"
                 ),
             },
         }
@@ -556,10 +463,16 @@ impl Error for ResolveDecline {
     }
 }
 
-/// Resolve an offline package closure from direct requirements.
+/// Resolve the project's package references and their dependencies using
+/// only the packages installed under `global_packages_root`.
 ///
-/// `global_packages_root` is an explicit caller-supplied root. The resolver
-/// never discovers it from environment variables or config files.
+/// Supply the folder containing the package ID directories, such as
+/// `~/.nuget/packages` with `~` expanded. The resolver never reads
+/// environment variables or NuGet configuration to find this folder.
+///
+/// This assumes no fallback frameworks, pruning, project references or
+/// transitive pinning. See [`resolve_offline_in`] and [`resolve_graph`]
+/// for projects using those features.
 pub fn resolve_offline(
     global_packages_root: &Path,
     target_framework: &NuGetFramework,
@@ -573,32 +486,27 @@ pub fn resolve_offline(
     )
 }
 
-/// What a project's target framework carries, beyond its direct requirements,
-/// that decides which dependencies each package contributes.
+/// Settings that affect which dependencies a package contributes to a
+/// project. The default uses no fallback frameworks and prunes nothing.
 #[derive(Debug, Clone, Default)]
 pub struct TargetContext {
-    /// The asset-target fallback list (the SDK's `AssetTargetFallback`,
-    /// `net461` to `net481` on every modern project). A package with no
-    /// dependency group the project's own framework can consume contributes the
-    /// nearest group for the first fallback framework that has one: NuGet's
-    /// `NuGetFrameworkUtility.GetNearest` over an `AssetTargetFallbackFramework`.
-    /// A package with a group for the framework itself never looks at the
-    /// fallbacks, even when that group is empty.
+    /// Frameworks to try in order (`AssetTargetFallback`) if a package has
+    /// no compatible dependency group for the project's target framework.
+    /// NuGet picks the nearest group for the first framework that works.
+    /// An empty group still counts as a match and stops the search.
     pub asset_target_fallback: Vec<NuGetFramework>,
-    /// The packages to prune (the spec's `packagesToPrune`), each as its id and
-    /// the upper bound of its range. Restore drops a dependency a package
-    /// declares on a pruned id when the dependency's range accepts that upper
-    /// bound, before it walks the graph; the prune range's lower bound and the
-    /// inclusivity of its upper bound play no part. A project's direct
-    /// references are never pruned. This is graded against the default restore
-    /// engine (`dgspec_resolve_diff.rs`), the one a dependency-graph spec
-    /// can select.
+    /// For each package in `packagesToPrune`, supply its ID and the upper
+    /// bound of its version range. NuGet checks whether the dependency
+    /// accepts that version. The prune range's lower bound and whether it
+    /// includes its upper bound make no difference.
     pub prune: Vec<(PackageId, NuGetVersion)>,
 }
 
 impl TargetContext {
-    /// The dependencies a package contributes for `framework`: its selected
-    /// dependency group, through the fallback list, less the pruned ones.
+    /// Return the dependencies of this package for `framework` after trying
+    /// fallback frameworks and removing pruned dependencies.
+    ///
+    /// The list is empty if no group matches or no dependencies remain.
     pub fn dependencies(
         &self,
         nuspec: &crate::PackageNuspec,
@@ -617,7 +525,7 @@ impl TargetContext {
             .unwrap_or_default()
     }
 
-    /// Whether restore prunes `dependency`.
+    /// Should NuGet remove this dependency from its package's dependency list?
     fn prunes(&self, dependency: &crate::PackageDependency) -> bool {
         dependency
             .version_range
@@ -625,11 +533,23 @@ impl TargetContext {
             .is_some_and(|range| self.covers(&dependency.id, range))
     }
 
-    /// Whether the prune list covers a dependency on `id` with `range`: an
-    /// entry for `id` whose upper bound the range accepts. Restore prunes a
-    /// transitive dependency it covers, and may warn (`NU1510`) about a direct
-    /// one, which it keeps. A floating range is never covered here, so the
-    /// resolver's own decline on it stands.
+    /// Does the prune list contain a version of `id` that `range` accepts?
+    ///
+    /// NuGet removes a matching transitive dependency. It keeps a matching
+    /// direct reference and may issue `NU1510`. Floating ranges always
+    /// return `false` so the resolver can flag them as unsupported.
+    ///
+    /// ```
+    /// use borzoi_nuget::{NuGetVersion, PackageId, TargetContext, VersionRange};
+    ///
+    /// let id = PackageId::parse("Acme.IO").unwrap();
+    /// let context = TargetContext {
+    ///     prune: vec![(id.clone(), NuGetVersion::parse("2.0").unwrap())],
+    ///     ..TargetContext::default()
+    /// };
+    /// assert!(context.covers(&id, &VersionRange::parse("[1.0,3.0)").unwrap()));
+    /// assert!(!context.covers(&id, &VersionRange::parse("[1.0]").unwrap()));
+    /// ```
     pub fn covers(&self, id: &PackageId, range: &VersionRange) -> bool {
         !range.is_floating()
             && self
@@ -639,7 +559,9 @@ impl TargetContext {
     }
 }
 
-/// [`resolve_offline`] for a project whose target framework carries `context`.
+/// Resolve package references as in [`resolve_offline`], with the project's
+/// fallback frameworks and prune list. The project's direct references
+/// are always kept.
 pub fn resolve_offline_in(
     global_packages_root: &Path,
     target_framework: &NuGetFramework,
@@ -654,14 +576,15 @@ pub fn resolve_offline_in(
     )
 }
 
-/// [`resolve_offline_in`] for a project with project references: the closure
-/// of `graph`, whose referenced projects are nodes of the walk.
+/// Resolve packages for a project and all its referenced projects using
+/// only the packages installed under `global_packages_root`.
 ///
-/// A referenced project is walked as NuGet walks it: its edges for the
-/// framework the caller selected, less the suppressed ones
-/// ([`ProjectEdge::suppressed`]) and the package edges the root's prune list
-/// covers; a project reference settles on the referenced project's version.
-/// The closure holds packages only.
+/// Supply each [`ProjectNode`] with its references for the framework
+/// nearest to `target_framework`. The resolver skips [suppressed
+/// references](ProjectEdge::suppressed) in those projects and applies
+/// the root project's prune list to their package references. The result
+/// includes the packages required by the projects. The projects themselves
+/// don't appear in the package list.
 pub fn resolve_graph(
     global_packages_root: &Path,
     target_framework: &NuGetFramework,
@@ -1037,7 +960,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn name(&mut self, id: &PackageId) -> NameIndex {
+    fn intern_name(&mut self, id: &PackageId) -> NameIndex {
         if let Some(index) = self.name_indices.get(id) {
             return *index;
         }
@@ -1064,13 +987,13 @@ impl<'a> Engine<'a> {
                 range: Box::new(range),
             });
         }
-        if constraint.allows_package() && self.graph.names_a_project(&id) {
+        if constraint.allows_package() && self.graph.is_project_in_any_framework(&id) {
             return Err(ResolveDecline::DependencyNamesAProject {
                 package: package.cloned(),
                 project: id,
             });
         }
-        let name = self.name(&id);
+        let name = self.intern_name(&id);
         let key = RangeKey::of(&range);
         let range_index = match self.range_indices.get(&(name, key.clone())) {
             Some(index) => *index,
@@ -1217,9 +1140,10 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// Queue `item`, starting its read: the version its edge resolves to
-    /// among the installed ones joins the examined set.
+    /// Queue a request and record the installed version NuGet would inspect.
     fn enqueue(&mut self, queue: &mut VecDeque<Item>, item: Item) -> Result<(), ResolveDecline> {
+        // NuGet starts a lookup as soon as it queues a request. A later
+        // decision to discard it doesn't undo that metadata read.
         self.enqueued += 1;
         if self.enqueued > MAX_ITEMS {
             return Err(ResolveDecline::GraphTooLarge);
@@ -1238,8 +1162,13 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// `ResolveDependencyGraphItemsAsync`: the chosen item of every name.
+    /// Choose a request for each name in the graph.
     fn choose(&mut self) -> Result<BTreeMap<NameIndex, Chosen>, ResolveDecline> {
+        // Follow NuGet's ResolveDependencyGraphItemsAsync breadth first.
+        // A higher minimum can displace a previous choice unless the root
+        // references that package directly. If any choice already depends
+        // on the displaced one, restart the pass. The evictions tell us
+        // which requests to skip when replaying it.
         let mut evictions: BTreeMap<RangeIndex, Eviction> = BTreeMap::new();
         'pass: loop {
             let mut queue: VecDeque<Item> = VecDeque::new();
@@ -1446,9 +1375,11 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// `CreateRestoreTargetGraphAsync`: walk the chosen items' dependencies
-    /// for cycles, conflicts and downgrades, and return what the walk reaches.
+    /// Check for cycles, conflicts and downgrades, then return the packages
+    /// reachable from the root through the selected dependencies.
     fn flatten(&self, chosen: &BTreeMap<NameIndex, Chosen>) -> Result<Flattened, ResolveDecline> {
+        // Like CreateRestoreTargetGraphAsync, visit each name once but
+        // check every request, including requests from a second parent.
         let pinning = self.graph.transitive_pinning.is_some();
         let mut visited: BTreeSet<NameIndex> = BTreeSet::new();
         // `nodesById`: the range indices a node was created for.
@@ -1632,6 +1563,11 @@ impl<'a> Engine<'a> {
         if let Some(cycle) = cycle {
             return Err(ResolveDecline::DependencyCycle { cycle });
         }
+        // NuGet reports cycles before conflicts and conflicts before
+        // downgrades. Only report conflicts for ranges still in the graph.
+        // For example, a central pin above a dependency's upper bound can
+        // leave no request at the pinned range. NuGet then omits that
+        // package and doesn't report the conflict.
         for (index, (id, selected, range)) in &conflicts {
             if nodes.contains(index) {
                 return Err(ResolveDecline::VersionConflict {
@@ -1886,22 +1822,19 @@ impl<'a> PackageCache<'a> {
         Ok(&self.installed[id])
     }
 
-    /// The version restore's lookup resolves an edge to with the packages
-    /// folder its only source (`SourceRepositoryDependencyProvider.
-    /// FindLibraryCoreAsync`): the range's inclusive lower bound itself when
-    /// its canonical folder is installed (`DoesPackageExistAsync`, whether or
-    /// not the bound satisfies the range; on a case-insensitive file system
-    /// that path reaches a folder spelled in another case), and otherwise the
-    /// lowest installed version satisfying the range, a prerelease only where
-    /// a bound of the range is one (`VersionRange.IsBetter`); `None` where
-    /// there is none. Installed versions that compare equal are one folder
-    /// each, spelled apart; restore's best match keeps whichever it enumerated
-    /// first, so a tie declines.
+    /// Return the installed version NuGet would use for this request, or
+    /// `None` if the cache has no matching version.
     fn resolve(
         &mut self,
         id: &PackageId,
         range: &VersionRange,
     ) -> Result<Option<NuGetVersion>, ResolveDecline> {
+        // SourceRepositoryDependencyProvider.FindLibraryCoreAsync first
+        // looks for the inclusive lower bound by its canonical folder
+        // name. Even versions with equal precedence can have distinct
+        // folders, so which one we check here matters. Without a direct
+        // match, NuGet picks the lowest acceptable version and breaks
+        // ties by directory order. We decline if that order matters.
         debug_assert!(
             !range.is_floating(),
             "a floating edge declines before it resolves"

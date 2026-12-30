@@ -6,8 +6,9 @@ F#-flavoured reader for
 ECMA-335 assemblies: owned `Entity`/`Member`/`TypeRef` model, the
 `EcmaView` trait, and a projector over an *in-crate* ECMA-335 reader
 (no `dotnetdll` — it is GPL). Self-contained: depends only on `flate2`
-(pure-Rust deflate for F# compressed signature resources) and `sha1`
-(PublicKeyToken derivation). Intended to be reusable outside this repo.
+(pure-Rust deflate for F# compressed signature resources), `sha1`
+(PublicKeyToken derivation, and a debug file's SHA-1 source checksums) and
+`sha2` (its SHA-256 ones). Intended to be reusable outside this repo.
 A single undecodable member or type is dropped and recorded rather than
 sinking the whole assembly (`Entity::skipped_members` /
 `EcmaView::enumerate_type_defs_with_skips`), so a modern BCL DLL

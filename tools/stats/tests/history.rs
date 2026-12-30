@@ -11,7 +11,7 @@ const CORPUS: &str = "c3c01c991d17643700d343cee5c5a1e20c06ce03";
 const LOCK_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
-fn record_is_path_stable_and_a_rerun_replaces_the_observation() {
+fn a_rerun_replaces_the_same_file_but_a_toolchain_change_starts_a_new_series() {
     let temp = tempfile::tempdir().unwrap();
     let summary = write_summary(temp.path(), "parser-divergence", json!({ "mode": "all" }));
     let mut input = input(temp.path(), summary);
@@ -47,7 +47,7 @@ fn record_is_path_stable_and_a_rerun_replaces_the_observation() {
 }
 
 #[test]
-fn record_rejects_unsafe_identity_and_unknown_generator_schema() {
+fn record_checks_the_summary_and_workflow_details() {
     let temp = tempfile::tempdir().unwrap();
     let unsafe_summary = write_summary(temp.path(), "../parser", json!({}));
     let err = record_observation(&input(temp.path(), unsafe_summary))
@@ -304,11 +304,10 @@ fn site_rejects_a_symlinked_history_or_observations_root() {
     }
 }
 
-/// A second corpus files, plots and validates alongside the F# one, and its
-/// source is carried through to the observation. The dashboard separates the
-/// two by measurement and series, so nothing has to know the source exists.
+/// A project measurement and a per-file measurement can share one history.
+/// Each observation records which input files the workflow used.
 #[test]
-fn a_measurement_over_another_corpus_records_and_validates() {
+fn the_dashboard_can_include_multiple_corpora() {
     let temp = tempfile::tempdir().unwrap();
     let summary = write_summary(temp.path(), "project-corpus-diff", json!({ "stride": 1 }));
     let mut input = input(temp.path(), summary);
@@ -357,9 +356,8 @@ fn the_corpus_digest_covers_every_pin_but_not_their_order() {
     assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(digest, backwards.revision());
 
-    // Every field is part of the identity: a bumped revision, a different
-    // project in the same repository, and an added or dropped pin must each
-    // start a new series rather than silently joining the old one.
+    // Changing a revision or path, adding a project or dropping one
+    // should each start a new series.
     for changed in [
         json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"c".repeat(40), "A/A.fsproj"), two.clone()] }),
         json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"a".repeat(40), "A/Other.fsproj"), two.clone()] }),
@@ -370,9 +368,8 @@ fn the_corpus_digest_covers_every_pin_but_not_their_order() {
         assert_ne!(digest, other.revision());
     }
 
-    // Re-spelling a pin without changing what it points at must leave the
-    // series intact. A repository name re-cased checks out identical code, so
-    // a digest that moved would restart the dashboard's trend for nothing.
+    // GitHub ignores case in repository names. A change of case alone
+    // should keep the same series on the dashboard.
     let recased = read_project_corpus(&write_corpus(
         temp.path(),
         json!({ "schema_version": 1, "projects": [
@@ -395,8 +392,7 @@ fn the_corpus_digest_covers_every_pin_but_not_their_order() {
     .expect("valid corpus");
     assert_ne!(digest, repathed.revision());
 
-    // The digest is what `record` files the observation under, so it has to be
-    // accepted as a corpus revision.
+    // The workflow passes this digest to record as the corpus revision.
     let summary = write_summary(temp.path(), "project-corpus-diff", json!({}));
     let mut input = input(temp.path(), summary);
     input.corpus_source = "Smaug123/borzoi-project-corpus".into();
@@ -441,9 +437,7 @@ fn the_corpus_rejects_pins_it_cannot_check_out_or_would_double_count() {
             "project",
             json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"a".repeat(40), "A dir/A.fsproj")] }),
         ),
-        // A second spelling of one path would pass the literal duplicate check
-        // below and be measured twice, doubling that project's contribution to
-        // every count in the series.
+        // Reject extra path segments that could disguise a duplicate.
         (
             "project",
             json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"a".repeat(40), "A/./A.fsproj")] }),
@@ -452,9 +446,7 @@ fn the_corpus_rejects_pins_it_cannot_check_out_or_would_double_count() {
             "project",
             json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"a".repeat(40), "./A/A.fsproj")] }),
         ),
-        // The workflow joins these with the path-list separator and the runner
-        // splits them again, so a separator inside a pin arrives as two
-        // fragments that name nothing.
+        // A separator inside a project path would split it into two paths.
         (
             "project",
             json!({ "schema_version": 1, "projects": [pin("Smaug123/A", &"a".repeat(40), "A:B/A.fsproj")] }),
@@ -469,17 +461,12 @@ fn the_corpus_rejects_pins_it_cannot_check_out_or_would_double_count() {
             ".git",
             json!({ "schema_version": 1, "projects": [pin("Smaug123/A.git", &"a".repeat(40), "A/A.fsproj")] }),
         ),
-        // GitHub resolves repository names case-insensitively, so these are
-        // one repository; a case-sensitive Linux filesystem would keep two
-        // checkouts of it and each project would be counted twice. Distinct
-        // projects, so this reaches the repository-spelling check rather than
-        // the duplicate-project one below.
+        // Use different projects so only the repository spelling conflicts.
         (
             "two ways",
             json!({ "schema_version": 1, "projects": [good.clone(), pin("smaug123/a", &"a".repeat(40), "Other/Other.fsproj")] }),
         ),
-        // The same alias with one project reaches the duplicate check instead;
-        // either way it must not survive to be measured twice.
+        // Listing the same project twice triggers the duplicate check first.
         (
             "more than once",
             json!({ "schema_version": 1, "projects": [good.clone(), pin("smaug123/a", &"a".repeat(40), "A/A.fsproj")] }),
@@ -504,11 +491,7 @@ fn the_corpus_rejects_pins_it_cannot_check_out_or_would_double_count() {
         assert!(err.contains(expected), "expected {expected:?}, got {err}");
     }
 
-    // One repository contributing *several* projects is legitimate and must be
-    // accepted — it is the shape a multi-project repository takes. The
-    // workflow's checkout loop reads one line per project and so must clone at
-    // most once per repository; this is the case that makes that necessary,
-    // and rejecting it here would hide the requirement rather than meet it.
+    // The workflow can measure several projects from one checkout.
     let two_from_one = write_corpus(
         temp.path(),
         json!({ "schema_version": 1, "projects": [
@@ -528,8 +511,7 @@ fn the_corpus_rejects_pins_it_cannot_check_out_or_would_double_count() {
     assert_eq!(revisions.len(), 1);
 }
 
-/// The corpus the workflow actually checks out. A typo here fails the
-/// measurement job several minutes into a clone, so parse it in-process.
+/// Check the workflow's project list before the job spends time cloning repositories.
 #[test]
 fn the_checked_in_project_corpus_is_valid() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix/project-corpus.json");
@@ -540,20 +522,17 @@ fn the_checked_in_project_corpus_is_valid() {
     );
 }
 
-/// `tools/ci/project-load.sh`'s corpus, which the same reader plans.
+/// Check the project list used by `tools/ci/project-load.sh` with the same reader.
 #[test]
 fn the_checked_in_project_load_corpus_is_valid() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix/project-load-corpus.json");
     read_project_corpus(&path).expect("nix/project-load-corpus.json is a valid corpus");
 }
 
-/// Which metrics a generator emits is a property of its code, and the code may
-/// change it: a metric that stops being emitted is labelled retired on the
-/// dashboard (see `the_dashboard_reads_liveness_off_the_newest_observation`),
-/// and one that starts is plotted from where it starts. Neither restarts the
-/// series, so the metrics beside it keep their history.
+/// A new commit can add or retire a metric. Other metrics in the series
+/// should keep their history.
 #[test]
-fn the_metric_namespace_may_change_between_commits() {
+fn different_commits_in_one_series_can_report_different_metrics() {
     let temp = tempfile::tempdir().unwrap();
     let first = write_summary_with_statistics(
         temp.path(),
@@ -578,18 +557,14 @@ fn the_metric_namespace_may_change_between_commits() {
     assert_eq!(
         first_path.parent().unwrap(),
         second_path.parent().unwrap(),
-        "a change to the metric namespace leaves the series intact"
+        "adding or retiring a metric should keep the same series ID"
     );
 }
 
-/// Every statistics key has to stand as one segment of a metric path.
-///
-/// A dot is how a path spells nesting, so `{"census.kept": 1}` names the same
-/// metric as `{"census": {"kept": 1}}`: two shapes the dashboard would plot as
-/// one series. An empty key produces the path `""` at the root and `census.`
-/// when nested, which name nothing.
+/// A key named `census.kept` would have the same label as `kept` nested
+/// inside `census`. An empty key would leave part of the label blank.
 #[test]
-fn every_statistics_key_names_a_metric() {
+fn record_rejects_empty_keys_and_keys_containing_dots() {
     let temp = tempfile::tempdir().unwrap();
     for statistics in [
         json!({ "census.kept": 1 }),
@@ -606,21 +581,14 @@ fn every_statistics_key_names_a_metric() {
     }
 }
 
-/// A rerun overwrites its own observation, so a metric the first attempt
-/// measured and the second does not is deleted outright — the only point
-/// carrying it is gone.
-///
-/// It is also the sharpest determinism check there is. A rerun measures the
-/// same commit with the same generator over the same corpus, so it is the one
-/// place two observations of *identical* code meet. A key set that differs
-/// between them is not a retirement — nothing changed to retire — but a metric
-/// namespace that depends on something other than the code, which is exactly
-/// the sparse-map breach the contract forbids.
+/// If we accepted a rerun that dropped a metric, we would lose the only
+/// record of its value for this commit. Check that the first attempt
+/// survives when a rerun adds or drops a metric.
 #[test]
-fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
+fn reruns_must_report_the_same_metrics_as_the_observation_they_replace() {
     let temp = tempfile::tempdir().unwrap();
-    // A chronological predecessor that never carried the metric: the history
-    // around the rerun has no bearing on what the rerun must agree with.
+    // An earlier commit omitted seen_once. Only the observation for the
+    // same commit should affect whether we accept a rerun.
     let earlier = write_summary_with_statistics(
         temp.path(),
         "parser-divergence",
@@ -655,9 +623,7 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
     assert!(err.contains("seen_once"), "{err}");
     assert!(err.contains("attempt"), "{err}");
 
-    // The other direction is the same fault. A metric appearing only on the
-    // second attempt is a namespace that depends on something other than the
-    // code just as surely as one that disappears.
+    // This time the second attempt adds a metric.
     let widened = write_summary_with_statistics(
         temp.path(),
         "parser-divergence",
@@ -691,15 +657,13 @@ fn a_rerun_may_not_quietly_drop_what_its_earlier_attempt_measured() {
     );
     let mut faithful = second_attempt.clone();
     faithful.summary = identical;
-    record_observation(&faithful).expect("a rerun that measures the same thing records");
+    record_observation(&faithful).expect("record a rerun with the same metrics");
 }
 
-/// A retired metric has to be *readable* as retired: its last point is not
-/// the latest measurement, and a card that says "Latest" over a value from ten
-/// commits ago would pass off a stale reading as a current one. Liveness is decided by the newest observation of the selected
-/// series, which is where the metric namespace currently in force lives.
+/// A metric might have been last measured ten commits ago. The dashboard
+/// should label it as retired if the latest observation leaves it out.
 #[test]
-fn the_dashboard_reads_liveness_off_the_newest_observation() {
+fn the_dashboard_uses_the_latest_observation_to_identify_retired_metrics() {
     let temp = tempfile::tempdir().unwrap();
     let summary = write_summary(temp.path(), "parser-divergence", json!({}));
     record_observation(&input(temp.path(), summary)).unwrap();
@@ -709,7 +673,7 @@ fn the_dashboard_reads_liveness_off_the_newest_observation() {
     let html = fs::read_to_string(output.join("index.html")).unwrap();
     assert!(
         html.contains("items.at(-1).generator.statistics"),
-        "liveness must be read off the newest observation of the series"
+        "check for retired metrics in the latest observation of this series"
     );
     assert!(
         html.contains("retired"),

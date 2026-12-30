@@ -9,6 +9,12 @@
 
 mod common;
 
+/// Counts the bytes held, in the child that bounds them
+/// (`print_roundtrip::wire::bounds`, `syntax_wire::bounds`), and nothing in this process.
+#[global_allocator]
+static ALLOC: borzoi_oracle_harness::alloc_limit::CountsOnRequest =
+    borzoi_oracle_harness::alloc_limit::CountsOnRequest;
+
 mod accessor_audit;
 mod accessor_coverage;
 mod child_views;
@@ -23,6 +29,10 @@ mod fcs_record_stack_bound;
 mod filtered_table;
 mod flat_tree_reference;
 mod flat_tree_scans;
+mod fsyacc_engine;
+mod fsyacc_oracle_terminals;
+mod fsyacc_tables;
+mod generator;
 mod kind_name_totality;
 mod language_features;
 mod langversion_gate;
@@ -41,6 +51,7 @@ mod oracle_pool;
 mod parser_corpus;
 mod parser_corpus_diff;
 mod parser_depth_limit;
+mod parser_diff_access;
 mod parser_diff_accessor_rules;
 mod parser_diff_active_pattern_expr;
 mod parser_diff_active_patterns;
@@ -54,6 +65,7 @@ mod parser_diff_bare_member_grid;
 mod parser_diff_base;
 mod parser_diff_begin_end;
 mod parser_diff_brace_body_grid;
+mod parser_diff_brace_field_equals_grid;
 mod parser_diff_brack_index;
 mod parser_diff_class_do;
 mod parser_diff_coercion;
@@ -73,6 +85,7 @@ mod parser_diff_fixed;
 mod parser_diff_functions;
 mod parser_diff_global;
 mod parser_diff_global_pat;
+mod parser_diff_glued_brack_pat_grid;
 mod parser_diff_hash_directive;
 mod parser_diff_ifdef;
 mod parser_diff_inherit_record;
@@ -92,6 +105,7 @@ mod parser_diff_obj_expr;
 mod parser_diff_offside;
 mod parser_diff_offside_utf16_grid;
 mod parser_diff_operandless_yield_grid;
+mod parser_diff_operator_field_grid;
 mod parser_diff_operator_matrix;
 mod parser_diff_operators;
 mod parser_diff_pat_access;
@@ -103,6 +117,7 @@ mod parser_diff_prefix_yield_grid;
 mod parser_diff_quote_pat;
 mod parser_diff_ranges;
 mod parser_diff_raw_keyword_grid;
+mod parser_diff_record_field_grid;
 mod parser_diff_record_spreads;
 mod parser_diff_recovery;
 mod parser_diff_reserved_idents;
@@ -137,6 +152,7 @@ mod preprocessor_queried_symbols;
 mod print_roundtrip;
 mod recovery_sweep;
 mod shape_sensitivity;
+mod syntax_wire;
 mod token_table_reference;
 mod utf16_width_invariance;
 mod version_dependence_census;

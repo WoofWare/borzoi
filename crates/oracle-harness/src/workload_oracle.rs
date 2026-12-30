@@ -1,9 +1,11 @@
-//! The driver for `tools/workload-oracle`: build it once (marker-gated), then
-//! drive it as a long-lived JSONL request/response child on one SDK's workload
+//! Query the workload resolver from a specific .NET SDK.
+//!
+//! Start one [`Oracle`] per SDK. Send a JSON request for each case. The
+//! process stays alive between requests, but each request gets a fresh
 //! resolver.
 //!
-//! The process plumbing is [`BatchChild`]; this module knows the JSON
-//! protocol, how to build the tool, and how to run it where an SDK runs.
+//! Run under `nix develop` to build `tools/workload-oracle` with SDK 8,
+//! or set `BORZOI_WORKLOAD_ORACLE` to the path of a prebuilt executable.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,8 +14,7 @@ use std::time::Duration;
 
 use crate::{BatchChild, BoundedCommand};
 
-/// Budget for the one `dotnet build` this driver runs (see the NuGet oracle's
-/// `BUILD_TIMEOUT` for why it sits far above a request's).
+/// Allow time for a cold restore and build before declaring a timeout.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
 fn workspace_root() -> PathBuf {
@@ -34,9 +35,8 @@ fn muxer(dotnet_root: &Path) -> PathBuf {
     })
 }
 
-/// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`), and the SDK 8 in
-/// it.
-fn sdk_8() -> (PathBuf, PathBuf) {
+/// Returns the .NET installation root and the directory of its .NET 8 SDK.
+fn sdk_8_paths() -> (PathBuf, PathBuf) {
     #[allow(
         clippy::disallowed_methods,
         reason = "which SDK builds the tool; not a build's environment"
@@ -55,13 +55,7 @@ fn sdk_8() -> (PathBuf, PathBuf) {
     (root, sdk)
 }
 
-/// Build `tools/workload-oracle` (unless `BORZOI_WORKLOAD_ORACLE` points at a
-/// prebuilt binary) and return the apphost path. The marker file's contents are
-/// the source fingerprint of the apphost on disk, as for the NuGet oracle.
-///
-/// The tool targets .NET 8, so it is SDK 8 that builds it: the .NET 8 packs a
-/// build takes are the ones installed beside it, where another SDK may ask for
-/// a version that is not installed.
+/// Returns the oracle executable, building it if necessary.
 fn ensure_oracle_built() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
@@ -80,7 +74,9 @@ fn ensure_oracle_built() -> &'static Path {
                     .map(|recorded| recorded.trim() == want)
                     .unwrap_or(false);
             if !fresh {
-                let (root, sdk) = sdk_8();
+                // The tool targets .NET 8. A newer SDK may ask for
+                // targeting packs that aren't installed here.
+                let (root, sdk) = sdk_8_paths();
                 let mut cmd = Command::new(muxer(&root));
                 cmd.arg(sdk.join("dotnet.dll"))
                     .args(["build", "-c", "Release", "--nologo"])
@@ -131,9 +127,7 @@ fn source_fingerprint(project: &Path) -> u64 {
     h.finish()
 }
 
-/// The workload environment variables the resolver reads. The oracle child
-/// runs with none of them set, as the differentials grade the resolver
-/// without overrides.
+/// Remove these variables so the child tests the default resolver settings.
 const WORKLOAD_VARIABLES: &[&str] = &[
     "DOTNETSDK_WORKLOAD_MANIFEST_ROOTS",
     "DOTNETSDK_WORKLOAD_MANIFEST_IGNORE_DEFAULT_ROOTS",
@@ -141,20 +135,19 @@ const WORKLOAD_VARIABLES: &[&str] = &[
     "MSBuildEnableWorkloadResolver",
 ];
 
-/// A long-lived `workload-oracle` child on one SDK's resolver, driven in
-/// lock-step. The protocol is stateless (every request builds a fresh
-/// resolver), so a respawned child answers identically.
+/// A running instance of `workload-oracle` for one SDK.
 pub struct Oracle {
     child: BatchChild,
 }
 
 impl Oracle {
-    /// Spawn the oracle on the resolver of the SDK in `sdk` (a
-    /// `<dotnet-root>/sdk/<version>` directory), in the process a build with
-    /// that SDK runs in: `<dotnet-root>`'s own `dotnet` muxer, on the runtime
-    /// the SDK's own `dotnet.runtimeconfig.json` asks for. So `identity`'s
-    /// `processArchitecture` is the architecture the install state is read
-    /// under, and its `runtime` the one the resolver was built for.
+    /// Use the workload resolver from `sdk`. Pass the full SDK directory,
+    /// for example `/opt/dotnet/sdk/8.0.401`.
+    ///
+    /// The oracle uses that installation's .NET host and the runtime
+    /// specified by the SDK, with workload overrides cleared. The
+    /// `identity` reply reports the runtime and the process architecture
+    /// used to read the installed workloads.
     pub fn spawn_on(sdk: &Path) -> Oracle {
         let dotnet_root = sdk
             .parent()
@@ -186,9 +179,12 @@ impl Oracle {
         }
     }
 
-    /// One request/response round-trip. Panics on an `{"error": ..}`
-    /// response, which means the harness or the tool is broken, never a
-    /// resolver verdict.
+    /// Send one JSON request and return the resolver's answer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the child fails to reply after retries, returns invalid
+    /// JSON or reports an oracle error.
     pub fn request(&mut self, req: &serde_json::Value) -> serde_json::Value {
         let line = serde_json::to_string(req).expect("serialise request");
         let response = self.child.request(&line);

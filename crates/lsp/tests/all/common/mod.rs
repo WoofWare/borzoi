@@ -27,6 +27,14 @@ use borzoi_spawn::BoundedCommand;
 use host_fs::HostPath as _;
 use serde::Deserialize;
 
+/// Whether a `method` request answered with the error `code` is
+/// find-references refusing to list a symbol's uses (`RequestFailed`), which
+/// the harnesses that read server answers take as a decline. Every other code,
+/// and `RequestFailed` from any other method, is not.
+pub fn is_references_refusal(method: &str, code: i32) -> bool {
+    method == "textDocument/references" && code == lsp_server::ErrorCode::RequestFailed as i32
+}
+
 pub mod diagnostics_reference;
 pub mod host_fs;
 pub mod hostfxr;

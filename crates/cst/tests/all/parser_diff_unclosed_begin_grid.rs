@@ -54,7 +54,7 @@ const TRAILERS: &[&str] = &[
 
 /// What a cell is held to.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Claim {
+pub enum Claim {
     /// The whole recovered tree equals FCS's.
     Exact,
     /// The recovery relation holds (`exact` or `outside-damage`).
@@ -74,7 +74,7 @@ const CONTAINERS: &[(&str, Claim)] = &[
 
 /// Every cell: `begin <body><trailer>` in each container, with what it is
 /// held to.
-fn cells() -> Vec<(String, Claim)> {
+pub fn cells() -> Vec<(String, Claim)> {
     let mut out = Vec::new();
     for &(container, claim) in CONTAINERS {
         for body in BODIES {

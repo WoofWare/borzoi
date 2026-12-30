@@ -1,4 +1,5 @@
-//! The workload locator SDKs, held to MSBuild's own workload resolver.
+//! Compare our answers for both workload locator SDKs with MSBuild's
+//! answers on the same .NET installations.
 //!
 //! `borzoi_msbuild::workloads` reimplements what the workload MSBuild SDK
 //! resolver answers for `Microsoft.NET.SDK.WorkloadManifestTargetsLocator` and

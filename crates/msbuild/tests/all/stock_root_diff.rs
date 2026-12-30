@@ -1,4 +1,5 @@
-//! The workload locator SDKs on the real dotnet root that holds SDK 8, damaged.
+//! Check how we resolve the workload locator SDKs after we damage a copy of
+//! the .NET installation that contains SDKs 8 and 10.
 //!
 //! `workload_locator_diff` invents its layouts. This differential starts from
 //! what the SDKs ship: it copies what the resolver reads of the devshell's root

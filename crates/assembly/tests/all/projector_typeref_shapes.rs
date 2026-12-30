@@ -1,16 +1,9 @@
-//! TypeRef-shape projection: same-assembly base collapse (`assembly: None`),
-//! backtick-arity stripping on both TypeDef and TypeRef names, and
-//! slash-qualified names for nested types (same-assembly via the encloser walk
-//! and cross-assembly via the `Nested` resolution-scope chain). Plus the
-//! assembly-identity name/version pin. Asserted against the real
-//! `MemberShapes.dll` read through the public byte entry point
-//! `Ecma335Assembly::parse`.
+//! Check how `MemberShapes.dll` refers to types in this assembly and
+//! others. For example, a reference to a local base type has
+//! `assembly: None`. A nested type's name includes its enclosing types,
+//! separated by `/`. We also check generic names and assembly versions.
 //!
-//! MiniLib's full-tree differential diff already compares these shapes against
-//! the FCS oracle; these are the one-sided absolute pins that survive a
-//! both-readers-drop-the-feature regression the symmetric diff can't catch.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use crate::common;
 

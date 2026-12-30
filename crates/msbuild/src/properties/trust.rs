@@ -1,43 +1,25 @@
-//! What the walk knows — or does not — about a property's stored value.
+//! Track why MSBuild might see a different property value.
 //!
-//! Four forward-uncertainty channels ride alongside the property table, and
-//! they are genuinely different downstream, so they are a *product*, not a
-//! collapsed flag:
+//! For example, suppose a project sets `Mode` to `Debug`, imports a file,
+//! then assigns `$(Mode)` to `BuildMode`. If Borzoi can't read the import,
+//! it doesn't know whether the file changed `Mode`. Both properties can
+//! now have stale values.
 //!
-//! * **unpinned** rides the diagnostic pipeline. A read re-surfaces its root
-//!   under the active context, so it can flip `items_uncertain` and
-//!   `define_constants_uncertain`.
-//! * **sdk_package** is a silent marker checked only at package/item sites,
-//!   propagating through *clean* reads. It deliberately never reaches
-//!   `items_uncertain` — Compile evaluation tolerates SDK property machinery.
-//! * **refused** records that we stored *no* value where the real build stored
-//!   one. It is read where a name's current value decides something.
-//! * **stale** records that the value was bound before content the walk could
-//!   not see ([`OpacityCause`]), or computed from such a value, so the real
-//!   build may have rewritten it there. It is read where a value decides a
-//!   `Directory.Build.*` import point or a Compile item, and where the end of
-//!   the walk publishes one (a property read, the output name, the
-//!   `DefineConstants` list). A condition's decision mid-walk does not read it
-//!   (`docs/msbuild-value-carried-provenance-plan.md`, "#614: what each rule
-//!   costs").
+//! [`Trust`] keeps four facts separate, since they affect different decisions.
 //!
-//! [`Trust`] holds all four at once, which is the point: the channels are
-//! updated together at a write ([`PropertyProvenance`]) and consulted together
-//! at a read, so a code path cannot service one and silently forget the rest.
-//! Where a reader wants a *subset* — and two of them legitimately do — it says
-//! so by calling a named projection, which is a visible decision rather than a
-//! quietly short list of map lookups.
+//! * An unpinned value depends on an unresolved property or condition.
+//!   Reading it can produce a diagnostic where the value is used.
+//! * An SDK package input can affect dependencies without making the
+//!   project's compile order uncertain.
+//! * A refused assignment can leave a property unset in Borzoi even though
+//!   MSBuild would have assigned it a value.
+//! * A stale value may have changed in part of the project we couldn't read.
+//!   Check for this when selecting `Directory.Build.*` imports, evaluating
+//!   compile items and publishing final values.
 //!
-//! A `Trust` lives on the property table's entry, beside the value it
-//! describes ([`super::PropertyMap`]), and an expansion carries the join of
-//! every entry it read ([`super::Provenanced`]). Certainty is **sealed** to the
-//! property module: the fields are private here, and [`Trust::CERTAIN`] is
-//! visible only inside `crate::properties`, where its uses are the table's own
-//! — a fresh entry seeded from a source the walk computes or the caller
-//! supplies, and a lookup that finds no entry at all. Everywhere else a certain
-//! trust is reachable only by reading one, joining ([`Trust::join_all`]),
-//! applying a write's verdict to one read from the table, or naming why the
-//! answer is certain ([`Trust::of_exact_decision`]).
+//! Each property entry records its own [`Trust`]. An expansion combines the
+//! records for every name it reads, including names with no value. Only
+//! the property module can create [`Trust::CERTAIN`] directly.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -139,34 +121,34 @@ impl UnpinnedRoot {
     }
 }
 
-/// Why a property's evaluated value may not be the real build's: the cause in
-/// force when the value was computed. See [`crate::PropertyRead`].
+/// Why a property value may differ from the build's value. The cause can
+/// come from another property. For example, if `OutDir` uses `$(BaseDir)`,
+/// the missing name reported for `OutDir` may be `BaseDir`.
+///
+/// See [`crate::PropertyRead`] for how to distinguish an uncertain value
+/// from a property that is known to be unset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UntrustedCause {
-    /// The chain read `$(name)` while it was undefined, and a real build may
-    /// define it. `hidden_by` is set when the read was uncertain only because
-    /// an earlier part of the build could not be seen into: it says why. The
-    /// name is shared, as [`Self::Unmodelled`]'s text is.
+    /// Borzoi read a property it thought was unset, but the build may have
+    /// a value. When earlier content prevented Borzoi from checking this,
+    /// `hidden_by` explains why.
     UndefinedProperty {
         name: Arc<str>,
         hidden_by: Option<Box<UntrustedCause>>,
     },
-    /// The chain rests on text outside the modelled grammar, carried verbatim:
-    /// a `Condition` on a write, or a property body (`<Name> body`). Shared
-    /// with every other cause that carries the same text: one undecidable
-    /// condition is the cause of every property it leaves in doubt.
+    /// The value depends on an expression or condition Borzoi couldn't
+    /// interpret. The text is the expression or condition as written.
     Unmodelled(Arc<str>),
-    /// The chain rests on a value the SDK computed from package inputs that the
-    /// walk does not model.
+    /// The SDK computed a property using package inputs Borzoi doesn't model.
     SdkPackageInput,
-    /// Content the walk could not enter (an import, an SDK, a construct),
-    /// described. Shared as [`Self::Unmodelled`]'s text is.
+    /// Borzoi couldn't evaluate part of the project, such as an import.
+    /// The description identifies what it missed.
     Unentered(Arc<str>),
-    /// The project writes `name` with a value the walk could not compute, so
-    /// the real build holds a value where the walk holds none.
+    /// Borzoi couldn't evaluate the assignment to `name`, so it has no
+    /// value for that property.
     Refused { name: Arc<str> },
-    /// MSBuild rejects the whole project, so it holds no value at all
-    /// ([`crate::ParsedProject::rejection`]).
+    /// MSBuild rejects the project, so it has no final property values.
+    /// See [`crate::ParsedProject::rejection`].
     Rejected(Box<crate::Rejection>),
 }
 

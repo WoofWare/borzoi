@@ -75,10 +75,9 @@ fn tiny_project() -> (TempDir, PathBuf) {
     (tmp, project)
 }
 
-/// A producer and a consumer that each say one thing under `EDITING` and
-/// another without, with the two branches' types apart. fsc never defines
-/// `EDITING`, so the build compiles only the `#else` branches; FCS's
-/// per-file check does define it.
+/// A project that changes type under `#if EDITING`. In `A.fs`, `x` is a string
+/// when `EDITING` is defined and an integer otherwise. In `B.fs` the type
+/// annotation on the use of `A.x` changes to match.
 fn editing_branch_project() -> (TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let project = tmp.path().join("Editing.fsproj");
@@ -103,10 +102,9 @@ fn editing_branch_project() -> (TempDir, PathBuf) {
     (tmp, project)
 }
 
-/// An attribute whose type is an in-file **abbreviation** of an in-file
-/// attribute class, which is the shape where FCS's general symbol-use stream is
-/// at its most crowded: the attribute's range can carry an entity use *and* a
-/// constructor use, and the two name different declarations.
+/// A project that uses both `[<Base>]` and `[<Alias>]`, where `Alias` is a
+/// type abbreviation for `BaseAttribute`. At `Alias`, FCS can report both
+/// the abbreviation and the constructor of the underlying type.
 fn alias_attribute_project() -> (TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let project = tmp.path().join("AliasAttr.fsproj");
@@ -119,8 +117,7 @@ fn alias_attribute_project() -> (TempDir, PathBuf) {
 </Project>
 "#,
     );
-    // Both halves in one file: `[<Base>]` names its attribute class directly and
-    // must be graded, `[<Alias>]` goes through an abbreviation and must not be.
+    // Both attributes use the same class. Only the second uses its abbreviation.
     write(
         &tmp.path().join("A.fs"),
         "module A\n\ntype BaseAttribute() =\n    inherit System.Attribute()\n\ntype Alias = BaseAttribute\n\n[<Base>]\nlet direct = 1\n\n[<Alias>]\nlet aliased = 2\n",
@@ -161,8 +158,8 @@ fn nth_text_range(src: &str, needle: &str, n: usize) -> (usize, usize) {
     (start, start + needle.len())
 }
 
-/// `src` parsed under `kind` as the LSP parses it, with no `#if` symbols at
-/// F# preview, failing on any parse error.
+/// Parse a source or signature file in F# preview with no `#if` symbols.
+/// Panic if the file contains a syntax error.
 fn source_parse(src: &str, kind: FileKind) -> Arc<SourceParse> {
     let source = SourceParse::new(
         Arc::from(src),
@@ -218,10 +215,9 @@ fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
     }
 }
 
-/// A synthetic project of `(relative path, source)` Compile items, in Compile
-/// order, resolved exactly as the runner resolves a real one. `.fsi` items
-/// parse under the signature grammar, so a signatured pair folds here the same
-/// way it does in the LSP.
+/// Resolve a project from pairs of relative paths and source text in
+/// compilation order. For example, put `A.fsi` directly before `A.fs` to
+/// check what a later file can see through the signature.
 fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
     let paths: Vec<PathBuf> = items.iter().map(|(rel, _)| root.join(rel)).collect();
@@ -349,14 +345,13 @@ fn synthetic_assembly_env() -> AssemblyEnv {
     }])
 }
 
-/// This crate's binary, which cargo builds from the same sources before
-/// these tests: the hostfxr helper every workspace here names, as the
-/// runner names itself.
+/// Use the `borzoi-corpus-diff` binary that Cargo built for these tests
+/// to ask hostfxr where to find the .NET SDK.
 fn hostfxr_helper() -> HostfxrHelper {
     HostfxrHelper::at(PathBuf::from(env!("CARGO_BIN_EXE_borzoi-corpus-diff")))
 }
 
-/// [`LoadOptions::default`], asking hostfxr in [`hostfxr_helper`].
+/// Default project settings with the test binary's hostfxr helper.
 fn load_options() -> LoadOptions {
     LoadOptions {
         hostfxr_helper: hostfxr_helper(),
@@ -364,7 +359,7 @@ fn load_options() -> LoadOptions {
     }
 }
 
-/// [`ProjectCorpusRunOptions::default`], asking hostfxr in [`hostfxr_helper`].
+/// Default settings for a corpus run with the test binary's hostfxr helper.
 fn run_options() -> ProjectCorpusRunOptions {
     ProjectCorpusRunOptions {
         hostfxr_helper: hostfxr_helper(),
@@ -372,7 +367,7 @@ fn run_options() -> ProjectCorpusRunOptions {
     }
 }
 
-/// `project`, loaded under [`load_options`].
+/// Load a project using [the test settings](load_options).
 fn load_lsp_project(project: &Path) -> Result<LoadedProject, LoadSkip> {
     load_lsp_project_with_options(project, &load_options())
 }
@@ -393,11 +388,9 @@ fn lsp_loader_loads_plain_compile_order_project() {
     }
 }
 
-/// A `.fsi` Compile item is loaded like any other: sema folds a signature
-/// file into an inert slot carrying its screen and exported surface
-/// (`resolve_project`), and Stages 2–3 of
-/// `docs/fsi-signature-restriction-plan.md` export that surface with `.fsi`
-/// identity — which is precisely what this runner exists to check against FCS.
+/// A signature file keeps its place in the compilation order. For
+/// example, `A.fsi` must precede `A.fs` when the project lists them in
+/// that order.
 #[test]
 fn lsp_loader_loads_signature_projects() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -416,7 +409,7 @@ fn lsp_loader_loads_signature_projects() {
     write(&tmp.path().join("A.fsi"), "module A\n\nval x: int\n");
     write(&tmp.path().join("A.fs"), "module A\n\nlet x = 1\n");
     write(&tmp.path().join("B.fs"), "module B\n\nlet y = A.x\n");
-    let loaded = load_lsp_project(&project).expect("a signatured project should load");
+    let loaded = load_lsp_project(&project).expect("load a project with a signature file");
     assert_eq!(
         loaded.parses.paths().len(),
         3,
@@ -426,11 +419,8 @@ fn lsp_loader_loads_signature_projects() {
     assert!(loaded.parses.paths()[1].ends_with("A.fs"));
 }
 
-/// The claim the refusal was hiding: when a signature exposes a `val`, a
-/// cross-file use of it resolves to the **`.fsi`** ident, so it matches an FCS
-/// oracle that declares it there (conclusion 4: provenance = impl, def = sig).
-/// A signature file's own slot records no resolutions, so FCS's uses inside the
-/// `.fsi` can only ever be deferrals — never divergences.
+/// Suppose `A.fsi` declares `val x: int` and `A.fs` defines `let x = 1`.
+/// A use of `A.x` in `B.fs` should lead to the declaration in `A.fsi`.
 #[test]
 fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
     let sig = "module A\n\nval x: int\n";
@@ -479,16 +469,10 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
     );
 }
 
-/// FCS reports a destructuring parameter's synthetic value over the *pattern's*
-/// span — the same span as the union case the pattern names — so a comparison
-/// keyed on spans has two oracle answers for one site and no way to prefer the
-/// one the author wrote. `WoofWare.Incremental`'s
-/// `let inline toUnit FakeUnit.FakeUnit = ()` is the measured case: the oracle
-/// emits both `_arg1` and `FakeUnit` at `FakeUnit.FakeUnit`, and picking `_arg1`
-/// made a correct case resolution a divergence.
-///
-/// The compiler-generated ones are skipped, and counted so the skip is visible
-/// rather than silent.
+/// In `let inline toUnit FakeUnit.FakeUnit = ()`, FCS reports two symbols
+/// at `FakeUnit.FakeUnit`. One is the union case in the source. The other
+/// is a parameter called `_arg1` that the compiler generated. Count the
+/// generated parameter as skipped so we only check the union case.
 #[test]
 fn a_compiler_generated_value_is_skipped_rather_than_compared() {
     // The helper fixes the path; the oracle's file must be the same one.
@@ -537,11 +521,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
     );
 }
 
-/// A real managed assembly to stand in for a fixture's built output.
-///
-/// The reference set the oracle is handed is the one our env was *built* from,
-/// so a fixture that writes an empty file where a DLL should be is testing
-/// nothing: the file is dropped before either side sees it.
+/// Find a managed assembly to use as a project's output DLL.
 fn system_runtime_dll() -> PathBuf {
     if let Some(explicit) = std::env::var_os("BORZOI_SYSTEM_RUNTIME_DLL") {
         return PathBuf::from(explicit);
@@ -566,22 +546,9 @@ fn system_runtime_dll() -> PathBuf {
         .unwrap_or_else(|| panic!("no System.Runtime.dll under {}", packs.display()))
 }
 
-/// A project whose sources use a referenced **project**'s types can only be
-/// type-checked by an oracle that was handed that project's output assembly.
-/// Our own side gets it — the LSP's env fold locates each F#
-/// `<ProjectReference>`'s built DLL — so the oracle must get the *same* set, or
-/// every use of a referenced type is an FS0039 for FCS and the whole project is
-/// discarded as "N files had FCS error diagnostics" (which is how
-/// `WoofWare.PawPrint`'s main library, 113 files behind one project reference,
-/// stayed unmeasured).
-///
-/// The invariant is equality, not "contains the ref DLL": the oracle and the env
-/// must resolve against one reference set. The loader takes the refs from the
-/// env's own cache entry (`env_reference_dlls_for_project`), so this compares
-/// that stored list against an *independently* re-resolved one
-/// ([`borzoi::semantic::SemanticState::reference_dlls_for_project`]) — which also
-/// pins that the two accessors agree where nothing has degraded. The containment
-/// assertion is there so the equality cannot pass vacuously on two empty lists.
+/// If `App.fsproj` references `Lib.fsproj`, both FCS and the LSP must
+/// see the built `Lib.dll` and agree on the full list of references.
+/// Otherwise FCS can report missing types and the runner will skip App.
 #[test]
 fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -591,11 +558,8 @@ fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
         "<Project>\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n  \
          </PropertyGroup>\n</Project>\n",
     );
-    // The producer's *built* output — the only thing that makes the reference
-    // resolvable for either side. A **real** assembly, because the set the
-    // oracle is handed is the set our env was built from: a file we cannot
-    // project is not in it (see
-    // `the_oracle_set_excludes_a_reference_we_could_not_read`).
+    // Use a real assembly. The LSP discards unreadable DLLs before we
+    // pass the list to FCS, so an empty file would test a different case.
     let lib_dll = tmp
         .path()
         .join("Lib")
@@ -661,6 +625,9 @@ fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
         loaded.project_assets
     );
 
+    // Resolve the references independently and compare them with the
+    // cached list the loader passes to FCS. Checking for Lib.dll above
+    // rules out two empty lists.
     let mut workspace = borzoi_corpus_diff::workspace_with(Default::default(), hostfxr_helper());
     let mut semantic = borzoi_corpus_diff::corpus_semantic_state();
     let dotnet_root = workspace.dotnet_root_for_project(&app);
@@ -669,19 +636,12 @@ fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
         semantic.reference_dlls_for_project(&app, dotnet_root.as_deref(), &tfm, &workspace);
     assert_eq!(
         loaded.fcs_extra_refs, env_refs,
-        "the oracle's reference set must be the env's, not a second composition"
+        "FCS and the LSP must see the same list of references"
     );
 }
 
-/// A reference we could not **read** is not in the set either side resolves
-/// against, so it must not be handed to the oracle.
-///
-/// The asymmetry is not cosmetic. Our env drops a superseded duplicate (a legacy
-/// `system.runtime` contract assembly beside the framework pack's) and anything
-/// it cannot project; handing FCS the *unfiltered* list gave it two corelibs,
-/// and type-checking `WoofWare.PawPrint`'s main library then never terminated
-/// (100%+ CPU, RSS past 21 GB in five minutes) — measured, and the reason this
-/// list is the env's rather than the composition's.
+/// If the LSP cannot read an assembly, the runner must exclude it from
+/// the list of references it gives FCS too.
 #[test]
 fn the_oracle_set_excludes_a_reference_we_could_not_read() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -796,6 +756,90 @@ fn lsp_loader_applies_explicit_msbuild_properties() {
     );
 }
 
+/// A two-file project with `b` as the text of `B.fs`. The loader cannot
+/// tell whether the build defines `MAYBE` because that depends on the
+/// value of `RoslynTargetsPath`.
+fn undecided_symbols_project(b: &str) -> (TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Undecided.fsproj");
+    write(
+        &project,
+        r#"<Project>
+  <PropertyGroup>
+    <DefineConstants Condition="'$(RoslynTargetsPath)' == 'x'">MAYBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="A.fs" />
+    <Compile Include="B.fs" />
+  </ItemGroup>
+</Project>
+"#,
+    );
+    write(&tmp.path().join("A.fs"), "module A\nlet x = 1\n");
+    write(&tmp.path().join("B.fs"), b);
+    (tmp, project)
+}
+
+/// Two versions of `B.fs` whose meaning is independent of `MAYBE`.
+/// The second uses `#if COMPILED`, which every build defines.
+const SOURCES_INDEPENDENT_OF_MAYBE: [&str; 2] = [
+    "module B\nlet y = A.x\n",
+    "module B\n#if COMPILED\nlet y = A.x\n#endif\n",
+];
+
+/// If no file uses `#if MAYBE`, we can compare the project even when
+/// we don't know whether the build defines `MAYBE`.
+#[test]
+fn undecided_symbols_no_file_asks_about_leave_the_project_loaded() {
+    for b in SOURCES_INDEPENDENT_OF_MAYBE {
+        let (_tmp, project) = undecided_symbols_project(b);
+        let loaded = load_lsp_project(&project).expect("the LSP serves this project");
+        assert_eq!(loaded.parses.paths().len(), 2);
+        assert_eq!(loaded.define_constants, Vec::<String>::new());
+    }
+}
+
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn a_project_with_undecided_symbols_is_compared_with_fcs() {
+    for b in SOURCES_INDEPENDENT_OF_MAYBE {
+        let (_tmp, project) = undecided_symbols_project(b);
+        let loaded = load_lsp_project(&project).expect("the LSP serves this project");
+        let json = UsesProjectOracle::for_fixtures()
+            .uses_project(&loaded)
+            .expect("FCS answers");
+        let sources: Vec<(PathBuf, Arc<str>)> = loaded
+            .parses
+            .paths()
+            .iter()
+            .cloned()
+            .zip(loaded.parses.texts().iter().cloned())
+            .collect();
+        let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+        let comparison = compare(&loaded, &fcs);
+        assert_eq!(comparison.fcs_error_files, Vec::<FcsErrorFile>::new());
+        assert_eq!(comparison.divergences, Vec::new());
+        assert_eq!(comparison.assembly_divergences, Vec::new());
+        assert_eq!(comparison.reverse_divergences, Vec::new());
+        assert!(comparison.matches > 0, "`A.x` is compared: {b:?}");
+    }
+}
+
+#[test]
+fn an_undecided_symbol_a_file_asks_about_skips_the_project() {
+    let (_tmp, project) =
+        undecided_symbols_project("module B\n#if MAYBE\nlet y = A.x\n#endif\nlet z = 1\n");
+    match load_lsp_project(&project) {
+        Err(LoadSkip::DefineConstantsUncertain { details }) => {
+            let details = details.to_string();
+            assert!(details.contains("B.fs"), "{details}");
+            assert!(details.contains("MAYBE"), "{details}");
+            assert!(details.contains("RoslynTargetsPath"), "{details}");
+        }
+        other => panic!("expected a define-constants-uncertain skip, got {other:?}"),
+    }
+}
+
 #[test]
 fn lsp_loader_reports_import_failure_for_uncertain_compile_items() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -886,13 +930,10 @@ fn lsp_loader_reports_causal_details_for_uncertain_compile_items() {
     }
 }
 
-/// An or-pattern binds one name **once**: `| A _n | B _n -> _n` has a single
-/// `_n`, declared at the first alternative, and the second alternative's
-/// spelling is a *use* of it. FCS agrees — and for an underscore-prefixed name
-/// it reports nothing at all at the later alternatives, so those occurrences
-/// are ranges the oracle is silent about. Silence is not evidence: they must be
-/// counted, not reported as resolutions FCS contradicts — while the body use,
-/// which the oracle *does* report, must match.
+/// In `| A _n | B _n -> _n`, both alternatives bind the same variable.
+/// FCS reports the first `_n` as a definition and the last as a use.
+/// It omits the second `_n` because the name starts with an underscore.
+/// Count that omission separately and still check the use in the body.
 #[test]
 fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
     let src = "module B\n\ntype T =\n    | A of int\n    | B of int\n\nlet f (t: T) =\n    match t with\n    | A _n\n    | B _n -> _n\n";
@@ -987,13 +1028,9 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
     );
 }
 
-/// A *merely enclosing* oracle use is not the oracle speaking about our range.
-///
-/// For a non-simple lambda parameter FCS synthesises an `_arg1` symbol spanning
-/// the **whole** pattern, so every occurrence inside it is enclosed by an
-/// unrelated use. That must not defeat the binding-position exemption: the
-/// second alternative's `_n` is still a range FCS says nothing about, and
-/// scoring it as a contradiction would report a correct answer as a divergence.
+/// In `fun (A _n | B _n) -> _n`, FCS reports a generated `_arg1` for
+/// the entire pattern. That record tells us nothing about the second
+/// `_n`, even though its range includes the name.
 #[test]
 fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
     let src =
@@ -1247,18 +1284,9 @@ fn comparison_matches_assembly_oracle_declarations() {
     assert_eq!(comparison.reverse_divergences, Vec::new());
 }
 
-/// An attribute type is answered out of a **second** commit map, and the
-/// differential has to read it.
-///
-/// Name resolution keeps attribute types apart from ordinary occurrences (they
-/// answer FCS's suffix-first candidate walk), but the LSP serves both — hover
-/// and go-to-definition on `[<Mark>]` reach the attribute's type. A comparison
-/// that asked only `resolution_at` would see silence here and bank a
-/// *deferral*, which claims nothing; the answer would go undiffed however wrong
-/// it was, with every headline number and the divergence gate unmoved. So this
-/// pins the join rather than the count: drop the attribute map from the LSP's
-/// served-answer rule (`smallest_resolution_with_range`) and `matches` falls to
-/// 0 while `deferrals` rises to 1.
+/// When the cursor is on `Mark` in `[<Mark>]`, the LSP can find the
+/// attribute's type even though it records attribute types separately
+/// from ordinary names. The comparison must check that answer against FCS.
 #[test]
 fn comparison_diffs_an_attribute_type_the_main_resolution_map_never_sees() {
     let src = "\
@@ -1315,16 +1343,9 @@ let value = 1
     assert_eq!(comparison.reverse_divergences, Vec::new());
 }
 
-/// A constructor record does not cost the site its comparison.
-///
-/// Wherever a written name both names something and calls it — `inherit
-/// Base(1)`, `Foo()`, `[<Alias>]` — FCS reports the name *and* the constructor
-/// at one range, and for a type with more than one constructor the two carry
-/// different declarations. Sema answers the written name and models no separate
-/// resolution for the constructor, so the name's record is the one that grades
-/// the site and the constructor's steps aside. Treating the pair as two rival
-/// answers instead would retire the comparison, quietly shrinking coverage on
-/// ordinary code that has nothing to do with attributes.
+/// For a call such as `Foo()`, FCS can report both the type and its
+/// constructor at `Foo`. The LSP resolves the type, so we compare its
+/// answer with the type declaration and set the constructor record aside.
 #[test]
 fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
     let src = "module B\nlet x = 1\nlet y = x\n";
@@ -1383,15 +1404,9 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
     assert_eq!(comparison.reverse_divergences, Vec::new());
 }
 
-/// A record the comparator cannot grade does not get a vote on whether its
-/// range is ambiguous.
-///
-/// The ambiguity skip exists because two *answers* at one range cannot
-/// adjudicate a single verdict. A record with neither an in-project declaration
-/// nor a complete assembly identity is not a second answer — it is a record the
-/// forward pass sets aside as unadjudicable on its own account. Letting it vote
-/// would silently retire a comparison that is perfectly well determined, and
-/// nothing would fail: coverage would just quietly drain into the skip bucket.
+/// A second FCS record at the same range only creates ambiguity if we
+/// can check it. A record with neither a declaration in this project
+/// nor a complete assembly identity leaves the first answer unambiguous.
 #[test]
 fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
     let src = "module B\nlet x = 1\nlet y = x\n";
@@ -1447,10 +1462,8 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
     assert_eq!(comparison.divergences, Vec::new());
 }
 
-/// A source whose member access only **inference** can answer, and the BCL env
-/// it needs: the resolver defers at `Length` (its receiver is a value, not a
-/// path it can walk) and the `HasMember` wake resolves it against
-/// `System.String`.
+/// An expression where we need to infer the type of `s` before we
+/// can resolve `s.Length` to a property on `System.String`.
 fn member_access_source() -> &'static str {
     "module B\nlet s = \"hi\"\nlet n = s.Length\n"
 }
@@ -1464,7 +1477,7 @@ fn bcl_loaded_project(src: &str) -> LoadedProject {
     )
 }
 
-/// The oracle record FCS reports for the `Length` access, spanning `span`.
+/// Make an FCS record for `System.String.Length` at `span`.
 fn string_length_use(span: (usize, usize)) -> ProjectUse {
     ProjectUse {
         name: "Length".to_string(),
@@ -1485,13 +1498,9 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
     }
 }
 
-/// The answer inference commits at a member name is put to the oracle.
-///
-/// `x.Length` is a site the *resolver* only ever defers on, and inference then
-/// answers — a go-to-definition target the LSP serves (`handlers/definition.rs`
-/// layers the member table over the resolver's deferral). Read through the
-/// resolver alone the site counts as a deferral, which claims nothing, so a
-/// wrong member answer could never fail this differential however long it stood.
+/// The LSP can offer go-to-definition on `s.Length` once it infers
+/// the type of `s`. Check that answer even though name resolution alone
+/// couldn't find the member.
 #[test]
 fn a_member_answer_inference_supplies_is_put_to_the_oracle() {
     let src = member_access_source();
@@ -1526,13 +1535,9 @@ fn a_member_answer_inference_supplies_is_put_to_the_oracle() {
     );
 }
 
-/// The two sides key the same answer at different spans, and the comparison is
-/// on the span they share the *end* of.
-///
-/// Inference keys the member **name** token so hover can scope its tooltip to
-/// it; FCS reports one use spanning the whole access and names it by the final
-/// segment's symbol. Comparing whole ranges instead compares nothing at all —
-/// silently, since a missing answer reads as a deferral.
+/// FCS reports the whole expression `s.Length`, while the LSP records
+/// the member at `Length`. The two ranges end at the same byte. Use
+/// that shared endpoint to compare the answers.
 #[test]
 fn a_member_answer_is_graded_against_the_oracle_span_it_ends() {
     let src = member_access_source();
@@ -1553,8 +1558,7 @@ fn a_member_answer_is_graded_against_the_oracle_span_it_ends() {
     assert_eq!(comparison.assembly_deferrals, 0);
 }
 
-/// The member surface is *graded*, not merely counted: a member answer the
-/// oracle contradicts is a divergence like any other.
+/// A member that type inference resolves incorrectly counts as a divergence.
 #[test]
 fn a_wrong_member_answer_is_a_divergence() {
     let src = member_access_source();
@@ -1582,9 +1586,8 @@ fn a_wrong_member_answer_is_a_divergence() {
     );
 }
 
-/// The reverse direction reads the member table too — the direction that
-/// catches an answer the oracle never licensed at all, rather than one it
-/// contradicts.
+/// If the LSP resolves a member and FCS reports no corresponding use,
+/// record the missing use as a reverse divergence.
 #[test]
 fn a_member_answer_the_oracle_is_silent_about_is_a_reverse_divergence() {
     let src = member_access_source();
@@ -1606,19 +1609,14 @@ fn a_member_answer_the_oracle_is_silent_about_is_a_reverse_divergence() {
             .reverse_divergences
             .iter()
             .any(|d| d.file == file && d.range == (start, end)),
-        "the member commit must be reported unconfirmed: {:?}",
+        "FCS reported no use of the member the LSP resolved: {:?}",
         comparison.reverse_divergences
     );
 }
 
-/// One served answer is reported once.
-///
-/// At a static call the resolver answers across the whole path *and* inference
-/// records the member token inside it. The LSP reaches the resolver's answer
-/// first (it takes the smallest resolution *containing* the cursor), so the
-/// inner entry is never served — and grading it as well would compare one answer
-/// twice and, with the oracle silent, report it as two separate soundness
-/// failures at two ranges.
+/// For `System.Object.ReferenceEquals`, the resolver records the whole
+/// path and type inference records the method name. The LSP serves the
+/// first answer, so a missing FCS record counts as one discrepancy.
 #[test]
 fn a_member_entry_the_resolver_answers_over_is_not_reported_twice() {
     let src = "module B\nlet b = System.Object.ReferenceEquals (\"a\", \"b\")\n";
@@ -1690,8 +1688,7 @@ fn comparison_reports_wrong_assembly_resolution() {
     );
 }
 
-/// A record naming a project declaration, for the hand-written oracle streams
-/// below.
+/// Make an FCS record for a use of `name` declared in this project.
 fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
     ProjectUse {
         name: name.to_string(),
@@ -1712,17 +1709,10 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
     }
 }
 
-/// A qualifier is graded at the answer the LSP **serves** there, not at the
-/// answer recorded at its exact range.
-///
-/// In `Shared.foo` the resolver records `Item(foo)` over the whole path and a
-/// deferral over `Shared`. FCS reports module `Shared` at the qualifier's token
-/// and `foo` over the whole path — the shape [`tiny_project_matches_fcs`] pins
-/// against the real oracle. Read at the exact range, the qualifier's answer is
-/// a deferral and can never diverge; a cursor on it, though, is served whatever
-/// the LSP's containment rule picks, and serving `foo` there is a wrong target.
-/// This grades the served answer, so that wrong target is a divergence, and the
-/// correct one — the qualifier's own deferral — is a deferral.
+/// A cursor on `Shared` in `Shared.foo` must never lead to `foo`.
+/// FCS gives the module its own range but reports `foo` over the whole
+/// path. Check what the LSP actually returns on `Shared`. It may decline
+/// to answer there.
 #[test]
 fn a_qualifier_is_graded_at_the_answer_served_there() {
     let lib = "module Shared\nlet foo = 1\n";
@@ -1768,11 +1758,9 @@ fn a_qualifier_is_graded_at_the_answer_served_there() {
     assert_eq!(comparison.skipped_uses.ambiguous_oracle_range, 0);
 }
 
-/// The manifest counts no matches, so it must still determine them: for any
-/// ledger, every file's matches through the resolver are its oracle records
-/// less its definitions less its listed records ([`resolver_matches`]). And a
-/// file whose items do not add up to the oracle's records is refused, rather
-/// than rendered as if the missing ones matched.
+/// For each file, we can recover the number of matches from the manifest
+/// by subtracting definitions and listed records from the FCS total.
+/// Reject incomplete data so a missing record cannot count as a match.
 #[test]
 fn the_manifest_derives_every_files_matches() {
     use borzoi_corpus_diff::{AnswerSurface, ComparedFile, LedgerItem};
@@ -1895,13 +1883,10 @@ fn the_manifest_derives_every_files_matches() {
         .expect("every file's matches follow from its lines");
 }
 
-/// The exact manifest names every project's verdict, every compared file's
-/// counts, and every graded record that is not a match — and keys all of them
-/// relative to the corpus root, so it reads the same on every host.
-///
-/// Pinned line by line because the format *is* the contract: a manifest whose
-/// lines lost the served verdict, or stopped listing an erroring project's
-/// errors, would still compare equal to itself on every run.
+/// Check the manifest line by line, including the reasons for skipping
+/// projects, the counts for each file and the records that didn't match.
+/// Paths are relative to the corpus root so the same inputs produce the
+/// same manifest on every machine.
 #[test]
 fn the_manifest_lists_each_verdict_and_every_non_match() {
     let lib = "module Shared\nlet foo = 1\n";
@@ -2055,11 +2040,8 @@ fn the_manifest_lists_each_verdict_and_every_non_match() {
     );
 }
 
-/// What `manifest` (rendered) says `file` matched through the resolver: the
-/// records its `compared` line says the oracle reported, less its oracle's
-/// defining occurrences, less every oracle record listed under it. The
-/// manifest's claim is that this is exact; [`the_manifest_derives_every_files_matches`]
-/// checks it against the comparator.
+/// Count resolver matches for `file` by subtracting definitions and
+/// listed FCS records from the file's total.
 fn resolver_matches(manifest: &str, file: &str) -> usize {
     let compared = manifest
         .lines()
@@ -2104,21 +2086,18 @@ fn resolver_matches(manifest: &str, file: &str) -> usize {
     field("records") - field("definitions") - listed
 }
 
-/// [`compare_project_uses`], with its ledger checked against its counts — every
-/// comparison this file makes goes through here, so each fixture's shape is
-/// also a case of that agreement.
+/// Compare the LSP's answers with FCS and check that the individual
+/// results account for the totals in the report.
 fn compare(loaded: &LoadedProject, fcs: &[FileUses]) -> Comparison {
     let comparison = compare_project_uses(loaded, fcs);
     assert_ledger_accounts_for_counts(loaded, &comparison);
     comparison
 }
 
-/// Every count `comparison` reports is backed by exactly that many ledger items.
-/// The manifest is rendered from the ledger and the report from the counts, so
-/// the two must not tell different stories. The recount here is written out
-/// independently of `Comparison::record` rather than calling it, so a bucket
-/// that one of them misroutes shows up as a disagreement.
+/// Check that the results in the manifest add up to the report's counts.
 fn assert_ledger_accounts_for_counts(loaded: &LoadedProject, comparison: &Comparison) {
+    // Recount independently of Comparison::record so that a mistake
+    // in how it classifies a record shows up as a disagreement.
     let of = |pred: &dyn Fn(&ItemOutcome) -> bool| {
         comparison
             .ledger
@@ -2307,11 +2286,9 @@ fn comparison_reports_reverse_only_project_resolution() {
     );
 }
 
-/// An oracle-side failure must say what the oracle *said*. A bare count ("88
-/// files had FCS error diagnostics") names neither a cause nor a next step —
-/// diagnosing the one that hid `WoofWare.PawPrint`'s main library took a
-/// bespoke probe, when the very first error ("The type 'DumpedAssembly' is not
-/// defined") named the missing project reference outright.
+/// A skip reason should include the FCS diagnostics that explain it.
+/// For example, “The type 'DumpedAssembly' is not defined” points to
+/// a missing project reference even if many files failed to compile.
 #[test]
 fn an_oracle_error_skip_quotes_the_diagnostics() {
     let reason = fcs_error_skip_reason(
@@ -2350,9 +2327,8 @@ fn an_oracle_error_skip_quotes_the_diagnostics() {
     );
 }
 
-/// An error the check reported in no file is the project's, not any file's:
-/// every file sharing it is erroring, it is counted and quoted once, and it is
-/// quoted without a site.
+/// If FCS reports an error without a file, count it once for the
+/// project and quote it without a source location.
 #[test]
 fn an_oracle_error_in_no_file_is_counted_once() {
     let in_no_file: Arc<[FcsDiagnostic]> = Arc::from(vec![fcs_error(
@@ -2388,9 +2364,7 @@ fn an_oracle_error_in_no_file_is_counted_once() {
     assert!(reason.contains("B.fs:3:4 FS0039"), "{reason}");
 }
 
-/// Only the leading diagnostics are quoted — an 8473-error project must not
-/// paste 8473 messages into a one-line skip reason — and the tail is *counted*
-/// rather than dropped silently.
+/// Quote only the first few FCS errors and count the rest.
 #[test]
 fn an_oracle_error_skip_bounds_what_it_quotes() {
     let files: Vec<FcsErrorFile> = (0..20)
@@ -2428,11 +2402,8 @@ fn fcs_error(number: i32, message: &str, line: u32, col: u32) -> FcsDiagnostic {
     }
 }
 
-/// The oracle serves a real project's request only as a fresh child's first,
-/// so the runner's oracle puts each to a child of its own: one oracle answers
-/// a run's every project, and a project asked again (a perturbed copy is
-/// asked about the same paths) is answered as a fresh process would, a
-/// reference rewritten in place since read as it is now.
+/// A single oracle can check the same project twice. If the inputs
+/// haven't changed, both requests must give the same result.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn one_oracle_answers_every_real_project_of_a_run() {
@@ -2441,19 +2412,15 @@ fn one_oracle_answers_every_real_project_of_a_run() {
     let mut oracle = UsesProjectOracle::default();
     let first = oracle.uses_project(&loaded).expect("the first project");
     let second = oracle.uses_project(&loaded).expect("the next project");
-    assert_eq!(first, second, "one project, asked twice, answered alike");
+    assert_eq!(
+        first, second,
+        "repeating the check should give the same result"
+    );
 }
 
-/// A real project's reference rewritten in place, its modification time put
-/// back, between two of one oracle's requests is read as it is now, as a
-/// fresh process reads it: the type the first DLL declares resolves, and is
-/// unbound once the DLL holds another assembly's bytes. A resident child
-/// would answer the second request from the assembly it read for the first.
-///
-/// The reference set is the whole one (`exclusiveRefs`, as for any project
-/// with references), all from the .NET 10 SDK under `DOTNET_ROOT`: its
-/// reference pack, its F# compiler's FSharp.Core, and `Lib.dll`, which first
-/// holds that compiler's FSharp.Compiler.Service.
+/// Replace a referenced DLL between requests and restore its original
+/// modification time. The second check should report that a type from the
+/// first DLL is missing, even though the file's path and timestamp match.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn a_real_projects_reference_rewritten_in_place_is_read() {
@@ -2577,12 +2544,10 @@ fn tiny_project_matches_fcs() {
     );
 }
 
-/// Every record the `uses-project` oracle returns describes the code the
-/// build compiled, and the LSP reads the same branches. FCS's per-file check
-/// defines `EDITING`, which fsc does not; in [`editing_branch_project`] the
-/// two readings give the files different declarations, and the per-file
-/// reading of `B.fs` is ill-typed, since `A.x` from the build's `A.fs` is an
-/// `int`.
+/// Compare the branches the build compiles. FCS defines `EDITING`
+/// when it checks a single file. In [this project](editing_branch_project),
+/// checking `B.fs` that way would require a string where the build of
+/// `A.fs` provides an integer.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn uses_project_records_read_the_branch_the_build_compiled() {
@@ -2625,20 +2590,17 @@ fn uses_project_records_read_the_branch_the_build_compiled() {
     assert_eq!(comparison.reverse_divergences, Vec::new());
     assert!(
         comparison.matches > 0,
-        "the build's `A.x` in `B.fs` is put to the oracle and matches"
+        "the LSP and FCS should agree on `A.x` in the build of `B.fs`"
     );
 }
 
-/// Concurrent callers each get a working oracle. The test harness runs this
-/// file's FCS-driven tests on parallel threads, and each one's
-/// [`UsesProjectOracle`] locates `fcs-dump` through the crate's
-/// `fcs_dump_command` on its first request; were that to rebuild
-/// `tools/fcs-dump` per call, one thread's build would rewrite the output
-/// directory under another's running oracle, which then dies unable to load
-/// `FSharp.Core`.
+/// Several tests can start `fcs-dump` at once and get an answer from each
+/// process.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn concurrent_callers_each_get_a_working_oracle() {
+    // A separate build per caller could replace FSharp.Core on disk
+    // while another process was trying to load it.
     const CALLERS: usize = 8;
     let (_tmp, project) = tiny_project();
     let start = std::sync::Barrier::new(CALLERS);
@@ -2663,16 +2625,9 @@ fn concurrent_callers_each_get_a_working_oracle() {
     });
 }
 
-/// The attribute commit surface, end to end against the **general** symbol-use
-/// stream the corpus runner actually uses — not the attribute-specific oracle,
-/// which reports one record per attribute and so cannot see this question.
-///
-/// `uses-project` may report more than one symbol at an attribute's range (an
-/// entity use and a constructor use), and for an abbreviation those name
-/// different declarations. Since a single range gets a single answer from us,
-/// the crowded range is where reading the attribute map could turn a correct
-/// answer into a divergence and fail the zero-divergence gate for a project
-/// that is entirely valid.
+/// At `[<Alias>]` the general symbol report can include both the type
+/// abbreviation and the underlying constructor. Check that the runner
+/// can compare the attribute without treating that pair as ambiguous.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn alias_attribute_project_matches_fcs() {
@@ -2696,36 +2651,21 @@ fn alias_attribute_project_matches_fcs() {
     assert_eq!(comparison.reverse_divergences, Vec::new());
     assert!(
         comparison.attribute_commits_compared > 0,
-        "the directly-named attribute class must be put to the oracle"
+        "expected to compare the attribute type with FCS"
     );
     assert!(
         comparison.skipped_uses.shadowed_constructor_use > 0,
-        "the constructor record must step aside for the record naming what the \
-         author wrote, rather than grading a type answer it never spoke about"
+        "expected the comparison to skip the constructor when FCS also reports the type"
     );
     assert_eq!(
         comparison.skipped_uses.ambiguous_oracle_range, 0,
-        "with the constructor shadowed there is one answer per range, so \
-         nothing here is unadjudicable"
+        "each range should have one answer after we exclude the constructor"
     );
 }
 
-/// What span the **real** oracle reports a member access at — the fact the
-/// comparison's alignment rests on, and the one thing the unit tests above
-/// cannot establish, since they write the spans themselves.
-///
-/// Inference keys the member *name* token so hover can scope its tooltip to it.
-/// FCS reports one use spanning the whole access (`s.Length`) and names it by
-/// the final segment's symbol. Keying the comparison on whole ranges therefore
-/// compares nothing at all — silently, because a missing answer reads as a
-/// deferral — which is what this pins against.
-///
-/// The two sides here resolve `System.String` through different facades: our env
-/// is the ref pack's `System.Runtime`, while FCS's default reference set
-/// surfaces it through `netstandard`. So identities are deliberately not
-/// asserted — a real project hands the oracle the very reference set its own env
-/// was built from ([`the_oracle_reference_set_is_the_set_the_env_is_built_from`]),
-/// and the corpus runner is where identities get graded.
+/// Check the actual ranges FCS gives us. The record for `s.Length`
+/// covers the entire expression, and the inferred member occupies
+/// just `Length`. The runner should still compare them.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
@@ -2765,18 +2705,19 @@ fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
         "the spans share their end and nothing else: oracle {reported:?}, ours {member:?}"
     );
 
+    // Check the comparison count here. FCS uses netstandard by default
+    // while this fixture uses System.Runtime. The corpus runner checks
+    // assembly identity with the same references on both sides.
     let comparison = compare(&loaded, &fcs);
     assert_eq!(comparison.fcs_error_files, Vec::<FcsErrorFile>::new());
     assert_eq!(
         comparison.member_commits_compared, 1,
-        "the answer inference commits at that span's tail must be put to the oracle"
+        "expected to compare the inferred member with FCS"
     );
 }
 
-/// FCS names the overload each use of a referenced method bound by its
-/// documentation signature, which the handler differential's symbol identity
-/// reads to tell apart two overloads of one name that differ in parameter
-/// types.
+/// FCS distinguishes `s.Substring(1)` from `s.Substring(1, 1)` by
+/// including parameter types in each overload's XML documentation ID.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn fcs_names_the_overload_a_referenced_member_use_bound() {
@@ -2813,10 +2754,15 @@ fn fcs_names_the_overload_a_referenced_member_use_bound() {
     );
 }
 
+/// Compare the LSP and FCS on real projects using the same settings as
+/// the command-line runner. Set `BORZOI_PROJECT_CORPUS` to a directory
+/// or `BORZOI_PROJECT_LIST` to a list of project paths. See
+/// `docs/project-corpus-diff-runner.md` for the optional limits.
 #[test]
 #[ignore = "project corpus sweep; set BORZOI_PROJECT_CORPUS or BORZOI_PROJECT_LIST"]
 fn project_corpus_resolution_diff() {
-    let config = corpus_runner_config_from_env().expect("project corpus runner ratchets are valid");
+    let config =
+        corpus_runner_config_from_env().expect("invalid limits for the project comparison");
     let projects = project_candidates_from_env().expect("project corpus runner settings are valid");
     let options = ProjectCorpusRunOptions {
         hostfxr_helper: hostfxr_helper(),
@@ -2839,13 +2785,9 @@ fn write_json_report_if_requested(summary: &CorpusSummary) {
         .expect("write BORZOI_PROJECT_REPORT_JSONL");
 }
 
-/// The resolution-explain tool end to end, over a synthetic project: an
-/// `open type` whose target is unmodelled poisons dotted heads, so a bare
-/// `Foo.Bar.baz` after it defers. [`explain_token`] must surface the token's
-/// `Deferred` resolution AND the file's opaque `open` — the facts the
-/// `open TypeEquality` / bare `List.replicate` investigation this tool
-/// generalises turns on. A plain namespace `open` that brings nothing in stays
-/// `clean`, so the two are distinguishable in the dump.
+/// When resolution of `Foo.Bar.baz` stops at `Foo`, show which `open`
+/// declarations could affect the result. In this example the trace flags
+/// `open type Opaque` and records no effect for `open System`.
 #[test]
 fn explain_token_reports_the_opaque_open_of_a_deferred_head() {
     let src = "module M\nopen System\nopen type Opaque\nlet v = Foo.Bar.baz\n";
@@ -2865,7 +2807,7 @@ fn explain_token_reports_the_opaque_open_of_a_deferred_head() {
     assert!(!system.is_type);
     assert!(
         !system.opacity.perturbs_resolution(),
-        "a bring-nothing namespace open stays clean"
+        "expected no flags for `open System` in this project"
     );
 
     let opaque = &exp.opens[1];
@@ -2873,8 +2815,7 @@ fn explain_token_reports_the_opaque_open_of_a_deferred_head() {
     assert_eq!(opaque.path, vec!["Opaque".to_string()]);
     assert!(opaque.opacity.perturbs_resolution());
 
-    // The fact the tool commits to: which opens perturb resolution (candidates).
-    // It does NOT claim scope relevance — see the member-tail test below.
+    // List candidates even if their scope doesn't include this token.
     let perturbing = exp.perturbing_opens();
     assert_eq!(perturbing.len(), 1);
     assert_eq!(perturbing[0].path, vec!["Opaque".to_string()]);
@@ -2886,14 +2827,12 @@ fn explain_token_reports_the_opaque_open_of_a_deferred_head() {
     );
     assert!(
         report.contains("HEAD") && report.contains("TAIL"),
-        "the note must caveat head vs member tail:\n{report}"
+        "explain the difference between the first name and a later member in a path:\n{report}"
     );
-    // A no-per-open-effect open (`open System`) must NOT be labelled `clean` —
-    // an all-false open can still take part in a per-token deferral, so the tool
-    // never claims harmlessness (codex review round 4).
+    // An open with no flags can still affect how a particular name resolves.
     assert!(
         report.contains("no modeled per-open effect"),
-        "a no-effect open must read honestly, never `clean`:\n{report}"
+        "report that the trace saw no effect for this open:\n{report}"
     );
     assert!(
         !report.contains("— clean"),
@@ -2901,16 +2840,9 @@ fn explain_token_reports_the_opaque_open_of_a_deferred_head() {
     );
 }
 
-/// Regression for the two over-claims `codex review` caught, which share a root
-/// — the tool must not present an opaque `open` as the *cause* of a deferral it
-/// cannot substantiate: (1) a member/qualified TAIL (`value.Member`, a resolved
-/// local receiver) is `Deferred(QualifiedAccess)` pending inference regardless
-/// of any open; and (2) an open's lexical scope is its block, not an offset
-/// prefix, so an earlier open by offset may be out of scope entirely. The fix
-/// removes the scope/causal verdict: the tool reports every opaque open as a
-/// *candidate fact* (with ranges) and a caveated note, never a per-token
-/// verdict. Here the member tail defers, the opaque open is still listed as a
-/// candidate, and the note carries the head/tail + block-scope caveats.
+/// The LSP needs the type of `value` before it can resolve `value.Member`.
+/// The trace should list `open type Opaque` and explain that it can't
+/// tell whether an earlier `open` affected this use or was even in scope.
 #[test]
 fn explain_token_does_not_blame_an_open_for_a_member_tail_defer() {
     let src = "module M\nopen type Opaque\nlet f value = value.Member\n";
@@ -2925,30 +2857,26 @@ fn explain_token_does_not_blame_an_open_for_a_member_tail_defer() {
         exp.resolution
     );
 
-    // The perturbing open is still surfaced as a candidate fact (it IS opaque),
-    // but the tool makes no per-token scope or causal claim about it.
+    // The trace still lists the earlier open.
     assert_eq!(
         exp.perturbing_opens().len(),
         1,
-        "the perturbing open is listed as a candidate fact"
+        "expected `open type Opaque` in the list of candidates"
     );
 
     let report = exp.render();
     assert!(
         report.contains("TAIL") && report.contains("regardless"),
-        "the note must caveat that a member tail defers regardless of any open:\n{report}"
+        "explain that `value.Member` needs type inference even without any opens:\n{report}"
     );
     assert!(
         report.contains("block"),
-        "the note must caveat that an open's scope is its block, not an offset prefix:\n{report}"
+        "explain that an earlier `open` may be in a different block:\n{report}"
     );
 }
 
-/// Regression for `codex review` round 5, P2: the deferred-token note must fire
-/// even when the file has NO `open` declarations. A bare member tail
-/// (`value.Member`) in an open-less file still defers pending inference, and the
-/// report must explain that — an early `opens.is_empty()` return used to skip the
-/// note entirely, contradicting the "fires for any deferred token" contract.
+/// Even in a file without any `open` declarations, the trace should
+/// explain why `value.Member` might have to wait for type inference.
 #[test]
 fn explain_token_notes_a_deferred_tail_even_with_no_opens() {
     let src = "module M\nlet f value = value.Member\n";
@@ -2975,13 +2903,9 @@ fn explain_token_notes_a_deferred_tail_even_with_no_opens() {
     );
 }
 
-/// A plain namespace `open` that only adds a **reading** / shortening prefix
-/// (`open Demo`, resolving to the assembly namespace) sets no deferral flag and
-/// raises no barrier, yet it re-orders qualified-path precedence and so can defer
-/// a later dotted head. The trace must flag it (`added_reading`) and the render
-/// must name the signal — otherwise the explain tool omits the very open that
-/// could be the cause (codex review P2: the `open Low; open High; M.Mangled`
-/// precedence deferral).
+/// After `open Demo`, `Widget.Value` can mean `Demo.Widget.Value`.
+/// The trace calls this change to the lookup order `added_reading`,
+/// and should show it even when no other flag applies.
 #[test]
 fn explain_token_flags_a_reading_adding_namespace_open() {
     let src = "module M\nopen Demo\nlet v = Widget.Value\n";
@@ -3000,9 +2924,9 @@ fn explain_token_flags_a_reading_adding_namespace_open() {
     );
     assert!(
         demo.opacity.perturbs_resolution(),
-        "so it reads as a per-open perturbation candidate"
+        "the trace should flag `open Demo` because it changes the lookup order"
     );
-    // Reading-precedence is the only signal for this clean namespace open.
+    // Only the lookup order changed.
     assert!(!demo.opacity.opaque_value);
     assert!(!demo.opacity.opaque_dotted);
     assert!(!demo.opacity.unmodelled);
@@ -3012,33 +2936,38 @@ fn explain_token_flags_a_reading_adding_namespace_open() {
     let report = exp.render();
     assert!(
         report.contains("open Demo") && report.contains("added_reading"),
-        "the render must name the reading signal:\n{report}"
+        "the report should show `added_reading` for `open Demo`:\n{report}"
     );
 }
 
-/// Ad-hoc "why did this token defer?" CLI, as an env-driven ignored test in the
-/// mould of [`project_corpus_resolution_diff`]. Point it at a real project and a
-/// token: it loads the project through the same path the LSP uses, resolves the
-/// token, and dumps the resolution plus every `open`'s opacity to stderr — the
-/// mechanical replacement for hand-tracing a "No definition available" hover.
+/// Print the LSP's resolution of a token and the effects of each `open`
+/// in the file to stderr. The trace lists possible explanations. To
+/// check one, try removing an earlier `open` in scope and run it again.
 ///
-/// `BORZOI_EXPLAIN_LINE` / `BORZOI_EXPLAIN_COL` are **1-based** (editor parity;
-/// LSP is 0-based internally). `BORZOI_EXPLAIN_FILE` matches by path suffix or
-/// substring, so a bare filename suffices.
+/// For example, to inspect line 42, column 17 of `Orders.fs` in a
+/// restored project, run the following from the repository root.
+///
+/// ```sh
+/// BORZOI_EXPLAIN_PROJECT=/path/to/Shop.fsproj BORZOI_EXPLAIN_FILE=Orders.fs \
+/// BORZOI_EXPLAIN_LINE=42 BORZOI_EXPLAIN_COL=17 \
+///   nix develop -c cargo test -p borzoi-corpus-diff --test project_resolution \
+///   explain_token_at_position -- --ignored --nocapture
+/// ```
+///
+/// Lines and UTF-16 columns start at 1. If several files have the same
+/// name, include enough of the path to identify one, e.g. `src/Orders.fs`.
 #[test]
 #[ignore = "explain one token; set BORZOI_EXPLAIN_PROJECT/FILE/LINE/COL"]
 fn explain_token_at_position() {
     let Some(project) = std::env::var_os("BORZOI_EXPLAIN_PROJECT") else {
         eprintln!(
-            "set BORZOI_EXPLAIN_PROJECT (a .fsproj), BORZOI_EXPLAIN_FILE (a .fs path or suffix), \
-             and BORZOI_EXPLAIN_LINE / BORZOI_EXPLAIN_COL (1-based)"
+            "set BORZOI_EXPLAIN_PROJECT to a restored .fsproj and BORZOI_EXPLAIN_FILE \
+             to a unique source path or suffix. Set BORZOI_EXPLAIN_LINE and \
+             BORZOI_EXPLAIN_COL to the line and UTF-16 column, both starting at 1."
         );
         return;
     };
-    // Root the project path: borzoi's MSBuild evaluator rejects a non-rooted
-    // `.fsproj` (a `ParseError`, surfaced as `ProjectEvaluationFailed`), so a
-    // relative `../Foo/Foo.fsproj` would fail to load. Canonicalize to an
-    // absolute path first.
+    // The MSBuild evaluator requires an absolute project path.
     let project = std::fs::canonicalize(PathBuf::from(&project))
         .unwrap_or_else(|e| panic!("canonicalize {}: {e}", PathBuf::from(&project).display()));
     let file_arg = std::env::var("BORZOI_EXPLAIN_FILE").expect("set BORZOI_EXPLAIN_FILE");
@@ -3070,12 +2999,10 @@ fn explain_token_at_position() {
     );
 }
 
-/// Select the file index for the explain CLI. Prefer a path **suffix** match
-/// (whole trailing components — `Path::ends_with`, so `Foo.fs` does not match
-/// `MyFoo.fs`), fall back to a substring match only if no suffix matched, and
-/// require the choice to be **unique** at each stage — a duplicate basename or
-/// an ambiguous substring panics with the candidates rather than silently
-/// inspecting the wrong file (codex review round 3).
+/// Find a unique file by its trailing path components. For example,
+/// `Foo.fs` takes priority over `MyFoo.fs`. If no path ends with the
+/// given components, try a substring search. Panic if neither search
+/// finds a file or the first search with results finds several.
 fn select_explain_file(paths: &[PathBuf], file_arg: &str) -> usize {
     let matching = |pred: &dyn Fn(&PathBuf) -> bool| -> Vec<usize> {
         paths
@@ -3111,7 +3038,7 @@ fn select_explain_file(paths: &[PathBuf], file_arg: &str) -> usize {
     }
 }
 
-/// Byte range of the name written inside the cell's single `[<...>]`.
+/// Return the byte range of the name between `[<` and `>]`.
 fn attribute_name_range(src: &str) -> (usize, usize) {
     let open = src.find("[<").expect("cell has an attribute");
     let start = open + 2;
@@ -3119,47 +3046,21 @@ fn attribute_name_range(src: &str) -> (usize, usize) {
     (start, end)
 }
 
-/// One generated cell of the attribute sweep: a whole single-file project.
+/// A generated project with one source file and one attribute use.
 struct AttrCell {
-    /// The declaration kind, carried rather than parsed back out of `label` —
-    /// `multi-ctor` contains the separator, so a label split silently yields
-    /// `multi` and a coverage floor keyed on it can never be satisfied.
+    /// The declaration under test, such as `multi-ctor`.
     kind: &'static str,
     label: String,
     src: String,
 }
 
-/// A declaration template: the declared name to the declaration text.
+/// Build an F# declaration for the given name.
 type AttrDeclTemplate = fn(&str) -> String;
 
-/// The generated attribute-shape matrix, adjudicated against the **general**
-/// symbol-use stream.
-///
-/// Every declaration is in-file and every attribute type is project-declared, so
-/// a cell is graded on declaration ranges: the question here is not which
-/// assembly an attribute came from, it is *how many answers the oracle reports
-/// at the written name's range*. Each cell is still read over a reference set
-/// ([`write_restored_project`]), and the same one on both sides, because an
-/// in-file answer is also a claim that no reference supplies an earlier
-/// candidate: F# tries `MarkAttribute` before `Mark`, so a referenced
-/// `MarkAttribute`, or one an `[<AutoOpen>]` module of a reference brings into
-/// scope, would take `[<Mark>]` from an in-file `Mark`. A commit over
-/// references the LSP never read rests on nothing, and an oracle that reads
-/// other references than ours grades something else.
-///
-/// The axes are the ones that make a range crowded, since that is the shape the
-/// attribute-specific oracle cannot express:
-///
-/// - **declaration kind** — a plain class, a *generic* class, a class with two
-///   constructors, an abbreviation of a class, and an `exception` (which
-///   declares a type in the same namespace without being one an attribute may
-///   name). An abbreviation and a multi-constructor class are the two shapes
-///   where the entity record and the constructor record at one range carry
-///   *different* declarations.
-/// - **declared name** vs **written form** — `Mark` against `MarkAttribute`,
-///   crossed, which is F#'s suffix-first candidate walk. Both spellings are
-///   declared in-file rather than contested against `FSharp.Core`, so the
-///   contest is exercised without a reference set deciding it.
+/// Generate examples for each kind of declaration and each combination
+/// of declared and written names. For instance, if both `Mark` and
+/// `MarkAttribute` exist, `[<Mark>]` should resolve to `MarkAttribute`.
+/// Some examples deliberately contain type errors.
 fn attribute_matrix() -> Vec<AttrCell> {
     let decl_kinds: [(&str, AttrDeclTemplate); 5] = [
         ("class", |n| {
@@ -3186,15 +3087,10 @@ fn attribute_matrix() -> Vec<AttrCell> {
     let writtens = ["Mark", "MarkAttribute"];
 
     let mut cells = Vec::new();
-    // The **contested** shape, which the crossed axes above cannot express: a
-    // cell declares `Mark` or `MarkAttribute`, never both, so only one
-    // candidate can resolve and a resolver that tried the written name before
-    // the suffixed one would answer every other cell identically. Here both are
-    // declared at distinct ranges, so F#'s suffix-first walk is decidable from
-    // the answer alone — `[<Mark>]` must bind `MarkAttribute`, and binding
-    // `Mark` is exactly the wrong-order resolver. `[<MarkAttribute>]` binds it
-    // too, by the second candidate, so the pair also pins that the first
-    // candidate's *failure* falls through rather than ending the walk.
+    // Declaring both names lets us check which one F# tries first.
+    // For [<Mark>], MarkAttribute takes precedence over Mark. For
+    // [<MarkAttribute>], lookup of MarkAttributeAttribute fails and
+    // F# falls back to MarkAttribute.
     for written in &writtens {
         let mut src = String::from("module Test\n\n");
         src.push_str("type Mark() =\n    inherit System.Attribute()\n\n");
@@ -3224,22 +3120,11 @@ fn attribute_matrix() -> Vec<AttrCell> {
     cells
 }
 
-/// The corpus runner's own oracle, as a fixture oracle
-/// ([`UsesProjectOracle::for_fixtures`]) with one resident child for the whole
-/// matrix: its cells are fixtures this test writes, and a cell
-/// per process would pay a .NET start and an FCS load per cell, which is most
-/// of the sweep's wall clock and grows with every shape added.
-///
-/// Serialised behind a mutex because a resident oracle matches requests to
-/// responses positionally, so it cannot serve concurrent callers.
-///
-/// One child across cells is safe for the isolation this sweep rests on — FCS
-/// caches by file path and each cell writes its `A.fs` under its own temporary
-/// directory — and that was checked rather than argued: the batched matrix
-/// reports the same clean/erroring split, the same graded counts and the same
-/// erroring-cell list as one one-shot invocation per cell did, in an eighth of
-/// the wall clock.
-fn uses_project_batch(loaded: &LoadedProject) -> String {
+/// Ask FCS for the uses in one generated project. Give each project
+/// its own directory because FCS caches files by path.
+fn fixture_uses_json(loaded: &LoadedProject) -> String {
+    // Reuse one process to avoid loading FCS for every example. It
+    // pairs replies with requests in order, so send one at a time.
     static ORACLE: OnceLock<Mutex<UsesProjectOracle>> = OnceLock::new();
     ORACLE
         .get_or_init(|| Mutex::new(UsesProjectOracle::for_fixtures()))
@@ -3249,53 +3134,29 @@ fn uses_project_batch(loaded: &LoadedProject) -> String {
         .unwrap_or_else(|e| panic!("fcs-dump uses-project-batch: {e}"))
 }
 
-/// What one cell produced: the comparison the corpus runner itself would make,
-/// and the same comparison forced to grade a file whose check errored.
+/// Three comparisons of one generated project with FCS.
 struct AttrCellOutcome {
-    /// Exactly what the runner would do with this project. Empty of everything
-    /// but `fcs_error_files` when the check errored, since
-    /// `compare_project_uses` skips such a file before it looks at a single use.
+    /// The ordinary corpus comparison. It skips files with FCS errors.
     runner: Comparison,
-    /// The comparison with the file's error diagnostics cleared, so the records
-    /// FCS *did* emit are graded even for a cell that does not compile. The
-    /// **real** comparator, not a second copy of its rules — only its input is
-    /// relaxed. Identical to `runner` for a clean cell.
+    /// Compare the uses FCS reported even if the file contains errors.
+    /// Only check the forward direction for those files. FCS may have
+    /// omitted some uses while recovering from errors.
     forward: Comparison,
-    /// `forward` narrowed to the written attribute range alone.
-    ///
-    /// The floor on an erroring cell has to be counted here, not on `forward`:
-    /// that one considers every in-project use in the file — the generic
-    /// parameter, the secondary constructor's call, the abbreviation's
-    /// right-hand side — so it stays positive on declaration-body uses even if
-    /// FCS stops emitting anything at all at the attribute range, which is the
-    /// one range the sweep is about. Same defect as a whole-file
-    /// `shadowed_constructor_use` floor, one range further out.
-    ///
-    /// Narrowing the comparator's *input* again rather than its rules: the
-    /// oracle's records at that range are the whole input, so `uses_considered`
-    /// is by construction the attribute range's own count.
+    /// The same comparison limited to the attribute name, so a use in
+    /// the declaration can't make an unchecked attribute look covered.
     forward_at_attr: Comparison,
     fcs: Vec<FileUses>,
 }
 
-/// The FSharp.Core package a restored fixture ([`write_restored_project`])
-/// references: a version the devshell vendors in `$NUGET_PACKAGES`.
+/// The version of FSharp.Core available in the dev shell's `NUGET_PACKAGES`.
 const RESTORED_FSHARP_CORE_VERSION: &str = "10.1.204";
 
-/// The target framework a restored fixture ([`write_restored_project`]) declares,
-/// whose reference pack the devshell's `$DOTNET_ROOT` holds.
+/// A framework whose reference pack is available in the dev shell.
 const RESTORED_TFM: &str = "net10.0";
 
-/// A single-file project at `dir` compiling `A.fs`, declaring
-/// [`RESTORED_TFM`], with a restore output that resolves.
-///
-/// The `obj/project.assets.json` names the `Microsoft.NETCore.App` framework,
-/// which resolves to `$DOTNET_ROOT`'s reference pack, and FSharp.Core
-/// [`RESTORED_FSHARP_CORE_VERSION`] from `$NUGET_PACKAGES`. Both are read where
-/// they already lie, so no cell restores anything. The LSP builds the project's
-/// env from exactly those DLLs, and the loader hands the same list to FCS as
-/// its whole reference set ([`LoadedProject::fcs_extra_refs`]), so the two
-/// sides read one set; [`assert_references_resolved`] checks it did resolve.
+/// Write a project and an assets file under `dir`. The caller supplies
+/// `A.fs`. The project uses the framework and FSharp.Core from the
+/// dev shell, so it needs no separate restore.
 fn write_restored_project(dir: &Path) -> PathBuf {
     let project = dir.join("AttrCell.fsproj");
     write(
@@ -3347,11 +3208,8 @@ fn write_restored_project(dir: &Path) -> PathBuf {
     project
 }
 
-/// That `loaded`, a project [`write_restored_project`] wrote, was loaded over a
-/// resolved reference set both sides read: the assets file resolved to the
-/// framework pack and FSharp.Core, the env built from it is complete (it can
-/// name every assembly it holds), and the list it was built from, which the
-/// oracle is handed as its whole set (`exclusiveRefs`), holds both.
+/// Check that both FCS and the LSP can use the fixture's framework
+/// references and FSharp.Core.
 fn assert_references_resolved(loaded: &LoadedProject, label: &str) {
     match &loaded.project_assets {
         ProjectAssetsStatus::Resolved {
@@ -3378,21 +3236,18 @@ fn assert_references_resolved(loaded: &LoadedProject, label: &str) {
     }
 }
 
-/// Run one generated cell as its own single-file project.
-///
-/// One project per cell, not one project of many files: a cell may declare its
-/// attribute inside a module that later cells would see, and an
-/// `[<AutoOpen>]`-shaped declaration leaks to every later file in the same
-/// Compile order — so sharing a project would let one cell decide another's
-/// verdict.
+/// Compare one attribute example in its own project.
 fn run_attribute_cell(cell: &AttrCell) -> AttrCellOutcome {
+    // Keep declarations such as [<AutoOpen>] from affecting the next example.
     let tmp = tempfile::tempdir().expect("tempdir");
     let project = write_restored_project(tmp.path());
     write(&tmp.path().join("A.fs"), &cell.src);
     let loaded = load_lsp_project(&project)
         .unwrap_or_else(|e| panic!("cell {} should load: {e:?}", cell.label));
+    // A referenced MarkAttribute can take precedence over a local Mark.
+    // Both sides must see the same references even for a local declaration.
     assert_references_resolved(&loaded, &cell.label);
-    let json = uses_project_batch(&loaded);
+    let json = fixture_uses_json(&loaded);
     let sources: Vec<_> = loaded
         .parses
         .paths()
@@ -3423,9 +3278,8 @@ fn run_attribute_cell(cell: &AttrCell) -> AttrCellOutcome {
     }
 }
 
-/// The oracle records at `range`, split by whether they are constructor records
-/// — the crowding this sweep is about, read at the written attribute name
-/// itself rather than anywhere in the file.
+/// Count FCS records at exactly `range`. Return the number of
+/// non-constructors first, then the number of constructors.
 fn records_at(fcs: &[FileUses], range: (usize, usize)) -> (usize, usize) {
     let at = fcs
         .iter()
@@ -3443,86 +3297,20 @@ fn records_at(fcs: &[FileUses], range: (usize, usize)) -> (usize, usize) {
     (named, constructors)
 }
 
-/// The sweep: every generated attribute shape graded through the same
-/// comparison the corpus runner uses.
+/// Check attribute names against the same FCS records the corpus runner
+/// uses. For example, FCS can report both an abbreviation and a
+/// constructor at `[<Alias>]`. The separate `attrs` command only reports
+/// the type, so it cannot test how we handle that pair.
 ///
-/// `attr_resolution_sweep` in `borzoi-sema` already enumerates a larger
-/// *semantic* matrix, but it rides on `fcs-dump attrs`, which emits one record
-/// per attribute — it filters the sink to entity uses and groups by range, so
-/// the constructor record is dropped before the harness ever sees it. That is a
-/// sound projection for the question that oracle answers, and it makes the
-/// oracle structurally unable to disagree with itself about how many answers a
-/// site has. The corpus runner grades attributes through `uses-project`, where
-/// both records survive and `oracle_shape` decides between them, so a shape
-/// where the two streams part company can pass the sema sweep and diverge on a
-/// real project — which is exactly what happened to the abbreviation-aliased
-/// attribute, found by review rather than by any test.
+/// For each example that compiles, check that the LSP resolves the
+/// attribute and agrees with FCS. Check the attribute's own range since
+/// `inherit System.Attribute()` can also produce a type and a constructor
+/// at the same location.
 ///
-/// This sweep is therefore not a second copy of that one. It asks the narrower
-/// question the other cannot: for each shape, does the crowded range still
-/// resolve to one adjudicable answer, and is it ours?
-///
-/// What it adds over [`alias_attribute_project_matches_fcs`] is **breadth, not
-/// power against the known case** — measured, not assumed. Folding the
-/// constructor-shadowing rule out of `oracle_shape` fails that fixture too, so
-/// this does not catch the #226 defect any better; it catches the *next* shape
-/// in that class. The mutation lands here on `multi-ctor`, a shape neither the
-/// fixture (an abbreviation) nor the sema matrix (no multi-constructor axis)
-/// contains, which is the whole argument for generating the population rather
-/// than hand-picking a representative of it.
-///
-/// Certain-implies-exact per cell — our commit names FCS's resolution or we
-/// decline.
-///
-/// The assertions are **per cell and at the written attribute range**, not
-/// file-aggregate floors, because an aggregate floor here is satisfied by
-/// accident: every class-based cell also contains `inherit System.Attribute()`,
-/// which is itself a range carrying a type record and a constructor record, so
-/// a whole-file `shadowed_constructor_use > 0` stays true even if no `[<...>]`
-/// site shadows anything at all. Measured, not supposed — every clean cell
-/// reports exactly two records at its attribute range, one of them a
-/// constructor, and the file total is two per cell, so precisely half of it is
-/// the inheritance.
-///
-/// **A cell whose check errors is graded, not skipped.** Only three of the four
-/// name-against-written combinations resolve — F# tries `XAttribute` then `X`
-/// and never strips a suffix, so a written `MarkAttribute` against a declared
-/// `Mark` names neither — and an `exception` is not an `Attribute` subclass at
-/// all. About half the matrix therefore type-checks with errors, currently
-/// including *every* generic cell.
-///
-/// `compare_project_uses` drops such a file whole, before it looks at a single
-/// use, so running it alone would leave those cells asserting nothing while
-/// appearing to assert three things. They are graded by relaxing its *input*
-/// instead — the diagnostics are cleared and the real comparator runs — and
-/// only in the **forward** direction: an erroring check under-reports its sink,
-/// so a record it never emitted is no evidence against a resolution of ours,
-/// but a record it did emit still has to be what we say. That asymmetry is why
-/// the reverse direction is asserted for clean cells only.
-///
-/// This does *not* catch a resolver that strips the `Attribute` suffix: FCS
-/// emits nothing at the range it would bind, and absence under an erroring
-/// check implicates nobody. Which cells error is read off FCS rather than
-/// listed here — a hand-kept legality table would be one more thing to get
-/// wrong, and it would go stale the moment a language version changed which
-/// shapes compile.
-///
-/// **No coverage floor is an aggregate.** A count summed over cells and checked
-/// after the loop is held up by whichever cells still work, so a whole axis can
-/// go dark behind it — the same way a whole-file count is held up by a
-/// declaration body. Both are the one mistake, at different widths, so the
-/// floors here are stated at the only two widths that cannot hide a subset:
-///
-/// - **per cell**: if the oracle speaks at a cell's attribute range, that cell's
-///   comparison must have graded it. Whether the oracle speaks is read from the
-///   oracle, per cell, so the assertion is skipped only where there is provably
-///   nothing to assert.
-/// - **per declaration kind**: every kind the matrix generates must be graded
-///   *somewhere*, in whichever population it lands in. That survives a language
-///   version moving a kind between the two — which is a legitimate change, and
-///   would make a floor keyed to one population fail for no reason — while
-///   still failing loudly if a kind stops being graded at all. The list comes
-///   from the generated cells, so it cannot fall behind the matrix.
+/// When an example has type errors, check only the uses FCS reports.
+/// For example, if a file declares only `Mark` but uses `[<MarkAttribute>]`,
+/// FCS can omit that use entirely. This test cannot detect an incorrect
+/// resolution at such a site.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn generated_attribute_shapes_agree_with_the_project_use_stream() {
@@ -3531,10 +3319,7 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
 
     let mut attribute_commits = 0usize;
     let mut crowded_cells = 0usize;
-    // Kinds graded as a compiling shape, and kinds graded only through the
-    // relaxed comparison. Kept apart so the report says which population a kind
-    // is covered by, and unioned for the floor so a kind moving between them is
-    // not a failure.
+    // Track which kinds we checked with and without type errors.
     let mut clean_kinds: BTreeSet<&str> = BTreeSet::new();
     let mut erroring_kinds: BTreeSet<&str> = BTreeSet::new();
     let all_kinds: BTreeSet<&str> = cells.iter().map(|c| c.kind).collect();
@@ -3542,25 +3327,19 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
 
     for cell in &cells {
         let outcome = run_attribute_cell(cell);
-        // Every cell takes one path: the facts first, then assertions each
-        // guarded by the precondition it actually needs. Branching on the
-        // clean/erroring split instead would state every rule twice, once per
-        // side, and a rule stated on one side only is silent rather than a
-        // compile error — so the conditions belong on the assertions, not on
-        // which arm the cell fell into.
+        // Apply each check whenever we have the evidence it needs.
         let clean = outcome.runner.fcs_error_files.is_empty()
             && outcome.runner.fcs_errors_in_no_file.is_empty();
         let attr = attribute_name_range(&cell.src);
         let (named, constructors) = records_at(&outcome.fcs, attr);
-        let oracle_speaks_here = named + constructors > 0;
+        let fcs_reported_attribute = named + constructors > 0;
         let graded_at_attr = outcome.forward_at_attr.uses_considered > 0;
 
         if !clean {
             errored.push(&cell.label);
         }
 
-        // Our commits must name what FCS reported, whether or not the rest of
-        // the file type-checked.
+        // Check every answer against FCS, even if the file has errors.
         assert_eq!(
             outcome.forward.divergences,
             Vec::new(),
@@ -3574,10 +3353,9 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
             cell.label
         );
 
-        // If the oracle spoke at this range, this cell's own comparison has to
-        // have graded it — a total over cells would let the shapes that still
-        // work vouch for the ones that stopped.
-        if oracle_speaks_here {
+        // Check each example separately so a well-covered example cannot
+        // hide one that the comparison skipped.
+        if fcs_reported_attribute {
             assert!(
                 graded_at_attr,
                 "cell {}: the oracle reports {} record(s) at the attribute \
@@ -3595,15 +3373,10 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
                 "cell {}: reverse divergence",
                 cell.label
             );
-            // A range the comparator cannot adjudicate is decided on the
-            // oracle's answers alone, so it cannot produce a *wrong* pass — but
-            // it silently drops exactly the per-shape comparison this sweep
-            // exists to make, and a sweep that loses its subject while staying
-            // green is the failure mode the whole file is written against.
+            // An ambiguous range would leave the attribute unchecked.
             assert_eq!(
                 outcome.runner.skipped_uses.ambiguous_oracle_range, 0,
-                "cell {}: the attribute range stopped being adjudicable, so \
-                 this shape is no longer compared at all",
+                "cell {}: the comparison skipped an ambiguous range",
                 cell.label
             );
             assert_eq!(
@@ -3614,33 +3387,21 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
             );
             assert!(
                 constructors >= 1,
-                "cell {}: no constructor record at the attribute range, so \
-                 this cell no longer exercises the crowding the sweep is \
-                 about — the shape or the oracle changed under it",
+                "cell {}: expected both a constructor and a type at the attribute name",
                 cell.label
             );
-            // Per clean cell, not summed. A shape whose attribute answer
-            // regresses to a deferral produces no *divergence* — the comparator
-            // records a deferral, and `graded_at_attr` stays true because FCS
-            // reported a use — so a total is held up by the shapes that still
-            // resolve. Removing the resolver's fallback to the suffixed
-            // candidate takes the total from eleven to four and every
-            // divergence assertion stays green; this is what notices.
+            // A deferral passes the divergence checks above. Require an
+            // actual answer for every example that compiles.
             assert!(
                 outcome.runner.attribute_commits_compared >= 1,
-                "cell {}: the attribute answer stopped being committed, so this \
-                 shape is deferred rather than resolved and nothing here \
-                 compares it",
+                "cell {}: expected the LSP to resolve the attribute",
                 cell.label
             );
             crowded_cells += 1;
             attribute_commits += outcome.runner.attribute_commits_compared;
         }
 
-        // Coverage is claimed only where the range was actually graded, in
-        // either population: `records_at` reads the raw stream, so a record the
-        // comparator's own eligibility rules skip is visible here while being
-        // compared nowhere.
+        // Count a kind only if we checked the attribute name itself.
         if graded_at_attr {
             if clean {
                 clean_kinds.insert(cell.kind);
@@ -3650,75 +3411,65 @@ fn generated_attribute_shapes_agree_with_the_project_use_stream() {
         }
     }
 
-    // Every declaration kind the matrix generates has to be graded somewhere.
-    // Not per population: a language version that starts or stops compiling a
-    // kind moves it between the two legitimately, and a floor keyed to one
-    // would fail for a change that lost no coverage at all. What it will not
-    // survive is a kind that stops being graded in *either*.
+    // A new language version might accept a previously invalid example.
+    // Require coverage of each kind regardless of whether it compiles.
     for kind in &all_kinds {
         assert!(
             clean_kinds.contains(kind) || erroring_kinds.contains(kind),
-            "no {kind} cell was graded in either population, so the sweep no \
-             longer covers that shape; graded clean {clean_kinds:?}, graded \
-             through the relaxed comparison {erroring_kinds:?}, and these cells \
-             errored: {errored:?}"
+            "no {kind} example tested the attribute name. Checked with no errors \
+             {clean_kinds:?}, checked despite errors {erroring_kinds:?}. \
+             FCS reported errors in {errored:?}"
         );
     }
-    // The three shapes whose attribute ranges are crowded *differently* — a
-    // single constructor, an overload set, and an abbreviation whose two
-    // records name different declarations — have to be graded as compiling
-    // shapes specifically. That is the subject of the sweep, and the relaxed
-    // comparison is a weaker check than the one they exist to get.
+    // For these three kinds we need a successful type-check to test
+    // the interaction between type and constructor records in both
+    // directions.
     for kind in ["class", "multi-ctor", "abbrev"] {
         assert!(
             clean_kinds.contains(kind),
-            "no {kind} cell was graded as a clean check, so the crowded-range \
-             comparison it exists for is no longer made; graded clean \
-             {clean_kinds:?} and these cells errored: {errored:?}"
+            "no {kind} example both compiled and tested the attribute name. \
+             Kinds checked without errors {clean_kinds:?}. FCS reported errors in {errored:?}"
         );
     }
 
     eprintln!(
-        "attribute uses-project sweep: {} cells checked clean ({crowded_cells} with a \
-         crowded attribute range), {} graded through the relaxed comparison, \
-         {attribute_commits} attribute commits compared; kinds graded clean \
-         {clean_kinds:?}, kinds graded only relaxed {erroring_kinds:?}",
+        "attribute uses-project sweep: {} examples compiled ({crowded_cells} with both \
+         type and constructor records), {} had FCS errors. Compared {attribute_commits} \
+         attribute resolutions. Kinds checked without errors {clean_kinds:?}, \
+         kinds checked despite errors {erroring_kinds:?}",
         cells.len() - errored.len(),
         errored.len(),
     );
-    eprintln!("attribute uses-project sweep: cells whose check errored {errored:?}");
+    eprintln!("attribute uses-project sweep: FCS reported errors in {errored:?}");
 }
 
-/// Where a qualifier sweep cell declares the modules its path walks.
+/// How the example declares the outermost module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QualRoot {
-    /// A top-level `module Alpha` file (or, same-file, a nested `module Alpha =`
-    /// under the using file's own top-level module).
+    /// Declare `Alpha` at the top level or inside the module that uses it.
     TopModule,
-    /// `namespace Ns` holding `module Alpha = …` — cross-file, written through
-    /// the namespace (`Ns.Alpha.v`), which adds a namespace qualifier record.
+    /// Declare `Alpha` in `namespace Ns`. A different file can then
+    /// refer to `Ns.Alpha.v`.
     Namespace,
 }
 
-/// Whether the declaring modules sit in an earlier Compile file or in the
-/// using file itself, above the use.
+/// Whether the declaration and use occur in different files or in the same file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QualPlacement {
     CrossFile,
     SameFile,
 }
 
-/// One generated cell of the qualifier sweep: a whole two-file project.
+/// One generated two-file project that uses a qualified name.
 struct QualCell {
-    /// The leaf shape, carried for the per-shape coverage floor.
+    /// How the code uses the last name in the path, e.g. as a pattern.
     leaf: &'static str,
     label: String,
     /// `(file name, source)` in Compile order.
     files: Vec<(&'static str, String)>,
 }
 
-/// The declarations every cell's innermost module holds: one target per leaf
-/// shape the matrix writes.
+/// Declarations for the innermost module in each example.
 const QUAL_DECLS: &[&str] = &[
     "let v = 1",
     "let f x = x + 1",
@@ -3726,10 +3477,9 @@ const QUAL_DECLS: &[&str] = &[
     "type Rec = { X : int }",
 ];
 
-/// The leaf shapes, each a binding written in terms of the qualifier path `P`.
-/// Expression position (a value, an application, a type-qualified union case),
-/// type position (an annotation), and pattern position (a qualified case
-/// pattern) — the places a dotted path is resolved by different resolver arms.
+/// Use a qualified name in expressions, type annotations and patterns.
+/// For example, substituting `Alpha.Beta` for `P` in `P.f 1` gives
+/// `Alpha.Beta.f 1`.
 const QUAL_LEAVES: &[(&str, &str)] = &[
     ("value", "let u = P.v"),
     ("apply", "let u = P.f 1"),
@@ -3741,7 +3491,7 @@ const QUAL_LEAVES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The module names a path of depth `n` walks, outermost first.
+/// Module names in order from the outermost to the innermost.
 const QUAL_MODULES: &[&str] = &["Alpha", "Beta", "Gamma"];
 
 /// `names` as nested `module X =` blocks around [`QUAL_DECLS`], starting at
@@ -3760,15 +3510,8 @@ fn nested_modules(names: &[&str], indent: usize) -> String {
     out
 }
 
-/// The generated qualifier matrix: every module depth, root form, placement
-/// and leaf shape, crossed.
-///
-/// The axes are the ones that change *which* records FCS reports in front of
-/// the leaf, and which resolver arm records the whole-path answer behind them:
-/// the depth sets how many module qualifiers there are, the namespace root adds
-/// a namespace qualifier, placement moves the target between the cross-file and
-/// same-file resolution paths, and the leaf kind selects a qualified value, a
-/// type-qualified case, a type path, or a case pattern.
+/// Generate each combination of module depth, outer declaration,
+/// file placement and use of the qualified name.
 fn qualifier_matrix() -> Vec<QualCell> {
     let mut cells = Vec::new();
     for depth in 1..=QUAL_MODULES.len() {
@@ -3821,8 +3564,8 @@ fn qualifier_matrix() -> Vec<QualCell> {
     cells
 }
 
-/// Run one generated qualifier cell as its own project, returning the loaded
-/// project, the oracle's uses, and the comparison the corpus runner makes.
+/// Return the loaded project, the uses FCS reports and how they
+/// compare with the LSP's answers.
 fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Comparison) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let project = tmp.path().join("QualCell.fsproj");
@@ -3835,7 +3578,7 @@ fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Compari
     write(&project, &fsproj);
     let loaded = load_lsp_project(&project)
         .unwrap_or_else(|e| panic!("cell {} should load: {e:?}", cell.label));
-    let json = uses_project_batch(&loaded);
+    let json = fixture_uses_json(&loaded);
     let sources: Vec<_> = loaded
         .parses
         .paths()
@@ -3849,9 +3592,8 @@ fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Compari
     (loaded, fcs, comparison)
 }
 
-/// The oracle's **qualifier** records in `fcs`: uses (not definitions) whose
-/// range is immediately followed by a `.` in the source — a module or
-/// namespace written in front of the rest of a dotted path.
+/// Find uses whose ranges end immediately before a dot. For example,
+/// in `Ns.Alpha.v`, this selects the records for `Ns` and `Alpha`.
 fn qualifier_records(loaded: &LoadedProject, fcs: &[FileUses]) -> Vec<(PathBuf, ProjectUse)> {
     let mut out = Vec::new();
     for file in fcs {
@@ -3868,12 +3610,8 @@ fn qualifier_records(loaded: &LoadedProject, fcs: &[FileUses]) -> Vec<(PathBuf, 
     out
 }
 
-/// How much one oracle record contributes to `full` — the comparison of the
-/// whole stream — as `(graded, matched)`, measured by comparing again without
-/// it. Asked by removal rather than by narrowing the stream to that record,
-/// because whether a record is graded depends on the *other* records around it
-/// (the cursor it is probed at must be its own), so a narrowed stream would
-/// answer a different question.
+/// Return how much this record contributes to the counts of uses
+/// checked and matches found in `full`.
 fn record_contribution(
     loaded: &LoadedProject,
     fcs: &[FileUses],
@@ -3881,6 +3619,8 @@ fn record_contribution(
     path: &Path,
     record: &ProjectUse,
 ) -> (usize, usize) {
+    // Compare again without this record. Checking it in isolation
+    // would hide other records that might share the cursor position.
     let without: Vec<FileUses> = fcs
         .iter()
         .map(|f| FileUses {
@@ -3910,32 +3650,13 @@ fn record_contribution(
     (graded(full) - graded(&rest), matched(full) - matched(&rest))
 }
 
-/// The generated qualifier sweep: every dotted-path shape graded against the
-/// project use stream, at the positions a user's cursor actually lands on.
+/// Check what the LSP serves at each part of a qualified name. For
+/// example, in `Ns.Alpha.Beta.v`, FCS reports `v` over the whole path
+/// but also gives `Beta` its own range. A cursor on `Beta` should
+/// never take the user to `v`.
 ///
-/// FCS reports a dotted path `Ns.Alpha.Beta.v` as one record per qualifier —
-/// the namespace and each module, each at its own token — and one for the leaf
-/// spanning the whole path. The resolver records the leaf's answer over the
-/// whole path and a deferral over each qualifier; the LSP serves the smallest
-/// recorded range containing the cursor. A rule that preferred the enclosing
-/// answer would serve the *leaf* for a cursor on any qualifier, which is a wrong
-/// target the record-by-record comparison never saw, because the qualifier's own
-/// record says "deferred". This sweep is what grades those cursors, across the
-/// shapes that put a qualifier in front of a leaf:
-///
-/// - per cell, **no forward divergence** — what the LSP serves at each oracle
-///   record agrees with FCS or declines;
-/// - per cell, **every qualifier record is graded** — the probe at its last
-///   byte is owned by it, so the comparison above actually examined it rather
-///   than skipping it as contested;
-/// - per leaf shape the resolver answers, **at least one cell matches its
-///   leaf** — so a resolver that stopped answering the whole path (and so
-///   trivially agreed at every qualifier) fails rather than passing vacuously.
-///   The annotation shape is exempt: a project type in type position is not
-///   answered today, so it is graded for its qualifiers alone.
-///
-/// A cell whose check errors fails loudly: the matrix is meant to be legal F#,
-/// and a cell that is not grades nothing.
+/// Every project must compile. Check each qualifier and require at least
+/// one match for each use of the final name that the resolver supports.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
@@ -3944,9 +3665,8 @@ fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
 
     let mut qualifiers_graded = 0usize;
     let mut leaf_matched: BTreeSet<&str> = BTreeSet::new();
-    // A project type in type position is not answered at all today (project
-    // types are not exported as definitions), so the annotation shape is graded
-    // for its qualifiers alone and is exempt from the leaf floor.
+    // The resolver doesn't export project types as definitions for
+    // type annotations. Check only the qualifiers in those examples.
     let answered_leaves: BTreeSet<&str> = cells
         .iter()
         .map(|c| c.leaf)
@@ -3991,8 +3711,7 @@ fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
         let qualifiers = qualifier_records(&loaded, &fcs);
         assert!(
             !qualifiers.is_empty(),
-            "cell {}: the oracle reported no qualifier record, so this cell no \
-             longer exercises the shape the sweep is about",
+            "cell {}: FCS reported no qualifiers to check",
             cell.label
         );
         for (path, q) in &qualifiers {
@@ -4027,8 +3746,7 @@ fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
     for leaf in &answered_leaves {
         assert!(
             leaf_matched.contains(leaf),
-            "no {leaf} cell matched anything, so the sweep no longer checks a \
-             served leaf answer for that shape; matched {leaf_matched:?}"
+            "no example matched the final name for {leaf}. Matched {leaf_matched:?}"
         );
     }
     eprintln!(
@@ -4038,11 +3756,9 @@ fn generated_qualifier_cursors_agree_with_the_project_use_stream() {
     );
 }
 
-/// The handler differential's manifest lines: per file and copy, how many
-/// records were chosen to be asked everything; and every probe whose answer is
-/// not the one the comparator's verdict implies, at its span in the copy it
-/// asked. Probe answers are not counted: a count over a file's probes would
-/// move with any of them.
+/// For each file and each copy, the manifest should count how many
+/// records we selected for all requests. It should also list each
+/// request whose result differs from what the comparison predicted.
 #[test]
 fn the_manifest_lists_every_inconsistent_handler_probe() {
     use borzoi_corpus_diff::AnswerSurface;
@@ -4169,9 +3885,8 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
     );
 }
 
-/// The handler fixtures, each file's text after `prefix`, written under `root`
-/// at the same relative paths whatever the prefix. Returns the projects in the
-/// order they are visited.
+/// Write the projects under `root`, adding `prefix` to the start of
+/// each source file. Return the project paths in visit order.
 fn write_handler_fixtures(root: &Path, prefix: &str) -> Vec<PathBuf> {
     let file = |rel: &str, src: &str| write(&root.join(rel), &format!("{prefix}{src}"));
     for (name, a) in [("Alpha", "A1.fs"), ("Zeta", "A2.fs")] {
@@ -4232,6 +3947,17 @@ fn write_handler_fixtures(root: &Path, prefix: &str) -> Vec<PathBuf> {
     file("lineone/A.fs", "module A\nlet x = 1\n");
     file("lineone/B.fs", "let y = A.x + A.x\nlet z = y\n");
 
+    // A statically resolved type parameter, which the source spells `^Z`, FCS
+    // names `Z` and FCS's tooltip shows as `'Z`.
+    write(
+        &root.join("srtp").join("Srtp.fsproj"),
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"Kinds.fs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    file(
+        "srtp/Kinds.fs",
+        "module Kinds\nlet inline zero< ^Z when ^Z: (static member Zero: ^Z)> () = (^Z: (static member Zero: ^Z) ())\n",
+    );
+
     vec![
         root.join("siblings").join("Alpha.fsproj"),
         root.join("siblings").join("Zeta.fsproj"),
@@ -4239,10 +3965,11 @@ fn write_handler_fixtures(root: &Path, prefix: &str) -> Vec<PathBuf> {
         quoted,
         root.join("zoo").join("Zoo.fsproj"),
         root.join("lineone").join("P.fsproj"),
+        root.join("srtp").join("Srtp.fsproj"),
     ]
 }
 
-/// The whole runner over `visited`, every record asked everything.
+/// Run the corpus comparison with all requests enabled for every record.
 fn run_handler_fixtures(visited: Vec<PathBuf>) -> CorpusRun {
     run_project_corpus_diff_with_options(
         ProjectCandidates {
@@ -4253,28 +3980,23 @@ fn run_handler_fixtures(visited: Vec<PathBuf>) -> CorpusRun {
             discovery_errors: Vec::new(),
         },
         ProjectCorpusRunOptions {
-            // The fixtures are small enough to ask every record everything.
+            // A stride of one selects every record in these small projects.
             handler_sample_stride: Some(NonZeroUsize::MIN),
             ..run_options()
         },
     )
 }
 
-/// The handler differential end to end, on projects shaped to break its own
-/// grading rather than the server: each must come out with no divergence, and
-/// each must actually have been asked.
+/// Check the request handlers on projects where it is easy to compare
+/// the right answer with the wrong FCS record.
 ///
-/// - Two sibling projects compiling one `B.fs`, each with its own `A.x`. The
-///   server answers `B.fs` as whichever project it finds owns it, so for the
-///   other project the oracle's answer is not the one the user is served, and
-///   the file must not be graded against it.
-/// - A local `String` module whose `length` the appended perturbation code also
-///   calls: the references answer for an original use rightly gains the
-///   appended use, which is not a movement of the original answer.
-/// - A quoted name containing ` : `, which a hover renders before its type.
-/// - A zoo of declaration and use kinds (unions and their cases, records and
-///   fields, a class with members, an exception, total and partial active
-///   patterns, an operator, a generic, quoted names) across two files.
+/// For example, suppose two projects compile `B.fs`, each with its own
+/// definition of `A.x`. The LSP chooses one project for `B.fs`. We
+/// should only compare its answers with FCS's records for that project.
+///
+/// The other examples cover new references to a local `String.length`
+/// in the modified copy, a quoted name containing ` : `, uses across
+/// files, and `^Z`, which FCS calls `Z`.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn handler_fixtures_agree_with_fcs() {
@@ -4310,21 +4032,13 @@ fn handler_fixtures_agree_with_fcs() {
     }
     assert_eq!(
         owned_elsewhere, 1,
-        "one sibling answers `B.fs` as the other's"
+        "the LSP should handle `B.fs` in only one of the two projects"
     );
 }
 
-/// A prefix that moves bytes but no position FCS or an editor reports changes
-/// nothing a run says: the manifest of the fixtures with every file opened by a
-/// byte-order mark is the manifest without it, line for line.
-///
-/// FCS strips the mark before it counts columns, and our text keeps it, so
-/// every place a run maps between FCS's `(line, col)`, byte offsets and LSP
-/// positions has to agree about where line 1 starts. A mapping that does not
-/// lands each line-1 range one character early. On the `lineone` fixture, whose
-/// last file starts with code, that grades the uses on line 1 at the wrong
-/// bytes and the use of `y` against a declaration one character before it: a
-/// divergence in every direction from a project that compiles.
+/// Adding a byte-order mark to each file should leave the manifest
+/// unchanged. FCS skips the mark before counting columns, so the LSP's
+/// byte offsets must still identify the same names on line one.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn a_byte_order_mark_moves_no_handler_fixture_verdict() {
@@ -4341,8 +4055,7 @@ fn a_byte_order_mark_moves_no_handler_fixture_verdict() {
             .render("")
     };
     let plain = manifest("");
-    // Not vacuous: the line-1 uses are graded, and agree — `x` twice and
-    // `y`, which no line lists, so they are matches.
+    // Check that we actually compared all three uses on the first line.
     assert_eq!(
         resolver_matches(&plain, "lineone/P.fsproj B.fs"),
         3,
@@ -4351,16 +4064,14 @@ fn a_byte_order_mark_moves_no_handler_fixture_verdict() {
     assert_eq!(
         manifest("\u{feff}"),
         plain,
-        "a byte-order mark moved a verdict"
+        "adding a byte-order mark changed the manifest"
     );
 }
 
-/// One record of each kind a hover is put to, across two files, and what the
-/// real handler shows of its type, graded against FCS: each record's class and
-/// verdict, by the name it is used by and the line of the use. The pins are the
-/// measurement's claim per kind — a type shown and FCS's, a type withheld and
-/// why, no type for a symbol that has none — so a grader that classed every
-/// probe alike, or graded nothing, fails here rather than passing the gate.
+/// Check the type shown on hover for each kind of symbol across two
+/// files. A type should agree with FCS when we can compare it. If
+/// the LSP omits a type, check the reason it gives or that the symbol
+/// has no value type.
 #[test]
 #[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
 fn hover_types_are_graded_per_kind() {
@@ -4644,12 +4355,9 @@ let i = ``quoted name`` + Zoo.``quoted name``
 let j = (* holders *) Holder<int -> int>.Empty, Holder<string>.Empty
 "#;
 
-/// No two probes can trade outcomes without moving a manifest line: for every
-/// handler, every pair of comparator verdicts and every pair of distinct
-/// outcomes, the manifest of two records with those outcomes differs from the
-/// manifest with the outcomes swapped. A design that let two outcomes both pass
-/// as "expected" for one verdict fails this, because the per-file counts are
-/// all that would record them, and a trade leaves counts unchanged.
+/// Swapping the outcomes of two requests keeps the totals unchanged,
+/// but must change the manifest. Check every pair of distinct outcomes
+/// for each handler and each pair of expected answers.
 #[test]
 fn no_two_handler_probes_can_trade_outcomes_unseen() {
     use borzoi_corpus_diff::AnswerSurface;
@@ -4753,7 +4461,8 @@ fn no_two_handler_probes_can_trade_outcomes_unseen() {
     assert_eq!(pairs, 3 * 8 * 8 * 10 * 9);
 }
 
-/// The hover outcome a probe with this type verdict comes to.
+/// Translate a verdict about the displayed type into the outcome
+/// of the hover request.
 fn hover_outcome_of(
     verdict: borzoi_corpus_diff::handler_diff::TypeVerdict,
 ) -> borzoi_corpus_diff::handler_diff::Outcome {
@@ -4770,8 +4479,7 @@ fn hover_outcome_of(
     }
 }
 
-/// A synthetic two-record project whose hover probes carry `grades`, and its
-/// manifest.
+/// Render the manifest for two hover requests with the given grades.
 fn hover_type_manifest(
     grades: [(
         borzoi_corpus_diff::handler_diff::Expectation,
@@ -4827,13 +4535,9 @@ fn hover_type_manifest(
     .to_vec()
 }
 
-/// No two hover probes can trade what they showed of their type without moving
-/// a manifest line: for every class of symbol, every pair of distinct type
-/// verdicts and every comparator verdict, the manifest of two records of that
-/// class with those verdicts differs from the one with the verdicts swapped. A
-/// listing rule that let two verdicts both go unlisted for one class fails
-/// this, because a lost type offset by a gained one would leave every count
-/// the same.
+/// One hover could gain a type while another loses one. Swapping
+/// the results leaves the counts unchanged, but must change the
+/// manifest for every class of symbol and every expected answer.
 #[test]
 fn no_two_hover_probes_can_trade_type_verdicts_unseen() {
     use borzoi_corpus_diff::AnswerSurface;
@@ -4872,9 +4576,8 @@ fn no_two_hover_probes_can_trade_type_verdicts_unseen() {
     );
 }
 
-/// The manifest lists a record whose hover type verdict is not its class's
-/// expected one with its class, its verdict and the probes that came to it,
-/// and counts none.
+/// An unexpected hover result should have its own manifest entry
+/// with the symbol's class, the type verdict and the relevant requests.
 #[test]
 fn the_manifest_lists_every_unexpected_hover_type() {
     use borzoi_corpus_diff::handler_diff::{

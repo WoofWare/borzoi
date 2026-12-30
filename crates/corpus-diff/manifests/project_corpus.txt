@@ -8234,7 +8234,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj T
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:401:19-30 "GetHashCode"	assembly-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:408:26-30 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:409:21-27 "System"	assembly-deferral qualified-access qualifier
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:409:21-79 "GetHashCode" handlers plain definition last	declined expected served-assembly
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:409:21-79 "GetHashCode"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:409:28-35 "Runtime"	assembly-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:409:36-52 "CompilerServices"	assembly-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Types.fs:411:16-26 "Apply"	project-deferral qualified-access member_access_on_value
@@ -8875,7 +8875,9 @@ Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphe
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:4:25-32 "Generic"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:4:6-12 "System"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:50:23-32 "Left"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:51:29-55 "GetHashCode"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:58:23-33 "Right"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:59:29-55 "GetHashCode"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:13-20 "Runtime"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:21-37 "CompilerServices"	assembly-deferral unrecorded declaration_path
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:6-12 "System"	assembly-deferral unrecorded declaration_path
@@ -8901,6 +8903,7 @@ Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphe
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:83:22-28 "Equals"	assembly-deferral unrecorded member_definition_name
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:83:38-44 "Object"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:84:22-33 "GetHashCode"	assembly-deferral unrecorded member_definition_name
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:84:38-64 "GetHashCode"	assembly-deferral qualified-access assembly_type_member
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:84:65-66 "x" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:89:26-40 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
 Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:89:62-76 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk

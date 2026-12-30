@@ -1302,11 +1302,14 @@ impl<'a> Resolver<'a> {
             spine.unwrap_or(SpineHead::Decided(Callee::MaybeNamed))
         };
         #[cfg(test)]
-        assert_eq!(
-            head,
-            spine_head_by_walk(&Expr::App(e.clone())),
-            "the spine threaded up an application differs from a walk down it"
-        );
+        {
+            assert_eq!(
+                head,
+                spine_head_by_walk(&Expr::App(e.clone())),
+                "the spine threaded up an application differs from a walk down it"
+            );
+            spine_tests::record(e);
+        }
         head
     }
 
@@ -1464,6 +1467,8 @@ impl<'a> Resolver<'a> {
     fn resolve_method_arg(&mut self, el: &Expr, callee: Callee) {
         match named_arg_shape(el) {
             Some((Some(lhs), value)) if self.is_named_arg(&lhs, callee) => {
+                #[cfg(test)]
+                spine_tests::record_label(el);
                 if let Some(value) = value {
                     self.resolve_expr(&value);
                 }
@@ -1554,8 +1559,8 @@ impl<'a> Resolver<'a> {
 /// (not the element's own top-level operator). Either side may be `None` on a
 /// recovery tree.
 ///
-/// Deliberately the same split `infer`'s `is_named_arg` performs, so the two
-/// readings of the shape cannot drift.
+/// The one reading of the shape: the resolver's, for labels, and inference's,
+/// for a call it types.
 pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)> {
     let Expr::App(outer) = el else {
         return None;
@@ -1566,14 +1571,21 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     let Some(Expr::App(op_app)) = outer.func() else {
         return None;
     };
-    if !op_app.is_infix()
-        || !op_app
-            .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
-    {
+    if !op_app.is_infix() || !op_app.func().is_some_and(|op| is_equals(&op)) {
         return None;
     }
     Some((op_app.arg(), outer.arg()))
+}
+
+/// Whether `op` is the operator `=`: its one token, whatever comments and
+/// whitespace stand around it.
+fn is_equals(op: &Expr) -> bool {
+    let mut tokens = op
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(|el| el.into_token())
+        .filter(|t| !t.kind().is_trivia());
+    tokens.next().is_some_and(|t| t.text() == "=") && tokens.next().is_none()
 }
 
 /// What an application applies, as far as F#'s reading of an `x = y`
@@ -1717,16 +1729,95 @@ mod spine_tests {
 
     use super::*;
 
-    fn resolve(src: &str) {
+    #[derive(Default)]
+    struct Visits {
+        compared: Vec<AppExpr>,
+        labels: Vec<AppExpr>,
+    }
+
+    thread_local! {
+        static VISITS: std::cell::RefCell<Option<Visits>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn record(app: &AppExpr) {
+        VISITS.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                log.compared.push(app.clone());
+            }
+        });
+    }
+
+    /// Only the two applications of a consumed label are syntax. Its
+    /// value may contain applications of its own, including equalities.
+    pub(super) fn record_label(el: &Expr) {
+        VISITS.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                let Expr::App(outer) = el else {
+                    panic!("expected a named argument")
+                };
+                let Some(Expr::App(inner)) = outer.func() else {
+                    panic!("expected an infix application")
+                };
+                log.labels.push(outer.clone());
+                log.labels.push(inner);
+            }
+        });
+    }
+
+    /// Account for every application in the parsed tree exactly once.
+    fn resolve(src: &str) -> Vec<AppExpr> {
         let p = parse(src);
         let recovery = SyntaxRecovery::of(&p);
         let file = ImplFile::cast(p.root).expect("impl file");
+        VISITS.set(Some(Visits::default()));
         resolve_file(
             &file,
             &ProjectItems::default(),
             &AssemblyEnv::default(),
             &recovery,
         );
+        let Visits { compared, labels } = VISITS.take().unwrap();
+        // Recovery can give several applications the same range. Each
+        // AppExpr identifies one node in this parse, even at those sites.
+        let mut pending: HashSet<_> = file
+            .syntax()
+            .descendants()
+            .filter_map(AppExpr::cast)
+            .collect();
+        for app in compared.iter().chain(&labels) {
+            assert!(
+                pending.remove(app),
+                "unexpected or repeated {app:?} in {src}"
+            );
+        }
+        assert!(
+            pending.is_empty(),
+            "unvisited {pending:?} in {src}\n{:?}",
+            p.errors
+        );
+        compared
+    }
+
+    fn compared_texts(src: &str) -> Vec<&str> {
+        let mut apps = resolve(src);
+        apps.sort_by_key(|app| app.syntax().text_range().end());
+        apps.iter()
+            .map(|app| app.syntax().text_range())
+            .map(|r| &src[usize::from(r.start())..usize::from(r.end())])
+            .collect()
+    }
+
+    #[test]
+    fn a_curried_call_compares_each_application_once() {
+        assert_eq!(compared_texts("let x = f a b"), ["f a", "f a b"]);
+    }
+
+    #[test]
+    fn missing_rhs_has_two_distinct_applications_at_the_same_range() {
+        let apps = resolve("let it = v +");
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].syntax().text_range(), apps[1].syntax().text_range());
+        assert_ne!(apps[0], apps[1]);
     }
 
     #[test]
@@ -1735,6 +1826,29 @@ mod spine_tests {
             resolve(&shape.source(7));
             resolve(&nested_in_modules_at(&shape.source(3), 5));
         }
+    }
+
+    #[test]
+    fn equality_spines_are_compared_unless_used_as_labels() {
+        for (body, expected) in [
+            ("v = 1", &["v =", "v = 1"][..]),
+            ("f (a = 1)", &["a =", "a = 1", "f (a = 1)"]),
+            ("Case (x = 1)", &["x =", "x = 1", "Case (x = 1)"]),
+            ("Case (a = 1)", &["Case (a = 1)"]),
+            ("T.M(x = (v = 1))", &["v =", "v = 1", "T.M(x = (v = 1))"]),
+        ] {
+            let src = format!("{PRELUDE}let it = {body}\n");
+            assert_eq!(compared_texts(&src), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn bracket_and_operator_chains_compare_every_application() {
+        assert_eq!(compared_texts("let x = a[0][0]"), ["a[0]", "a[0][0]"]);
+        assert_eq!(
+            compared_texts("let x = a + a + a"),
+            ["a +", "a + a", "a + a +", "a + a + a"]
+        );
     }
 
     /// Declares a function, a value, a union case with a field and a type
@@ -1804,7 +1918,8 @@ let v = 1
 
         #[test]
         fn generated_applications_thread_the_walked_spine(body in body()) {
-            resolve(&format!("{PRELUDE}let it =\n    {body}\n"));
+            let src = format!("{PRELUDE}let it =\n    {body}\n");
+            resolve(&src);
         }
     }
 }

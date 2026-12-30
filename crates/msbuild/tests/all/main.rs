@@ -1,18 +1,11 @@
-//! The `borzoi-msbuild` test binary.
+//! Integration tests for `borzoi-msbuild`. Add each group as a module here.
+//! For example, `cargo test -p borzoi-msbuild --test all condition_diff::`
+//! runs just the comparisons of MSBuild conditions.
 //!
-//! Every case group is a submodule here rather than its own `tests/*.rs`
-//! target: Cargo compiles and links each integration-test file as a separate
-//! crate, and `cargo test` runs test binaries one after another, so one
-//! binary links once and lets libtest run every group's cases side by side.
-//! Filter with `cargo test -p borzoi-msbuild --test all <module>::`, e.g.
-//! `… --test all condition_diff::`.
-//!
-//! The groups share one process. A test that drives an oracle spawns the
-//! children it uses and owns them (`common::Oracle`); a child a group keeps
-//! for all its cases sits behind that group's own mutex. Nothing a group
-//! measures may be the whole process's: a measurement of the process's
-//! memory runs its case in a child copy of this binary
-//! (`borzoi_oracle_harness::stack_probe`).
+//! The groups run concurrently in one process. If several tests share an
+//! oracle process, use a mutex to keep each request with its reply. Run
+//! process-wide memory measurements in a child copy of this binary with
+//! `borzoi_oracle_harness::stack_probe`.
 
 // `nuget_guard_allocations` counts its thread's allocations, and
 // `read_stamped_reservation` and `untrusted_cause_memory` bound and measure
@@ -74,6 +67,7 @@ mod global_json_lookup_diff;
 mod item_expression_separator_grid;
 mod metadata_property_value_diff;
 mod nuget_guard_allocations;
+mod parse_configuration_diff;
 mod path_fixup_baseline;
 mod path_fixup_diff;
 mod path_fixup_expansion_diff;

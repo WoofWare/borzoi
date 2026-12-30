@@ -1,21 +1,26 @@
-//! MSBuild's loader schema (#888, #917): a port of `ProjectParser`, the pass
-//! that turns a file's XML into project elements before anything in it is
-//! evaluated, and refuses the whole project for a file it cannot parse,
-//! whatever any condition in the file holds.
+//! Check the XML structure before evaluating a project or import. MSBuild
+//! loads each file before it evaluates any of the conditions in that file.
+//! A false condition therefore can't hide an invalid child element.
 //!
-//! [`first_violation`] walks a file's root as `ProjectParser.Parse` does and
-//! returns the first rule it breaks. Names are read as `XmlDocument` reads
-//! them, the prefix included (a start tag's qualified name, and its
-//! attributes', namespace declarations among them), which `roxmltree` does
-//! not hand out, so they come from the start tag's source text.
+//! [`first_violation`] returns the first rule a file breaks. MSBuild uses
+//! qualified names, including prefixes and namespace declarations. Read
+//! those from the start tag because `roxmltree` doesn't preserve them all.
 //!
-//! **Relaxable rules.** A newer MSBuild skips an unrecognised attribute or
-//! child that a `Directory.Parse.config` above the project, or the files
-//! `MSBUILD_PARSE_CONFIG` names, list (`ParserIgnoreConfiguration`). Neither
-//! SDK 10 nor SDK 11 reads them (probed), but such a violation is marked
+//! **Relaxable rules.** SDK 11's MSBuild skips an unrecognised attribute or
+//! child that a parse configuration (`ParserIgnoreConfiguration`) lists by its
+//! element and its qualified name, and the configuration holds for every file
+//! the evaluation loads. Probed on 11.0.100, with node reuse and the MSBuild
+//! server off: a build reads the `Directory.Parse.config` nearest above the
+//! directory of the project it starts from, and every file
+//! `MSBUILD_PARSE_CONFIG` names; `-getProperty` with no target reads only the
+//! latter. SDK 10 (10.0.112, 10.0.401) and SDK 8 (8.0.131, 8.0.425) read
+//! neither, and refuse the file. Such a violation is marked
 //! [`Violation::relaxable`], and [`first_violation`] with `relax` skips every
 //! one, as the most permissive configuration would: a relaxable violation is
 //! claimed only where no configuration can apply (`rejection::judge_load_time`).
+//! The walk reads an element by its qualified name
+//! ([`crate::document::element_name`]), so a prefixed element, which a
+//! configuration may skip, is never one of MSBuild's own to it either.
 //!
 //! **Doubt.** A rule the port reads only approximately (CDATA it cannot find
 //! in the source, an item definition's metadatum that may name an item list)
@@ -30,7 +35,7 @@ use std::ops::Range;
 use roxmltree::Node;
 
 use crate::LoadTimeError;
-use crate::document::attribute;
+use crate::document::{attribute, every_child};
 use crate::properties::escaping;
 
 use super::is_msbuild_reserved_name;
@@ -191,14 +196,9 @@ struct Loader {
     seen_extensions: bool,
 }
 
-/// An element's or attribute's name as `XmlDocument` reads it.
+/// An element's name as `XmlDocument` reads it ([`crate::document::element_name`]).
 pub(crate) fn qname<'input>(node: Node<'_, 'input>) -> &'input str {
-    let source = node.document().input_text();
-    let tag = &source[node.range().start + 1..];
-    let end = tag
-        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
-        .unwrap_or(tag.len());
-    &tag[..end]
+    crate::document::element_name(node)
 }
 
 /// The first key of `keys` equal to an earlier one: `(earlier, later)`, the
@@ -368,7 +368,7 @@ impl Loader {
         element: Node<'a, 'input>,
     ) -> Result<Vec<Node<'a, 'input>>, Violation> {
         let mut elements = Vec::new();
-        for child in element.children() {
+        for child in every_child(element) {
             if child.is_element() {
                 elements.push(child);
             } else if child.is_text() {
@@ -585,7 +585,7 @@ impl Loader {
             // certain only on a value of one text node holding one `@(`, a name
             // and `)`; perhaps wherever else the source holds `@(`.
             let source = metadatum.document().input_text();
-            let mut nodes = metadatum.children();
+            let mut nodes = every_child(metadatum);
             let lone_text = match (nodes.next(), nodes.next()) {
                 (Some(only), None) if only.is_text() => crate::document::text(only),
                 _ => None,
@@ -746,7 +746,7 @@ impl Loader {
                     }
                     // A property written outside a property group: one text
                     // node, and nothing else.
-                    let mut nodes = child.children();
+                    let mut nodes = every_child(child);
                     if let (Some(only), None) = (nodes.next(), nodes.next())
                         && only.is_text()
                         && crate::document::text(only).is_some_and(|t| {

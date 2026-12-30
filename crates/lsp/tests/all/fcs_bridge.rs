@@ -12,14 +12,13 @@
 //! repeated invocations). The first invocation in a fresh checkout will
 //! restore NuGet packages — that can take a couple of minutes.
 
-use crate::common::host_fs::HostPath as _;
 use std::io::Write;
 use std::path::Path;
 
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
-use crate::common::{invoke_fcs_dump, project_dir};
+use crate::common::invoke_fcs_dump;
 
 #[test]
 fn fcs_dump_emits_parse_tree_for_a_trivial_source() {
@@ -52,22 +51,34 @@ fn fcs_dump_emits_parse_tree_for_a_trivial_source() {
     );
 }
 
-/// Regression for codex review #1: System.Text.Json's default `MaxDepth =
-/// 64` aborts mid-serialise on most real F# files. Dumping the bridge tool's
-/// own `Program.fs` produces an AST deeper than 64 — if MaxDepth ever drops
-/// back to the default, this test will fail with `JsonException: A possible
-/// object cycle was detected` long before the trivial test does.
+/// `fcs-dump` serialises a tree deeper than `System.Text.Json`'s default
+/// `MaxDepth` of 64, which most real F# files exceed: under the default it
+/// aborts with `JsonException: A possible object cycle was detected`. The
+/// source nests just deep enough to pass that limit, and stays within the 128
+/// levels that `serde_json` reads.
 #[test]
-fn fcs_dump_handles_a_non_trivial_source() {
-    let project = project_dir();
-    let path = project.join("Program.fs");
-    assert!(path.host_is_file(), "expected {} to exist", path.display());
+fn fcs_dump_serialises_a_tree_deeper_than_the_default_limit() {
+    const PARENS: usize = 30;
+    let mut src = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    writeln!(src, "let x = {}1{}", "(".repeat(PARENS), ")".repeat(PARENS))
+        .expect("write temp source");
 
-    let json = run_fcs_dump(&path);
+    let json = run_fcs_dump(src.path());
     let v: Value = serde_json::from_str(&json).expect("fcs-dump output is JSON");
 
     assert_eq!(v["ParseHadErrors"], Value::Bool(false), "{v:#}");
     assert_eq!(v["ParseTree"]["Case"], "ImplFile");
+    let depth = json_depth(&v);
+    assert!(depth > 64, "the dump nests only {depth} levels");
+}
+
+/// How many arrays and objects deep `v` nests.
+fn json_depth(v: &Value) -> usize {
+    match v {
+        Value::Array(items) => 1 + items.iter().map(json_depth).max().unwrap_or(0),
+        Value::Object(fields) => 1 + fields.values().map(json_depth).max().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// Regression for codex review #2: FCS's `PreXmlDoc(pos, XmlDocCollector)`

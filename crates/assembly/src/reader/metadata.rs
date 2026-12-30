@@ -1,12 +1,11 @@
-//! The structural ECMA-335 container: PE/COFF → CLI header → metadata root →
-//! streams → the `#~` table directory.
+//! Locates the metadata in a .NET executable.
 //!
-//! [`MetadataFile::read`] is total over arbitrary input: every read is
-//! bounds-checked and maps shortfall to a structural [`Error`]. It produces a
-//! borrowed view (heap slices + per-table row counts + heap-index widths) that
-//! later stages walk to build the owned `Image`. No table rows are decoded
-//! here.
+//! [`MetadataFile::read`] follows the CLI header to the metadata streams.
+//! It borrows the heaps and table bytes from the file and records how many
+//! rows each table contains. [`super::tables`] uses those counts to locate
+//! individual rows.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use super::Error;
@@ -43,17 +42,51 @@ pub(crate) struct MetadataFile<'a> {
     /// read it back (via [`Self::guid_at`]).
     #[cfg_attr(not(test), allow(dead_code))]
     pub guids: &'a [u8],
-    /// The `#~` stream region following its header — the raw table rows that
-    /// later stages decode.
+    /// Raw table rows after the header of the `#~` stream.
     pub tables: &'a [u8],
     /// Row count per ECMA-335 table index (0 for tables absent from `Valid`).
     pub rows: [u32; 64],
     pub heap_sizes: HeapSizes,
-    /// PE sections, for resolving RVAs (CLI resource blobs) in later stages.
+    /// PE sections used to locate embedded resources by address.
     sections: Vec<Section>,
     /// CLI-header `Resources` data-directory RVA and size (II.25.3.3).
     pub resources_rva: u32,
     pub resources_size: u32,
+    /// What the parse has copied or decoded out of the heaps and the embedded
+    /// resources so far, against [`copy_budget`] of the image.
+    budget: CopyBudget,
+}
+
+/// How many bytes the reader may copy or decode from the `#Strings` and
+/// `#Blob` heaps and embedded resources in a file of `file_len` bytes.
+///
+/// For example, a thousand rows can all refer to one string. If we copy
+/// that string for each row, we count its length a thousand times. The
+/// reader returns [`Error::CopyBudgetExceeded`] if it would exceed this limit.
+pub(crate) fn copy_budget(file_len: usize) -> usize {
+    file_len
+        .saturating_mul(COPY_BUDGET_FILE_MULTIPLE)
+        .saturating_add(COPY_BUDGET_SLACK)
+}
+
+/// See [`copy_budget`]: the multiple of the file's length.
+///
+/// Measured over 18,967 assemblies, those of five .NET installs (SDKs 8 to
+/// 11, their reference packs and shared runtimes) and a NuGet cache
+/// (`projection_skip_sweep` and `bcl_ref_pack_sweep` print it as
+/// `[copy-census]`): no parse charged more than 1.95 times its file
+/// (`mscorlib.dll`, whose forwarders each read their assembly reference), or
+/// more than 10.3% of this budget (`netstandard.dll`).
+const COPY_BUDGET_FILE_MULTIPLE: usize = 16;
+
+/// See [`copy_budget`]: the constant on top, for a file too small for the
+/// multiple to cover what reading any row at all charges.
+const COPY_BUDGET_SLACK: usize = 256 * 1024;
+
+/// The bytes copied or decoded so far, and the most there may be.
+struct CopyBudget {
+    limit: usize,
+    used: Cell<usize>,
 }
 
 /// CLI (COM descriptor) data directory index within the PE optional header.
@@ -313,7 +346,46 @@ impl<'a> MetadataFile<'a> {
             sections,
             resources_rva,
             resources_size,
+            budget: CopyBudget {
+                limit: copy_budget(image.len()),
+                used: Cell::new(0),
+            },
         })
+    }
+
+    /// Count `bytes` towards the file's [`copy_budget`]. Return an error if
+    /// the new total would exceed that budget.
+    pub(crate) fn charge(&self, bytes: usize) -> Result<(), Error> {
+        let used = self
+            .budget
+            .used
+            .get()
+            .checked_add(bytes)
+            .filter(|&used| used <= self.budget.limit)
+            .ok_or(Error::CopyBudgetExceeded)?;
+        self.budget.used.set(used);
+        Ok(())
+    }
+
+    /// How many bytes the parse has [charged](Self::charge) so far.
+    pub(crate) fn charged_bytes(&self) -> usize {
+        self.budget.used.get()
+    }
+
+    /// Copy the string at `offset` and count it towards the budget.
+    /// For comparisons, borrow it with [`Self::string_at`].
+    pub(crate) fn owned_string(&self, offset: u32) -> Result<String, Error> {
+        let s = self.string_at(offset)?;
+        self.charge(s.len())?;
+        Ok(s.to_owned())
+    }
+
+    /// Read a blob and count it towards the budget. Use this if you will
+    /// copy or decode the bytes. For comparisons, use [`Self::blob_at`].
+    pub(crate) fn charged_blob(&self, offset: u32) -> Result<&'a [u8], Error> {
+        let b = self.blob_at(offset)?;
+        self.charge(b.len())?;
+        Ok(b)
     }
 
     /// Resolve an RVA to the file-backed bytes it maps to, bounded to the
@@ -323,6 +395,9 @@ impl<'a> MetadataFile<'a> {
     }
 
     /// The NUL-terminated UTF-8 string at `offset` in `#Strings`.
+    ///
+    /// Uncharged: read it this way only to compare it, and through
+    /// [`Self::owned_string`] to keep it.
     pub(crate) fn string_at(&self, offset: u32) -> Result<&'a str, Error> {
         let rest = self
             .strings
@@ -336,6 +411,9 @@ impl<'a> MetadataFile<'a> {
     }
 
     /// The length-prefixed blob at `offset` in `#Blob` (II.24.2.4).
+    ///
+    /// Uncharged: read it this way only to compare it, and through
+    /// [`Self::charged_blob`] to copy or decode it.
     pub(crate) fn blob_at(&self, offset: u32) -> Result<&'a [u8], Error> {
         Ok(&self.blobs[self.blob_range(offset)?])
     }

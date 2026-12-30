@@ -10,7 +10,7 @@ impl<'a> Filter<'a> {
     /// Pre-dispatch token rewriting: the no-processing passthrough, compound
     /// quote-close splitting, high-precedence app injection, head-context
     /// force-closure, and the empty-stack `;;` reset.
-    pub(super) fn predispatch(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn predispatch(&mut self, &tt: &TokenTup) -> Step {
         // FCS's `tokensThatNeedNoProcessingCount > 0` guard
         // (LexFilter.fs:1644-1646). Tokens queued via
         // `delay_token_no_processing` (synthetic ENDs from the
@@ -115,7 +115,7 @@ impl<'a> Filter<'a> {
         // Split `INT32_DOT_DOT` (`1..`) into `INT32` + `DOT_DOT` so range
         // specifications (`1..10`, `arr.[2..]`) reach the parser as a plain
         // integer literal followed by the `..` operator. The lexer fuses the
-        // two (regex `[0-9][0-9_]*\.\.`) only to stop the float regex eating
+        // two (`lex.fsl`'s `int '.' '.'`) only to stop the float rule eating
         // `1.` as `Float64`; once lexed, the float ambiguity is resolved and
         // the fused token can be split back. FCS does the identical split in
         // its LexFilter (LexFilter.fs:2680-2684, `ShiftColumnBy(-2)`), so this
@@ -351,6 +351,6 @@ impl<'a> Filter<'a> {
             self.last_real_end = tt.span.end;
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 }

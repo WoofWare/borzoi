@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::FcsRange as _;
+use crate::resolve::named_arg_shape;
 
 /// What a data member's lookup ([`Gen::wake_member`]) made of the access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1262,28 +1263,12 @@ fn is_shaped_argument(el: &Expr) -> bool {
     )
 }
 
-/// Whether an argument element is a **named argument** `name = value` (Stage 3.3d).
-/// F# parses it as `App[ InfixApp[name, "="], value ]` — an outer (non-infix)
-/// application whose function is the infix `=` operator applied to the name. A
-/// *positional* infix argument (`a + b`, itself an infix `App`) is **not** a named
-/// argument (the outer `is_infix()` guard), and neither is a nested `=` inside a
-/// record / lambda (which is not the element's own top-level operator). The wake
+/// Whether an argument element is a **named argument** `name = value` (Stage
+/// 3.3d), read as the resolver reads one ([`named_arg_shape`]). A *positional*
+/// infix argument (`a + b`) is not, and neither is a nested `=` inside a record
+/// or a lambda (which is not the element's own top-level operator). The wake
 /// cannot validate the name against the method's parameters, so any named argument
 /// defers the whole call (conservative — even correct names defer, but never wrong).
 pub(super) fn is_named_arg(el: &Expr) -> bool {
-    let Expr::App(outer) = el else {
-        return false;
-    };
-    // A positional infix element (`a + b`) is the infix `App` itself, not an outer
-    // application *of* an infix — so exclude it here.
-    if outer.is_infix() {
-        return false;
-    }
-    let Some(Expr::App(op_app)) = outer.func() else {
-        return false;
-    };
-    op_app.is_infix()
-        && op_app
-            .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
+    named_arg_shape(el).is_some()
 }

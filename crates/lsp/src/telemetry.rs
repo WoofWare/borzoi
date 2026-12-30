@@ -1,32 +1,15 @@
-//! Optional OpenTelemetry export, compiled only under the `otel` feature. Both
-//! signals share one OTLP/HTTP transport:
-//!
-//! - **spans → Tempo**, from the `tracing` spans entered across the request
-//!   handlers;
-//! - **logs → Loki**, from `tracing` events (see the [`log_info!`](crate::log_info)
-//!   family in [`crate::logging`]), bridged into OpenTelemetry log records.
-//!
-//! # Usage
-//!
-//! Build with the feature on, point it at your OTLP/HTTP collector (the
-//! `grafana/otel-lgtm` image listens on `:4318` and fans the two signals out to
-//! Tempo and Loki respectively), and run as usual:
+//! Export traces and logs over OTLP/HTTP. Keep the [`Guard`] from [`init`] alive
+//! until shutdown to flush buffered events. Without the `otel` feature these calls do
+//! nothing.
 //!
 //! ```sh
-//! cargo build --features otel
-//! OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
-//!     ./target/debug/borzoi
+//! cargo build -p borzoi --features otel
+//! OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 ./target/debug/borzoi
 //! ```
 //!
-//! Everything is published under service name `borzoi`. The endpoint
-//! defaults to `http://localhost:4318` when the env var is unset; set
-//! `RUST_LOG` to control verbosity (default `info`). Because the log bridge
-//! captures the active span's context, Loki log lines carry `TraceId`/`SpanId`
-//! and link back to the matching Tempo trace in Grafana.
-//!
-//! Telemetry is exported over the network only: stdout stays reserved for the
-//! LSP JSON-RPC stream and console logging goes to stderr, so enabling this
-//! never corrupts the protocol.
+//! The service name is `borzoi` and the default endpoint is `http://localhost:4318`.
+//! Set `RUST_LOG` to change the log level from `info`. Console output goes to
+//! standard error so standard output stays available for LSP.
 
 /// Guard returned by [`init`]; flushes buffered spans on drop. Without the
 /// `otel` feature it is an empty placeholder so the call site is identical.

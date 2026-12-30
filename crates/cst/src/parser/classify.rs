@@ -4,6 +4,7 @@
 //! helpers. Split out of `parser/mod.rs`; every entry is a pure function over
 //! a token, `char`, or `&str` with no parser state of its own.
 
+use super::leads_uppercase::LEADS_UPPERCASE;
 use super::numeric::{classify_suffixed_int, split_fold_sign};
 use crate::directives::TriviaToken;
 use crate::lexer::Token;
@@ -901,10 +902,9 @@ pub(super) fn int32_exponent_is_one(tok: &Token<'_>) -> bool {
 }
 
 /// Mirror of FCS's `String.isLeadingIdentifierCharacterUpperCase`
-/// (`../fsharp/src/Compiler/Utilities/illib.fs:740`). Drives the
-/// `SynPat.LongIdent` vs `SynPat.Named` classification at every
-/// `atomicPatternLongIdent` site (`pars.fsy:3810`): uppercase head →
-/// `SynPat.LongIdent` (constructor-like); lowercase head →
+/// (`illib.fs`). Drives the `SynPat.LongIdent` vs `SynPat.Named`
+/// classification at every `atomicPatternLongIdent` site (`pars.fsy`):
+/// uppercase head → `SynPat.LongIdent` (constructor-like); otherwise
 /// `SynPat.Named` (value binder).
 ///
 /// FCS's check (paraphrased):
@@ -913,37 +913,11 @@ pub(super) fn int32_exponent_is_one(tok: &Token<'_>) -> bool {
 /// if isUpper = Char.IsLower c then Char.IsLetter c else isUpper
 /// ```
 /// where `Char.IsUpper` is `Lu`-only, `Char.IsLower` is `Ll`-only,
-/// and `Char.IsLetter` is `Lu|Ll|Lt|Lm|Lo`. Equivalently the
-/// classifier returns true iff `c ∈ {Lu, Lt, Lm, Lo}` — a letter,
-/// but not lower-case.
-///
-/// Rust's `char::is_uppercase`, `char::is_lowercase`, and
-/// `char::is_alphabetic` use Unicode's *derived* `Uppercase`,
-/// `Lowercase`, and `Alphabetic` properties, which are broader than
-/// the .NET BCL's strict general-category checks. We have to
-/// subtract `Other_Uppercase`, `Other_Lowercase`, `Nl`, and
-/// `Other_Alphabetic` to recover the .NET-aligned answers:
-///
-/// * `Other_Uppercase` (Unicode 16.0): Roman numerals `U+2160..216F`
-///   (in `Nl`) and circled Latin caps `U+24B6..24CF` (in `So`). Both
-///   blocks make `c.is_uppercase()` return `true` even though
-///   `Char.IsUpper` returns `false`.
-/// * `Other_Lowercase` (Unicode 16.0): a 22-range set across
-///   ordinal indicators (`U+00AA`, `U+00BA` — `Lo`), modifier-letter
-///   blocks (`U+02B0..02B8`, `U+1D2C..1D6A`, … — `Lm`), small
-///   Roman numerals `U+2170..217F` (`Nl`), circled Latin small
-///   letters `U+24D0..24E9` (`So`), and others. Without subtracting
-///   these, an `Lm`/`Lo` head like `let ᵃ = 0` would mis-classify as
-///   `Named` because Rust reports it lower-case.
-/// * `Nl` (Letter_Number) is part of Rust's `Alphabetic` property
-///   but not of .NET's `IsLetter`, so an uncased Nl head like
-///   `let ᛮ = 0` would mis-classify as `LongIdent` without the
-///   subtraction.
-/// * `Other_Alphabetic` non-letters — chiefly `Mn` combining marks,
-///   `Mc` spacing marks, and `So` circled-letter symbols — are also
-///   part of Rust's `Alphabetic` property but not .NET `IsLetter`.
-///   These are reachable through backtick-quoted idents such as
-///   `` ``\u{0345}`` `` and must classify as `Named`.
+/// and `Char.IsLetter` is `Lu|Ll|Lt|Lm|Lo`. Equivalently it is true
+/// iff `c ∈ {Lu, Lt, Lm, Lo}`: a letter, but not lower-case. Those
+/// categories are read from [`LEADS_UPPERCASE`], a table at the
+/// Unicode version of the .NET runtime FCS runs on, never from Rust's
+/// `char` properties, which follow the toolchain's Unicode version.
 ///
 /// For `Token::QuotedIdent` the leading/trailing `` `` `` are
 /// stripped before classification — FCS's `Ident.idText` holds the
@@ -955,13 +929,7 @@ pub(super) fn int32_exponent_is_one(tok: &Token<'_>) -> bool {
 /// Non-BMP heads (codepoint ≥ `0x10000`) always classify as `Named`.
 /// FCS reads `s[0]` of the .NET (UTF-16) string, which is the lone
 /// high surrogate — `Char.IsUpper`/`IsLower`/`IsLetter` all return
-/// `false` for surrogates, so the binder lowers to `Named`. We
-/// short-circuit before consulting Rust's predicates because Rust
-/// decodes the full scalar value and would otherwise classify
-/// e.g. Deseret capitals (`U+10400..1044F`) as `LongIdent`. The
-/// guard also makes the `Other_Uppercase`, `Other_Lowercase`, `Nl`,
-/// and `Other_Alphabetic` tables BMP-only, eliminating their plane-1
-/// entries.
+/// `false` for surrogates, so the binder lowers to `Named`.
 pub(super) fn ident_text_leads_uppercase(text: &str) -> bool {
     let stripped = text
         .strip_prefix("``")
@@ -970,274 +938,13 @@ pub(super) fn ident_text_leads_uppercase(text: &str) -> bool {
     let Some(c) = stripped.chars().next() else {
         return false;
     };
-    if (c as u32) > 0xFFFF {
+    let Ok(unit) = u16::try_from(u32::from(c)) else {
         return false;
-    }
-    let is_upper = dotnet_is_upper(c);
-    let is_lower = dotnet_is_lower(c);
-    if is_upper == is_lower {
-        c.is_alphabetic() && !is_letter_number(c) && !is_other_alphabetic_non_letter(c)
-    } else {
-        is_upper
-    }
-}
-
-/// `true` iff `c` is in Unicode general category `Lu` — exact mirror
-/// of .NET's `Char.IsUpper`. Subtracts `Other_Uppercase` from Rust's
-/// `is_uppercase()` so that `Other_Uppercase`-only characters
-/// (Roman numerals `U+2160..216F` in `Nl`; circled Latin caps
-/// `U+24B6..24CF` in `So`) classify as `false`.
-fn dotnet_is_upper(c: char) -> bool {
-    c.is_uppercase() && !is_other_uppercase(c)
-}
-
-/// `true` iff `c` is in Unicode general category `Ll` — exact mirror
-/// of .NET's `Char.IsLower`. Subtracts `Other_Lowercase` from Rust's
-/// `is_lowercase()` so that `Other_Lowercase`-only characters
-/// (modifier letters in `1D2C..1D6A`, ordinal indicators `00AA`/
-/// `00BA`, small Roman numerals `2170..217F`, …) classify as
-/// `false`.
-fn dotnet_is_lower(c: char) -> bool {
-    c.is_lowercase() && !is_other_lowercase(c)
-}
-
-/// `true` iff `c` is in Unicode general category `Nl`
-/// (Letter_Number) per Unicode 16.0 — BMP entries only, since the
-/// caller's non-BMP guard short-circuits plane-1 codepoints before
-/// this is consulted.
-///
-/// `U+2183..U+2184` are not `Nl` (`Lu` and `Ll` respectively) so
-/// the Roman-numeral range splits at that gap.
-fn is_letter_number(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x16EE..=0x16F0
-            | 0x2160..=0x2182
-            | 0x2185..=0x2188
-            | 0x3007
-            | 0x3021..=0x3029
-            | 0x3038..=0x303A
-            | 0xA6E6..=0xA6EF
-    )
-}
-
-/// `true` iff `c` has the Unicode `Other_Uppercase` derived property
-/// per Unicode 16.0 (`PropList.txt`) — BMP entries only.
-///
-/// Rust's `is_uppercase()` is `Lu | Other_Uppercase`; subtracting
-/// this recovers `Lu`-only. Non-BMP `Other_Uppercase` blocks
-/// (`U+1F130..1F149` squared caps, `U+1F150..1F169` and
-/// `U+1F170..1F189` negative circled/squared caps) are unreachable
-/// because the caller short-circuits non-BMP scalars first.
-fn is_other_uppercase(c: char) -> bool {
-    matches!(c as u32, 0x2160..=0x216F | 0x24B6..=0x24CF)
-}
-
-/// `true` iff `c` has the Unicode `Other_Lowercase` derived property
-/// per Unicode 16.0 (`PropList.txt`) — BMP entries only.
-///
-/// Rust's `is_lowercase()` is `Ll | Other_Lowercase`; subtracting
-/// this recovers `Ll`-only. Non-BMP `Other_Lowercase` blocks
-/// (modifier letters in `U+10780..107BA`, Cyrillic modifiers in
-/// `U+1E030..1E06D`) are unreachable because the caller
-/// short-circuits non-BMP scalars first.
-///
-/// `U+AB69` is a detached singleton between `AB5C..AB5F` and `Lo`
-/// territory; it has to be listed explicitly because it's not
-/// adjacent to the surrounding `AB5C..AB5F` block.
-fn is_other_lowercase(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x00AA
-            | 0x00BA
-            | 0x02B0..=0x02B8
-            | 0x02C0..=0x02C1
-            | 0x02E0..=0x02E4
-            | 0x0345
-            | 0x037A
-            | 0x10FC
-            | 0x1D2C..=0x1D6A
-            | 0x1D78
-            | 0x1D9B..=0x1DBF
-            | 0x2071
-            | 0x207F
-            | 0x2090..=0x209C
-            | 0x2170..=0x217F
-            | 0x24D0..=0x24E9
-            | 0x2C7C..=0x2C7D
-            | 0xA69C..=0xA69D
-            | 0xA770
-            | 0xA7F2..=0xA7F4
-            | 0xA7F8..=0xA7F9
-            | 0xAB5C..=0xAB5F
-            | 0xAB69
-    )
-}
-
-/// `true` iff `c` has the BMP portion of Unicode's `Other_Alphabetic`
-/// derived property and is not a .NET `Char.IsLetter`. This is generated
-/// from `regex-syntax`'s vendored Unicode 16.0 table; non-BMP ranges are
-/// unreachable because [`ident_text_leads_uppercase`] short-circuits first.
-fn is_other_alphabetic_non_letter(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0345
-            | 0x0363..=0x036F
-            | 0x05B0..=0x05BD
-            | 0x05BF
-            | 0x05C1..=0x05C2
-            | 0x05C4..=0x05C5
-            | 0x05C7
-            | 0x0610..=0x061A
-            | 0x064B..=0x0657
-            | 0x0659..=0x065F
-            | 0x0670
-            | 0x06D6..=0x06DC
-            | 0x06E1..=0x06E4
-            | 0x06E7..=0x06E8
-            | 0x06ED
-            | 0x0711
-            | 0x0730..=0x073F
-            | 0x07A6..=0x07B0
-            | 0x0816..=0x0817
-            | 0x081B..=0x0823
-            | 0x0825..=0x0827
-            | 0x0829..=0x082C
-            | 0x0897
-            | 0x08D4..=0x08DF
-            | 0x08E3..=0x08E9
-            | 0x08F0..=0x0903
-            | 0x093A..=0x093B
-            | 0x093E..=0x094C
-            | 0x094E..=0x094F
-            | 0x0955..=0x0957
-            | 0x0962..=0x0963
-            | 0x0981..=0x0983
-            | 0x09BE..=0x09C4
-            | 0x09C7..=0x09C8
-            | 0x09CB..=0x09CC
-            | 0x09D7
-            | 0x09E2..=0x09E3
-            | 0x0A01..=0x0A03
-            | 0x0A3E..=0x0A42
-            | 0x0A47..=0x0A48
-            | 0x0A4B..=0x0A4C
-            | 0x0A51
-            | 0x0A70..=0x0A71
-            | 0x0A75
-            | 0x0A81..=0x0A83
-            | 0x0ABE..=0x0AC5
-            | 0x0AC7..=0x0AC9
-            | 0x0ACB..=0x0ACC
-            | 0x0AE2..=0x0AE3
-            | 0x0AFA..=0x0AFC
-            | 0x0B01..=0x0B03
-            | 0x0B3E..=0x0B44
-            | 0x0B47..=0x0B48
-            | 0x0B4B..=0x0B4C
-            | 0x0B56..=0x0B57
-            | 0x0B62..=0x0B63
-            | 0x0B82
-            | 0x0BBE..=0x0BC2
-            | 0x0BC6..=0x0BC8
-            | 0x0BCA..=0x0BCC
-            | 0x0BD7
-            | 0x0C00..=0x0C04
-            | 0x0C3E..=0x0C44
-            | 0x0C46..=0x0C48
-            | 0x0C4A..=0x0C4C
-            | 0x0C55..=0x0C56
-            | 0x0C62..=0x0C63
-            | 0x0C81..=0x0C83
-            | 0x0CBE..=0x0CC4
-            | 0x0CC6..=0x0CC8
-            | 0x0CCA..=0x0CCC
-            | 0x0CD5..=0x0CD6
-            | 0x0CE2..=0x0CE3
-            | 0x0CF3
-            | 0x0D00..=0x0D03
-            | 0x0D3E..=0x0D44
-            | 0x0D46..=0x0D48
-            | 0x0D4A..=0x0D4C
-            | 0x0D57
-            | 0x0D62..=0x0D63
-            | 0x0D81..=0x0D83
-            | 0x0DCF..=0x0DD4
-            | 0x0DD6
-            | 0x0DD8..=0x0DDF
-            | 0x0DF2..=0x0DF3
-            | 0x0E31
-            | 0x0E34..=0x0E3A
-            | 0x0E4D
-            | 0x0EB1
-            | 0x0EB4..=0x0EB9
-            | 0x0EBB..=0x0EBC
-            | 0x0ECD
-            | 0x0F71..=0x0F83
-            | 0x0F8D..=0x0F97
-            | 0x0F99..=0x0FBC
-            | 0x102B..=0x1036
-            | 0x1038
-            | 0x103B..=0x103E
-            | 0x1056..=0x1059
-            | 0x105E..=0x1060
-            | 0x1062..=0x1064
-            | 0x1067..=0x106D
-            | 0x1071..=0x1074
-            | 0x1082..=0x108D
-            | 0x108F
-            | 0x109A..=0x109D
-            | 0x1712..=0x1713
-            | 0x1732..=0x1733
-            | 0x1752..=0x1753
-            | 0x1772..=0x1773
-            | 0x17B6..=0x17C8
-            | 0x1885..=0x1886
-            | 0x18A9
-            | 0x1920..=0x192B
-            | 0x1930..=0x1938
-            | 0x1A17..=0x1A1B
-            | 0x1A55..=0x1A5E
-            | 0x1A61..=0x1A74
-            | 0x1ABF..=0x1AC0
-            | 0x1ACC..=0x1ACE
-            | 0x1B00..=0x1B04
-            | 0x1B35..=0x1B43
-            | 0x1B80..=0x1B82
-            | 0x1BA1..=0x1BA9
-            | 0x1BAC..=0x1BAD
-            | 0x1BE7..=0x1BF1
-            | 0x1C24..=0x1C36
-            | 0x1DD3..=0x1DF4
-            | 0x24B6..=0x24E9
-            | 0x2DE0..=0x2DFF
-            | 0xA674..=0xA67B
-            | 0xA69E..=0xA69F
-            | 0xA802
-            | 0xA80B
-            | 0xA823..=0xA827
-            | 0xA880..=0xA881
-            | 0xA8B4..=0xA8C3
-            | 0xA8C5
-            | 0xA8FF
-            | 0xA926..=0xA92A
-            | 0xA947..=0xA952
-            | 0xA980..=0xA983
-            | 0xA9B4..=0xA9BF
-            | 0xA9E5
-            | 0xAA29..=0xAA36
-            | 0xAA43
-            | 0xAA4C..=0xAA4D
-            | 0xAA7B..=0xAA7D
-            | 0xAAB0
-            | 0xAAB2..=0xAAB4
-            | 0xAAB7..=0xAAB8
-            | 0xAABE
-            | 0xAAEB..=0xAAEF
-            | 0xAAF5
-            | 0xABE3..=0xABEA
-            | 0xFB1E
-    )
+    };
+    let i = LEADS_UPPERCASE.partition_point(|&(_, last)| last < unit);
+    LEADS_UPPERCASE
+        .get(i)
+        .is_some_and(|&(first, _)| first <= unit)
 }
 
 /// `true` if `text` is a `PREFIX_OP` per `lex.fsl:986`

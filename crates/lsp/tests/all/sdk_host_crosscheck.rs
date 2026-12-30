@@ -1594,29 +1594,67 @@ fn only_a_success_naming_exactly_the_pick_commits() {
     }
 }
 
-/// How many links the kernel follows on the way through one path.
-const LINKS_FOLLOWED: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
-
 /// How an install of [`a_linked_host_root_changes_no_pick_under_any_graded_hostfxr`]
-/// holds its `10.0.200`.
+/// holds its newest SDK.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Held {
     /// As a directory of its own.
     Plainly,
-    /// Through [`LINKS_FOLLOWED`] links: any other link in the install's name
-    /// puts it out of reach.
-    AtTheLinkLimit,
+    /// As a directory of its own whose name is so long that its path through the
+    /// link is longer than a path may be.
+    PastThePathLimit,
     /// Through one link, in an `sdk` that is a link within the install.
     InALinkedSdk,
+}
+
+impl Held {
+    /// The version of that SDK.
+    fn newest(self) -> String {
+        match self {
+            Held::PastThePathLimit => format!("10.0.200-preview.{}", "a".repeat(220)),
+            Held::Plainly | Held::InALinkedSdk => "10.0.200".to_owned(),
+        }
+    }
+
+    /// Where the link to the install is, in `scratch`.
+    fn link(self, scratch: &Path) -> PathBuf {
+        match self {
+            // As long as leaves the newest SDK's directory one byte too long a
+            // path, which leaves the older one's over 200 bytes for the names in
+            // it. The kernel looks at a path's length before it looks the path up,
+            // so nothing that happens beside a look changes its answer.
+            Held::PastThePathLimit => {
+                let below = format!("/sdk/{}", self.newest()).len();
+                long_path(scratch, libc::PATH_MAX as usize - below)
+            }
+            Held::Plainly | Held::InALinkedSdk => scratch.join(format!("{self:?}-link")),
+        }
+    }
+}
+
+/// A path of `length` bytes below `dir`, in directories that are not there.
+fn long_path(dir: &Path, length: usize) -> PathBuf {
+    let mut path = dir.to_path_buf();
+    loop {
+        let left = length.checked_sub(path.as_os_str().len());
+        let part = match left.unwrap_or_else(|| panic!("{} is too long", dir.display())) {
+            0 => return path,
+            // A separator, and a name after it, with room for another.
+            202 => 101,
+            left => left.min(201),
+        };
+        path.push("d".repeat(part - 1));
+    }
 }
 
 /// Under every hostfxr of the grading set, discovery commits only the SDK the
 /// install's launcher runs, whether the environment names the install by its
 /// real path or through a link: over an install that holds its newest SDK in
-/// each way of [`Held`], and with an `alt` holding the same version listed
+/// each way of [`Held`], and with an `alt` holding `10.0.200` listed
 /// before it in `sdk.paths`, which hostfxr 8 and 9 ignore. It declines where
 /// - the link in the install's name hides the newest SDK from discovery, which
-///   picks the older one;
+///   picks the older one, while the launcher, which goes by the install's real
+///   path, runs the newest;
 /// - hostfxr 8 or 9 is asked, and discovery picks `alt`'s SDK;
 /// - hostfxr 8 or 9 is asked, and `sdk` is a link, which they leave in the
 ///   answer.
@@ -1641,24 +1679,13 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(target, link).unwrap();
     };
-    let installs = [Held::Plainly, Held::AtTheLinkLimit, Held::InALinkedSdk].map(|held| {
+    let installs = [Held::Plainly, Held::PastThePathLimit, Held::InALinkedSdk].map(|held| {
         let root = scratch.join(format!("{held:?}"));
-        let link = scratch.join(format!("{held:?}-link"));
+        let link = held.link(&scratch);
         symlink(&root, &link);
         let sdk = root.join("sdk");
-        let newest = sdk.join("10.0.200");
         match held {
-            Held::Plainly => sdk_dir(&sdk, "10.0.200"),
-            Held::AtTheLinkLimit => {
-                // The entry is the last link.
-                let mut target = outside.join("10.0.200");
-                for index in 1..LINKS_FOLLOWED {
-                    let next = scratch.join("chain").join(index.to_string());
-                    symlink(&target, &next);
-                    target = next;
-                }
-                symlink(&target, &newest);
-            }
+            Held::Plainly | Held::PastThePathLimit => sdk_dir(&sdk, &held.newest()),
             Held::InALinkedSdk => {
                 symlink(
                     &outside.join("10.0.200"),
@@ -1669,11 +1696,15 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
         }
         sdk_dir(&sdk, "10.0.100");
         own_launcher(&root.join("dotnet"));
-        let dll = "sdk/10.0.200/dotnet.dll";
-        host_fs::metadata(root.join(dll)).unwrap();
+        let dll = format!("sdk/{}/dotnet.dll", held.newest());
+        host_fs::metadata(root.join(&dll)).unwrap();
+        let through = host_fs::metadata(link.join(&dll)).map(|_| ());
         assert_eq!(
-            host_fs::metadata(link.join(dll)).is_err(),
-            held == Held::AtTheLinkLimit,
+            through.map_err(|error| error.raw_os_error()),
+            match held {
+                Held::PastThePathLimit => Err(Some(libc::ENAMETOOLONG)),
+                Held::Plainly | Held::InALinkedSdk => Ok(()),
+            },
             "{held:?}"
         );
         (held, root, link)
@@ -1692,13 +1723,15 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
             );
             for (host, linked) in [(root, false), (link, true)] {
                 for (project_dir, in_alt) in [(&app, false), (&listing, true)] {
-                    let hidden = linked && *held == Held::AtTheLinkLimit && !in_alt;
+                    let hidden = linked && *held == Held::PastThePathLimit && !in_alt;
+                    let newest = root.join("sdk").join(held.newest());
+                    let newest = host_fs::canonicalize(newest).unwrap();
                     let pick = if in_alt {
                         alt.join("sdk/10.0.200")
                     } else if hidden {
                         root.join("sdk/10.0.100")
                     } else {
-                        host_fs::canonicalize(root.join("sdk/10.0.200")).unwrap()
+                        newest.clone()
                     };
                     let declined = hidden || !resolves && (in_alt || *held == Held::InALinkedSdk);
                     let expected = if declined {
@@ -1715,6 +1748,7 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
                         || resolved
                             .as_ref()
                             .is_ok_and(|dir| runs.as_ref() != Some(dir))
+                        || hidden && runs != Some(newest)
                     {
                         wrong.push(format!(
                             "hostfxr {version}, {held:?}, linked: {linked}, in alt: {in_alt}: \
@@ -1731,7 +1765,7 @@ fn a_linked_host_root_changes_no_pick_under_any_graded_hostfxr() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(
-        declines.contains(&(true, Held::AtTheLinkLimit, true, false))
+        declines.contains(&(true, Held::PastThePathLimit, true, false))
             && declines.contains(&(false, Held::Plainly, true, true)),
         "the grading set holds hostfxrs of both kinds: {declines:?}"
     );
@@ -2387,5 +2421,85 @@ fn two_spellings_of_a_question_are_two_questions() {
         assert!(checker.holds(&check), "{read:?}");
     }
     assert_eq!(asker.asks() - before, 2, "each spelling is asked once");
+    checker.end_generation();
+}
+
+/// An evaluation whose pick a hostfxr on a mount that is not known confirmed
+/// goes with that library: once the library has changed behind its stamp, the
+/// generation after any watch event serves what a fresh workspace does.
+#[test]
+fn an_evaluation_outlives_no_silent_change_to_its_hostfxr_past_an_event() {
+    use borzoi::observed::held_still::{hold_ancestors_still, hold_every_mount};
+    let _class = hold_every_mount(false);
+    let tree = Tree::build(&base());
+    let library = tree
+        .root()
+        .join("host/fxr")
+        .join(real_hostfxr().parent().unwrap().file_name().unwrap())
+        .join(real_hostfxr().file_name().unwrap());
+    let staged = tree.root().join("staged");
+    let place = |bytes: &[u8]| {
+        std::fs::write(&staged, bytes).unwrap();
+        std::fs::rename(&staged, &library).unwrap();
+    };
+    let real = host_fs::read(real_hostfxr()).unwrap();
+    place(&real);
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let env = env(&tree.root(), &asker);
+    let mut workspace = crate::common::workspace(env.clone());
+    let pick = in_a_generation(&mut workspace, &tree.project());
+    assert!(pick.is_some());
+    let _still = hold_ancestors_still(&library.join("held"));
+    // No library at all, with the stamp of the one that answered.
+    place(&vec![0; real.len()]);
+    assert_eq!(
+        in_a_generation(&mut workspace, &tree.project()),
+        pick,
+        "the stamp shows nothing"
+    );
+    assert_eq!(fresh_pick(&env, &tree.project()), None);
+    let _ = workspace.watch_event(&borzoi::vfs::Vfs::new());
+    assert_eq!(in_a_generation(&mut workspace, &tree.project()), None);
+}
+
+/// A generation asks each question once, and once more after a watch event
+/// that arrives within it: what was answered before the event serves nothing
+/// after it. The event looks at the mount of the server's library through the
+/// table it is given, so where that has the device it does not look again.
+#[test]
+fn an_event_ends_the_answers_of_its_generation() {
+    use borzoi::observed::held_still::hold_every_mount;
+    use borzoi::read_checks::ReadChecks;
+    let _class = hold_every_mount(true);
+    let tree = Tree::build(&base());
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let working = host_fs::canonicalize(tree.project_dir()).unwrap();
+    let observer = Unobserved::Harness.msbuild_observer();
+    borzoi_msbuild::observed::hostfxr(&observer, &real_hostfxr(), &tree.root(), &working, || {
+        asker.ask(
+            &hostfxr_path(&real_hostfxr()),
+            &hostfxr_path(&tree.root()),
+            &hostfxr_path(&working),
+        )
+    });
+    let (reads, _) = observer.finish();
+    let [read] = reads.reads() else {
+        panic!("{reads:?}")
+    };
+    let mut checker: ReadChecks = ReadChecks::default();
+    checker.ask_hostfxr_in(Some(asker.clone()));
+    checker.begin_generation(Nanos::of(SystemTime::now()));
+    let check = checker.check(read, checker.epoch(), borzoi::read_checks::Basis::Content);
+    let before = asker.asks();
+    let mounts = borzoi::vfs::Mounts::default();
+    for (asks, looks) in [(1, 1), (2, 0)] {
+        for _ in 0..2 {
+            assert!(checker.holds(&check));
+            assert_eq!(asker.asks() - before, asks);
+        }
+        let stats = checker.counts_so_far().stats;
+        let _ = checker.event(&mounts);
+        assert_eq!(checker.counts_so_far().stats - stats, looks);
+    }
     checker.end_generation();
 }

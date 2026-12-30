@@ -1,18 +1,12 @@
-//! Computing *where a referenced-assembly member is defined in source* — the
-//! pure core of go-to-definition into a `.dll`.
+//! Find the source of a definition in a referenced assembly.
 //!
-//! Given a referenced method's owning DLL bytes and its `MethodDef` metadata
-//! token, [`definition_source`] reads the DLL's embedded portable PDB and
-//! produces a [`DefinitionSource`] describing how to obtain the source:
-//! [`DefinitionSource::Embedded`] when the PDB embeds the text (offline), or
-//! [`DefinitionSource::Remote`] with a SourceLink URL when it does not.
+//! For hover text, a [`DefinitionDocument`] gives a file and position even if the
+//! source is unavailable. To open the definition, look up a [`DefinitionSource`] in
+//! the assembly's portable PDB. It can contain the text itself or a SourceLink URL.
 //!
-//! This is deliberately *pure* (no IO beyond the bytes already in hand, no
-//! network): it computes a description of the source, and the handler shell acts
-//! on it (writing a temp doc for embedded text, or — behind a feature —
-//! performing the SourceLink fetch). Modelling the network step as a value the
-//! core emits, rather than an effect the core performs, is what lets the whole
-//! mapping be tested in a sandbox with no network.
+//! Positions here start at 1 for both line and column. Convert them before returning
+//! an LSP location. Source lookup reads the bytes supplied by the caller. Only
+//! [`materialize`] with a fetcher can download a source file.
 
 use crate::observed::Unobserved;
 use std::collections::hash_map::DefaultHasher;
@@ -26,9 +20,8 @@ use borzoi_assembly::pdb::{
 /// `MethodDef` metadata-table tag in a token's high byte.
 const METHOD_DEF_TAG: u32 = 0x06;
 
-/// Where a referenced method's source lives. `line`/`column` are 1-based (the
-/// portable-PDB convention); the caller converts to the editor's 0-based
-/// positions.
+/// Embedded source text or a SourceLink URL for a definition, with a one-based line
+/// and column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefinitionSource {
     /// The source text is embedded in the PDB — usable offline. `document` is
@@ -50,13 +43,9 @@ pub enum DefinitionSource {
     },
 }
 
-/// *Where* a referenced definition lives — its document and 1-based position —
-/// independent of whether the source text itself can be obtained. A PDB that
-/// carries sequence points but neither embedded source nor SourceLink (FsUnit's
-/// shipped `.pdb`) still yields this, so the LSP can *say* "defined in
-/// FsUnitTyped.fs, line 10" even when it can't open the file. `document` is the
-/// path the compiler recorded (typically a build-machine absolute path); the
-/// caller takes its file name for display.
+/// A document name and one-based position recorded by the compiler. For example,
+/// hover can still report `FsUnitTyped.fs`, line 10, even if the source isn't
+/// available. The path may be absolute on the build machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinitionDocument {
     pub document: String,
@@ -64,14 +53,10 @@ pub struct DefinitionDocument {
     pub column: u32,
 }
 
-/// Resolve a referenced method's [`DefinitionSource`] from its owning DLL's
-/// bytes and `MethodDef` metadata token (`borzoi_assembly::MethodLike::metadata_token`).
-///
-/// `Ok(None)` — not a `MethodDef` token, the DLL has no embedded PDB, the method
-/// carries no sequence points, or its document is neither embedded nor mapped by
-/// SourceLink. `Err` only on a structurally malformed PDB.
-///
-/// Pure: reads only `dll_bytes`; no filesystem, no network.
+/// Find a method's source using its `MethodDef` token and the portable PDB embedded
+/// in the DLL. Return `Ok(None)` for other token kinds, missing debug information or
+/// a file with neither embedded text nor a SourceLink URL. A malformed PDB is an
+/// error.
 pub fn definition_source(
     dll_bytes: &[u8],
     metadata_token: u32,
@@ -88,16 +73,8 @@ pub fn definition_source(
     }
 }
 
-/// Resolve a referenced method's [`DefinitionSource`] from an already-obtained
-/// portable-PDB *metadata image* (`pdb_image`) and its `MethodDef` token —
-/// whether that image came from the DLL's *embedded* PDB or a *sidecar* `.pdb`
-/// (both are the same `BSJB`-rooted container). [`definition_source`] is the
-/// embedded convenience wrapper; the handler shell, which also handles the
-/// sidecar case, calls this directly so it controls where the image comes from.
-///
-/// `Ok(None)` — not a `MethodDef` token, the method carries no sequence points,
-/// or its document is neither embedded nor mapped by SourceLink. `Err` only on
-/// a structurally malformed PDB. Pure: reads only `pdb_image`.
+/// Like [`definition_source`], but read a portable PDB that the caller extracted from
+/// the DLL or loaded from a matching `.pdb` file.
 pub fn definition_source_in_pdb(
     pdb_image: &[u8],
     metadata_token: u32,
@@ -327,10 +304,8 @@ pub fn entity_definition_source_with_range_fallback(
     }
 }
 
-/// The [`DefinitionDocument`] view of a pickled range — the hover-side "say
-/// where it is" counterpart of [`range_definition_source_in_pdb`]. No PDB is
-/// needed: the range itself names the document and position; only the
-/// 0-based pickled column is converted to the 1-based document convention.
+/// Turn an F# source range into a document location. The compiler stores a zero-based
+/// column in the range, so this adds one. No PDB is needed.
 pub fn definition_document_for_range(
     range: &borzoi_assembly::FsharpSourceRange,
 ) -> DefinitionDocument {
@@ -520,12 +495,7 @@ pub enum SourceTarget {
     Url { url: String, line: u32, column: u32 },
 }
 
-/// What [`plan_source`] determined about obtaining a definition's source,
-/// separating the local-only outcome (ready to open now) from the network
-/// effect the shell must perform. Deliberately **fetcher-agnostic**: whether a
-/// fetcher exists is a shell decision (the dispatch loop performs the fetch off
-/// the request thread, or — with no fetcher — surfaces the URL), so the planner
-/// never needs one.
+/// Whether a source file is ready to open or still needs downloading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourcePlan {
     /// The source is already available locally: embedded text just written to
@@ -543,18 +513,12 @@ pub enum SourcePlan {
     },
 }
 
-/// Turn a [`DefinitionSource`] into a [`SourceTarget`], performing the fetch
-/// effect for [`DefinitionSource::Remote`] **only when `fetcher` is `Some`**:
+/// Prepare a definition for the editor. Write embedded text to `cache_dir` and reuse
+/// a remote source file already in the cache. For an uncached URL, download it if a
+/// fetcher is available. Otherwise return the URL.
 ///
-/// - `Embedded` → write the text into `cache_dir`, return its `File`.
-/// - `Remote` + `Some(fetcher)` → fetch (once; cached on disk by document) →
-///   write into `cache_dir`, return its `File`.
-/// - `Remote` + `None` → return the `Url` unchanged (the caller surfaces it).
-///
-/// The cache key includes the source *identity* (the embedded text, or the
-/// fetch URL) — not just the document path — so two assemblies (or package
-/// versions) that record the *same* PDB document path but different source never
-/// alias onto one cache file. A repeated fetch of the same URL is a no-op.
+/// Two library versions can record the same source path. The cache distinguishes them
+/// by embedded text or download URL.
 pub fn materialize(
     source: DefinitionSource,
     cache_dir: &Path,
@@ -582,21 +546,9 @@ pub fn materialize(
     }
 }
 
-/// Plan how to obtain a definition's source, **without** performing any network
-/// fetch — the pure-ish core the dispatch shell drives (it performs the fetch on
-/// a worker thread, or surfaces the URL when no fetcher is configured). Embedded
-/// text is written to the cache here (local IO only) and is always [`Ready`]; a
-/// remote source is [`Ready`] when its cache file already exists and
-/// [`NeedsFetch`] otherwise.
-///
-/// The cache key (both the embedded-content path and the remote `dest`) is the
-/// same content/URL-keyed cache path [`materialize`] uses, so two assemblies
-/// (or package versions) recording the same PDB document path but different
-/// source never alias onto one file, and a deferred fetch writes exactly where a
-/// later cache-hit lookup reads.
-///
-/// [`Ready`]: SourcePlan::Ready
-/// [`NeedsFetch`]: SourcePlan::NeedsFetch
+/// Prepare the source without downloading anything. Write embedded text to the cache
+/// and return a local file if available. Otherwise [`SourcePlan::NeedsFetch`] gives
+/// the URL and the path where the caller should save the response.
 pub fn plan_source(source: DefinitionSource, cache_dir: &Path) -> std::io::Result<SourcePlan> {
     match source {
         DefinitionSource::Embedded {
@@ -655,25 +607,18 @@ fn cache_path(cache_dir: &Path, document: &str, identity: &[u8]) -> PathBuf {
         .join(basename)
 }
 
-/// Write `bytes` to `path` (creating parent dirs) unless it already exists —
-/// the cache is content/URL-keyed, so an existing file already holds exactly
-/// these bytes. `pub` so the dispatch shell's fetch worker writes a deferred
-/// fetch to the same cache the synchronous path reads.
-///
-/// The publish is **atomic**: bytes go to a unique temp file in the same
-/// directory, then `rename` swaps it into place, so a concurrent reader (the
-/// cache-hit check is just `path.exists()`) sees either no file or the complete
-/// one — never a half-written one. `rename` is atomic on every supported
-/// filesystem, including FAT/exFAT and network mounts (where `hard_link` is not
-/// available).
-///
-/// Concurrent writers of the *same* path are not a hazard, so no-clobber is not
-/// needed: the cache key is derived from the content (embedded text) or the URL
-/// (remote — and SourceLink URLs pin a commit), so the same path always means
-/// the same bytes. A race therefore only ever replaces the file with identical
-/// content (harmless), and an already-published destination — which on Windows
-/// makes `rename` error rather than replace — is treated as success.
+/// Write `bytes` to `path` if absent, creating parent directories as needed. Readers
+/// see only complete files. Concurrent writers must supply identical bytes for the
+/// same path.
 pub fn write_if_absent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_if_absent(path, |tmp| std::fs::write(tmp, bytes))
+}
+
+/// Publish only after the writer has filled the temporary file.
+fn publish_if_absent(
+    path: &Path,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if Unobserved::GoToDefinition.exists(path) {
         return Ok(());
     }
@@ -681,7 +626,7 @@ pub fn write_if_absent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = unique_temp_path(path);
-    std::fs::write(&tmp, bytes)?;
+    write(&tmp)?;
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -1104,6 +1049,29 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_write_is_invisible_until_publication() {
+        use crate::observed::host_fs;
+        use std::io::{ErrorKind, Write as _};
+        let dir = cache_dir();
+        let dest = dir.path().join("Lib.fs");
+        let mut observed = false;
+        publish_if_absent(&dest, |tmp| {
+            let mut file = std::fs::File::create(tmp)?;
+            file.write_all(b"first")?;
+            assert_eq!(host_fs::read(tmp)?, b"first");
+            assert_eq!(
+                host_fs::read(&dest).unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+            observed = true;
+            file.write_all(b"second")
+        })
+        .unwrap();
+        assert!(observed);
+        assert_eq!(host_fs::read(&dest).unwrap(), b"firstsecond");
+    }
+
+    #[test]
     fn write_if_absent_is_atomic_under_concurrent_writers() {
         // Many threads write the same dest concurrently; every observed read is
         // either absent or the *complete* content — never a torn/empty file.
@@ -1118,8 +1086,9 @@ mod tests {
             }
             // Concurrent readers: a present file must already be complete.
             for _ in 0..64 {
-                if let Ok(seen) = crate::observed::host_fs::read(&dest) {
-                    assert_eq!(seen.len(), body.len(), "observed a torn cache file");
+                match crate::observed::host_fs::read(&dest) {
+                    Ok(seen) => assert_eq!(seen, body, "observed a torn cache file"),
+                    Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound),
                 }
             }
         });

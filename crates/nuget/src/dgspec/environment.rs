@@ -1,35 +1,14 @@
-//! The environment restore runs under, as B₁ reads it.
+//! Check the process environment that NuGet would see during restore.
 //!
-//! NuGet reads environment variables while restoring, and some of them move
-//! what a restore computes: `NUGET_USE_LEGACY_ASSET_TARGET_FALLBACK_DEPENDENCY_RESOLUTION`
-//! drops the dependencies of a group chosen through the asset-target fallback
-//! list, and the home variables locate a user config whose failure to load
-//! fails the restore, whatever the spec says. So [`resolve_dgspec`] takes the
-//! environment the restore would run under, and every variable in it has a
-//! verdict ([`environment_variable`]):
+//! A dependency graph alone doesn't tell us which user configuration
+//! files NuGet will open. For example, a project with no package sources
+//! can still fail to restore if NuGet can't read the user's `NuGet.Config`.
+//! We use `DOTNET_CLI_HOME`, or `HOME` if that's unset, to find those files.
 //!
-//! - **Modelled.** `DOTNET_CLI_HOME` and `HOME` locate the user config folder
-//!   ([`user_config_folder`]), whose config files B₁ holds to the vocabulary
-//!   it holds the spec's to.
-//! - **Inert** ([`INERT_ENVIRONMENT_VARIABLES`]). Each is graded by
-//!   `dgspec_resolve_diff.rs` set to a value that would move a restore that
-//!   read it.
-//! - **Declined.** Every other variable named with a `NUGET_` prefix, in any
-//!   case, and the `DOTNET_` variables NuGet reads that are not admitted.
-//!   NuGet builds some names at run time (`NUGET_RETRY_HTTP_` is a prefix),
-//!   so a `NUGET_` variable declines whether or not NuGet is known to read it.
-//! - **Unread.** Everything else. `dgspec_resolve_diff.rs` scans the verified
-//!   NuGet's assemblies for every `NUGET_` and `DOTNET_` name they hold and
-//!   fails if one is unread here.
-//!
-//! What this does not see: variables NuGet reaches only through the .NET
-//! runtime. The runtime reads `HOME` (modelled) and the temporary folder
-//! (`TMPDIR`), which restore writes to; B₁ assumes it is writable, as it
-//! assumes the machine can run a restore at all. On Windows NuGet finds the
-//! user config through `APPDATA` instead, which is not modelled, so every
-//! Windows host declines.
-//!
-//! [`resolve_dgspec`]: super::resolve_dgspec
+//! Some NuGet switches also change which dependencies a restore selects.
+//! We check the name of every variable in the supplied environment. See
+//! [`environment_variable`] for which ones we recognise. We assume .NET
+//! itself can run and write to its temporary directory.
 
 use super::resolve::config_is_admitted;
 
@@ -38,25 +17,18 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// The variables NuGet reads that cannot move a restore B₁ commits to, each
-/// with its reason:
+/// Environment variables that NuGet reads but that can't change the results
+/// of an offline restore supported by [`super::resolve_dgspec`].
 ///
-/// - `NUGET_PACKAGES`, `NUGET_FALLBACK_PACKAGES`: the SDK resolves them into
-///   the spec's `packagesPath` and `fallbackFolders`, and restore reads the
-///   spec's.
-/// - `NUGET_HTTP_CACHE_PATH`, `NUGET_PLUGINS_CACHE_PATH`, `NUGET_PLUGIN_PATHS`,
-///   `NUGET_NETCORE_PLUGIN_PATHS`, `NUGET_NETFX_PLUGIN_PATHS`,
-///   `DOTNET_HOST_PATH`: the HTTP cache and the credential plugins (which NuGet
-///   launches through the .NET host) serve HTTP sources, and B₁ admits only
-///   local ones. The CLI sets `DOTNET_HOST_PATH` for every MSBuild node.
-/// - `NUGET_XMLDOC_MODE`, `NUGET_CERT_REVOCATION_MODE`,
-///   `DOTNET_NUGET_SIGNATURE_VERIFICATION`: package extraction and signature
-///   verification, which a restore from a warm packages folder does not do.
-/// - `NUGET_CONCURRENCY_LIMIT`: how many requests run at once.
-/// - `NUGET_SHOW_STACK`: whether an error's log message carries its stack.
-/// - `DOTNET_CLI_UI_LANGUAGE`: the language of the CLI's messages, which
-///   changes no log code.
+/// For example, `NUGET_PACKAGES` can affect how MSBuild creates the graph.
+/// Once we have a graph, NuGet uses the `packagesPath` recorded in it.
 pub const INERT_ENVIRONMENT_VARIABLES: &[&str] = &[
+    // The CLI language and stack traces affect messages but leave codes
+    // unchanged. Request concurrency doesn't matter for local sources.
+    // Those sources also bypass the HTTP cache and credential plugins
+    // (which use DOTNET_HOST_PATH). Installed packages need no extraction
+    // or signature checks. MSBuild has recorded any fallback folders in
+    // the graph along with the packages directory.
     "DOTNET_CLI_UI_LANGUAGE",
     "DOTNET_HOST_PATH",
     "DOTNET_NUGET_SIGNATURE_VERIFICATION",
@@ -76,28 +48,36 @@ pub const INERT_ENVIRONMENT_VARIABLES: &[&str] = &[
 /// The variables that locate the user config folder, most significant first.
 const HOME_VARIABLES: &[&str] = &["DOTNET_CLI_HOME", "HOME"];
 
-/// The `DOTNET_` variables the verified NuGet reads that B₁ neither admits
-/// nor models. Empty today: the scan finds only admitted and modelled ones.
+/// Names of .NET settings that could affect restore in unsupported ways.
 const DECLINED_DOTNET_VARIABLES: &[&str] = &[];
 
-/// B₁'s verdict on one environment variable, by name.
+/// How [`super::resolve_dgspec`] handles an environment variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentVariable {
-    /// It locates the user config folder.
+    /// Borzoi uses the value to find the user configuration directory.
     Modelled,
-    /// NuGet reads it, and it cannot move a restore B₁ commits to.
+    /// The value can't affect the restore result that Borzoi predicts.
     Inert,
-    /// B₁ declines when it is set.
+    /// Borzoi declines to predict a restore whenever this variable is set.
     Declined,
-    /// NuGet does not read it.
+    /// NuGet doesn't read this variable directly.
     Unread,
 }
 
-/// B₁'s verdict on the variable `name`.
+/// Classify a variable by name without reading its value or the environment.
 ///
-/// Names compare exactly for the modelled variables, which the runtime looks
-/// up by their exact spelling, and ignoring ASCII case otherwise, which can
-/// only decline more: a home variable spelled in another case declines.
+/// `HOME` and `DOTNET_CLI_HOME` must have exactly that spelling. Borzoi
+/// declines other capitalisations, and any variable with a `NUGET_` prefix
+/// that isn't in [`INERT_ENVIRONMENT_VARIABLES`]. For those variables,
+/// the prefix and the names in the list match regardless of ASCII case.
+///
+/// ```
+/// use borzoi_nuget::dgspec::{EnvironmentVariable, environment_variable};
+/// use std::ffi::OsStr;
+///
+/// assert_eq!(environment_variable(OsStr::new("HOME")), EnvironmentVariable::Modelled);
+/// assert_eq!(environment_variable(OsStr::new("home")), EnvironmentVariable::Declined);
+/// ```
 pub fn environment_variable(name: &OsStr) -> EnvironmentVariable {
     let Some(name) = name.to_str() else {
         // NuGet's names are ASCII, so it cannot read this one, but a prefix
@@ -108,6 +88,8 @@ pub fn environment_variable(name: &OsStr) -> EnvironmentVariable {
             EnvironmentVariable::Unread
         };
     };
+    // NuGet constructs some names at run time, e.g. NUGET_RETRY_HTTP_*.
+    // An exhaustive list of the strings in its assemblies would miss them.
     let is = |names: &[&str]| names.iter().any(|known| known.eq_ignore_ascii_case(name));
     if HOME_VARIABLES.contains(&name) {
         EnvironmentVariable::Modelled
@@ -127,20 +109,21 @@ fn starts_with_ignoring_case(name: &[u8], prefix: &[u8]) -> bool {
     name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
-/// Why B₁ declined the environment.
+/// Why the restore environment prevents Borzoi from predicting a result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvironmentDecline {
-    /// A variable B₁ declines is set (its name, lossily decoded).
+    /// An unsupported variable is set. Invalid characters in its name
+    /// appear as `�`.
     Variable { name: String },
-    /// The user config folder cannot be located: the home variable that
-    /// decides it is empty or not an absolute path, or neither is set. NuGet
-    /// reads an empty `DOTNET_CLI_HOME` as the working folder, not as unset.
+    /// Neither home variable is set, or the first one set is empty or
+    /// relative. In particular, setting `DOTNET_CLI_HOME` to an empty
+    /// string makes NuGet use the working directory even if `HOME` is set.
     HomeUnknown,
-    /// A user config file is outside the vocabulary B₁ admits, or could not be
-    /// listed or read.
+    /// Borzoi couldn't list the directory or read the file at `path`, or
+    /// the file contains settings Borzoi doesn't support.
     UserConfig { path: PathBuf },
-    /// NuGet locates the user config on Windows through `APPDATA`, which B₁
-    /// does not model.
+    /// Borzoi doesn't support the way NuGet finds user configuration
+    /// files on Windows through `APPDATA`.
     WindowsHost,
 }
 
@@ -148,25 +131,27 @@ impl fmt::Display for EnvironmentDecline {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EnvironmentDecline::Variable { name } => {
-                write!(f, "the environment sets {name}, which may move restore")
+                write!(f, "setting {name} may change the restore result")
             }
             EnvironmentDecline::HomeUnknown => {
-                write!(f, "the environment does not locate the user config folder")
+                write!(
+                    f,
+                    "Borzoi needs an absolute home directory to find the user config files"
+                )
             }
             EnvironmentDecline::UserConfig { path } => write!(
                 f,
-                "the user config file {} is outside the admitted vocabulary",
+                "Borzoi couldn't verify the user configuration at {}",
                 path.display()
             ),
             EnvironmentDecline::WindowsHost => {
-                write!(f, "the user config of a Windows host is not modelled")
+                write!(f, "Borzoi cannot check user configuration files on Windows")
             }
         }
     }
 }
 
-/// Every variable of `environment` has a verdict B₁ can commit under, and the
-/// user config files restore would load are admitted.
+/// Check the restore settings in the environment and the user's config files.
 pub(super) fn check_environment(
     environment: &BTreeMap<OsString, OsString>,
 ) -> Result<(), EnvironmentDecline> {
@@ -184,12 +169,7 @@ pub(super) fn check_environment(
     user_configs_are_admitted(&user_config_folder(environment)?)
 }
 
-/// The folder restore loads user configs from: `.nuget/NuGet` under the first
-/// home variable that is set.
-///
-/// The precedence is restore's, found by probing: a set `DOTNET_CLI_HOME` wins
-/// over `HOME`, and an empty one is not skipped (restore wrote its default
-/// config under the working folder).
+/// Find the user's `.nuget/NuGet` directory.
 fn user_config_folder(
     environment: &BTreeMap<OsString, OsString>,
 ) -> Result<PathBuf, EnvironmentDecline> {
@@ -197,15 +177,12 @@ fn user_config_folder(
     Ok(home.join(".nuget").join("NuGet"))
 }
 
-/// Every config file restore would load from the user config folder is
-/// admitted: `NuGet.Config`, and each `.config` file in its `config` folder.
-///
-/// A folder without them is admitted: restore writes the default config there,
-/// which holds only `nuget.org` as a source, and the spec's sources override
-/// it. The file names compare ignoring ASCII case, which on a case-sensitive
-/// file system checks files restore does not load, and so can only decline
-/// more.
+/// Check `NuGet.Config` and any additional `config/*.config` files.
 fn user_configs_are_admitted(folder: &Path) -> Result<(), EnvironmentDecline> {
+    // If the folder is missing, NuGet writes a default file listing only
+    // nuget.org. The sources in the graph override that list. On a
+    // case-sensitive file system we may check extra files, but we won't
+    // skip a file NuGet would read.
     let refuse = |path: &Path| EnvironmentDecline::UserConfig {
         path: path.to_owned(),
     };

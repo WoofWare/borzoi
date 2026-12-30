@@ -1,74 +1,60 @@
-//! Whether a type's metadata is shaped as the C# compiler writes it.
+//! Check whether a type's metadata follows the conventions of the C# compiler.
 //!
-//! A consumer that reproduces another metadata reader exactly (the LSP's
-//! `<inheritdoc>` expansion reproduces Roslyn's PE importer) can only promise
-//! that on metadata whose shape it knows. ECMA-335 admits far more than C#
-//! writes — an event's `fire` accessor (VB's custom events, C++/CLI),
-//! accessors named apart from their property, an optional modifier
-//! (C++/CLI), a method type parameter its method does not declare, names
-//! post-compile tools write (`!XamlIlPopulate`) — and on those the two
-//! readers' agreement is incidental. [`compiler_shape`] is the boundary: it
-//! accepts a type only when every part of it matches a shape C# writes, so a
-//! shape nobody has thought of is unshaped by default rather than modelled
-//! by accident. VB and F# write a subset besides their own shapes; F#'s
-//! assemblies are read in F#'s source view, which this does not judge.
+//! For example, a property getter can have any method name in IL. C# expects a
+//! getter for `Count` to be called `get_Count`. If you need to reproduce
+//! Roslyn's behaviour when expanding `<inheritdoc>`, use [`compiler_shape`] to
+//! detect cases outside the supported conventions.
 //!
-//! It judges a type's surface to other assemblies: its name, its base types,
-//! and every member another assembly can bind — one visible outside the
-//! assembly, a virtual one, or one implementing an interface member through
-//! a `MethodImpl` row. A private non-virtual member (a lambda's
-//! `<.cctor>b__0_0`, a backing field) is no other assembly's concern. It
-//! reads only the projected [`Entity`], and judges the type alone (its
-//! nested types are entities of their own). What makes metadata hard to read
-//! rather than unusual — a dropped member, a No-PIA local type — is the
-//! consumer's to weigh: compilers write both.
+//! Other languages and tools can produce valid metadata that fails these
+//! checks. For example, a custom event in VB can have a `fire` accessor.
 
 use crate::model::{
     Access, AccessorSlot, Entity, Event, ImplementedMember, InterfaceMemberImpl, Member,
     MethodLike, Property, TypeRef,
 };
 
-/// The first part of a type that no compiler writes.
+/// The first way in which a type failed the checks in [`compiler_shape`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unshaped {
-    /// The type's name or a namespace segment is empty or holds a character
-    /// a documentation ID or a type name gives another meaning (`.`, `,`,
-    /// `#`, `` ` ``, brackets, whitespace), or its `TypeDef` name's arity
-    /// suffix is not the number of type parameters it introduces (``Z`1``
-    /// on a non-generic type, which projects as `Z`).
+    /// The type or namespace name is empty or contains a character with special
+    /// meaning in type names or documentation IDs. The arity suffix must also
+    /// match the number of new type parameters. For example, `` Z`1 `` fails
+    /// this check for a non-generic type.
     TypeName,
-    /// A member's name is empty or holds such a character, outside an
-    /// explicit implementation's qualified name.
+    /// A member name is empty or contains unexpected punctuation, whitespace or
+    /// a control character. Explicit interface implementations can use
+    /// qualified names.
     MemberName,
-    /// A signature names a type parameter (`!i`, `!!i`) its owner does not
-    /// declare.
+    /// A signature refers to a generic parameter that its type or method
+    /// doesn't declare.
     TypeParameterIndex,
-    /// A signature spells a special type by reference (`class System.String`
-    /// where C# writes the `string` element type), constructs a generic type
-    /// with another number of arguments than its name's arity, or writes an
-    /// array shape C# does not (`T[*]`, `T[3:,0:]`, a declared size).
+    /// A type uses an unexpected encoding. Examples include a reference to
+    /// `System.String` where C# uses the `string` code, a generic type with the
+    /// wrong number of arguments, or an array with a fixed size or unusual
+    /// lower bound.
     SignatureEncoding,
-    /// A signature carries an optional custom modifier: C# and VB write
-    /// none outside function pointers, F# none at all.
+    /// A signature includes an optional custom modifier (`modopt`).
     OptionalModifier,
-    /// A property's own signature disagrees with its accessors'.
+    /// The property signature and its accessors disagree.
     PropertySignature,
-    /// An event's adder or remover does not take exactly the event's
-    /// delegate type and return nothing.
+    /// An event's `add` or `remove` method has an unexpected signature. Each
+    /// should take the delegate by value and return `void`.
     EventSignature,
-    /// An event with a `fire` accessor (VB's custom events and C++/CLI write
-    /// one).
+    /// An event declares a `fire` method, as a VB custom event can.
     FireAccessor,
-    /// A property's or event's accessors are not one method per role,
-    /// named by the `get_`/`set_`/`add_`/`remove_` convention after the
-    /// member, or a `MethodImpl` row on an accessor names another role's
-    /// accessor.
+    /// A property or event has the wrong number of accessors, an unconventional
+    /// accessor name or an implementation for a different role. For example, a
+    /// getter might implement a method named `set_P`.
     Accessors,
 }
 
-/// `entity`'s verdict, `enclosing` being the type it is nested in: `Ok`
-/// when every part of it is compiler-shaped, else the first part that is
-/// not.
+/// Checks one type's name, base type, interfaces and members that another
+/// assembly might bind. Pass the immediate enclosing type for a nested type, or
+/// `None` for a top-level type. Check each nested type separately.
+///
+/// Returns the first [`Unshaped`] reason for failure. Success only covers
+/// declarations present in `entity`. Check [`Entity::skipped_members`] and
+/// [`Entity::is_no_pia_local`] separately if they matter to lookup.
 pub fn compiler_shape(entity: &Entity, enclosing: Option<&Entity>) -> Result<(), Unshaped> {
     let type_arity = entity.generic_parameters.len();
     // A nested type's parameter list repeats its enclosing type's; the
@@ -120,9 +106,9 @@ pub fn compiler_shape(entity: &Entity, enclosing: Option<&Entity>) -> Result<(),
     Ok(())
 }
 
-/// Whether another assembly can bind `member`: it is visible outside its
-/// assembly, virtual, or implements an interface member through a
-/// `MethodImpl` row.
+/// Whether another assembly might bind this member. Include virtual and
+/// possible interface implementations even when the declaration itself is
+/// private.
 pub(crate) fn bindable(member: &Member) -> bool {
     let visible = |access: Access| !matches!(access, Access::Private | Access::Internal);
     let slots_virtual = |slots: &[AccessorSlot]| slots.iter().any(|s| s.is_virtual);
@@ -234,11 +220,9 @@ fn event_shape(e: &Event, type_arity: usize) -> Result<(), Unshaped> {
 /// `Item` (`System.Collections.IList.get_Item`).
 const INDEXER: &str = "this[]";
 
-/// Whether `slots` are one method per present role, in role order, each
-/// named `<prefix><name>` — or, for an explicit implementation named
-/// `Q.name`, `Q.<prefix><name>` (`Q.<prefix>Item` for `Q.this[]`) — with
-/// every `MethodImpl` row it carries that names an accessor by raw name
-/// naming one of its own role.
+/// Checks that each expected accessor has one method in the correct order and
+/// with the conventional name. For example, `Q.P` has getter `Q.get_P`, and the
+/// indexer `Q.this[]` has getter `Q.get_Item`.
 fn accessors_by_convention(name: &str, roles: &[(bool, &str)], slots: &[AccessorSlot]) -> bool {
     let present: Vec<&str> = roles
         .iter()
@@ -261,8 +245,8 @@ fn accessors_by_convention(name: &str, roles: &[(bool, &str)], slots: &[Accessor
         })
 }
 
-/// Whether a `MethodImpl` row an accessor of role `prefix` carries names an
-/// accessor of that role, where it names one by raw name.
+/// Checks that an unresolved interface accessor has the expected prefix, such
+/// as `get_` for a getter.
 fn row_of_role(row: &InterfaceMemberImpl, prefix: &str) -> bool {
     match &row.member {
         ImplementedMember::Unresolved(raw) => raw
@@ -275,14 +259,9 @@ fn row_of_role(row: &InterfaceMemberImpl, prefix: &str) -> bool {
     }
 }
 
-/// Whether `name` is a member's name as a compiler writes it: a plain name;
-/// a compiler-generated one, which may name the member it was generated in
-/// (`<.cctor>b__0_0`); or, for an explicit implementation, a qualified one
-/// whose last segment is plain (or `this[]`, an indexer's) and whose
-/// qualifier spells the interface in C#'s type syntax
-/// (`N.ISourceBlock<T[]>.M`, `N.IDictionary<K,V>.Add`,
-/// `N.IEnumerable<(N.Asymbol,System.Booleanflag)>.GetEnumerator`,
-/// `global::N.I.M` from a source generator, `System.Collections.IList.this[]`).
+/// Accepts plain and compiler-generated member names. An explicit
+/// implementation can also carry an interface qualifier, as in
+/// `N.ISourceBlock<T[]>.M` or `System.Collections.IList.this[]`.
 fn member_name(name: &str, explicit: bool) -> bool {
     if plain_name(name) {
         return true;
@@ -300,17 +279,15 @@ fn member_name(name: &str, explicit: bool) -> bool {
         })
 }
 
-/// Whether `name` is non-empty and of [`is_plain_char`]s.
+/// Whether the name contains at least one character and every character passes
+/// [`is_plain_char`].
 fn plain_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(is_plain_char)
 }
 
-/// The characters a compiler's names hold: anything but what a
-/// documentation ID or a type name reads as structure (`.`, `,`, `#`,
-/// `` ` ``, `:`, `@`, `~`, `*`, `&`, `!`, `^`, brackets, braces,
-/// parentheses), whitespace and control characters. Compiler-generated
-/// names (`<>c__DisplayClass0_0`, `<Name>k__BackingField`, `<G>$8048…`) are
-/// of these.
+/// Rejects whitespace, control characters and punctuation that has special
+/// meaning in type names or documentation IDs. Compiler-generated names such as
+/// `<Name>k__BackingField` can still pass this check.
 fn is_plain_char(c: char) -> bool {
     !c.is_whitespace()
         && !c.is_control()
@@ -335,12 +312,10 @@ fn is_plain_char(c: char) -> bool {
         )
 }
 
-/// Whether `ty` is encoded as C# writes it: every array of a shape C# writes
-/// ([`array_shape_as_csharp`]), every construction with as many arguments as
-/// its name's arity, and — in a member's signature or a type
-/// argument, where C# writes a special type by its element type — no special
-/// type spelled by reference (`class System.String`). `System.TypedReference`
-/// is exempt: the projection reads its element type as that named type.
+/// Checks array bounds, generic argument counts and the encoding of special
+/// types. C# uses element codes for special types in signatures and type
+/// arguments. The reader represents `System.TypedReference` by name even when
+/// the compiler used its element code.
 fn encoded_as_csharp(ty: &TypeRef, in_signature: bool) -> bool {
     match ty {
         TypeRef::Named {
@@ -372,8 +347,8 @@ fn encoded_as_csharp(ty: &TypeRef, in_signature: bool) -> bool {
     }
 }
 
-/// Whether an array has a shape C# writes: the vector `T[]`, or `T[,…]` of
-/// rank two or more with no sizes and every lower bound written as zero.
+/// Accepts vectors (`T[]`) and arrays of rank two or more with no declared
+/// sizes and an explicit lower bound of zero for every dimension.
 fn array_shape_as_csharp(rank: u8, sizes: &[u32], lower_bounds: &[i32]) -> bool {
     let vector = rank == 1 && sizes.is_empty() && lower_bounds.is_empty();
     let multidimensional = rank >= 2
@@ -383,15 +358,14 @@ fn array_shape_as_csharp(rank: u8, sizes: &[u32], lower_bounds: &[i32]) -> bool 
     vector || multidimensional
 }
 
-/// The types of namespace `System` a signature spells by their own element
-/// type.
+/// Types in `System` that C# encodes with a dedicated element code.
 const SPECIAL_TYPES: [&str; 17] = [
     "Void", "Boolean", "Char", "SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32", "Int64",
     "UInt64", "Single", "Double", "IntPtr", "UIntPtr", "Object", "String",
 ];
 
-/// Whether every type parameter `ty` names is declared: a type's (`!i`)
-/// below `type_arity`, a method's (`!!i`) below `method_arity`.
+/// Checks that every type variable refers to a parameter of the enclosing type
+/// or method.
 fn vars_in_range(ty: &TypeRef, type_arity: usize, method_arity: usize) -> bool {
     match ty {
         TypeRef::Var { index, is_method } => {

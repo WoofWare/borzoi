@@ -1,19 +1,8 @@
-//! Stage 7.0: the owned [`Image`] and the [`parse`] entry point.
+//! Collects a .NET assembly's metadata in an [`Image`].
 //!
-//! [`parse`] is the whole new reader assembled into one value: it runs the
-//! stage-1 container read, the stage-3 manifest reads (assembly identity,
-//! references, resources), and the stage-4–6 type/member/attribute walk, then
-//! gathers their owned results into an [`Image`]. It borrows nothing of the
-//! input buffer.
-//!
-//! It is **total over structurally-valid metadata**: it fails only when the
-//! PE/CLI/metadata structure itself is malformed (the structural [`Error`]
-//! variants). Per-item signature and custom-attribute failures are stored as
-//! `Result`s inside the data, never raised here.
-//!
-//! `Image`/`parse` are `pub(crate)` for now: the crate's consumer-facing API is
-//! the `EcmaView`/`Entity` projection, which later stages re-home onto this
-//! `Image`. Promoting them to the public API is a deliberate later choice.
+//! [`parse`] reads the manifest, references, resources and type definitions.
+//! It keeps errors on individual signatures and leaves custom attributes
+//! for [`Image::decode_attribute`] to decode when needed.
 
 use super::Error;
 use super::ids::TypeDefId;
@@ -26,10 +15,8 @@ use super::model::{MemberRef, RawAttribute, TypeDef, TypeRef};
 use super::tables::Tables;
 use super::typedefs::read_types;
 
-/// The fully-owned result of reading an assembly: identity, external references,
-/// the type/member arena, the `MemberRef` arena, and embedded resources. Every
-/// cross-reference is a resolved handle into one of these flat `Vec`s (see
-/// [`super::ids`]); nothing borrows the input bytes.
+/// The metadata we read from one file. You can discard the input bytes
+/// and use the indices in [`super::ids`] to follow references between rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Image {
     /// The `Assembly` row, or `None` for a module with no assembly manifest.
@@ -42,8 +29,8 @@ pub(crate) struct Image {
     /// The flat `TypeDef` arena, in table order (a [`TypeDefId`] is its index),
     /// including nested types and the `<Module>` pseudo-type.
     pub(crate) type_defs: Vec<TypeDef>,
-    /// The top-level types (those with no enclosing type) — the iterable a
-    /// consumer walks.
+    /// Indices of the types with no enclosing type. Start here to visit
+    /// the types as a tree.
     pub(crate) top_level: Vec<TypeDefId>,
     /// The `TypeRef` arena, in table order.
     pub(crate) type_refs: Vec<TypeRef>,
@@ -52,11 +39,17 @@ pub(crate) struct Image {
     pub(crate) member_refs: Vec<MemberRef>,
     /// Manifest resources embedded in this file (`CurrentFile` implementation).
     pub(crate) resources: Vec<ManifestResource>,
-    /// Forwarder `ExportedType` rows — the facade-assembly redirects.
+    /// Top-level types that this assembly forwards to another assembly.
     pub(crate) type_forwarders: Vec<RawTypeForwarder>,
+    /// How many bytes the parse copied or decoded out of the heaps and the
+    /// embedded resources, all charged to its copy budget
+    /// ([`super::metadata::copy_budget`]).
+    pub(crate) charged_bytes: usize,
 }
 
-/// Read an assembly from its PE bytes into an owned [`Image`].
+/// Read a .NET assembly or module from the bytes of a PE file.
+/// Returns an [`Error`] for invalid or unsupported layouts and when
+/// the file exceeds its [copy budget](super::metadata::copy_budget).
 pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
     let md = MetadataFile::read(bytes)?;
     let tables = Tables::new(&md)?;
@@ -80,5 +73,6 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
         member_refs: types.member_refs,
         resources,
         type_forwarders,
+        charged_bytes: md.charged_bytes(),
     })
 }

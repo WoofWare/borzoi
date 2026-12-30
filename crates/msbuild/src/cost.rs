@@ -1,22 +1,17 @@
-//! Counts of the walk's work, for the tests that hold its cost to a bound
-//! (`tests/all/deep_nesting.rs`): a count is the same on a loaded machine and an
-//! idle one, where a wall-clock time is not. Each count is kept only under
-//! `test` or the `test-support` feature, per thread, and read through
-//! `test_support::count_walk_costs`; elsewhere counting is a no-op.
+//! Count work during project evaluation so tests can check how it grows
+//! with input size. Counting operations keeps the tests independent of
+//! machine load.
 //!
-//! A count bounds the work the counted operation does, and nothing else: a
-//! test over it says that operation is linear, not that the walk around it
-//! is. Work a change adds outside a counted operation (a search before it, a
-//! lookup replaced by a scan) is not seen, so code that does such work on a
-//! path a test bounds counts it here, in a field of its own.
+//! Use `test_support::count_walk_costs` to measure work on the current thread.
+//! Each counter covers just the operation it names. A test that bounds the
+//! number of comparisons cannot detect extra scans elsewhere.
 
-/// The work one walk did, by kind.
+/// Operations counted during a project evaluation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WalkCosts {
-    /// The `<When>` gates `untaken::arm_is_dead` decided.
+    /// Number of `<When>` conditions checked to rule out branches.
     pub arm_gate_decisions: u64,
-    /// The comparisons of two names `loader::first_repeat` made, finding a
-    /// repeated parameter name.
+    /// Number of comparisons made while looking for a repeated parameter name.
     pub name_comparisons: u64,
 }
 
@@ -30,7 +25,7 @@ thread_local! {
     };
 }
 
-/// Count work of the kind `add` adds to.
+/// Update this thread's counters in tests and builds with `test-support`.
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
 pub(crate) fn count(add: impl FnOnce(&mut WalkCosts)) {
     #[cfg(any(test, feature = "test-support"))]
@@ -41,7 +36,7 @@ pub(crate) fn count(add: impl FnOnce(&mut WalkCosts)) {
     });
 }
 
-/// The work counted on this thread since the last [`take`], and start again.
+/// Return this thread's counts and reset them to zero.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn take() -> WalkCosts {
     COSTS.with(|costs| costs.replace(WalkCosts::default()))

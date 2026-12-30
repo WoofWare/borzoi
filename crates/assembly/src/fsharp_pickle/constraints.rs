@@ -1,17 +1,10 @@
-//! Phase-1 typar-constraint decoders.
+//! Read constraints on F# type parameters from both signature resources.
 //!
-//! Mirrors `u_tyar_constraint` (`TypedTreePickle.fs:2331-2350`),
-//! `u_tyar_constraintB` (`:2353-2359`), and `u_tyar_constraints`
-//! (`:2361-2368`). The composed `u_tyar_constraints` reads a length-
-//! prefixed list from the primary stream via `u_list_revi` (so that
-//! `DefaultsTo` priorities descend with declaration order) and then
-//! reads a length-prefixed list from the B stream via `u_listB` (so
-//! that legacy assemblies without a B stream produce no extra
-//! constraints).
+//! The primary list determines the priorities of `DefaultsTo` constraints.
+//! Earlier entries have higher priority. F# 9 and later can supply extra
+//! constraints in the secondary resource (`TypedTreePickle.fs:2331-2368`).
 //!
-//! Tag pin (re-verified against FCS):
-//!
-//! Primary stream (`u_tyar_constraint`, `:2331-2350`):
+//! ### Primary stream
 //!
 //! | Tag | Variant                            |
 //! |-----|------------------------------------|
@@ -45,23 +38,16 @@ use crate::fsharp_pickle::types::{read_anon_info, read_ty, read_tys};
 use crate::fsharp_pickle::val::read_member_flags;
 use crate::fsharp_pickle::vrefs::read_vref;
 
-/// `u_trait` — `TypedTreePickle.fs:2170-2174`. Six wire fields in
-/// order: `u_tys` support types, `u_string` member name,
-/// `u_MemberFlags`, `u_tys` arg types, `u_option u_ty` return type,
-/// `u_option u_trait_sln` solution.
-///
-/// The trait solution is decoded for stream alignment and dropped (it is
-/// not part of the cross-CCU view we model). FCS at `:2143` notes
-/// solutions exist mainly because they "can occur in optimization data";
-/// a typar-constraint trait pickles `None`, but a trait in *expression*
-/// position (`Expr.WitnessArg` / `TOp.TraitCall`) carries a real
-/// `Some`-solution, which [`read_trait_sln`] consumes.
+/// Read the signature of a member required by a statically resolved type
+/// parameter constraint (`u_trait` in `TypedTreePickle.fs:2170-2174`).
 pub(crate) fn read_trait(state: &mut PhaseOneState<'_>) -> Result<PickledTrait, ImportError> {
     let support_tys = read_tys(state)?;
     let member_name = state.reader.read_string("u_trait member-name")?;
     let member_flags = read_member_flags(&mut state.reader)?;
     let arg_tys = read_tys(state)?;
     let return_ty = state.read_option("u_trait return-ty", read_ty)?;
+    // Trait calls in expressions can carry a solution. We need to read
+    // past it even though the signature model only keeps the constraint.
     state.read_option("u_trait solution", read_trait_sln)?;
     Ok(PickledTrait {
         support_tys,
@@ -72,11 +58,9 @@ pub(crate) fn read_trait(state: &mut PhaseOneState<'_>) -> Result<PickledTrait, 
     })
 }
 
-/// `u_trait_sln` (`TypedTreePickle.fs:2144-2168`). Eight arms; decoded for
-/// stream alignment only — the resolved trait solution is not part of the
-/// cross-CCU view. Arm 4 (`FSRecdFieldSln`) needs `u_rfref`, which the
-/// signature unpickler does not yet port, so it stays loud-on-unknown (no
-/// fixture has tripped one).
+/// Consume the implementation the compiler chose for a member constraint
+/// (`u_trait_sln` in `TypedTreePickle.fs:2144-2168`). A solution that
+/// refers to a record field requires `u_rfref` and is unsupported.
 fn read_trait_sln(state: &mut PhaseOneState<'_>) -> Result<(), ImportError> {
     let tag = state.reader.read_byte("u_trait_sln tag")?;
     match tag {

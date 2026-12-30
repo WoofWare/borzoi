@@ -16,7 +16,7 @@ use super::*;
 enum BraceBody {
     /// `{ F = e; … }` (field list) or `{ src with F = e; … }` (copy-update)
     /// whose source is a *bare longident* — the lookahead-decidable record forms.
-    Record { copy_update: bool },
+    Record(RecordHead),
     /// An ident-headed brace whose head longident continues as an `appExpr`
     /// (application args / postfix): `{ f x … }`, `{ Foo.Bar () … }`. FCS's
     /// `recdExprCore: appExpr WITH …` admits *any* `appExpr` copy source, but the
@@ -35,6 +35,22 @@ enum BraceBody {
     SpreadHead,
     /// A computation expression `{ e }` / `seq { … }` (the catch-all).
     Computation,
+}
+
+/// How a lookahead-decided record body starts ([`BraceBody::Record`]).
+#[derive(Clone, Copy)]
+enum RecordHead {
+    /// A field list whose first name is a plain path (`{ F = e; … }`), or
+    /// none (`{ }`, `{ inherit B() }`).
+    Fields,
+    /// A copy-and-update of a bare longident (`{ src with F = e; … }`).
+    CopyUpdate,
+    /// A field list whose first name is a long identifier with an operator or
+    /// active-pattern segment, or rooted at `base` (`{ (+) = e }`,
+    /// `{ M.(|A|_|) = e }`, `{ base.X = e }`): FCS's `recdExprCore: appExpr
+    /// EQUALS …` takes any `LongOrSingleIdent` there. Later fields take a
+    /// plain path (`recdBinding: pathOrUnderscore EQUALS …`).
+    FieldsNamedByOperator,
 }
 
 impl<'src> Parser<'src> {
@@ -1477,7 +1493,7 @@ impl<'src> Parser<'src> {
             return;
         }
         let node_kind = match body {
-            BraceBody::Record { .. } => SyntaxKind::RECORD_EXPR,
+            BraceBody::Record(_) => SyntaxKind::RECORD_EXPR,
             BraceBody::Computation => SyntaxKind::COMPUTATION_EXPR,
             // Routed above to their handlers (deferred node kind).
             BraceBody::AppExprHead | BraceBody::SpreadHead => {
@@ -1496,7 +1512,7 @@ impl<'src> Parser<'src> {
             self.drain_raw_up_to(raw_span.start);
         }
         match body {
-            BraceBody::Record { copy_update } => self.parse_record_body(copy_update),
+            BraceBody::Record(head) => self.parse_record_body(head),
             BraceBody::Computation => {
                 // The CE body is a statement *sequence* — FCS's
                 // `SynExpr.ComputationExpr` wraps the `computationExpr`
@@ -1519,7 +1535,7 @@ impl<'src> Parser<'src> {
             }
         }
         let closer_context = match body {
-            BraceBody::Record { .. } => "record expression",
+            BraceBody::Record(_) => "record expression",
             BraceBody::Computation => "computation expression",
             BraceBody::AppExprHead | BraceBody::SpreadHead => {
                 unreachable!("an appExpr- or spread-headed brace is routed before this match")
@@ -2194,6 +2210,9 @@ impl<'src> Parser<'src> {
     /// [`BraceBody::AppExprHead`]. A `new` head is handled earlier by
     /// [`Self::parse_obj_or_computation_brace`] and never reaches here.
     ///
+    /// A first field named by a long identifier with an operator or
+    /// active-pattern segment, or rooted at `base` (`{ (+) = b }`,
+    /// `{ base.X = b }`), is found by [`Self::operator_field_name_end`].
     /// A head that is not a longident but starts an `appExpr` (`{ (f x) with … }`,
     /// `{ { r with A = 1 } with … }`) is deferred the same way. `_` records are
     /// not modelled and stay computation expressions.
@@ -2208,7 +2227,7 @@ impl<'src> Parser<'src> {
                 Some(Token::RBrace)
             )
         {
-            return BraceBody::Record { copy_update: false };
+            return BraceBody::Record(RecordHead::Fields);
         }
         // An `inherit`-headed brace is an *inheriting record* (FCS's `recdExpr`
         // first alt, `INHERIT atomType … recdExprBindings`) → `SynExpr.Record`
@@ -2217,7 +2236,7 @@ impl<'src> Parser<'src> {
         if self.filtered.tokens().kind_at(self.filtered.pos() + 1)
             == Some(FilteredKind::Token(TokenKind::Inherit))
         {
-            return BraceBody::Record { copy_update: false };
+            return BraceBody::Record(RecordHead::Fields);
         }
         // A `...`-headed brace. Right before the `}`, FCS shifts it into a
         // record whose one binding is a spread with no source (FS3899, `LBRACE
@@ -2233,13 +2252,19 @@ impl<'src> Parser<'src> {
                 self.next_non_trivia_raw_after(dots.end),
                 Some(Token::RBrace)
             ) {
-                return BraceBody::Record { copy_update: false };
+                return BraceBody::Record(RecordHead::Fields);
             }
             return if self.expr_start_at(self.filtered.pos() + 2) {
                 BraceBody::SpreadHead
             } else {
                 BraceBody::Computation
             };
+        }
+        if self
+            .operator_field_name_end(self.filtered.pos() + 1)
+            .is_some()
+        {
+            return BraceBody::Record(RecordHead::FieldsNamedByOperator);
         }
         let mut i = self.filtered.pos() + 1; // past `{`
         // A record starts with a longident head — an ident or F#'s `global`
@@ -2340,7 +2365,7 @@ impl<'src> Parser<'src> {
             Some((Ok(FilteredToken::Raw(Token::Equals)), _))
                 if matches!(head_next_raw, Some(Token::Equals)) =>
             {
-                BraceBody::Record { copy_update: false }
+                BraceBody::Record(RecordHead::Fields)
             }
             // `with` surfaces as `Virtual::With` (`OWITH`) in the offside brace
             // body; accept a raw `Token::With` too for robustness.
@@ -2348,7 +2373,7 @@ impl<'src> Parser<'src> {
             | Some((Ok(FilteredToken::Raw(Token::With)), _))
                 if with_is_own =>
             {
-                BraceBody::Record { copy_update: true }
+                BraceBody::Record(RecordHead::CopyUpdate)
             }
             // A statement separator or block closer directly after the head
             // longident closes a single-ident computation body (`{ x }`,
@@ -2375,8 +2400,14 @@ impl<'src> Parser<'src> {
     /// for a field-list record, the fields directly. The shared field list and
     /// the copy-update `with`/`OEND` scaffolding live in
     /// [`Self::parse_record_fields`] / [`Self::parse_record_copy_update_tail`].
-    fn parse_record_body(&mut self, copy_update: bool) {
-        if copy_update {
+    fn parse_record_body(&mut self, head: RecordHead) {
+        if matches!(head, RecordHead::FieldsNamedByOperator) {
+            self.builder.start_node(SyntaxKind::RECORD_FIELD);
+            self.parse_record_operator_field_name();
+            self.parse_record_field_value();
+            self.builder.finish_node();
+            self.parse_record_bindings_tail();
+        } else if matches!(head, RecordHead::CopyUpdate) {
             // Copy source — a (long)ident expression; `parse_expr` stops at the
             // `Virtual::With` (no expr production consumes it).
             if self.peek_is_expr_start() {
@@ -2539,6 +2570,117 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// The filtered index of the `=` after a record's first field name at
+    /// `start`, when that name is a long identifier the plain field path
+    /// ([`Self::parse_long_ident_path`]) cannot read and its own `=` follows:
+    /// a path with an operator or active-pattern segment (`(+)`, `(*)`,
+    /// `(|A|_|)`, `M.(+)`, `a.( * )`), or one rooted at `base` with at least
+    /// one segment (`base.X`). `None` for anything else, a plain path
+    /// included. Each token must be the next significant raw token after the
+    /// one before it, so no swallowed closer sits inside the name or between
+    /// it and the `=`. The segments are those
+    /// [`Self::consume_long_ident_qualification_segments`] takes, so
+    /// [`Self::parse_record_operator_field_name`] stops exactly at the `=`.
+    fn operator_field_name_end(&self, start: usize) -> Option<usize> {
+        let tokens = self.filtered.tokens();
+        // The raw token at filtered index `j`, when it is the next significant
+        // raw token after byte `end`.
+        let next = |j: usize, end: usize| -> Option<(Token<'src>, Range<usize>)> {
+            let (Ok(FilteredToken::Raw(t)), span) = tokens.get(j)? else {
+                return None;
+            };
+            let (_, raw_span) = self.next_significant_raw_span_after(end)?;
+            (raw_span == span).then_some((t, span))
+        };
+        // One segment at `j` after byte `end`: the index and byte end past it,
+        // and whether it is an operator or active-pattern name.
+        let segment = |j: usize, end: usize, allow_star: bool| -> Option<(usize, usize, bool)> {
+            let (t, span) = next(j, end)?;
+            match t {
+                Token::Ident(_) | Token::QuotedIdent(_) => Some((j + 1, span.end, false)),
+                Token::LParenStarRParen => Some((j + 1, span.end, true)),
+                Token::LParen => {
+                    if let Some(n) = self.paren_op_value_len_at(j, allow_star) {
+                        let (_, rparen) =
+                            self.next_significant_raw_span_after(tokens.span(j + n).end)?;
+                        return Some((j + 1 + n, rparen.end, true));
+                    }
+                    if !self.at_active_pat_name_at(j) {
+                        return None;
+                    }
+                    // `( | case (| case)* | )`.
+                    let (Token::Bar, mut bar) = next(j + 1, span.end)? else {
+                        return None;
+                    };
+                    let mut k = j + 2;
+                    loop {
+                        let (Token::Ident(_) | Token::QuotedIdent(_) | Token::Underscore, case) =
+                            next(k, bar.end)?
+                        else {
+                            return None;
+                        };
+                        let (Token::Bar, after) = next(k + 1, case.end)? else {
+                            return None;
+                        };
+                        bar = after;
+                        k += 2;
+                        if let Some((Token::RParen, rparen)) =
+                            self.next_significant_raw_span_after(bar.end)
+                        {
+                            return Some((k, rparen.end, true));
+                        }
+                    }
+                }
+                _ => None,
+            }
+        };
+        let lbrace_end = tokens.span(start.checked_sub(1)?).end;
+        let (head, head_span) = next(start, lbrace_end)?;
+        let (mut j, mut end, mut unreadable) = match head {
+            Token::Base => (start + 1, head_span.end, true),
+            Token::Global => (start + 1, head_span.end, false),
+            _ => segment(start, lbrace_end, false)?,
+        };
+        let mut segments = 1;
+        while let Some((Token::Dot, dot)) = next(j, end) {
+            let (after, after_end, operator) = segment(j + 1, dot.end, true)?;
+            (j, end) = (after, after_end);
+            unreadable |= operator;
+            segments += 1;
+        }
+        let base_alone = matches!(head, Token::Base) && segments == 1;
+        let (Token::Equals, _) = next(j, end)? else {
+            return None;
+        };
+        (unreadable && !base_alone).then_some(j)
+    }
+
+    /// The first field's name of a [`RecordHead::FieldsNamedByOperator`]
+    /// record, as a `LONG_IDENT` holding the same segments the expression
+    /// parser puts in a `LONG_IDENT_EXPR`'s: an operator name as
+    /// `[LPAREN_TOK, IDENT_TOK, RPAREN_TOK]`, an active-pattern name as an
+    /// `ACTIVE_PAT_NAME` node, and `base` as an `IDENT_TOK`. The cursor is at
+    /// the name, which [`Self::operator_field_name_end`] has checked.
+    fn parse_record_operator_field_name(&mut self) {
+        if let Some((_, span)) = self.peek() {
+            let start = span.start;
+            self.drain_raw_up_to(start);
+        }
+        self.builder.start_node(SyntaxKind::LONG_IDENT);
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::LParenStarRParen)), _)) => {
+                self.consume_star_op_value();
+            }
+            Some((Ok(FilteredToken::Raw(Token::LParen)), _)) if self.at_active_pat_name() => {
+                self.parse_active_pat_name();
+            }
+            Some((Ok(FilteredToken::Raw(Token::LParen)), _)) => self.consume_paren_op_value(),
+            _ => self.bump_into(SyntaxKind::IDENT_TOK),
+        }
+        self.consume_long_ident_qualification_segments();
+        self.builder.finish_node();
+    }
+
     /// Whether a copy-and-update `with` directly follows the expression just
     /// parsed, *in this brace*. Discriminated on both streams, as for
     /// [`Self::parse_app_head_brace`]: the **raw** stream is the nesting guard
@@ -2652,6 +2794,8 @@ impl<'src> Parser<'src> {
         // the copy-update source candidate *and* the computation body's first
         // statement, so the CE arm gathers any further statements from here.
         let body_cp = self.builder.checkpoint();
+        let body_pos = self.filtered.pos();
+        let errors_before = self.errors.len();
         // Parse the source candidate at exactly `appExpr` level — FCS's
         // `recdExprCore: appExpr WITH …` only admits an `appExpr` source, so the
         // record-vs-CE decision turns on whether a `with` sits *directly* after
@@ -2685,6 +2829,16 @@ impl<'src> Parser<'src> {
             // A trailing `with` after a *non-appExpr* source (`{ a + b with … }`)
             // is then left for `bump_swallowed_closer` to reject — matching FCS
             // and restoring the strictness the bare-longident classifier had.
+            //
+            // An `=` directly after the `appExpr` is FCS's field binding
+            // (`recdExprCore: appExpr EQUALS …`), whose action reports FS0609
+            // at the `=` unless the `appExpr` is a long identifier
+            // (`seq { f x = b }`). Only the error is reported: the tree stays
+            // the computation expression it is without it.
+            let field_binding_equals = self
+                .field_equals_follows()
+                .filter(|&(eq_pos, _)| !self.long_ident_spans(body_pos, eq_pos))
+                .map(|(_, span)| span);
             self.continue_expr_after_app(body_cp);
             // Gather any further `;`/offside-separated statements into a
             // `SEQUENTIAL_EXPR` from `body_cp` (the shared sequence discipline,
@@ -2699,8 +2853,83 @@ impl<'src> Parser<'src> {
                 "}",
                 "computation expression",
             );
+            // FCS reports FS0609 alone where the brace is otherwise clean.
+            // Beside other errors it sometimes adds it and sometimes not
+            // (`seq { f x = let y }`); this adds nothing there. The brace
+            // parses as it would without the error, so the error is an
+            // in-place one and leaves the enclosing binding clean.
+            if self.errors.len() == errors_before
+                && let Some(span) = field_binding_equals
+            {
+                self.push_in_place_recovery_error(ParseError {
+                    message: FIELD_BINDING_FORM.to_string(),
+                    span,
+                });
+            }
         }
         self.builder.finish_node();
+    }
+
+    /// The filtered index and span of a field binding's `=` directly after
+    /// the expression just parsed, *in this brace*: the next significant raw
+    /// token, as for [`Self::copy_with_follows`], and the filtered `peek()`.
+    fn field_equals_follows(&self) -> Option<(usize, Range<usize>)> {
+        let Some((Ok(FilteredToken::Raw(Token::Equals)), span)) = self.peek() else {
+            return None;
+        };
+        matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Equals))
+            .then(|| (self.filtered.pos(), span.clone()))
+    }
+
+    /// Whether the filtered tokens from `start` up to `end` spell one long
+    /// identifier, FCS's `LongOrSingleIdent`: dot-separated segments, each an
+    /// identifier, an operator name (`(+)`, `(*)`, `M.( * )`; a spaced `( * )`
+    /// leads none, being a wildcard in an expression), or an active-pattern
+    /// name (`(|A|_|)`), the first of which may be `global` or `base`.
+    fn long_ident_spans(&self, start: usize, end: usize) -> bool {
+        let tokens = self.filtered.tokens();
+        // The lex filter's block start, before a brace body's first token.
+        let start = (start..end)
+            .find(|&k| !matches!(tokens.get(k), Some((Ok(FilteredToken::Virtual(_)), _))))
+            .unwrap_or(end);
+        let mut j = start;
+        loop {
+            let first = j == start;
+            j = match tokens.get(j) {
+                Some((Ok(FilteredToken::Raw(t)), _)) => match t {
+                    Token::Ident(_) | Token::QuotedIdent(_) | Token::LParenStarRParen => j + 1,
+                    Token::Global | Token::Base if first => j + 1,
+                    // The lex filter swallows the `)` that closes an operator
+                    // or active-pattern name, so the segment ends at its last
+                    // token.
+                    Token::LParen => {
+                        if let Some(n) = self.paren_op_value_len_at(j, !first) {
+                            j + 1 + n
+                        } else if self.at_active_pat_name_at(j) {
+                            // The name ends where its `)` is next in the source:
+                            // an argument after it (`(|A|_|) x`) is no case.
+                            (j + 1..end)
+                                .find(|&k| {
+                                    matches!(
+                                        self.next_non_trivia_raw_after(tokens.span(k - 1).end),
+                                        Some(Token::RParen)
+                                    )
+                                })
+                                .unwrap_or(end)
+                        } else {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            match tokens.get(j) {
+                _ if j == end => return true,
+                Some((Ok(FilteredToken::Raw(Token::Dot)), _)) if j < end => j += 1,
+                _ => return false,
+            }
+        }
     }
 
     /// One record field `F = e` → `RECORD_FIELD > [LONG_IDENT, EQUALS_TOK,
@@ -2709,6 +2938,26 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::RECORD_FIELD);
         // Field name — FCS's `RecordFieldName` (a `SynLongIdent`).
         self.parse_long_ident_path("record field");
+        // A field cut short at the record's own `}` (`{ a = b; c }`) has no
+        // `=` and no value. The filtered stream skips that swallowed `}`, so
+        // what it shows next is the enclosing expression's, or the next
+        // declaration's: neither is this field's.
+        if let Some(closer) = self.record_closer_next() {
+            self.eat_virtuals_before_closer(&closer);
+            self.push_in_place_recovery_error(ParseError {
+                message: "expected `=` after record field name".to_string(),
+                span: closer,
+            });
+            self.builder.finish_node();
+            return;
+        }
+        self.parse_record_field_value();
+        self.builder.finish_node();
+    }
+
+    /// The `= value` of a record field, into the open `RECORD_FIELD`: the
+    /// cursor is past the field's name.
+    fn parse_record_field_value(&mut self) {
         // `=`.
         if matches!(
             self.peek(),
@@ -2720,7 +2969,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
+            self.push_in_place_recovery_error(ParseError {
                 message: "expected `=` after record field name".to_string(),
                 span,
             });
@@ -2738,7 +2987,16 @@ impl<'src> Parser<'src> {
         // it is a single `parse_expr` that stops at the `;`/offside field
         // separator. It must *not* go through the seq-block gatherer, because in
         // a record `;` separates *fields*, not statements within one value.
-        if matches!(
+        //
+        // A value cut short at the record's own `}` (`{ a = b; c = }`) is
+        // missing, as a name cut short there is.
+        if let Some(closer) = self.record_closer_next() {
+            self.eat_virtuals_before_closer(&closer);
+            self.push_in_place_recovery_error(ParseError {
+                message: "expected a value for the record field".to_string(),
+                span: closer,
+            });
+        } else if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _)),
         ) {
@@ -2751,12 +3009,42 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.errors.push(ParseError {
+            self.push_in_place_recovery_error(ParseError {
                 message: "expected a value for the record field".to_string(),
                 span,
             });
         }
-        self.builder.finish_node();
+    }
+
+    /// Read, as zero-width `ERROR`s (leaving the raw stream, and the `}`,
+    /// where they are), a block the field opened and the record's own `}`
+    /// (`closer`) closes at once: a value on the line after its `=` opens
+    /// one (`{ a =⏎ }`, a `BlockBegin` and a `BlockEnd` at the `}`). Only a
+    /// `BlockEnd` that closes such a block is the field's: an offside `}`
+    /// also ends blocks around the record, whose `BlockEnd`s are theirs.
+    fn eat_virtuals_before_closer(&mut self, closer: &Range<usize>) {
+        let mut opened = 0usize;
+        while let Some((Ok(FilteredToken::Virtual(v)), span)) = self.peek() {
+            if span.start > closer.start {
+                break;
+            }
+            match *v {
+                Virtual::BlockBegin => opened += 1,
+                Virtual::BlockEnd if opened > 0 => opened -= 1,
+                _ => break,
+            }
+            let v = *v;
+            self.eat_zero_width_virtual(v);
+        }
+    }
+
+    /// The span of the record's own `}` when it is the next significant raw
+    /// token: the filtered stream has swallowed it.
+    fn record_closer_next(&self) -> Option<Range<usize>> {
+        match self.next_non_trivia_raw_at_pos_with_span() {
+            Some((Token::RBrace, span)) => Some(span),
+            _ => None,
+        }
     }
 
     /// Whether the cursor is at the start of a record binding (FCS's
@@ -2949,20 +3237,13 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_const_payload(&mut self) {
         match self.peek().cloned() {
             Some((Ok(FilteredToken::Raw(Token::Int(text))), span)) => {
-                // The Int regex over-accepts trailing underscores and any
-                // width (see the `Token::Int` doc in `src/lexer/mod.rs`). FCS
-                // rejects both malformed shapes and out-of-i32-range values;
-                // surface the same error so we match the oracle.
-                match validate_decimal_int(text) {
-                    Ok(()) => {}
-                    Err(DecimalIntError::Malformed) => self.errors.push(ParseError {
-                        message: format!("malformed integer literal {text:?}"),
-                        span: span.clone(),
-                    }),
-                    Err(DecimalIntError::OutOfRangeInt32) => self.errors.push(ParseError {
+                // The lexer takes any width; FCS rejects an out-of-i32-range
+                // value, so surface the same error.
+                if validate_decimal_int(text).is_err() {
+                    self.errors.push(ParseError {
                         message: format!("integer literal {text:?} outside 32-bit signed range"),
                         span,
-                    }),
+                    });
                 }
                 self.bump_into(SyntaxKind::INT32_LIT);
             }
@@ -3021,20 +3302,16 @@ impl<'src> Parser<'src> {
                 }
             }
             Some((Ok(FilteredToken::Raw(Token::Float64(text))), span)) => {
-                // Decimal/exponent doubles: FCS's `floatp`/`floate` regexes
-                // (`lex.fsl`:283-285) require separators to sit between
-                // digits, then `float(removeUnderscores ...)` parses the
-                // cleaned text. Our lexer regex is more permissive, so the
-                // parser checks separator placement and then defers to
-                // `f64::from_str` on the cleaned text for the value-range
-                // verdict.
-                if !separators_well_placed(text, |c| c.is_ascii_digit())
-                    || text
-                        .chars()
-                        .filter(|c| *c != '_')
-                        .collect::<String>()
-                        .parse::<f64>()
-                        .is_err()
+                // Decimal/exponent doubles: FCS's `floatp`/`floate`
+                // (`lex.fsl`:283-285), then `float(removeUnderscores ...)`
+                // parses the cleaned text; `f64::from_str` on the cleaned
+                // text gives the value verdict.
+                if text
+                    .chars()
+                    .filter(|c| *c != '_')
+                    .collect::<String>()
+                    .parse::<f64>()
+                    .is_err()
                 {
                     self.errors.push(ParseError {
                         message: format!("invalid float literal {text:?}"),
@@ -3187,36 +3464,18 @@ impl<'src> Parser<'src> {
                 let lit_kind = byte_interp_lit_kind(&kind).expect("gated to bare byte interp");
                 self.recover_byte_interp(lit_kind, span);
             }
-            Some((Ok(FilteredToken::Raw(Token::BigNum(text))), span)) => {
+            Some((Ok(FilteredToken::Raw(Token::BigNum(_))), _)) => {
                 // `SynConst.UserNum(value, suffix)` — lex.fsl:511-513 splits
                 // the token at the last character, with `_` removed from
-                // `value`. The FCS regex (`integer` at lex.fsl:249) requires
-                // separators to sit between digits; check that, since our
-                // lexer is more permissive.
-                let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-                    self.errors.push(ParseError {
-                        message: format!("invalid bignum literal {text:?}"),
-                        span,
-                    });
-                }
+                // `value`, and never reads the digits' value.
                 self.bump_into(SyntaxKind::USER_NUM_LIT);
             }
-            Some((Ok(FilteredToken::Raw(Token::Decimal(text))), span)) => {
+            Some((Ok(FilteredToken::Raw(Token::Decimal(_))), _)) => {
                 // `SynConst.Decimal` — lex.fsl:489-497 strips the trailing
                 // `m`/`M`, removes `_`, then `System.Decimal.Parse(...)` with
-                // `AllowExponent | Number` under `InvariantCulture`. FCS's
-                // float regex requires `_` between digits only; check that
-                // here (our lexer regex over-accepts `1_.5m` and similar).
+                // `AllowExponent | Number` under `InvariantCulture`.
                 // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
                 // to the diagnostic phase.
-                let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-                    self.errors.push(ParseError {
-                        message: format!("invalid decimal literal {text:?}"),
-                        span,
-                    });
-                }
                 self.bump_into(SyntaxKind::DECIMAL_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::Float32(text))), span)) => {
@@ -4155,6 +4414,21 @@ impl<'src> Parser<'src> {
     ) -> Option<usize> {
         if self.filtered.tokens().kind_at(lparen_pos)
             != Some(FilteredKind::Token(TokenKind::LParen))
+        {
+            return None;
+        }
+        // The operator must be the next significant raw token after the `(`:
+        // the filtered stream skips a swallowed closer, so in
+        // `(builder { () } ..)` it shows the `..` straight after the brace's
+        // `(`, past the `)` and `}` that close it.
+        let lparen_end = self.filtered.tokens().span(lparen_pos).end;
+        let (_, op_start) = self.next_significant_raw_span_after(lparen_end)?;
+        if self
+            .filtered
+            .tokens()
+            .get(lparen_pos + 1)
+            .map(|(_, span)| span)
+            != Some(op_start)
         {
             return None;
         }

@@ -1295,7 +1295,7 @@ impl<'src> Parser<'src> {
             false
         };
         let head_start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
-        let head = self.parse_member_head_pat(access_consumed);
+        let head = self.in_member_head(|p| p.parse_member_head_pat(access_consumed));
         // A `with` after the head (OWITH, the `WithAsLet` context) is the explicit
         // get/set property form `member this.P with get() = … [and set …]` (9.14)
         // — distinct from a regular member's `=`. The head `LONG_IDENT_PAT` stays
@@ -1533,7 +1533,7 @@ impl<'src> Parser<'src> {
         // a getter of none (FS0557: `get` must be a function) or of more than one
         // (FS1184), and a setter of none or of more than two, an index and the
         // value (FS1185). The accessor parses whole either way.
-        let args = self.sweep_curried_arg_pats();
+        let args = self.in_member_head(Self::sweep_curried_arg_pats);
         let refused = match (kind, args) {
             (AccessorKind::Get, 0) => Some(
                 "A getter property is expected to be a function, e.g. 'get() = ...' or \
@@ -1850,7 +1850,7 @@ impl<'src> Parser<'src> {
         self.builder.finish_node(); // LONG_IDENT
         // The constructor argument — a single `atomicPattern` (`(a)` / `()` /
         // `(a, b)`). No `HighPrecedenceParenApp` precedes a `new`'s `(`.
-        if !self.try_emit_atomic_pat() {
+        if !self.in_member_head(Self::try_emit_atomic_pat) {
             let span = self
                 .peek()
                 .map(|(_, s)| s.clone())

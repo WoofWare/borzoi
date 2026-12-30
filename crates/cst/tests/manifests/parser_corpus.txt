@@ -240,7 +240,6 @@ tests/fsharp/core/members/absil.fs	errors
 tests/fsharp/core/members/absil.fsi	errors
 tests/fsharp/core/members/basics-hw/test.fsx	errors
 tests/fsharp/core/members/console/console2.fs	errors
-tests/fsharp/core/quotes/test.fsx	errors
 tests/fsharp/core/recordResolution/test.fsx	errors
 tests/fsharp/core/unicode/kanji-unicode-utf16.fs	non-utf8
 tests/fsharp/core/unicode/kanji-unicode-utf7-codepage-65000.fs	errors

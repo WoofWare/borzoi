@@ -1,41 +1,16 @@
-//! The package versions an env build reads DLLs of, each read through a handle
-//! on its version's directory ([`PackageDirs`]).
-//!
-//! A DLL's contents are trusted without being confirmed (D3's axiom) only as
-//! those of a version NuGet had finished extracting. The commit marker that
-//! says so is found by a path, as the DLL is, and between any two looks at one
-//! path another directory can be put there: renamed in, at the version or
-//! above it, or led to by a link. So whether the path stayed the same is not
-//! asked. A version's directory is opened, and stamped, before any read; each
-//! DLL is opened relative to a handle on a directory with that stamp, and so is
-//! the marker, before the reads and after them. A DLL so opened is read only
-//! if its own path, as the build's list spells it, then leads to it: to a file
-//! with its stamp. Any other read is one of a file at a path, which is
-//! confirmed by its contents.
-//!
-//! It rests on two things: a live directory or file has a device and inode of
-//! its own, and a directory made after the reads began has a change time later
-//! than a stamp settled before them. What lies below a version's directory is
-//! the axiom's.
-//!
-//! An entry made in the version's own directory moves its stamp, though what
-//! was read of it stands: that costs the version its trust until the env is
-//! built again.
-//!
-//! Whether a DLL's own path leads to it is asked when it is read, and not again:
-//! a later generation looks at its version's directory alone (#1951).
-//!
-//! A DLL whose path has a `..` is read by its path, and confirmed by its
-//! contents ([`split`]). A reference pack under a dotnet root has no commit
-//! marker, and is not one of these.
+//! Read DLLs from the installed package versions selected for a project. Opening a
+//! package directory once lets us tell whether we read its DLLs from the same
+//! installation, even if a restore replaces the directory while we're working.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use borzoi_msbuild::observed::{self as msbuild_observed, Observer};
+use borzoi_msbuild::observed::{
+    self as msbuild_observed, FileStamp, Observer, OpenedFile, WholeRead,
+};
 
-use super::VersionDirs;
+use super::{Layout, VersionDirs};
 use crate::observed::{Calls, Directory, HostDisk, stamp_of};
 #[cfg(test)]
 use crate::semantic::build_points::{self, BuildPoint};
@@ -65,9 +40,7 @@ impl Committed {
     }
 }
 
-/// The package version each DLL of an env build lies in, and what each
-/// version's directory showed before any was read. Plain data, which the
-/// build's threads share.
+/// The installed package versions that contain a project's DLLs.
 #[derive(Debug, Default)]
 pub struct PackageDirs {
     /// Each version's directory and what it showed;
@@ -78,17 +51,20 @@ pub struct PackageDirs {
     dlls: HashMap<OsString, (usize, PathBuf)>,
 }
 
-/// What an env build read through handles on package versions' directories.
+/// Which DLLs we read through open package directories and what those reads cost.
 #[derive(Debug, Default)]
 pub struct ReadThrough {
-    /// The DLLs some read of was made so.
+    /// The DLLs some read of was made so, or served from the assembly cache in
+    /// the place of one.
     dlls: HashSet<OsString>,
     /// The DLLs of a package version some read of was not. The build's list can
     /// name one twice (a framework package the assets file names as a package
     /// too), and one read of it say nothing of the other.
     by_path: HashSet<OsString>,
-    /// What that cost beyond the opens of the DLLs read, which their observer
-    /// counts.
+    /// Those of `dlls` that the assembly cache served.
+    served: HashSet<OsString>,
+    /// What that cost beyond the opens of the DLLs read whole, which their
+    /// observer counts.
     pub(super) calls: Calls,
 }
 
@@ -98,23 +74,27 @@ impl ReadThrough {
         self.dlls.contains(dll.as_os_str()) && !self.by_path.contains(dll.as_os_str())
     }
 
+    /// Whether the assembly cache served `dll` in the place of some read of it.
+    pub(super) fn served(&self, dll: &Path) -> bool {
+        self.served.contains(dll.as_os_str())
+    }
+
     /// Another thread's reads, or another part of the list's, as this one's.
     pub fn absorb(&mut self, other: ReadThrough) {
         self.dlls.extend(other.dlls);
         self.by_path.extend(other.by_path);
+        self.served.extend(other.served);
         self.calls += other.calls;
     }
 }
 
 impl PackageDirs {
-    /// Of `dlls`, those that lie in a package version, by `versions` and
-    /// `is_package`; and what each version's directory shows now, before any
-    /// of them is read. `began` is when the reads began, or `None` outside a
+    /// Of `dlls`, those that lie in a package version, by `versions`; and what
+    /// each version's directory shows now, before any of them is read. `began` is when the reads began, or `None` outside a
     /// generation, where nothing is trusted.
     pub(super) fn look(
         dlls: &[PathBuf],
         versions: &VersionDirs<'_>,
-        is_package: impl Fn(&Path) -> bool,
         began: Option<Nanos>,
         calls: &mut Calls,
     ) -> PackageDirs {
@@ -124,7 +104,7 @@ impl PackageDirs {
         };
         let mut index: HashMap<OsString, usize> = HashMap::new();
         for dll in dlls {
-            let Some(version) = versions.containing(dll).filter(|v| is_package(v)) else {
+            let Some((version, Some(Layout::Package))) = versions.placing(dll) else {
                 continue;
             };
             let Some((directory, below)) = split(dll, &version) else {
@@ -178,24 +158,7 @@ impl PackageDirs {
     }
 }
 
-/// Reads DLLs through their versions' directories, on one thread
-/// ([`PackageDirs::reader`]).
-///
-/// It keeps the last directory it opened, and at most that one, for the next
-/// DLL of the same version. The handle stays on the directory whose stamp was
-/// compared, wherever its path leads by then, so every DLL opened through it is
-/// that directory's; and the look after the last read
-/// (`PackageDirs::standing`) refuses the version if that directory has changed
-/// since or its path leads elsewhere.
-///
-/// What makes the env built hold the DLL that is at the path is that each,
-/// once open, is compared with what its path leads to. An open file's device
-/// and inode are no other's, so if the path's are the same, that file stood at
-/// that path at that moment. The path is looked up as it is spelt, by the
-/// kernel, so a DLL its path does not lead to (too long, too many links, a
-/// separator after its name) is not read through a handle either. A directory
-/// whose DLL is not at its path is let go: its path leads elsewhere, and
-/// opening it again would not change that.
+/// Read DLLs through open package directories on a single thread.
 #[derive(Debug)]
 pub struct PackageReader<'d> {
     dirs: &'d PackageDirs,
@@ -204,34 +167,73 @@ pub struct PackageReader<'d> {
     through: ReadThrough,
 }
 
-impl PackageReader<'_> {
-    /// `dll` read relative to a handle on its version's directory, recorded in
-    /// `observer` as a read of its path, if that directory is the one seen
-    /// before the reads and `dll` leads to the file read: its bytes and their
-    /// digest. `None`, recording nothing, where either is not so or `dll` is in
-    /// no such version.
-    pub fn read(&mut self, dll: &Path, observer: &Observer) -> Option<(Vec<u8>, u128)> {
-        let dirs = self.dirs;
-        let (at, below) = dirs.dlls.get(dll.as_os_str())?;
-        let read = self.read_below(*at, below, dll, observer);
-        let reads = if read.is_some() {
-            &mut self.through.dlls
+/// A DLL opened through a handle on its version's directory
+/// ([`PackageReader::open`]), of which nothing is recorded yet.
+#[derive(Debug)]
+pub struct OpenedDll<'r, 'o> {
+    file: OpenedFile<'o>,
+    dll: &'o Path,
+    through: &'r mut ReadThrough,
+}
+
+impl OpenedDll<'_, '_> {
+    /// The stamp of the file opened, which its path led to once it was open.
+    pub fn stamp(&self) -> &FileStamp {
+        self.file.stamp()
+    }
+
+    /// The DLL read whole, recorded as a read of its path. `None`, recording
+    /// nothing, where it cannot be: what is then read is the file at its path.
+    pub fn read(self) -> Option<WholeRead> {
+        let read = self.file.read();
+        if read.is_some() {
+            // Counted by the observer, which has recorded the read.
+            self.through.calls.opens -= 1;
+            self.through.dlls.insert(self.dll.as_os_str().to_owned());
         } else {
-            &mut self.through.by_path
-        };
-        reads.insert(dll.as_os_str().to_owned());
+            self.through.by_path.insert(self.dll.as_os_str().to_owned());
+        }
         read
     }
 
-    /// [`Self::read`] of `dll`, which lies at `below` in the directory of the
-    /// version at `at`.
-    fn read_below(
+    /// The DLL served from a cache of what a read of it computed, of bytes
+    /// whose digest is `digest`: recorded as that read.
+    pub fn record_cached_read(self, digest: u128) {
+        self.file.record_cached_read(digest);
+        self.through.dlls.insert(self.dll.as_os_str().to_owned());
+        self.through.served.insert(self.dll.as_os_str().to_owned());
+    }
+}
+
+impl PackageReader<'_> {
+    /// `dll` opened relative to a handle on its version's directory, to be
+    /// recorded in `observer` as a read of its path, if that directory is the
+    /// one seen before the reads and `dll` leads to the file opened. `None`
+    /// where either is not so or `dll` is in no such version.
+    pub fn open<'o>(&mut self, dll: &'o Path, observer: &'o Observer) -> Option<OpenedDll<'_, 'o>> {
+        let dirs = self.dirs;
+        let (at, below) = dirs.dlls.get(dll.as_os_str())?;
+        let file = self
+            .open_below(*at, below, dll)
+            .and_then(|opened| msbuild_observed::opened_for_cache(observer, dll, opened));
+        let through = &mut self.through;
+        match file {
+            Some(file) => Some(OpenedDll { file, dll, through }),
+            None => {
+                through.by_path.insert(dll.as_os_str().to_owned());
+                None
+            }
+        }
+    }
+
+    /// The file [`Self::open`] opens for `dll`, which lies at `below` in the
+    /// directory of the version at `at`, with its metadata.
+    fn open_below(
         &mut self,
         at: usize,
         below: &Path,
         dll: &Path,
-        observer: &Observer,
-    ) -> Option<(Vec<u8>, u128)> {
+    ) -> Option<(std::fs::File, std::fs::Metadata)> {
         let (path, committed) = &self.dirs.versions[at];
         let committed = committed.as_ref()?;
         let calls = &mut self.through.calls;
@@ -251,10 +253,14 @@ impl PackageReader<'_> {
             self.held = None;
             return None;
         }
-        let read = msbuild_observed::read_opened_digest(observer, dll, (file, meta))?;
-        // Counted by `observer`, which has recorded the read.
-        calls.opens -= 1;
-        Some(read)
+        Some((file, meta))
+    }
+
+    /// [`Self::open`], and [`OpenedDll::read`]: its bytes and their digest.
+    #[cfg(test)]
+    fn read(&mut self, dll: &Path, observer: &Observer) -> Option<(Vec<u8>, u128)> {
+        let read = self.open(dll, observer)?.read()?;
+        Some((read.bytes, read.digest))
     }
 
     /// Which DLLs were read so.
@@ -360,7 +366,6 @@ mod tests {
         PackageDirs::look(
             &[at.join("F.dll")],
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             began,
             &mut Calls::default(),
         )
@@ -482,7 +487,6 @@ mod tests {
         let dirs = PackageDirs::look(
             &paths,
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             Some(now()),
             &mut Calls::default(),
         );
@@ -562,7 +566,6 @@ mod tests {
         let dirs = PackageDirs::look(
             &dlls,
             &roots.versions(std::iter::empty()),
-            |version| roots.is_package(version),
             Some(now()),
             &mut Calls::default(),
         );

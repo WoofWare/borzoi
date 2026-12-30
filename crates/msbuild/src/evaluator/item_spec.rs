@@ -1,26 +1,15 @@
-//! MSBuild's path semantics for item *identities*: how a `Remove` or `Exclude`
-//! decides that an item spec names an item, and which path the `->Exists()`
-//! item function probes.
+//! Decide whether a path matches an item and whether the file exists.
+//! Both operations start from the item's identity, the trimmed and decoded
+//! `Include` fragment. They can give different answers for the same spelling.
 //!
-//! Both are defined on the identity MSBuild records for an item — its
-//! `Include` fragment, trimmed and decoded — and both are path questions rather
-//! than string questions:
+//! For example, `Remove="../a/A.FSPROJ"` can match `../A/A.fsproj` even on
+//! a case-sensitive file system. MSBuild resolves both paths against the
+//! entry project directory, normalises separators and compares the results
+//! without regard to case. In contrast, `->Exists()` asks the file system
+//! about the actual spelling. Both operations resolve `..` lexically.
 //!
-//! - **Matching** (`FileSpecMatcherTester.IsMatch` for a non-wildcard spec)
-//!   normalises each side with `FileUtilities.NormalizePathForComparisonNoThrow`
-//!   — backslashes to the platform separator, trailing separators trimmed,
-//!   `Path.Combine` onto the *entry* project's directory, `Path.GetFullPath` —
-//!   and compares the results `OrdinalIgnoreCase`. So `./../a/A.FSPROJ` names
-//!   `../A/A.fsproj`, and `../Nope/../A/A.fsproj` names it too, lexically.
-//! - **Existence** (`Expander.IntrinsicItemFunctions.Exists`) hands
-//!   `Path.Combine(projectDirectory, unescaped)` to `File.Exists ||
-//!   Directory.Exists`, each of which runs `Path.GetFullPath` before asking the
-//!   OS. So `..` collapses lexically here too — `../Nope/../A/A.fsproj` exists
-//!   when `A/A.fsproj` does — but separators are not rewritten and case is the
-//!   filesystem's business.
-//!
-//! Each function answers only inside a domain where we reproduce MSBuild
-//! exactly, and returns `None` outside it; the caller declines.
+//! Return `None` if we can't establish MSBuild's answer. The following
+//! restrictions keep the comparisons within the cases we can reproduce.
 //!
 //! - **Unix only.** Windows path normalisation (drive roots, UNC prefixes, its
 //!   invalid-character set) is a different function.

@@ -1,25 +1,17 @@
-//! Differential tests: compile-asset selection vs the real NuGet content model
-//! (`ManagedCodeConventions` + `ContentItemCollection` + `LockFileUtils`'
-//! compile rules) via `tools/nuget-oracle`'s `selectCompileAssets`.
+//! Compare our compile assets with the ones selected by NuGet's
+//! `ManagedCodeConventions`, `ContentItemCollection` and `LockFileUtils`
+//! rules in the `selectCompileAssets` operation of `tools/nuget-oracle`.
 //!
-//! Two properties, and the second is the load-bearing one:
+//! Two compatible folders can tie. In that case NuGet may choose whichever
+//! one it saw first, so we must decline to choose. Whenever we do answer,
+//! NuGet must agree with us both for the original list of files and for
+//! the same list reversed.
 //!
-//! - **Agreement.** Whenever we produce a selection, it is NuGet's, exactly.
-//! - **Order-invariance.** Whenever we produce a selection, NuGet's answer does
-//!   not depend on the order the package's files were listed in. This is what
-//!   licenses us to answer at all: NuGet's group selection reads a hash
-//!   dictionary, so on a tie *its own* answer moves with file order. We decline
-//!   on ties; this asserts we decline on **every** tie, by re-asking the oracle
-//!   with the file list reversed and requiring the same answer back.
-//!
-//! Fixed seeds, so a failure reproduces exactly; `soak.rs` owns fresh-seed
-//! exploration.
-//!
-//! The asset files also take the hostile file names of
-//! `borzoi_oracle_harness::hostile::name` (the census `compile_assets`):
-//! each once per run, as a `lib/` asset beside an ordinary one (and beside
-//! its twin, the name some comparison takes for it), and mixed into one
-//! generated package in [`hostile::RATE`].
+//! We use fixed seeds to reproduce failures. `soak.rs` tries fresh seeds.
+//! We also try every file name in `borzoi_oracle_harness::hostile::name`
+//! under `lib/` alongside an ordinary file and, where applicable, a name
+//! that some comparisons treat as identical. Generated packages also draw
+//! these names at [`hostile::RATE`].
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;

@@ -3,7 +3,8 @@
 
 use super::{
     AddBlockEnd, Context, Filter, ModuleHeadPrev, NamespacePrev, OffsideDiagnostic,
-    OffsideSeverity, Opener, Pos, PushStrictness, Step, TokSpan, TokenContent, TokenTup, Virtual,
+    OffsideSeverity, Opener, Pos, PushStrictness, Step, SwallowedKind, TokSpan, TokenContent,
+    TokenTup, Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -230,7 +231,7 @@ impl<'a> Filter<'a> {
     }
 
     /// NAMESPACE / MODULE / TYPE context pushes.
-    pub(super) fn module_type_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn module_type_pushes(&mut self, &tt: &TokenTup) -> Step {
         // NAMESPACE → push CtxtNamespaceHead, emit NAMESPACE
         // unchanged. (LexFilter.fs:2117) The head's dotted-ident
         // scanner is consumed by the CtxtNamespaceHead transition arm
@@ -257,7 +258,8 @@ impl<'a> Filter<'a> {
         // MODULE_COMING_SOON + MODULE_IS_HERE faux tokens; all map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
         // API tokenizer (ServiceLexing.fs:1814-1818), so they're
-        // invisible in our oracle stream and not emitted here.
+        // invisible in our oracle stream and not emitted here: the
+        // token is dropped through `Filter::swallow` instead.
         //
         // The expression-context unwind FCS performs inside
         // `insertComingSoonTokens` (LexFilter.fs:1582-1626) — popping
@@ -285,7 +287,7 @@ impl<'a> Filter<'a> {
                     nested,
                 },
             );
-            self.last_real_end = tt.span.end;
+            self.swallow(SwallowedKind::Module, &tt);
             return Step::Restart;
         }
 
@@ -293,7 +295,8 @@ impl<'a> Filter<'a> {
         // (LexFilter.fs:2579-2587) `insertComingSoonTokens` queues
         // 6× TYPE_COMING_SOON + TYPE_IS_HERE faux tokens that map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
-        // API tokenizer (same pattern as MODULE). The expression-
+        // API tokenizer (same pattern as MODULE), so the token is
+        // dropped through `Filter::swallow`. The expression-
         // context unwind inside `insertComingSoonTokens`
         // (LexFilter.fs:1582-1626) is not modelled — the corpus
         // shapes that exercise TYPE all arrive with a SeqBlock /
@@ -312,19 +315,19 @@ impl<'a> Filter<'a> {
                     equals_end: None,
                 },
             );
-            self.last_real_end = tt.span.end;
+            self.swallow(SwallowedKind::Type, &tt);
             return Step::Restart;
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// let/use, bang-binders, the multi-member pop cascade, and member-head pushes.
-    pub(super) fn binding_member_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn binding_member_pushes(&mut self, &tt: &TokenTup) -> Step {
         // Every arm here matches a non-empty stack in FCS (`ctxt :: _`, or a
         // `CtxtMemberBody` the cascade pops to): on an empty one the keyword
         // is returned raw (LexFilter.fs:2146-2218).
         if self.offside_stack.is_empty() {
-            return Step::Pass(tt);
+            return Step::Pass;
         }
         // `static let` — LET arriving while the head is `CtxtMemberHead`
         // (i.e. the `static` keyword has already opened a member-head)
@@ -532,11 +535,11 @@ impl<'a> Filter<'a> {
             self.push_ctxt(tt.span, Context::MemberHead { pos: tt.start });
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// EQUALS-driven body-block pushes across the let/type/with/record/member shapes.
-    pub(super) fn equals_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn equals_pushes(&mut self, &tt: &TokenTup) -> Step {
         // EQUALS + CtxtLetDecl head → push SeqBlock(AddBlockEnd), emit
         // EQUALS. (LexFilter.fs:2221)
         if matches!(&tt.token, TokenContent::Real(TokenKind::Equals))
@@ -652,11 +655,11 @@ impl<'a> Filter<'a> {
             self.push_ctxt_seq_block(&tt, AddBlockEnd::Yes);
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// for/while/fun/function/exception/->/do/then/else/if/match context pushes.
-    pub(super) fn expr_keyword_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn expr_keyword_pushes(&mut self, &tt: &TokenTup) -> Step {
         // LAZY / ASSERT → when the operand is on a different line, or is a
         // control-flow keyword, push CtxtSeqBlock(AddBlockEnd) so the whole
         // indented operand block (infix continuations, sequenced statements) is
@@ -954,12 +957,12 @@ impl<'a> Filter<'a> {
             self.push_ctxt(tt.span, Context::Match { pos });
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// WITH dispatch: the match/try clause head, the host-context and brace-shape
     /// bindings, and the catch-all augment.
-    pub(super) fn with_dispatch(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn with_dispatch(&mut self, &tt: &TokenTup) -> Step {
         // WITH + (CtxtTry | CtxtMatch) head → push CtxtMatchClauses(
         // leadingBar, lookahead-col), emit OWITH. (LexFilter.fs:2347) The
         // lookahead's start position anchors the new context; `leadingBar`
@@ -1201,11 +1204,11 @@ impl<'a> Filter<'a> {
             self.try_push_ctxt_seq_block(&tt, AddBlockEnd::Yes);
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// FINALLY / WHEN / TRY context pushes.
-    pub(super) fn try_finally_when_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn try_finally_when_pushes(&mut self, &tt: &TokenTup) -> Step {
         // FINALLY + CtxtTry head → push SeqBlock(AddBlockEnd), pass
         // FINALLY through unchanged. (LexFilter.fs:2357) The try-body
         // SeqBlock has already been force-closed by the balance machinery
@@ -1249,11 +1252,11 @@ impl<'a> Filter<'a> {
             self.push_ctxt_seq_block(&tt, AddBlockEnd::OneSided);
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// STRUCT and INTERFACE (paren-form + member-form) pushes.
-    pub(super) fn struct_interface_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn struct_interface_pushes(&mut self, &tt: &TokenTup) -> Step {
         // STRUCT, GUARDED on `CtxtSeqBlock :: (CtxtModuleBody |
         // CtxtTypeDefns) :: _` (LexFilter.fs:2291-2302) so that the
         // typar constraint `<'a when 'a : struct>` does NOT push a
@@ -1371,7 +1374,7 @@ impl<'a> Filter<'a> {
                 end: tt.end,
             });
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// FCS LexFilter.fs:2330 — *"the r.h.s. of an infix token begins a new
@@ -1398,7 +1401,7 @@ impl<'a> Filter<'a> {
     /// A sign in prefix position ([`Self::is_adjacent_prefix_op`]), which FCS's
     /// `isInfix` does not hold of, is glued to the token after it, so that
     /// token is on the sign's line and this rule does not fire on it.
-    pub(super) fn infix_rhs_pushes(&mut self, tt: TokenTup) -> Step {
+    pub(super) fn infix_rhs_pushes(&mut self, &tt: &TokenTup) -> Step {
         if self.token_is_infix(&tt)
             && !matches!(self.head(), Some(Context::MatchClauses { .. }))
             && self.infix_rhs_on_next_line(&tt)
@@ -1406,7 +1409,7 @@ impl<'a> Filter<'a> {
             self.push_ctxt_seq_block(&tt, AddBlockEnd::No);
             return Step::Emit(tt);
         }
-        Step::Pass(tt)
+        Step::Pass
     }
 
     /// `true` when the token after `tt` (the dispatch infix operator) begins on a

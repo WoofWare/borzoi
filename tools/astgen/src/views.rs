@@ -1,61 +1,56 @@
-//! **Exhaustive child views** (#1161): for each node type in [`VIEWS`], a
-//! closed enum of the children it may hold and a `view()` method that yields
-//! every non-trivia child as one of its variants, or an `UnexpectedChild` for
-//! a child the table does not declare.
+//! Generate a `view()` method for syntax nodes whose callers need to
+//! inspect every child except trivia such as whitespace and comments.
 //!
-//! A typed accessor filters a node's children by kind and skips the rest
-//! silently, so a walk that must decline on a child it does not account for
-//! cannot read through accessors alone. It reads through a view instead and
-//! matches the variants exhaustively: declaring a new child kind here adds a
-//! variant, which is a compile error in every such walk until it handles the
-//! kind. A child the table does not declare is an `Err`, which the walk
-//! declines on, so a table that lags the parser loses coverage and never
-//! soundness; `borzoi-cst`'s `view-reference` test feature holds the table to
-//! every parse its suite makes that recovered from nothing.
+//! For example, consider the F# pattern `Case (a = 1)`.
+//! `LongIdentPat::args` skips the named fields, so it returns no arguments.
+//! `LongIdentPat::view` returns both the `LongIdent` for `Case` and the
+//! `NamePatPairs` for `(a = 1)`.
 //!
-//! The views are tools for the workspace's own walks, not part of any
-//! published surface: they go to their own generated file, outside the
-//! union's lock and every facade.
+//! Add an entry to [`VIEWS`] when a caller needs this guarantee. The caller
+//! should match every variant of the generated child enum without a wildcard.
+//! If you add a variant later, Rust will then point out every match that
+//! needs updating. If the parser produces a child the view doesn't recognise,
+//! `view()` returns `Err(UnexpectedChild)`. The caller must then decline to
+//! answer any question that depends on having seen all the children.
 //!
-//! A node type is listed only when a walk reads it through its view.
+//! These views are for use within the workspace. They are separate from
+//! the union's lock and the published version-specific APIs.
 
 use std::collections::BTreeSet;
 
 use crate::{CATEGORIES, Node, node_kinds, reformat};
 
-/// The repo-relative path of the generated views.
+/// Path to the generated views from the repository root.
 pub const OUTPUT_PATH: &str = "crates/cst/src/syntax/generated/union_views.rs";
 
-/// One node type's view.
+/// The child nodes and tokens that `view()` recognises for one parent type.
 pub struct View {
-    /// The node type viewed, a [`Node`] of the tables.
+    /// Name of the parent node type in [`CATEGORIES`].
     pub node: &'static str,
-    /// What reads it through the view, for the doc comment.
+    /// A sentence explaining who uses this view, for the generated docs.
     pub reader: &'static str,
-    /// The child nodes it may hold, each a node type of the tables that casts
-    /// from exactly one `SyntaxKind`, and each a variant of its own name. A
-    /// dispatch enum (`Pat`) or a multi-kind node is not one: a kind it came
-    /// to take would join the view with no table row, and so no variant, for
-    /// a reader to decide.
+    /// Child node types. Each must correspond to exactly one `SyntaxKind`
+    /// and gets a variant with the same name. For example, list individual
+    /// pattern types such as `NamedPat` and `TuplePat` here.
     pub children: &'static [&'static str],
-    /// `(variant, kind)`: the child tokens it may hold, by `SyntaxKind` name.
-    /// Trivia is never a child of a view; a zero-width token is a child like
-    /// any other.
+    /// Each token entry pairs a variant name with a `SyntaxKind` name, for
+    /// example `("Dot", "DOT_TOK")`. Include zero-width tokens and omit trivia.
     pub tokens: &'static [(&'static str, &'static str)],
 }
 
-/// Every view, in the order of the generated file.
+/// Views in the order they appear in the generated file. The `view-reference`
+/// tests check that each view covers the children the parser produces when
+/// it parses a file without errors.
 pub const VIEWS: &[View] = &[
     View {
         node: "LongIdentPat",
-        reader: "`borzoi-sema`'s extension-name pass (a member head's name)",
+        reader: "`borzoi-sema` uses this view to find the name of an extension member.",
         children: &[
             "LongIdent",
             "ActivePatName",
             "TyparDecls",
             "NamePatPairs",
-            // The argument patterns the parser puts under a long-identifier
-            // pattern (`view-reference` holds the list to every parse).
+            // Patterns that can appear as arguments.
             "NamedPat",
             "LongIdentPat",
             "WildcardPat",
@@ -68,18 +63,17 @@ pub const VIEWS: &[View] = &[
             "QuotePat",
             "OptionalValPat",
         ],
-        // A zero-width `ERROR` is a layout virtual the lex filter inserted
-        // (as before an adjacent argument, `this.M(x)`); one with text is
-        // recovery debris.
+        // The lex filter can insert a zero-width ERROR before an adjacent
+        // argument, as in this.M(x). An ERROR with text comes from recovery.
         tokens: &[
             ("Error", "ERROR"),
-            // An argument's modifier, `M (private a)` without the parentheses.
+            // An argument's access modifier, as in `member x.M internal y = 1`.
             ("Access", "ACCESS_TOK"),
         ],
     },
     View {
         node: "LongIdent",
-        reader: "`borzoi-sema`'s extension-name pass (a member head's name)",
+        reader: "`borzoi-sema` uses this view to find the name of an extension member.",
         children: &["ActivePatName"],
         tokens: &[
             ("Ident", "IDENT_TOK"),
@@ -91,32 +85,42 @@ pub const VIEWS: &[View] = &[
     },
 ];
 
-/// The node type `name` of the tables, if it is one.
-fn node(name: &str) -> Option<&'static Node> {
+/// Looks up a node type by name across all categories.
+fn find_node_type(name: &str) -> Option<&'static Node> {
     CATEGORIES
         .iter()
         .find_map(|c| c.nodes.iter().find(|n| n.name == name))
 }
 
-/// Whether `name` is a dispatch enum of the tables.
+/// Checks whether `name` denotes a dispatch enum, such as `Pat`.
 fn is_dispatch_enum(name: &str) -> bool {
     CATEGORIES
         .iter()
         .any(|c| c.enums.iter().any(|e| e.name == name))
 }
 
-/// Every child `view` declares, nodes then tokens, in table order: its kind,
-/// whether it is a token (a node and a token may share a kind, as an `ERROR`
-/// does), and the tag of the variant that holds it (`tag`). Panics on a
-/// child type [`check`] rejects.
+/// Lists the child nodes in declaration order followed by the tokens.
+/// Each entry gives the `SyntaxKind` name, whether the child is a token,
+/// and the tag returned by the generated child enum.
+///
+/// For example, a dot in `LongIdent` gives `("DOT_TOK", true, "Token(Dot)")`.
+/// The boolean distinguishes nodes from tokens when they share a kind,
+/// as they can for `ERROR`.
+///
+/// # Panics
+///
+/// Panics if a child node type is unknown or accepts multiple kinds.
+/// Use [`check`] to validate the table first.
 pub fn declared_children(view: &View) -> Vec<(String, bool, String)> {
     view.children
         .iter()
         .map(|ty| {
-            let [kind] = node_kinds(node(ty).expect("a node type"))
+            let child =
+                find_node_type(ty).unwrap_or_else(|| panic!("unknown child node type `{ty}`"));
+            let [kind] = node_kinds(child)
                 .try_into()
                 .unwrap_or_else(|kinds: Vec<String>| {
-                    panic!("`{ty}` casts from {kinds:?}, not one kind")
+                    panic!("expected one syntax kind for `{ty}`, found {kinds:?}")
                 });
             (kind, false, tag(ty, None))
         })
@@ -128,8 +132,7 @@ pub fn declared_children(view: &View) -> Vec<(String, bool, String)> {
         .collect()
 }
 
-/// How the reference table and a child's `tag()` spell a variant: a node
-/// variant's name, or `Token(<token variant>)`.
+/// Formats a node or token variant for both the reference table and `tag()`.
 fn tag(variant: &str, token: Option<&str>) -> String {
     match token {
         Some(token) => format!("{variant}({token})"),
@@ -137,10 +140,12 @@ fn tag(variant: &str, token: Option<&str>) -> String {
     }
 }
 
-/// Why `views` is not a table the generator can emit, if it is not: a view of
-/// a type the tables do not declare, or of one type twice; a child that is
-/// not a single-kind node type; a child kind two variants claim (the first
-/// would take it silently); a variant name used twice.
+/// Checks that each view names a known parent node type and that each type
+/// has at most one view.
+///
+/// Returns a list of errors if these checks fail, a child node type is
+/// unknown or accepts multiple kinds, two variants match the same child,
+/// or a variant name appears twice in an enum.
 pub fn check(views: &[View]) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let mut seen = BTreeSet::new();
@@ -148,27 +153,30 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
         if !seen.insert(view.node) {
             errors.push(format!("`{}` has two views", view.node));
         }
-        if node(view.node).is_none() {
-            errors.push(format!("`{}` is no node type of the tables", view.node));
+        if find_node_type(view.node).is_none() {
+            errors.push(format!("unknown parent node type `{}`", view.node));
             continue;
         }
         let before = errors.len();
+        // If we accepted a dispatch enum or a node with several kinds, a
+        // new kind could enter the view without adding a variant for callers
+        // to handle.
         for ty in view.children {
-            match node(ty) {
+            match find_node_type(ty) {
                 Some(n) if node_kinds(n).len() == 1 => {}
                 Some(n) => errors.push(format!(
-                    "`{}`'s view holds `{ty}`, which casts from {:?}: a multi-kind node, \
-                     whose every kind needs a row of its own",
+                    "the view for `{}` requires one syntax kind per child node type. \
+                     `{ty}` accepts {:?}",
                     view.node,
                     node_kinds(n)
                 )),
                 None if is_dispatch_enum(ty) => errors.push(format!(
-                    "`{}`'s view holds `{ty}`, a dispatch enum: list its node types, each a \
-                     row of its own",
+                    "the view for `{}` lists `{ty}` as a child, but it is a dispatch enum. \
+                     List each of its node types separately",
                     view.node
                 )),
                 None => errors.push(format!(
-                    "`{}`'s view holds `{ty}`, which is no node type",
+                    "the view for `{}` lists an unknown child node type `{ty}`",
                     view.node
                 )),
             }
@@ -180,18 +188,18 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
         for (kind, is_token, _) in declared_children(view) {
             if !kinds.insert((kind.clone(), is_token)) {
                 errors.push(format!(
-                    "`{}`'s view claims `{kind}` in two variants",
+                    "the view for `{}` matches `{kind}` in two variants",
                     view.node
                 ));
             }
         }
         let mut names = BTreeSet::new();
-        // A token is the `Token` variant's, beside the child nodes'.
+        // The child enum groups all tokens under a single Token variant.
         let token_variant = (!view.tokens.is_empty()).then_some("Token");
         for name in view.children.iter().copied().chain(token_variant) {
             if !names.insert(name) {
                 errors.push(format!(
-                    "`{}`'s view names two variants `{name}`",
+                    "the view for `{}` has two variants named `{name}`",
                     view.node
                 ));
             }
@@ -200,7 +208,7 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
         for (name, _) in view.tokens {
             if !token_names.insert(*name) {
                 errors.push(format!(
-                    "`{}`'s view names two token variants `{name}`",
+                    "the view for `{}` has two token variants named `{name}`",
                     view.node
                 ));
             }
@@ -213,63 +221,67 @@ pub fn check(views: &[View]) -> Result<(), Vec<String>> {
     }
 }
 
-/// Generate the views file from [`VIEWS`], `rustfmt`-stable. Panics on a
-/// table [`check`] rejects.
+/// Returns the formatted Rust source for all views in [`VIEWS`].
+///
+/// # Panics
+///
+/// Panics if [`check`] rejects the table or `rustfmt` fails.
 pub fn generate() -> String {
     if let Err(errors) = check(VIEWS) {
-        panic!("the view table is incoherent:\n  {}", errors.join("\n  "));
+        panic!("invalid child views:\n  {}", errors.join("\n  "));
     }
     let mut out = format!(
-        "//! GENERATED by `tools/astgen` — do not edit by hand.\n\
-         //! Regenerate with `cargo run -p borzoi-astgen --example generate`; kept honest\n\
-         //! by borzoi-astgen's `tests/up_to_date.rs` staleness test.\n\
+        "// Generated by `tools/astgen`. Do not edit by hand.\n\
+         // Regenerate with `cargo run -p borzoi-astgen --example generate`.\n\n\
+         //! Use `view()` when you need to account for every child of a node\n\
+         //! except trivia such as whitespace and comments.\n\
          //!\n\
-         //! The **exhaustive child views** (`tools/astgen/src/views.rs`): for each\n\
-         //! node type a walk must read whole, a closed enum of the children it may\n\
-         //! hold and a `view()` that yields every non-trivia child as one of them,\n\
-         //! or an [`UnexpectedChild`] for any other. Not part of the union's lock or\n\
-         //! of any facade.\n\n\
+         //! For example, in `A.B`, `LongIdent::idents` yields `A` and `B`.\n\
+         //! [`LongIdent::view`] also includes the dot between them.\n\
+         //!\n\
+         //! Match each variant explicitly so the compiler tells you when a new\n\
+         //! kind of child needs handling. If you get an [`UnexpectedChild`],\n\
+         //! you cannot safely draw conclusions that depend on seeing all the\n\
+         //! children.\n\n\
          {imports}\
          use crate::syntax::{{AstNode, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange}};\n\n\
-         /// A child a node's view does not declare: a walk reading the view\n\
-         /// cannot account for it, so it must decline.\n\
+         /// The first child that the parent's `view()` method couldn't classify.\n\
          #[derive(Debug, Clone, PartialEq, Eq, Hash)]\n\
          pub struct UnexpectedChild {{\n\
-         /// The viewed node's kind.\n\
+         /// Kind of the parent node.\n\
          pub parent: SyntaxKind,\n\
-         /// The child's kind.\n\
+         /// Kind of the unexpected child.\n\
          pub kind: SyntaxKind,\n\
-         /// Whether the child is a token.\n\
+         /// `true` for a token and `false` for a node.\n\
          pub is_token: bool,\n\
-         /// The child's range.\n\
+         /// The child's location in the source file.\n\
          pub range: TextRange,\n\
          }}\n\n",
         imports = imports(VIEWS),
     );
     for view in VIEWS {
-        gen_view(view, &mut out);
+        write_view(view, &mut out);
     }
-    gen_reference(&mut out);
+    write_reference_table(&mut out);
     reformat(&out)
 }
 
-/// The category module (`union_pats`, …) declaring the node type `name`.
-fn module_of(name: &str) -> &'static str {
+/// Finds the module that declares this node type, such as `union_pats`.
+fn node_module(name: &str) -> &'static str {
     let category = CATEGORIES
         .iter()
         .find(|c| c.nodes.iter().any(|n| n.name == name))
-        .unwrap_or_else(|| panic!("`{name}` is in no category"));
+        .unwrap_or_else(|| panic!("no category declares node type `{name}`"));
     let file = category.path.rsplit('/').next().expect("a path");
     file.strip_suffix(".rs").expect("a Rust file")
 }
 
-/// The `use` lines naming every node type `views` names,
-/// each from its own category's module.
+/// Generates a `use` statement for each module that supplies a node type.
 fn imports(views: &[View]) -> String {
     let mut by_module: std::collections::BTreeMap<&str, BTreeSet<&str>> = Default::default();
     for view in views {
         for name in std::iter::once(view.node).chain(view.children.iter().copied()) {
-            by_module.entry(module_of(name)).or_default().insert(name);
+            by_module.entry(node_module(name)).or_default().insert(name);
         }
     }
     by_module
@@ -281,18 +293,19 @@ fn imports(views: &[View]) -> String {
         .collect()
 }
 
-/// The name of `view`'s token enum.
-fn token_enum(view: &View) -> String {
+/// Returns the name of the token enum for this view.
+fn token_enum_name(view: &View) -> String {
     format!("{}Token", view.node)
 }
 
-fn gen_view(view: &View, out: &mut String) {
+fn write_view(view: &View, out: &mut String) {
     let node = view.node;
     let child = format!("{node}Child");
-    let tokens = token_enum(view);
+    let tokens = token_enum_name(view);
     let has_tokens = !view.tokens.is_empty();
     out.push_str(&format!(
-        "/// A child of a [`{node}`], read through [`{node}::view`] by {reader}.\n\
+        "/// One child returned by [`{node}::view`].\n\
+         /// {reader}\n\
          #[derive(Debug, Clone, PartialEq, Eq, Hash)]\n\
          pub enum {child} {{\n",
         reader = view.reader
@@ -306,7 +319,7 @@ fn gen_view(view: &View, out: &mut String) {
     out.push_str("}\n\n");
     if has_tokens {
         out.push_str(&format!(
-            "/// The kind of a token child of a [`{node}`].\n\
+            "/// Token kinds that can appear directly inside a [`{node}`].\n\
              #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
              pub enum {tokens} {{\n"
         ));
@@ -365,17 +378,17 @@ fn gen_view(view: &View, out: &mut String) {
     let tags = tags.join(", ");
     out.push_str(&format!(
         "impl {child} {{\n\
-         /// The child itself, as the tree holds it.\n\
+         /// Returns the original syntax node or token.\n\
          pub fn element(&self) -> SyntaxElement {{\n\
          match self {{\n{element_arms}}}\n\
          }}\n\n\
-         /// Every tag [`Self::tag`] can give, in table order.\n\
+         /// All possible results of [`Self::tag`] in declaration order.\n\
          pub const TAGS: &'static [&'static str] = &[{tags}];\n\n\
-         /// The variant holding the child: its name, or `Token(<token variant>)`.\n\
+         /// Returns the variant name for a node or `Token(<variant>)` for a token.\n\
          pub fn tag(&self) -> &'static str {{\n\
          match self {{\n{tag_arms}}}\n\
          }}\n\n\
-         /// Classify one non-trivia child of a `{node}` whose kind is `parent`.\n\
+         /// Classifies one child of `{node}` after trivia has been filtered out.\n\
          fn classify(parent: SyntaxKind, el: SyntaxElement) -> Result<Self, UnexpectedChild> {{\n\
          let unexpected = UnexpectedChild {{\n\
          parent,\n\
@@ -387,12 +400,16 @@ fn gen_view(view: &View, out: &mut String) {
          }}\n\
          }}\n\n\
          impl {node} {{\n\
-         /// Every child but trivia, in order, each classified; or the first\n\
-         /// child the view does not declare. A walk that must decline on a\n\
-         /// child it does not account for reads the node through this, never\n\
-         /// through the filtering accessors alone. (Not\n\
-         /// [`Parse::view`](crate::parser::Parse::view), which reads a parse\n\
-         /// through a facade.)\n\
+         /// Returns all direct child nodes and tokens in source order. Skips\n\
+         /// trivia such as whitespace and comments. Includes zero-width tokens.\n\
+         ///\n\
+         /// To select a version-specific syntax tree API for the whole file,\n\
+         /// use [`Parse::view`](crate::parser::Parse::view).\n\
+         ///\n\
+         /// # Errors\n\
+         ///\n\
+         /// Returns [`UnexpectedChild`] at the first child that doesn't match\n\
+         /// any variant of [`{child}`].\n\
          pub fn view(&self) -> Result<Vec<{child}>, UnexpectedChild> {{\n\
          #[cfg(feature = \"accessor-trace\")]\n\
          let viewing = crate::syntax::accessor_trace::viewing();\n\
@@ -413,10 +430,9 @@ fn gen_view(view: &View, out: &mut String) {
     ));
 }
 
-/// The table the `view-reference` check reads: each viewed node kind, with
-/// every child its view declares (kind, whether a token, variant tag); and
-/// what a node's view yields, by its kind.
-fn gen_reference(out: &mut String) {
+/// Generates the expected child kinds and a helper that runs the appropriate
+/// `view()` method for the `view-reference` tests.
+fn write_reference_table(out: &mut String) {
     let mut table = String::new();
     let mut arms = String::new();
     for view in VIEWS {
@@ -424,7 +440,7 @@ fn gen_reference(out: &mut String) {
             .iter()
             .map(|(k, is_token, tag)| format!("(SyntaxKind::{k}, {is_token}, \"{tag}\")"))
             .collect();
-        let viewed = node(view.node).expect("checked");
+        let viewed = find_node_type(view.node).expect("check verified the parent node type");
         for kind in node_kinds(viewed) {
             table.push_str(&format!(
                 "(SyntaxKind::{kind}, &[{}]),\n",
@@ -437,13 +453,14 @@ fn gen_reference(out: &mut String) {
         }
     }
     out.push_str(&format!(
-        "/// Each viewed node kind, with every child its view declares: its kind,\n\
-         /// whether it is a token, and the tag of the variant holding it.\n\
+        "/// Each parent kind paired with the children its view recognises.\n\
+         /// A child entry gives the kind, whether it's a token and the tag\n\
+         /// the view should return.\n\
          #[cfg_attr(not(any(test, feature = \"view-reference\")), allow(dead_code))]\n\
          #[allow(clippy::type_complexity)]\n\
          pub(crate) const VIEWED: &[(SyntaxKind, &[(SyntaxKind, bool, &str)])] = &[\n{table}];\n\n\
-         /// What `node`'s view yields, each child as the tree holds it with the tag\n\
-         /// of the variant holding it, or `None` for a node no view reads.\n\
+         /// Runs `view()` and pairs each child with its variant tag. Returns\n\
+         /// `None` if this node type has no view.\n\
          #[cfg_attr(not(any(test, feature = \"view-reference\")), allow(dead_code))]\n\
          #[allow(clippy::type_complexity)]\n\
          pub(crate) fn view_of(node: &SyntaxNode) -> Option<Result<Vec<(SyntaxElement, &'static str)>, UnexpectedChild>> {{\n\
@@ -457,14 +474,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_view_table_is_coherent() {
+    fn all_declared_views_pass_validation() {
         check(VIEWS).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     }
 
-    /// The generated file imports each type a view names from its own
-    /// category's module, whichever category that is.
     #[test]
-    fn imports_follow_the_table() {
+    fn each_node_type_is_imported_from_its_own_module() {
         let view = View {
             node: "IdentExpr",
             reader: "",
@@ -480,12 +495,11 @@ mod tests {
         );
     }
 
-    /// Each incoherence [`check`] names is one it rejects.
     #[test]
-    fn check_rejects_each_incoherence() {
+    fn invalid_views_report_which_declaration_is_wrong() {
         let cases: &[(&str, View)] = &[
             (
-                "no node type",
+                "unknown parent node type `NoSuchNode`",
                 View {
                     node: "NoSuchNode",
                     reader: "",
@@ -494,7 +508,7 @@ mod tests {
                 },
             ),
             (
-                "which is no node type",
+                "unknown child node type `NoSuchChild`",
                 View {
                     node: "LongIdent",
                     reader: "",
@@ -513,7 +527,7 @@ mod tests {
             ),
             (
                 // `AppExpr` casts from `APP_EXPR` and `INFIX_APP_EXPR`.
-                "a multi-kind node",
+                "requires one syntax kind per child node type",
                 View {
                     node: "ParenExpr",
                     reader: "",
@@ -531,7 +545,7 @@ mod tests {
                 },
             ),
             (
-                "two variants",
+                "two variants named `ActivePatName`",
                 View {
                     node: "LongIdent",
                     reader: "",

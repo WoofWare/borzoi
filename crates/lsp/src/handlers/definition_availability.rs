@@ -1,25 +1,7 @@
-//! Explaining *why* go-to-definition finds nothing at a cursor.
-//!
-//! [`crate::handlers::definition`] is deliberately silent on every failure mode
-//! (D5: say nothing rather than guess), so a jump that lands on a name we can't
-//! resolve yields a bare `null`. That's honest but unhelpful: an agent can't
-//! tell an unmodelled `AutoOpen` import from a genuine typo from a click on
-//! whitespace. This module turns the *resolution outcome already computed by
-//! sema* into an inspectable [`DefinitionUnavailable`] value — a data
-//! description of the reason, per "data descriptions over behavioural
-//! abstractions" — that a surface (hover today; a structured extension or
-//! `window/logMessage` later) can render without re-deriving anything.
-//!
-//! The reasons [`classify`] gives mirror sema's [`Resolution`] taxonomy
-//! one-for-one, so the classifier is a total, side-effect-free function of the
-//! resolution at the cursor. The rest come from what only the env sema read
-//! knows ([`DefinitionUnavailable::in_env`]): why a project's env was
-//! incomplete, or that a file analysed alone read no reference at all. The classifier never claims
-//! "unavailable" for a *navigable* resolution ([`Resolution::Local`] /
-//! [`Resolution::Item`] / [`Resolution::Entity`] / [`Resolution::Member`]) —
-//! those are what go-to-definition *can* answer (modulo the
-//! referenced-assembly PDB read, which is a separate downstream concern this
-//! layer intentionally does not predict).
+//! Explain why go-to-definition has no destination. Use [`classify`] for an
+//! implementation file and [`classify_signature`] for a signature file. Include the
+//! scope of the analysis in the explanation. A name that Borzoi can't find in a
+//! single file might be declared in another file in the project.
 
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 use borzoi_cst::syntax::{TextRange, TextSize};
@@ -29,91 +11,58 @@ use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 use super::served_resolution_with_range;
 use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined};
 
-/// Why go-to-definition produced no navigable location under the cursor. Each
-/// variant is a distinct, honest reason we declined — the closed set mirrors
-/// sema's [`Resolution`] failure taxonomy, plus the one case sema records
-/// nothing for (an identifier with no occurrence).
+/// Why go-to-definition couldn't offer a location at this cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnavailableReason {
-    /// A single-segment name we can't bind ([`DeferredReason::UnboundName`]):
-    /// no in-file scope binds it, or one may but something unmodelled could
-    /// shadow it (a custom operation of the computation expression around it,
-    /// say). It may come from an `open`ed / `AutoOpen`'d module or a
-    /// referenced assembly we don't model yet — the "unmodelled import" case,
-    /// not necessarily a typo.
+    /// We can't identify a definition for this name. It might come from an import or
+    /// be hidden by something in scope, such as a custom operation in a computation
+    /// expression.
     UnboundName,
-    /// The member / qualified tail of a dotted path (`a.B`, `M.N.x`)
-    /// ([`DeferredReason::QualifiedAccess`]): resolving the segments after the
-    /// first needs the receiver's inferred type or a module / assembly
-    /// environment we don't have here.
+    /// The cursor is on part of a qualified name such as `B` in `a.B`. We may need
+    /// the type of `a` or information from another module or assembly.
     QualifiedAccess,
-    /// A type-position name sema declined to pin to one type
-    /// ([`DeferredReason::ShadowableType`]), so we decline rather than guess.
-    /// Sema records it for many causes, which the explanation does not tell
-    /// apart; most are a competitor it cannot rule out (an opaque `open`, a
-    /// referenced assembly that may declare a type in the same namespace,
-    /// another declaration of the file or project), and some are a way of
-    /// writing the name it does not model (a qualified attribute path, an
-    /// abbreviation it cannot follow). So its sentence names every one of
-    /// those, hedged, and blames none alone.
+    /// We can't identify a single type. Another declaration might have the same name,
+    /// or we may be unable to follow a type abbreviation or a qualified attribute
+    /// name.
     ShadowableType,
-    /// The name *did* resolve into a referenced assembly, or to a declaration
-    /// an `open` after it could rebind, but one of the project's referenced
-    /// DLLs could not be read at all
-    /// ([`DeferredReason::IncompleteAssemblies`]), so neither is provably the
-    /// right target. A file analysed on its own gets
-    /// [`Self::OpenedOverUnread`] instead. The user's code is fine; the
-    /// analyzer's view of the project is not — which is why this is worth
-    /// distinguishing from an ordinary unresolved access.
+    /// A missing or uncertain reference could change which declaration this name
+    /// refers to. Use [`DefinitionUnavailable::in_env`] to explain what we know about
+    /// the missing references.
     IncompleteAssemblies,
-    /// [`Self::IncompleteAssemblies`] where nothing went unread and what is
-    /// missing is the output of a project the project references
-    /// ([`ReferenceShortfall::NotBuilt`]): no output in the standard layout
-    /// (`bin/<configuration>/<target framework>/`), which building it clears
-    /// unless it writes its output elsewhere.
-    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    /// A referenced project has no current DLL in the standard output directory.
+    /// Building it may help if it writes output there.
     ReferencesNotBuilt,
-    /// [`Self::IncompleteAssemblies`] in a file analysed on its own
-    /// ([`Analysis::SingleFile`], [`Analysis::Signature`]), whose env read
-    /// nothing: an `open` after the name's declaration may bring in another
-    /// of the same name from an assembly or file the analysis hasn't read.
-    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    /// The server couldn't resolve the project's references.
+    /// [`Analysis::WithoutReferences`] explains why.
+    ReferencesUnresolved,
+    /// While analysing one file, we found an `open` that might bring another
+    /// declaration of this name into scope from a file or assembly we haven't read.
     OpenedOverUnread,
-    /// The name resolves to nothing in any scope or import we model
-    /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
-    /// not produce it yet; carried so the mapping is total the day it does.
+    /// None of the scopes or imports we checked defines this name.
     Unresolved,
-    /// The cursor is on an identifier the resolver recorded *no* occurrence for
-    /// — a resolver-coverage gap, not a definite error in the user's code.
-    /// Distinct so a surface can hedge it (or route it to telemetry) rather
-    /// than present it as a confident diagnosis.
+    /// The resolver has no record for this identifier. This alone tells us nothing
+    /// about whether the code is valid.
     UntrackedName,
 }
 
-/// How the cursor's file was resolved — which bounds what an explanation may
-/// claim. It is *context*, not a separate reason: an `UnboundName` in a file
-/// resolved on its own may really be a cross-file symbol its project would
-/// have supplied, so this colours the explanation without changing which
-/// resolution arm fired.
+/// How much of the project Borzoi could consult when looking up the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Analysis {
-    /// With its evaluated project, so cross-file and referenced-assembly names
-    /// were in reach.
+    /// We looked up names in the project and its available references.
     Project,
-    /// With its evaluated project, against none of its references: their
-    /// resolution declined ([`ReferenceShortfall::Declined`]), so cross-file
-    /// names were in reach and no referenced-assembly name was, and every
-    /// name one of them could declare is declined.
+    /// We could check other source files in the project, but we couldn't resolve its
+    /// assembly references.
     WithoutReferences(DeclinedReferences),
-    /// On its own, because no evaluated project compiles it.
+    /// A referenced project's missing or outdated DLL might explain this failure.
+    WithoutBuiltReferences,
+    /// We checked only this file because we couldn't find a project that compiles it.
     SingleFile,
-    /// On its own although an evaluated project compiles it: a signature file,
-    /// which is not yet analysed with its project.
+    /// The project includes this signature file, but the server currently checks
+    /// signatures in isolation.
     Signature,
 }
 
-/// Why go-to-definition is unavailable at a cursor: the [`UnavailableReason`],
-/// and how the file was resolved ([`Analysis`]).
+/// Why navigation failed and what information was available during the search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefinitionUnavailable {
     pub reason: UnavailableReason,
@@ -121,18 +70,8 @@ pub struct DefinitionUnavailable {
 }
 
 impl DefinitionUnavailable {
-    /// This explanation where the env the file was resolved against is short
-    /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
-    /// env lacks only unbuilt project references says so
-    /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
-    /// references were not resolved at all says why, whatever the reason
-    /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
-    /// reference would answer; a file analysed on its own, whose env read
-    /// nothing, blames the `open` after the declaration rather than a
-    /// project's DLL ([`UnavailableReason::OpenedOverUnread`]); and every
-    /// other explanation stands. A [`UnavailableReason::ShadowableType`]
-    /// already names a reference among its possible sources, so no shortfall
-    /// changes it.
+    /// Adjust the explanation to reflect missing assemblies, unbuilt projects or
+    /// analysis of a single file.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let alone = matches!(self.analysis, Analysis::SingleFile | Analysis::Signature);
         let reason = match (self.reason, shortfall) {
@@ -142,26 +81,32 @@ impl DefinitionUnavailable {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
             }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::Declined(_))) => {
+                UnavailableReason::ReferencesUnresolved
+            }
             (reason, _) => reason,
         };
         let analysis = match (self.analysis, shortfall) {
             (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                 Analysis::WithoutReferences(declined)
             }
+            (Analysis::Project, Some(ReferenceShortfall::NotBuilt))
+                if reason.an_unbuilt_reference_may_be_behind() =>
+            {
+                Analysis::WithoutBuiltReferences
+            }
             (analysis, _) => analysis,
         };
         DefinitionUnavailable { reason, analysis }
     }
 
-    /// A markdown explanation for a hover (or any client that renders markdown).
-    /// A `**No definition available**` header, the reason sentence, then — for
-    /// a file resolved on its own — a note saying why project context was
-    /// missing.
+    /// Explain the failure in Markdown under the heading **No definition available**.
     pub fn explain(&self) -> String {
         let mut body = format!("**No definition available**\n\n{}", self.reason.sentence());
         let note = match self.analysis {
             Analysis::Project => None,
             Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
+            Analysis::WithoutBuiltReferences => Some(UNBUILT_NOTE.to_string()),
             Analysis::SingleFile => Some(DEGRADED_NOTE.to_string()),
             Analysis::Signature => Some(SIGNATURE_NOTE.to_string()),
         };
@@ -225,7 +170,58 @@ fn declined_cause_sentence(why: ReferencesDeclined) -> &'static str {
     }
 }
 
+/// Where the analyzer looks for a referenced project's built output, as the
+/// clause that opens both [`UnavailableReason::ReferencesNotBuilt`]'s
+/// sentence and [`UNBUILT_NOTE`], so the two say it alike.
+macro_rules! no_built_output_where_looked_for {
+    () => {
+        "A project this one references has no built output where the analyzer looks for it, \
+         `bin/<configuration>/<target framework>/` beside that project, or one of its sources \
+         has been saved with other contents since that output was built"
+    };
+}
+
+/// That output written anywhere else is not found by that look, even once
+/// built: the closing sentence of both [`UnavailableReason::ReferencesNotBuilt`]'s
+/// sentence and [`UNBUILT_NOTE`].
+macro_rules! output_elsewhere_is_not_found {
+    () => {
+        "A project that writes its output anywhere else (for example through `OutDir`, \
+         `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts layout) \
+         is not found there even once it is built."
+    };
+}
+
 impl UnavailableReason {
+    /// Whether an assembly the analyzer did not read could be behind this
+    /// decline, so that building an unbuilt project reference may give the
+    /// name an answer. Nobody has read the missing assembly, so this cannot
+    /// say that it will.
+    fn an_unbuilt_reference_may_be_behind(self) -> bool {
+        match self {
+            UnavailableReason::UnboundName
+            | UnavailableReason::QualifiedAccess
+            | UnavailableReason::ShadowableType
+            | UnavailableReason::Unresolved => true,
+            // The analyzer recorded no resolution here, so nothing ties the
+            // gap to an assembly: it covers a file's own module name, which no
+            // build answers, and also a member access inference never reached
+            // (`(s).Length`), which building may answer. Nothing recorded
+            // tells the two apart, so neither gets the note.
+            UnavailableReason::UntrackedName => false,
+            // Its own sentence already says to build the references.
+            UnavailableReason::ReferencesNotBuilt => false,
+            // Only a project whose references were not resolved gets it, and
+            // the note under it says why.
+            UnavailableReason::ReferencesUnresolved => false,
+            // `in_env` makes it `ReferencesNotBuilt` under this shortfall.
+            UnavailableReason::IncompleteAssemblies => false,
+            // Only a file analysed on its own gets it, and its own sentence
+            // says what the analysis hasn't read.
+            UnavailableReason::OpenedOverUnread => false,
+        }
+    }
+
     /// The one-sentence explanation of this reason (no header, no degraded
     /// note). Kept `&'static str` so it's trivially testable and allocation-free.
     fn sentence(self) -> &'static str {
@@ -248,22 +244,27 @@ impl UnavailableReason {
                  the analyzer doesn't model."
             }
             UnavailableReason::IncompleteAssemblies => {
-                "One of this project's referenced assemblies couldn't be read, so any name that \
-                 resolves into a referenced assembly, or that an `open` after its declaration \
-                 could bring in again, could be shadowed by something in the one \
-                 that's missing — the analyzer declines all of them rather than guess. The \
-                 server log names the DLL."
+                "The analyzer hasn't read everything this project references: a referenced DLL \
+                 or project couldn't be read, or it can't be sure which projects some project \
+                 references, or what one of them contributes (this project's own references \
+                 included). So any name that resolves into a referenced assembly, or that an \
+                 `open` after its declaration could bring in again, could be shadowed by \
+                 something it hasn't read — the analyzer declines all of them rather than \
+                 guess. The server log names each DLL or project in doubt, and why."
             }
-            UnavailableReason::ReferencesNotBuilt => {
-                "A project this one references has no built output where the analyzer looks for \
-                 it, `bin/<configuration>/<target framework>/` beside that project (usually \
-                 because it hasn't been built yet), so any name that resolves into a referenced \
-                 assembly, or that an `open` after its declaration could bring in again, could be \
-                 shadowed by something that project declares — the analyzer declines all of them \
-                 rather than guess. Build the referenced projects. A project that writes its \
-                 output anywhere else (for example through `OutDir`, \
-                 `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts \
-                 layout) is not found there even once it is built."
+            UnavailableReason::ReferencesNotBuilt => concat!(
+                no_built_output_where_looked_for!(),
+                " (usually because it hasn't been built, or not since that edit), so any name that resolves into a \
+                 referenced assembly, or that an `open` after its declaration could bring in \
+                 again, could be shadowed by something that project declares — the analyzer \
+                 declines all of them rather than guess. Build the referenced projects. ",
+                output_elsewhere_is_not_found!()
+            ),
+            UnavailableReason::ReferencesUnresolved => {
+                "The analyzer hasn't read this project's referenced assemblies, so any name that \
+                 one of them could declare, or that an `open` after its declaration could bring \
+                 in again, could be shadowed by something one of them declares — the analyzer \
+                 declines all of them rather than guess."
             }
             UnavailableReason::OpenedOverUnread => {
                 "An `open` after this name's declaration may bring in another of the same name \
@@ -281,33 +282,42 @@ impl UnavailableReason {
     }
 }
 
-/// The note appended in single-file fallback: the file wasn't analysed as part
-/// of an evaluated project, so anything cross-file or cross-assembly is out of
-/// reach regardless of its own resolvability.
+/// The note for a file of a project whose env lacks only the built output of
+/// a project it references, after a reason a missing assembly may be behind.
+/// It says where the output is looked for and that output written elsewhere
+/// is not found, as [`UnavailableReason::ReferencesNotBuilt`] does, so that a
+/// user whose reference is built to another directory is not only told to
+/// build it.
+const UNBUILT_NOTE: &str = concat!(
+    "_",
+    no_built_output_where_looked_for!(),
+    ", so the analyzer hasn't read what that project declares. Building the referenced \
+     projects may give this name an answer. ",
+    output_elsewhere_is_not_found!(),
+    "_"
+);
+
 /// The note for a signature file of an evaluated project: its project is
 /// fine, but the file is analysed on its own all the same.
 const SIGNATURE_NOTE: &str = "_Analyzed without project context: signature files are not yet \
                               analyzed with their project, so cross-file and referenced-assembly \
                               symbols can't be resolved here._";
 
-const DEGRADED_NOTE: &str = "_Analyzed without project context (its `.fsproj` didn't evaluate, or \
-                             the file isn't one of the project's compile items), so cross-file and \
-                             referenced-assembly symbols can't be resolved here._";
+/// The note appended in single-file fallback: the file wasn't analysed as part
+/// of a project, so anything cross-file or cross-assembly is out of reach
+/// regardless of its own resolvability. What stands behind the fallback isn't
+/// known here (no project owns the file, its project didn't evaluate or
+/// doesn't compile it, or the project's files couldn't all be analysed), so the
+/// note claims none of them; what declined a project's analysis is in the
+/// message the server sends about that project (`project_deferral`).
+const DEGRADED_NOTE: &str = "_Analyzed without project context, so cross-file and \
+                             referenced-assembly symbols can't be resolved here. Either the \
+                             analyzer found no project that evaluates and compiles this file, or \
+                             it couldn't analyze the file's project as a whole, which the \
+                             server's message about that project explains._";
 
-/// Classify why go-to-definition finds nothing at `byte` in `file`. `None` when
-/// there *is* something to navigate to (a resolution of a navigable kind) or
-/// when the cursor is on nothing name-like (whitespace, a keyword, punctuation)
-/// — in both cases there is no honest explanation to give. `analysis` is
-/// threaded through unchanged: it reflects *how* `file` was resolved, which the
-/// caller knows and the classifier does not.
-///
-/// `inferred` is the same side-table go-to-definition consults, under the same
-/// precedence: the resolver's answer wins unless it deferred or recorded
-/// nothing, in which case inference's member resolution decides. It must be
-/// passed wherever it exists, or this explains a member-name deferral the
-/// *resolver* left behind while go-to-definition acts on inference's verdict —
-/// two surfaces disagreeing about the same cursor. `None` where there is no
-/// inference to consult (a signature buffer, or the single-file fallback).
+/// Explain why navigation fails at `byte`. Return `None` if no explanation applies,
+/// for example when there is a source location.
 pub fn classify(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -350,11 +360,7 @@ pub fn classify(
     Some(DefinitionUnavailable { reason, analysis })
 }
 
-/// [`classify`] for a signature file, and the range to anchor the explanation
-/// on. The resolver analyses implementation files only, so nothing in a
-/// signature file has a resolution: an identifier under the cursor is an
-/// [`UnavailableReason::UntrackedName`], and anything else has nothing to
-/// explain. `root` is the signature-grammar tree.
+/// Like [`classify`] for a signature file. Also return the span to highlight.
 pub fn classify_signature(
     root: &SyntaxNode,
     byte: usize,
@@ -379,15 +385,8 @@ fn effective_resolution(
     served_resolution_with_range(file, inferred, byte).map(|(_, res)| res)
 }
 
-/// Where to anchor the explanation tooltip: the occurrence range the verdict in
-/// force came from, else the identifier token's range. `Some` whenever
-/// [`classify`] returns `Some` (a resolution carries a range; an
-/// [`UnavailableReason::UntrackedName`] came from an identifier token).
-///
-/// Takes `inferred` for the same reason [`classify`] does: when inference's
-/// member resolution is the verdict, its *member* range is what the tooltip
-/// covers — the resolver's range at that cursor is a different span (often the
-/// whole dotted path), or absent entirely.
+/// Use the range of the selected name, falling back to the identifier token when
+/// needed.
 pub fn explanation_range(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -410,6 +409,16 @@ fn identifier_token_range(root: &SyntaxNode, byte: usize) -> Option<TextRange> {
     root.token_at_offset(offset)
         .find(|token| token.kind() == SyntaxKind::IDENT_TOK)
         .map(|token| token.fcs_range())
+}
+
+impl DefinitionUnavailable {
+    /// Return the explanation from [`Self::explain`] without the heading.
+    pub fn explain_without_heading(&self) -> String {
+        let body = self.explain();
+        body.strip_prefix("**No definition available**\n\n")
+            .expect("an explanation starts with its heading")
+            .to_string()
+    }
 }
 
 #[cfg(test)]
@@ -653,13 +662,14 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::ReferencesUnresolved,
             UnavailableReason::OpenedOverUnread,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
@@ -670,6 +680,7 @@ mod tests {
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::ReferencesUnresolved
             | UnavailableReason::OpenedOverUnread
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
@@ -687,15 +698,21 @@ mod tests {
 
     /// The env's shortfall changes these explanations and no other: a file
     /// analysed alone blames the `open` after the declaration, an
-    /// incomplete env that lacks only unbuilt project references says so,
-    /// and a file of a project whose references were not resolved says why,
-    /// whatever the reason.
+    /// incomplete env that lacks only unbuilt project references says so, a
+    /// reason a missing assembly may be behind notes that building may answer
+    /// there, and a file of a project whose references were not resolved says
+    /// why, whatever the reason.
     #[test]
-    fn only_an_incomplete_env_short_of_a_build_is_explained_as_unbuilt() {
-        let analyses = [Analysis::Project, Analysis::SingleFile, Analysis::Signature]
-            .into_iter()
-            .chain(declined_shortfalls().map(Analysis::WithoutReferences))
-            .collect::<Vec<_>>();
+    fn the_shortfall_changes_only_the_explanations_it_bears_on() {
+        let analyses = [
+            Analysis::Project,
+            Analysis::WithoutBuiltReferences,
+            Analysis::SingleFile,
+            Analysis::Signature,
+        ]
+        .into_iter()
+        .chain(declined_shortfalls().map(Analysis::WithoutReferences))
+        .collect::<Vec<_>>();
         for reason in REASONS {
             for analysis in analyses.iter().copied() {
                 for shortfall in [
@@ -716,12 +733,24 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::Declined(_)),
+                        ) => UnavailableReason::ReferencesUnresolved,
                         _ => reason,
                     };
-                    let want_analysis = match (analysis, shortfall) {
-                        (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+                    let want_analysis = match (reason, analysis, shortfall) {
+                        (_, Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                             Analysis::WithoutReferences(declined)
                         }
+                        (
+                            UnavailableReason::UnboundName
+                            | UnavailableReason::QualifiedAccess
+                            | UnavailableReason::ShadowableType
+                            | UnavailableReason::Unresolved,
+                            Analysis::Project,
+                            Some(ReferenceShortfall::NotBuilt),
+                        ) => Analysis::WithoutBuiltReferences,
                         _ => analysis,
                     };
                     assert_eq!(
@@ -833,6 +862,81 @@ mod tests {
         }
     }
 
+    /// In a project whose env lacks only unbuilt project references, every
+    /// reason a missing assembly may be behind keeps its own sentence and is
+    /// followed by a note that building the references may answer, hedged,
+    /// since nobody has read the missing assembly. An unreadable reference's
+    /// decline says so in its own sentence, with no second note; and an
+    /// identifier the analyzer recorded nothing for gets none, as does a
+    /// file analysed alone's decline over an `open`, whose own sentence says
+    /// what the analysis hasn't read.
+    #[test]
+    fn a_decline_an_unbuilt_reference_may_be_behind_says_to_build_it() {
+        for reason in REASONS {
+            let body = DefinitionUnavailable {
+                reason,
+                analysis: Analysis::Project,
+            }
+            .in_env(Some(ReferenceShortfall::NotBuilt))
+            .explain();
+            let note = body.contains(UNBUILT_NOTE);
+            match reason {
+                UnavailableReason::UnboundName
+                | UnavailableReason::QualifiedAccess
+                | UnavailableReason::ShadowableType
+                | UnavailableReason::Unresolved => {
+                    assert_eq!(
+                        body,
+                        format!(
+                            "**No definition available**\n\n{}\n\n{UNBUILT_NOTE}",
+                            reason.sentence()
+                        ),
+                        "{reason:?}"
+                    );
+                    assert!(note);
+                }
+                UnavailableReason::IncompleteAssemblies | UnavailableReason::ReferencesNotBuilt => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(
+                        body.ends_with(UnavailableReason::ReferencesNotBuilt.sentence()),
+                        "{reason:?}: {body}"
+                    );
+                }
+                UnavailableReason::OpenedOverUnread
+                | UnavailableReason::UntrackedName
+                | UnavailableReason::ReferencesUnresolved => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(!body.contains("uild"), "{reason:?}: {body}");
+                }
+            }
+        }
+        assert!(UNBUILT_NOTE.contains("no built output"));
+        assert!(UNBUILT_NOTE.contains("saved with other contents since that output was built"));
+        assert!(
+            UnavailableReason::ReferencesNotBuilt
+                .sentence()
+                .contains("saved with other contents since that output was built")
+        );
+        assert!(UNBUILT_NOTE.contains("`bin/<configuration>/<target framework>/`"));
+        assert!(UNBUILT_NOTE.contains("is not found there even once it is built"));
+        assert!(UNBUILT_NOTE.contains("Building the referenced projects may"));
+        assert!(!UNBUILT_NOTE.contains("will"));
+        // Every other shortfall leaves a qualified access without the note.
+        for shortfall in [
+            None,
+            Some(ReferenceShortfall::Unread),
+            Some(ReferenceShortfall::UnreadAndNotBuilt),
+        ] {
+            let body = DefinitionUnavailable {
+                reason: UnavailableReason::QualifiedAccess,
+                analysis: Analysis::Project,
+            }
+            .in_env(shortfall)
+            .explain();
+            assert!(!body.contains(UNBUILT_NOTE), "{shortfall:?}: {body}");
+        }
+    }
+
     /// The unbuilt explanation names the remedy and where the output is
     /// looked for, says that output written elsewhere is not found there, and
     /// does not say a reference could not be read, which is the other cause's
@@ -861,6 +965,64 @@ mod tests {
         assert!(!unbuilt.contains("couldn't be read"), "{unbuilt}");
         let unread = UnavailableReason::IncompleteAssemblies.sentence();
         assert!(unread.contains("couldn't be read"), "{unread}");
+        // The log line it points at names a DLL, a project reference that
+        // couldn't be read, or a project whose own references are in doubt
+        // (the entry among them), so the sentence promises none alone.
+        assert!(
+            unread.contains("server log names each DLL or project in doubt, and why")
+                && unread.contains("can't be sure which projects some project references")
+                && unread.contains("this project's own references included"),
+            "{unread}"
+        );
+    }
+
+    /// Only an explanation of an env that some reference left incomplete
+    /// points at the server log, where the reference is named
+    /// (`semantic::report_reference_shortfall`, and the DLL lines beside it):
+    /// in a project whose references were not resolved, there is no
+    /// reference to name, so no reason, under no analysis, points there, and
+    /// the note says why the references weren't resolved.
+    #[test]
+    fn a_project_whose_references_were_not_resolved_is_not_pointed_at_the_log() {
+        let analyses = [
+            Analysis::Project,
+            Analysis::WithoutBuiltReferences,
+            Analysis::SingleFile,
+            Analysis::Signature,
+        ];
+        for reason in REASONS {
+            for declined in declined_shortfalls() {
+                for analysis in analyses {
+                    let explained = DefinitionUnavailable { reason, analysis }
+                        .in_env(Some(ReferenceShortfall::Declined(declined)));
+                    let body = explained.explain();
+                    assert!(
+                        !body.contains("log"),
+                        "{reason:?} {analysis:?} {declined:?}: {body}"
+                    );
+                    if analysis == Analysis::Project {
+                        assert!(
+                            body.ends_with(&unresolved_references_note(declined)),
+                            "{reason:?} {declined:?}: {body}"
+                        );
+                    }
+                }
+            }
+        }
+        // Under the shortfalls whose references are named, the unread
+        // reference's explanation keeps its pointer.
+        for shortfall in [
+            ReferenceShortfall::Unread,
+            ReferenceShortfall::UnreadAndNotBuilt,
+        ] {
+            let body = DefinitionUnavailable {
+                reason: UnavailableReason::IncompleteAssemblies,
+                analysis: Analysis::Project,
+            }
+            .in_env(Some(shortfall))
+            .explain();
+            assert!(body.contains("server log names"), "{shortfall:?}: {body}");
+        }
     }
 
     /// A shadowable type's decline names every source a competing type may

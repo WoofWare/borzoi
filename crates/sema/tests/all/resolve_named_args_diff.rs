@@ -63,6 +63,9 @@ const CALLS: &[&str] = &[
     "    (new T(«a» = ‹a›)).I(‹a›)\n",
     // Methods in referenced assemblies.
     "    let count = ‹a›\n    System.String('x', «count» = ‹count›).Length\n",
+    // Another operator than `=` names nothing, whatever its operands.
+    "    T.S(‹a› + ‹a›)\n",
+    "    T.S(a = ‹a› + ‹a›)\n",
     // An equality under an operator is never an argument list's element.
     "    g (true && (‹a› = ‹a›))\n",
 ];

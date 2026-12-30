@@ -1,38 +1,24 @@
-//! The whole-DLL projection skip gate.
+//! Check which DLLs in a local package cache the language server would
+//! skip entirely. If a whole assembly is missing, it could contain a type
+//! or an implicit open that changes how a name resolves elsewhere.
 //!
-//! The LSP's per-DLL degradation (`enumerate_dll_type_defs`) skips an assembly
-//! entirely when the file cannot be read, the PE/metadata cannot be parsed, the
-//! type-def walk errors, or the reader panics. A skipped assembly is the *worst*
-//! grade of uncertainty the resolver has to model: with a whole assembly's types
-//! missing, no reading into any *other* assembly is provably unshadowed, because
-//! the missing one could declare a colliding type or an assembly-level
-//! `[<AutoOpen>]`. Every finer degradation — a dropped type, an unreadable
-//! `AutoOpen` list — is namespace- or feature-scoped by comparison.
+//! The test reads each file, parses it and enumerates its types. Every
+//! assembly skipped at one of those steps needs a named exemption. Check
+//! the contents of each file regardless of its path. For example, a DLL
+//! directly under `lib/` can be a valid reference even without a target
+//! framework directory.
 //!
-//! So this sweep gates the rate: run the LSP's exact pipeline
-//! (read → [`Ecma335Assembly::parse`] →
-//! [`EcmaView::enumerate_type_defs_with_skips`], each panic-safe) over a real
-//! population and fail on any whole-assembly loss whose cause is not on the
-//! short, named [`EXEMPT`] list.
+//! These tests are ignored by default. To run them locally, point
+//! `BORZOI_DLL_SWEEP_ROOT` at a populated package cache.
 //!
-//! **The population is not filtered by path.** The tempting filter — "only gate
-//! the files NuGet could select as compile assets" — means reimplementing the
-//! content model (`borzoi_nuget::assets`) here, and a hand-rolled approximation
-//! is wrong in *both* directions: it admits `tools/…/lib/win32/Foo.dll` and
-//! rejects the valid pre-TFM flat `lib/Foo.dll`. Since a misclassification in
-//! the rejecting direction silently hides exactly the regression this exists to
-//! catch, the sweep looks at every assembly it can find and justifies each loss
-//! individually instead. An [`Exemption`] identifies what it excuses by the
-//! file's **bytes** — no path is consulted anywhere in a verdict, so no cache
-//! layout, sweep root, symlink or basename collision can perturb one.
-//!
-//! `#[ignore]`d and env-driven: it needs a populated package cache, not a
-//! fixture, so it is a local ratchet in the mould of `resolve_real_project_diff`
-//! rather than a CI job.
+//! ```text
+//! BORZOI_DLL_SWEEP_ROOT="$HOME/.nuget/packages" cargo test -p borzoi-assembly --test all projection_skip_sweep:: -- --ignored
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use borzoi_assembly::test_support::{parse_charged_bytes, parse_copy_budget};
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_oracle_harness::panic_silence::catch_unwind_silent;
 use sha1::{Digest, Sha1};
@@ -191,6 +177,11 @@ enum Outcome {
         /// Whether the assembly-level `[<AutoOpen>]` list could not be read.
         /// Global uncertainty, but it does not cost the assembly's types.
         auto_opens_unreadable: bool,
+        /// The file's length, and what its parse copied or decoded out of
+        /// the heaps and resources: the census behind the parse's copy
+        /// budget (`borzoi_assembly::test_support::parse_copy_budget`).
+        file_len: usize,
+        charged: usize,
     },
     /// Skipped whole. `error` is the refusal's `Display` *alone* — not a
     /// message the sweep composed around it — because [`Outcome::exemption`]
@@ -265,6 +256,7 @@ fn probe_assembly(path: &Path) -> Outcome {
         Ok(Err(e)) => return skipped(Stage::Parse, e.to_string()),
         Ok(Ok(view)) => view,
     };
+    let charged = parse_charged_bytes(&parsed);
     match catch_unwind_silent(|| parsed.enumerate_type_defs_with_skips()) {
         Err(_) => skipped(Stage::Enumerate, "reader panicked".to_owned()),
         Ok(Err(e)) => skipped(Stage::Enumerate, e.to_string()),
@@ -274,6 +266,8 @@ fn probe_assembly(path: &Path) -> Outcome {
                 catch_unwind_silent(|| parsed.assembly_auto_opens()),
                 Ok(Ok(_))
             ),
+            file_len: bytes.len(),
+            charged,
         },
     }
 }
@@ -527,6 +521,44 @@ fn report(results: &[(PathBuf, Outcome)], projected: usize) {
     }
     for (why, count) in &exempted {
         eprintln!("[skip-sweep] exempt: {count} × {why}");
+    }
+    report_copy_census(results.iter().filter_map(|(path, o)| match o {
+        Outcome::Projected {
+            file_len, charged, ..
+        } => Some((path.as_path(), *file_len, *charged)),
+        Outcome::Skipped { .. } => None,
+    }));
+}
+
+/// The parse copy budget's census: of the files given with their lengths and
+/// what their parses charged, the one that came nearest the budget, and the
+/// one that charged the most per byte of file.
+pub(crate) fn report_copy_census<'p>(files: impl Iterator<Item = (&'p Path, usize, usize)>) {
+    let mut nearest: Option<(f64, &Path, usize, usize)> = None;
+    let mut densest: Option<(f64, &Path, usize, usize)> = None;
+    for (path, len, charged) in files {
+        let share = charged as f64 / parse_copy_budget(len) as f64;
+        let per_byte = charged as f64 / len.max(1) as f64;
+        if nearest.is_none_or(|(s, ..)| share > s) {
+            nearest = Some((share, path, len, charged));
+        }
+        if densest.is_none_or(|(d, ..)| per_byte > d) {
+            densest = Some((per_byte, path, len, charged));
+        }
+    }
+    if let (Some(n), Some(d)) = (nearest, densest) {
+        eprintln!(
+            "[copy-census] nearest the budget: {:.4} of it, {} ({} bytes, {} charged); \
+             most per byte: {:.3}, {} ({} bytes, {} charged)",
+            n.0,
+            n.1.display(),
+            n.2,
+            n.3,
+            d.0,
+            d.1.display(),
+            d.2,
+            d.3,
+        );
     }
 }
 

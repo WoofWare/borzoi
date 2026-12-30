@@ -1,51 +1,13 @@
-//! `workspace/diagnostic` — pull-model project-wide diagnostics.
+//! Find F# projects under the client's workspace folders and report diagnostics for
+//! the projects and their source files. Read edits from open buffers before falling
+//! back to disk.
 //!
-//! The headline agent query: "did my change break anything *anywhere*?" Walks
-//! the client's workspace roots for `.fsproj` files, enumerates each project's
-//! `<Compile>` list, and returns one `Full` report per file — the project-wide
-//! analogue of `textDocument/diagnostic`, reusing the same single computation
-//! (`crate::server::grouped_for_uri`) and the same overlay-then-disk read.
+//! For example, `App.fsproj` might compile `../Shared/Types.fs`. Finding the file
+//! through the project lets us consider the project's preprocessor symbols even
+//! though the project is outside the file's parent directories.
 //!
-//! Like the document pull, each file's report carries that file's **own**
-//! diagnostics; cross-file `#line` relocation stays with the push path (a
-//! generated file's relocated diagnostics are not re-attributed here). See
-//! `docs/completed/pull-diagnostics-plan.md`.
-//!
-//! Because the sweep reads each file out of a project it has just evaluated,
-//! it knows the owner of a file *linked from outside its ancestor chain*
-//! (`<Compile Include="../Shared/Foo.fs">`), which the per-file ancestor walk
-//! cannot place. That project is threaded to `diagnose_file`, so such a file
-//! is diagnosed under the linking project's `DefineConstants` instead of the
-//! implicit symbol set — see `Workspace::symbols_for_linked` for the
-//! precedence and the trustworthiness gate, and
-//! `docs/workspace-index-plan.md` for why this is the sweep-local fix rather
-//! than a workspace-wide ownership index.
-//!
-//! # Stepping
-//!
-//! The sweep's cost is proportional to everything under the client's roots,
-//! which the server does not choose: a root one directory too high has meant
-//! fourteen thousand projects and a quarter of an hour. So the sweep is a
-//! [`Sweep`] value advanced one unit at a time by [`Sweep::step`] — one
-//! directory read, one project evaluated, or one file diagnosed — and the
-//! dispatch loop (`crate::server::run_inbox`) looks at its inbox between
-//! units. An interactive request waits for at most one unit, a
-//! `$/cancelRequest` or a newer sweep ends this one, and a hang-up or `exit`
-//! abandons it. Nothing bounds the sweep's *total* run time; what is bounded is
-//! how long it can hold anything else up.
-//!
-//! **What a report means when other messages interleave.** Which files are
-//! reported, and which project each linked file is diagnosed under, come from
-//! one generation of the project evaluations: a structural change mid-sweep
-//! (one that invalidates them) starts the sweep over. Each item is computed
-//! against the state at the moment its file is diagnosed, which is never
-//! earlier than the request's arrival. An edit landing mid-sweep can
-//! therefore stale an item already computed, exactly as an edit landing just
-//! after a monolithic sweep's reply would; the convergence mechanism is the
-//! same in both cases: the per-item `result_id` (the next pull compares it
-//! against the current input) and the `workspace/diagnostic/refresh` a watched
-//! change owes, which the loop holds until this sweep has replied so that it
-//! cannot overtake the report it invalidates.
+//! Each report contains that document's own diagnostics. See [`crate::pull`] for how
+//! `#line` affects the result.
 
 use crate::observed::Unobserved;
 use std::collections::{HashMap, HashSet};
@@ -63,18 +25,8 @@ use crate::pull::{workspace_entry, workspace_unchanged};
 use crate::server::State;
 use crate::workspace::{ProjectsGeneration, ShownBuffers};
 
-/// A `workspace/diagnostic` sweep in progress. Enumerates every `.fsproj`
-/// under the client's workspace roots plus the source files in their
-/// `<Compile>` lists, and ends with one report per file (including clean ones,
-/// so the client can clear stale diagnostics). A source file whose
-/// `(source, symbols, lang)` still matches the client's `previous_result_ids`
-/// entry comes back as `Unchanged`, skipping the lex/parse — the project-wide
-/// payoff of `result_id` caching. With no roots configured (an unusual client,
-/// or pre-`initialize`) the report is empty.
-///
-/// Holds paths and accumulated results only, never a borrow of [`State`], so
-/// the state may change between steps (see the module docs for what that
-/// means for the report).
+/// One workspace diagnostic request in progress. Repeatedly call [`Self::step`] until
+/// it returns [`Step::Done`].
 pub struct Sweep {
     /// What the client last received for each URI, so unchanged files can
     /// answer `Unchanged` rather than being re-lexed.
@@ -131,8 +83,8 @@ pub enum Step {
 }
 
 impl Sweep {
-    /// Start a sweep over the roots `state` holds now; a root change later in
-    /// the sweep does not move it.
+    /// Start with the workspace roots in `state` and the result IDs already held by
+    /// the client.
     pub fn new(state: &State, params: WorkspaceDiagnosticParams) -> Self {
         Self::start(
             state,
@@ -156,14 +108,9 @@ impl Sweep {
         }
     }
 
-    /// Do one unit of work: read one directory, evaluate one project, or
-    /// diagnose one file. A step that finds its pass exhausted does only the
-    /// in-memory hand-off to the next pass, and one that finds the project
-    /// evaluations invalidated since the sweep began only starts it over.
-    ///
-    /// Starting over has no bound of its own: a client that keeps reporting
-    /// structural changes keeps the sweep from finishing, exactly as it would
-    /// keep a client that re-pulls on every refresh from settling.
+    /// Read one directory, evaluate one project, diagnose one file or move to the
+    /// next phase. If project evaluations have changed, restart the search. Continual
+    /// changes can keep it from finishing.
     pub fn step(self, state: &mut State) -> Step {
         if state.workspace.projects_generation() != self.generation {
             return Step::Pending(Sweep::start(state, self.previous));
@@ -945,6 +892,8 @@ mod tests {
     mod reference {
         use super::*;
 
+        /// Run the sweep to completion. Use [`Sweep`] to handle other requests
+        /// between steps.
         pub fn handle(
             state: &mut State,
             params: WorkspaceDiagnosticParams,
@@ -1225,7 +1174,7 @@ mod tests {
             write_tree(&root, &after);
             let changed = root.join("P.fsproj");
             state.begin_generation();
-            state.apply_watched_changes(state.workspace.watch_event(), &[lsp_types::FileEvent {
+            state.apply_watched_changes(state.workspace.watch_event(&state.docs), &[lsp_types::FileEvent {
                 uri: <lsp_types::Uri as crate::uri::UriExt>::from_file_path(&changed).unwrap(),
                 typ: lsp_types::FileChangeType::CHANGED,
             }]);

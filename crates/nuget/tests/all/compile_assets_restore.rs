@@ -1,23 +1,15 @@
-//! End-to-end pin: compile-asset selection vs a **real `dotnet restore`**.
+//! Check our compile assets against the `compile` section of
+//! `project.assets.json` written by `dotnet restore`.
 //!
-//! `compile_assets_diff.rs` diffs us against NuGet's content model, but it
-//! reaches that model through an oracle op *we* wrote — so it pins our
-//! implementation of `LockFileUtils`' compile rules against our *reading* of
-//! them (ref-over-lib precedence, the `<references>` filter, `_._`), not
-//! against restore itself. If that reading were wrong, both sides would be
-//! wrong together and agree.
+//! The test in `compile_assets_diff.rs` uses our own wrapper around the
+//! NuGet content model. If both implementations misunderstood a rule,
+//! such as when `ref/` takes precedence over `lib/`, they could agree
+//! on the wrong answer.
 //!
-//! This closes the loop. Each fixture package is laid out in a private global
-//! packages folder — the same on-disk shape [`list_package_files`] reads — and
-//! a real `dotnet restore` is run against it, offline, with no feed at all
-//! (restore consults the global packages folder first, so a committed package
-//! there needs no source). The `compile` section restore writes into
-//! `project.assets.json` is the ground truth, and it is exactly what the LSP
-//! will consume.
-//!
-//! Every fixture must stay *compatible* with every project framework here:
-//! a package with no compatible asset at all is NU1202, which fails the whole
-//! restore. Hence the `netstandard2.0` floor in most layouts.
+//! Here, we install each fixture into a private global packages folder
+//! and run restore offline. Every fixture must be compatible with every
+//! target framework in the test or restore fails with NU1202. That's why
+//! most packages include a `netstandard2.0` folder.
 
 use std::collections::BTreeMap;
 use std::path::Path;

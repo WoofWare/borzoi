@@ -138,6 +138,21 @@ impl Server {
         R::Params: serde::Serialize,
         R::Result: serde::de::DeserializeOwned,
     {
+        self.request_or_error::<R>(params)
+            .unwrap_or_else(|error| panic!("expected Ok response, got error: {error:?}"))
+    }
+
+    /// [`Self::request`], returning the error the server answered with
+    /// rather than panicking on it.
+    fn request_or_error<R>(
+        &mut self,
+        params: R::Params,
+    ) -> Result<R::Result, lsp_server::ResponseError>
+    where
+        R: RequestTrait,
+        R::Params: serde::Serialize,
+        R::Result: serde::de::DeserializeOwned,
+    {
         let id = self.fresh_id();
         let req = Request {
             id: id.clone(),
@@ -159,9 +174,8 @@ impl Server {
                 response_result,
             }) => {
                 assert_eq!(rid, id, "response id mismatched the request");
-                let value = response_result
-                    .unwrap_or_else(|error| panic!("expected Ok response, got error: {error:?}"));
-                serde_json::from_value(value).expect("deserialise result")
+                response_result
+                    .map(|value| serde_json::from_value(value).expect("deserialise result"))
             }
             other => panic!("expected Response, got {other:?}"),
         }
@@ -919,11 +933,11 @@ fn hover_round_trip() {
 
 // ---- D5 soundness pin ----
 
-/// A file with only an unresolvable name. The handlers that *navigate* or
-/// *fabricate* a result must still answer `null`/empty rather than guess — D5:
-/// pre-Phase-3 we can't resolve `nowhere`, so we don't send the cursor anywhere.
-/// Hover is the one exception: it now *explains* why definition is unavailable
-/// (it doesn't claim what `nowhere` is), which is honest, not a guess.
+/// A file with only an unresolvable name, which no handler guesses at — D5:
+/// we can't resolve `nowhere`, so we don't send the cursor anywhere.
+/// Definition answers `null` and documentSymbol an empty outline; hover
+/// *explains* why definition is unavailable (it doesn't claim what `nowhere`
+/// is), and find-references refuses with hover's reason.
 #[test]
 fn unresolvable_cursor_yields_null_for_navigating_handlers() {
     let uri = Uri::parse("inmemory:///A.fs").unwrap();
@@ -940,26 +954,28 @@ fn unresolvable_cursor_yields_null_for_navigating_handlers() {
 
     // Hover — no longer null: it explains *why* go-to-definition finds nothing,
     // without fabricating what the symbol is.
-    let hover = server
+    let hover: Hover = server
         .request::<HoverRequest>(HoverParams {
             text_document_position_params: doc_position_params(&uri, 0, 9),
             work_done_progress_params: WorkDoneProgressParams::default(),
         })
         .expect("hover explains the unresolved name rather than returning null");
-    match hover.contents {
+    let explanation = match hover.contents {
         HoverContents::Markup(m) => {
             assert!(
                 m.value.starts_with("**No definition available**"),
                 "got {:?}",
                 m.value
             );
+            m.value
         }
         other => panic!("expected markup contents, got {other:?}"),
-    }
+    };
 
-    // References — empty list, not null, so the client clears its panel.
-    let refs: Vec<Location> = server
-        .request::<References>(ReferenceParams {
+    // References — refused, not an empty list, which would read as "no
+    // uses": the error says why, in hover's words.
+    let refused = server
+        .request_or_error::<References>(ReferenceParams {
             text_document_position: doc_position_params(&uri, 0, 9),
             work_done_progress_params: WorkDoneProgressParams::default(),
             partial_result_params: PartialResultParams::default(),
@@ -967,8 +983,19 @@ fn unresolvable_cursor_yields_null_for_navigating_handlers() {
                 include_declaration: true,
             },
         })
-        .expect("references returns Some(empty), never None");
-    assert!(refs.is_empty(), "references should be empty, got {refs:?}");
+        .expect_err("references refuses a name it cannot identify");
+    assert_eq!(
+        refused.code,
+        lsp_server::ErrorCode::RequestFailed as i32,
+        "{refused:?}"
+    );
+    let reason = explanation
+        .strip_prefix("**No definition available**\n\n")
+        .expect("hover's explanation has its heading");
+    assert_eq!(
+        refused.message,
+        format!("{}\n\n{reason}", borzoi::handlers::references::UNIDENTIFIED)
+    );
 
     // documentSymbol — the document still has *one* binding (`_`) that
     // would resolve, but `_` is a wildcard, not exported. The outline is

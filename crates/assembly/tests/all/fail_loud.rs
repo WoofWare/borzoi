@@ -1,43 +1,13 @@
-//! Phase 7 — fail-loud robustness harness.
+//! Check how the assembly reader handles damaged input. Try changing single
+//! bytes and truncating files, and check real assemblies too.
 //!
-//! The importer fails *loud*: it never silently substitutes a fallback for
-//! content it doesn't understand. This
-//! file pins that as an executable invariant against adversarial input —
-//! single-byte mutations of a valid DLL, truncated prefixes, and a curated
-//! corpus of real assemblies.
+//! Parsing the file can succeed before the reader has decoded its signatures.
+//! Each test therefore queries the resulting view and walks its declarations.
+//! An error at either stage must produce a nonempty diagnostic.
 //!
-//! ## The fail-loud totality contract
-//!
-//! [`Ecma335Assembly::parse`] is deliberately *shallow*: it parses the
-//! PE/metadata image and projects only the manifest identity, deferring all
-//! signature/type/constraint decoding to the [`EcmaView`] walk accessors. That
-//! keeps opening an assembly cheap — we never force a full metadata projection
-//! of, say, `System.Private.CoreLib` just to read its identity.
-//!
-//! So for *any* input bytes, `parse` *followed by walking the view* must reach
-//! exactly one of:
-//!
-//! 1. `Ok(view)` whose walk also succeeds — the view is *self-consistent*:
-//!    every [`EcmaView`] accessor returns `Ok` and the whole entity tree is
-//!    walkable without panicking.
-//! 2. A loud, well-formed [`ImportError`]: `format!("{e}")` neither panics nor
-//!    is empty (the diagnostic the LSP surfaces). It may surface from `parse`
-//!    itself *or*, because decoding is lazy, from a walk accessor
-//!    (`enumerate_type_defs` / `fsharp_resources`). A loud `Err` at walk time
-//!    is the *same* fail-loud outcome as one from `parse`, merely deferred —
-//!    not a contract violation.
-//! 3. A panic *during parse* — an **acceptable loud failure**. The in-crate
-//!    ECMA-335 reader bailing on corrupt bytes is a crash, not silent
-//!    corruption (gospel P5: a clear crash beats a quiet wrong answer). We
-//!    deliberately do **not** wrap `parse` in `catch_unwind` for production;
-//!    this harness catches the panic only to keep the test process alive and
-//!    to record the offending byte.
-//!
-//! The contract *forbids*: a hang, a process abort, or outcome (1) followed by
-//! a **panic** while consuming the view. A walk accessor that *panics* — as
-//! opposed to returning a loud `Err` — is deferred corruption that only
-//! detonates downstream, and stays forbidden: phase 2 of [`probe`] is left
-//! un-`catch_unwind`-wrapped so such a panic is a hard test failure.
+//! The test catches panics during the initial parse so it can record the
+//! offending input. Once parsing succeeds, a panic while reading the view
+//! fails the test. A hang or process abort always fails the test.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -255,6 +225,13 @@ fn probe_pdb_blob(blob: &[u8]) -> Outcome {
             }
         }
         match pdb.document_embedded_source(rid) {
+            Ok(_) => {}
+            Err(e) => {
+                loud_pdb_err(&e);
+                saw_err = true;
+            }
+        }
+        match pdb.document_checksum(rid) {
             Ok(_) => {}
             Err(e) => {
                 loud_pdb_err(&e);

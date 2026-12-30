@@ -266,7 +266,6 @@ tests/fsharp/core/members/basics/test.fs	range-divergent
 tests/fsharp/core/members/console/console2.fs	both-reject divergent 5/5/7 at:module[0]/Expr@22
 tests/fsharp/core/nested/test.fsx	range-divergent
 tests/fsharp/core/printing/test.fsx	range-divergent
-tests/fsharp/core/quotes/test.fsx	we-reject-fcs-accepts outside-damage 965/965/967
 tests/fsharp/core/recordResolution/test.fsx	we-reject-fcs-accepts divergent 34/40/42 at:module[0]/Types@989,module[0]/Types@1013,module[0]/Types@1037,module[0]/Types@1060,module[0]/Let@1096,module[0]/Let@1118,module[0]/nested@927/Types@989,module[0]/nested@927/Types@1013,+4#e82d19e6
 tests/fsharp/core/unicode/kanji-unicode-utf16.fs	non-utf8
 tests/fsharp/core/unicode/kanji-unicode-utf7-codepage-65000.fs	both-reject outside-damage 1/1/3

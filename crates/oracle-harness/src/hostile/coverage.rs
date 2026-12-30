@@ -1,30 +1,21 @@
-//! Every generator in the workspace draws hostile values, or says why not.
+//! Register tests that generate inputs and check their coverage.
 //!
-//! [`BOUNDARIES`] is one table of every generative differential and
-//! perturbation sweep under `crates/`: a row per source file, saying which
-//! censuses the file runs and the kinds each draws, or the reason no hostile
-//! kind applies to it. [`check`] holds the table to the source:
+//! Add a row to `boundaries.tsv` for each file under `crates/` that runs
+//! a generative differential or a perturbation sweep. For example, if a
+//! test called `demo` varies file names and working directories, put
+//! `draws` in the status column and `demo=name+cwd` in the last column.
+//! The test then calls `open(file!(), "demo", &[])` to start its census.
+//! If none of the input kinds apply, use `not-applicable` and explain why.
 //!
-//! - a file that [`scan`] finds to be a generator and that has no row fails,
-//!   so a new generator cannot be added without the decision being made;
-//! - a row that says a file draws must be true of the file (it uses this
-//!   module and names each census), and each census must have its pinned
-//!   manifest, covering exactly the dimensions of the kinds declared;
-//! - a row that says no kind applies must not sit on a file that draws.
+//! [`check`] compares the table with the source files. Every generator
+//! identified by [`scan`] needs a row. A file that declares a census must
+//! use this library, mention the census by name and have a manifest with
+//! keys for exactly the declared dimensions and the ordinary cases.
 //!
-//! A harness opens its census through the table ([`open`]), so what it owes
-//! is what the table says and nothing it could quietly narrow.
-//!
-//! # What counts as a generator
-//!
-//! [`scan`] reads each file's tokens (with rustc's lexer, so a word in a
-//! comment or a string is not a marker) and takes a file for a generator on
-//! any of: a proptest strategy or runner; one of the workspace's hand-rolled
-//! random number generators; one of the shared perturbation engines; this
-//! module; or a file name that says so (`_grid`, `_sweep`, `_generative`
-//! and the like). A grid built from nested loops over tables has no marker
-//! but its name, and can be given a row by hand: a row needs only that its
-//! file exists.
+//! [`scan`] looks for proptest, known random number generators, shared
+//! perturbation code, `hostile::` and file names such as `*_grid.rs` or
+//! `*_sweep.rs`. A test that loops over tables can escape detection.
+//! Include its row even if the scan doesn't find it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -36,14 +27,14 @@ use super::census::{Census, Declared};
 use super::{Dimension, Kind};
 use crate::manifest::{self, Manifest};
 
-/// The table, as checked in.
+/// The contents of the checked-in `boundaries.tsv`.
 pub const BOUNDARIES: &str = include_str!("boundaries.tsv");
 
-/// How many rows may be [`Status::Pending`], per level: the harnesses that
-/// predate the library. `pending` is their status alone, so a new generator
-/// cannot take it: a row added as pending exceeds the ceiling. Lower each
-/// number as its level's retrofit decides rows.
-pub const PENDING_BACKLOG: &[(u8, usize)] = &[(2, 81), (3, 234)];
+/// Maximum number of [`Status::Pending`] rows at each stage of the plan.
+/// Reserve these rows for existing tests and lower the limits as you
+/// classify them. New generators must declare their inputs or explain why
+/// no kind applies.
+pub const PENDING_BACKLOG: &[(u8, usize)] = &[(2, 81), (3, 223)];
 
 /// The library's own sources, which [`scan`] passes over.
 const LIBRARY: &str = "crates/oracle-harness/src/hostile/";
@@ -57,41 +48,45 @@ pub fn workspace() -> PathBuf {
         .to_owned()
 }
 
-/// What a row says of its file.
+/// How a source file uses the hostile input library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// Not yet decided: the file predates the library, and the retrofit of
-    /// this level (of the library's plan) will decide it.
+    /// An existing test still needs a decision about which inputs apply.
     Pending {
-        /// The level.
+        /// The stage of the plan that covers this file.
         level: u8,
     },
-    /// No hostile kind applies, for this reason.
+    /// None of the library's input kinds applies to this file.
     NotApplicable {
-        /// The reason.
+        /// Why these inputs don't apply.
         reason: String,
     },
     /// The file runs these censuses.
     Draws(Vec<Declared>),
 }
 
-/// One row: a source file, relative to the workspace, and its status.
+/// One row of `boundaries.tsv`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Boundary {
-    /// The file.
+    /// Source path relative to the workspace.
     pub path: String,
-    /// Its status.
+    /// The coverage decision for this file.
     pub status: Status,
 }
 
-/// Read a table: one row per line, `path<TAB>status<TAB>detail`, sorted by
-/// path, with `#` comment lines. The statuses are `pending` (detail: the
-/// level), `not-applicable` (detail: the reason) and `draws` (detail:
-/// `census=kind+kind;census=kind`).
+/// Reads tab-separated rows in ascending order by source path. Each path
+/// can appear only once. Empty lines and lines starting with `#` are ignored.
+///
+/// After the path, supply a status and one more column.
+///
+/// - `draws` lists censuses and their input kinds, for example
+///   `files=name+fs;requests=wire`.
+/// - `not-applicable` gives the reason none of the input kinds applies.
+/// - `pending` gives the stage of the plan that covers an existing test.
 ///
 /// # Errors
 ///
-/// The first malformed line, with its number.
+/// Returns the first malformed line with its line number and the reason.
 pub fn parse(table: &str) -> Result<Vec<Boundary>, String> {
     let mut rows: Vec<Boundary> = Vec::new();
     for (i, line) in table.lines().enumerate() {
@@ -164,17 +159,17 @@ pub fn parse(table: &str) -> Result<Vec<Boundary>, String> {
     Ok(rows)
 }
 
-/// The crate a workspace-relative source path belongs to
-/// (`crates/<crate>/…`).
+/// Extracts `<crate>` from a workspace path under `crates/<crate>/`.
 fn crate_of(path: &str) -> Option<&str> {
     path.strip_prefix("crates/")?.split('/').next()
 }
 
-/// Where the manifest of `declared`'s census is pinned.
+/// Locates the census manifest at
+/// `crates/<crate>/tests/manifests/hostile/<census>.txt`.
 ///
 /// # Panics
 ///
-/// If the harness is not under `crates/<crate>/`.
+/// Panics if the declared source path doesn't start with `crates/`.
 pub fn manifest_path(workspace: &Path, declared: &Declared) -> PathBuf {
     let krate = crate_of(&declared.harness).unwrap_or_else(|| {
         panic!(
@@ -189,24 +184,28 @@ pub fn manifest_path(workspace: &Path, declared: &Declared) -> PathBuf {
         .join(format!("{}.txt", declared.census))
 }
 
-/// Open the census `census` of the harness in `file` (pass `file!()`), as
-/// [`BOUNDARIES`] declares it, excluding `excluded`.
+/// Starts the census named in [`BOUNDARIES`] for this test file.
+///
+/// Pass `file!()` for `file` and a reason for each dimension your test can't
+/// exercise. Call [`Census::finish`] when the run is complete. Dropping the
+/// census before then panics unless the thread is already unwinding.
 ///
 /// # Panics
 ///
-/// If the table does not say that `file` runs a census of that name. That is
-/// the point: a harness draws what the table says it draws.
+/// Panics if the table is malformed or doesn't list this census for the
+/// file. Also panics if an exclusion names an undeclared kind, repeats
+/// a dimension or gives a blank reason.
 pub fn open(file: &str, census: &str, excluded: &[(Dimension, &'static str)]) -> Census {
     let declared = declared(BOUNDARIES, file, census).unwrap_or_else(|e| panic!("{e}"));
-    Census::new(declared, excluded).owing_a_finish()
+    Census::new(declared, excluded).require_finish()
 }
 
-/// What `table` declares for the census `census` of the harness in `file`.
+/// Looks up a census by source file and name.
 ///
 /// # Errors
 ///
-/// If the table is malformed, or does not say that `file` runs a census of
-/// that name.
+/// Returns an error if the table is malformed or the file has no census
+/// with this name.
 pub fn declared(table: &str, file: &str, census: &str) -> Result<Declared, String> {
     let rows = parse(table).map_err(|e| format!("boundaries.tsv: {e}"))?;
     rows.iter()
@@ -225,20 +224,20 @@ pub fn declared(table: &str, file: &str, census: &str) -> Result<Declared, Strin
         })
 }
 
-/// A file [`scan`] takes for a generator, and why.
+/// A source file that [`scan`] identified as a generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generator {
     /// The file, relative to the workspace.
     pub path: String,
-    /// What marks it as a generator.
+    /// The clues that identified this file as a generator.
     pub markers: BTreeSet<&'static str>,
-    /// Whether it uses this module (`hostile::`).
+    /// Whether the file uses `hostile::`.
     pub draws: bool,
-    /// Every string literal in it, for finding a census's name.
+    /// Ordinary string literals that might name a census.
     strings: BTreeSet<String>,
 }
 
-/// One token, flattened out of its groups: all a marker needs.
+/// A token from the source file with enclosing groups removed.
 #[derive(Debug, PartialEq, Eq)]
 enum Token {
     Ident(String),
@@ -274,8 +273,7 @@ const IDENT_MARKERS: &[(&str, &str)] = &[
     ("fifo_perturbations", "the read-set perturbation sweep"),
 ];
 
-/// Identifiers that mark a generator when a path goes through them
-/// (`name::…`): the shared engines, which are modules.
+/// Module names that identify shared generators in a path such as `name::item`.
 const PATH_MARKERS: &[(&str, &str)] = &[
     ("soundness", "the read-set perturbation sweep"),
     ("perturb", "the source-text perturbation"),
@@ -299,13 +297,15 @@ const NAME_MARKERS: &[&str] = &[
     "soak",
 ];
 
-/// Whether, and why, the Rust source `text` named `path` is a generator.
+/// Checks the file name and Rust source for signs of a generator.
+/// Returns `None` if neither contains a marker.
 ///
 /// # Errors
 ///
-/// If `text` does not lex as Rust: a file the check cannot read is not one
-/// it may pass over.
+/// Returns an error if the source can't be tokenised as Rust.
 pub fn classify(path: &str, text: &str) -> Result<Option<Generator>, String> {
+    // Look for identifier tokens so a marker in a comment or a
+    // string literal cannot turn an ordinary file into a generator.
     let stream = TokenStream::from_str(text).map_err(|e| format!("{path} does not lex: {e}"))?;
     let mut tokens = Vec::new();
     flatten(stream, &mut tokens);
@@ -361,9 +361,7 @@ pub fn classify(path: &str, text: &str) -> Result<Option<Generator>, String> {
     }))
 }
 
-/// The Rust sources under `dir`. `optional` says the directory may be
-/// absent (a crate need have no `tests/`); any other failure to list one is a
-/// panic, since a scan that cannot read a directory has not scanned it.
+/// Collects Rust files under `dir`. Only an optional directory may be missing.
 fn rust_files(dir: &Path, optional: bool, out: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -392,12 +390,13 @@ fn rust_files(dir: &Path, optional: bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every generator under `workspace`'s `crates/*/src` and `crates/*/tests`,
-/// sorted by path.
+/// Finds generators under `crates/*/src` and `crates/*/tests`, sorted by
+/// path. Skips the hostile input library itself.
 ///
 /// # Panics
 ///
-/// If a source file cannot be read or does not lex.
+/// Panics if a directory can't be listed, a source path isn't UTF-8 or a
+/// source file can't be read or tokenised.
 pub fn scan(workspace: &Path) -> Vec<Generator> {
     let mut files = Vec::new();
     let crates = workspace.join("crates");
@@ -432,8 +431,7 @@ pub fn scan(workspace: &Path) -> Vec<Generator> {
     generators
 }
 
-/// The keys a census's manifest must hold: the harness's own values, and
-/// every dimension of the kinds it declares.
+/// Returns the key for ordinary cases and one key per declared dimension.
 fn manifest_keys(declared: &Declared) -> BTreeSet<String> {
     let mut keys = BTreeSet::from(["plain".to_owned()]);
     keys.extend(
@@ -446,24 +444,29 @@ fn manifest_keys(declared: &Declared) -> BTreeSet<String> {
     keys
 }
 
-/// What a passing check found, for a report.
+/// Counts from a successful check of the coverage table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Coverage {
-    /// Generators with a row.
+    /// Files that the scanner identified as generators and found in the table.
     pub generators: usize,
-    /// Rows whose file draws hostile values.
+    /// Rows that declare a census.
     pub drawing: usize,
-    /// Rows that apply no kind.
+    /// Rows explaining why no input kind applies.
     pub not_applicable: usize,
-    /// Rows not yet decided, by level.
+    /// Rows still awaiting a decision, grouped by stage of the plan.
     pub pending: BTreeMap<u8, usize>,
 }
 
-/// Hold `table` to the source under `workspace`.
+/// Compares the coverage table with the generators and their manifests.
 ///
 /// # Errors
 ///
-/// Every way the two disagree, one message each.
+/// Returns a parse error for a malformed table. Otherwise returns all
+/// discrepancies, one message per problem.
+///
+/// # Panics
+///
+/// Panics if [`scan`] can't inspect the source files.
 pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
     let rows = parse(table).map_err(|e| vec![format!("the table is malformed: {e}")])?;
     let generators = scan(workspace);
@@ -597,8 +600,8 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
 mod tests {
     use super::*;
 
-    /// A workspace of one crate holding `files`, each a path under the crate
-    /// and its text.
+    /// Builds a workspace with one crate. Each pair gives a path within
+    /// the crate and the contents to write there.
     fn workspace_of(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (path, text) in files {
@@ -725,7 +728,7 @@ mod tests {
         }
     }
 
-    /// The report counts each status's rows, pending ones by level.
+    /// Count rows by status and group pending rows by stage.
     #[test]
     fn a_passing_check_counts_its_rows() {
         let ws = workspace_of(&[
@@ -751,8 +754,8 @@ mod tests {
         );
     }
 
-    /// The walk passes over a crate with no `tests/`, and over nothing
-    /// else it cannot list.
+    /// Allow an absent `tests/` directory. Fail if a directory exists
+    /// but cannot be listed.
     #[test]
     fn the_walk_refuses_a_directory_it_cannot_list() {
         let ws = workspace_of(&[("src/lib.rs", "")]);
@@ -787,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drawing_row_needs_the_use_the_name_and_the_manifest() {
+    fn declared_censuses_require_library_use_name_and_manifest() {
         let table = "crates/demo/tests/x.rs\tdraws\tdemo_changes=change+cwd\n";
         let manifest = manifest_for(&[Kind::FsChange, Kind::WorkingDirectory]);
         let good = workspace_of(&[

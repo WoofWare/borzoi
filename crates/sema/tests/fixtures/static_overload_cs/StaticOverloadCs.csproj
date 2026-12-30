@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The C# half of the static-overload grid
+       (crates/sema/tests/all/static_overload_grid.rs): chains of classes in
+       which a derived type's own static `Tail` stands beside a base member of
+       that name. `Generated.cs` is NOT checked in: it is emitted from
+       crates/sema/tests/all/common/static_overload_corpus.rs before this
+       project is built. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>StaticOverloadCs</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <!-- The grid hides members on purpose and declares members it never
+         reads. CS0108/CS0109 hiding-modifier advice, CS0169/CS0414
+         unused/unassigned field, CS0649 never-assigned field. -->
+    <NoWarn>$(NoWarn);CS0108;CS0109;CS0169;CS0414;CS0649</NoWarn>
+  </PropertyGroup>
+
+</Project>

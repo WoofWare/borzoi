@@ -1,11 +1,7 @@
-//! The pickle-to-row join on real fsc output (`RowIdentity`): each pickled
-//! entity's overlays land on the `TypeDef` row it compiled to, found by the
-//! row's exact metadata identity, never on a row whose name merely strips
-//! alike.
-//!
-//! A row is picked out here by [`Entity::metadata_name`] — the row's own name,
-//! suffix and all — so a test says whose row it is reading without trusting
-//! the join it is testing.
+//! Match each declaration in an F# signature to the type the compiler
+//! emitted for it. For example, `V` and ``V`0`` both display as `V`.
+//! Each union must keep its own cases. We use [`Entity::metadata_name`]
+//! to check which row received each set of cases.
 
 use borzoi_assembly::{
     AssemblyProjectionSkips, Ecma335Assembly, EcmaView, Entity, EntityKind, JoinVerdict, UnionCases,
@@ -51,10 +47,8 @@ fn case_names(e: &Entity) -> Option<Vec<&str>> {
 
 const NS: &[&str] = &["RowIdentity"];
 
-/// Every row-bearing entity of a single compilation is joined: fsc writes one
-/// row per such entity and refuses two rows of one full name, so a verdict
-/// other than these would be the join's model of fsc being wrong. The image is
-/// therefore authoritative, and the one row the projector drops is recorded.
+/// Each declaration that needs a `TypeDef` should match exactly one row.
+/// Check that this still holds when we omit one type from the result.
 #[test]
 fn every_entity_of_one_compilation_is_joined_to_its_row() {
     let census = assembly()
@@ -86,7 +80,7 @@ fn every_entity_of_one_compilation_is_joined_to_its_row() {
     );
 }
 
-/// Each union's cases land on its own row, among rows whose names strip alike.
+/// Unions with the same display name must each keep their own cases.
 #[test]
 fn every_union_keeps_its_own_cases() {
     let (entities, _) = project();

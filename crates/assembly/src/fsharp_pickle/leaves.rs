@@ -1,10 +1,9 @@
-//! Tiny leaf decoders that didn't deserve their own module.
+//! Read the kind of a type parameter and the lines in an XML documentation
+//! comment. Both occur in type parameter declarations and elsewhere in
+//! the signature.
 //!
-//! - `u_kind`   — typar binder kind (Type vs Measure), single byte.
-//!   `TypedTreePickle.fs:2060-2064`.
-//! - `u_xmldoc` — `u_array u_string`, returning the string-table
-//!   indices verbatim (the `range0` is discarded — cross-CCU views do
-//!   not carry source positions). `:1918`.
+//! The corresponding F# readers in `TypedTreePickle.fs` are `u_kind`
+//! (lines 2060–2064) and `u_xmldoc` (line 1918).
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{PickledXmlDoc, TyparKind};

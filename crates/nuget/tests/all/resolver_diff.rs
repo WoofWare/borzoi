@@ -1,40 +1,22 @@
-//! End-to-end differential oracle for [`resolve_offline`].
+//! Compare the complete package list from [`resolve_offline`] with a
+//! NuGet restore. We give both resolvers the same manifest text for each
+//! package so that they see exactly the same dependencies.
 //!
-//! The per-primitive oracle ops (`parseVersion`, `parseRange`,
-//! `selectDependencyGroup`, …) pin the pieces; this file pins the *whole*
-//! offline resolve against the genuine PackageReference restore engine — the
-//! `restore` op runs a real restore through `RestoreRunner`, once with NuGet's
-//! legacy dependency resolver (`RestoreUseLegacyDependencyResolver`) and once
-//! with the .NET 10 SDK's default `DependencyGraphResolver`. The two engines
-//! disagree on roughly one generated graph in ten. The contract is the
-//! default engine's, the one a dependency-graph spec restores under (the key
-//! that selects the legacy one declines in `dgspec`), and the resolver is
-//! that engine reimplemented; the legacy engine's outcome is recorded in the
-//! census, and pinned on the hand cases that document where the two part.
+//! The `restore` operation runs NuGet's `RestoreRunner` twice. We require
+//! agreement with the .NET 10 SDK's default `DependencyGraphResolver`.
+//! We record results from the legacy resolver too, and test specific
+//! cases where the two disagree.
 //!
-//! The correctness policy (`docs/nuget-restore-plan.md`) is "resolve
-//! identically or degrade": whenever `resolve_offline` returns a closure it
-//! must be *exactly* the closure restore would produce, and otherwise it may
-//! decline. So the load-bearing invariant here is **soundness**:
+//! Whenever we return a package list, the default resolver must succeed
+//! with exactly those packages and versions. If we report a cycle, version
+//! conflict or downgrade, NuGet must report that error. Other reasons
+//! for declining can leave the restore outcome unknown.
 //!
-//!   `resolve_offline` returns `Ok(S)`  ⟹  the default engine succeeds with
-//!                                          the package set `S`.
-//!
-//! A decline is always permitted (we under-resolve, never mis-resolve). The
-//! only declines checked against the oracle are the three that name a restore
-//! error (a cycle, a version conflict, a downgrade), which must be one the
-//! default engine reports. A second, narrower sweep
-//! (`completeness_on_consistent_acyclic_envelope`) additionally requires that
-//! we *do* resolve on the version-consistent, acyclic, fully-committed graphs
-//! that sit squarely inside the current envelope — extending the naive
-//! reachability proptest in `resolver.rs` with case-insensitive identity and
-//! multi-TFM dependency-group selection, now checked against real NuGet — and
-//! `multi_version_graphs_resolve_identically` requires a closure wherever the
-//! default engine writes one over committed, non-floating edges.
-//!
-//! The same nuspec string feeds both sides: the on-disk warm cache that
-//! `resolve_offline` reads and the oracle request, so the two can never
-//! silently disagree about a package's declared dependencies.
+//! Two tests also check that we answer when we should. One uses acyclic
+//! graphs with consistent versions, including differences in package ID
+//! case and packages supporting multiple target frameworks. The other
+//! requires a result whenever NuGet succeeds on the generated graphs with
+//! multiple installed versions and no floating ranges.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -296,7 +278,7 @@ fn assert_examined_covers_what_restore_reads(
     pins: Option<&[(String, String)]>,
     resolved: &borzoi_nuget::ResolvedPackageClosure,
     closure: &BTreeSet<(String, String)>,
-) {
+) -> BTreeSet<(String, String)> {
     // Release labels compare without case, and a version read from the
     // packages folder carries the folder's lowercase spelling.
     let key = |id: &str, version: &NuGetVersion| {
@@ -322,7 +304,7 @@ fn assert_examined_covers_what_restore_reads(
         poisoned.push(pkg);
     }
     if outside.is_empty() {
-        return;
+        return examined;
     }
     let universe = universe_json(&poisoned);
     let outcome = restore_pinned(oracle, "default", tfm, &universe, direct_json, pins);
@@ -333,6 +315,7 @@ fn assert_examined_covers_what_restore_reads(
          but {outcome:?}.\n{}",
         describe(tfm, packages, direct),
     );
+    examined
 }
 
 /// The resolved closure as a comparable set: `(lowercased id, normalised
@@ -569,6 +552,7 @@ impl OurOutcome {
 
 /// Both sides' outcome on one graph.
 struct Comparison {
+    examined: BTreeSet<(String, String)>,
     ours: OurOutcome,
     restore: RestoreOutcome,
 }
@@ -691,7 +675,7 @@ fn compare_pinned(
         }
         (OurOutcome::Declined(_), _) => {}
     }
-    if let (OurOutcome::Resolved(mine), Ok(resolved)) = (&ours, &result) {
+    let examined = if let (OurOutcome::Resolved(mine), Ok(resolved)) = (&ours, &result) {
         assert_examined_covers_what_restore_reads(
             oracle,
             tfm,
@@ -701,10 +685,16 @@ fn compare_pinned(
             pins,
             resolved,
             mine,
-        );
-    }
+        )
+    } else {
+        BTreeSet::new()
+    };
 
-    Comparison { ours, restore }
+    Comparison {
+        ours,
+        restore,
+        examined,
+    }
 }
 
 /// [`compare`], returning the pair `(resolved_here, oracle_resolved)` so callers
@@ -3487,25 +3477,47 @@ fn a_back_edge_whose_lower_bound_is_not_installed_resolves_to_the_next_installed
 #[test]
 fn an_eclipsed_edges_best_match_skips_prereleases_for_a_stable_range() {
     let mut oracle = Oracle::spawn();
-    let comparison = scenario(
+    let mut packages = [
+        Pkg::simple(
+            "A",
+            "1.0.0",
+            vec![Dep::new("X", "[2.0.0, )"), Dep::new("B", "[1.0.0, )")],
+        ),
+        Pkg::simple("B", "1.0.0", vec![Dep::new("X", "[0.0.0, )")]),
+        Pkg::simple("X", "0.5.0-alpha", vec![]),
+        Pkg::simple("X", "0.5.0", vec![]),
+        Pkg::simple("X", "2.0.0", vec![]),
+    ];
+    let comparison = scenario(&mut oracle, &packages, &[("A", "[1.0.0, )")]);
+    let closure = [("a", "1.0.0"), ("b", "1.0.0"), ("x", "2.0.0")];
+    assert_eq!(comparison.ours, ours_resolved_to(&closure));
+    assert!(
+        comparison
+            .examined
+            .contains(&("x".to_owned(), "0.5.0".to_owned()))
+    );
+    assert!(
+        !comparison
+            .examined
+            .contains(&("x".to_owned(), "0.5.0-alpha".to_owned()))
+    );
+
+    // Probe restore independently of our examined set. Only the alpha
+    // would throw if read, and the resulting closure must be unchanged.
+    let alpha = packages
+        .iter_mut()
+        .find(|pkg| pkg.version == "0.5.0-alpha")
+        .unwrap();
+    alpha.min_client_version = Some("99.0".to_owned());
+    let direct = [json!({"id": "A", "range": "[1.0.0, )"})];
+    let poisoned = restore_with_engine(
         &mut oracle,
-        &[
-            Pkg::simple(
-                "A",
-                "1.0.0",
-                vec![Dep::new("X", "[2.0.0, )"), Dep::new("B", "[1.0.0, )")],
-            ),
-            Pkg::simple("B", "1.0.0", vec![Dep::new("X", "[0.0.0, )")]),
-            Pkg::simple("X", "0.5.0-alpha", vec![]),
-            Pkg::simple("X", "0.5.0", vec![]),
-            Pkg::simple("X", "2.0.0", vec![]),
-        ],
-        &[("A", "[1.0.0, )")],
+        "default",
+        "net8.0",
+        &universe_json(&packages),
+        &direct,
     );
-    assert_eq!(
-        comparison.ours,
-        ours_resolved_to(&[("a", "1.0.0"), ("b", "1.0.0"), ("x", "2.0.0")])
-    );
+    assert_eq!(poisoned, resolved_to(&closure));
 }
 
 /// The examined-set check ([`assert_examined_covers_what_restore_reads`]) is

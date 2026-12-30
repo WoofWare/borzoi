@@ -95,6 +95,10 @@ const SPREAD_NOT_SUPPORTED: &str = "Spreading is not supported in this construct
 const SPREAD_BEFORE_WITH: &str = "Spreading is not supported in this position. Use one of the forms \
      { ...expr1; A = expr2 } or { expr1 with A = expr2 } instead.";
 
+/// FCS's FS0609 (`parsFieldBinding`): a brace body whose first `appExpr`,
+/// followed by `=`, is not a long identifier (`seq { f x = b }`).
+const FIELD_BINDING_FORM: &str = "Field bindings must have the form 'id = expr;'";
+
 /// One item in an object-model type body (phases 9.7–9.9b). Distinguishes the
 /// terminator shape: a `Member`/`ClassLet` has an offside `= <expr>` RHS block
 /// (it leaves a RHS-close `OBLOCKEND`), whereas a `ValField` has no RHS block
@@ -156,6 +160,9 @@ mod expr_control;
 mod expr_op;
 mod feature_gates;
 mod filtered_cursor;
+#[cfg(feature = "fsyacc-reference")]
+pub mod fsyacc;
+mod leads_uppercase;
 mod measure;
 mod numeric;
 mod pat;
@@ -180,9 +187,8 @@ use escapes::{
     classify_byte_char, long_unicode_escapes,
 };
 use numeric::{
-    DecimalIntError, IntSuffixedError, classify_suffixed_int, float32_body_parses,
-    separators_well_placed, validate_decimal_int, validate_xieee32, validate_xieee64,
-    validate_xint_int32,
+    IntSuffixedError, classify_suffixed_int, float32_body_parses, validate_decimal_int,
+    validate_xieee32, validate_xieee64, validate_xint_int32,
 };
 use pat::PatCtx;
 use tree_builder::TreeBuilder;
@@ -213,6 +219,9 @@ use tree_builder::TreeBuilder;
 /// `WarnOn`); wiring scoped suppression through to `warnings` is a follow-up.
 #[derive(Debug, Clone)]
 pub struct Parse {
+    /// Breach span, if any, for each attempt at this parse.
+    #[cfg(test)]
+    depth_attempts: Vec<Option<Range<usize>>>,
     pub root: SyntaxNode,
     pub errors: Vec<ParseDiagnostic>,
     pub warnings: Vec<ParseDiagnostic>,
@@ -429,9 +438,11 @@ type FilteredTok<'src> = (Result<FilteredToken<'src>, LexError>, Range<usize>);
 /// `String.isLeadingIdentifierCharacterUpperCase`, which decides whether a
 /// pattern's head names a constructor and whether a union case's or an
 /// exception's name is legal (FS0053). `text` may be quoted in double
-/// backticks. The mirror's logic is FCS's, but it reads Rust's Unicode
-/// tables, not the .NET runtime's, so for a character whose category the two
-/// versions disagree on (U+0295, U+A7CE) it is an approximation (#1053).
+/// backticks. It is exact for every BMP character against FCS on a .NET
+/// runtime at Unicode 16.0, the version of the .NET 10 runtime the FCS
+/// oracle runs on; for a compiler on a runtime with another Unicode version,
+/// a character whose general category changed between the two is not
+/// claimed.
 pub fn ident_leads_uppercase(text: &str) -> bool {
     ident_text_leads_uppercase(text)
 }
@@ -790,11 +801,15 @@ fn parse_tree(
     // lower by the excess. If that is still too tall, the file is given up
     // whole: a root holding the source as one `ERROR` token, with the depth
     // diagnostic. At most two parses, then; on real input never more than one.
+    #[cfg(test)]
+    let mut depth_attempts = Vec::new();
     for round in 0.. {
         match file_kind {
             FileKind::Impl => parser.parse_impl_file(),
             FileKind::Sig => parser.parse_sig_file(),
         }
+        #[cfg(test)]
+        depth_attempts.push(parser.depth_limit_span.clone());
         let height = parser.builder.height_if_closed_now();
         if height <= MAX_TREE_HEIGHT {
             break;
@@ -824,6 +839,8 @@ fn parse_tree(
         #[cfg(feature = "view-reference")]
         assert_views_agree_with_the_tree(&root, source, false);
         return Parse {
+            #[cfg(test)]
+            depth_attempts,
             root,
             errors: vec![
                 ParseError {
@@ -905,6 +922,8 @@ fn parse_tree(
         errors.iter().all(|e| e.class != DiagnosticClass::Recovery),
     );
     Parse {
+        #[cfg(test)]
+        depth_attempts,
         root,
         errors,
         warnings,
@@ -1434,6 +1453,9 @@ struct Parser<'src> {
     /// [s+1,e)` (LexFilter.fs:2757 `UseShiftedLocation(..., 1, 0)`) — don't
     /// double-count the shared byte and break `text(tree) == source`.
     raw_consumed_end: usize,
+    /// Whether the patterns being parsed are a member head's
+    /// ([`Self::in_member_head`]), where a glued list is not an argument.
+    in_member_head: bool,
     builder: TreeBuilder,
     errors: Vec<ParseError>,
     /// Whether the binding [`Self::parse_binding_with_modifiers`] finished

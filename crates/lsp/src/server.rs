@@ -1,9 +1,9 @@
-//! The LSP request/notification dispatch loop and the [`State`] it threads.
+//! Run an LSP session. After `initialize`, configure a [`State`] and call [`run`]. To
+//! supply your own SourceLink client, call [`run_with_fetcher`].
 //!
-//! Carved out of `main.rs` so the dispatch is reachable from integration tests
-//! (which drive an in-memory [`Connection`] rather than stdio). `main.rs`
-//! shrinks to the stdio bootstrap (`Connection::stdio()` + `initialize` +
-//! [`run`]); everything else lives here.
+//! To control which messages arrive together, use [`Dispatcher`] directly. The [batch
+//! planner](crate::batch) decides which requests can share a result and when a later
+//! edit invalidates a request.
 
 use crate::uri::UriExt as _;
 use std::collections::{HashMap, HashSet};
@@ -63,9 +63,7 @@ use crate::{diagnostics, fsproj_diagnostics};
 const FETCH_WORKERS: usize = 4;
 const FETCH_QUEUE_DEPTH: usize = 64;
 
-/// The capabilities this server advertises at `initialize`. Lives here (not
-/// in `main.rs`) so integration tests can audit it directly without
-/// re-implementing the literal.
+/// The capabilities to advertise in the server's `initialize` response.
 pub fn server_capabilities() -> ServerCapabilities {
     ServerCapabilities {
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
@@ -111,13 +109,14 @@ pub fn server_capabilities() -> ServerCapabilities {
     }
 }
 
-/// Parse client capabilities from the raw initialize object, including the
-/// standard `workspace.diagnostics` field. `lsp-types` 0.95.1 names that field
-/// `diagnostic` (singular), so its derived deserializer otherwise drops the
-/// conforming plural spelling before [`State`] can negotiate refresh requests.
+/// Read the client's capabilities from the full `initialize` parameters. Pass the
+/// original JSON so that [`State::supports_diagnostic_refresh`] sees the standard
+/// `workspace.diagnostics` field.
 pub fn client_capabilities_from_initialize(
     initialize: &serde_json::Value,
 ) -> Result<ClientCapabilities, serde_json::Error> {
+    // lsp-types 0.95.1 expects the singular `diagnostic`. Read the standard
+    // plural spelling separately so the derived parser doesn't discard it.
     #[derive(serde::Deserialize)]
     struct InitializeCapabilities {
         capabilities: CorrectedClientCapabilities,
@@ -146,32 +145,20 @@ pub fn client_capabilities_from_initialize(
     Ok(capabilities)
 }
 
-/// Mutable server state threaded through every request and notification.
+/// Documents, project settings and client capabilities for one LSP session.
 pub struct State {
-    /// Every source's text: the client's buffers, and the disk as of the
-    /// current generation.
+    /// The client's unsaved changes and the disk text used during the current step.
     pub docs: Vfs,
-    /// Where each generation's time comes from ([`crate::vfs`]'s racy rule).
+    /// Provides the time used to decide whether a file timestamp is reliable.
     pub clock: Clock,
-    /// Per-file preprocessor symbol resolution. Looks up the owning
-    /// `.fsproj` on first request for each new project and caches the
-    /// evaluated `$(DefineConstants)` (including SDK-supplied defines
-    /// when `$DOTNET_ROOT` or a `dotnet` on `$PATH` is available) for
-    /// the lifetime of the server. The fsproj-buffer diagnostic path
-    /// reads the workspace's [`crate::sdk_discovery::SdkDiscoveryEnv`]
-    /// via [`Workspace::env`] so its SDK resolution agrees with the
-    /// symbol-resolution one.
+    /// Finds which project compiles a file and evaluates its build settings.
     pub workspace: Workspace,
-    /// Cross-file `#line` publish bookkeeping: which diagnostics each document
-    /// currently contributes to each target URI, so targets that drop out are
-    /// cleared and shared targets publish the union (see [`PublishState`]).
-    /// Unused for clients that advertise the pull-diagnostic model.
+    /// Tracks which diagnostics each open file contributes to each URI. For example,
+    /// a `#line` directive can send a generated file's diagnostics to another
+    /// document. Used for push diagnostics only.
     pub publish: PublishState,
-    /// Per-project parses and name resolution, layered on top of the
-    /// workspace's `.fsproj` cache so editor buffers can overlay disk text.
-    /// Each cached value is confirmed against its inputs when read, so text
-    /// sync owes it nothing beyond the refresh [`Self::note_source_sync`]
-    /// records.
+    /// Reuses parses and name resolution across requests while their inputs still
+    /// match.
     pub semantic: SemanticState,
     /// Capabilities the client advertised at `initialize`. `None` means we
     /// have not yet received an `initialize` (tests, or pre-handshake).
@@ -244,6 +231,35 @@ pub struct State {
 }
 
 impl State {
+    /// Apply the client's `initializationOptions`. Setting `enableOnDemandRestore` to
+    /// `true` lets Borzoi run `dotnet restore` when a project has no assets file.
+    /// Enable this only for trusted projects. MSBuild can run arbitrary code during
+    /// restore.
+    ///
+    /// Borzoi warns if `enableCSharpProjectReferences` is true and ignores the
+    /// option. The server can't reliably identify the same C# build as MSBuild, so it
+    /// reports C# references as unread.
+    pub fn apply_initialization_options(&mut self, options: Option<&serde_json::Value>) {
+        let flag = |name: &str| {
+            options
+                .and_then(|opts| opts.get(name))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        self.semantic
+            .set_on_demand_restore_enabled(flag("enableOnDemandRestore"));
+        if flag("enableCSharpProjectReferences") {
+            crate::log_warn!(
+                "The `enableCSharpProjectReferences` initialization option is ignored. \
+                 Borzoi can't tell which C# builds MSBuild would use, so it reports \
+                 C# project references as unread (WoofWare/borzoi#2279)."
+            );
+        }
+    }
+
+    /// Start a session without client capabilities or workspace folders. On-demand
+    /// restore and the on-disk assembly cache are off. Configure
+    /// [`Workspace::ask_hostfxr_in`] before evaluating SDK projects.
     pub fn new() -> Self {
         let workspace = Workspace::new();
         let evaluations_reported = workspace.projects_generation();
@@ -266,9 +282,8 @@ impl State {
         }
     }
 
-    /// Begin a dispatch-loop generation ([`crate::vfs`]): one time, read
-    /// before any stamp, for the source reads and the project evaluations'
-    /// reads alike.
+    /// Begin one step of the request loop. Source files and project files use the
+    /// same start time to check timestamps.
     pub fn begin_generation(&mut self) {
         let now = self.clock.now();
         self.docs.begin_generation(now);
@@ -276,9 +291,8 @@ impl State {
         self.semantic.begin_generation();
     }
 
-    /// End the generation, logging what its source reads, its project
-    /// evaluations, its ownership walks, its parses, its assembly envs and
-    /// its folds cost, and its hostfxr asks.
+    /// Finish the step and log the work done for it, including file reads, project
+    /// evaluations, parses and name resolution.
     pub fn end_generation(&mut self) -> crate::observed::Generation {
         let counts = self.workspace.end_generation();
         let semantic = self.semantic.end_generation();
@@ -291,35 +305,32 @@ impl State {
                 resolved_again: semantic.envs_resolved_again,
                 resolutions: semantic.env_resolutions,
                 validation: counts.envs,
+                resolution_opens: semantic.env_resolution_opens,
+                contents_opens: semantic.env_contents_opens,
             },
             semantic.folds,
             counts.hostfxr,
         )
     }
 
-    /// Record the capabilities the client advertised at `initialize`. Called
-    /// from `main.rs` once per server lifetime; tests can call it directly to
-    /// opt into specific client behaviours.
+    /// Record the client's capabilities from `initialize` for this session.
     pub fn set_client_capabilities(&mut self, caps: ClientCapabilities) {
         self.client_capabilities = Some(caps);
     }
 
-    /// Record the workspace roots the client opened at `initialize`. Called
-    /// from `main.rs`; tests set them directly to drive `workspace/diagnostic`.
+    /// Choose the directories to search for `workspace/diagnostic`.
     pub fn set_workspace_roots(&mut self, roots: Vec<PathBuf>) {
         self.workspace_roots = roots;
     }
 
-    /// The workspace roots `workspace/diagnostic` enumerates under.
+    /// The directories searched for `workspace/diagnostic`.
     pub fn workspace_roots(&self) -> &[PathBuf] {
         &self.workspace_roots
     }
 
-    /// Whether the client advertised the pull-diagnostic model through
-    /// `textDocument.diagnostic`. Presence selects pull delivery for the whole
-    /// session; fields inside [`lsp_types::DiagnosticClientCapabilities`] only
-    /// describe optional parts of that model. A missing capability (including
-    /// before `initialize`) keeps the push path active for older clients.
+    /// Does the client request diagnostics itself? Advertising
+    /// `textDocument.diagnostic` selects this mode for the session. Otherwise the
+    /// server pushes diagnostics.
     pub fn supports_pull_diagnostics(&self) -> bool {
         self.client_capabilities
             .as_ref()
@@ -328,12 +339,9 @@ impl State {
             .is_some()
     }
 
-    /// Whether this pull-diagnostic client accepts the global
-    /// `workspace/diagnostic/refresh` request. Both capabilities are required:
-    /// refresh support alone does not select pull delivery, and an absent or
-    /// false `workspace.diagnostics.refreshSupport` forbids the request. The
-    /// initialization boundary maps that standard plural wire field into the
-    /// singular slot exposed by `lsp-types` 0.95.1.
+    /// Can the server ask the client to request diagnostics again? The client must
+    /// support pull diagnostics and set `workspace.diagnostics.refreshSupport` to
+    /// `true`.
     pub fn supports_diagnostic_refresh(&self) -> bool {
         self.supports_pull_diagnostics()
             && self
@@ -345,11 +353,8 @@ impl State {
                 .unwrap_or(false)
     }
 
-    /// Whether the client advertised support for the hierarchical
-    /// `DocumentSymbol[]` response shape. When `false` (including when the
-    /// client never advertised any documentSymbol capability — the spec
-    /// default), `textDocument/documentSymbol` must return the flat
-    /// `SymbolInformation[]` shape instead.
+    /// Can the client display nested document symbols? Otherwise return a flat list
+    /// of `SymbolInformation` entries.
     pub fn supports_hierarchical_document_symbols(&self) -> bool {
         self.client_capabilities
             .as_ref()
@@ -359,10 +364,8 @@ impl State {
             .unwrap_or(false)
     }
 
-    /// Whether the client accepts server-initiated `workspace/semanticTokens/refresh`
-    /// requests (the `workspace.semanticTokens.refreshSupport` capability). We
-    /// only send one when this holds — a client that didn't advertise it would
-    /// reject the request as unsupported. Absent capability defaults to `false`.
+    /// Can the server send `workspace/semanticTokens/refresh`? The client must
+    /// explicitly advertise support.
     pub fn supports_semantic_tokens_refresh(&self) -> bool {
         self.client_capabilities
             .as_ref()
@@ -372,30 +375,22 @@ impl State {
             .unwrap_or(false)
     }
 
-    /// The active preprocessor symbol set for a buffer. Mirrors
-    /// `file_symbols_for_uri` in the diagnostic path — `.fs`/`.fsi`/`.fsx`
-    /// buffers under an evaluable `.fsproj` pick up its `DefineConstants`;
-    /// orphan or non-`file:` buffers fall back to the implicit set for their
-    /// kind. Mutating because [`Workspace::symbols_for`] populates its project
-    /// cache on first lookup.
+    /// Preprocessor symbols to use when parsing the buffer. Without an owning
+    /// project, use the implicit symbols for the file kind. To check whether the
+    /// build could use other symbols, see [`Self::file_symbols_for_uri`].
     pub fn symbols_for_uri(&mut self, uri: &Uri) -> HashSet<String> {
         self.file_symbols_for_uri(uri).symbols
     }
 
-    /// [`Self::symbols_for_uri`], with which names it decides of the build's
-    /// ([`crate::workspace::FileSymbols`]). A non-`file:` buffer has no project,
-    /// so its implicit set decides every name.
+    /// Return the buffer's preprocessor symbols and which `#if` names we can decide
+    /// reliably. A non-file URI has no project, so its implicit symbols determine
+    /// every name.
     pub fn file_symbols_for_uri(&mut self, uri: &Uri) -> crate::workspace::FileSymbols {
         file_symbols_for_uri(uri, &mut self.workspace, None)
     }
 
-    /// The F# language version for a buffer — the companion to
-    /// [`Self::symbols_for_uri`] for the parse calls. A `file:` buffer takes its
-    /// owning project's version ([`Workspace::lang_version_for`]); a non-`file:`
-    /// buffer gets [`LanguageVersion::Preview`] (no project context, so don't
-    /// guess-flag). For navigation handlers the parse tree does not depend on
-    /// this — the language gate is diagnostic-only — but threading the real
-    /// version keeps every parse call consistent.
+    /// Which F# language version should we use to parse this buffer? Consult the
+    /// project for a local file and use [`LanguageVersion::Preview`] for other URIs.
     pub fn lang_version_for_uri(&mut self, uri: &Uri) -> LanguageVersion {
         match uri.to_file_path() {
             Ok(path) => self.workspace.lang_version_for(&path),
@@ -403,18 +398,13 @@ impl State {
         }
     }
 
-    /// The parse of `text`, the buffer the client holds for `uri`, under the
-    /// grammar `file_kind` and the buffer's symbols and language version
-    /// ([`Self::file_symbols_for_uri`], [`Self::lang_version_for_uri`]): the
-    /// parse memo's ([`ParseMemo`]), so a handler shares it with the
-    /// diagnostics and the fold.
+    /// Parse `text` using the file kind, preprocessor symbols and language version
+    /// for this buffer. Return `None` if a preprocessor choice depends on a symbol
+    /// whose definition is uncertain.
     ///
-    /// `None` where the served defines verdict does not decide the parse: it
-    /// asked about an `#if` symbol the build may define or not
-    /// ([`crate::workspace::DecidedSymbols::decides`]), so it describes a
-    /// guessed branch, and every handler that reads it declines for the file
-    /// (#1246). A parse the parser panicked on has no record, and is decided
-    /// only where every name is.
+    /// For example, if the file tests `#if TRACE`, we need to know whether the
+    /// project defines `TRACE`. If parsing panics, we can't tell which names the
+    /// parser queried. We return the failed parse only if all names were known.
     pub fn parse_buffer(
         &mut self,
         uri: &Uri,
@@ -437,24 +427,8 @@ impl State {
         file_symbols.decided.decides(queried).then_some(source)
     }
 
-    /// Record what a text-sync notification (`didOpen`/`didChange`/
-    /// `didClose`) of `uri` owes the client: for a URI naming an F# source
-    /// file, a semantic-token refresh
-    /// ([`SemanticState::owe_token_refresh`]), since another open buffer's
-    /// tokens may read what changed and the client re-asks only for the
-    /// buffer it touched.
-    ///
-    /// Another buffer reads this one only through the file path it decodes
-    /// to: a fold reads [`Vfs::text_of`] that path, and
-    /// [`Vfs::request_text`] declines on a buffer whose path-equal alias
-    /// holds other text. So the extension is the decoded path's (`A%2Efs`
-    /// names `A.fs`), and a URI naming no file owes nothing.
-    ///
-    /// No cache is dropped: each cached fold confirms its Compile items'
-    /// texts against [`Self::docs`] when it is next read, so the buffer's
-    /// new text (or, after `didClose`, the disk's) reaches every project
-    /// that compiles the file, a linked one included. A `.fsproj` buffer
-    /// owes nothing: no semantic cache reads a project file's buffer.
+    /// Record any refresh needed after `didOpen`, `didChange` or `didClose`. Editing
+    /// an F# source file can change the meaning of a name in another open buffer.
     pub fn note_source_sync(&mut self, uri: &Uri) {
         let Ok(path) = uri.to_file_path() else {
             return;
@@ -469,45 +443,13 @@ impl State {
         self.semantic.owe_token_refresh();
     }
 
-    /// Apply a batch of `workspace/didChangeWatchedFiles` changes, the
-    /// paths of the watch event `event` ([`Workspace::watch_event`]), and return
-    /// the open-document URIs whose diagnostics the shell must republish —
-    /// empty unless a **structural** file changed. Structural and
-    /// source-content changes also record a global pull-diagnostic refresh
-    /// independently of this list, because workspace pulls include unopened
-    /// files.
+    /// Apply one `workspace/didChangeWatchedFiles` batch. Pass the
+    /// [event](Workspace::watch_event) for those changes. The caller must republish
+    /// diagnostics for the URIs in [`WatchedChangeEffect::republish`].
     ///
-    /// Every cache confirms its inputs when read (`docs/incremental-lsp-plan.md`,
-    /// Stage 7), so an event is a **hint**, not an invalidation: whatever its
-    /// class, each path it names is asked again by the next read that
-    /// depends on it, whatever its stamp says ([`Vfs::hint`],
-    /// [`Workspace::hint`]); every whole-file read's stamp outside the
-    /// installed contents, whatever path it names, is confirmed by the
-    /// file's bytes ([`crate::read_checks`]); and an env that read the stamp
-    /// of a DLL it names is dropped at once
-    /// ([`crate::semantic::SemanticState::hint_assembly_paths`]). What is left
-    /// here is what the event owes the client, and the inputs nothing records:
-    ///
-    /// - A `Structural` change (a `.fsproj` / `Directory.Build.*` /
-    ///   `global.json` / `project.assets.json`) makes the next confirmation
-    ///   of every evaluation cover the installed contents it trusts
-    ///   ([`Workspace::note_structural_event`]), drops each env whose reads
-    ///   are not all recorded, and requests a republish of every open buffer
-    ///   and both refreshes — its `DefineConstants` may have moved.
-    /// - A `Source` change requests a workspace diagnostic refresh and a
-    ///   semantic-token refresh (no push republish: an unopened source edit
-    ///   can't change an open buffer's lexer/parser diagnostics, but its own
-    ///   workspace report changed).
-    /// - An `AssemblyInput` change (a `.dll` rewritten by a sibling rebuild or
-    ///   restore, a `.cs`/`.csproj` edit feeding the C# sidecar) drops each env
-    ///   whose reads are not all recorded: those an on-demand restore or the
-    ///   C# sidecar answered part of
-    ///   ([`crate::semantic::SemanticState::invalidate_assembly_state`]). No
-    ///   republish (binaries can't change an open buffer's lexer/parser
-    ///   diagnostics either).
-    ///
-    /// Pure of IO beyond cache mutation, so it is testable without a
-    /// [`Connection`]; the shell does the actual publishing.
+    /// For example, editing an `.fsproj` can change the compiler symbols of every
+    /// open file. An edit to a source file alone can require a refresh but leaves the
+    /// list of URIs to republish empty.
     pub fn apply_watched_changes(
         &mut self,
         event: WatchEvent,
@@ -521,9 +463,14 @@ impl State {
             .iter()
             .filter_map(|change| change.uri.to_file_path().ok())
             .collect();
-        self.docs.hint(hinted.iter().map(PathBuf::as_path));
-        self.workspace
+        if hinted.len() < changes.len() {
+            // One names no path of this machine that is known.
+            self.semantic.doubt_every_dll();
+        }
+        let named = self
+            .workspace
             .hint(&event, hinted.iter().map(PathBuf::as_path));
+        self.docs.hint(&named);
         self.semantic.hint_assembly_paths(&hinted);
         for change in changes {
             match classify_change(&change.uri, change.typ) {
@@ -563,12 +510,9 @@ impl State {
         }
     }
 
-    /// The `client/registerCapability` params that install our
-    /// `workspace/didChangeWatchedFiles` file watchers, or `None` when the
-    /// client didn't advertise dynamic registration for it. In that case the
-    /// client must watch via its own static configuration (or the notification
-    /// never arrives) — [`Self::apply_watched_changes`] is correct either way.
-    /// Sent once at the start of [`run`].
+    /// Build the `client/registerCapability` request for file watchers. Return `None`
+    /// when the client doesn't support dynamic registration. A client can still send
+    /// file changes using its own configuration.
     pub fn watched_files_registration(&self) -> Option<RegistrationParams> {
         let supported = self
             .client_capabilities
@@ -701,10 +645,9 @@ impl Default for State {
 }
 
 impl State {
-    /// This state, its workspace's ownership walks climbing no higher than
-    /// `ceiling` ([`Workspace::with_ownership_ceiling`], whose conditions
-    /// hold here too): for a test whose tree sits in a directory it does not
-    /// own, such as the shared temporary directory.
+    /// Limit the search for a file's project to `ceiling` and its descendants. See
+    /// [`Workspace::with_ownership_ceiling`] for the restrictions on this test
+    /// helper.
     pub fn with_ownership_ceiling(mut self, ceiling: &Path) -> Self {
         let workspace = std::mem::take(&mut self.workspace);
         self.workspace = workspace.with_ownership_ceiling(ceiling);
@@ -712,27 +655,19 @@ impl State {
     }
 }
 
-/// The stack the request loop ([`run`]) runs on, which `main` spawns its
-/// thread with: [`borzoi_sema::WALK_STACK_BYTES`], the stack resolution and
-/// inference need for any tree the parser returns. A platform's main thread
-/// defaults to a quarter of it or less (8 MiB on macOS and Linux, 1 MiB on
-/// Windows). `tests/all/walk_stack_bound.rs` holds the
-/// whole loop, every request that reads the tree included, to half of it.
+/// Stack size to reserve for the thread that handles requests. Deep F# syntax trees
+/// can require more stack space than a platform provides by default.
 pub const SERVER_STACK_BYTES: usize = borzoi_sema::WALK_STACK_BYTES;
 
-/// The dispatch loop with the production SourceLink fetcher
-/// ([`default_source_fetcher`] — present under `sourcelink-fetch`, else `None`).
-/// See [`run_with_fetcher`] for the loop itself.
+/// Handle messages on an initialised connection until the client sends `exit` or
+/// disconnects. Use the built-in SourceLink fetcher when the `sourcelink-fetch`
+/// feature is enabled.
 pub fn run(connection: Connection, state: State) -> Result<(), Box<dyn Error + Send + Sync>> {
     run_with_fetcher(connection, state, default_source_fetcher())
 }
 
-/// The dispatch loop: pull messages off the connection and route them to the
-/// request / notification handlers. Returns cleanly when the peer sends
-/// `exit`, or hangs up.
-///
-/// The connection is read by a thread of its own ([`crate::inbox::forward`]),
-/// which counts the notifications it hands over; [`run_inbox`] is the loop.
+/// Like [`run`], with a choice of SourceLink fetcher. Pass `None` to disable
+/// downloads when navigating to definitions in assemblies.
 pub fn run_with_fetcher(
     connection: Connection,
     state: State,
@@ -742,36 +677,9 @@ pub fn run_with_fetcher(
     run_inbox(&connection, inbox, state, fetcher)
 }
 
-/// The dispatch loop over `inbox`, answering through `connection`'s sender
-/// (its receiver is not read: the messages arrive through `inbox`).
-///
-/// Before it handles a message, the loop reads every message waiting in the
-/// inbox, and it decides what to do with what it holds by
-/// [`crate::batch::plan`]: notifications first, a superseded text sync applied
-/// without its diagnostics, a cancelled request answered `RequestCancelled`
-/// and a request whose document has a newer change answered
-/// `ContentModified`, neither of them run, and identical requests answered
-/// from one run. The [`Dispatcher`] executes the
-/// plan one step at a time, reading the inbox again before each. A request
-/// that is running stops at its next checkpoint once a notification that
-/// stops a run, or a cancellation of a request it answers, arrives, and is
-/// planned again with it ([`crate::inbox`]).
-///
-/// `state` is owned for the lifetime of the loop. `main.rs` constructs it
-/// (and stamps it with the client's capabilities) before calling in; tests
-/// drive their own state directly through the handlers, or a [`Dispatcher`]
-/// through batches of their choosing, rather than this loop.
-///
-/// Shutdown is handled inline (rather than via `Connection::handle_shutdown`)
-/// because we send an outstanding `client/registerCapability` request: a late
-/// response to it can land in the `shutdown`→`exit` window, and
-/// `handle_shutdown` rejects any `Message::Response` there as unexpected. The
-/// inline loop just ignores responses until `exit` arrives.
-///
-/// `fetcher` is the SourceLink fetcher for the deferred-fetch pool — the seam
-/// tests use to inject a fake (or barrier) fetcher and exercise deferral without
-/// a network. `fetcher = None` (a `--no-default-features` build) builds no
-/// pool, and go-to-definition never defers, so behaviour is identical to before.
+/// Read messages from `inbox` and send replies through `connection`. This leaves the
+/// connection's receiver untouched. See [`crate::batch`] for how the server orders
+/// pending requests and notifications.
 pub fn run_inbox(
     connection: &Connection,
     inbox: Inbox,
@@ -818,27 +726,19 @@ pub fn run_inbox(
     Ok(())
 }
 
-/// How many decoded messages the input thread holds ahead of the loop
-/// ([`crate::inbox::forward`]). A full inbox holds the reader back, so a
-/// client further ahead waits in the transport.
+/// Number of decoded messages the input thread can queue before it has to wait.
 pub const INPUT_BUFFER: usize = 1024;
 
-/// The most messages one epoch holds, handled or not ([`crate::batch`]).
-/// Once it holds this many the loop reads no more until it has handled them
-/// all and the epoch ends, which bounds the plan's size and its cost (linear
-/// in the messages held, paid again each time more arrive). A client this far
-/// ahead is pathological; what the bound gives up is coalescing across the
-/// boundary, and a request may then run while a newer change waits unread.
+/// The dispatcher stops taking messages from the inbox when the current batch reaches
+/// this size. It finishes the batch before taking more.
 pub const MAX_PENDING: usize = 4096;
 
-/// What [`Dispatcher::step`] did.
+/// What happened during one call to [`Dispatcher::step`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// It handled one message.
     Handled,
-    /// It ran a request that stopped at a checkpoint, because a notification
-    /// that stops its run arrived ([`crate::inbox`]): the request is unhandled
-    /// again, and the next step plans it with what arrived.
+    /// The request stopped at a checkpoint. Plan it again with the new messages.
     Stopped,
     /// It had nothing left to handle.
     Idle,
@@ -846,15 +746,9 @@ pub enum Progress {
     Exit,
 }
 
-/// The dispatch loop's state between messages: the server [`State`], where
-/// the lifecycle stands, the `workspace/diagnostic` sweep in flight, the
-/// deferred-fetch pool, and the messages read and not yet handled (the epoch,
-/// [`crate::batch`]) with the plan for them.
-///
-/// [`run_inbox`] waits on the inbox and calls [`Self::admit`],
-/// [`Self::step`] and [`Self::step_sweep`]; a test can call them with batches
-/// of its own choosing, and send through the inbox to reach a request while
-/// it runs.
+/// Handle a session one step at a time. Use [`Self::admit`] to supply messages
+/// directly, [`Self::step`] to process them and [`Self::step_sweep`] to advance a
+/// workspace diagnostic request between messages.
 pub struct Dispatcher {
     state: State,
     /// Where messages arrive, with what the input thread publishes of them
@@ -899,13 +793,8 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    /// A dispatcher over `state`, having asked the client to watch the
-    /// project-structure and source files the server reacts to (only when
-    /// it supports dynamic registration; fire-and-forget: the client's
-    /// response is ignored). The deferred-SourceLink-fetch worker pool is
-    /// built only when a fetcher is configured, so a
-    /// `--no-default-features` build (and every fetch-free test) spawns zero
-    /// threads.
+    /// Start a session and register file watchers if the client allows it. Supply a
+    /// SourceLink fetcher to handle downloads in the background.
     pub fn start(
         connection: &Connection,
         inbox: Inbox,
@@ -937,8 +826,8 @@ impl Dispatcher {
         }
     }
 
-    /// Read `messages` into the epoch, after what it holds, and plan it
-    /// again.
+    /// Append messages in arrival order and update the plan. Start a new batch if all
+    /// earlier messages have been handled.
     pub fn admit(&mut self, messages: impl IntoIterator<Item = Message>) {
         if !self.has_pending() {
             self.end_epoch();
@@ -977,12 +866,12 @@ impl Dispatcher {
         self.epoch_shutting_down = self.shutting_down;
     }
 
-    /// How many messages the epoch holds, handled or not.
+    /// Number of messages in the current batch, including those already handled.
     pub fn pending_len(&self) -> usize {
         self.epoch.len()
     }
 
-    /// Whether some message read is not yet handled.
+    /// Does the current batch contain any messages that still need handling?
     pub fn has_pending(&self) -> bool {
         self.next_step().is_some()
     }
@@ -995,20 +884,16 @@ impl Dispatcher {
             .find(|step| self.epoch[step.index()].is_some())
     }
 
-    /// Whether a `workspace/diagnostic` sweep is in flight.
+    /// Is a `workspace/diagnostic` request still collecting results?
     pub fn sweep_in_flight(&self) -> bool {
         self.sweep.is_some()
     }
 
-    /// Read what is waiting in the inbox into the epoch, then handle the next
-    /// message of the plan, or end the epoch when every message of it is
-    /// handled.
+    /// Take waiting messages from the inbox, then process the next planned message.
+    /// Return [`Progress::Idle`] when there is no work left in this batch.
     ///
-    /// What the input thread published is read before the waiting messages
-    /// ([`Inbox::begin_step`]), and a request this step runs watches it: a
-    /// notification that arrives later and stops a run, or cancels a request
-    /// the run answers, stops it at its next checkpoint
-    /// ([`Progress::Stopped`]).
+    /// A new edit or cancellation can interrupt a request at a checkpoint. In that
+    /// case the next step replans the request alongside the new messages.
     pub fn step(
         &mut self,
         connection: &Connection,
@@ -1037,9 +922,8 @@ impl Dispatcher {
         self.execute(connection, step, message, &watch)
     }
 
-    /// Do one step of the sweep in flight: a unit of work of its own, so a
-    /// generation of its own, ended as every step that runs is (by
-    /// `finish_step`).
+    /// Advance the current `workspace/diagnostic` request by one step. Do nothing if
+    /// there is no such request.
     pub fn step_sweep(
         &mut self,
         connection: &Connection,
@@ -1679,38 +1563,24 @@ fn fetch_location(
     location_for_pending(&pending.dest, pending.line, pending.column)
 }
 
-/// One dispatched request's outcome: a response to send now, a deferred
-/// go-to-definition whose SourceLink fetch the shell performs on the fetch pool,
-/// or a `workspace/diagnostic` sweep the shell steps between other messages.
-/// The latter two reply out-of-band when they complete. Responses are
-/// correlated by id, so out-of-order delivery (a later request answered before
-/// an earlier one) is spec-legal and expected.
+/// How to answer a request. Send an immediate reply, fetch source for a definition or
+/// continue collecting workspace diagnostics. Match each reply to its request by ID,
+/// since requests can finish out of order.
 pub enum Dispatch {
-    /// The response, and what any `.fsproj` buffer diagnostics it carries
-    /// read.
+    /// The response and the inputs used to diagnose any `.fsproj` buffers.
     Reply(Response, ShownBuffers),
+    /// Fetch the source in the background and reply to `id` when it arrives.
     Defer {
         id: RequestId,
         pending: PendingFetch,
     },
-    Sweep {
-        id: RequestId,
-        sweep: Sweep,
-    },
+    /// Advance the diagnostic sweep between messages, then reply to `id`.
+    Sweep { id: RequestId, sweep: Sweep },
 }
 
-/// Route a request: go-to-definition may defer (a cold SourceLink fetch, ~1 s of
-/// network the dispatch loop must not block on), `workspace/diagnostic` starts a
-/// sweep (unbounded work the loop must not block on); every other request
-/// replies synchronously.
-///
-/// `watch` stops the run at a checkpoint once a notification that stops a run,
-/// or a cancellation of a request the run answers, has arrived since it began
-/// ([`Superseded`]); a sweep's start is not stopped, since the
-/// sweep has its own answer to what arrives while it is in flight.
-///
-/// Every run opens the `lsp.request` span, whoever calls it: a request
-/// answered without running opens none.
+/// Run one request. A new notification or cancellation can interrupt the request at a
+/// checkpoint. If this returns [`Superseded`], replan the request before replying. A
+/// workspace diagnostic request handles interruptions during its own sweep.
 pub fn handle_request(
     state: &mut State,
     req: Request,
@@ -1864,24 +1734,17 @@ fn handle_request_sync(
     })
 }
 
-/// What a `workspace/didChangeWatchedFiles` batch did to the caches.
-///
-/// The `structural` flag is not derivable from `republish`: a structural change
-/// with no open buffers republishes nothing, and the shell must still recompute
-/// which project owns what. Two facts, so two fields.
+/// What the caller needs to do after a batch of file changes.
 pub struct WatchedChangeEffect {
-    /// A `.fsproj` / `Directory.Build.*` / `global.json` / assets file changed,
-    /// so project evaluation — and with it file→project ownership — may have
-    /// moved.
+    /// Project settings or file ownership may have changed. Check this even when no
+    /// documents are open.
     pub structural: bool,
-    /// The open-document URIs whose diagnostics the shell must republish.
+    /// Open documents whose diagnostics the caller must publish again.
     pub republish: Vec<Uri>,
 }
 
-/// Handle one notification as the loop does when nothing supersedes it: a
-/// text sync applied with its diagnostics, anything else by
-/// `handle_other_notification`. A cancellation or `exit` does nothing here:
-/// the loop handles those itself.
+/// Apply one notification, including diagnostics for text changes. The dispatcher
+/// handles cancellation and `exit` separately.
 pub fn handle_notification(state: &mut State, conn: &Connection, not: Notification) {
     match Incoming::read(Message::Notification(not)) {
         Incoming::Sync(sync) => apply_text_sync(state, conn, sync, true),
@@ -1945,7 +1808,7 @@ fn handle_other_notification(state: &mut State, conn: &Connection, not: Notifica
     // read: one URI the parser rejects fails the whole batch, and a write
     // the batch reported, which its stamp may not show, is then in doubt
     // all the same.
-    let event = state.workspace.watch_event();
+    let event = state.workspace.watch_event(&state.docs);
     match extract_notification::<DidChangeWatchedFiles>(not) {
         Ok(params) => {
             // Hint the caches, then refresh every open buffer through the
@@ -1970,7 +1833,9 @@ fn handle_other_notification(state: &mut State, conn: &Connection, not: Notifica
             }
         }
         Err(error) => {
-            // The paths it named are unread: no hint, no class.
+            // The paths it named are unread: no hint, no class, and any DLL may
+            // be among them.
+            state.semantic.doubt_every_dll();
             tracing::warn!(
                 %error,
                 "a watched-files notification's params did not deserialise; \
@@ -2195,18 +2060,10 @@ impl DeferralInputs {
     }
 }
 
-/// The project an open buffer puts in scope, if any.
-///
-/// `None` for a `.fsproj` — it is in scope only through its source files. Its
-/// own text already gets span-anchored diagnostics every keystroke, which is
-/// better feedback than a toast, and evaluating it here would put an
-/// evaluation of the project from *disk* in `Workspace`'s project memo on
-/// every keystroke in the project file's buffer
-/// (`tests::fsproj_sync_does_not_pin_the_project_cache`).
-///
-/// `compiling_project`, not `owning_project`: a standalone `.fsx` beside an
-/// unrelated `.fsproj` must not be told that project's problems.
-fn scope_project_of(state: &mut State, uri: &Uri) -> Option<ProjectId> {
+/// Which project's problems should we report for this open source file?
+fn project_for_deferral_notice(state: &mut State, uri: &Uri) -> Option<ProjectId> {
+    // An open .fsproj receives diagnostics directly on the edited text. Looking
+    // it up here would cache an evaluation of the copy on disk after each edit.
     if !matches!(path_extension(uri).as_deref(), Some("fs" | "fsi" | "fsx")) {
         return None;
     }
@@ -2218,7 +2075,7 @@ fn scope_project_of(state: &mut State, uri: &Uri) -> Option<ProjectId> {
 /// Put `uri`'s project in scope, if it has one. One ownership lookup, so
 /// restoring N tabs costs N walks rather than N(N+1)/2.
 fn extend_deferral_scope(state: &mut State, uri: &Uri) {
-    if let Some(project) = scope_project_of(state, uri) {
+    if let Some(project) = project_for_deferral_notice(state, uri) {
         state.doc_projects.insert(uri.clone(), project);
     }
 }
@@ -2657,11 +2514,8 @@ fn name_extension(name: &[u8]) -> Option<&str> {
     std::str::from_utf8(&name[dot + 1..]).ok()
 }
 
-/// The filesystem roots to enumerate for `workspace/diagnostic`, from the
-/// `initialize` params: each `workspaceFolders` entry that names a local path,
-/// or — when none do — the (deprecated) `rootUri`. Non-`file:` URIs are
-/// dropped. Pure, so `main.rs` extracts roots without `State` and tests can pin
-/// the precedence.
+/// Use local paths from `workspaceFolders` for workspace diagnostics. If none are
+/// available, try the client's `rootUri`. Ignore non-file URIs.
 pub fn workspace_roots_from_init(
     workspace_folders: Option<&[WorkspaceFolder]>,
     root_uri: Option<&Uri>,
@@ -2785,14 +2639,33 @@ fn ok_response<T: serde::Serialize>(id: RequestId, value: &T) -> Response {
     }
 }
 
-fn references_response(id: RequestId, value: &Option<Vec<lsp_types::Location>>) -> Response {
+/// Return all references, or the reason to send with `RequestFailed` if the search
+/// could be incomplete. This request never returns `null`.
+pub fn references_result(
+    answer: &Result<Vec<lsp_types::Location>, crate::handlers::references::UsesUnknown>,
+) -> Result<&[lsp_types::Location], String> {
+    match answer {
+        Ok(locations) => Ok(locations.as_slice()),
+        Err(why) => Err(why.refusal()),
+    }
+}
+
+/// The response to find-references: [`references_result`], as a result or
+/// as the error `RequestFailed`.
+fn references_response(
+    id: RequestId,
+    answer: &Result<Vec<lsp_types::Location>, crate::handlers::references::UsesUnknown>,
+) -> Response {
     let _span = tracing::info_span!(
         "lsp.response_serialize",
         method = References::METHOD,
-        result_count = value.as_ref().map_or(0, Vec::len) as i64,
+        result_count = answer.as_ref().map_or(0, Vec::len) as i64,
     )
     .entered();
-    ok_response(id, value)
+    match references_result(answer) {
+        Ok(locations) => ok_response(id, &locations),
+        Err(message) => err_response(id, lsp_server::ErrorCode::RequestFailed, message),
+    }
 }
 
 fn err_response(id: RequestId, code: lsp_server::ErrorCode, message: String) -> Response {
@@ -2888,9 +2761,71 @@ mod tests {
         assert_eq!(span.field("method"), Some(References::METHOD));
     }
 
+    /// Every reason there is no list is refused with `RequestFailed`: a name
+    /// the analyzer did not identify with the fixed sentence, a blank line,
+    /// then the reason hover explains; every other reason with its own.
+    #[test]
+    fn references_refuse_every_reason() {
+        use crate::handlers::definition_availability::{
+            Analysis, DefinitionUnavailable, UnavailableReason,
+        };
+        use crate::handlers::references::{UNIDENTIFIED, UsesUnknown};
+        let unavailable = || DefinitionUnavailable {
+            reason: UnavailableReason::UnboundName,
+            analysis: Analysis::SingleFile,
+        };
+        let refused =
+            references_response(RequestId::from(1), &Err(UsesUnknown::Symbol(unavailable())));
+        let error = refused.response_result.expect_err("a refusal");
+        assert_eq!(error.code, lsp_server::ErrorCode::RequestFailed as i32);
+        assert_eq!(
+            error.message,
+            format!(
+                "{UNIDENTIFIED}\n\n{}",
+                unavailable().explain_without_heading()
+            )
+        );
+        for (why, sentence) in [
+            (
+                UsesUnknown::NoName,
+                "There is no identifier at this position, and the analyzer recorded no \
+                 symbol here.",
+            ),
+            (
+                UsesUnknown::UndecidedDefines,
+                "This file's `#if` directives read a symbol the build may or may not \
+                 define, so the analyzer doesn't know which code is compiled.",
+            ),
+            (
+                UsesUnknown::NotAnalysed,
+                "The analyzer couldn't analyse this file.",
+            ),
+            (
+                UsesUnknown::NoText,
+                "The document isn't open, or a document opened earlier names the same \
+                 file with different text.",
+            ),
+            (
+                UsesUnknown::PossibleLabel,
+                "This is, or may be, a named argument's label, which names a parameter of what is \
+                 applied, and find-references doesn't look that parameter up. It decides what is \
+                 applied more coarsely than hover and go-to-definition do, so they may know more \
+                 here. This doesn't mean the name has no uses.",
+            ),
+        ] {
+            let error = references_response(RequestId::from(1), &Err(why.clone()))
+                .response_result
+                .expect_err("a refusal");
+            assert_eq!(error.code, lsp_server::ErrorCode::RequestFailed as i32);
+            assert_eq!(error.message, sentence, "{why:?}");
+        }
+        let listed = references_response(RequestId::from(1), &Ok(Vec::new()));
+        assert_eq!(listed.response_result.ok(), Some(serde_json::json!([])));
+    }
+
     #[test]
     fn references_serialization_span_records_the_result_count() {
-        let locations = Some(Vec::<lsp_types::Location>::new());
+        let locations = Ok(Vec::<lsp_types::Location>::new());
 
         let (_response, trace) =
             crate::test_trace::capture(|| references_response(RequestId::from(1), &locations));
@@ -3753,7 +3688,7 @@ mod tests {
         std::fs::write(&project, uncertain("UtcNow")).unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(Uri::from_file_path(&project).unwrap())],
         );
         state.workspace.symbols_for(&root.join("A.fs"));
@@ -3876,6 +3811,130 @@ mod tests {
     }
 
     // ----- workspace/didChangeWatchedFiles -----
+
+    /// A watched-files notification reaches the server's source texts: one
+    /// naming a file, or a directory above it, has the next generation read
+    /// the file, though its stamp has settled, and one naming another file
+    /// does not.
+    #[test]
+    fn a_watched_files_notification_reads_the_sources_it_can_have_moved() {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("src/A.fs");
+        let other = tmp.path().join("src/B.fs");
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        fs::write(&source, "let a = 1\n").unwrap();
+        fs::write(&other, "let b = 1\n").unwrap();
+        let (server, _client) = Connection::memory();
+        let mut state = State::default();
+        // Every generation long after the files were written, so that their
+        // stamps are not racy.
+        let mut at = i128::MAX / 2;
+        let mut read = |state: &mut State| {
+            at += 1;
+            state.docs.begin_generation(crate::vfs::Nanos(at));
+            let text = state.docs.disk_text(&source);
+            assert_eq!(text.as_deref(), Some("let a = 1\n"));
+            state.docs.end_generation().counts.opens
+        };
+        assert_eq!((read(&mut state), read(&mut state)), (1, 0));
+        for (named, opens) in [(&*source, 1), (&*other, 0), (source.parent().unwrap(), 1)] {
+            handle_notification(
+                &mut state,
+                &server,
+                Notification {
+                    method: DidChangeWatchedFiles::METHOD.to_string(),
+                    params: serde_json::json!({
+                        "changes": [{ "uri": Uri::from_file_path(named).unwrap(), "type": 2 }]
+                    }),
+                },
+            );
+            assert_eq!(read(&mut state), opens, "{named:?}");
+            assert_eq!(read(&mut state), 0, "{named:?}: read once");
+        }
+    }
+
+    /// Whatever a `workspace/didChangeWatchedFiles` notification carries, the
+    /// next generation asks again, once, for what each cache holds of a mount
+    /// that is not known: a source, a text and a listing the workspace
+    /// confirms, and the listing the ownership walk made. Where every mount is
+    /// known, it asks for none of them.
+    #[test]
+    fn every_watched_files_notification_asks_again_on_a_mount_that_is_not_known() {
+        use crate::observed::held_still::{hold_ancestors_still, hold_every_mount};
+        use borzoi_msbuild::observed as msbuild_observed;
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let _still = hold_ancestors_still(&root);
+        let source = root.join("A.fs");
+        fs::write(&source, "module A\n").unwrap();
+        let project = root.join("Demo.fsproj");
+        fs::write(
+            &project,
+            "<Project><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let (server, _client) = Connection::memory();
+        for known in [true, false] {
+            let _class = hold_every_mount(known);
+            let mut state = State {
+                // No stamp of what was just written is racy.
+                clock: crate::vfs::Clock::HostAhead(std::time::Duration::from_secs(3600)),
+                ..State::default()
+            };
+            // The reads the workspace confirms are of the test's own directory
+            // alone. An evaluation's are not: on Linux it lists every directory
+            // above the project for NuGet's settings, and other tests make
+            // entries in the one that holds `tmp`.
+            let reads = state.workspace.reads_begin();
+            msbuild_observed::read_to_string(reads.observer(), &project).unwrap();
+            msbuild_observed::read_dir(reads.observer(), &root).unwrap();
+            let (reads, _) = reads.finish();
+            let id = crate::semantic::ProjectId::new(&project);
+            let checks = state.workspace.env_checks(&id, None, &[], &reads);
+            // The sources opened, the files opened and directories listed to
+            // confirm those reads, and the directories listed for the owner.
+            let asked = |state: &mut State| {
+                state.begin_generation();
+                assert!(state.docs.disk_text(&source).is_some());
+                assert!(state.workspace.confirm_env(&checks, false));
+                assert_eq!(
+                    state.workspace.owning_project(&source).as_ref(),
+                    Some(&project)
+                );
+                let ended = state.end_generation();
+                [
+                    ended.counts.opens,
+                    ended.envs.validation.opens,
+                    ended.envs.validation.listings,
+                    ended.ownership.listings,
+                ]
+            };
+            for _ in 0..3 {
+                asked(&mut state);
+            }
+            assert_eq!(asked(&mut state), [0; 4], "settled");
+            for params in [
+                serde_json::Value::Null,
+                serde_json::json!({ "changes": [] }),
+                serde_json::json!({ "changes": [{ "uri": "file:///p/A b.fs", "type": 2 }] }),
+                serde_json::json!({ "changes": [{ "uri": "untitled:A", "type": 2 }] }),
+                serde_json::json!({ "changes": [{ "uri": "file:///nowhere/A.fs", "type": 2 }] }),
+            ] {
+                handle_notification(
+                    &mut state,
+                    &server,
+                    Notification {
+                        method: DidChangeWatchedFiles::METHOD.to_string(),
+                        params: params.clone(),
+                    },
+                );
+                let again = asked(&mut state);
+                let expected = if known { [0; 4] } else { [1; 4] };
+                assert_eq!(again, expected, "known: {known}, {params}");
+                assert_eq!(asked(&mut state), [0; 4], "asked once: {params}");
+            }
+        }
+    }
 
     /// Whatever a `workspace/didChangeWatchedFiles` notification carries
     /// (no change, a URI that names no file, params that do not deserialise),
@@ -4363,7 +4422,7 @@ mod tests {
         state.begin_generation();
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(Uri::from_file_path(&proj).unwrap())],
             )
             .republish;
@@ -4385,7 +4444,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/App.fsproj"))],
             )
             .republish;
@@ -4409,7 +4468,10 @@ mod tests {
         for (uri, typ, expected) in cases {
             let mut state = State::default();
             let republish = state
-                .apply_watched_changes(state.workspace.watch_event(), &[event(url(uri), typ)])
+                .apply_watched_changes(
+                    state.workspace.watch_event(&state.docs),
+                    &[event(url(uri), typ)],
+                )
                 .republish;
             assert!(republish.is_empty(), "the test keeps every state unopened");
             assert_eq!(
@@ -4430,7 +4492,7 @@ mod tests {
         // lexer/parser diagnostics, so nothing is republished.
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/Other.fs"))],
             )
             .republish;
@@ -4447,7 +4509,7 @@ mod tests {
         // takes the structural path (and republishes open buffers).
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[event(url("file:///p/New.fs"), FileChangeType::CREATED)],
             )
             .republish;
@@ -4489,7 +4551,7 @@ mod tests {
         fs::write(&new, "let y = 2\n").unwrap();
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[event(
                 Uri::from_file_path(&new).unwrap(),
                 FileChangeType::CREATED,
@@ -4542,7 +4604,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(url("file:///p/sibling/bin/Debug/net10.0/Lib.dll"))],
             )
             .republish;
@@ -4558,7 +4620,7 @@ mod tests {
 
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         let second = env(&mut state);
@@ -4573,7 +4635,7 @@ mod tests {
         // drops no env whose reads are all recorded.
         state.begin_generation();
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///elsewhere/NuGet.Config"))],
         );
         let third = env(&mut state);
@@ -4600,7 +4662,7 @@ mod tests {
         let evaluated_after = |state: &mut State, event: &str| {
             state.begin_generation();
             state.apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[changed(
                     Uri::from_file_path(tmp.path().join(event)).unwrap(),
                 )],
@@ -4628,7 +4690,7 @@ mod tests {
 
         let republish = state
             .apply_watched_changes(
-                state.workspace.watch_event(),
+                state.workspace.watch_event(&state.docs),
                 &[event(url("file:///p/Lib.csproj"), FileChangeType::CREATED)],
             )
             .republish;
@@ -4659,7 +4721,7 @@ mod tests {
         fs::write(&proj, fsproj_define_compile("BETA", "Lib.fs")).unwrap();
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/bin/Lib.dll"))],
         );
         assert!(
@@ -4795,7 +4857,7 @@ mod tests {
         state.set_client_capabilities(caps_with_both_refreshes());
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -4839,7 +4901,7 @@ mod tests {
         state.set_client_capabilities(caps_with_diagnostic_refresh(true, Some(true)));
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -4853,7 +4915,7 @@ mod tests {
         };
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/Directory.Build.props"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
@@ -4885,7 +4947,7 @@ mod tests {
         state.set_client_capabilities(caps_with_both_refreshes());
 
         state.apply_watched_changes(
-            state.workspace.watch_event(),
+            state.workspace.watch_event(&state.docs),
             &[changed(url("file:///p/App.fsproj"))],
         );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);

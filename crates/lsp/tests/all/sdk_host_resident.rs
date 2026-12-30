@@ -7,7 +7,9 @@
 //! Then the slot's lifecycle: a library replaced or rewritten is loaded
 //! again, a second library takes the slot, a dead server or one whose
 //! response cannot be read is dropped and the fresh helper answers, and
-//! the next ask gets a new server rather than a stale response.
+//! the next ask gets a new server rather than a stale response. And what a
+//! watch event does to the server: it outlives one only where its library
+//! lies on a mount that is known.
 //!
 //! macOS and Linux only: the server is.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -20,7 +22,8 @@ use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, Served, 
 use crate::common::host_fs;
 use crate::common::hostfxr::{helper, hostfxr_path, real_hostfxr};
 use crate::sdk_host_serve::{
-    CASES, Case, Rng, behaving, case, fixed, hostpolicy, named, scratch, simple_question, threaded,
+    CASES, Case, Rng, behaving, case, fixed, hostpolicy, named, scratch, simple_question, stand_in,
+    threaded,
 };
 
 /// Each generated question, and each fixed one, asked three times in a
@@ -407,4 +410,114 @@ fn a_call_that_does_not_return_spends_one_budget_in_all() {
         calls, 2,
         "the server's call and the fresh helper's both ran"
     );
+}
+
+/// Whatever a `workspace/didChangeWatchedFiles` notification carries, no
+/// answer after it comes from a server started before it for a library on a
+/// mount that is not known: the library changed behind its stamp is loaded
+/// again. Where the mount is known the same server answers on, so an event
+/// starts none and drops none.
+///
+/// The change is one library renamed over another, with the stamp the first
+/// had held for the path: all five of its fields are as they were, as after a
+/// rewrite in place where stamps show nothing. (A rewrite in place on this
+/// host's disk would also change what the server has mapped.)
+#[test]
+fn every_watch_event_drops_the_server_of_a_library_on_a_mount_that_is_not_known() {
+    use borzoi::observed::held_still::{hold_ancestors_still, hold_every_mount};
+    use borzoi::sdk_host::HostfxrAsker;
+    use borzoi::uri::UriExt as _;
+    use lsp_server::{Connection, Notification};
+    use serde_json::json;
+    let (_dir, scratch) = scratch();
+    let answering = |answer: &str| {
+        let source = r#"
+#[no_mangle]
+pub extern "C" fn hostfxr_resolve_sdk2(
+    _exe_dir: *const std::ffi::c_char,
+    _working_dir: *const std::ffi::c_char,
+    _flags: i32,
+    keep: extern "C" fn(i32, *const std::ffi::c_char),
+) -> i32 {
+    keep(0, c"ANSWER".as_ptr());
+    0
+}
+"#;
+        stand_in(
+            &scratch,
+            &format!("answers_{answer}"),
+            &source.replace("ANSWER", answer),
+        )
+    };
+    let (old, new) = (answering("old"), answering("new"));
+    let library = scratch.join(HOSTFXR_LIBRARY);
+    let uri = |path: &Path| lsp_types::Uri::from_file_path(path).unwrap();
+    let events = [
+        (
+            "unrelated",
+            json!({ "changes": [{ "uri": uri(Path::new("/nowhere/A.fs")), "type": 2 }] }),
+        ),
+        ("no params", serde_json::Value::Null),
+        ("no change", json!({ "changes": [] })),
+        (
+            "no URI",
+            json!({ "changes": [{ "uri": "file:///p/A b.fs", "type": 2 }] }),
+        ),
+        (
+            "the library",
+            json!({ "changes": [{ "uri": uri(&library), "type": 2 }] }),
+        ),
+        (
+            "its directory",
+            json!({ "changes": [{ "uri": uri(&scratch), "type": 2 }] }),
+        ),
+    ];
+    let (server, _client) = Connection::memory();
+    for known in [true, false] {
+        let _class = hold_every_mount(known);
+        for (event, params) in &events {
+            place_copy(&old, &library);
+            let mut state = crate::common::state();
+            let asker = HostfxrAsker::new(helper().to_path_buf());
+            state.workspace.ask_hostfxr_in(asker.clone());
+            let ask = || {
+                let root = hostfxr_path(Path::new("/"));
+                let answer = asker.ask(&hostfxr_path(&library), &root, &root);
+                let [dir] = answer.unwrap().resolved_sdk_dirs.try_into().unwrap();
+                String::from_utf8(dir).unwrap()
+            };
+            assert_eq!((ask().as_str(), asker.spawns()), ("old", 1));
+            // The library is an ancestor of a path below it, so held with them.
+            let _still = hold_ancestors_still(&library.join("held"));
+            place_copy(&new, &library);
+            assert_eq!(
+                (ask().as_str(), asker.spawns()),
+                ("old", 1),
+                "the stamp shows nothing"
+            );
+            for events in 1..=2 {
+                borzoi::server::handle_notification(
+                    &mut state,
+                    &server,
+                    Notification {
+                        method: "workspace/didChangeWatchedFiles".to_owned(),
+                        params: params.clone(),
+                    },
+                );
+                let (answer, before, after) = if known {
+                    ("old", 1, 1)
+                } else {
+                    ("new", events, events + 1)
+                };
+                assert_eq!(asker.spawns(), before, "{event}: an event starts no server");
+                for _ in 0..2 {
+                    assert_eq!(
+                        (ask().as_str(), asker.spawns(), asker.fallbacks()),
+                        (answer, after, 0),
+                        "known: {known}, {event}, event {events}"
+                    );
+                }
+            }
+        }
+    }
 }

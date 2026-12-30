@@ -59,6 +59,28 @@ disallowed-methods = [
     # as written (#750); `borzoi_msbuild::document::attribute` reads it as
     # MSBuild does, from a document `borzoi_msbuild::document::parse` admits.
     { path = "roxmltree::Node::attribute", reason = "read an attribute as MSBuild does, through borzoi_msbuild::document::attribute — see crates/msbuild/clippy.toml" },
+    # `roxmltree` names an element by its local name, dropping the prefix, where
+    # MSBuild matches the qualified name: `<ext:PropertyGroup>` is no
+    # `<PropertyGroup>` to MSBuild (#1128). `borzoi_msbuild::document::element_name`
+    # gives the qualified name.
+    { path = "roxmltree::ExpandedName::name", reason = "name an element as MSBuild does, prefix and all, through borzoi_msbuild::document::element_name — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::has_tag_name", reason = "name an element as MSBuild does, prefix and all, through borzoi_msbuild::document::element_name — see crates/msbuild/clippy.toml" },
+    # `roxmltree` reaches a node's children, descendants and siblings whatever
+    # their names, where MSBuild skips a prefixed child of `Project`,
+    # `ImportGroup`, `Choose`, `When` and `Otherwise`, and all it holds
+    # (#1128): each walk says which it means, through
+    # `borzoi_msbuild::document::msbuild_children` (or its sibling steps) or
+    # `borzoi_msbuild::document::every_child`.
+    { path = "roxmltree::Node::children", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::descendants", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_descendant — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::first_element_child", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::last_element_child", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::next_sibling_element", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::prev_sibling_element", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::first_child", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::last_child", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::next_sibling", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
+    { path = "roxmltree::Node::prev_sibling", reason = "say which children MSBuild reads: borzoi_msbuild::document::msbuild_children or every_child — see crates/msbuild/clippy.toml" },
     { path = "roxmltree::Document::parse", reason = "parse through borzoi_msbuild::document::parse, which refuses what no reader here can read as MSBuild does — see crates/msbuild/clippy.toml" },
     # `roxmltree` folds a CRLF or a lone CR in element content to a line feed,
     # where MSBuild reads it as written (#787); `borzoi_msbuild::document::text`

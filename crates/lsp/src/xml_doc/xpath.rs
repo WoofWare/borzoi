@@ -1,23 +1,12 @@
-//! The XPath an `<inheritdoc>` selects inherited nodes with, restricted to the
-//! subset documentation comments use and evaluated exactly as Roslyn's IDE
-//! does (`XPathEvaluate` over the inherited document, whose root is the
-//! inherited `<member>`).
+//! Choose the parts of an inherited documentation entry to copy.
 //!
-//! Roslyn builds the expression one of two ways, and both are modelled:
+//! For example, `path="/summary"` selects the inherited member's summary. With no
+//! `path`, the position of `<inheritdoc>` determines which content to copy. See
+//! [`authored_path`] and [`default_path`].
 //!
-//! - with no `path` attribute (or an empty one), from the `<inheritdoc>`'s own
-//!   ancestry: `/*/node()[not(self::overloads)]` at the top of an entry, and
-//!   `/*/summary/node()[not(self::overloads)]` inside a `<summary>` (an
-//!   ancestor named `member` or `doc` becomes `*`) — [`default_path`];
-//! - from the attribute, with `/*` prepended when it starts with `/` (the
-//!   author writes `/summary`, meaning the entry's summary) — [`authored_path`].
-//!
-//! The subset is a location path of child steps, each a name test, `*` or
-//! `node()`, filtered by `[@attr='value']` and `[not(self::name)]` predicates.
-//! That covers every `path` measured in shipped documentation but a handful of
-//! malformed ones. Anything else — another axis, a function, a position, a
-//! prefix, whitespace between tokens — is [`Unsupported`] rather than
-//! approximated, and the caller declines.
+//! Paths can select child elements by name, `*` or `node()` and filter them with
+//! predicates such as `[@name='x']` and `[not(self::overloads)]`. Other expressions
+//! can return [`Unsupported`].
 
 use super::tree::{DocElement, DocNode, name_is};
 
@@ -57,9 +46,8 @@ enum Predicate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported(pub String);
 
-/// The expression Roslyn evaluates for an `<inheritdoc>` without a `path`:
-/// `ancestry` is the element names from the entry's root down to the
-/// `<inheritdoc>`'s parent, inclusive.
+/// Choose the default path for `<inheritdoc>`. Supply the names of its ancestors from
+/// the root down to its parent.
 pub fn default_path(ancestry: &[&str]) -> Result<Path, Unsupported> {
     // Roslyn tests these names `OrdinalIgnoreCase`, as it does every
     // documentation element name; the names it writes into the path are
@@ -82,7 +70,7 @@ pub fn default_path(ancestry: &[&str]) -> Result<Path, Unsupported> {
     parse(&text)
 }
 
-/// The expression Roslyn evaluates for an authored `path` attribute.
+/// Translate a `path` attribute into a selection from the inherited `<member>`.
 pub fn authored_path(path: &str) -> Result<Path, Unsupported> {
     if path.starts_with('/') {
         parse(&format!("/*{path}"))

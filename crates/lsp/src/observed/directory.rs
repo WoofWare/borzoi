@@ -1,7 +1,6 @@
-//! A directory held open, so that what is read of it is read of that
-//! directory, whatever its path leads to by then.
-//!
-//! The `unsafe` is `openat` and `fstatat`, which `std` does not offer.
+//! Read files relative to an open directory. Holding the directory open ensures that
+//! replacing it at the same path doesn't redirect later reads to a different
+//! directory.
 
 use std::fs::{File, Metadata};
 use std::path::Path;
@@ -42,6 +41,8 @@ impl Directory {
     pub fn open(path: &Path, calls: &mut Calls) -> Option<Directory> {
         use std::os::unix::fs::OpenOptionsExt as _;
         calls.opens += 1;
+        #[cfg(test)]
+        borzoi_msbuild::observed::link_limit::check(path).ok()?;
         let handle = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
@@ -95,7 +96,7 @@ impl Directory {
     /// The stamp of the regular file at `below` in this directory.
     pub fn regular_stamp(&self, below: &Path, calls: &mut Calls) -> Option<Stamp> {
         let (_, meta) = self.open_regular(below, calls)?;
-        Some(super::stamp_of(&meta))
+        super::regular_stamp_of(&meta)
     }
 }
 

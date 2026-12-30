@@ -1,12 +1,12 @@
-//! NuGet's restore guards as one table ([`crate::NUGET_GUARDS`]), held to
-//! the matcher it replaced: by a generated property, and on every hostile
-//! property value of the shared library (`hostile::value`) as each guard's
-//! compared value, recorded in the census `nuget_guards`.
+//! Compare the conditions in [`crate::NUGET_GUARDS`] with an independent
+//! matcher. Try generated conditions and every value in `hostile::value`
+//! as the text on the right of each comparison. The `nuget_guards` census
+//! records the outcomes.
 
 /// The guard atoms of NuGet's restore groups as they were matched before
 /// they were a table, kept verbatim as the reference the table must equal.
 fn nuget_group_atom_before(atom: &str) -> bool {
-    let literal = |text: &str| !crate::expands(text);
+    let literal = |text: &str| !crate::may_contain_expansion(text);
     let quoted = |atom: &str, prefix: &str, suffix: &str| {
         atom.strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix(suffix))

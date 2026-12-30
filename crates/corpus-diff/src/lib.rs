@@ -1,9 +1,15 @@
-//! Empirical corpus-diff harness for project-aware name resolution.
+//! Compare the names Borzoi resolves in real F# projects with the declarations
+//! that F# Compiler Service (FCS) finds.
 //!
-//! This crate is deliberately unpublished. It is an integration-test shell around
-//! the runtime crates: load projects the way the LSP does, ask FCS for symbol uses,
-//! and compare the two without letting skipped or erroring projects look like
-//! proof.
+//! For example, suppose two files each define a function called `parse`.
+//! When a third file calls `parse`, the two tools should agree on which
+//! declaration the call refers to. If Borzoi gives no answer, we count that
+//! separately. If FCS reports an error, we skip the whole project.
+//!
+//! Use [`run_project_corpus_diff_with_options`] to check a set of projects,
+//! then [`check_project_corpus_run`] to check the results against your limits
+//! and any configured manifest. See `docs/project-corpus-diff-runner.md` for
+//! the command line and a guide to the report.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -26,10 +32,10 @@ use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_ra
 use borzoi::project_assets::{
     AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
-use borzoi::project_deferral::ProjectEvaluation;
+use borzoi::project_deferral::{FoldOutcome, FoldRefusal, ProjectEvaluation};
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
-use borzoi::semantic::{ProjectParses, SemanticState};
-use borzoi::workspace::Workspace;
+use borzoi::semantic::{ProjectId, ProjectParses, SemanticState};
+use borzoi::workspace::{Workspace, implicit_symbols};
 use borzoi_msbuild::{
     CompileConditionReason, CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind,
     Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason, ParsedProject, SdkVersion,
@@ -63,26 +69,37 @@ pub mod perturb;
 pub mod served_compilation;
 pub mod utf16;
 
-// The oracle's structural naming of a declaration is shared with the LSP
-// crate's `resolve_real_project_diff`, which compares the same two sides on one
-// project; re-exported so this crate's own callers keep naming them here.
+// The LSP's single-project test and this runner use the same representation
+// of the enclosing types of a declaration.
 use borzoi_cst::syntax::TextRange;
 pub use borzoi_sema::test_support::{DeclaringEntity, StructuralName};
 use serde::{Deserialize, Serialize};
 
-/// A project loaded through the same semantic path the LSP uses for handlers.
+/// An F# project as the language server sees it, together with the inputs
+/// FCS needs to check the same code.
 #[derive(Debug, Clone)]
 pub struct LoadedProject {
+    /// Path to the `.fsproj` file.
     pub project: PathBuf,
+    /// The source files in compilation order.
     pub parses: ProjectParses,
+    /// The declarations Borzoi found for names in the project.
     pub resolved: Arc<ResolvedProject>,
     pub assembly_env: Arc<AssemblyEnv>,
+    /// What the loader could read from `obj/project.assets.json`.
     pub project_assets: ProjectAssetsStatus,
+    /// The DLLs to pass to FCS. When this list is nonempty, FCS uses only
+    /// these references, even if the installed SDK provides others.
     pub fcs_extra_refs: Vec<PathBuf>,
     pub define_constants: Vec<String>,
     pub lang_version: Option<String>,
 }
 
+/// What happened when the loader looked for the results of `dotnet restore`.
+///
+/// The counts in [`Self::Resolved`] describe the assets file. For example,
+/// a project reference can appear there even if nobody has built its DLL.
+/// See [`LoadedProject::fcs_extra_refs`] for the DLLs FCS receives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectAssetsStatus {
@@ -121,6 +138,7 @@ impl ProjectAssetsStatus {
     }
 }
 
+/// The category used to count each [`ProjectAssetsStatus`] in a report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectAssetsStatusKind {
@@ -133,11 +151,9 @@ pub enum ProjectAssetsStatusKind {
 }
 
 impl ProjectAssetsStatusKind {
-    /// Every variant, for callers that must emit the whole enumeration rather
-    /// than only the values they observed — see [`render_generator_summary`].
-    /// Keep in step with the `json_key` match below, which is exhaustive and
-    /// so fails to compile when a variant is added.
+    /// All categories, including those with a count of zero in this run.
     pub const ALL: [Self; 6] = [
+        // Keep this list in sync with the exhaustive match in `json_key`.
         Self::NotChecked,
         Self::ProjectDirectoryUnavailable,
         Self::DotnetRootUnavailable,
@@ -164,12 +180,17 @@ impl fmt::Display for ProjectAssetsStatusKind {
     }
 }
 
+/// Why the runner couldn't load a project for comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadSkip {
     ProjectEvaluationFailed,
+    /// MSBuild evaluation left the list of files to compile uncertain.
     ItemsUncertain {
         details: LoadUncertaintyDetails,
     },
+    /// Borzoi couldn't determine which conditional code to compile.
+    /// For example, a file might use `#if DEBUG` when the project evaluation
+    /// leaves `DEBUG` undecided.
     DefineConstantsUncertain {
         details: LoadUncertaintyDetails,
     },
@@ -177,10 +198,11 @@ pub enum LoadSkip {
         files: usize,
         max_files: NonZeroUsize,
     },
+    /// The language server couldn't parse or resolve the project.
     SemanticUnavailable,
-    /// The LSP declined to cache this project's reference set (a transient C#
-    /// sidecar transport failure), so the oracle's references and the env the
-    /// fold resolves against would come from two different resolutions.
+    /// A temporary failure in the C# helper prevented Borzoi from caching
+    /// the project's references. A second lookup for FCS might give a
+    /// different set of assemblies.
     ReferenceSetUnstable,
 }
 
@@ -197,15 +219,19 @@ impl fmt::Display for LoadSkip {
             Self::TooManyFiles { files, max_files } => {
                 write!(f, "too many Compile items ({files} > {max_files})")
             }
-            Self::SemanticUnavailable => f.write_str("LSP semantic project load returned None"),
+            Self::SemanticUnavailable => {
+                f.write_str("the language server couldn't parse or resolve the project")
+            }
             Self::ReferenceSetUnstable => f.write_str(
-                "the reference set was not cacheable (transient C# sidecar failure), so the \
-                 oracle and the fold would see different assemblies",
+                "a temporary C# helper failure prevented Borzoi from caching the project's \
+                 references, so Borzoi and FCS could see different assemblies",
             ),
         }
     }
 }
 
+/// A sample of the MSBuild conditions and diagnostics that explain a skip.
+/// Use [`Display`](std::fmt::Display) to include it in a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadUncertaintyDetails {
     causes: Vec<String>,
@@ -246,36 +272,39 @@ impl fmt::Display for LoadUncertaintyDetails {
     }
 }
 
+/// Limits on how large a project the runner will load.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LoadLimits {
+    /// Skip projects with more than this many `Compile` items.
+    /// `None` allows any number of files.
     pub max_files: Option<NonZeroUsize>,
 }
 
+/// How to evaluate the project and which projects to skip.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoadOptions {
     pub limits: LoadLimits,
+    /// Extra MSBuild properties to set when evaluating the project.
     pub build_properties: HashMap<String, String>,
-    /// The hostfxr helper the workspaces name ([`workspace_with`]): the
-    /// runner names itself, the crate's integration tests
-    /// `CARGO_BIN_EXE_borzoi-corpus-diff`.
+    /// An executable that can ask hostfxr to locate the .NET SDK.
+    /// Use the runner itself, or `CARGO_BIN_EXE_borzoi-corpus-diff` in
+    /// an integration test.
     pub hostfxr_helper: HostfxrHelper,
 }
 
-/// The semantic state the runner resolves projects with: a host that trusts
-/// the workspace, so C# `<ProjectReference>`s are read through the C# sidecar
-/// rather than left unread. The runner builds every corpus project anyway,
-/// which executes the same targets, so it extends no trust it has not already
-/// extended. [`lsp_client::LspClient`] serves its handlers from this state too,
-/// so the protocol answers and the loaded project resolve against one env.
+/// Create the semantic state used for both name resolution and LSP requests.
+///
+/// Use this only with trusted projects. The C# helper can run MSBuild
+/// targets to resolve references to C# projects.
 pub fn corpus_semantic_state() -> SemanticState {
     let mut semantic = SemanticState::new();
+    // The corpus runner already builds these projects and runs their targets.
     semantic.set_csharp_project_references_enabled(true);
     semantic
 }
 
-/// The workspace the LSP evaluates projects in, with the corpus runner's
-/// extra MSBuild properties, naming `hostfxr_helper` as its hostfxr helper
-/// ([`HostfxrHelper`]), as the server names its own binary.
+/// Create a workspace with extra MSBuild properties and a helper for .NET SDK
+/// discovery. All other SDK settings come from the current environment.
 pub fn workspace_with(
     build_properties: HashMap<String, String>,
     hostfxr_helper: HostfxrHelper,
@@ -289,8 +318,11 @@ pub fn workspace_with(
     )
 }
 
-/// Load `project` through the LSP semantic path under explicit corpus-runner
-/// options.
+/// Load a trusted `.fsproj` as the language server would. Supply an absolute path.
+///
+/// Returns [`LoadSkip`] if the project exceeds the file limit or Borzoi
+/// can't determine what to compile. Missing restore data alone doesn't
+/// cause a skip. Check [`LoadedProject::project_assets`] for details.
 pub fn load_lsp_project_with_options(
     project: &Path,
     options: &LoadOptions,
@@ -311,20 +343,26 @@ pub fn load_lsp_project_with_options(
             details: items_uncertainty_details(&parsed),
         });
     }
-    // The served build's defines, as the LSP takes them: the evaluator's
-    // verdict with the served-build facts folded in.
-    let define_constants = match workspace.project_evaluation(project) {
+    // If some symbols are undecided, parse with the ones we know. The
+    // language server will refuse the project if a file tests an undecided
+    // symbol, e.g. `#if DEBUG`. Otherwise the missing values don't matter.
+    let (define_constants, defines_decided) = match workspace.project_evaluation(project) {
         ProjectEvaluation::Evaluated {
             defines: Verdict::Certain(defines),
             ..
-        } => defines.to_vec(),
+        } => (defines.to_vec(), true),
         ProjectEvaluation::Evaluated {
             defines: Verdict::Unknown(_),
             ..
         } => {
-            return Err(LoadSkip::DefineConstantsUncertain {
-                details: define_constants_uncertainty_details(&parsed),
-            });
+            let implicit = implicit_symbols(false);
+            let mut known: Vec<String> = workspace
+                .symbols_for_project(project)
+                .into_iter()
+                .filter(|symbol| !implicit.contains(symbol))
+                .collect();
+            known.sort();
+            (known, false)
         }
         ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
     };
@@ -338,11 +376,27 @@ pub fn load_lsp_project_with_options(
     }
 
     let lang_version = parsed.lang_version.clone();
-    let (fcs_extra_refs, project_assets) = fcs_extra_refs(project, &mut workspace, &mut semantic)?;
+    let (fcs_extra_refs, project_assets) =
+        references_and_assets_status(project, &mut workspace, &mut semantic)?;
     let parses = semantic
         .parses_for_project(project, &mut workspace, &docs)
-        .cloned()
-        .ok_or(LoadSkip::SemanticUnavailable)?;
+        .cloned();
+    let Some(parses) = parses else {
+        let id = ProjectId::new(project);
+        let asked =
+            match semantic.fold_outcome(&id, workspace.evaluation_id(&id)) {
+                FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { file, names }) => Some(
+                    format!("{} asks about `{}`", file.display(), names.join("`, `")),
+                ),
+                // The Compile items are certain, so what the evaluation leaves
+                // unknown, if anything, is the defines.
+                FoldOutcome::Refused(FoldRefusal::ProjectEvaluation) if !defines_decided => None,
+                _ => return Err(LoadSkip::SemanticUnavailable),
+            };
+        return Err(LoadSkip::DefineConstantsUncertain {
+            details: define_constants_uncertainty_details(&parsed, asked),
+        });
+    };
     let resolved = semantic
         .resolved_project_for(project, &mut workspace, &docs)
         .ok_or(LoadSkip::SemanticUnavailable)?;
@@ -367,40 +421,8 @@ pub fn load_lsp_project_with_options(
     })
 }
 
-/// The reference set to hand the oracle, and what the project's assets file
-/// said.
-///
-/// The refs are [`SemanticState::env_reference_dlls_for_project`] — not merely
-/// the same *composition* the `AssemblyEnv` this run compares against is built
-/// from, but the very list *that* env was built from, out of the same cache
-/// entry: the assets file's package and
-/// framework DLLs, each F# `<ProjectReference>`'s built output DLL, and the C#
-/// sidecar's metadata DLLs. Composing a second set here from the assets file
-/// alone is what kept every project with a `<ProjectReference>` out of the
-/// corpus: our side resolved the referenced project's types (the env has its
-/// output DLL) while the oracle, handed only packages and frameworks, answered
-/// FS0039 on every use of them — 8473 errors across 113 files on
-/// `WoofWare.PawPrint`'s main library, which the runner could only report as a
-/// count of erroring files.
-///
-/// Nothing is filtered out. FSharp.Core and the framework DLLs go to FCS
-/// alongside its own SDK's, which it tolerates (the diff currency is
-/// `(assembly simple name, full name)`, so a duplicate under one simple name
-/// cannot change a verdict), and dropping either would recreate the asymmetry
-/// this exists to remove.
-///
-/// A project whose reference set the LSP declined to *cache* — a transient C#
-/// sidecar transport failure — is refused ([`LoadSkip::ReferenceSetUnstable`]):
-/// nothing then guarantees the fold below resolves against the env these refs
-/// built, and a comparison across two reference sets is not evidence either way.
-///
-/// [`ProjectAssetsStatus`] describes the **assets file**, so its counts cover
-/// only the assets-derived part of the set; a reference the composition adds (an
-/// F# project ref) or omits (an unbuilt one) is not visible in them. It reads
-/// that file the way the env fold does — by the served TFM where one is known,
-/// which is the only way a multi-target restore resolves at all — so a status of
-/// `ResolutionFailed` still means the refs above are empty for the same reason.
-fn fcs_extra_refs(
+/// Return the DLLs for FCS and a separate report on the assets file.
+fn references_and_assets_status(
     project: &Path,
     workspace: &mut Workspace,
     semantic: &mut SemanticState,
@@ -420,6 +442,10 @@ fn fcs_extra_refs(
         ));
     };
     let target_framework = workspace.served_tfm_for_project(project);
+    // Use the cached list that Borzoi built its AssemblyEnv from. Rebuilding
+    // the list from the assets file alone would omit DLLs from referenced
+    // F# projects and metadata from the C# helper. FCS would then report
+    // FS0039 for names that Borzoi can resolve.
     let (refs, retryable) = semantic.env_reference_dlls_for_project(
         project,
         Some(dotnet_root.as_path()),
@@ -429,8 +455,9 @@ fn fcs_extra_refs(
     if retryable {
         return Err(LoadSkip::ReferenceSetUnstable);
     }
-    // A status report beside the env, which carries its own read set: what
-    // this second resolution reads is not kept.
+    // Read the assets file separately for the report, using the same target
+    // framework for multi-target projects. We can discard the observations
+    // from this read because the cache tracks its own dependencies.
     let observer = borzoi_msbuild::observed::Observer::new();
     let assets_resolve = match target_framework.as_deref() {
         Some(tfm) => resolve_assemblies_for_tfm(&assets_file, &dotnet_root, tfm, &observer),
@@ -497,7 +524,12 @@ fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
     }
 }
 
-fn define_constants_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
+/// Explain why the build's conditional symbols are uncertain. When a file
+/// uses one of those symbols, `asked` identifies the file and the symbol.
+fn define_constants_uncertainty_details(
+    parsed: &ParsedProject,
+    asked: Option<String>,
+) -> LoadUncertaintyDetails {
     let diagnostics = parsed
         .diagnostics
         .iter()
@@ -512,7 +544,7 @@ fn define_constants_uncertainty_details(parsed: &ParsedProject) -> LoadUncertain
         .count()
         .saturating_sub(3);
     LoadUncertaintyDetails {
-        causes: Vec::new(),
+        causes: asked.into_iter().collect(),
         compile_conditions: Vec::new(),
         diagnostics,
         omitted_details: omitted_diagnostics,
@@ -738,55 +770,31 @@ fn import_fail_message(reason: &ImportFailReason) -> String {
     }
 }
 
-/// Budget for one whole-project `uses-project` type-check. Generous: it bounds
-/// "this will never finish", and must not be mistaken for a performance target —
-/// see [`spawn_uses_project_batch`].
+/// Time allowed for FCS to check one project.
 const PROJECT_TIMEOUT: Duration = Duration::from_secs(3600);
 
-/// How long a child that answered its one request may take to exit once its
-/// input is closed ([`BatchChild::finish`]) before it is killed.
+/// How long to wait for a child to exit after closing its input.
 const CHILD_EXIT_GRACE: Duration = Duration::from_secs(30);
 
-/// Budget for the `dotnet build` of `tools/fcs-dump`. A cold build restores
-/// packages and compiles FCS, which is legitimately minutes: the bound is there
-/// to stop a *stalled* build (blocked on a NuGet lock held by a concurrent run in
-/// a sibling worktree, say) from hanging the run forever, not to police a slow
-/// one.
+/// Time allowed to build `tools/fcs-dump`, including package restore.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
-/// The `fcs-dump uses-project-batch` oracle a run puts every project, and
-/// every project's perturbed copy, to.
+/// Ask FCS which symbols a project uses and where they are declared.
 ///
-/// By default ([`UsesProjectOracle::default`]) each request goes to a fresh
-/// child, which answers it and is then ended ([`BatchChild::finish`]). A real
-/// project's files, its restored
-/// packages included, are not ours and may change during a run, and FCS and
-/// the CLR keep what they read from a reference in process-wide state that
-/// nothing clears; so the oracle answers such a request only as a child's
-/// first (the oracle's module doc), which makes each answer the one a fresh
-/// process gives. That costs the warm-up a resident child amortises: on
-/// `WoofWare.Incremental` (82 files) the type-check took ~5 s in a fresh
-/// process and ~2.4 s on a fresh `FSharpChecker` in a process that had
-/// already run one.
+/// Use [`UsesProjectOracle::default`] for real projects. Each check runs in
+/// a fresh process, so you can rebuild a dependency between checks. For
+/// tests with fixed inputs, [`Self::for_fixtures`] can reuse a process.
 ///
-/// [`UsesProjectOracle::for_fixtures`] keeps one resident child instead, for
-/// a caller whose inputs are fixtures it wrote under paths of their own, held
-/// to the oracle's fixture precondition.
-///
-/// The tool is built on the first request, so a run that compares nothing
-/// builds nothing. A request the child cannot answer (it could not be started,
-/// outlived its hour-long budget or crashed) fails that request alone: the
-/// child is killed, and the next request starts a fresh one.
+/// The first request builds `fcs-dump` if needed. If a check crashes or
+/// times out, you can still check the next project with the same oracle.
 #[derive(Default)]
 pub struct UsesProjectOracle {
     inputs: OracleInputs,
-    /// The resident child of a fixture oracle; always `None` between the
-    /// requests of a default one.
+    /// Only fixture checks can share a child across requests.
     child: Option<BatchChild>,
 }
 
-/// What a [`UsesProjectOracle`] reads, which decides whether a child may
-/// serve more than one request.
+/// Whether it's safe to reuse a process for the next project.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum OracleInputs {
     /// Files that may change during a run: one child per request.
@@ -798,11 +806,12 @@ enum OracleInputs {
 }
 
 impl UsesProjectOracle {
-    /// An oracle with one resident child, for a caller whose every request
-    /// reads fixtures it wrote under paths of their own and references that do
-    /// not change during the run (the oracle's fixture precondition, which it
-    /// asserts: a reference holding other bytes than when the child last read
-    /// it is refused). Never for a real project's files.
+    /// Reuse one FCS process for test fixtures.
+    ///
+    /// Give each fixture its own paths and keep its references unchanged.
+    /// For example, two test cases can each have a `Library.dll` in separate
+    /// directories. If you overwrite the first DLL for the second case, the
+    /// oracle can refuse the request. Use [`Self::default`] for real projects.
     pub fn for_fixtures() -> Self {
         UsesProjectOracle {
             inputs: OracleInputs::Fixtures,
@@ -810,13 +819,17 @@ impl UsesProjectOracle {
         }
     }
 
-    /// FCS's `uses-project` records for an already-loaded project.
+    /// Check `loaded` with FCS. Pass the returned JSON and the project's
+    /// source files to [`parse_project_uses`] to read the results.
+    ///
+    /// A successful request can still report F# errors. Check
+    /// [`FileUses::has_error_diagnostics`] before comparing answers.
     pub fn uses_project(&mut self, loaded: &LoadedProject) -> Result<String, FcsInvokeError> {
         self.uses_paths(loaded, loaded.parses.paths())
     }
 
-    /// FCS's `uses-project` records for `paths`, checked in that order as one
-    /// project with `loaded`'s reference set, defines and language version.
+    /// Check `paths` in the given order with the same references, conditional
+    /// symbols and language version as `loaded`.
     fn uses_paths(
         &mut self,
         loaded: &LoadedProject,
@@ -836,28 +849,18 @@ impl UsesProjectOracle {
                 .filter(|d| !d.trim().is_empty())
                 .collect::<Vec<_>>(),
             "langversion": loaded.lang_version,
-            // The references we hand FCS are the **whole** set — the same
-            // `SemanticState::reference_dlls_for_project` composition our own
-            // `AssemblyEnv` is built from — so the oracle must not also resolve
-            // the *running SDK's* framework. It is not the project's: measured on
-            // `WoofWare.Incremental` (net5.0), FCS bound `System.IO.File` in the
-            // SDK's `System.Runtime` while the project's own references declare
-            // it in `System.IO.FileSystem`, and a resolution both sides had right
-            // was recorded as a divergence in each direction. A project whose
-            // composed set is *incomplete* fails to type-check and is skipped,
-            // loudly, rather than compared against a framework we never read.
-            //
-            // …and *only* those. A project with no assets file composes no
-            // references at all, and "resolve against exactly nothing" is not a
-            // reference set — FCS aborts — so the mode needs a set to be
-            // exclusive about.
+            // When we have the project's references, don't let FCS add the
+            // running SDK's framework. For example, FCS might then find
+            // `System.IO.File` in `System.Runtime` while Borzoi finds it in
+            // the project's `System.IO.FileSystem`. FCS aborts if we ask it
+            // to use an empty list of references exclusively.
             "exclusiveRefs": !loaded.fcs_extra_refs.is_empty(),
-            // The oracle serves a request whose inputs may change only as a
-            // fresh child's first, and nothing after it.
             "inputsMayChange": self.inputs == OracleInputs::MayChange,
         });
         let answer = match self.inputs {
             OracleInputs::MayChange => {
+                // FCS and the CLR cache assemblies for the life of the
+                // process. Even a fresh checker can see an older DLL.
                 let mut child = spawn_uses_project_batch()?;
                 let answer = child.try_request(&request.to_string());
                 child.finish(CHILD_EXIT_GRACE);
@@ -879,31 +882,23 @@ impl UsesProjectOracle {
     }
 }
 
-/// A child, its command located by [`fcs_dump_command`] (which builds the
-/// tool at most once per process): a respawn reuses that program and its
-/// arguments, so the factory, which cannot fail, has no build to fail.
-///
-/// One attempt per request, on a whole-project budget rather than the driver
-/// default (which is sized for a single snippet). A retry would spend another
-/// [`PROJECT_TIMEOUT`] on a project that already outlived one, and the next
-/// request gets a fresh child either way. Too tight a bound would be worse
-/// than none: a healthy but large project would be killed and recorded as
-/// skipped, quietly shrinking the corpus the diff claims to cover.
+/// Start a driver for whole-project symbol checks.
 fn spawn_uses_project_batch() -> Result<BatchChild, FcsInvokeError> {
     spawn_project_batch("uses-project-batch")
 }
 
-/// [`spawn_uses_project_batch`] for any of `fcs-dump`'s whole-project batch
-/// subcommands.
+/// Run a batch subcommand with the usual timeout for a whole project.
 fn spawn_project_batch(subcommand: &str) -> Result<BatchChild, FcsInvokeError> {
     spawn_project_batch_with(subcommand, PROJECT_TIMEOUT)
 }
 
-/// [`spawn_project_batch`] with a request budget of `timeout`.
+/// Allow `timeout` for each request to `subcommand`.
 fn spawn_project_batch_with(
     subcommand: &str,
     timeout: Duration,
 ) -> Result<BatchChild, FcsInvokeError> {
+    // Build before creating the child. A restart only needs to recreate
+    // the command from its program and arguments.
     let built = fcs_dump_command(subcommand)?;
     assert!(
         built.get_envs().next().is_none() && built.get_current_dir().is_none(),
@@ -911,6 +906,9 @@ fn spawn_project_batch_with(
     );
     let program = built.get_program().to_os_string();
     let args: Vec<OsString> = built.get_args().map(OsString::from).collect();
+    // Allow large projects time to finish. Killing a healthy check would
+    // silently reduce coverage. Make one attempt so a stalled check costs
+    // at most one timeout.
     Ok(BatchChild::with_factory(
         Box::new(move || {
             let mut cmd = Command::new(&program);
@@ -923,22 +921,19 @@ fn spawn_project_batch_with(
     ))
 }
 
-/// The resident project-graph oracle, `fcs-dump uses-project-graph-batch`
-/// (`borzoi_oracle_harness::project_graph`): a `check` of a [`GraphRequest`],
-/// and a `compile` of one project with FCS's own compiler. Spawned on the
-/// first request, as [`UsesProjectOracle`] is.
+/// Check a group of F# projects with references between them, or compile
+/// one project to a DLL. The first request starts `fcs-dump`. Subsequent
+/// requests reuse the process.
 #[derive(Default)]
 pub struct ProjectGraphOracle {
     child: Option<BatchChild>,
-    /// The budget per request; [`PROJECT_TIMEOUT`] unless a test set a
-    /// shorter one ([`ProjectGraphOracle::with_timeout`]).
+    /// Use the usual whole-project timeout unless a test overrides it.
     timeout: Option<Duration>,
 }
 
 impl ProjectGraphOracle {
-    /// An oracle whose every request has `timeout`, so a probe that a
-    /// regressed oracle would leave waiting (a FIFO it opens) fails fast
-    /// instead of holding the run for the whole-project budget.
+    /// Limit each request to `timeout`. Use a short timeout in tests where
+    /// a mistake could block a read indefinitely, such as opening a FIFO.
     pub fn with_timeout(timeout: Duration) -> Self {
         ProjectGraphOracle {
             child: None,
@@ -946,16 +941,16 @@ impl ProjectGraphOracle {
         }
     }
 
-    /// FCS's answer to `request`.
+    /// Ask FCS to check the projects and references in `request`.
     pub fn check(&mut self, request: &GraphRequest) -> Result<GraphResponse, FcsInvokeError> {
         let response = self.round_trip(&request.to_json_line())?;
         parse_response(&response).map_err(FcsInvokeError::from)
     }
 
-    /// FCS's answer to a check request given as an untyped JSON value, so a
-    /// test can put the oracle's own parser to a request the typed builder
-    /// would not make. Refused unsent unless its `op` is `check` (a raw
-    /// `compile` would write a DLL); serialised, it is one line.
+    /// Send a JSON `check` request directly. This lets a test exercise the
+    /// parser with input that [`GraphRequest`] would reject.
+    ///
+    /// Only `"op": "check"` is allowed. To write a DLL, use [`Self::compile`].
     pub fn check_value(
         &mut self,
         request: &serde_json::Value,
@@ -969,7 +964,7 @@ impl ProjectGraphOracle {
         parse_response(&response).map_err(FcsInvokeError::from)
     }
 
-    /// FCS's compiler's answer to a `compile` request.
+    /// Ask the F# compiler to build the DLL specified in `request`.
     pub fn compile(&mut self, request: &CompileRequest) -> Result<CompileResponse, FcsInvokeError> {
         let response = self.round_trip(request.as_line())?;
         parse_response(&response).map_err(FcsInvokeError::from)
@@ -987,9 +982,7 @@ impl ProjectGraphOracle {
     }
 }
 
-/// The message of a `{"BatchError": …}` response: the oracle caught an
-/// exception checking the request (a reference that does not resolve, a
-/// type-check FCS aborted).
+/// Extract the error message when `fcs-dump` rejected the request.
 fn batch_error(line: &str) -> Option<String> {
     #[derive(Deserialize)]
     struct Refusal {
@@ -1007,6 +1000,7 @@ fn batch_error(line: &str) -> Option<String> {
     ))
 }
 
+/// Why the runner couldn't get a usable response from `fcs-dump`.
 #[derive(Debug)]
 pub enum FcsInvokeError {
     BuildFailed {
@@ -1014,18 +1008,13 @@ pub enum FcsInvokeError {
         stdout: String,
         stderr: String,
     },
-    /// The child could not be spawned, or outlived its deadline without
-    /// answering (it was killed and reaped), or stopped reading its input — the
-    /// harness itself breaking, as opposed to the oracle answering
-    /// unsuccessfully.
+    /// The runner couldn't start or finish the build command.
     Harness(ChildFailure),
-    /// The resident oracle could not be started, or wedged or crashed
-    /// answering the request.
+    /// The batch process failed to start, crashed or timed out.
     Oracle(BatchFailure),
-    /// The resident oracle answered with a `BatchError`.
+    /// The tool rejected the request. The string contains its explanation.
     Refused(String),
-    /// The resident oracle answered with a line that is no response of its
-    /// protocol: a broken oracle, not a rejected input.
+    /// The reply didn't follow the expected format.
     Malformed(String),
 }
 
@@ -1038,14 +1027,11 @@ impl fmt::Display for FcsInvokeError {
                     "dotnet build tools/fcs-dump failed with {status}: {stderr}"
                 )
             }
-            Self::Harness(e) => write!(f, "fcs-dump did not answer: {e}"),
-            Self::Oracle(e) => write!(f, "the resident fcs-dump did not answer: {e}"),
-            Self::Refused(message) => write!(f, "the resident fcs-dump refused: {message}"),
+            Self::Harness(e) => write!(f, "could not run the fcs-dump build: {e}"),
+            Self::Oracle(e) => write!(f, "fcs-dump didn't answer the batch request: {e}"),
+            Self::Refused(message) => write!(f, "fcs-dump rejected the request: {message}"),
             Self::Malformed(message) => {
-                write!(
-                    f,
-                    "the resident fcs-dump answered outside its protocol: {message}"
-                )
+                write!(f, "unexpected reply from fcs-dump: {message}")
             }
         }
     }
@@ -1062,13 +1048,11 @@ impl From<ResponseError> for FcsInvokeError {
     }
 }
 
-/// The `fcs-dump` invocation for `subcommand`. Without `BORZOI_FCS_DUMP` the
-/// first call in the process builds `tools/fcs-dump` and later calls reuse the
-/// output.
+/// Prepare a command to run `fcs-dump` with the given subcommand.
 ///
-/// Public for the harness that holds the oracle's wire and file-system
-/// boundary (`tests/project_resolution/fcs_dump_boundary.rs`), which drives
-/// every resident op through the same tool the runner checks against.
+/// Set `BORZOI_FCS_DUMP` to use an existing executable. Otherwise the
+/// first call builds `tools/fcs-dump`. Later calls reuse the DLL after a
+/// successful build.
 pub fn fcs_dump_command(subcommand: &str) -> Result<Command, FcsInvokeError> {
     if let Some(bin) = std::env::var_os("BORZOI_FCS_DUMP") {
         let mut c = Command::new(bin);
@@ -1077,20 +1061,15 @@ pub fn fcs_dump_command(subcommand: &str) -> Result<Command, FcsInvokeError> {
     }
 
     let mut c = Command::new("dotnet");
-    c.arg(fcs_dump_built()?).arg(subcommand);
+    c.arg(ensure_fcs_dump_built()?).arg(subcommand);
     Ok(c)
 }
 
-/// The `fcs-dump.dll` of a `dotnet build` of `tools/fcs-dump` made by this
-/// process.
-///
-/// Built at most once per process. A build that has work to do rewrites its
-/// output directory, so a build per call would replace `fcs-dump.dll` and its
-/// dependencies under an oracle another thread had just started, which dies
-/// failing to load them. The lock is held across the build, so a caller arriving
-/// mid-build waits for it rather than starting a second; a failed build caches
-/// nothing, and the next caller tries again.
-fn fcs_dump_built() -> Result<PathBuf, FcsInvokeError> {
+/// Build `fcs-dump` if needed and return the path to its DLL.
+fn ensure_fcs_dump_built() -> Result<PathBuf, FcsInvokeError> {
+    // Hold the lock across the build. A second build could overwrite
+    // dependencies while another thread's child is loading them. Cache
+    // only a successful build so a later caller can retry after a failure.
     static BUILT: Mutex<Option<PathBuf>> = Mutex::new(None);
     let mut built = BUILT
         .lock()
@@ -1129,34 +1108,31 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Symbols and diagnostics that FCS reported while checking one source file
+/// as part of a project.
 #[derive(Debug, Clone)]
 pub struct FileUses {
     pub path: PathBuf,
-    /// What the check reported in this file.
+    /// Diagnostics that point into this file.
     pub diagnostics: Vec<FcsDiagnostic>,
     pub uses: Vec<ProjectUse>,
-    /// What the check reported in no file: an error FCS raises with no
-    /// location. One list, shared by every file of the project, since it bears
-    /// on every file.
+    /// Diagnostics that FCS couldn't assign to a file. All files in the
+    /// project share this list, so count it only once per project.
     pub in_no_file: Arc<[FcsDiagnostic]>,
 }
 
 impl FileUses {
-    /// Whether the file did not check cleanly: an error in it, or one in no
-    /// file.
+    /// Did FCS report an error in this file or an error with no file?
     pub fn has_error_diagnostics(&self) -> bool {
         self.error_diagnostics().next().is_some() || self.errors_in_no_file().next().is_some()
     }
 
-    /// The file's own error-severity diagnostics — the single definition of
-    /// what counts as an oracle error, so the predicate above and the skip
-    /// reason's quotes cannot disagree about which project is comparable.
+    /// Errors that FCS located in this file.
     pub fn error_diagnostics(&self) -> impl Iterator<Item = &FcsDiagnostic> {
         errors(&self.diagnostics)
     }
 
-    /// The project's error-severity diagnostics in no file
-    /// ([`Self::in_no_file`]).
+    /// Errors that apply to the project without naming a file.
     pub fn errors_in_no_file(&self) -> impl Iterator<Item = &FcsDiagnostic> {
         errors(&self.in_no_file)
     }
@@ -1168,75 +1144,64 @@ fn errors(diagnostics: &[FcsDiagnostic]) -> impl Iterator<Item = &FcsDiagnostic>
         .filter(|d| d.severity.eq_ignore_ascii_case("Error"))
 }
 
+/// One occurrence of a symbol that FCS found, including occurrences that
+/// define a name. The byte range `start..end` refers to the source text
+/// of the containing [`FileUses`].
 #[derive(Debug, Clone)]
 pub struct ProjectUse {
     pub name: String,
-    /// For a value or member, the name FCS's name environment keys it by —
-    /// an operator's compiled name, `op_Addition`, where [`Self::name`] and
-    /// [`Self::full_name`] carry the rendering `(+)`.
+    /// The name FCS looks up for a value or member. For example, FCS looks
+    /// up the operator `(+)` as `op_Addition`.
     pub logical_name: Option<String>,
-    /// For a value or member, FCS's documentation signature of the symbol the
-    /// use bound (`M:System.String.Substring(System.Int32)`), which tells
-    /// apart two overloads of one name that differ in their parameter types,
-    /// though not two that differ only in their return type (`op_Explicit`).
-    /// `None` for any other symbol, and where FCS gave none.
+    /// The XML documentation ID of a value or member, when available.
+    /// For example, `M:System.String.Substring(System.Int32)` identifies
+    /// the overload with one argument. Overloads that differ only in their
+    /// return type can share an ID.
     pub xml_doc_sig: Option<String>,
-    /// For a value or a field, what a hover could show as its type; `None` for
-    /// a symbol with no value type. See [`OracleValue`].
+    /// The value or field whose type a hover could display.
     pub value: Option<OracleValue>,
     pub start: usize,
     pub end: usize,
+    /// Does this occurrence introduce the name?
     pub is_from_definition: bool,
-    /// Whether FCS made this value rather than the author writing it — the
-    /// synthetic parameter of a destructuring pattern, whose use spans the
-    /// pattern itself. See [`SkippedUses::compiler_generated`].
+    /// Did FCS create this symbol? For example, FCS may introduce a
+    /// parameter called `_arg1` for a function that takes a tuple apart.
     pub is_compiler_generated: bool,
     pub decl: UseDecl,
-    /// What kind of symbol FCS says this is: `member`, `type`, `module`,
-    /// `namespace`, `unioncase`, `field`, `activepatterncase` or
-    /// `genericparameter`. `None` where the oracle could not say.
+    /// How FCS classifies the symbol, if known. Possible values are
+    /// `member`, `type`, `module`, `namespace`, `unioncase`, `field`,
+    /// `activepatterncase` and `genericparameter`.
     pub symbol_kind: Option<String>,
     pub assembly: Option<String>,
     pub full_name: Option<String>,
-    /// The entity the used symbol is declared in, named **structurally** —
-    /// present for a member, field, union case or nested type. See
-    /// [`DeclaringEntity`].
+    /// The enclosing entity of a member, field, union case or nested type,
+    /// including each enclosing type's name and generic parameter count.
     pub declaring: Option<DeclaringEntity>,
-    /// The used symbol's own generic-parameter count, when it is an entity.
+    /// Number of generic parameters on the entity itself, if known.
     pub generic_arity: Option<usize>,
-    /// The oracle reported this record for the **constructor** the site invokes,
-    /// not for the name the author wrote.
+    /// Does this record describe a constructor call?
     ///
-    /// FCS emits both at one range wherever a written name both names a type and
-    /// calls it — `[<Alias>]`, `inherit Base(1)`, `Foo()`. Sema answers only the
-    /// first question: it resolves the written name, and models no separate
-    /// resolution for the constructor. So a constructor record is not a second
-    /// answer to compare against, and grading a type answer by it is a category
-    /// error that happens to pass whenever the constructor's declaration range
-    /// coincides with its type's. Carried here rather than inferred from the
-    /// spelling of `.ctor`, and independent of
-    /// [`DeclaringEntity::is_constructor`], which is present only for a record
-    /// that also carries a declaring path.
+    /// For example, FCS can produce two records for `Foo` in `Foo()`. One
+    /// names the type and the other names its constructor. Borzoi resolves
+    /// the written name, so we compare the type record and count the other
+    /// in [`SkippedUses::shadowed_constructor_use`]. This flag is available
+    /// even when FCS supplies no [`Self::declaring`] path.
     pub is_constructor: bool,
 }
 
-/// What FCS says about a used value or field beyond its identity: where it
-/// lives, and its type — the oracle a hover's shown type is graded against
-/// ([`handler_diff`]).
+/// How FCS classifies a value or field and what type it should have in a hover.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OracleValue {
-    /// `None` where FCS could not say.
+    /// Where the symbol was declared, if known.
     #[serde(rename = "Kind")]
     pub kind: Option<ValueKind>,
-    /// The symbol's own type, in the canonical currency the inference
-    /// differentials share (`System.Int32 -> 'a`): not its type at this use,
-    /// since a generic value's use records the value itself. `None` where FCS
-    /// could not render it.
+    /// The declared type, if FCS could render it. For example, a call
+    /// `id 42` can still report the generic type `'a -> 'a` for `id`.
     #[serde(rename = "TypeCanon")]
     pub type_canon: Option<String>,
 }
 
-/// Where a used value lives, as FCS classifies it.
+/// Where FCS found the declaration of a value or field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ValueKind {
@@ -1262,29 +1227,20 @@ impl ValueKind {
     }
 }
 
-/// Where FCS says the used symbol is declared, classified by what the
-/// differential can do with it.
-///
-/// The distinction matters because a decl range outside the project is
-/// **normal**, not a load failure: only [`Self::InProject`] can be compared
-/// against our own definition site, and the rest are adjudicated by assembly
-/// identity (or counted as having no oracle) instead.
+/// Where FCS found a declaration. For a local declaration we can compare
+/// source locations. For other declarations we can still compare names
+/// if we know which assembly defines the symbol.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UseDecl {
-    /// A declaration in one of the project's loaded Compile sources.
+    /// One of the project's source files declares this symbol.
     InProject(DeclSite),
-    /// FCS reported no declaration range at all, or one of its pseudo-file
-    /// sentinels — `startup`, `unknown`, `commandLineArgs`
-    /// (`FSharp.Compiler.Text.Range`). `rangeStartup` is the range of the
-    /// initial type-check environment, so **every symbol imported from a
-    /// referenced assembly** — a BCL namespace, an imported type — declares
-    /// "at startup". FCS is saying *no source location*, not naming a file.
+    /// FCS gave no source location. This includes the special file names
+    /// `startup`, `unknown` and `commandLineArgs`. For example, a type from
+    /// a referenced assembly can have its declaration at `startup`.
     Unlocated,
-    /// A real file that is not one of the project's Compile items. An F#
-    /// assembly carries its original source ranges in its signature data, so
-    /// FSharp.Core's symbols declare at the build machine's paths
-    /// (`D:\a\_work\1\s\src\fsharp\src\FSharp.Core\prim-types.fsi`);
-    /// a linked file compiled into another project lands here too.
+    /// FCS named a real file outside this project's compile list. For
+    /// example, an F# assembly can retain a path from the machine that
+    /// built it, such as the path to `prim-types.fsi` in FSharp.Core.
     OutsideProject(PathBuf),
 }
 
@@ -1293,6 +1249,7 @@ pub enum UseDecl {
 /// `commandLineArgsFileName`).
 const FCS_PSEUDO_FILES: [&str; 3] = ["unknown", "startup", "commandLineArgs"];
 
+/// The declaration occupies bytes `start..end` in `file`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclSite {
     pub file: PathBuf,
@@ -1300,12 +1257,8 @@ pub struct DeclSite {
     pub end: usize,
 }
 
-/// One Compile file the oracle reported **errors** for, with those errors.
-///
-/// The diagnostics ride along rather than being counted and dropped: an
-/// oracle-side error means the comparison is off for the whole project, so the
-/// skip reason it produces is the only account of *why* — see
-/// [`fcs_error_skip_reason`].
+/// Errors that FCS reported in a single source file. An error in any file
+/// prevents the runner from comparing the whole project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FcsErrorFile {
     pub path: PathBuf,
@@ -1322,14 +1275,12 @@ const QUOTED_FCS_ERRORS: usize = 3;
 /// advice that says nothing about *this* project.
 const QUOTED_FCS_MESSAGE_CHARS: usize = 110;
 
-/// The skip reason for a project the oracle could not type-check: the counts,
-/// then the leading errors with their sites, then the number of errors not
-/// quoted.
+/// Explain in one line why FCS couldn't check a project. Pass project-wide
+/// errors once in `in_no_file`.
 ///
-/// One error is quoted per file before any file's second error, so a single
-/// pathological file cannot crowd out the diagnostic that names the cause. An
-/// error in no file (`in_no_file`) is quoted first, since it may be the cause
-/// of the rest.
+/// The report quotes up to three errors. It gives priority to errors with
+/// no file, then takes one error per file before quoting a second from
+/// any file. It also counts the errors it leaves out.
 pub fn fcs_error_skip_reason(error_files: &[FcsErrorFile], in_no_file: &[FcsDiagnostic]) -> String {
     let total: usize = error_files.iter().map(|f| f.errors.len()).sum::<usize>() + in_no_file.len();
     let mut quotes: Vec<String> = in_no_file
@@ -1396,6 +1347,7 @@ fn quoted_message(diag: &FcsDiagnostic) -> String {
     }
 }
 
+/// A diagnostic from the FCS project check, with its original source range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FcsDiagnostic {
     pub severity: String,
@@ -1404,6 +1356,7 @@ pub struct FcsDiagnostic {
     pub range: FcsRange,
 }
 
+/// An FCS source range. The end position is exclusive.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FcsRange {
     #[serde(rename = "File")]
@@ -1414,6 +1367,8 @@ pub struct FcsRange {
     pub end: FcsPos,
 }
 
+/// A position as FCS reports it. Lines start at one. Columns start at zero
+/// and count UTF-16 code units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct FcsPos {
     #[serde(rename = "Line")]
@@ -1422,12 +1377,13 @@ pub struct FcsPos {
     pub col: u32,
 }
 
+/// The JSON reply from `fcs-dump uses-project`.
 #[derive(Deserialize)]
 struct ProjectUsesDump {
     #[serde(rename = "Files")]
     files: Vec<RawFileUses>,
-    /// What the check reported in no file. Required: an oracle that does not
-    /// say is not the project check, and could have dropped one.
+    // Require this field even for an empty list. A missing field could
+    // mean the tool silently dropped project-wide errors.
     #[serde(rename = "Diagnostics")]
     diagnostics: Vec<RawDiagnostic>,
 }
@@ -1510,7 +1466,14 @@ struct RawDeclaringSegment {
     arity: usize,
 }
 
-/// Parse `fcs-dump uses-project` output using full path identity, not basenames.
+/// Decode the JSON from [`UsesProjectOracle::uses_project`] and convert
+/// symbol ranges to byte offsets in `sources`.
+///
+/// Supply the full paths and the same text FCS checked. For example, if
+/// both `App` and `Tests` contain a `Program.fs`, the full paths identify
+/// which file each use belongs to. An unknown source file is an error.
+/// An external declaration is valid and becomes [`UseDecl::OutsideProject`]
+/// when FCS gives its path.
 pub fn parse_project_uses(
     json: &str,
     sources: &[(PathBuf, Arc<str>)],
@@ -1613,6 +1576,7 @@ pub fn parse_project_uses(
         .collect()
 }
 
+/// Why the FCS reply couldn't be matched to the loaded sources.
 #[derive(Debug)]
 pub enum ParseProjectUsesError {
     Json(serde_json::Error),
@@ -1638,6 +1602,8 @@ fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Write one JSON object followed by a newline, replacing any previous
+/// contents of `path`.
 pub fn write_json_report_line(path: &Path, summary: &CorpusSummary) -> std::io::Result<()> {
     let line = summary
         .render_json_report_line()
@@ -1645,40 +1611,33 @@ pub fn write_json_report_line(path: &Path, summary: &CorpusSummary) -> std::io::
     std::fs::write(path, line)
 }
 
-/// Which guard declined, over a whole run — the census
-/// ([`borzoi_sema::ResolvedFile::decline_site`]) aggregated.
+/// Why Borzoi left names unresolved.
 ///
-/// Closed by construction: `DeclineCause::ALL` and `ContributorKind::ALL` are
-/// iterated when rendering, so a cause that did not occur emits a zero rather
-/// than vanishing. A sparse map would mint a different metric set each run,
-/// which `docs/continuous-measurements.md` names as the way a series stops
-/// being comparable.
+/// Sometimes the resolver records which check stopped it and where it was
+/// looking, such as in an explicitly opened module. These cases count
+/// towards [`Self::attributed`]. For the rest, we try to recognise the
+/// surrounding syntax. For example, a use might be a member access on a
+/// value. Any cases we still can't explain count towards [`Self::unexplained`].
 ///
-/// `unattributed` is not a residual to be inferred. A decline site is a claim
-/// and its absence is not, so the count of declines no guard accounted for is
-/// carried explicitly. Those are then split by
-/// [`DeferralShape`] — the model the resolver
-/// lacks where they sit — and what no shape explains either is carried as
-/// `unexplained`: the number that says how much of the census is actually
-/// working, and driving it down is empirical rather than a matter of finding
-/// uncovered call sites by inspection. `unattributed` is always the shaped
-/// declines plus `unexplained`.
+/// The count tables include zeroes so you can compare the same categories
+/// across runs.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct DeclineCensus {
     by_cause: BTreeMap<&'static str, usize>,
     by_tier: BTreeMap<&'static str, usize>,
     by_pair: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
     by_shape: BTreeMap<&'static str, usize>,
-    /// Declines with no recorded site.
+    /// How often the resolver left no record of which check stopped it.
+    /// This includes both recognised syntax and [`Self::unexplained`] cases.
     pub unattributed: usize,
-    /// Declines with one — the denominator `unattributed` is read against.
+    /// How often the resolver identified the check that stopped it.
     pub attributed: usize,
-    /// Declines with neither a site nor a shape.
+    /// How often neither a recorded check nor the syntax explained the result.
     pub unexplained: usize,
 }
 
 impl DeclineCensus {
-    /// Record one decline, by what it is attributed to.
+    /// Count one use for which Borzoi gave no answer.
     pub fn observe(&mut self, cause: DeferralCause) {
         match cause {
             DeferralCause::Guard(site) => {
@@ -1703,8 +1662,7 @@ impl DeclineCensus {
         }
     }
 
-    /// Every shape with its count, including the zeros — see
-    /// [`Self::causes`].
+    /// Count uses with no recorded cause by the syntax we recognised.
     pub fn shapes(&self) -> BTreeMap<&'static str, usize> {
         DeferralShape::ALL
             .iter()
@@ -1738,7 +1696,7 @@ impl DeclineCensus {
         self.unexplained += other.unexplained;
     }
 
-    /// Every cause with its count, **including the zeros** — see the type docs.
+    /// Count uses by the reason the resolver gave for stopping.
     pub fn causes(&self) -> BTreeMap<&'static str, usize> {
         DeclineCause::ALL
             .iter()
@@ -1751,7 +1709,7 @@ impl DeclineCensus {
             .collect()
     }
 
-    /// Every tier with its count, including the zeros.
+    /// Count uses by where the resolver stopped looking for a declaration.
     pub fn tiers(&self) -> BTreeMap<&'static str, usize> {
         ContributorKind::ALL
             .iter()
@@ -1759,46 +1717,17 @@ impl DeclineCensus {
             .collect()
     }
 
-    /// Every `(cause, tier)` pair with its count, as a cause-keyed map of
-    /// tier-keyed counts — including the zeros, on both axes.
+    /// Look up the count for a reason and a search tier, in that order.
     ///
-    /// The marginals above cannot see an **exchange**: if a change to the
-    /// precedence ladder moves equal numbers of two causes between two tiers,
-    /// every `DeclineSite` in the corpus changed and both marginals read
-    /// identically. Since seeing which guard moved where is the census's whole
-    /// purpose, the pairs have to be published, not merely derivable.
-    ///
-    /// **Dense on purpose.** Most causes can only ever carry one tier — the
-    /// pre-walk guards are constructed with it fixed — so most of this map is
-    /// permanently rather than incidentally zero, and a table of each cause's
-    /// reachable tiers would emit a much smaller closed set. That table would
-    /// be a second source of truth about the resolver, wrong in the direction
-    /// that silently drops an observation, and it is **not derivable from the
-    /// cause at all**: a tier is fixed where the *site* is built, not where the
-    /// cause is named. Three live shapes defeat it, none visible to a grep for
-    /// the cause —
-    ///
-    /// - a tier **laundered from an unrelated success**. `AuthoritativeModuleLeaf`
-    ///   and `AttributeOpaqueLeaf` are never built inside a walk: a reading
-    ///   *resolves*, a caller post-filters that success into a decline, and the
-    ///   winning tier is reattached to a cause the walk never saw.
-    /// - a tier set fixed by the **caller**. `resolve_assembly_path_over` is
-    ///   handed `prefixes_outranking_the_manifest_surface` (explicit opens and
-    ///   the enclosing namespace) by one caller and `contributors_in_order`
-    ///   (those, plus the implicit opens and the root) by another, so one cause
-    ///   flowing through both has two different reachable sets.
-    /// - a statically-possible tier that is **dynamically unreachable**.
-    ///   `UnmodelledOpenRoot` cannot carry `Root`: at the empty prefix the guard
-    ///   recomputes the very reading it is comparing against, so the difference
-    ///   it records a tier for is false by construction.
-    ///
-    /// Emitting the full product is duller and cannot go stale. The zeros are
-    /// the bulk of the plottable metric namespace, but that is a *rendering*
-    /// cost and belongs to the dashboard, which can collapse a series that is
-    /// zero across all of history reversibly and without claiming anything
-    /// about the resolver. Narrowing them here is neither: it claims the
-    /// dropped pairs cannot occur, and ends their series.
+    /// For example, suppose two checks each stop one lookup. One stops a
+    /// search in an opened module and the other stops a search in the
+    /// enclosing namespace. If they swap places, the totals by reason and
+    /// by tier stay the same. This table shows the change.
     pub fn pairs(&self) -> BTreeMap<&'static str, BTreeMap<&'static str, usize>> {
+        // Include every pair. The cause alone doesn't determine which
+        // tiers are possible. For example, a caller can reject a successful
+        // lookup and attach the winning tier to a new reason for declining.
+        // A second list of possible pairs could silently hide new results.
         DeclineCause::ALL
             .iter()
             .map(|c| {
@@ -1821,22 +1750,24 @@ impl DeclineCensus {
     }
 }
 
-/// Inference's completeness census over a set of files
-/// ([`borzoi_sema::InferredFile::incompleteness`]): how many module-level
-/// bindings were walked, how many were complete, and for each reason a binding
-/// was incomplete, how many bindings it was the only observed reason of and
-/// how many it was present in. A measurement, printed in the text report and
-/// gated by nothing.
+/// How often type inference finished for module-level bindings, and what
+/// prevented it from finishing. The text report includes these counts.
+/// They don't affect whether a run passes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct InferenceCensus {
+    /// Number of module-level bindings examined.
     pub bindings: usize,
+    /// Bindings for which inference finished.
     pub complete: usize,
+    /// For each reason, how many bindings had only that reason.
     pub only: BTreeMap<String, usize>,
+    /// For each reason, how many bindings had that reason at least once,
+    /// including bindings with other reasons.
     pub present: BTreeMap<String, usize>,
 }
 
 impl InferenceCensus {
-    /// Count one file's counted bindings ([`InferredFile::incompleteness`]).
+    /// Add all the bindings examined in one file.
     pub fn record(&mut self, inferred: &InferredFile) {
         for reasons in inferred.incompleteness() {
             self.bindings += 1;
@@ -1855,6 +1786,7 @@ impl InferenceCensus {
         }
     }
 
+    /// Add the counts from another set of files.
     pub fn add_assign(&mut self, other: &InferenceCensus) {
         self.bindings += other.bindings;
         self.complete += other.complete;
@@ -1866,8 +1798,8 @@ impl InferenceCensus {
         }
     }
 
-    /// The census as report lines, every reason, those most often the only
-    /// one first.
+    /// List the reasons for incomplete inference, starting with the one
+    /// that most often explains an incomplete binding on its own.
     pub fn render_text(&self, label: &str) -> String {
         use std::fmt::Write as _;
         let mut out = String::new();
@@ -1886,7 +1818,7 @@ impl InferenceCensus {
         for (reason, only, present) in rows {
             writeln!(
                 out,
-                "project-corpus-diff inference census ({label}):   {reason}: only reason of {only}, present in {present}"
+                "project-corpus-diff inference census ({label}):   {reason}: sole reason for {only} bindings, present in {present} overall"
             )
             .expect("write String");
         }
@@ -1894,14 +1826,18 @@ impl InferenceCensus {
     }
 }
 
+/// How Borzoi's answers compare with FCS's for one project.
+///
+/// For each use we can check, Borzoi can find the same declaration
+/// (a match), find a different one (a divergence), or give no answer
+/// (a deferral). Counts with the `assembly_` prefix concern declarations
+/// in referenced assemblies. The reverse check looks for answers Borzoi
+/// gave that FCS couldn't confirm.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Comparison {
-    /// Inference's completeness census over the compared files, folded over
-    /// Compile order as the LSP infers them.
+    /// Type inference results when each file can use earlier files in the project.
     pub inference_census: InferenceCensus,
-    /// The same files inferred each on its own, with nothing published by
-    /// the files before them — the census per-file inference would give, for
-    /// comparison.
+    /// Type inference results when we check each file in isolation.
     pub inference_census_per_file: InferenceCensus,
     pub files_compared: usize,
     pub uses_reported: usize,
@@ -1911,107 +1847,64 @@ pub struct Comparison {
     pub assembly_matches: usize,
     pub deferrals: usize,
     pub assembly_deferrals: usize,
-    /// Which guard declined each of the two deferral counts above, kept apart
-    /// on the same axis they are: a change that swaps a `(cause, tier)` between
-    /// a project deferral and an assembly one leaves every merged count
-    /// identical though both classifications moved.
+    /// Why Borzoi gave no answer for declarations in this project.
     pub project_decline_census: DeclineCensus,
+    /// Why Borzoi gave no answer for declarations in referenced assemblies.
     pub assembly_decline_census: DeclineCensus,
-    /// How many of the considered uses were answered out of the **attribute**
-    /// commit map rather than the main one
-    /// ([`borzoi_sema::ResolvedFile::attribute_resolutions`]): the answer the
-    /// LSP serves at the use came from there.
-    ///
-    /// Published because the alternative to publishing it is not noticing. An
-    /// attribute answer is invisible to `resolution_at`, so a differential that
-    /// reads one map counts every attribute use as a deferral — which is to say
-    /// it makes no claim about a surface the LSP does serve, and stays green
-    /// however wrong those answers are. Nothing else in this report moves when
-    /// that happens: the divergence gate holds at zero and the deferral counts
-    /// merely rise. This number going to zero on a corpus that contains
-    /// attributes is the signal.
+    /// How many answers came from attribute resolution. For example, the
+    /// server can resolve `[<Obsolete>]` even if ordinary name lookup
+    /// doesn't find `Obsolete`.
     pub attribute_commits_compared: usize,
-    /// How many of the considered uses were answered out of **inference's**
-    /// member table rather than by the resolver
-    /// ([`borzoi_sema::InferredFile::member_resolutions`]).
-    ///
-    /// Published for the same reason as
-    /// [`attribute_commits_compared`](Self::attribute_commits_compared): a
-    /// differential that reads only the resolver counts such a use as a
-    /// deferral, which is to say it makes no claim about a go-to-definition
-    /// target it serves, and stays green however wrong that target is.
-    ///
-    /// It reads **1** on the pinned corpus (2026-10-07), and that is a
-    /// measurement rather than a defect: nearly every member answer inference
-    /// commits there is one the resolver committed too
-    /// (`Object.ReferenceEquals`, graded already), so almost nothing is
-    /// answered by inference alone. The fixtures in
-    /// `project_resolution.rs` are what exercise the grading meanwhile.
+    /// How many answers came from type inference identifying a member,
+    /// such as a property of a value whose type Borzoi inferred.
     pub member_commits_compared: usize,
     pub skipped_uses: SkippedUses,
-    /// Our *defining* occurrences at ranges FCS reports nothing about. The
-    /// forward direction does not grade FCS's definitions either, and silence
-    /// is not a contradiction, so these are counted rather than reported as
-    /// reverse divergences.
+    /// Definitions that Borzoi found at positions where FCS reported
+    /// nothing. A missing definition alone doesn't count as a disagreement.
     pub unoracled_definitions: usize,
-    /// Our **or-pattern alias** occurrences at ranges FCS reports nothing
-    /// about ([`borzoi_sema::ResolvedFile::is_or_pattern_alias`]). An or-pattern binds one
-    /// name once, so `| Ldarg _n | Ldarga _n | …` makes the second `_n` a use
-    /// of the first — which FCS reports for an ordinary name but **not** for
-    /// one starting with `_`. The occurrence is in binding position, where the
-    /// oracle is free to say nothing, so like an unoracled definition it is
-    /// counted rather than reported. Kept apart from
-    /// [`unoracled_definitions`](Self::unoracled_definitions) so neither
-    /// count's meaning shifts under the other.
+    /// Repeated bindings in an or-pattern that FCS didn't report. For
+    /// example, in `| A _n | B _n -> _n`, both alternatives bind the same
+    /// name. Borzoi treats the second `_n` as a use of the first, but FCS
+    /// can omit it because the name starts with an underscore.
     pub unoracled_or_pattern_aliases: usize,
-    /// The oracle's binders the walk neither interned nor declines
-    /// ([`borzoi_sema::test_support::binder_completeness`]): the coverage
-    /// measurement of binder completeness. Each is also a ledger item
-    /// ([`ItemOutcome::UnmodelledBinder`]), beside the definition record's own.
-    ///
-    /// The hard half of that check — no use the oracle binds to such a binder
-    /// may commit — needs nothing new here: a commit at such a use names
-    /// something other than the oracle's declaration, which the forward pass
-    /// already reports as a [divergence](Self::divergences).
+    /// Names that FCS saw being introduced where Borzoi neither recorded
+    /// a binding nor explicitly declined to handle one. Each has its own
+    /// [`ItemOutcome::UnmodelledBinder`] entry in addition to the definition.
     pub unmodelled_binders: Vec<UnmodelledBinderSite>,
     pub divergences: Vec<Divergence>,
     pub assembly_divergences: Vec<AssemblyDivergence>,
     pub reverse_divergences: Vec<ReverseDivergence>,
     pub fcs_error_files: Vec<FcsErrorFile>,
-    /// The errors the check reported in no file, once. Any of them sets the
-    /// project aside, as an erroring file does.
+    /// Project-wide errors from FCS, counted once. Any error prevents a
+    /// comparison, even if it has no source location.
     pub fcs_errors_in_no_file: Vec<FcsDiagnostic>,
-    /// The project files the oracle reported on and the forward pass compared;
-    /// [`Self::files_compared`] counts them.
+    /// Files we checked against FCS. [`Self::files_compared`] counts them.
     pub compared_files: Vec<ComparedFile>,
-    /// Every item behind the counts above, in the order it was graded.
+    /// Individual results in the order the runner recorded them.
     pub ledger: Vec<LedgerItem>,
 }
 
-/// One oracle binder the walk does not know about.
+/// A declaration FCS recognised that Borzoi didn't account for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmodelledBinderSite {
     pub file: PathBuf,
     pub binder: UnmodelledBinder,
 }
 
-/// A project file the forward pass compared, and how many records the oracle
-/// reported in it. The forward pass grades each record into exactly one
-/// [`LedgerItem`], so these counts are what a file's items must add up to.
+/// How many records FCS reported for one file. Each record must have
+/// exactly one corresponding outcome in the comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComparedFile {
-    /// As the loaded project spells it.
+    /// Path as it appears in the loaded project.
     pub path: PathBuf,
-    /// Every record, the oracle's defining occurrences included.
+    /// All FCS records for this file, including definitions.
     pub records: usize,
-    /// Of those, the defining occurrences ([`SetAside::Definition`]).
+    /// How many of those records introduce a name.
     pub definitions: usize,
 }
 
 impl Comparison {
-    /// Count `item` in the bucket its outcome names, and keep it in the ledger.
-    /// The only place a per-item count moves, so the ledger the manifest is
-    /// rendered from cannot drift from the totals the report prints.
+    /// Count this result and add it to the list used to build the manifest.
     fn record(&mut self, item: LedgerItem) {
         match item.outcome {
             ItemOutcome::Match(Graded::Project, _) => self.matches += 1,
@@ -2058,9 +1951,11 @@ impl Comparison {
         self.ledger.push(item);
     }
 
-    /// Count a graded answer against the surface that served it, so the
-    /// per-surface counts say how much of each was actually put to the oracle.
+    /// Count answers that came from attribute resolution or type inference.
     fn observe_surface(&mut self, served: ServedAnswer) {
+        // Checking only the main resolver would turn these answers into
+        // apparent deferrals. The divergence count could stay at zero even
+        // if the server gave the wrong answer for every attribute.
         match served {
             ServedAnswer::Committed(_, AnswerSurface::Attribute) => {
                 self.attribute_commits_compared += 1;
@@ -2075,56 +1970,40 @@ impl Comparison {
     }
 }
 
+/// Counts of FCS records we couldn't use to check a Borzoi answer.
+/// Each record counts towards exactly one reason.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct SkippedUses {
     pub definitions: usize,
+    /// Records with no source text to put the cursor on.
     pub zero_width: usize,
-    /// A value the **compiler** made, not the author: the synthetic parameter a
-    /// destructuring pattern gets (`let inline toUnit FakeUnit.FakeUnit = ()`
-    /// gives its argument `_arg1`). Its use spans the whole pattern — the same
-    /// span as the union case the pattern names — so a comparison keyed on the
-    /// span sees two oracle answers for one site, and the author never wrote the
-    /// one it would pick. There is nothing of ours to compare it against: we
-    /// record what the source says, and the source says the case.
+    /// Symbols introduced by the compiler. For example, a parameter called
+    /// `_arg1` can cover the same text as the pattern the author wrote.
     pub compiler_generated: usize,
+    /// FCS gave no source location and only part of the symbol's identity
+    /// in a referenced assembly. We need both the assembly and the full name.
     pub non_project_declarations: usize,
-    /// FCS declared the symbol in a real file the project does not compile
-    /// ([`UseDecl::OutsideProject`]) *and* gave no assembly identity to
-    /// compare instead, so nothing can adjudicate the use.
+    /// FCS named a source file outside the project and gave too little
+    /// information to identify the symbol in an assembly.
     pub out_of_project_declarations: usize,
+    /// FCS gave no location, assembly or full name for the declaration.
     pub no_oracle_declaration: usize,
-    /// FCS reported **two or more different declarations at one range**, so the
-    /// oracle does not say what the site resolves to and cannot adjudicate a
-    /// single answer.
+    /// Positions where more than one FCS record could answer the same
+    /// question. For example, an attribute name in `[<Alias>]` can refer
+    /// to both a type abbreviation and the type it abbreviates.
     ///
-    /// `[<Alias>]`, where `Alias` abbreviates an attribute class, is the shape:
-    /// the range carries a use of the abbreviation *and* a use naming the
-    /// constructed type, and both readings are correct — the author wrote one
-    /// name that both names a type and calls its constructor. Any single answer
-    /// contradicts one of them, so grading against either would report a right
-    /// answer as wrong half the time and, worse, would let a genuinely wrong
-    /// answer pass whenever it happened to match the other voice.
-    ///
-    /// Counted rather than silently dropped, and adjudicated on the oracle's
-    /// answers alone — never on whether ours agrees — so this can never become
-    /// the bucket a disagreement escapes into. It is the project-stream twin of
-    /// the attribute oracle's `ambiguous` record.
-    ///
-    /// The same holds one level down, at the **cursor** a record is graded at
-    /// (its last byte): where a second, shorter record also contains that
-    /// cursor, the oracle has two answers for one cursor position, and the
-    /// record is counted here too. The indexer is the common case — FCS reports
-    /// `Item` over all of `counts.[line]`, whose last byte is just past `line`.
+    /// Overlapping ranges can also make a cursor position ambiguous. In
+    /// `counts.[line]`, the closing bracket ends the indexer expression
+    /// and sits immediately after `line`. The server can consider either
+    /// record at that position.
     pub ambiguous_oracle_range: usize,
-    /// A **constructor** record at a range that also carries a record for the
-    /// name itself — see [`ProjectUse::is_constructor`]. The name's record is
-    /// the one this differential can grade, so the constructor's steps aside
-    /// rather than being compared against a resolution that never claimed to
-    /// answer it.
+    /// Constructor calls where a separate record names the type at the same
+    /// position. We check the name. See [`ProjectUse::is_constructor`].
     pub shadowed_constructor_use: usize,
 }
 
 impl SkippedUses {
+    /// Number of records skipped across all reasons.
     pub fn total(&self) -> usize {
         self.definitions
             + self.zero_width
@@ -2148,44 +2027,38 @@ impl SkippedUses {
     }
 }
 
-/// What became of one item the comparison looked at: an oracle record in the
-/// forward direction, or one of our own answers in the reverse one.
-///
-/// The per-item twin of [`Comparison`]'s counts, and their only source: every
-/// count is incremented by `Comparison::record` from the outcome of the item it
-/// pushes, so the ledger and the totals cannot disagree. The exact manifest
-/// (`manifest::project_corpus_manifest`) is rendered from the ledger.
+/// One result in the comparison. The report counts these results and
+/// [`manifest::project_corpus_manifest`] records them by file and position.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerItem {
-    /// The file the item sits in, as the loaded project spells it.
+    /// Source path as it appears in the loaded project.
     pub file: PathBuf,
+    /// Start and exclusive end of the occurrence, in bytes.
     pub range: (usize, usize),
-    /// The oracle's name for the used symbol (forward), or our source text at
-    /// the range (reverse).
+    /// The name FCS reported, or the source text if the reverse check
+    /// started from a Borzoi answer.
     pub name: String,
     pub outcome: ItemOutcome,
 }
 
-/// Which comparison a graded record went to: an in-project declaration compared
-/// against our definition site, or an assembly identity compared against our
-/// entity or member.
+/// How we checked a symbol. For a project declaration we compare source
+/// locations. For an assembly declaration we compare symbol identities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Graded {
     Project,
     Assembly,
 }
 
-/// What the LSP served at a record's cursor where it made no claim.
+/// What the server recorded when it gave no answer at the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServedDecline {
-    /// No surface recorded anything containing the cursor.
+    /// No entry covered this position.
     Unrecorded,
     Unresolved,
     Deferred(DeferredReason),
 }
 
-/// An oracle record the forward direction sets aside rather than grades — one
-/// variant per [`SkippedUses`] count.
+/// Why we skipped an FCS record. See [`SkippedUses`] for examples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SetAside {
     Definition,
@@ -2198,47 +2071,76 @@ pub enum SetAside {
     ShadowedConstructorUse,
 }
 
+/// The result for one occurrence, including any reason we couldn't compare it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemOutcome {
-    /// The served answer names the oracle's declaration.
+    /// Borzoi and FCS identified the same declaration.
     Match(Graded, AnswerSurface),
-    /// The LSP served no claim at the record's cursor. `cause` is what it is
-    /// attributed to ([`DeferralCause`]): the guard at the record's range, else a shape.
+    /// Borzoi gave no answer. `served` describes what the server recorded
+    /// and `cause` gives the reason, if we could identify one.
     Deferral {
         graded: Graded,
         served: ServedDecline,
         cause: DeferralCause,
     },
-    /// The served answer names something else. Each also has a detailed entry
-    /// in [`Comparison::divergences`] or [`Comparison::assembly_divergences`].
+    /// Borzoi and FCS identified different declarations. See
+    /// [`Comparison::divergences`] and [`Comparison::assembly_divergences`].
     Divergence(Graded),
     SetAside(SetAside),
-    /// One of our answers the oracle did not speak about, in binding position
-    /// ([`Comparison::unoracled_definitions`]).
+    /// Borzoi found a definition where FCS reported nothing.
     UnoracledDefinition,
-    /// [`Comparison::unoracled_or_pattern_aliases`].
+    /// FCS omitted a repeated binding in an or-pattern.
+    /// See [`Comparison::unoracled_or_pattern_aliases`].
     UnoracledOrPatternAlias,
-    /// A binder the oracle defines that the walk does not know about,
-    /// detailed in [`Comparison::unmodelled_binders`]. Recorded beside the
-    /// definition record's own item, not in place of it.
+    /// Borzoi didn't account for a name that FCS saw being introduced.
+    /// We record this separately from the definition itself.
     UnmodelledBinder(OracleBinderClass),
-    /// One of our answers no oracle record confirms; detailed in
-    /// [`Comparison::reverse_divergences`].
+    /// No FCS record confirmed Borzoi's answer.
+    /// See [`Comparison::reverse_divergences`].
     ReverseDivergence,
 }
 
+/// A project we visited but couldn't compare, and the reason we skipped it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CorpusSkip {
     pub project: PathBuf,
     pub reason: String,
 }
 
+/// What we found when looking for a project's restored dependencies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectAssetsObservation {
     pub project: PathBuf,
     pub status: ProjectAssetsStatus,
 }
 
+/// Totals for a run across projects.
+///
+/// Suppose we visit two projects. One fails to load. In the other, Borzoi
+/// agrees with FCS on three uses and gives no answer on a fourth. Coverage
+/// is 75% even though we skipped half the projects. There's no disagreement
+/// in the answers we could check.
+///
+/// ```
+/// use borzoi_corpus_diff::{Comparison, CorpusSummary};
+///
+/// let mut summary = CorpusSummary::new(2);
+/// summary.record_project_visited();
+/// summary.record_skip("App.fsproj", "project evaluation failed");
+/// summary.record_project_visited();
+/// summary.record_comparison(&Comparison {
+///     files_compared: 1,
+///     uses_reported: 4,
+///     uses_considered: 4,
+///     matches: 3,
+///     deferrals: 1,
+///     ..Comparison::default()
+/// });
+///
+/// assert_eq!(summary.skipped_projects_percent_string(), "50.00");
+/// assert_eq!(summary.coverage_percent_string(), "75.00");
+/// assert_eq!(summary.total_divergences(), 0);
+/// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct CorpusSummary {
     pub build_properties: BTreeMap<String, String>,
@@ -2259,11 +2161,9 @@ pub struct CorpusSummary {
     pub assembly_matches: usize,
     pub project_deferrals: usize,
     pub assembly_deferrals: usize,
-    /// Aggregate of [`Comparison::project_decline_census`] and its assembly
-    /// twin: which guard declined, and at which ladder tier. The deferral
-    /// totals above say *how much* we lost; these say *to what*, which is what
-    /// a change to the precedence ladder moves.
+    /// Why Borzoi gave no answer for names declared in these projects.
     pub project_decline_census: DeclineCensus,
+    /// Why Borzoi gave no answer for names declared in referenced assemblies.
     pub assembly_decline_census: DeclineCensus,
     /// Aggregate of [`Comparison::attribute_commits_compared`].
     pub attribute_commits_compared: usize,
@@ -2279,22 +2179,19 @@ pub struct CorpusSummary {
     pub project_divergences: usize,
     pub assembly_divergences: usize,
     pub reverse_divergences: usize,
-    /// What the plain copy's hover probes showed of their symbol's type
-    /// ([`handler_diff::HoverTypeCensus`]).
+    /// Which types the server displayed on hover in the original files.
     pub hover_types: handler_diff::HoverTypeCensus,
-    /// Aggregate of [`Comparison::inference_census`]. Text report only: it
-    /// is a measurement for the inference plan, not a metric series.
+    /// Inference across files in compilation order. Only the text report includes this.
     #[serde(skip)]
     pub inference_census: InferenceCensus,
-    /// Aggregate of [`Comparison::inference_census_per_file`]; text only.
+    /// Inference for each file in isolation. Only the text report includes this.
     #[serde(skip)]
     pub inference_census_per_file: InferenceCensus,
 }
 
 impl CorpusSummary {
-    /// Count what `handlers`' plain hover probes showed of their symbol's type.
-    /// The perturbed copy re-asks records the plain one already asked, so its
-    /// probes would count them twice.
+    /// Count the hover results for the original files. The checks on the
+    /// modified copies repeat many of the same requests, so we exclude them.
     pub fn record_hover_types(&mut self, handlers: &handler_diff::HandlerReport) {
         for probe in &handlers.probes {
             if let (handler_diff::Variant::Plain, Some(grade)) = (probe.variant, probe.hover_type) {
@@ -2303,6 +2200,7 @@ impl CorpusSummary {
         }
     }
 
+    /// Start a report with the number of candidate projects before sampling.
     pub fn new(projects_discovered: usize) -> Self {
         Self {
             projects_discovered,
@@ -2310,6 +2208,7 @@ impl CorpusSummary {
         }
     }
 
+    /// Start a report that also records the MSBuild properties used for this run.
     pub fn new_with_build_properties(
         projects_discovered: usize,
         build_properties: &HashMap<String, String>,
@@ -2324,10 +2223,13 @@ impl CorpusSummary {
         }
     }
 
+    /// Count a project selected for this run. Call this once per project,
+    /// even if you later skip it.
     pub fn record_project_visited(&mut self) {
         self.projects_visited += 1;
     }
 
+    /// Record why a project we visited couldn't be compared.
     pub fn record_skip(&mut self, project: impl Into<PathBuf>, reason: impl Into<String>) {
         let reason = reason.into();
         *self.skipped_by_reason.entry(reason.clone()).or_default() += 1;
@@ -2337,6 +2239,7 @@ impl CorpusSummary {
         });
     }
 
+    /// Record whether we could read the project's restored dependencies.
     pub fn record_project_assets(
         &mut self,
         project: impl Into<PathBuf>,
@@ -2352,6 +2255,8 @@ impl CorpusSummary {
         });
     }
 
+    /// List the errors encountered while finding projects and count them
+    /// by the operation that failed.
     pub fn record_project_discovery_errors(
         &mut self,
         errors: impl IntoIterator<Item = ProjectDiscoveryError>,
@@ -2365,6 +2270,8 @@ impl CorpusSummary {
         }
     }
 
+    /// Add one comparable project's results. Use [`Self::record_skip`]
+    /// instead if FCS reported errors.
     pub fn record_comparison(&mut self, comparison: &Comparison) {
         self.comparable_projects += 1;
         self.files_compared += comparison.files_compared;
@@ -2394,22 +2301,29 @@ impl CorpusSummary {
             .add_assign(&comparison.inference_census_per_file);
     }
 
+    /// Uses we could check against a declaration in a project or assembly.
     pub fn total_uses_considered(&self) -> usize {
         self.project_uses_considered + self.assembly_uses_considered
     }
 
+    /// Uses for which Borzoi and FCS identified the same declaration.
     pub fn total_matches(&self) -> usize {
         self.project_matches + self.assembly_matches
     }
 
+    /// Uses we could check but for which Borzoi gave no answer.
     pub fn total_deferrals(&self) -> usize {
         self.project_deferrals + self.assembly_deferrals
     }
 
+    /// Disagreements about project or assembly declarations, plus answers
+    /// from Borzoi that failed the reverse check.
     pub fn total_divergences(&self) -> usize {
         self.project_divergences + self.assembly_divergences + self.reverse_divergences
     }
 
+    /// Percentage of visited projects we skipped, rounded to the nearest
+    /// hundredth of a percent. Returns `None` if we visited no projects.
     pub fn skipped_projects_basis_points(&self) -> Option<u64> {
         if self.projects_visited == 0 {
             return None;
@@ -2420,6 +2334,7 @@ impl CorpusSummary {
         ))
     }
 
+    /// Skip rate without the percent sign, or `"n/a"` if we visited no projects.
     pub fn skipped_projects_percent_string(&self) -> String {
         match self.skipped_projects_basis_points() {
             Some(points) => format_basis_points(points),
@@ -2427,6 +2342,8 @@ impl CorpusSummary {
         }
     }
 
+    /// Matches as a share of all uses we could check, rounded to the nearest
+    /// hundredth of a percent. Returns `None` if we could check no uses.
     pub fn coverage_basis_points(&self) -> Option<u64> {
         let considered = self.total_uses_considered();
         if considered == 0 {
@@ -2435,6 +2352,7 @@ impl CorpusSummary {
         Some(ratio_basis_points(self.total_matches(), considered))
     }
 
+    /// Coverage without the percent sign, or `"n/a"` if we could check no uses.
     pub fn coverage_percent_string(&self) -> String {
         match self.coverage_basis_points() {
             Some(points) => format_basis_points(points),
@@ -2442,11 +2360,18 @@ impl CorpusSummary {
         }
     }
 
+    /// Did we compare at least one project and stay within the divergence
+    /// limit? Use [`check_project_corpus_run`] to check all the run's requirements.
     pub fn passes_soundness_gate(&self, max_divergences: usize) -> bool {
         self.comparable_projects > 0 && self.total_divergences() <= max_divergences
     }
 
+    /// Format the totals, skipped projects and discovery errors for a terminal.
     pub fn render_text_report(&self) -> String {
+        let percentage = |points: Option<u64>| match points {
+            Some(n) => format!("{}%", format_basis_points(n)),
+            None => "n/a".to_string(),
+        };
         let mut out = String::new();
         writeln!(
             out,
@@ -2460,17 +2385,17 @@ impl CorpusSummary {
         .expect("write String");
         writeln!(
             out,
-            "project-corpus-diff skipped project rate: {}%",
-            self.skipped_projects_percent_string()
+            "project-corpus-diff skipped project rate: {}",
+            percentage(self.skipped_projects_basis_points())
         )
         .expect("write String");
         writeln!(
             out,
-            "project-corpus-diff uses: {} FCS uses | {} project compared | {} assembly compared | {}% coverage",
+            "project-corpus-diff uses: {} reported by FCS | {} checked in projects | {} checked in assemblies | coverage {}",
             self.fcs_uses_reported,
             self.project_uses_considered,
             self.assembly_uses_considered,
-            self.coverage_percent_string()
+            percentage(self.coverage_basis_points())
         )
         .expect("write String");
         writeln!(
@@ -2483,8 +2408,7 @@ impl CorpusSummary {
         .expect("write String");
         writeln!(
             out,
-            "project-corpus-diff commits compared off the resolver's main map: {} attribute | {} \
-             member",
+            "project-corpus-diff additional answers checked: attribute lookup {} | members identified by type inference {}",
             self.attribute_commits_compared, self.member_commits_compared
         )
         .expect("write String");
@@ -2501,15 +2425,21 @@ impl CorpusSummary {
             ("assembly", &self.assembly_decline_census),
         ] {
             let nonzero = |m: BTreeMap<&'static str, usize>| {
-                m.iter()
+                let counts = m
+                    .iter()
                     .filter(|(_, n)| **n > 0)
                     .map(|(k, n)| format!("{k}={n}"))
                     .collect::<Vec<_>>()
-                    .join(" ")
+                    .join(" ");
+                if counts.is_empty() {
+                    "none".to_owned()
+                } else {
+                    counts
+                }
             };
             writeln!(
                 out,
-                "project-corpus-diff {which} declines: {} attributed | {} unattributed ({} unexplained) | {} | tiers {} | shapes {}",
+                "project-corpus-diff {which} declines: {} with a recorded reason | {} without one ({} unexplained) | reasons {} | search tiers {} | syntax {}",
                 census.attributed,
                 census.unattributed,
                 census.unexplained,
@@ -2530,7 +2460,11 @@ impl CorpusSummary {
         .expect("write String");
         writeln!(
             out,
-            "project-corpus-diff skipped uses: {} definitions | {} zero-width | {} compiler-generated | {} non-project declarations | {} out-of-project declarations | {} no-oracle declarations | {} ambiguous oracle ranges | {} shadowed constructor uses | {} total ({} of our own defining occurrences and {} of our or-pattern aliases unoracled) | {} oracle binders unmodelled",
+            "project-corpus-diff skipped uses: {} definitions | {} empty ranges | {} compiler-generated | \
+             {} missing an assembly or symbol name | {} declarations outside the project | {} missing declarations | \
+             {} ambiguous FCS ranges | {} constructor records with a separate type record | {} total\n\
+             project-corpus-diff bindings missing from FCS records: {} definitions | {} repeated names in or-patterns\n\
+             project-corpus-diff FCS bindings Borzoi did not recognise: {}",
             self.skipped_uses.definitions,
             self.skipped_uses.zero_width,
             self.skipped_uses.compiler_generated,
@@ -2549,7 +2483,7 @@ impl CorpusSummary {
         out.push_str(
             &self
                 .inference_census
-                .render_text("folded over Compile order"),
+                .render_text("files in compilation order"),
         );
         out.push_str(
             &self
@@ -2588,6 +2522,7 @@ impl CorpusSummary {
         out
     }
 
+    /// Return one JSON object followed by a newline.
     pub fn render_json_report_line(&self) -> Result<String, serde_json::Error> {
         let mut line = serde_json::to_string(&self.json_report())?;
         line.push('\n');
@@ -2675,10 +2610,20 @@ fn format_basis_points(points: u64) -> String {
     format!("{}.{:02}", points / 100, points % 100)
 }
 
+/// A percentage between 0% and 100%. One basis point is 0.01%.
+///
+/// ```
+/// use borzoi_corpus_diff::BasisPoints;
+///
+/// let minimum = BasisPoints::new(9_500).unwrap();
+/// assert_eq!(minimum.to_string(), "95.00%");
+/// assert_eq!(BasisPoints::new(10_001), None);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BasisPoints(u16);
 
 impl BasisPoints {
+    /// Return `None` if `value` exceeds 10,000 basis points.
     pub fn new(value: u16) -> Option<Self> {
         if value <= 10_000 {
             Some(Self(value))
@@ -2687,6 +2632,7 @@ impl BasisPoints {
         }
     }
 
+    /// Return the number of basis points. For example, 25% gives `2500`.
     pub fn get(self) -> u16 {
         self.0
     }
@@ -2702,98 +2648,118 @@ impl fmt::Display for BasisPoints {
     }
 }
 
-/// Where a run's exact manifest lives, and the corpus root its project and file
-/// keys are relative to (`BORZOI_PROJECT_MANIFEST`,
-/// `BORZOI_PROJECT_MANIFEST_ROOT`). See [`manifest`].
+/// Where to read or write the expected results for each project, file and
+/// symbol use. See [`manifest`] for the file format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestConfig {
+    /// The manifest file (`BORZOI_PROJECT_MANIFEST`).
     pub path: PathBuf,
+    /// The directory that project and file paths in the manifest are relative
+    /// to (`BORZOI_PROJECT_MANIFEST_ROOT`).
     pub root: PathBuf,
 }
 
-/// The command that regenerates the pinned corpus's checked-in manifest,
-/// written into its header and into a mismatch's failure message.
+/// Run this command from the repository root to regenerate the checked-in
+/// manifest. The manifest header and any mismatch report include the command.
 pub const PROJECT_CORPUS_MANIFEST_REGENERATE: &str =
     "BORZOI_UPDATE_MANIFESTS=1 bash tools/ci/project-corpus-gate.sh";
 
+/// When [`check_project_corpus_run`] should reject a run.
+///
+/// By default at least one project must reach comparison, and any disagreement
+/// with FCS fails the run. An exhaustive run also fails on discovery errors.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CorpusRunnerConfig {
-    /// The checked-in manifest this run must reproduce exactly, if the caller
-    /// names one. Checked only after every other gate has passed, so in
-    /// particular after the divergence gate: a manifest cannot bless a wrong
-    /// answer, and with one set [`Self::max_divergences`] must be zero
-    /// ([`CorpusRunnerConfigError::ManifestWithDivergenceAllowance`]).
+    /// If set, the run must reproduce this manifest exactly. Keep
+    /// [`Self::max_divergences`] at zero so a wrong answer fails the run
+    /// before it can be recorded in the manifest.
     pub manifest: Option<ManifestConfig>,
+    /// How many disagreements to allow across project, assembly and reverse
+    /// comparisons combined. A wrong answer from an LSP handler always fails.
     pub max_divergences: usize,
+    /// Require at least this many projects to reach comparison with FCS.
     pub min_comparable_projects: Option<NonZeroUsize>,
+    /// Allow the runner to skip at most this many of the projects it visits.
     pub max_skipped_projects: Option<usize>,
+    /// Limit the percentage of visited projects the runner can skip.
     pub max_skipped_project_rate: Option<BasisPoints>,
+    /// Require Borzoi to match FCS on at least this percentage of the uses
+    /// compared. Setting this also requires at least one comparison of a use.
     pub min_coverage: Option<BasisPoints>,
 }
 
+/// The results of one run. Use [`check_project_corpus_run`] to decide
+/// whether they meet your requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorpusRun {
     pub summary: CorpusSummary,
+    /// Whether the runner was asked to visit every project.
     pub exhaustive: bool,
+    /// Each disagreement with FCS, formatted for the text report.
     pub divergence_details: Vec<String>,
-    /// What each visited project came to, in visiting order — what the exact
-    /// manifest ([`manifest::project_corpus_manifest`]) is rendered from.
+    /// One entry per project in the order visited, including skipped projects.
+    /// [`manifest::project_corpus_manifest`] takes these entries as input.
     pub projects: Vec<ProjectRecord>,
 }
 
-/// One visited project and what became of it.
+/// A `.fsproj` path and the result of visiting that project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectRecord {
     pub project: PathBuf,
     pub verdict: ProjectVerdict,
 }
 
+/// What Borzoi and FCS reported for a project, or why we skipped it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectVerdict {
-    /// Compared against the oracle. `sources` are the loaded Compile files, in
-    /// Compile order, with their text — what the comparison's byte ranges index.
+    /// FCS type-checked the project without errors. Inspect `comparison` and
+    /// `handlers` to see where Borzoi agreed with FCS.
     Comparable {
         assets: ProjectAssetsStatus,
+        /// Source files in MSBuild `Compile` order. Interpret each byte range
+        /// in `comparison` against the corresponding file's text here.
         sources: Vec<(PathBuf, Arc<str>)>,
         comparison: Box<Comparison>,
-        /// What the request handlers answered over the protocol, and how that
-        /// compares with the oracle ([`handler_diff`]).
+        /// How the server answered definition, hover and references requests.
         handlers: Box<handler_diff::HandlerReport>,
     },
     Skipped(ProjectSkip),
 }
 
-/// Why a visited project was not compared — the structured form of
-/// [`CorpusSkip::reason`].
+/// Why the runner skipped a project. [`CorpusSkip::reason`] gives the text
+/// shown in the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectSkip {
-    /// The LSP's own load refused it.
+    /// The LSP project loader could not load the project for comparison.
     Load(LoadSkip),
-    /// `fcs-dump` did not answer, or answered unsuccessfully.
+    /// The call to `fcs-dump` failed.
     FcsInvoke,
-    /// `fcs-dump`'s answer could not be read back.
+    /// The runner could not interpret the reply from `fcs-dump`.
     FcsParse,
-    /// The oracle type-checked the project with errors, which **grades
-    /// nothing**: an erroring file's records are FCS's recovery, not its
-    /// answer, so the whole project is set aside.
+    /// FCS reported errors. Its attempts to recover can affect symbol uses,
+    /// so the runner skips the entire project even if only one file has errors.
     FcsErrors {
         files: Vec<FcsErrorFile>,
-        /// The errors the check reported in no file.
+        /// Errors FCS couldn't associate with a source file.
         in_no_file: Vec<FcsDiagnostic>,
     },
 }
 
+/// How to load each project and which LSP requests to send.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectCorpusRunOptions {
+    /// Global MSBuild properties to apply to every project.
     pub build_properties: HashMap<String, String>,
-    /// One record in this many is asked every handler question
-    /// ([`handler_diff`]); `None` is [`handler_diff::SAMPLE_STRIDE`]. A fixture
-    /// small enough to ask everything sets one.
+    /// Sample roughly one in every `n` FCS records for the full set of
+    /// requests. Use `NonZeroUsize::new(1)` to check every eligible record in
+    /// a small fixture. `None` selects [`handler_diff::SAMPLE_STRIDE`].
     pub handler_sample_stride: Option<NonZeroUsize>,
-    /// The hostfxr helper the workspaces name ([`LoadOptions::hostfxr_helper`]).
+    /// The hostfxr helper to use in every workspace.
+    /// See [`LoadOptions::hostfxr_helper`].
     pub hostfxr_helper: HostfxrHelper,
 }
 
+/// The first check that failed in [`check_project_corpus_run`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CorpusRunFailure {
     NoProjectsVisited,
@@ -2826,14 +2792,16 @@ pub enum CorpusRunFailure {
         max_divergences: usize,
         divergences: usize,
     },
-    /// A request handler answered wrongly ([`handler_diff`]).
+    /// The [handler checks](handler_diff) found discrepancies. These include
+    /// changes in what FCS resolved in an edited copy, even if the comparison
+    /// stopped before the server received a request for that copy.
     HandlerDivergences {
         divergences: usize,
     },
     /// The run could not be rendered as a manifest.
     ManifestUnrenderable(manifest::ManifestError),
-    /// The run does not reproduce the checked-in manifest; the message is the
-    /// line diff.
+    /// The manifest check or update failed. If the contents differ, the
+    /// message includes the changed lines.
     ManifestMismatch(String),
 }
 
@@ -2842,21 +2810,24 @@ impl fmt::Display for CorpusRunFailure {
         match self {
             Self::NoProjectsVisited => write!(
                 f,
-                "no projects found; set BORZOI_PROJECT_CORPUS or BORZOI_PROJECT_LIST"
+                "no projects found. Set BORZOI_PROJECT_CORPUS to a directory or BORZOI_PROJECT_LIST to a list of .fsproj paths"
             ),
-            Self::NoComparableProjects => write!(f, "no comparable projects"),
+            Self::NoComparableProjects => write!(
+                f,
+                "no projects reached comparison with FCS. See the report for the reasons each project was skipped"
+            ),
             Self::ExhaustiveDiscoveryErrors { errors } => {
                 write!(
                     f,
-                    "exhaustive project discovery had {errors} traversal error(s)"
+                    "an exhaustive run requires a complete list of projects. Searching for .fsproj files produced {errors} error(s)"
                 )
             }
             Self::MinComparableProjects { min, comparable } => write!(
                 f,
-                "comparable project ratchet failed ({comparable} < {min})"
+                "too few projects reached comparison with FCS ({comparable} < {min})"
             ),
             Self::MaxSkippedProjects { max, skipped } => {
-                write!(f, "skipped project ratchet failed ({skipped} > {max})")
+                write!(f, "too many projects were skipped ({skipped} > {max})")
             }
             Self::MaxSkippedProjectRate {
                 max,
@@ -2865,18 +2836,21 @@ impl fmt::Display for CorpusRunFailure {
                 visited,
             } => write!(
                 f,
-                "skipped project rate ratchet failed ({}% > {max}; {skipped}/{visited} projects skipped)",
+                "skipped {skipped} of {visited} projects ({}%), above the limit of {max}",
                 format_basis_points(*actual_basis_points)
             ),
             Self::CoverageUnavailable { min } => {
-                write!(f, "coverage ratchet failed (no compared uses; need {min})")
+                write!(
+                    f,
+                    "no symbol uses were compared, so coverage is unknown. The minimum is {min}"
+                )
             }
             Self::MinCoverage {
                 min,
                 actual_basis_points,
             } => write!(
                 f,
-                "coverage ratchet failed ({}% < {min})",
+                "Borzoi matched FCS on {}% of the uses compared, below the minimum of {min}",
                 format_basis_points(*actual_basis_points)
             ),
             Self::SoundnessGate {
@@ -2884,10 +2858,13 @@ impl fmt::Display for CorpusRunFailure {
                 divergences,
             } => write!(
                 f,
-                "project resolution divergences ({divergences} > {max_divergences})"
+                "too many disagreements with FCS about name resolution ({divergences} > {max_divergences})"
             ),
             Self::HandlerDivergences { divergences } => {
-                write!(f, "LSP handler divergences ({divergences} > 0)")
+                write!(
+                    f,
+                    "LSP handler checks failed (total divergences = {divergences})"
+                )
             }
             Self::ManifestUnrenderable(e) => write!(f, "manifest: {e}"),
             Self::ManifestMismatch(diff) => f.write_str(diff),
@@ -2897,6 +2874,15 @@ impl fmt::Display for CorpusRunFailure {
 
 impl std::error::Error for CorpusRunFailure {}
 
+/// Compare Borzoi's name resolution and LSP responses with FCS for each
+/// selected project. A project that fails to load or type-check is recorded
+/// as skipped, and the run continues with the next project.
+///
+/// Restore the projects first. If one project references another F# project,
+/// build the referenced project too so both Borzoi and FCS can read its DLL.
+///
+/// Use [`render_project_corpus_run_report`] to inspect the results and
+/// [`check_project_corpus_run`] to apply your thresholds.
 pub fn run_project_corpus_diff_with_options(
     projects: ProjectCandidates,
     options: ProjectCorpusRunOptions,
@@ -2955,24 +2941,23 @@ pub fn run_project_corpus_diff_with_options(
     }
 }
 
-/// A comparable project's assets status, sources, comparison and handler
-/// verdict.
-type Visited = (
+/// The results for one project that reached comparison with FCS.
+type ProjectComparison = (
     ProjectAssetsStatus,
     Vec<(PathBuf, Arc<str>)>,
     Comparison,
     handler_diff::HandlerReport,
 );
 
-/// Load `project`, ask the oracle about it and compare, or say why not (the
-/// structured skip and the report's sentence for it).
+/// Compare one project with FCS. If we have to skip it, return both the
+/// reason and the message to include in the report.
 fn visit_project(
     project: &Path,
     load_options: &LoadOptions,
     handler_sample_stride: NonZeroUsize,
     oracle: &mut UsesProjectOracle,
     summary: &mut CorpusSummary,
-) -> Result<Visited, (ProjectSkip, String)> {
+) -> Result<ProjectComparison, (ProjectSkip, String)> {
     let loaded = load_lsp_project_with_options(project, load_options).map_err(|reason| {
         let text = reason.to_string();
         (ProjectSkip::Load(reason), text)
@@ -3015,9 +3000,8 @@ fn visit_project(
     Ok((loaded.project_assets, sources, comparison, handlers))
 }
 
-/// The handler-level differential over a comparable project
-/// ([`handler_diff`]): its perturbed copy is made and put to FCS here, and both
-/// copies are put to a server started for the project.
+/// Check the server's replies against FCS for the original sources and
+/// for a copy with extra non-ASCII text (see [`perturb`]).
 fn compare_project_handlers(
     loaded: &LoadedProject,
     load_options: &LoadOptions,
@@ -3031,11 +3015,10 @@ fn compare_project_handlers(
     let perturbed_at = started.elapsed();
     let build_properties = load_options.build_properties.clone();
     let hostfxr_helper = load_options.hostfxr_helper.clone();
-    // A file two projects compile is answered by whichever the server finds it
-    // owned by, which need not be this one; the oracle's answers are this
-    // project's, so only a file the server would answer as this project's is
-    // probed. Decided by the server's own ownership rule, in a workspace like
-    // the one each server below starts with.
+    // Two projects can compile the same file with different settings. FCS
+    // checked this project, so only probe files the server would also treat
+    // as part of this project. Start with the same workspace as the server
+    // and use its rule for choosing which project owns a file.
     let mut workspace = workspace_with(build_properties.clone(), hostfxr_helper.clone());
     let this_project = path_key(&loaded.project);
     let owned: Vec<bool> = loaded
@@ -3048,8 +3031,8 @@ fn compare_project_handlers(
                 .is_some_and(|owner| path_key(&owner) == this_project)
         })
         .collect();
-    // A `HostfxrAsker` stays on the thread that made it, so the server's
-    // thread is handed the helper's path and makes its own.
+    // A `HostfxrAsker` must stay on the thread that created it. Pass the
+    // helper's path so the server thread can create its own.
     let helper_path = match &hostfxr_helper {
         HostfxrHelper::At(asker) => Some(asker.helper().to_path_buf()),
         HostfxrHelper::Unset => None,
@@ -3081,10 +3064,9 @@ fn compare_project_handlers(
         &perturbed,
         &start_server,
     );
-    // Progress, not part of the report: the time is not a fact about the
-    // project.
+    // Keep timings out of the report so repeated runs have the same output.
     eprintln!(
-        "handler differential: {} — perturbed copy and its oracle {:.1?}, {} probes {:.1?}",
+        "handler differential: {} — preparing the modified copy and checking it with FCS took {:.1?}, {} probes took {:.1?}",
         loaded.project.display(),
         perturbed_at,
         report.probes.len(),
@@ -3093,13 +3075,7 @@ fn compare_project_handlers(
     report
 }
 
-/// `loaded`'s sources perturbed ([`perturb`]), and FCS's records on the copy.
-///
-/// The copy is written under a temporary directory at each source's absolute
-/// path, so every file keeps its name (an F# file with no module header is the
-/// module its file name says) and two sources never collide. FCS reads only the
-/// files and the reference set, defines and language version the original was
-/// checked with, so nothing else of the project needs copying.
+/// Add non-ASCII text to a copy of the project and ask FCS to check it.
 fn perturbed_project(
     loaded: &LoadedProject,
     oracle: &mut UsesProjectOracle,
@@ -3116,16 +3092,20 @@ fn perturbed_project(
             perturb::perturb(text, file.file.syntax(), append.then_some(index))
         })
         .collect();
-    let fcs = perturbed_fcs(loaded, oracle, &files);
+    let fcs = check_modified_sources_with_fcs(loaded, oracle, &files);
     handler_diff::PerturbedProject { files, fcs }
 }
 
-fn perturbed_fcs(
+fn check_modified_sources_with_fcs(
     loaded: &LoadedProject,
     oracle: &mut UsesProjectOracle,
     files: &[perturb::Perturbed],
 ) -> Result<Vec<FileUses>, handler_diff::PerturbedSkip> {
     use handler_diff::{PerturbedError, PerturbedSkip};
+    // Copy each source's full path under the temporary directory. Files
+    // with the same name stay separate, and F# still infers the same module
+    // name from a file with no module header. FCS reuses the references,
+    // defines and language version from the original project.
     let dir = tempfile::tempdir().map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
     let mut copies = Vec::new();
     for (path, file) in loaded.parses.paths().iter().zip(files) {
@@ -3145,23 +3125,24 @@ fn perturbed_fcs(
         .map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
     let mut fcs =
         parse_project_uses(&json, &copies).map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
-    // Every path back to the original's spelling.
+    // The server knows each file by its original path, even when we send
+    // it the modified text. Use those same paths in FCS's answers.
     let original: HashMap<&Path, &PathBuf> = paths
         .iter()
         .map(PathBuf::as_path)
         .zip(loaded.parses.paths())
         .collect();
-    let respell = |path: &mut PathBuf| {
+    let restore_source_path = |path: &mut PathBuf| {
         if let Some(original) = original.get(path.as_path()) {
             *path = (*original).clone();
         }
     };
     let mut errors = Vec::new();
     for (i, file) in fcs.iter_mut().enumerate() {
-        respell(&mut file.path);
+        restore_source_path(&mut file.path);
         for u in &mut file.uses {
             if let UseDecl::InProject(decl) = &mut u.decl {
-                respell(&mut decl.file);
+                restore_source_path(&mut decl.file);
             }
         }
         for error in file.error_diagnostics() {
@@ -3172,7 +3153,7 @@ fn perturbed_fcs(
                 number: error.error_number,
             });
         }
-        // Every file shares the project's list; it is listed once.
+        // Each file includes the same project-wide errors. Count them once.
         if i == 0 {
             errors.extend(
                 file.errors_in_no_file()
@@ -3189,8 +3170,12 @@ fn perturbed_fcs(
     }
 }
 
-/// Every gate `config` names, in order; a configured manifest is rewritten
-/// rather than compared when `BORZOI_UPDATE_MANIFESTS` is set.
+/// Return the first failure, or `Ok(())` if the run passes all checks.
+///
+/// If you've supplied a manifest, the runner checks it only after the run
+/// passes the project, coverage and correctness checks. Setting
+/// `BORZOI_UPDATE_MANIFESTS=1` replaces that file with the current results.
+/// Any nonempty value other than `0` requests an update.
 pub fn check_project_corpus_run(
     run: &CorpusRun,
     config: &CorpusRunnerConfig,
@@ -3263,16 +3248,15 @@ fn check_project_corpus_run_with(
             divergences: run.summary.total_divergences(),
         });
     }
-    // A wrong answer from a handler is as wrong as one from the resolver, and
-    // for the same reason a manifest must not be able to record one.
+    // The allowance for resolver disagreements never applies to handlers.
     let handler_divergences = handler_divergence_count(run);
     if handler_divergences > 0 {
         return Err(CorpusRunFailure::HandlerDivergences {
             divergences: handler_divergences,
         });
     }
-    // Last, so every gate above has passed first: in particular, a run with a
-    // divergence never reaches the manifest, so regenerating it cannot bless one.
+    // Check the manifest last so an update cannot save a failing run as the
+    // expected result.
     if let Some(manifest) = &config.manifest {
         let actual = manifest::project_corpus_manifest(&run.projects, &manifest.root)
             .map_err(CorpusRunFailure::ManifestUnrenderable)?;
@@ -3287,7 +3271,8 @@ fn check_project_corpus_run_with(
     Ok(())
 }
 
-/// How many wrong answers the handler differential found across `run`.
+/// Count discrepancies across comparable projects. One reply can fail
+/// several checks, and a change in FCS's results can also count here.
 fn handler_divergence_count(run: &CorpusRun) -> usize {
     run.projects
         .iter()
@@ -3298,6 +3283,9 @@ fn handler_divergence_count(run: &CorpusRun) -> usize {
         .sum()
 }
 
+/// Summarise the run as text, including every disagreement with FCS, the
+/// first 40 skipped projects and the first 40 errors finding projects.
+/// See [`CorpusRun::summary`] for the full lists.
 pub fn render_project_corpus_run_report(run: &CorpusRun) -> String {
     let mut out = run.summary.render_text_report();
     let mut probes: BTreeMap<(handler_diff::Variant, handler_diff::Handler), usize> =
@@ -3366,7 +3354,7 @@ fn record_divergence_details(comparison: &Comparison, out: &mut Vec<String>) {
     }
     for div in &comparison.reverse_divergences {
         out.push(format!(
-            "reverse divergence {}:{}..{} got {} with covering FCS oracles {:?}",
+            "reverse divergence {}:{}..{} got {}, FCS records covering this range {:?}",
             div.file.display(),
             div.range.0,
             div.range.1,
@@ -3384,24 +3372,19 @@ struct CorpusJsonReport<'a> {
     uses: CorpusUsesReport,
     matches: CorpusProjectAssemblyCount,
     deferrals: CorpusProjectAssemblyCount,
-    /// Which guard declined each deferral, and at which ladder tier.
+    /// Why Borzoi deferred a name and at which stage of lookup.
     decline_census: CorpusDeclineCensusPair,
     divergences: CorpusTieredCount,
     coverage: CorpusCoverageReport,
     project_assets: CorpusProjectAssetsReport<'a>,
     skipped_uses: &'a SkippedUses,
-    /// Our own defining occurrences the oracle said nothing about — reverse
-    /// checks that were skipped rather than graded, so a consumer can see how
-    /// much of that direction went unexercised.
+    /// Definitions in Borzoi that FCS didn't report, which we can't check.
     unoracled_definitions: usize,
-    /// Our or-pattern aliases the oracle said nothing about — the same
-    /// ungraded-reverse-check accounting, kept separate so neither count's
-    /// meaning shifts under the other.
+    /// Repeated bindings in or-patterns for which FCS gave no answer.
     unoracled_or_pattern_aliases: usize,
-    /// The oracle's binders the walk does not know about: binder completeness's
-    /// coverage measurement.
+    /// Names that FCS saw being introduced and Borzoi didn't account for.
     unmodelled_binders: usize,
-    /// What the hover probes showed of their symbol's type.
+    /// How often hovers showed the type FCS reported.
     hover_types: &'a handler_diff::HoverTypeCensus,
     skipped_projects: &'a [CorpusSkip],
     skipped_by_reason: &'a BTreeMap<String, usize>,
@@ -3426,12 +3409,11 @@ struct CorpusUsesReport {
     project_considered: usize,
     assembly_considered: usize,
     total_considered: usize,
-    /// See [`Comparison::attribute_commits_compared`]. Sits beside the considered
-    /// counts because it says which commit map answered them, not how many
-    /// there were.
+    /// How often the LSP answered using its attribute lookup.
+    /// See [`Comparison::attribute_commits_compared`].
     attribute_commits_compared: usize,
-    /// See [`Comparison::member_commits_compared`] — the same, for the answers
-    /// inference supplied where the resolver deferred.
+    /// How often type inference supplied a member the resolver deferred.
+    /// See [`Comparison::member_commits_compared`].
     member_commits_compared: usize,
 }
 
@@ -3442,28 +3424,26 @@ struct CorpusProjectAssemblyCount {
     total: usize,
 }
 
-/// The decline census as the report and the generator summary render it: two
-/// closed maps plus the attributed/unattributed split. Both maps carry every
-/// variant including the zeros, so a metric never vanishes between runs.
+/// Reasons for deferring, as shown in the JSON report and published
+/// statistics. Each map includes zero counts so the dashboard can track
+/// a metric even when no examples occur.
 #[derive(Debug, Serialize)]
 struct CorpusDeclineCensus {
     attributed: usize,
     unattributed: usize,
     by_cause: BTreeMap<&'static str, usize>,
     by_tier: BTreeMap<&'static str, usize>,
-    /// The pairs the two marginals above cannot reconstruct — see
-    /// [`DeclineCensus::pairs`].
+    /// How often each cause occurred at each stage of lookup.
+    /// See [`DeclineCensus::pairs`].
     by_pair: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
-    /// What the `unattributed` declines are waiting on, every
-    /// [`DeferralShape`] including the zeros.
+    /// When the resolver gave no reason, count each [`DeferralShape`].
     by_shape: BTreeMap<&'static str, usize>,
-    /// The `unattributed` declines no shape explains either.
+    /// Deferrals for which neither a cause nor a shape was found.
     unexplained: usize,
 }
 
-/// The census on the axis the deferral totals already have. A merged census
-/// cannot explain either headline bucket, and a swap between them moves nothing
-/// it reports.
+/// Track project and assembly deferrals separately. Otherwise an increase
+/// in one could hide an equal decrease in the other.
 #[derive(Debug, Serialize)]
 struct CorpusDeclineCensusPair {
     project: CorpusDeclineCensus,
@@ -3504,22 +3484,15 @@ struct CorpusProjectAssetsReport<'a> {
     by_status: BTreeMap<&'static str, usize>,
 }
 
-/// The continuous-measurements generator contract
-/// (`docs/continuous-measurements.md`): the compact, durable half of the run,
-/// which `borzoi-stats record` wraps in reproducibility metadata and files on
-/// the `stats-data` branch.
+/// The JSON that `borzoi-stats record` publishes to `stats-data`.
+/// [`CorpusJsonReport`] also lists individual projects and errors.
 ///
-/// It is a strict subset of [`CorpusJsonReport`], not a rival to it. The full
-/// report keeps the worklists — which project skipped, for what reason, which
-/// use went unadjudicated — and rides along as a workflow artifact. This one
-/// keeps only counts, because `statistics` is a *metric namespace*: the
-/// dashboard discovers a plottable metric per nested number, so every key here
-/// has to mean the same thing in every run of the series. That rules out
-/// arrays (which the recorder rejects outright) and equally rules out
-/// open-ended string keys — `skipped_by_reason` is keyed by messages that
-/// embed paths and oracle errors, so it would mint a new metric per run and
-/// none of them would be comparable. Asset status is a closed enum, so it
-/// stays.
+/// The dashboard plots each number under `statistics` as a separate
+/// metric. Keep the same keys across runs. For example, an asset status
+/// makes a good key, but a message containing a project path could create
+/// a new metric on every run. The recorder also rejects arrays.
+///
+/// See `docs/continuous-measurements.md` for the format.
 #[derive(Debug, Serialize)]
 struct GeneratorSummary<'a> {
     schema_version: u32,
@@ -3528,22 +3501,18 @@ struct GeneratorSummary<'a> {
     statistics: GeneratorStatistics,
 }
 
-/// Everything about *how* the run was configured that changes the numbers.
-/// This is digested into the series key, so it must not carry anything
-/// incidental — absolute checkout paths above all, which differ per CI run and
-/// would put every observation in its own series of one. Which projects were
-/// measured is the corpus's identity, recorded as the corpus revision.
+/// Settings that identify a series of measurements. Keep checkout paths
+/// out of the series key, since CI may use a different path for every run.
+/// The corpus revision identifies the projects.
 #[derive(Debug, Serialize)]
 struct GeneratorConfiguration<'a> {
     selection: GeneratorSelection,
     build_properties: &'a BTreeMap<String, String>,
 }
 
-/// How the run chose its projects — a sum, because the knobs are not shared.
-/// [`project_candidates_from_settings`] applies `stride` and `limit` only when
-/// walking a directory; an explicit list visits all of it. Recording them for
-/// a list run would claim a knob that did nothing, and worse, would split the
-/// series if a default ever moved.
+/// Which settings affected project selection. An explicit list always
+/// visits every project, so changing the default stride or limit mustn't
+/// start a new series for that list.
 #[derive(Debug, Serialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 enum GeneratorSelection {
@@ -3559,49 +3528,34 @@ enum GeneratorSelection {
     },
 }
 
-/// The metric namespace this measurement publishes: one plottable metric per
-/// nested number, named by its dotted path.
-///
-/// **Removing or renaming a field here retires a metric**, which the dashboard
-/// labels as retired from the next observation on; adding one starts its chart
-/// where the metric starts. Either moves `manifests/generator_metrics.txt`,
-/// which `the_metric_namespace_is_pinned` checks, so the change is visible in
-/// review.
+/// Each number has its own chart, named by its path (for example,
+/// `projects.visited`). Removing or renaming a field retires the old chart.
+/// Update `manifests/generator_metrics.txt` when changing these paths.
 #[derive(Debug, Serialize)]
 struct GeneratorStatistics {
     projects: CorpusProjectCounts,
     files_compared: usize,
     uses: CorpusUsesReport,
     matches: CorpusProjectAssemblyCount,
-    /// The headline series: a use we resolved to nothing concrete where FCS
-    /// resolved to something. Not a wrong answer, so no gate fails on it —
-    /// which is exactly why it needs plotting, since a change that makes us
-    /// more timid is otherwise invisible.
+    /// Uses that FCS resolved but Borzoi left unanswered. A rise here
+    /// needn't increase the number of wrong answers.
     deferrals: CorpusProjectAssemblyCount,
-    /// What those deferrals were *to*: which guard declined and at which ladder
-    /// tier. The totals above move whenever the resolver gets more or less
-    /// timid; this says which model owns the move, which is the question every
-    /// change to the precedence ladder asks and which no aggregate can answer.
+    /// Reasons for deferring at each stage of lookup, to help explain a
+    /// change in the totals.
     decline_census: CorpusDeclineCensusPair,
     divergences: CorpusTieredCount,
     coverage: CorpusCoverageBasisPoints,
     skipped_uses: CorpusSkippedUsesCounts,
     unoracled_definitions: usize,
-    /// The sibling of [`unoracled_definitions`](Self::unoracled_definitions),
-    /// plotted beside it for the same reason: both count checks the oracle
-    /// declined to grade, so a change that silently moves occurrences from
-    /// *graded* to *ungraded* would otherwise show up as an improvement in
-    /// coverage rather than as the loss of signal it is.
+    /// Repeated bindings in or-patterns that FCS didn't report. Track these
+    /// alongside [`Self::unoracled_definitions`] to see when we're checking
+    /// fewer answers.
     unoracled_or_pattern_aliases: usize,
-    /// Binders the oracle defines that the walk does not know about. Plotted
-    /// because the count is the worklist binder completeness drains: it falls
-    /// as kinds are interned or declined, and a rise is a construct the walk
-    /// newly fails to see.
+    /// Names that FCS saw being introduced and Borzoi didn't account for.
     unmodelled_binders: usize,
     project_assets_by_status: BTreeMap<&'static str, usize>,
-    /// What a user hovering a symbol is shown of its type, graded against FCS:
-    /// the measurement that ranks inference work by what users see. Every
-    /// class and verdict is carried, the zeros included.
+    /// How the types in hover replies compare with FCS, by symbol class.
+    /// Includes zero counts for every class and outcome.
     hover_types: handler_diff::HoverTypeCensus,
 }
 
@@ -3611,28 +3565,22 @@ struct CorpusProjectCounts {
     visited: usize,
     comparable: usize,
     skipped: usize,
-    /// Never `Option`. See [`defined_ratio`].
+    /// Zero when the runner visited no projects.
     skipped_basis_points: u64,
     discovery_errors: usize,
 }
 
 #[derive(Debug, Serialize)]
 struct CorpusCoverageBasisPoints {
-    /// Never `Option`. See [`defined_ratio`].
+    /// Zero when the runner compared no uses.
     basis_points: u64,
 }
 
-/// A ratio for `statistics`, where an undefined one (an empty denominator)
-/// must still be a number.
-///
-/// `null` is exactly as bad as an absent key here: the dashboard plots one
-/// metric per nested *number*, so it ignores nulls too, skips the observation,
-/// and leaves the previous point reading as "Latest" — a run that measured
-/// nothing would masquerade as the last run that measured something. `0` is
-/// not ambiguous in context because the denominator is emitted beside every
-/// ratio (`uses.total_considered`, `projects.visited`), so "0 of 0" is
-/// distinguishable from "0 of many" by anyone reading the series.
-fn defined_ratio(ratio: Option<u64>) -> u64 {
+/// Report zero when there are no projects or uses to measure. Check
+/// `projects.visited` or `uses.total_considered` to distinguish 0/0 from 0/5.
+fn basis_points_or_zero(ratio: Option<u64>) -> u64 {
+    // The dashboard ignores nulls, which would leave a previous run's
+    // measurement labelled "Latest".
     ratio.unwrap_or(0)
 }
 
@@ -3649,12 +3597,15 @@ struct CorpusSkippedUsesCounts {
     total: usize,
 }
 
-/// The measurement name this generator files under. A path segment on the
-/// `stats-data` branch, so it never changes without starting a fresh history.
+/// The directory name for these measurements on the `stats-data` branch.
+/// Changing it starts a separate history.
 pub const PROJECT_CORPUS_MEASUREMENT: &str = "project-corpus-diff";
 
-/// Render the [continuous-measurements generator
-/// contract](docs/continuous-measurements.md) for one run.
+/// Format a run's settings and counts as JSON for `borzoi-stats record`.
+/// Pass the same selection settings you used for this run.
+///
+/// For individual projects, skip reasons and errors, use
+/// [`write_json_report_line`].
 pub fn render_generator_summary(
     summary: &CorpusSummary,
     settings: &ProjectCandidateSettings,
@@ -3683,7 +3634,7 @@ pub fn render_generator_summary(
                 visited: summary.projects_visited,
                 comparable: summary.comparable_projects,
                 skipped: summary.skipped_projects.len(),
-                skipped_basis_points: defined_ratio(summary.skipped_projects_basis_points()),
+                skipped_basis_points: basis_points_or_zero(summary.skipped_projects_basis_points()),
                 discovery_errors: summary.project_discovery_errors.len(),
             },
             files_compared: summary.files_compared,
@@ -3716,7 +3667,7 @@ pub fn render_generator_summary(
                 total: summary.total_divergences(),
             },
             coverage: CorpusCoverageBasisPoints {
-                basis_points: defined_ratio(summary.coverage_basis_points()),
+                basis_points: basis_points_or_zero(summary.coverage_basis_points()),
             },
             skipped_uses: CorpusSkippedUsesCounts {
                 definitions: summary.skipped_uses.definitions,
@@ -3732,13 +3683,8 @@ pub fn render_generator_summary(
             unoracled_definitions: summary.unoracled_definitions,
             unoracled_or_pattern_aliases: summary.unoracled_or_pattern_aliases,
             unmodelled_binders: summary.unmodelled_binders,
-            // Every variant, including the ones that did not occur. A metric
-            // that vanishes when its count reaches zero is worse than useless
-            // here: the dashboard skips observations whose value is absent, so
-            // a status dropping from two to none would leave the *older*,
-            // nonzero point showing as the latest — a fixed problem still
-            // reading as broken. A closed enumeration emitted sparsely is an
-            // open one.
+            // If a count drops from two to zero, omitting its key would
+            // leave the dashboard showing two as the latest count.
             project_assets_by_status: ProjectAssetsStatusKind::ALL
                 .into_iter()
                 .map(|status| {
@@ -3758,7 +3704,8 @@ pub fn render_generator_summary(
     Ok(json)
 }
 
-/// Write [`render_generator_summary`] to `path`, replacing what is there.
+/// Write the JSON from [`render_generator_summary`] to `path`. Create
+/// missing parent directories and overwrite any existing file.
 pub fn write_generator_summary(
     path: &Path,
     summary: &CorpusSummary,
@@ -3775,6 +3722,7 @@ pub fn write_generator_summary(
     std::fs::write(path, json).map_err(GeneratorSummaryError::Write)
 }
 
+/// Why [`write_generator_summary`] couldn't save the measurements.
 #[derive(Debug)]
 pub enum GeneratorSummaryError {
     Serialise(serde_json::Error),
@@ -3799,12 +3747,15 @@ impl std::error::Error for GeneratorSummaryError {
     }
 }
 
+/// The projects we found, including partial results if a directory was
+/// unreadable. Check `errors` before treating the list as complete.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FsprojCollection {
     pub projects: Vec<PathBuf>,
     pub errors: Vec<ProjectDiscoveryError>,
 }
 
+/// Where a search for projects failed and the error the filesystem reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectDiscoveryError {
     pub path: PathBuf,
@@ -3846,11 +3797,15 @@ impl fmt::Display for ProjectDiscoveryError {
     }
 }
 
+/// Which part of the search for `.fsproj` files failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectDiscoveryOperation {
+    /// Opening a directory.
     ReadDir,
+    /// Reading an entry from an open directory.
     ReadEntry,
+    /// Finding out whether an entry is a file, directory or symlink.
     FileType,
 }
 
@@ -3874,43 +3829,28 @@ impl ProjectDiscoveryOperation {
     }
 }
 
-/// The member answers **inference** commits in one file
-/// ([`borzoi_sema::InferredFile::member_resolutions`]) that the LSP would serve,
-/// for the reverse direction.
-///
-/// `Object.ReferenceEquals (x, y)` is answered in two steps: the resolver
-/// declines the path, and inference — once the receiver's type is known — looks
-/// the member up and records what it found. `handlers/definition.rs` and
-/// `handlers/hover.rs` layer that table over the resolver's deferral, so an
-/// entry here *is* a go-to-definition target, and the reverse pass must ask the
-/// oracle to license it like any other answer. The forward pass needs no table:
-/// it asks the LSP's own [`served_resolution_with_range`] what it serves.
+/// Member references the LSP can resolve using type inference. For example,
+/// if the resolver defers `Object.ReferenceEquals(x, y)`, inference can look
+/// up `ReferenceEquals` once it knows the receiver type. The reverse check
+/// must verify that answer against FCS too.
 #[derive(Debug, Default)]
-struct MemberCommits {
+struct ServedMembers {
     served: Vec<(TextRange, Resolution)>,
 }
 
-impl MemberCommits {
-    /// The member answers the LSP would actually **serve**, out of everything
-    /// inference recorded — the only ones a differential may grade, since an
-    /// answer no user is shown is not a claim.
-    ///
-    /// Two things are dropped, and both are dropped here rather than at each
-    /// use so that neither the grading nor the count can forget one:
-    ///
-    /// - **A deferred entry.** Inference's table is sealed wholesale to
-    ///   `Deferred(IncompleteAssemblies)` when the env's identity set is
-    ///   incomplete, and a deferral claims nothing.
-    /// - **An entry a concrete resolver answer contains.** Where the resolver
-    ///   answers `System.Object.ReferenceEquals` across the whole path, the
-    ///   member token inside it is not what the LSP serves. Keeping it would let
-    ///   one served answer be graded twice — and reported twice, at two ranges,
-    ///   in the reverse direction.
-    fn served(
+impl ServedMembers {
+    /// Keep only inferred members the LSP would show to a user.
+    fn from_inference(
         entries: impl IntoIterator<Item = (TextRange, Resolution)>,
         concrete_resolver_ranges: &[TextRange],
     ) -> Self {
-        MemberCommits {
+        // Inference can defer every entry when assembly identities are
+        // incomplete. A deferred entry gives us no target to check.
+        //
+        // If the resolver already answered for `System.Object.ReferenceEquals`
+        // as a whole, the LSP uses that answer even on `ReferenceEquals`.
+        // Checking the inferred member too would count the same answer twice.
+        ServedMembers {
             served: entries
                 .into_iter()
                 .filter(|(_, res)| is_concrete_resolution(*res))
@@ -3928,22 +3868,16 @@ impl MemberCommits {
     }
 }
 
-/// `file_idx`'s inference, out of the project's fold (`inferred`, which runs
-/// in Compile order as the LSP's does, so a use of an earlier file's value
-/// takes the type that file published): the inferred file, for the forward
-/// pass to hand to the LSP's served-answer rule, and the member answers it
-/// serves, for the reverse pass.
-///
-/// No inference for a `.fsi` Compile slot: a signature file has no
-/// implementation tree to infer over, which is why the LSP's enrichment is
-/// impl-only too.
-fn infer_for_comparison<'a>(
+/// Retrieve the file's inferred types for checking each FCS use and the
+/// member references to check in the other direction. Signature files
+/// (`.fsi`) have no implementation to infer types from.
+fn inference_for_comparison<'a>(
     loaded: &LoadedProject,
     inferred: &'a InferredProject,
     file_idx: usize,
-) -> (Option<&'a InferredFile>, MemberCommits) {
+) -> (Option<&'a InferredFile>, ServedMembers) {
     let Some(inferred) = inferred.file(file_idx) else {
-        return (None, MemberCommits::default());
+        return (None, ServedMembers::default());
     };
     let rf = loaded.resolved.file(file_idx);
     let answered: Vec<TextRange> = rf
@@ -3953,7 +3887,7 @@ fn infer_for_comparison<'a>(
         .filter(|(_, res)| is_concrete_resolution(**res))
         .map(|(range, _)| *range)
         .collect();
-    let members = MemberCommits::served(
+    let members = ServedMembers::from_inference(
         inferred
             .member_resolutions()
             .iter()
@@ -3963,62 +3897,33 @@ fn infer_for_comparison<'a>(
     (Some(inferred), members)
 }
 
-/// Which of the three surfaces the LSP serves from supplied an answer — counted
-/// so that a surface going dark (no answer of its kind graded any more) is
-/// visible, rather than silently passing every divergence check.
+/// Where the LSP found its answer. Tracking each source separately lets
+/// us see when the server stops answering one kind of question, even if
+/// all the remaining answers are correct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerSurface {
-    /// The resolver's main occurrence map.
+    /// Name resolution identified the symbol directly.
     Resolver,
-    /// The resolver's attribute-type map.
+    /// The resolver looked up the type of an attribute.
     Attribute,
-    /// Inference's member table.
+    /// Type inference identified a member of the receiver's type.
     Member,
 }
 
-/// What the oracle use `u` is graded against: what the LSP **serves** for a
-/// cursor on it.
+/// What a cursor on an FCS symbol use would tell the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ServedAnswer {
-    /// The oracle has a second, shorter record at the probed cursor, so it does
-    /// not say what that position means and adjudicates nothing there.
+    /// A different FCS range of equal or shorter length also covers the
+    /// cursor, so we can't tell which answer to expect.
     Contested,
-    /// The LSP serves a deferral, or nothing: no claim.
+    /// The LSP gave no concrete answer.
     Declined(ServedDecline),
-    /// The LSP serves this answer, from this surface.
+    /// The LSP gave this answer and we know where it came from.
     Committed(Resolution, AnswerSurface),
 }
 
-/// What the LSP **serves** for a cursor on oracle use `u`, and which surface
-/// served it.
-///
-/// The question is asked of the LSP's own rule
-/// ([`served_resolution_with_range`]: the smallest containing resolver answer,
-/// then inference's member table), not of the answer recorded at the oracle's
-/// exact range. The two differ, and the difference is where a wrong target can
-/// hide: in `Shared.foo` the resolver records `Item(foo)` over the whole path
-/// and a deferral over the qualifier `Shared`, so the exact-range answer at
-/// FCS's `Shared` record is a deferral — a claim of nothing — while a cursor on
-/// `Shared` is served whatever the LSP's containment rule picks. Grading the
-/// record would grade a verdict no user is shown.
-///
-/// **The cursor is the use's last byte.** FCS names a use by its final
-/// identifier: a qualifier's record spans its own token, a value reached
-/// through a path spans the whole path, and either way the record's last
-/// character is on the identifier it names. Its first byte need not be: for
-/// `s.Length` it is on `s`, which has its own record and its own answer.
-///
-/// That byte must be **owned** by `u` — no other record no longer than `u` may
-/// contain it, its end included — or the oracle has two answers for one cursor
-/// and adjudicates neither ([`ServedAnswer::Contested`], counted as an
-/// [ambiguous range](SkippedUses::ambiguous_oracle_range)). The indexer is the
-/// shape that needs this: FCS reports `Item` over all of `counts.[line]`, so its
-/// last byte is the `]`, where the cursor is also just past `line`. Ownership
-/// is decided over *every* record in the file, graded or not, since a record
-/// this differential cannot grade still says what the oracle thinks is under
-/// the cursor — except a [constructor record](ProjectUse::is_constructor), which
-/// describes the call a written name makes and is never a rival answer to the
-/// name.
+/// Ask what the LSP would show at the last byte of the FCS use. If another
+/// record makes that position ambiguous, return [`ServedAnswer::Contested`].
 fn served_answer(
     rf: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -4026,10 +3931,14 @@ fn served_answer(
     u: &ProjectUse,
 ) -> ServedAnswer {
     debug_assert!(u.start < u.end, "zero-width uses are skipped before this");
+    // FCS can report `s.Length` as a single use of `Length`. Its first
+    // character belongs to `s`, which has a record of its own.
     let probe = u.end - 1;
     let len = u.end - u.start;
-    // Containment is inclusive at the end, as the LSP's is: a cursor just past
-    // another record's last character is one the LSP may hand to that record.
+    // The LSP can resolve a name at the cursor just past its final character.
+    // In `counts.[line]` the last byte of the indexer is also just past
+    // `line`. Include even records we can't check, except constructor calls,
+    // which describe what the written name calls.
     let contested = file_uses.uses.iter().any(|other| {
         (other.start, other.end) != (u.start, u.end)
             && !other.is_constructor
@@ -4040,6 +3949,9 @@ fn served_answer(
     if contested {
         return ServedAnswer::Contested;
     }
+    // Use the LSP's own lookup rule. For `Shared.foo` the resolver can
+    // defer `Shared` yet resolve the full path. A lookup at the exact FCS
+    // range of `Shared` alone would miss what the LSP actually shows there.
     match served_resolution_with_range(rf, inferred, probe) {
         Some((
             range,
@@ -4067,56 +3979,50 @@ fn served_answer(
     }
 }
 
+/// FCS identified a declaration in this project and Borzoi disagreed.
+/// The special name `<file>` means Borzoi didn't load a file FCS checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Divergence {
     pub file: PathBuf,
+    /// Byte range of the use, or `(0, 0)` for a missing file.
     pub range: (usize, usize),
     pub name: String,
     pub expected: DeclSite,
     pub actual: String,
 }
 
+/// FCS identified a symbol in a referenced assembly and Borzoi disagreed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssemblyDivergence {
     pub file: PathBuf,
+    /// Byte range of the use in `file`.
     pub range: (usize, usize),
     pub name: String,
     pub expected: AssemblyDecl,
     pub actual: String,
 }
 
+/// Borzoi resolved a name, but no FCS record confirmed that answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReverseDivergence {
     pub file: PathBuf,
+    /// Byte range Borzoi resolved in `file`.
     pub range: (usize, usize),
     pub actual: String,
+    /// What FCS reported at ranges containing the use. This list can be empty.
     pub covering_oracles: Vec<String>,
 }
 
-/// Compare FCS project-file declarations against sema's project resolution.
-///
-/// This is intentionally a soundness comparator, not a completeness gate:
-/// `None`/`Deferred` counts as a deferral. A concrete wrong answer is a
-/// divergence. Each oracle record is graded against what the LSP **serves** for
-/// a cursor on it (`served_answer`), which is what a user is shown, rather
-/// than against the answer recorded at its exact range — the two differ at a
-/// qualifier like `Shared` in `Shared.foo`, and only the first can catch a
-/// wrong target there. The reverse pass is stricter about over-resolution: every
-/// concrete sema resolution in a comparable file must be covered by an FCS use
-/// that names the same project declaration or assembly symbol. Coverage uses
-/// containment rather than exact range equality because sema sometimes records a
-/// segment of a long identifier while FCS reports the whole identifier path.
-/// Append `loaded`'s rows to the inference demand census at `path`
-/// (`docs/resolve-what-a-request-reads-plan.md`, Stage 7a): one per file
-/// with a prefix, tab-separated, as the project, the file's Compile index and
-/// path, the files and bytes before it, and the files and bytes of those its
-/// inference needs ([`inference_demand_closures`]). [`summarise_inference_demand_census`]
-/// reads them back.
+/// Append one tab-separated row per source file that has earlier files in
+/// compile order. [`summarise_inference_demand_census`] reads these rows.
 fn append_inference_demand_census(path: &Path, loaded: &LoadedProject) {
     use std::io::Write as _;
     let bytes: Vec<usize> = loaded.parses.texts().iter().map(|t| t.len()).collect();
     let closures = inference_demand_closures(&loaded.resolved);
     let mut rows = String::new();
+    // The first file has no earlier files, so it has no fraction to measure.
+    // Write the project, compile index and source path, then counts of
+    // earlier files and bytes, each followed by the subset inference needs.
     for (idx, closure) in closures.iter().enumerate().skip(1) {
         let prefix_bytes: usize = bytes[..idx].iter().sum();
         let closure_bytes: usize = closure.iter().map(|&k| bytes[k]).sum();
@@ -4136,14 +4042,19 @@ fn append_inference_demand_census(path: &Path, loaded: &LoadedProject) {
         .unwrap_or_else(|err| panic!("cannot write the census at {}: {err}", path.display()));
 }
 
-/// The distribution of the inference demand census at `path`
-/// (`append_inference_demand_census`): for each file with a prefix, the
-/// share of its prefix its inference needs, by files and by bytes, as
-/// quantiles over every file, rendered for a reader.
+/// Summarise how much of a project's earlier source code type inference
+/// needs for each file. Pass the file written by [`compare_project_uses`]
+/// when `BORZOI_INFERENCE_DEMAND_CENSUS` is set.
+///
+/// For example, suppose `C.fs` follows `A.fs` and `B.fs` in compile order
+/// and inference for `C.fs` needs only `A.fs`. Its share by file count is
+/// 0.5. If `A.fs` has 100 bytes and `B.fs` has 300, its share by bytes is
+/// 0.25. The report gives percentiles and means for both measures.
 ///
 /// # Errors
 ///
-/// When the census cannot be read, or a row is malformed.
+/// Returns an error if the file can't be read or a required count is
+/// missing or can't be parsed.
 pub fn summarise_inference_demand_census(path: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|err| format!("cannot read the census at {}: {err}", path.display()))?;
@@ -4185,9 +4096,9 @@ pub fn summarise_inference_demand_census(path: &Path) -> Result<String, String> 
         )
     };
     Ok(format!(
-        "inference demand census: {} files with a prefix, over {} projects\n\
-         share of the prefix by files: {}\n\
-         share of the prefix by bytes: {}\n",
+        "inference demand census: {} files with earlier sources in compile order, over {} projects\n\
+         fraction of earlier files needed: {}\n\
+         fraction of earlier source bytes needed: {}\n",
         by_files.len(),
         projects.len(),
         quantiles(&mut by_files),
@@ -4195,6 +4106,30 @@ pub fn summarise_inference_demand_census(path: &Path) -> Result<String, String> 
     ))
 }
 
+/// Compare Borzoi's answers with the FCS symbol uses for the same project.
+/// Pass the records returned by [`parse_project_uses`] for `loaded`.
+///
+/// For each use we can check, we ask what the LSP would show at the last
+/// byte of the use. An answer that disagrees with FCS counts as a divergence.
+/// An unanswered question counts as a deferral.
+///
+/// We also check in the other direction. For each concrete Borzoi answer,
+/// we look for an FCS record that confirms it. For example, FCS might record
+/// a whole qualified name where Borzoi records one part. We count definitions
+/// and repeated bindings in or-patterns separately when FCS reports nothing
+/// at their exact ranges.
+///
+/// Check [`Comparison::fcs_error_files`] and
+/// [`Comparison::fcs_errors_in_no_file`] before using the results.
+/// If FCS reported any errors, the corpus runner skips the project.
+///
+/// Set `BORZOI_INFERENCE_DEMAND_CENSUS` to a file path to append measurements
+/// for [`summarise_inference_demand_census`].
+///
+/// # Panics
+///
+/// Panics if the runner can't write the requested measurements or if the
+/// project's inference checks disagree about declarations in earlier files.
 pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Comparison {
     let mut comparison = Comparison::default();
     let index_by_path: HashMap<PathBuf, usize> = loaded
@@ -4276,7 +4211,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
         });
         comparison.uses_reported += file_uses.uses.len();
         let rf = loaded.resolved.file(file_idx);
-        let (inferred, members) = infer_for_comparison(loaded, &inferred_project, file_idx);
+        let (inferred, members) = inference_for_comparison(loaded, &inferred_project, file_idx);
         if let (Some(inferred), Some(impl_file)) =
             (inferred, loaded.parses.files()[file_idx].file.as_impl())
         {
@@ -4326,11 +4261,9 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
     comparison
 }
 
-/// Grade oracle record `u` of `file_uses` against what the LSP serves for it.
-///
-/// Returns the record's [`ItemOutcome`] for [`Comparison::record`] to count; the
-/// only things written to `comparison` here are what the outcome alone cannot
-/// carry — a divergence's detail, and which surface served the answer.
+/// Compare one FCS record with the LSP's answer. Return the outcome for
+/// [`Comparison::record`] to count. Record any disagreement and where the
+/// LSP found its answer directly in `comparison`.
 #[allow(clippy::too_many_arguments)]
 fn grade_use(
     loaded: &LoadedProject,
@@ -4351,7 +4284,7 @@ fn grade_use(
     if u.is_compiler_generated {
         return ItemOutcome::SetAside(SetAside::CompilerGenerated);
     }
-    if !shape.grades(u) {
+    if !shape.is_unshadowed(u) {
         return ItemOutcome::SetAside(SetAside::ShadowedConstructorUse);
     }
     if shape.is_ambiguous(u) {
@@ -4441,9 +4374,8 @@ fn grade_use(
     ItemOutcome::Divergence(graded)
 }
 
-/// Whether committed answer `res` names the oracle's declaration: the
-/// in-project definition site (`Ok`) or the assembly identity (`Err`). An
-/// answer of the other kind never agrees.
+/// Does the LSP answer identify the declaration that FCS reported? Compare
+/// the definition site for project code and the symbol for assembly code.
 fn served_answer_agrees(
     loaded: &LoadedProject,
     file_idx: usize,
@@ -4476,47 +4408,26 @@ fn served_answer_agrees(
     }
 }
 
-/// How this file's oracle records are to be read where several land on one
-/// range: which are shadowed by a better answer, and which ranges stay
-/// [ambiguous](SkippedUses::ambiguous_oracle_range) even after that.
-///
-/// Only records the comparator would actually **grade** take part, which is
-/// exactly the ones that are answers about the site. Everything it sets aside is
-/// set aside because it says nothing this differential can read: a *defining*
-/// occurrence is not a use; the compiler-generated `_arg1` of a destructuring
-/// pattern spans the whole pattern and so shares its range with the union case
-/// the author actually wrote; and a record with neither an in-project
-/// declaration nor a complete assembly identity names no target at all. Letting
-/// any of those weigh in would rule on a site using a record that was never an
-/// answer to begin with.
+/// Which FCS records to use when several refer to the same text, and which
+/// ranges still have [conflicting answers](SkippedUses::ambiguous_oracle_range).
 struct OracleShape {
-    /// Ranges carrying a non-constructor record, so a constructor record there
-    /// is answering a different question and steps aside.
+    /// Ranges where FCS identified the written name itself, so we can
+    /// ignore a second record describing a call to its constructor.
     named_at: HashSet<(usize, usize)>,
     ambiguous: HashSet<(usize, usize)>,
 }
 
-/// Whether constructor record `ctor` describes the same written name as the
-/// non-constructor record spanning `named` — the name's record is the one that
-/// grades the site.
-///
-/// The same range is the common case. FCS also emits a second `.ctor` record
-/// for an attribute that starts one character *into* the written name
-/// (`[<Base>]`: `BaseAttribute` at `Base`, `.ctor` at `ase`), so the rule is
-/// that the two end together and the name's record encloses the constructor's
-/// — which is the cursor (the last byte) the comparison grades both at.
+/// Does this constructor record describe a call to the name at `named`?
 fn constructor_shadowed_by(ctor: &ProjectUse, named: (usize, usize)) -> bool {
+    // For `[<Base>]`, FCS can report `BaseAttribute` at `Base` and a
+    // constructor call at `ase`. They end at the same cursor position.
     named.1 == ctor.end && named.0 <= ctor.start
 }
 
 impl OracleShape {
-    /// Whether this record is the one to grade its site by.
-    ///
-    /// A constructor record beside the type it constructs is not a rival answer
-    /// — it is the same site described at a level sema does not model. Grading a
-    /// type answer against it is a category error that passes only when the
-    /// constructor's declaration range happens to coincide with its type's.
-    fn grades(&self, u: &ProjectUse) -> bool {
+    /// Keep the record for the name when FCS also reports its constructor.
+    /// Borzoi can resolve a type without resolving the call to its constructor.
+    fn is_unshadowed(&self, u: &ProjectUse) -> bool {
         !(u.is_constructor
             && self
                 .named_at
@@ -4530,16 +4441,17 @@ impl OracleShape {
 }
 
 fn oracle_shape(file_uses: &FileUses) -> OracleShape {
-    /// What the oracle said a use resolves to: its declaration, plus the
-    /// assembly identity that adjudicates a non-project one.
+    /// The declaration site and, for an external symbol, the assembly
+    /// and fully qualified name FCS reported.
     type OracleAnswer<'a> = (&'a UseDecl, Option<&'a str>, Option<&'a str>);
 
+    // Consider only records we can compare. For example, FCS can invent
+    // a parameter called `_arg1` whose range coincides with the union case
+    // the author wrote in a pattern. That doesn't make the case ambiguous.
     let gradable = |u: &&ProjectUse| {
         !u.is_from_definition
             && u.start != u.end
             && !u.is_compiler_generated
-            // The same eligibility the comparator applies: an in-project
-            // declaration, or failing that an assembly identity to adjudicate by.
             && (matches!(u.decl, UseDecl::InProject(_)) || assembly_decl(u).is_some())
     };
 
@@ -4567,8 +4479,7 @@ fn oracle_shape(file_uses: &FileUses) -> OracleShape {
                 slot.insert(answer);
             }
             Entry::Occupied(slot) => {
-                // Two records naming the *same* declaration are one answer said
-                // twice, which adjudicates fine.
+                // Repeating the same answer doesn't make it ambiguous.
                 if *slot.get() != answer {
                     ambiguous.insert((u.start, u.end));
                 }
@@ -4605,12 +4516,10 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
     }
 }
 
-/// The records in `file_uses` of a symbol bare lookup can find, in the
-/// binder-completeness currency, which keeps those that declare it
-/// ([`OracleBinder::introduces_a_name`]). Every record, not only the
-/// definitions: FCS reports a type parameter's declaring occurrence as a use
-/// whose declaration is itself.
+/// Collect FCS records that introduce names available without qualification.
 fn oracle_binders(file_uses: &FileUses) -> Vec<OracleBinder> {
+    // Look at uses too. FCS reports a type parameter's declaration as a
+    // use of the parameter that points back to itself.
     file_uses
         .uses
         .iter()
@@ -4644,8 +4553,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 
-/// Binder completeness for one compared file: every oracle binder the walk
-/// does not know about, listed and recorded.
+/// Record each name FCS saw being introduced that Borzoi didn't account for.
 fn add_unmodelled_binders(
     loaded: &LoadedProject,
     file_idx: usize,
@@ -4670,22 +4578,17 @@ fn add_unmodelled_binders(
 
 fn add_reverse_divergences(
     loaded: &LoadedProject,
-    fcs_files: &[(usize, &FileUses, MemberCommits)],
+    fcs_files: &[(usize, &FileUses, ServedMembers)],
     comparison: &mut Comparison,
 ) {
     for (file_idx, file_uses, members) in fcs_files {
         let rf = loaded.resolved.file(*file_idx);
-        // The same reading of the oracle the forward pass uses. A constructor
-        // record standing beside the name it constructs must not *confirm* one
-        // of our answers either: it names the constructed type, so it would
-        // silently accept a resolution to that type at a site whose written
-        // name is something else — a wrong answer, ratified.
+        // Apply the same rule as the forward check. A constructor record
+        // can name the constructed type even when the written name refers
+        // to something else, so it can't confirm a resolution to that type.
         let shape = oracle_shape(file_uses);
-        // Every answer any of the three surfaces commits, each at its own range:
-        // an attribute or member answer is a claim served to users, and a claim
-        // the oracle is never asked about is the one that can be wrong forever.
-        // The member table holds only what is served (`MemberCommits::served`),
-        // so an answer the resolver's own covers is not counted here twice.
+        // Check each source of LSP answers. `ServedMembers::from_inference`
+        // already excluded members the resolver covered.
         let mut answers: Vec<(TextRange, Resolution)> = rf
             .resolutions()
             .iter()
@@ -4700,7 +4603,7 @@ fn add_reverse_divergences(
             if file_uses
                 .uses
                 .iter()
-                .filter(|u| shape.grades(u))
+                .filter(|u| shape.is_unshadowed(u))
                 .any(|u| fcs_use_confirms_resolution(loaded, *file_idx, u, start, end, res))
             {
                 continue;
@@ -4709,45 +4612,35 @@ fn add_reverse_divergences(
                 .uses
                 .iter()
                 .filter(|u| fcs_use_covers_range(u, start, end))
-                .map(fcs_oracle_summary)
+                .map(describe_fcs_target)
                 .collect();
-            // The oracle did not speak *about this range*, so it cannot be
-            // contradicting us. That is routine wherever the occurrence sits in
-            // *binding* position, which is the one place FCS is free to say
-            // nothing:
+            // FCS can omit a definition or a repeated binding. For example,
+            // in `fun (A _n | B _n) -> _n` it can omit the second `_n`
+            // because the name starts with an underscore. Count those
+            // omissions separately.
             //
-            // - a *defining* occurrence — the forward direction does not grade
-            //   FCS's definitions either;
-            // - an *or-pattern alias* — `| Ldarg _n | Ldarga _n | …` binds one
-            //   `_n`, and FCS reports the later alternatives for an ordinary
-            //   name but not for one starting with `_`.
-            //
-            // "Spoke about this range" is an *exact* span match, not the
-            // enclosure `covering_oracles` reports: FCS synthesises an `_arg1`
-            // over the whole of a non-simple lambda parameter, so in
-            // `fun (A _n | B _n) -> _n` every occurrence inside the pattern is
-            // enclosed by a use of an unrelated symbol. Treating that as speech
-            // would report a correct answer as a divergence.
-            //
-            // Count each so the silence stays visible.
-            let spoke_here = file_uses
+            // Check the exact range. FCS also invents an `_arg1` parameter
+            // spanning the whole pattern. Its record tells us nothing
+            // about either `_n` inside the pattern.
+            let fcs_reported_exact_range = file_uses
                 .uses
                 .iter()
                 .any(|u| u.start == start && u.end == end);
-            let outcome =
-                if !spoke_here && is_defining_occurrence(loaded, *file_idx, res, start, end) {
-                    ItemOutcome::UnoracledDefinition
-                } else if !spoke_here && rf.is_or_pattern_alias(range) {
-                    ItemOutcome::UnoracledOrPatternAlias
-                } else {
-                    comparison.reverse_divergences.push(ReverseDivergence {
-                        file: loaded.parses.paths()[*file_idx].clone(),
-                        range: (start, end),
-                        actual: resolution_summary(loaded, *file_idx, res),
-                        covering_oracles,
-                    });
-                    ItemOutcome::ReverseDivergence
-                };
+            let outcome = if !fcs_reported_exact_range
+                && is_defining_occurrence(loaded, *file_idx, res, start, end)
+            {
+                ItemOutcome::UnoracledDefinition
+            } else if !fcs_reported_exact_range && rf.is_or_pattern_alias(range) {
+                ItemOutcome::UnoracledOrPatternAlias
+            } else {
+                comparison.reverse_divergences.push(ReverseDivergence {
+                    file: loaded.parses.paths()[*file_idx].clone(),
+                    range: (start, end),
+                    actual: resolution_summary(loaded, *file_idx, res),
+                    covering_oracles,
+                });
+                ItemOutcome::ReverseDivergence
+            };
             comparison.record(LedgerItem {
                 file: loaded.parses.paths()[*file_idx].clone(),
                 range: (start, end),
@@ -4761,8 +4654,7 @@ fn add_reverse_divergences(
     }
 }
 
-/// Whether the resolution at `start..end` is the binder's **own** declaration
-/// site — its definition range is the range itself.
+/// Is `start..end` the definition of the name we resolved there?
 fn is_defining_occurrence(
     loaded: &LoadedProject,
     file_idx: usize,
@@ -4820,9 +4712,9 @@ fn fcs_use_confirms_resolution(
     }
 }
 
-/// [`certified_expected`](borzoi_sema::test_support::certified_expected) for an
-/// oracle declaration: `None` when the oracle reported no structural name for
-/// the use, so the rendered name is compared exactly as it arrived.
+/// Return an alternative spelling of the expected name when we can verify
+/// the declaring type. If FCS supplied no structural name, we can compare
+/// only the name as printed.
 fn certified_expected(
     env: &AssemblyEnv,
     res: Resolution,
@@ -4872,7 +4764,7 @@ fn fcs_use_covers_range(use_: &ProjectUse, start: usize, end: usize) -> bool {
     use_.start != use_.end && use_.start <= start && end <= use_.end
 }
 
-fn fcs_oracle_summary(use_: &ProjectUse) -> String {
+fn describe_fcs_target(use_: &ProjectUse) -> String {
     match &use_.decl {
         UseDecl::InProject(decl) => {
             return format!(
@@ -4925,75 +4817,58 @@ fn resolution_summary(loaded: &LoadedProject, file_idx: usize, res: Resolution) 
     }
 }
 
-/// One `open` declaration in an explained file, lifted from the sema
-/// [`ResolutionTrace`](borzoi_sema::ResolutionTrace) with the byte range
-/// projected to `(start, end)`. A per-open **fact** — its range and opacity —
-/// with no relevance verdict attached (see [`TokenExplanation`] for why the tool
-/// leaves scope correlation to the reader).
+/// An `open` in the file and the changes it made to name lookup. This
+/// includes implicit opens at namespace headers.
 #[derive(Debug, Clone)]
 pub struct ExplainedOpen {
-    /// The `open …` declaration's `(start, end)` byte range.
+    /// Byte offsets from the start of the file. The end is exclusive.
     pub range: (usize, usize),
-    /// The opened path, `idText`-normalised (the type's path for `open type`).
+    /// For `open System.IO`, this is `["System", "IO"]`. For `open type`,
+    /// it gives the path to the type. Names use F#'s `idText` spelling.
     pub path: Vec<String>,
-    /// Whether this is an `open type …`.
+    /// Whether the declaration uses `open type`.
     pub is_type: bool,
-    /// Whether this is a block's implicit open of its own enclosing
-    /// namespace, recorded at the header's namespace path (see
-    /// [`OpenTrace::implicit`](borzoi_sema::OpenTrace)).
+    /// True when a `namespace N` block brings in earlier declarations
+    /// from `N`. In that case, `range` points to `N` in the header.
     pub implicit: bool,
-    /// Which opaque-open flags this open flipped (see [`OpenOpacity`]).
+    /// The effects the resolver recorded for this `open`. See [`OpenOpacity`].
     pub opacity: OpenOpacity,
 }
 
-/// The resolution-explain result for one token (see [`explain_token`]): its
-/// resolution and every `open` in the file with its opacity, so a human can see
-/// *why* a name deferred — the `open TypeEquality` poisoning a bare
-/// `List.replicate` investigation, as a reusable query rather than a manual dig.
+/// How Borzoi resolved a name and which `open` declarations appear in its
+/// file. [`explain_token`] includes every `open`, even those in other scopes.
 ///
-/// **It states facts, not a relevance verdict.** It reports the token's
-/// resolution and each open's *per-open* opacity + range; it does *not* claim
-/// which open gated *this* token. The [`ResolutionTrace`](borzoi_sema::ResolutionTrace)
-/// is a per-open record, and several deferral causes are *per-token* — they
-/// depend on the token, not on any one open, so a per-open trace cannot attribute
-/// them:
-/// - a member/qualified TAIL (`value.Member`) defers pending inference regardless
-///   of any open (a head-vs-tail distinction the trace lacks);
-/// - an attribute (`[<Attr>]`) whose in-file type precedes *any* later open
-///   defers to that open — every open advances the open frontier, so this is not
-///   a property of one open;
-/// - an open's lexical scope is a *block*, not an offset prefix — the resolver
-///   resets open-state at every top-level block / sibling boundary, so an earlier
-///   open by offset may be out of scope entirely.
+/// For example, suppose Borzoi deferred resolving `List` in `List.replicate`.
+/// Look for an earlier `open` in the same block or an enclosing module.
+/// If the trace flags `open TypeEquality`, try removing it in a copy and
+/// running the query again. The flag alone can't tell you whether that
+/// `open` affected `List`.
 ///
-/// So the reader — who has the file — correlates the perturbing opens (with their
-/// line ranges) against the token; the tool supplies the candidates and the
-/// caveats, not the conclusion. It never labels an open harmless (`clean`),
-/// because an all-false open can still take part in a per-token deferral.
+/// Some deferrals need more context. For instance, resolving `Member` in
+/// `value.Member` can require knowing the type of `value` even in a file
+/// with no `open` declarations.
 #[derive(Debug, Clone)]
 pub struct TokenExplanation {
-    /// The occurrence `(start, end)` the resolution was recorded at, or `None`
-    /// when nothing resolved at this byte.
+    /// Byte range `start..end` for the smallest recorded resolution at the
+    /// requested position, or `None` if the resolver recorded nothing there.
     pub token_range: Option<(usize, usize)>,
-    /// The source text of [`token_range`](Self::token_range) (empty when `None`).
+    /// Source text in [`Self::token_range`], or an empty string if absent.
     pub token_text: String,
-    /// The resolution at the token, if one was recorded.
+    /// The resolver's answer, including any reason for deferring.
     pub resolution: Option<Resolution>,
-    /// A human rendering of [`resolution`](Self::resolution) — a project def
-    /// site, an assembly full name, or a `Deferred(..)` / not-found note.
+    /// The declaration's location in the project, its full name in an
+    /// assembly, or a message explaining that no target was found.
     pub resolution_summary: String,
-    /// Every `open` in the file, in source order, with its opacity.
+    /// All the file's explicit and implicit opens in source order.
     pub opens: Vec<ExplainedOpen>,
 }
 
 impl TokenExplanation {
-    /// Every `open` in the file that **perturbs resolution** through a modeled
-    /// *per-open* mechanism (see [`OpenOpacity::perturbs_resolution`]), in source
-    /// order — the candidate culprits a human locates against the token by their
-    /// ranges. A per-open fact, not a per-token verdict: an open with no modeled
-    /// perturbation can still participate in a *per-token* deferral (an attribute
-    /// whose in-file type precedes any later open; a member tail) the per-open
-    /// trace cannot attribute. See the type docs.
+    /// List the opens that [`OpenOpacity::perturbs_resolution`] flags, in
+    /// source order. A flag can mean that an `open` helped resolve a name.
+    /// An unflagged `open` can still affect a particular token. For example,
+    /// an `open` between an attribute's type definition and a use of the
+    /// attribute in the same file can make the resolver defer that use.
     pub fn perturbing_opens(&self) -> Vec<&ExplainedOpen> {
         self.opens
             .iter()
@@ -5001,7 +4876,8 @@ impl TokenExplanation {
             .collect()
     }
 
-    /// A human-readable multi-line report — the CLI dump.
+    /// Format the resolution and the list of opens as a multi-line report.
+    /// For a deferred name, include suggestions for investigating it.
     pub fn render(&self) -> String {
         let mut out = String::new();
         match self.token_range {
@@ -5047,9 +4923,7 @@ impl TokenExplanation {
                     }
                     format!("PERTURBS [{}]", flags.join(", "))
                 } else {
-                    // Never "clean" — that would claim harmlessness the per-open
-                    // trace cannot prove (an all-false open can still cause a
-                    // per-token deferral). It triggered none of the modeled ones.
+                    // Even an unflagged open can affect an attribute use.
                     "(no modeled per-open effect)".to_string()
                 };
                 let _ = writeln!(
@@ -5061,35 +4935,33 @@ impl TokenExplanation {
                 );
             }
         }
-        // For any deferred token, spell out what the per-open view can and cannot
-        // say — including the per-token deferral causes it does NOT attribute, so
-        // the reader is never misled by a "no modeled effect" open. Fires even
-        // when no open perturbs per-open, and even when the file has no opens at
-        // all (a bare member tail).
+        // A member access can defer even in a file with no opens.
         if matches!(self.resolution, Some(Resolution::Deferred(_))) {
             let perturbing = self.perturbing_opens();
             let mut note = String::from("  note: token is Deferred. ");
             if perturbing.is_empty() {
-                note.push_str("No open triggers a modeled per-open perturbation. ");
+                note.push_str("The resolver flagged no opens.");
             } else {
                 let list: Vec<String> = perturbing
                     .iter()
                     .map(|o| format!("{} @ {}..{}", o.path.join("."), o.range.0, o.range.1))
                     .collect();
                 note.push_str(&format!(
-                    "{} open(s) trigger a modeled per-open perturbation [{}]; if the token is a \
-                     dotted HEAD (e.g. `List` in `List.replicate`) lexically after one in the SAME \
-                     block/enclosing module, deleting that open may let it resolve. ",
+                    "The resolver flagged {} open(s) [{}].\n    \
+                     The flags alone can't tell you why this name was deferred.\n    \
+                     For a HEAD like `List` in `List.replicate`, look for an earlier `open` in the \
+                     same block or an enclosing module.\n    \
+                     Try removing that `open` in a copy of the file and running the query again.",
                     perturbing.len(),
                     list.join(", "),
                 ));
             }
             note.push_str(
-                "This per-open view does NOT attribute per-token deferrals — correlate manually: \
-                 a member/qualified TAIL (`value.Member`) defers pending inference regardless of \
-                 any open; an attribute (`[<Attr>]`) whose in-file type precedes ANY later open \
-                 defers to that open; and an open's scope is its block, not an offset prefix (the \
-                 resolver resets open-state at block boundaries).",
+                "\n    A member TAIL like `Member` in `value.Member` waits for type inference \
+                 regardless of any `open`.\n    \
+                 For `[<Attr>]`, even an unflagged `open` between the attribute's definition \
+                 and its use in the same file can cause a deferral.\n    \
+                 Check the scope too. An earlier `open` in a separate block may be out of scope.",
             );
             let _ = writeln!(out, "{note}");
         }
@@ -5097,10 +4969,17 @@ impl TokenExplanation {
     }
 }
 
-/// Explain the token at byte offset `byte` in file `file_idx` of `loaded`: its
-/// resolution and the file's opaque-`open` trace, so a human can see why a name
-/// deferred (the resolution-explain mechanism). A pure query over the
-/// already-resolved project — no refetch, no effects.
+/// Look up the smallest resolution covering `byte` and list the file's
+/// opens. Both `file_idx` (in compile order) and the byte offset within
+/// that file start at zero. The query uses the project as loaded, so reload
+/// it before investigating an edit.
+///
+/// If the resolver recorded nothing at that position,
+/// [`TokenExplanation::resolution`] is `None`. You still get the list of opens.
+///
+/// # Panics
+///
+/// Panics if `file_idx` is outside the project's file list.
 pub fn explain_token(loaded: &LoadedProject, file_idx: usize, byte: usize) -> TokenExplanation {
     let file = loaded.resolved.file(file_idx);
     let text = &loaded.parses.texts()[file_idx];
@@ -5163,12 +5042,16 @@ fn range_pair(range: TextRange) -> (usize, usize) {
     )
 }
 
-/// Recursively collect `.fsproj` candidates for the ignored corpus runner.
+/// Find `.fsproj` files below `root`, in sorted order. This discards errors,
+/// so an empty result can also mean that `root` was unreadable.
+/// Use [`collect_fsprojs_with_diagnostics`] if you need to check for errors.
 pub fn collect_fsprojs(root: &Path) -> Vec<PathBuf> {
     collect_fsprojs_with_diagnostics(root).projects
 }
 
-/// Recursively collect `.fsproj` candidates and every traversal error observed.
+/// List the `.fsproj` files below `root` and any errors encountered while
+/// searching. The search skips symlinks and directories named `.git`,
+/// `target`, `artifacts`, `bin` or `obj`. Both lists are sorted by path.
 pub fn collect_fsprojs_with_diagnostics(root: &Path) -> FsprojCollection {
     let mut collection = FsprojCollection::default();
     collect_fsprojs_into(root, &mut collection);
@@ -5182,22 +5065,36 @@ pub fn collect_fsprojs_with_diagnostics(root: &Path) -> FsprojCollection {
     collection
 }
 
-/// Projects selected for a project-corpus runner invocation.
+/// Which projects [`run_project_corpus_diff_with_options`] should visit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCandidates {
+    /// Number of projects found or listed before sampling.
     pub discovered: usize,
+    /// Whether discovery errors should fail the run.
     pub exhaustive: bool,
+    /// Skip a project if its `Compile` list contains more than this many files.
     pub max_files: Option<NonZeroUsize>,
+    /// Projects to visit, in order. The runner can still skip a project
+    /// during loading or type checking.
     pub visited: Vec<PathBuf>,
+    /// Errors encountered while searching for projects, even in directories
+    /// where no projects were selected.
     pub discovery_errors: Vec<ProjectDiscoveryError>,
 }
 
-/// Parse the current `BORZOI_PROJECT_*` environment and select projects.
+/// Select projects from `BORZOI_PROJECT_LIST` or search the directory in
+/// `BORZOI_PROJECT_CORPUS`. Setting neither selects no projects. Setting
+/// both is an error. See [`ProjectCandidateSettings`] for sampling options.
 pub fn project_candidates_from_env() -> Result<ProjectCandidates, ProjectCandidateSettingsError> {
     ProjectCandidateSettings::from_env().map(project_candidates_from_settings)
 }
 
-/// Select projects from already-parsed corpus runner settings.
+/// Select every project in an explicit list. For a directory, sort the
+/// paths and advance by `stride` entries at a time, starting with the first.
+/// Apply `limit` to that sample.
+///
+/// For example, with five projects `A` to `E`, a stride of two selects
+/// `A`, `C` and `E`. A limit of two then leaves `A` and `C`.
 pub fn project_candidates_from_settings(settings: ProjectCandidateSettings) -> ProjectCandidates {
     match settings.source {
         ProjectCandidateSource::None => ProjectCandidates {
@@ -5234,21 +5131,33 @@ pub fn project_candidates_from_settings(settings: ProjectCandidateSettings) -> P
     }
 }
 
-/// Parsed project-corpus runner settings.
+/// How to choose the projects to visit.
+///
+/// By default, a directory search selects one project in 13. Set
+/// `BORZOI_PROJECT_EXHAUSTIVE=1` to check every project and fail the run
+/// if any part of the directory tree is unreadable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCandidateSettings {
     pub source: ProjectCandidateSource,
+    /// For an exhaustive run, set `stride` to one and omit both limits.
     pub exhaustive: bool,
+    /// Step size when sampling a directory (`BORZOI_PROJECT_STRIDE`).
     pub stride: NonZeroUsize,
+    /// Maximum sample size for a directory (`BORZOI_PROJECT_LIMIT`).
     pub limit: Option<NonZeroUsize>,
+    /// Maximum number of `Compile` files per project, including projects
+    /// from an explicit list (`BORZOI_PROJECT_MAX_FILES`).
     pub max_files: Option<NonZeroUsize>,
 }
 
 impl ProjectCandidateSettings {
+    /// Read the selection settings without searching for projects yet.
     pub fn from_env() -> Result<Self, ProjectCandidateSettingsError> {
         Self::from_raw_env(ProjectCandidateRawEnv::current())
     }
 
+    /// Parse supplied values without reading the process environment. For
+    /// an exhaustive run, reject either limit or a stride other than one.
     pub fn from_raw_env(
         raw: ProjectCandidateRawEnv,
     ) -> Result<Self, ProjectCandidateSettingsError> {
@@ -5294,13 +5203,21 @@ impl ProjectCandidateSettings {
     }
 }
 
+/// Where to look for F# projects. Supply an absolute path for each project
+/// in a list or for the directory to search. The runner passes the resulting
+/// paths straight to the MSBuild evaluator, which requires absolute paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectCandidateSource {
+    /// Neither source was set. The runner will visit no projects.
     None,
+    /// A list of `.fsproj` paths from `BORZOI_PROJECT_LIST`. Separate paths
+    /// with `:` on Unix or `;` on Windows.
     List(Vec<PathBuf>),
+    /// The directory in `BORZOI_PROJECT_CORPUS`. See [`collect_fsprojs`].
     Corpus(PathBuf),
 }
 
+/// Environment values for [`ProjectCandidateSettings::from_raw_env`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectCandidateRawEnv {
     pub project_list: Option<OsString>,
@@ -5312,6 +5229,7 @@ pub struct ProjectCandidateRawEnv {
 }
 
 impl ProjectCandidateRawEnv {
+    /// Read the project selection variables without parsing them.
     pub fn current() -> Self {
         Self {
             project_list: std::env::var_os("BORZOI_PROJECT_LIST"),
@@ -5324,19 +5242,24 @@ impl ProjectCandidateRawEnv {
     }
 }
 
-/// Parse corpus-runner project-load options from the environment.
+/// The result of reading options for project loading and LSP requests.
 pub type ProjectCorpusRunOptionsResult =
     Result<ProjectCorpusRunOptions, ProjectCorpusRunOptionsError>;
 
+/// Read MSBuild properties and the handler sampling interval from the
+/// environment. The caller supplies the hostfxr helper separately.
 pub fn project_corpus_run_options_from_env() -> ProjectCorpusRunOptionsResult {
     ProjectCorpusRunOptions::from_raw_env(ProjectCorpusRunOptionsRawEnv::current())
 }
 
 impl ProjectCorpusRunOptions {
+    /// Read the same options as [`project_corpus_run_options_from_env`].
     pub fn from_env() -> ProjectCorpusRunOptionsResult {
         project_corpus_run_options_from_env()
     }
 
+    /// Parse supplied values without reading the process environment.
+    /// This leaves [`Self::hostfxr_helper`] unset.
     pub fn from_raw_env(
         raw: ProjectCorpusRunOptionsRawEnv,
     ) -> Result<Self, ProjectCorpusRunOptionsError> {
@@ -5351,17 +5274,21 @@ impl ProjectCorpusRunOptions {
     }
 }
 
+/// Environment values for [`ProjectCorpusRunOptions::from_raw_env`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectCorpusRunOptionsRawEnv {
+    /// `BORZOI_PROJECT_MSBUILD_PROPERTIES` accepts entries such as
+    /// `Configuration=Release;Platform=AnyCPU`. Supply each name only
+    /// once, even if capitalised differently.
     pub msbuild_properties: Option<OsString>,
-    /// `BORZOI_HANDLER_SAMPLE_STRIDE`: see
-    /// [`ProjectCorpusRunOptions::handler_sample_stride`]. Any value but the
-    /// default asks a different set of questions from the one the checked-in
-    /// manifest records, so it is for exploring, not for the gate.
+    /// `BORZOI_HANDLER_SAMPLE_STRIDE` controls how often the runner sends
+    /// the full set of LSP requests. Leave it at the default to reproduce
+    /// the sample in the checked-in manifest.
     pub handler_sample_stride: Option<OsString>,
 }
 
 impl ProjectCorpusRunOptionsRawEnv {
+    /// Read the MSBuild and handler settings without parsing them.
     pub fn current() -> Self {
         Self {
             msbuild_properties: std::env::var_os("BORZOI_PROJECT_MSBUILD_PROPERTIES"),
@@ -5370,16 +5297,33 @@ impl ProjectCorpusRunOptionsRawEnv {
     }
 }
 
-/// Parse the current `BORZOI_PROJECT_*` ratchet environment.
+/// Read the thresholds and manifest settings for [`check_project_corpus_run`]
+/// from the `BORZOI_PROJECT_*` environment variables.
 pub fn corpus_runner_config_from_env() -> Result<CorpusRunnerConfig, CorpusRunnerConfigError> {
     CorpusRunnerConfig::from_raw_env(CorpusRunnerRawEnv::current())
 }
 
 impl CorpusRunnerConfig {
+    /// Read the same settings as [`corpus_runner_config_from_env`].
     pub fn from_env() -> Result<Self, CorpusRunnerConfigError> {
         corpus_runner_config_from_env()
     }
 
+    /// Parse supplied values without reading the process environment.
+    /// A manifest requires both a root directory and zero allowed
+    /// disagreements with FCS.
+    ///
+    /// ```
+    /// use borzoi_corpus_diff::{BasisPoints, CorpusRunnerConfig, CorpusRunnerRawEnv};
+    ///
+    /// let config = CorpusRunnerConfig::from_raw_env(CorpusRunnerRawEnv {
+    ///     min_coverage: Some("9500".into()),
+    ///     max_skipped_projects: Some("0".into()),
+    ///     ..Default::default()
+    /// }).unwrap();
+    /// assert_eq!(config.min_coverage, BasisPoints::new(9500));
+    /// assert_eq!(config.max_skipped_projects, Some(0));
+    /// ```
     pub fn from_raw_env(raw: CorpusRunnerRawEnv) -> Result<Self, CorpusRunnerConfigError> {
         let max_divergences =
             parse_runner_usize("BORZOI_PROJECT_MAX_DIVERGENCES", raw.max_divergences)?.unwrap_or(0);
@@ -5421,18 +5365,27 @@ impl CorpusRunnerConfig {
     }
 }
 
+/// Environment values for [`CorpusRunnerConfig::from_raw_env`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CorpusRunnerRawEnv {
+    /// `BORZOI_PROJECT_MANIFEST`
     pub manifest: Option<OsString>,
+    /// `BORZOI_PROJECT_MANIFEST_ROOT`
     pub manifest_root: Option<OsString>,
+    /// `BORZOI_PROJECT_MAX_DIVERGENCES`
     pub max_divergences: Option<OsString>,
+    /// `BORZOI_PROJECT_MIN_COMPARABLE`
     pub min_comparable_projects: Option<OsString>,
+    /// `BORZOI_PROJECT_MAX_SKIPPED`
     pub max_skipped_projects: Option<OsString>,
+    /// `BORZOI_PROJECT_MAX_SKIPPED_BPS` in [`BasisPoints`].
     pub max_skipped_project_rate: Option<OsString>,
+    /// `BORZOI_PROJECT_MIN_COVERAGE_BPS` in [`BasisPoints`].
     pub min_coverage: Option<OsString>,
 }
 
 impl CorpusRunnerRawEnv {
+    /// Read the thresholds and manifest paths without parsing them.
     pub fn current() -> Self {
         Self {
             manifest: std::env::var_os("BORZOI_PROJECT_MANIFEST"),
@@ -5446,16 +5399,14 @@ impl CorpusRunnerRawEnv {
     }
 }
 
+/// Why the runner rejected the thresholds or manifest settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CorpusRunnerConfigError {
-    /// One of `BORZOI_PROJECT_MANIFEST` and `BORZOI_PROJECT_MANIFEST_ROOT`
-    /// without the other: a manifest's keys mean nothing without the root they
-    /// are relative to.
+    /// Only one of `BORZOI_PROJECT_MANIFEST` and `BORZOI_PROJECT_MANIFEST_ROOT`
+    /// was set. The runner needs both to interpret paths in the manifest.
     ManifestNeedsRoot,
-    /// A manifest alongside a non-zero `BORZOI_PROJECT_MAX_DIVERGENCES`. The
-    /// manifest records state and would record the allowed divergences as
-    /// state, so regenerating it would bless them; the divergence gate stays a
-    /// hard zero whenever a manifest is checked.
+    /// `BORZOI_PROJECT_MAX_DIVERGENCES` must be zero when using a manifest.
+    /// Otherwise an update could record a wrong answer as the expected one.
     ManifestWithDivergenceAllowance {
         max_divergences: usize,
     },
@@ -5486,15 +5437,15 @@ impl fmt::Display for CorpusRunnerConfigError {
                  BORZOI_PROJECT_MAX_DIVERGENCES={max_divergences}"
             ),
             Self::InvalidUsize { key, value } => {
-                write!(f, "{key} must be a non-negative integer; got {value:?}")
+                write!(f, "{key} must be a non-negative integer, got {value:?}")
             }
             Self::InvalidNonZeroUsize { key, value } => {
-                write!(f, "{key} must be a positive integer; got {value:?}")
+                write!(f, "{key} must be a positive integer, got {value:?}")
             }
             Self::InvalidBasisPoints { key, value } => {
                 write!(
                     f,
-                    "{key} must be an integer number of basis points from 0 to 10000; got {value:?}"
+                    "{key} must be a whole number of basis points from 0 to 10000 (9500 means 95%), got {value:?}"
                 )
             }
         }
@@ -5503,6 +5454,7 @@ impl fmt::Display for CorpusRunnerConfigError {
 
 impl std::error::Error for CorpusRunnerConfigError {}
 
+/// Why the runner rejected an MSBuild property or handler sampling interval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectCorpusRunOptionsError {
     InvalidMsbuildProperty {
@@ -5524,15 +5476,15 @@ impl fmt::Display for ProjectCorpusRunOptionsError {
         match self {
             Self::InvalidHandlerSampleStride { value } => write!(
                 f,
-                "BORZOI_HANDLER_SAMPLE_STRIDE must be a positive integer; got {value:?}"
+                "BORZOI_HANDLER_SAMPLE_STRIDE must be a positive integer, got {value:?}"
             ),
             Self::InvalidMsbuildProperty { key, entry } => write!(
                 f,
-                "{key} entries must be semicolon-separated Name=Value pairs with non-empty names; got {entry:?}"
+                "{key} contains an invalid entry {entry:?}. Give each property a name and separate entries with semicolons, as in Configuration=Release;Platform=AnyCPU"
             ),
             Self::DuplicateMsbuildProperty { key, first, second } => write!(
                 f,
-                "{key} contains duplicate MSBuild property names {first:?} and {second:?} (MSBuild property names compare OrdinalIgnoreCase)"
+                "{key} sets the same MSBuild property twice. Property names {first:?} and {second:?} match when compared without regard to case"
             ),
         }
     }
@@ -5540,6 +5492,7 @@ impl fmt::Display for ProjectCorpusRunOptionsError {
 
 impl std::error::Error for ProjectCorpusRunOptionsError {}
 
+/// Why the runner could not select projects with the supplied settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectCandidateSettingsError {
     MultipleSources,
@@ -5558,27 +5511,27 @@ impl fmt::Display for ProjectCandidateSettingsError {
                 "set only one of BORZOI_PROJECT_LIST or BORZOI_PROJECT_CORPUS"
             ),
             Self::InvalidFlag { key, value } => {
-                write!(f, "{key} must be unset, 0, or 1; got {value:?}")
+                write!(f, "{key} is set to {value:?}. Unset it or use 0 or 1")
             }
             Self::InvalidNonZeroUsize { key, value } => {
-                write!(f, "{key} must be a positive integer; got {value:?}")
+                write!(f, "{key} must be a positive integer, got {value:?}")
             }
             Self::ExhaustiveStride { stride } => {
                 write!(
                     f,
-                    "BORZOI_PROJECT_EXHAUSTIVE=1 requires stride 1; got {stride}"
+                    "BORZOI_PROJECT_EXHAUSTIVE=1 requires BORZOI_PROJECT_STRIDE=1, got {stride}"
                 )
             }
             Self::ExhaustiveLimit { limit } => {
                 write!(
                     f,
-                    "BORZOI_PROJECT_EXHAUSTIVE=1 must not set BORZOI_PROJECT_LIMIT; got {limit}"
+                    "unset BORZOI_PROJECT_LIMIT (currently {limit}) when using BORZOI_PROJECT_EXHAUSTIVE=1"
                 )
             }
             Self::ExhaustiveMaxFiles { max_files } => {
                 write!(
                     f,
-                    "BORZOI_PROJECT_EXHAUSTIVE=1 must not set BORZOI_PROJECT_MAX_FILES; got {max_files}"
+                    "unset BORZOI_PROJECT_MAX_FILES (currently {max_files}) when using BORZOI_PROJECT_EXHAUSTIVE=1"
                 )
             }
         }
@@ -5828,7 +5781,7 @@ mod tests {
     fn a_deferred_member_entry_is_not_served() {
         let env = marker_fixture_env();
         let answer = concrete_answer(&env);
-        let served = MemberCommits::served(
+        let served = ServedMembers::from_inference(
             [
                 (range(10, 16), answer),
                 (
@@ -5857,12 +5810,12 @@ mod tests {
     fn a_member_entry_a_resolver_answer_covers_is_not_served() {
         let env = marker_fixture_env();
         let answer = concrete_answer(&env);
-        let covered = MemberCommits::served([(range(43, 58), answer)], &[range(36, 58)]);
+        let covered = ServedMembers::from_inference([(range(43, 58), answer)], &[range(36, 58)]);
         assert_eq!(covered.iter().count(), 0);
 
         // Merely overlapping is not covering: a resolver answer that stops short
         // of the member name leaves it served.
-        let uncovered = MemberCommits::served([(range(43, 58), answer)], &[range(36, 42)]);
+        let uncovered = ServedMembers::from_inference([(range(43, 58), answer)], &[range(36, 42)]);
         assert_eq!(
             uncovered.iter().collect::<Vec<_>>(),
             vec![(range(43, 58), answer)]
@@ -7783,7 +7736,7 @@ mod tests {
         );
         assert!(report.contains("project-corpus-diff skipped project rate: 66.67%"));
         assert!(
-            report.contains("commits compared off the resolver's main map: 1 attribute | 2 member")
+            report.contains("additional answers checked: attribute lookup 1 | members identified by type inference 2")
         );
         assert!(report.contains("1 project | 1 assembly | 1 reverse | 3 total"));
         assert!(report.contains("project-corpus-diff discovery errors by operation:"));
@@ -7861,6 +7814,10 @@ mod tests {
     fn corpus_summary_soundness_gate_requires_comparable_project() {
         let mut summary = CorpusSummary::new(1);
         assert_eq!(summary.coverage_percent_string(), "n/a");
+        let text = summary.render_text_report();
+        assert!(text.contains("coverage n/a"));
+        assert!(!text.contains("n/a%"));
+        assert!(text.contains("hover types: 0 probes\n"));
         assert!(!summary.passes_soundness_gate(0));
 
         summary.record_comparison(&Comparison::default());
@@ -8341,12 +8298,14 @@ mod tests {
         let text = summary.render_text_report();
         assert!(
             text.contains(
-                "project declines: 0 attributed | 3 unattributed (1 unexplained) |  | tiers  | shapes qualifier=2"
+                "project declines: 0 with a recorded reason | 3 without one (1 unexplained) | reasons none | search tiers none | syntax qualifier=2"
             ),
             "{text}"
         );
         assert!(
-            text.contains("assembly declines: 0 attributed | 1 unattributed (0 unexplained)"),
+            text.contains(
+                "assembly declines: 0 with a recorded reason | 1 without one (0 unexplained)"
+            ),
             "{text}"
         );
 

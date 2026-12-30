@@ -4,6 +4,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::observed::HostDisk;
 use crate::read_checks::Basis;
+use crate::vfs::Mounts;
 
 /// One step of a generated program over read sets. An index picks among the
 /// observers, or the finished sets, held when the step runs.
@@ -113,7 +114,7 @@ proptest! {
         for step in steps {
             let now: Moment = (checker.epoch(), checker.now());
             match step {
-                Step::Event => drop(checker.event()),
+                Step::Event => drop(checker.event(&Mounts::default())),
                 Step::EndGeneration => {
                     if checker.generation().is_some() {
                         checker.end_generation();
@@ -230,7 +231,7 @@ fn an_exempt_read_is_confirmed_after_an_event() {
     let began = reads.began();
     let mut checked = checked(reads, &checker, 1);
     std::fs::write(tmp.path().join("a"), "").unwrap();
-    drop(checker.event());
+    drop(checker.event(&Mounts::default()));
     assert!(!checked.confirm(&checker, true));
     assert_eq!(checked.reads().began(), began, "a set that moved is as old");
     assert!(checked.confirm(&checker, false));

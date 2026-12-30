@@ -1,45 +1,13 @@
-//! The dispatch loop's input, and the facts the thread that reads it shares
-//! with the loop: how many notifications that stop a run it has handed over,
-//! and which requests it has been asked to cancel
-//! (`docs/incremental-lsp-plan.md`, Stage 9).
+//! Receive LSP messages while a request is running. Use [`forward`] to read from the
+//! transport or [`channel`] to supply test messages.
 //!
-//! The loop ([`crate::server::run_with_fetcher`]) owns every piece of the
-//! server's state, and only it reads or writes any of it. What it does not
-//! own is the transport. A thread of its own ([`forward`]) takes each message
-//! from the transport the moment it is decoded and hands it over through an
-//! [`InboxSender`]: into a bounded channel, then, for a notification that
-//! stops a run (`crate::batch::Arrival`), one more on a shared counter,
-//! and for a `$/cancelRequest`, its id onto a shared log. The channel, the
-//! counter and the log are the only state two threads share.
+//! Call [`Inbox::begin_step`] before starting a request. Its [`Watch`] lets the
+//! handler check for edits, file changes, `exit` or cancellation. For example, if two
+//! hover requests share a calculation, cancelling either one stops the calculation at
+//! its next checkpoint. The dispatcher can then replan both requests.
 //!
-//! A request that runs watches them ([`Watch`]): the loop reads the counter
-//! and the log's length before it reads the waiting messages for the step
-//! that runs the request ([`Inbox::begin_step`]), and at each checkpoint the
-//! request compares them with the values read. A notification counted since
-//! is one the loop had not planned with when the run began, so the run stops
-//! there ([`Superseded`]) and the loop plans again with it. So does a
-//! cancellation logged since of the request or of one its run answers too
-//! ([`Watch::for_requests`]); the log is read only when its length moved.
-//!
-//! **Why the order matters.** The sender counts or logs a notification only
-//! after it is in the channel, and the loop reads the counter and the log's
-//! length before it reads the channel. So a notification published before
-//! the loop's read is in the channel when the loop reads it, and is planned
-//! before the run begins; one published after the read moves what the run
-//! watches. A sender that published first could let the loop read a count
-//! that includes a notification still on its way into the channel, and run a
-//! request that never sees it with no checkpoint to notice. A loop that read
-//! the channel before the counter could miss a notification that landed
-//! between the two reads.
-//! `tests::every_interleaving_answers_after_every_counted_notification`
-//! holds both orders to that, over every interleaving.
-//!
-//! A notification whose method the server ignores, and a cancellation whose
-//! parameters do not parse, are handed over and published nowhere, so they
-//! stop no run. A cancellation of a request the run does not answer is
-//! logged like any other, but matches no id the run watches for, so it stops
-//! nothing either: one of a request still waiting is planned when the run
-//! ends, as is one of a `workspace/diagnostic` sweep in flight.
+//! Notifications the server ignores and invalid cancellation parameters don't
+//! interrupt a request.
 
 use std::cell::Cell;
 use std::collections::{HashSet, VecDeque};
@@ -51,33 +19,23 @@ use lsp_server::{Message, RequestId};
 
 use crate::batch::{Arrival, arrival};
 
-/// The name of the `tracing` event [`Watch::check`] emits at every checkpoint,
-/// before it reads the counter. Tests send a notification from a subscriber
-/// on it, which makes the running request stop at that very checkpoint.
+/// Emitted before [`Watch::check`] checks for interruptions. A test can send a
+/// notification here to stop a request at this checkpoint.
 pub const CHECKPOINT_EVENT: &str = "inbox.checkpoint";
 
-/// The name of the `tracing` event the loop emits when a request's run stops
-/// at a checkpoint, with the request's `method`.
+/// Emitted with the request's `method` when it stops at a checkpoint.
 pub const STOPPED_EVENT: &str = "inbox.stopped";
 
-/// The name of the `tracing` event the loop emits each time it has nothing
-/// left to do and waits for a message: everything it owed the client for
-/// the messages it had has been sent. Its `received` field is how many
-/// messages the loop has taken from its inbox since it started, so a test
-/// that knows how many it handed over can wait for the idle that follows
-/// them all, and compare what a client shows once the server is idle.
+/// Emitted when the dispatcher starts waiting for input. The `received` count lets
+/// tests wait until the server has processed a particular batch of messages.
 pub const IDLE_EVENT: &str = "inbox.idle";
 
-/// The name of the `tracing` event the loop emits when a
-/// `workspace/diagnostic` sweep's last step has produced its report, before
-/// the report is sent. Tests change files on it, after every file the sweep
-/// diagnosed and before the report reaches the client.
+/// Emitted after collecting workspace diagnostics but before sending the report. A
+/// test can change files at this point.
 pub const SWEEP_REPORT_EVENT: &str = "inbox.sweep_report";
 
-/// A running request stopped at a checkpoint: a notification that stops a
-/// run, or a cancellation of a request the run answers, was handed to the
-/// loop after the loop read what the run watches. Whatever the run computed
-/// and cached stands; its answer is not sent.
+/// Stop processing the request. Keep cached results but withhold the reply until the
+/// dispatcher replans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Superseded;
 
@@ -114,23 +72,21 @@ impl Published {
     }
 }
 
-/// The loop's side of the input: the channel the messages arrive on, and what
-/// the input thread publishes.
+/// The receiver used by the request loop.
 pub struct Inbox {
     messages: Receiver<Message>,
     published: Arc<Published>,
 }
 
-/// The input thread's side: hands a message to the loop, then publishes what
-/// a running request must see of it.
+/// Deliver messages to the loop and signal interruptions to running requests.
 #[derive(Clone)]
 pub struct InboxSender {
     messages: Sender<Message>,
     published: Arc<Published>,
 }
 
-/// A connected pair whose channel holds at most `capacity` messages; a
-/// sender ahead of that waits.
+/// Create a sender and receiver. The sender waits when `capacity` messages are
+/// already queued.
 pub fn channel(capacity: usize) -> (InboxSender, Inbox) {
     let (sender, receiver) = crossbeam_channel::bounded(capacity);
     let published = Arc::new(Published::new());
@@ -146,18 +102,9 @@ pub fn channel(capacity: usize) -> (InboxSender, Inbox) {
     )
 }
 
-/// The loop's input from `transport`: a thread of its own takes each message
-/// from it as soon as it arrives and hands it over through a channel of
-/// `capacity` ([`InboxSender::send`]). The thread ends when the transport
-/// ends or the loop drops the [`Inbox`].
-///
-/// `lsp-server`'s stdio transport hands each message over a rendezvous
-/// channel and decodes the next only once the last was taken. Read directly,
-/// a burst the client has sent would sit in stdin while the loop handled its
-/// first message, and the loop would find nothing waiting to plan with it
-/// ([`crate::batch`]); and a notification sent while a request runs would not
-/// be counted until the request finished, so the request could not stop for
-/// it.
+/// Forward messages on a separate thread so a busy server can still notice edits and
+/// cancellations. The thread exits when the transport closes or it can no longer
+/// deliver a message.
 pub fn forward(transport: Receiver<Message>, capacity: usize) -> Inbox {
     let (sender, inbox) = channel(capacity);
     std::thread::Builder::new()
@@ -206,10 +153,11 @@ fn handover(message: Message) -> Vec<Handover> {
 }
 
 impl InboxSender {
-    /// Hand `message` to the loop: into the channel, waiting while it is
-    /// full, and then published as `handover` says. Errs only when the loop
-    /// has dropped its [`Inbox`].
+    /// Queue a message, waiting for space if necessary. Return an error if the
+    /// receiver has gone away.
     pub fn send(&self, message: Message) -> Result<(), SendError<Message>> {
+        // Queue the message before signalling it. Otherwise the dispatcher could
+        // observe the signal, miss the message and run with an outdated plan.
         for action in handover(message) {
             self.perform(action)?;
         }
@@ -234,11 +182,8 @@ impl InboxSender {
 }
 
 impl Inbox {
-    /// Read what the input thread published, then every message waiting, up
-    /// to `room` of them: the start of a step. The [`Watch`] holds the values
-    /// read, so a request the step runs stops for any notification not among
-    /// `messages` or planned before them that stops a run, or that cancels a
-    /// request it answers ([`Watch::for_requests`]).
+    /// Take up to `room` messages without blocking. Use the returned [`Watch`]
+    /// throughout this step to detect interruptions.
     pub fn begin_step(&self, room: usize) -> (Watch, Vec<Message>) {
         self.begin_step_interleaved(room, || {})
     }
@@ -252,6 +197,8 @@ impl Inbox {
         room: usize,
         mut between: impl FnMut(),
     ) -> (Watch, Vec<Message>) {
+        // Snapshot before draining the channel. A notification between these
+        // reads must either enter the plan or trip the watch at a checkpoint.
         let stops = self.published.stops.load(Ordering::Acquire);
         let cancellations = self.published.cancellations.load(Ordering::Acquire);
         let watch = Watch {
@@ -283,7 +230,7 @@ impl Inbox {
         (watch, messages)
     }
 
-    /// Wait for the next message. Errs when the input has ended.
+    /// Wait for the next message, or return an error if input has ended.
     pub fn recv(&self) -> Result<Message, RecvError> {
         self.messages.recv()
     }
@@ -294,9 +241,7 @@ impl Inbox {
     }
 }
 
-/// What a running request compares at its checkpoints: what the input thread
-/// had published when the loop read the messages its run was planned with,
-/// and the requests the run answers.
+/// Check for interruptions during one step of the request loop.
 #[derive(Clone, Debug)]
 pub struct Watch {
     /// `None` for a computation no notification can stop ([`Self::unwatched`]).
@@ -323,9 +268,8 @@ impl std::fmt::Debug for Published {
 }
 
 impl Watch {
-    /// A watch that never sees a notification: for a computation outside a
-    /// request the loop runs (a unit test, the workspace sweep, a caller
-    /// that wants the answer whatever arrives).
+    /// Create a watch that never interrupts work. Use this outside the request loop
+    /// or when handling cancellation separately.
     pub fn unwatched() -> Watch {
         Watch {
             published: None,
@@ -336,9 +280,8 @@ impl Watch {
         }
     }
 
-    /// This watch, for a run that answers `requests`: a cancellation of any
-    /// of them stops it too. A watch for no request stops only for a
-    /// notification that stops every run.
+    /// Watch for cancellation of any of these request IDs as well as for edits and
+    /// other interruptions.
     pub fn for_requests(&self, requests: impl IntoIterator<Item = RequestId>) -> Watch {
         Watch {
             requests: requests.into_iter().collect(),
@@ -347,10 +290,8 @@ impl Watch {
         }
     }
 
-    /// A checkpoint: `Err` once a notification that stops a run, or a
-    /// cancellation of a request this watch's run answers, has been handed
-    /// over since this watch's values were read. Emits [`CHECKPOINT_EVENT`]
-    /// first.
+    /// Return [`Superseded`] if a new notification interrupts this step or the client
+    /// cancels a request covered by this watch.
     pub fn check(&self) -> Result<(), Superseded> {
         tracing::trace!(name: CHECKPOINT_EVENT, "checkpoint");
         let Some(published) = &self.published else {
@@ -381,8 +322,7 @@ impl Watch {
     }
 }
 
-/// The value of a computation run under [`Watch::unwatched`], which no
-/// checkpoint can stop.
+/// Extract the result of a computation that ran with [`Watch::unwatched`].
 pub fn never_superseded<T>(result: Result<T, Superseded>) -> T {
     result.unwrap_or_else(|Superseded| {
         unreachable!("an unwatched computation stopped at a checkpoint")
