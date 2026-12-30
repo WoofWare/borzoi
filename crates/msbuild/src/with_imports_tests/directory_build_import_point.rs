@@ -540,7 +540,7 @@ fn an_undecided_path_makes_the_whole_evaluation_uncertain() {
              </PropertyGroup>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n</Project>\n"
         ),
     );
-    let parsed = parse_file_std(&project);
+    let parsed = parse_file_std_with_define_targets(&project);
     assert!(parsed.items_uncertain);
     assert!(parsed.project_references_uncertain);
     assert!(parsed.define_constants_uncertain);

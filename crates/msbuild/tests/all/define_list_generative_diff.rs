@@ -10,6 +10,8 @@
 //! may come with a write of `DisableImplicitConfigurationDefines`, the switch
 //! the SDK's own `DEBUG` is under.
 //!
+//! What the SDK's targets add is not in the evaluated list (`framework_defines_diff`).
+//!
 //! The evaluation does not model the symbols the SDK adds, so what it commits
 //! to is held to MSBuild's list but for them ([`SDK_SYMBOLS`]): as sets, every
 //! symbol of ours is MSBuild's, and any of MSBuild's we lack is one of them.
@@ -31,7 +33,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_msbuild::observed::host_fs;
 use borzoi_msbuild::{ProjectFile, SdkResolver, resolve_sdk, workloads};
-use borzoi_verdict::Verdict;
 
 use crate::common::{self, Oracle, SplitMix64, soak_parameters};
 
@@ -231,10 +232,7 @@ fn ours(project: &Path, xml: &str) -> Option<Vec<String>> {
         None,
     )
     .expect("the project parses");
-    match parsed.define_constants() {
-        Verdict::Certain(defines) => Some(defines.to_vec()),
-        Verdict::Unknown(_) => None,
-    }
+    parsed.evaluated_define_constants
 }
 
 /// A list's symbols, each split at any `;` it holds.

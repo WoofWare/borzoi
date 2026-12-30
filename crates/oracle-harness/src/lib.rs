@@ -63,6 +63,7 @@ pub mod module_tree;
 pub mod msbuild_oracle;
 pub mod mutants;
 pub mod nuget_oracle;
+pub mod nupkg;
 #[cfg(unix)]
 pub mod odd_entry;
 pub mod panic_silence;

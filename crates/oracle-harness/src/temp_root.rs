@@ -87,6 +87,7 @@ pub const SEARCHED_NAMES: &[(&str, &str)] = &[
         "MSBuild's Microsoft.Common.targets",
     ),
     ("Directory.Build.rsp", "MSBuild's response-file search"),
+    ("MSBuild.rsp", "a solution's response-file search"),
     (
         "Directory.Packages.props",
         "NuGet's central package management",

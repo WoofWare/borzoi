@@ -60,7 +60,6 @@
 //! been accounted for.
 
 use borzoi_msbuild::observed::host_fs;
-use borzoi_verdict::Verdict;
 use host_fs::HostPath;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -746,7 +745,8 @@ fn compare_target_frameworks(parsed: &ParsedProject, msbuild: &MsbuildOutput) ->
 }
 
 fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    let Verdict::Certain(defines) = parsed.define_constants() else {
+    // MSBuild's evaluation runs no target, so neither does the list held to it.
+    let Some(defines) = &parsed.evaluated_define_constants else {
         return FacetReport::skipped(
             "define_constants",
             format!(

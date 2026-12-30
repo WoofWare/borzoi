@@ -90,7 +90,6 @@
 
 use crate::common;
 
-use borzoi_verdict::Verdict;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1855,7 +1854,9 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     // So must a define set the walk calls certain: the LSP parses every file
     // under it. MSBuild's list is its `DefineConstants` split on semicolons,
     // empty entries dropped; no marker needs escaping.
-    if let Verdict::Certain(defines) = parsed.define_constants() {
+    // That is the list as evaluated: the case's SDK has none of the targets that add
+    // to it, without which the published one is never certain.
+    if let Some(defines) = &parsed.evaluated_define_constants {
         outcome.certain_defines = true;
         let theirs: Vec<String> = theirs["properties"]["DefineConstants"]
             .as_str()
@@ -1870,7 +1871,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
                 .strip_prefix("D_")
                 .is_some_and(|marker| marker != "body" && !SDK_MARKERS.contains(&marker))
         });
-        if defines != theirs {
+        if *defines != theirs {
             outcome.findings.push(Finding {
                 what: "define_constants".to_owned(),
                 ours: format!("{defines:?}"),

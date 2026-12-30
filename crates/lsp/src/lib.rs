@@ -23,6 +23,7 @@ pub mod publish;
 pub mod pull;
 pub mod read_checks;
 pub mod restore;
+pub mod restore_record;
 pub mod sdk_discovery;
 pub mod sdk_host;
 pub mod sdk_language;

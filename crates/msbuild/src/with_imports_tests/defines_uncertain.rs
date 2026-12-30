@@ -18,8 +18,9 @@ use tempfile::TempDir;
 const UNDECIDED: &str = "'É' == 'é'";
 
 /// Parse `proj/Demo.fsproj`, whose body is `body`, against the SDK `MySdk`
-/// with the given `Sdk.props` and `Sdk.targets`. `user` are further files,
-/// relative to `proj`, and `sdk_extra` files beside the SDK's two.
+/// with the given `Sdk.props` and `Sdk.targets`, laid out as the .NET SDK is and with
+/// its define targets ([`with_define_targets`]). `user` are further files, relative to
+/// `proj`, and `sdk_extra` files beside the SDK's two.
 fn parse_project(
     sdk_props: &str,
     sdk_targets: &str,
@@ -28,8 +29,12 @@ fn parse_project(
     body: &str,
 ) -> ParsedProject {
     let tmp = TempDir::new().unwrap();
-    let (root, props, targets) =
-        write_synthetic_sdk_with_extras(tmp.path(), "MySdk", sdk_props, sdk_targets, sdk_extra);
+    let root = tmp.path().join("dotnet/sdk/10.0.100/Sdks/MySdk/Sdk");
+    let props = write_at(&root, "Sdk.props", sdk_props);
+    let targets = write_at(&root, "Sdk.targets", &with_define_targets(sdk_targets));
+    for (name, text) in sdk_extra {
+        write_at(&root, name, text);
+    }
     let proj = tmp.path().join("proj");
     for (name, text) in user {
         write_at(&proj, name, text);
@@ -275,12 +280,10 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
         "<PropertyGroup><DefineConstants>$(DefineConstants);B</DefineConstants></PropertyGroup>",
     );
     assert!(parsed.hidden_content.is_none());
-    assert!(
-        !parsed.define_constants_uncertain,
-        "{:?}",
-        parsed.define_constants_uncertainties
+    assert_eq!(
+        parsed.define_constants(),
+        Verdict::Certain(&["B".to_string()][..])
     );
-    assert_eq!(parsed.define_constants, vec!["B".to_string()]);
 }
 
 /// A list that reads itself is certain only where each read is a whole
@@ -297,7 +300,8 @@ fn a_list_reads_itself_only_as_whole_fragments() {
             .map(|value| format!("<DefineConstants>{value}</DefineConstants>"))
             .collect();
         let body = format!("<PropertyGroup>{writes}</PropertyGroup>");
-        !parse_project("<Project/>", "<Project/>", &[], &[], &body).define_constants_uncertain
+        let parsed = parse_project("<Project/>", "<Project/>", &[], &[], &body);
+        defines_certain(&parsed).expect("it is all known or none of it is")
     };
     for (value, whole) in [
         ("$(DefineConstants);FOO", true),
@@ -444,7 +448,7 @@ fn only_the_sdk_s_own_choose_of_trace_leaves_the_list_certain() {
                 "<PropertyGroup><DefineConstants>$(DefineConstants);MINE</DefineConstants>\
                  </PropertyGroup>",
             );
-            assert_eq!(!parsed.define_constants_uncertain, *certain, "{choose}");
+            assert_eq!(defines_certain(&parsed), Some(*certain), "{choose}");
         }
     }
     // The same block of the project's own is a write of the project's.
@@ -493,7 +497,7 @@ fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
                 "<PropertyGroup>{switch}<DefineConstants>MINE</DefineConstants></PropertyGroup>"
             ),
         );
-        assert_eq!(!parsed.define_constants_uncertain, certain, "{switch}");
+        assert_eq!(defines_certain(&parsed), Some(certain), "{switch}");
     }
 }
 
