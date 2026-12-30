@@ -5,6 +5,7 @@
 //! encoding. For private fields, the writer uses the tree's accessors and
 //! the reader supplies the corresponding constructor arguments.
 
+use borzoi_print::doc::DocComment;
 use borzoi_print::names::{EntityPath, Ident, LongIdent, TyparName, ValueName};
 use borzoi_print::tree::{
     AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, Binding, BindingHead, Comp,
@@ -137,12 +138,14 @@ impl Writer {
                 self.list(decls.decls(), Self::module_decl)
             }
             ImplFile::NamedModule(NamedModule {
+                doc,
                 attributes,
                 access,
                 name,
                 body,
             }) => {
                 self.tag(1);
+                self.doc(doc.as_ref())?;
                 self.attributes(attributes)?;
                 self.access(*access);
                 self.entity_path(name);
@@ -190,12 +193,14 @@ impl Writer {
                 self.long_ident(path);
             }
             ModuleDecl::NestedModule(NestedModule {
+                doc,
                 attributes,
                 access,
                 name,
                 body,
             }) => {
                 self.tag(3);
+                self.doc(doc.as_ref())?;
                 self.attributes(attributes)?;
                 self.access(*access);
                 self.string(name.as_str());
@@ -232,6 +237,22 @@ impl Writer {
                 Access::Private => 2,
             });
         }
+    }
+
+    fn doc(&mut self, doc: Option<&DocComment>) -> Written {
+        self.option(doc, |w, doc| {
+            match doc {
+                DocComment::Text(text) => {
+                    w.tag(0);
+                    w.string(text.as_str());
+                }
+                DocComment::Xml(xml) => {
+                    w.tag(1);
+                    w.string(xml.as_str());
+                }
+            }
+            Ok(())
+        })
     }
 
     fn attributes<V: Version>(&mut self, attributes: &[Attribute<V>]) -> Written {
@@ -295,6 +316,7 @@ impl Writer {
     }
 
     fn binding<V: Version>(&mut self, b: &Binding<V>) -> Written {
+        self.doc(b.doc())?;
         self.attributes(b.attributes())?;
         self.bool(b.is_inline());
         match b.head() {
@@ -330,6 +352,7 @@ impl Writer {
 /// Type definitions.
 impl Writer {
     fn type_defn<V: Version>(&mut self, t: &TypeDefn<V>) -> Written {
+        self.doc(t.doc())?;
         self.attributes(t.attributes())?;
         self.access(t.access());
         self.string(t.name().as_str());
@@ -358,11 +381,13 @@ impl Writer {
 
     fn record_field<V: Version>(&mut self, field: &RecordField<V>) -> Written {
         let RecordField {
+            doc,
             attributes,
             is_mutable,
             name,
             ty,
         } = field;
+        self.doc(doc.as_ref())?;
         self.attributes(attributes)?;
         self.bool(*is_mutable);
         self.ident(name);
@@ -370,6 +395,7 @@ impl Writer {
     }
 
     fn union_case(&mut self, case: &UnionCase) -> Written {
+        self.doc(case.doc())?;
         self.string(case.name().as_str());
         self.list(case.fields(), Self::union_field)
     }
@@ -383,17 +409,20 @@ impl Writer {
     }
 
     fn exception(&mut self, e: &ExceptionDefn) -> Written {
+        self.doc(e.doc())?;
         self.string(e.name().as_str());
         self.list(e.fields(), Self::union_field)
     }
 
     fn abstract_slot<V: Version>(&mut self, slot: &AbstractSlot<V>) -> Written {
         let AbstractSlot {
+            doc,
             attributes,
             name,
             params,
             ty,
         } = slot;
+        self.doc(doc.as_ref())?;
         self.attributes(attributes)?;
         self.ident(name);
         self.list(params.groups(), |w, group| {
@@ -475,12 +504,14 @@ impl Writer {
 
     fn member_defn<V: Version>(&mut self, member: &MemberDefn<V>) -> Written {
         let MemberDefn {
+            doc,
             attributes,
             name,
             params,
             return_type,
             body,
         } = member;
+        self.doc(doc.as_ref())?;
         self.attributes(attributes)?;
         self.ident(name);
         self.list(params.groups(), |w, group| match group {

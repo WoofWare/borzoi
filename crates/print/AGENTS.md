@@ -106,6 +106,13 @@ position, and a list of programs that declare, call and implement such types, to
 check-level comparison; every slot, and every parameter of one, one or two spellings
 away from a plain one, as a member's head is held (`print_roundtrip::head`, which both
 share); and what the tree refuses of the parameters to the checker at every version.
+A declaration can have a doc comment (`doc::DocComment`), which is plain text or XML. F# decides
+which one a comment is from how it starts, so each type refuses text that F# would read as the
+other. A `let` inside an expression can't have one. `print_roundtrip::doc_comments` adds numbered
+comments to generated files and checks that F# still parses the same file. For files that
+type-check, it also checks that F# gives each comment to the right declaration, and that no
+comment is left without one (FS3520). The lowering ignores the doc comments in a corpus file, so
+the corpus doesn't test them (#2309).
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.

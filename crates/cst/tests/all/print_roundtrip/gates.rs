@@ -324,6 +324,7 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
         (LanguageFeature::SingleUnderscorePattern, || {
             // `type T = { X : int }` with `member _.M = 1`.
             let field = RecordField {
+                doc: None,
                 attributes: Vec::new(),
                 is_mutable: false,
                 name: ident("X"),
@@ -332,6 +333,7 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
             let member = Member::Instance(InstanceMember {
                 self_id: SelfId::Underscore(Available),
                 member: MemberDefn {
+                    doc: None,
                     attributes: Vec::new(),
                     name: ident("M"),
                     params: MemberParams::none(),

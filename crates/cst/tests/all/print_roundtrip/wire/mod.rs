@@ -423,7 +423,8 @@ fn a_refusal_says_nothing_of_the_bytes_after_it() {
 #[test]
 fn an_error_names_the_value() {
     let message = |bytes: &[u8]| read(bytes).expect_err("a wire refused").to_string();
-    let named_twice = "(AnonModule [(Expr Null) (Types [{[] - \"T\" [\"a\" \"a\"] (Slots [])}])])";
+    let named_twice =
+        "(AnonModule [(Expr Null) (Types [{- [] - \"T\" [\"a\" \"a\"] (Slots [])}])])";
     let bytes = file_bytes("Preview", named_twice);
     assert_eq!(message(&bytes).split(" at ").count(), 2);
     assert!(
