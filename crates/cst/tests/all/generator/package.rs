@@ -126,6 +126,7 @@ fn pack() -> Packed {
         }
         succeeds("pack", &project, &arguments);
     }
+    pack_generator(&root);
     let devshell_packages =
         std::env::var_os("NUGET_PACKAGES").expect("run the tests under `nix develop`");
     for package in fs::read_dir(devshell_packages).unwrap() {
@@ -146,6 +147,28 @@ fn pack() -> Packed {
         root,
         _directory: directory,
     }
+}
+
+/// Packs `Some.Plugin`, a package that only contains a generator, next to `WoofWare.Doggerel`.
+fn pack_generator(root: &Path) {
+    let source = root.join("generator");
+    fs::create_dir_all(source.join("doggerel")).unwrap();
+    fs::write(source.join("doggerel/generator.wasm"), &*GENERATOR).unwrap();
+    let project = source.join("Some.Plugin.csproj");
+    fs::write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>\
+         <TargetFramework>netstandard2.0</TargetFramework>\
+         <IncludeBuildOutput>false</IncludeBuildOutput>\
+         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>\
+         </PropertyGroup>\n<ItemGroup>\
+         <None Include=\"doggerel/generator.wasm\" Pack=\"true\" PackagePath=\"doggerel/\" />\
+         </ItemGroup>\n</Project>\n",
+    )
+    .unwrap();
+    let output = format!("-p:PackageOutputPath={}", root.join("packages").display());
+    let version = format!("-p:Version={VERSION}");
+    succeeds("pack", &project, &[&output, &version]);
 }
 
 /// A project that references the package. `R.fs` is the generator's input, `Generated/Record.fs`
@@ -281,6 +304,91 @@ fn an_unsupported_platform_needs_doggerel_command() {
         &consumer.project(),
         &["--no-restore", elsewhere, &own],
     );
+}
+
+/// Replaces `from` in one of the consumer's files, which must contain it.
+fn replace(consumer: &Consumer, file: &str, from: &str, to: &str) {
+    let old = fs::read_to_string(consumer.path(file)).unwrap();
+    let new = old.replace(from, to);
+    assert_ne!(old, new);
+    consumer.put(file, new.as_bytes());
+}
+
+/// Changes a consumer's manifest to use the generator in the package `Some.Plugin`.
+fn use_packaged_generator(consumer: &Consumer) {
+    fs::remove_file(consumer.path("g.wasm")).unwrap();
+    replace(
+        consumer,
+        "P.fsproj.doggerel.toml",
+        "\"g.wasm\"",
+        "{ package = \"Some.Plugin\" }",
+    );
+}
+
+/// Adds a package reference to a consumer's project.
+fn add_reference(consumer: &Consumer, package: &str) {
+    let reference = format!(
+        "<ItemGroup><PackageReference Include=\"{package}\" Version=\"{VERSION}\" \
+         PrivateAssets=\"all\" /></ItemGroup></Project>"
+    );
+    replace(consumer, "P.fsproj", "</Project>", &reference);
+}
+
+/// Runs `doggerel --check` on a consumer, without using MSBuild.
+fn check(consumer: &Consumer) -> borzoi_generate::Done {
+    borzoi_generate::execute(&borzoi_generate::Run {
+        check: true,
+        manifest: consumer.path("P.fsproj.doggerel.toml"),
+    })
+}
+
+/// A project can get its generator from a NuGet package. A clean checkout builds, whether the
+/// project has one target framework or several, and `doggerel --check` then passes.
+#[test]
+fn a_generator_can_come_from_another_package() {
+    for frameworks in [ONE, THREE] {
+        let by_path = Consumer::new(frameworks);
+        succeeds("build", &by_path.project(), &[]);
+        let expected = fs::read(by_path.path("Generated/Record.fs")).unwrap();
+
+        let consumer = Consumer::new(frameworks);
+        use_packaged_generator(&consumer);
+        let output = consumer.failed_build(&[]);
+        assert!(
+            output.contains("has not restored the package Some.Plugin"),
+            "{output}"
+        );
+        add_reference(&consumer, "Some.Plugin");
+        succeeds("build", &consumer.project(), &[]);
+        let generated = fs::read(consumer.path("Generated/Record.fs")).unwrap();
+        assert!(generated == expected);
+        assert_eq!(check(&consumer), borzoi_generate::Done::default());
+    }
+}
+
+/// If a restore fails, NuGet may still write a list of packages that includes the generator's.
+/// Doggerel doesn't use that list.
+#[test]
+fn the_packages_of_a_failed_restore_are_not_used() {
+    let consumer = Consumer::new(ONE);
+    use_packaged_generator(&consumer);
+    add_reference(&consumer, "Some.Plugin");
+    add_reference(&consumer, "No.Such.Package");
+    // Only use the local packages, so that NuGet doesn't look for the missing one online.
+    let packages = consumer.packed.root.join("packages");
+    let sources = format!("-p:RestoreSources={}", packages.display());
+    let output = dotnet("restore", &consumer.project(), &[&sources]);
+    let text = text_of(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("NU1101"), "{text}");
+    let assets = fs::read_to_string(consumer.path("obj/project.assets.json")).unwrap();
+    assert!(
+        assets.contains(&format!("\"Some.Plugin/{VERSION}\"")),
+        "{assets}"
+    );
+    let errors = check(&consumer).errors;
+    assert!(errors.contains("`dotnet restore` failed"), "{errors}");
+    assert!(errors.contains("NU1101"), "{errors}");
 }
 
 /// If a project sets `DoggerelCommand`, the build runs that program and not the package's.

@@ -52,6 +52,34 @@ impl<'a> Disk<'a> {
         }
     }
 
+    /// Follows symlinks and returns whether `path` is a regular file. A missing file isn't an error.
+    pub fn is_file(&self, path: &Path) -> io::Result<bool> {
+        (self.before_each)();
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Returns the same answer as .NET's `File.Exists`, or an error. The answer is `true` for
+    /// anything that isn't a directory, after following symlinks.
+    ///
+    /// .NET also returns `true` for a broken symlink, but we return an error. If the link leads to
+    /// the output directory, then creating that directory would change the answer.
+    pub fn file_exists(&self, path: &Path) -> io::Result<bool> {
+        use io::ErrorKind::{NotADirectory, NotFound};
+        (self.before_each)();
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(!metadata.is_dir()),
+            Err(_) if fs::symlink_metadata(path).is_ok() => Err(io::Error::other(
+                "it is a symlink, but we can't follow it to a file",
+            )),
+            Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Returns a sorted list of names in the directory at `path`. Each name
     /// has its original spelling, even on a case-insensitive filesystem.
     pub fn names(&self, path: &Path) -> io::Result<Vec<OsString>> {
