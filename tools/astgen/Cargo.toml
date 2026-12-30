@@ -4,11 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 publish = false
-description = "Code generator for the borzoi-cst typed-AST facades and language-feature table."
+description = "Generates the F# syntax tree APIs, language feature table and binary format for Borzoi."
 
-# A sibling tool, never a dependency of the crate it generates, so nothing here
-# reaches `borzoi-cst`'s dependency closure. `syn` reads the accessor
-# signatures out of `crates/cst/src/syntax/union.rs` for the union's lock.
+# Keep generation separate so users of borzoi-cst don't need these
+# dependencies. We use syn to read the accessor signatures in union.rs.
 [dependencies]
 borzoi-spawn.workspace = true
 syn.workspace = true

@@ -1,47 +1,41 @@
-//! `borzoi-astgen` — the typed-AST facade generator for `borzoi-cst`
-//! (`docs/ast-versioning-plan.md` D4, D5, D6).
+//! Generate the Rust types that Borzoi uses to read F# syntax trees.
 //!
-//! The facade in `crates/cst/src/syntax/` is a large, mostly-mechanical layer:
-//! newtype-over-`SyntaxNode` structs, `AstNode` impls, and closed dispatch enums
-//! (`Type`, `Expr`, `Pat`, …). The *versioning* work (frozen per-version facades
-//! projected from the union, `docs/ast-versioning-plan.md` D2/D4) multiplies that
-//! boilerplate across versions, which is exactly the case for codegen.
+//! Different versions of F# support different syntax. For example, F# 5
+//! introduced interpolated strings. Code that reads an F# 5 tree can match
+//! on `v5::Expr::InterpString`. Code that reads an F# 4.7 tree never needs
+//! to handle that variant.
 //!
-//! This generator is a **pure-Rust descriptor table** — a
-//! [`Node`]/[`Enum`]/[`ValueEnum`] model grouped into [`Category`] units, from
-//! which we emit the facade boilerplate. (An ungrammar-based plan was
-//! rejected: ungrammar is unmaintained, and our curated short enum-variant
-//! names — `Type::Hash` ← `HashConstraintType` — plus multi-kind nodes —
-//! `AppExpr` ← `APP_EXPR | INFIX_APP_EXPR` — would need sidecars regardless.)
-//! The tables declare **every** type of the union: each node newtype, dispatch
-//! enum and value enum, with the value enums' docs.
+//! Each version has a module called a *facade* that exposes the types and
+//! methods for that version. The *union* includes syntax from every version.
+//! A *lock* lists the types, variants and accessors in one of these APIs.
+//! For example, `crates/cst/facades/v5.lock` lists the API for F# 5.
 //!
-//! The accessors (positional / token-based / custom-enum-returning) are **not**
-//! generated — their bodies stay hand-written in `crates/cst/src/syntax/union.rs`
-//! (rust-analyzer's `nodes.rs` + `node_ext.rs` split). astgen reads their
-//! signatures back with `syn` ([`accessors`]) and classifies each return type
-//! into a closed set of shapes ([`shape`]), failing on one outside it. Those
-//! signatures and the tables make up the union's lock, `crates/cst/facades/
-//! union.lock` ([`lock`]): the surface one fact per line.
+//! # Updating the generated files
 //!
-//! From the union's lock and the feature table, [`facade`] derives a lock per
-//! language version and generates that version's facade from it: a module
-//! owning every node type and enum of the version's surface, whose accessors
-//! re-cast the union's. A published facade is frozen: its lock, once stamped,
-//! is the generator's input and never its output ([`facade::PUBLISHED`],
-//! [`facade::FREEZE_EPOCH`]), and [`consumer`] writes the frozen consumer
-//! fixture that compiles against it.
+//! Run `cargo run -p borzoi-astgen --example generate` from the repository
+//! root. Commit the generated files alongside the change that required them.
+//! Run `cargo test -p borzoi-astgen` to check that they agree.
 //!
-//! Output is checked in (one file per [`Category`], the facades, under
-//! `crates/cst/src/syntax/generated/`, and the locks) and kept honest by a
-//! staleness test (`tests/up_to_date.rs`): regenerate with
-//! `cargo run -p borzoi-astgen --example generate`. (The generator is an *example*, not
-//! a binary, so it does not make root `cargo run` ambiguous with the LSP.)
+//! Which file to edit depends on what you're changing.
 //!
-//! Which language version introduced which kind comes from the feature table,
-//! `crates/cst/language-features.tsv`, which [`features`] parses and turns into
-//! cst's `LanguageFeature` module as well, so the facades and the parser's
-//! gates read one source.
+//! - To add a node or enum to the union, edit the tables in [`CATEGORIES`].
+//! - To add an accessor, implement it in `crates/cst/src/syntax/union.rs`.
+//!   For example, [`accessors`] reads the signature of `ParenExpr::inner`
+//!   and [`shape`] records that the method returns an optional expression.
+//! - To specify when F# introduced a syntax kind, edit
+//!   `crates/cst/language-features.tsv`. Both the parser and the [`facade`]
+//!   generator use this [table](features).
+//!
+//! # Published versions
+//!
+//! The generator derives the preview API from the union. For a published
+//! version it reads the existing lock so that changes to the union don't
+//! silently change the API. A [test program](consumer) written at publication
+//! time must still compile. The same lock defines the [binary format](wire)
+//! that source generators use to read a tree.
+//!
+//! See “Publishing a facade” in `docs/ast-versioning-plan.md` for how to
+//! publish a version or add an accessor to a published API.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -60,30 +54,32 @@ pub mod wire;
 use lock::{Line, Lock, Payload};
 use shape::{Elem, Names};
 
-/// A typed-AST node: a newtype over `SyntaxNode`.
+/// Describes a Rust type that wraps a `SyntaxNode`, such as `AppExpr`.
 pub struct Node {
-    /// The newtype's Rust name, e.g. `"LongIdentType"`.
+    /// The name of the Rust type.
     pub name: &'static str,
-    /// The `SyntaxKind`s this node's `can_cast` accepts. When empty the single
-    /// kind is derived from `name` by [`screaming_snake`]
-    /// (`LongIdentType` → `LONG_IDENT_TYPE`); a non-empty list is for the rare
-    /// multi-kind node (e.g. `AppExpr` ← `APP_EXPR | INFIX_APP_EXPR`).
+    /// The syntax kinds this type accepts. Leave this empty to derive a
+    /// single kind from [`Self::name`] using [`screaming_snake`]. For example,
+    /// `LongIdentType` accepts `LONG_IDENT_TYPE`. List the kinds explicitly
+    /// for exceptions such as `AppExpr`, which accepts both `APP_EXPR` and
+    /// `INFIX_APP_EXPR`.
     pub kinds: &'static [&'static str],
 }
 
-/// A dispatch enum: a closed sum over [`Node`]s, the precise/frozen layer
-/// (`docs/ast-versioning-plan.md` D7) consumers exhaustively match.
+/// Describes an enum such as `Expr` that lets callers match on a node's type.
+/// Each variant wraps one [`Node`]. We call this a *dispatch enum*.
 pub struct Enum {
-    /// The enum's Rust name, e.g. `"Type"`.
+    /// The name of the Rust enum.
     pub name: &'static str,
-    /// `(variant, node)` pairs in declaration order, e.g.
-    /// `("Hash", "HashConstraintType")` — the variant name is curated, not
-    /// derived from the node name.
+    /// Pairs of variant names and node types in declaration order.
+    /// For example, `("Hash", "HashConstraintType")` generates the variant
+    /// `Type::Hash(HashConstraintType)`.
     pub variants: &'static [(&'static str, &'static str)],
 }
 
-/// A value enum: a plain Rust enum an accessor computes (rather than a sum
-/// over nodes), e.g. `TyparDeclsForm` or `TupleSegment`.
+/// Describes an enum that an accessor computes from the syntax it finds.
+/// For example, `ModuleOrNamespace::kind` uses the header of an F# file to
+/// distinguish a named module from an anonymous one.
 pub struct ValueEnum {
     /// The enum's Rust name.
     pub name: &'static str,
@@ -101,14 +97,14 @@ pub struct ValueVariant {
     pub name: &'static str,
     /// Its doc comment, one entry per line (empty for none).
     pub doc: &'static [&'static str],
-    /// What it carries.
+    /// The fields of this variant, if any.
     pub fields: Fields,
 }
 
-/// What a [`ValueVariant`] carries. Field types are Rust source, each of which
-/// must be in astgen's shape set ([`shape::classify`]).
+/// The fields of a [`ValueVariant`]. Write each type as Rust source that
+/// [`shape::classify`] can recognise.
 pub enum Fields {
-    /// Nothing.
+    /// A variant without fields.
     Unit,
     /// Positional fields.
     Tuple(&'static [&'static str]),
@@ -116,68 +112,60 @@ pub enum Fields {
     Named(&'static [(&'static str, &'static str)]),
 }
 
-/// One generated file: a group of [`Node`]s, the [`Enum`]s over them and the
-/// [`ValueEnum`]s beside them.
+/// The nodes and enums that belong together in one generated Rust module.
 pub struct Category {
-    /// Repo-root-relative output path.
+    /// Path of the generated file relative to the repository root.
     pub path: &'static str,
-    /// One-line description for the generated file's module-doc header.
+    /// First line of the module documentation.
     pub summary: &'static str,
-    /// Member newtypes (every node any of `enums` references must be here).
+    /// All the node types that the dispatch enums in this module can wrap.
     pub nodes: &'static [Node],
-    /// Dispatch enums over `nodes`.
+    /// Enums that let callers match on those node types.
     pub enums: &'static [Enum],
-    /// Value enums: plain Rust enums the hand-written accessors compute
-    /// (`TyparDeclsForm`, `TupleSegment`, …), declared here with their docs.
+    /// Enums computed by accessors, such as `TupleSegment`.
     pub value_enums: &'static [ValueEnum],
 }
 
-/// Every category, in swap order (types → patterns → …). Each entry is one
-/// checked-in generated file.
+/// The union's generated modules, one entry per file.
 pub const CATEGORIES: &[Category] = &[
     Category {
         path: "crates/cst/src/syntax/generated/union_types.rs",
-        summary: "The **types** category: the `Type` dispatch enum and its member newtypes.",
+        summary: "F# types and the nodes that each `Type` variant wraps.",
         nodes: TYPE_NODES,
         enums: TYPE_ENUMS,
         value_enums: &[],
     },
     Category {
         path: "crates/cst/src/syntax/generated/union_pats.rs",
-        summary: "The **patterns** category: the `Pat` dispatch enum and its member newtypes.",
+        summary: "F# patterns and the nodes that each `Pat` variant wraps.",
         nodes: PAT_NODES,
         enums: PAT_ENUMS,
         value_enums: &[],
     },
     Category {
         path: "crates/cst/src/syntax/generated/union_exprs.rs",
-        summary: "The **expressions** category: the `Expr` dispatch enum and its member newtypes.",
+        summary: "F# expressions and the nodes that each `Expr` variant wraps.",
         nodes: EXPR_NODES,
         enums: EXPR_ENUMS,
         value_enums: &[],
     },
     Category {
         path: "crates/cst/src/syntax/generated/union_decls.rs",
-        summary: "The **declarations / misc** category: the `ModuleDecl`, `SigDecl`, \
-                  `TypeDefnRepr`, `MemberDefn`, `Measure`, and `RationalConst` dispatch \
-                  enums and their member newtypes (`ModuleDecl`/`SigDecl` share several).",
+        summary: "Declarations in implementation and signature files, measures and rational constants.",
         nodes: DECL_NODES,
         enums: DECL_ENUMS,
         value_enums: &[],
     },
     Category {
         path: "crates/cst/src/syntax/generated/union_standalone.rs",
-        summary: "The **standalone** nodes, which no category's dispatch enum holds \
-                  (`ImplFile`, `Binding`, `LongIdent`, …), the `ParsedInput` enum over \
-                  the two file roots, and the value enums the accessors return.",
+        summary: "File roots, bindings, qualified names and values returned by accessors.",
         nodes: STANDALONE_NODES,
         enums: STANDALONE_ENUMS,
         value_enums: VALUE_ENUMS,
     },
 ];
 
-/// The *types* category nodes. Order matches the `Type` enum's variants for
-/// readable diffs.
+/// The nodes wrapped by `Type`, in variant order.
 pub const TYPE_NODES: &[Node] = &[
     Node {
         name: "LongIdentType",
@@ -261,8 +249,7 @@ pub const TYPE_NODES: &[Node] = &[
     },
 ];
 
-/// The `Type` dispatch enum. Variant names mirror the hand-written
-/// `crate::syntax::Type` so the generated facade is a drop-in.
+/// The variants of `Type` and the nodes they wrap.
 pub const TYPE_ENUMS: &[Enum] = &[Enum {
     name: "Type",
     variants: &[
@@ -289,7 +276,7 @@ pub const TYPE_ENUMS: &[Enum] = &[Enum {
     ],
 }];
 
-/// The *patterns* category nodes. Order matches the `Pat` enum's variants.
+/// The nodes wrapped by `Pat`, in variant order.
 pub const PAT_NODES: &[Node] = &[
     Node {
         name: "NamedPat",
@@ -369,8 +356,7 @@ pub const PAT_NODES: &[Node] = &[
     },
 ];
 
-/// The `Pat` dispatch enum. Variant names mirror the hand-written
-/// `crate::syntax::Pat`.
+/// The variants of `Pat` and the nodes they wrap.
 pub const PAT_ENUMS: &[Enum] = &[Enum {
     name: "Pat",
     variants: &[
@@ -396,9 +382,7 @@ pub const PAT_ENUMS: &[Enum] = &[Enum {
     ],
 }];
 
-/// The *expressions* category nodes. Order matches the `Expr` enum's variants.
-/// `AppExpr` and `YieldExpr` are the two multi-kind nodes (each `can_cast`s two
-/// `SyntaxKind`s), so they carry explicit `kinds`.
+/// The nodes wrapped by `Expr`. Each of `AppExpr` and `YieldExpr` accepts two kinds.
 pub const EXPR_NODES: &[Node] = &[
     Node {
         name: "ConstExpr",
@@ -630,9 +614,7 @@ pub const EXPR_NODES: &[Node] = &[
     },
 ];
 
-/// The `Expr` dispatch enum. Variant names mirror the hand-written
-/// `crate::syntax::Expr`; `App` and `Yield` each cover two kinds (see
-/// [`EXPR_NODES`]).
+/// The variants of `Expr` and the nodes they wrap.
 pub const EXPR_ENUMS: &[Enum] = &[Enum {
     name: "Expr",
     variants: &[
@@ -696,12 +678,8 @@ pub const EXPR_ENUMS: &[Enum] = &[Enum {
     ],
 }];
 
-/// The *declarations / misc* category nodes — the member newtypes of the six
-/// dispatch enums in [`DECL_ENUMS`]. `ModuleDecl` and `SigDecl` share five of
-/// them (`OpenDecl`, `NestedModuleDecl`, `ModuleAbbrevDecl`, `TypeDefnsDecl`,
-/// `ExceptionDefnDecl`); each appears once here. A few kinds are not derivable
-/// from the node name and carry explicit `kinds` (`TypeDefnsDecl` → `TYPE_DEFNS`,
-/// `ExceptionDefnDecl` → `EXCEPTION_DEFN`, `MemberMethod` → `MEMBER_DEFN`).
+/// Nodes for declarations, measures and rational constants. A node shared by
+/// `ModuleDecl` and `SigDecl` appears only once here.
 pub const DECL_NODES: &[Node] = &[
     // ModuleDecl / SigDecl members.
     Node {
@@ -882,9 +860,7 @@ pub const DECL_NODES: &[Node] = &[
     },
 ];
 
-/// The six declaration / misc dispatch enums. Variant names mirror the
-/// hand-written `crate::syntax` enums; `ModuleDecl` and `SigDecl` reuse shared
-/// member nodes from [`DECL_NODES`].
+/// Enums for declarations, measures and rational constants.
 pub const DECL_ENUMS: &[Enum] = &[
     Enum {
         name: "ModuleDecl",
@@ -965,9 +941,8 @@ pub const DECL_ENUMS: &[Enum] = &[
     },
 ];
 
-/// The *standalone* nodes: newtypes no category's dispatch enum holds, which
-/// accessors return directly or through [`STANDALONE_ENUMS`]. Grouped by the
-/// part of the tree they sit in.
+/// Nodes such as `Binding` that an accessor can return directly, plus the
+/// nodes wrapped by [`STANDALONE_ENUMS`].
 pub const STANDALONE_NODES: &[Node] = &[
     // Files and their modules.
     Node {
@@ -1104,9 +1079,8 @@ pub const STANDALONE_NODES: &[Node] = &[
     },
 ];
 
-/// The standalone category's dispatch enums: a parse's root, FCS's
-/// `ParsedInput` (a facade's is what `Parse::view` returns), and the items of
-/// a record, its fields and spreads in source order.
+/// `ParsedInput` distinguishes implementation files from signature files.
+/// The record item enums preserve the source order of fields and spreads.
 pub const STANDALONE_ENUMS: &[Enum] = &[
     Enum {
         name: "ParsedInput",
@@ -1122,14 +1096,14 @@ pub const STANDALONE_ENUMS: &[Enum] = &[
     },
 ];
 
-/// Derives of a fieldless value enum that is also hashed.
+/// Traits for fieldless enums that can serve as hash keys.
 const COPY_HASH: &[&str] = &["Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash"];
-/// Derives of a fieldless value enum.
+/// Traits for fieldless enums.
 const COPY: &[&str] = &["Debug", "Clone", "Copy", "PartialEq", "Eq"];
-/// Derives of a value enum whose variants carry tree handles.
+/// Traits for enums whose variants contain syntax nodes or tokens.
 const HANDLES: &[&str] = &["Debug", "Clone", "PartialEq", "Eq", "Hash"];
 
-/// A variant that carries nothing and has no doc.
+/// A variant with no fields or separate documentation.
 const fn unit(name: &'static str) -> ValueVariant {
     ValueVariant {
         name,
@@ -1138,23 +1112,23 @@ const fn unit(name: &'static str) -> ValueVariant {
     }
 }
 
-/// The value enums the hand-written accessors return, in the order their
-/// accessors appear in `crates/cst/src/syntax/union.rs`.
+/// The enums computed by accessors in `crates/cst/src/syntax/union.rs`.
+/// Their documentation also appears in the generated facades and syntax tree readers.
 pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "ModuleOrNamespaceKind",
         doc: &[
-            "`SynModuleOrNamespaceKind` — the four shapes a top-level",
-            "[`ModuleOrNamespace`] can take. [`Anon`](ModuleOrNamespaceKind::Anon) is",
-            "the implicit module wrapping a script-style body (no header keyword);",
-            "the other three carry a source-derived `longId` and are introduced by a",
-            "`module`/`namespace` header (phase 8.2).",
+            "How a top-level module or namespace begins in the source file.",
+            "",
+            "Use [`ModuleOrNamespace::long_id`] to read the name. It returns `None`",
+            "both for an anonymous module and for `namespace global`. The kind",
+            "distinguishes those two cases.",
         ],
         derives: COPY_HASH,
         variants: &[
             ValueVariant {
                 name: "Anon",
-                doc: &["No header keyword — `SynModuleOrNamespaceKind.AnonModule`."],
+                doc: &["An implicit module, as in a file that starts with `let x = 1`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
@@ -1169,10 +1143,7 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             },
             ValueVariant {
                 name: "GlobalNamespace",
-                doc: &[
-                    "`namespace global` — `SynModuleOrNamespaceKind.GlobalNamespace`",
-                    "(empty `longId`).",
-                ],
+                doc: &["`namespace global` declares the global namespace."],
                 fields: Fields::Unit,
             },
         ],
@@ -1180,31 +1151,24 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "TyparDeclsForm",
         doc: &[
-            "The source shape of a [`TyparDecls`] — FCS's `SynTyparDecls` case. The",
-            "three declare the same parameters; they differ in where the list sits and",
-            "what it may carry (only the postfix list holds a `when` clause).",
+            "Where a declaration places its type parameters relative to the name.",
+            "Only the postfix form can include a `when` clause in the parameter list.",
         ],
         derives: COPY,
         variants: &[
             ValueVariant {
                 name: "Postfix",
-                doc: &["`T<'a, 'b>` — `SynTyparDecls.PostfixList`, after the name."],
+                doc: &["After the name, as in `T<'a, 'b>`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "PrefixList",
-                doc: &[
-                    "`('a, 'b) T` — `SynTyparDecls.PrefixList`, parenthesised before the",
-                    "name (one or more parameters).",
-                ],
+                doc: &["In parentheses before the name, as in `('a, 'b) T`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "SinglePrefix",
-                doc: &[
-                    "`'a T` — `SynTyparDecls.SinglePrefix`, one bare parameter before the",
-                    "name.",
-                ],
+                doc: &["A single parameter before the name, as in `'a T`."],
                 fields: Fields::Unit,
             },
         ],
@@ -1212,16 +1176,18 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "TyparConstraintKind",
         doc: &[
-            "The kind of a [`TyparConstraint`] (phase 9.3b) — the supported",
-            "`SynTypeConstraint` variants, read from the constraint's operator/keyword",
-            "tokens. The deferred variants (`default`, `enum`/`delegate`, member, and the",
-            "self-constrained bare type) have no parser surface, so they are absent.",
+            "The constraints that [`TyparConstraint::kind`] can identify.",
+            "For example, in `'a :> IDisposable` the kind is [`Self::SubtypeOf`]",
+            "and [`TyparConstraint::ty`] gives you `IDisposable`.",
+            "",
+            "For a member constraint, use [`TyparConstraint::member_sig`].",
+            "For a constraint on the type itself, use [`TyparConstraint::self_constraint`].",
         ],
         derives: COPY,
         variants: &[
             ValueVariant {
                 name: "SubtypeOf",
-                doc: &["`'a :> T` — `WhereTyparSubtypeOfType` (carries [`TyparConstraint::ty`])."],
+                doc: &["`'a :> T`. Use [`TyparConstraint::ty`] to read `T`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
@@ -1262,15 +1228,15 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             ValueVariant {
                 name: "Enum",
                 doc: &[
-                    "`'a : enum<'b>` — `WhereTyparIsEnum` (carries [`TyparConstraint::type_args`]).",
+                    "`'a : enum<'b>`. [`TyparConstraint::type_args`] yields the underlying type `'b`.",
                 ],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "Delegate",
                 doc: &[
-                    "`'a : delegate<args, ret>` — `WhereTyparIsDelegate` (carries",
-                    "[`TyparConstraint::type_args`]).",
+                    "`'a : delegate<args, ret>`. [`TyparConstraint::type_args`] yields",
+                    "the argument and return types in that order.",
                 ],
                 fields: Fields::Unit,
             },
@@ -1279,10 +1245,9 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "MemberLeading",
         doc: &[
-            "Which keyword introduced a [`MemberMethod`](crate::syntax::MemberMethod) —",
-            "drives the binding's `SynLeadingKeyword` (and the elided `SynMemberFlags`).",
-            "`member` (9.7), `static member` (9.9a), `override` / `default` (9.10a), or",
-            "`new` (9.10b, an explicit constructor whose head is the `new` keyword).",
+            "The keywords that introduce a method or constructor.",
+            "For example, `static member M() = 1` starts with [`Self::StaticMember`].",
+            "An explicit constructor starts with [`Self::New`].",
         ],
         derives: COPY,
         variants: &[
@@ -1296,8 +1261,9 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "MemberSigLeading",
         doc: &[
-            "Which leading keyword introduces a [`MemberSig`](crate::syntax::MemberSig) —",
-            "FCS's `SynValSig.trivia.LeadingKeyword` for a `SynMemberSig.Member`.",
+            "The keywords that introduce a member signature.",
+            "For example, `abstract M : int` and `abstract member M : int` have",
+            "the same type but different leading keywords.",
         ],
         derives: COPY,
         variants: &[
@@ -1309,9 +1275,7 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             ValueVariant {
                 name: "Static",
                 doc: &[
-                    "`static M : T` — a `static`-only member sig (no `member`), FCS's",
-                    "`SynLeadingKeyword.Static`. Valid in an SRTP member constraint",
-                    "(`^T : (static Zero : ^T)`).",
+                    "`static` without `member`, as in the constraint `^T : (static Zero : ^T)`.",
                 ],
                 fields: Fields::Unit,
             },
@@ -1342,21 +1306,17 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             },
             ValueVariant {
                 name: "Override",
-                doc: &[
-                    "`override M : T` — an override member sig, FCS's `SynLeadingKeyword.Override`.",
-                ],
+                doc: &["`override M : T`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "Default",
-                doc: &[
-                    "`default M : T` — a default member sig, FCS's `SynLeadingKeyword.Default`.",
-                ],
+                doc: &["`default M : T`."],
                 fields: Fields::Unit,
             },
             ValueVariant {
                 name: "New",
-                doc: &["`new : … -> T` — an explicit constructor sig (name \"new\")."],
+                doc: &["A constructor signature, such as `new : int -> T`."],
                 fields: Fields::Unit,
             },
         ],
@@ -1364,13 +1324,12 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "AutoPropertyKind",
         doc: &[
-            "`SynMemberKind` for an auto-property's `propKind` (phase 9.9c), derived from",
-            "the `with get[, set]` clause: a plain `member val X = e`",
-            "([`Member`](AutoPropertyKind::Member)), `with get`",
-            "([`PropertyGet`](AutoPropertyKind::PropertyGet)), `with set`",
-            "([`PropertySet`](AutoPropertyKind::PropertySet) — grammar-accepted, rejected",
-            "only later by the checker), or `with get, set`",
-            "([`PropertyGetSet`](AutoPropertyKind::PropertyGetSet)).",
+            "Which accessors an F# auto-property declares.",
+            "",
+            "For example, `member val X = 1` has kind [`Self::Member`]. Adding",
+            "`with get` gives [`Self::PropertyGet`], and `with get, set` gives",
+            "[`Self::PropertyGetSet`]. The parser also recognises `with set` alone",
+            "as [`Self::PropertySet`], even though the type checker rejects it.",
         ],
         derives: COPY_HASH,
         variants: &[
@@ -1382,7 +1341,7 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     },
     ValueEnum {
         name: "ExternCTypeBase",
-        doc: &["The base of an extern C type before any C-style suffixes (`&`, `*`, `[]`)."],
+        doc: &["The type before any `&`, `*` or `[]` suffixes in an `extern` declaration."],
         derives: HANDLES,
         variants: &[
             ValueVariant {
@@ -1392,24 +1351,24 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
             },
             ValueVariant {
                 name: "Path",
-                doc: &["A path-like C type (`int`, `System.IntPtr`, `byref`, ...)."],
+                doc: &["A type name such as `int` or `System.IntPtr`."],
                 fields: Fields::Tuple(&["LongIdent"]),
             },
         ],
     },
     ValueEnum {
         name: "ExternCTypeSuffix",
-        doc: &["A C-style suffix on an extern C type."],
+        doc: &["A suffix on a type in an `extern` declaration."],
         derives: HANDLES,
         variants: &[
             ValueVariant {
                 name: "Byref",
-                doc: &["The managed-byref suffix (`T&`)."],
+                doc: &["A managed reference, as in `T&`."],
                 fields: Fields::Tuple(&["SyntaxToken"]),
             },
             ValueVariant {
                 name: "Pointer",
-                doc: &["The native-pointer suffix (`T*` / `void*`)."],
+                doc: &["A native pointer, as in `T*` or `void*`."],
                 fields: Fields::Tuple(&["SyntaxToken"]),
             },
             ValueVariant {
@@ -1422,31 +1381,25 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "InterpStringPart",
         doc: &[
-            "One member of an [`InterpStringExpr`](crate::syntax::InterpStringExpr)'s",
-            "body, in source order. Mirrors FCS's `SynInterpolatedStringPart`: a",
-            "[`Fragment`] is a literal text stretch with the surrounding `$\"` / `{` /",
-            "`}` / `\"` delimiters (`SynInterpolatedStringPart.String`), a [`Fill`] is a",
-            "parsed `SynExpr` whose value is spliced in at runtime, plus its optional",
-            "`: ident` format qualifier (`SynInterpolatedStringPart.FillExpr`).",
+            "One part of an interpolated string, in source order.",
             "",
-            "[`Fragment`]: InterpStringPart::Fragment",
-            "[`Fill`]: InterpStringPart::Fill",
+            "For example, `$\"Total = {total:N2}\"` has three parts. The first",
+            "fragment contains `$\"Total = {`. The fill contains the expression",
+            "`total` and its format qualifier `N2`. The last fragment contains `}\"`.",
         ],
         derives: &["Debug", "Clone"],
         variants: &[
             ValueVariant {
                 name: "Fragment",
-                doc: &[],
+                doc: &["Literal text including the adjacent delimiters."],
                 fields: Fields::Tuple(&["SyntaxToken"]),
             },
             ValueVariant {
                 name: "Fill",
                 doc: &[
-                    "A `{ expr }` fill. `expr` is the spliced expression; `qualifier` is the",
-                    "trailing `: ident` format specifier (`{x:N2}` → `Some(\"N2\")` token),",
-                    "or `None` for a bare `{x}`. Mirrors `FillExpr of fillExpr * qualifiers:",
-                    "Ident option`. The token is lossless, so a backtick-quoted qualifier",
-                    "keeps the backticks that FCS's `idText` drops.",
+                    "The expression inside the braces and its optional format qualifier.",
+                    "For `{x}`, `qualifier` is `None`. For `{x:N2}` it contains the text",
+                    "`N2`. A quoted qualifier keeps its backticks.",
                 ],
                 fields: Fields::Named(&[("expr", "Expr"), ("qualifier", "Option<SyntaxToken>")]),
             },
@@ -1455,12 +1408,11 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     ValueEnum {
         name: "TupleSegment",
         doc: &[
-            "One element of a [`TupleType`](crate::syntax::TupleType)'s flat segment",
-            "path. Mirrors FCS's `SynTupleTypeSegment` (`SyntaxTree.fsi:459`)",
-            "one-for-one: a type child or a separator. Phase 7.4 models `Type` and",
-            "`Star`; phase 10.9 adds `Slash` (the `/` unit-of-measure tuple form,",
-            "`float<1/s>`). The projection is flat — `int * string * bool` produces five",
-            "segments `[Type; Star; Type; Star; Type]`, not nested pairs.",
+            "One type or separator in the order it appears in a tuple type.",
+            "",
+            "For example, `int * string * bool` has five segments. The first,",
+            "third and fifth are types. The other two are [`Self::Star`] separators.",
+            "A unit of measure such as `float<1/s>` uses [`Self::Slash`].",
         ],
         derives: HANDLES,
         variants: &[
@@ -1483,11 +1435,8 @@ pub const VALUE_ENUMS: &[ValueEnum] = &[
     },
 ];
 
-/// `CamelCase` → `SCREAMING_SNAKE_CASE`: an underscore before every uppercase
-/// letter except the first, then upper-case throughout. Faithful for the facade
-/// node names (no acronyms / consecutive capitals); `LongIdentType` →
-/// `LONG_IDENT_TYPE`. A wrong derivation surfaces as a missing `SyntaxKind`
-/// variant at compile time, so the table self-checks.
+/// Converts a Rust name such as `LongIdentType` to `LONG_IDENT_TYPE`.
+/// Each uppercase letter starts a word, even in an acronym.
 pub fn screaming_snake(camel: &str) -> String {
     let mut out = String::new();
     for (i, ch) in camel.char_indices() {
@@ -1499,8 +1448,7 @@ pub fn screaming_snake(camel: &str) -> String {
     out
 }
 
-/// The `SyntaxKind` names a node's `can_cast` accepts — its explicit `kinds`, or
-/// the single derived kind.
+/// Returns every syntax kind that the generated node type accepts.
 pub(crate) fn node_kinds(node: &Node) -> Vec<String> {
     if node.kinds.is_empty() {
         vec![screaming_snake(node.name)]
@@ -1516,9 +1464,9 @@ fn find_node<'a>(nodes: &'a [Node], name: &str) -> &'a Node {
         .unwrap_or_else(|| panic!("enum references unknown node {name:?}"))
 }
 
-/// Emit a node newtype + its `AstNode` impl. The tuple field is `pub(crate)` so
-/// the hand-written accessors (in `crate::syntax`) can reach `self.0`.
-fn gen_node(node: &Node, out: &mut String) {
+/// Generates a wrapper around `SyntaxNode` and implements `AstNode` for it.
+fn generate_node(node: &Node, out: &mut String) {
+    // Accessors in union.rs need access to the inner node through `self.0`.
     let kinds = node_kinds(node);
     let can_cast = kinds
         .iter()
@@ -1539,25 +1487,18 @@ fn gen_node(node: &Node, out: &mut String) {
     ));
 }
 
-/// Emit a dispatch enum + its `AstNode` impl (`can_cast`/`cast`/`syntax`).
-fn gen_enum(e: &Enum, nodes: &[Node], out: &mut String) {
-    gen_enum_impl(e.name, e.variants, nodes, out);
-}
-
-/// Emit a dispatch enum `name` over the given `variants` (`(variant, node)`
-/// pairs), reading each node's kinds from the tables.
-fn gen_enum_impl(name: &str, variants: &[(&str, &str)], nodes: &[Node], out: &mut String) {
-    let variants: Vec<(&str, &str, Vec<String>)> = variants
+/// Generates a dispatch enum and implements `AstNode` for it.
+fn generate_dispatch_enum(e: &Enum, nodes: &[Node], out: &mut String) {
+    let variants: Vec<(&str, &str, Vec<String>)> = e
+        .variants
         .iter()
         .map(|(variant, node)| (*variant, *node, node_kinds(find_node(nodes, node))))
         .collect();
-    gen_enum_with_kinds(name, &variants, out);
+    gen_enum_with_kinds(e.name, &variants, out);
 }
 
-/// Emit a dispatch enum `name` whose variants are `(variant, node, the kinds
-/// the node casts from)`, with its `AstNode` impl. The `cast` arm for any kind
-/// not in `variants` falls through to `None`, which is how a facade's
-/// narrower enum reads a node outside its surface.
+/// Generates an enum from a list of variant names, node types and accepted
+/// syntax kinds. Casting a node whose kind is absent returns `None`.
 pub(crate) fn gen_enum_with_kinds(
     name: &str,
     variants: &[(&str, &str, Vec<String>)],
@@ -1599,7 +1540,7 @@ pub(crate) fn gen_enum_with_kinds(
     ));
 }
 
-/// Push `doc` as `///` lines indented by `indent`.
+/// Appends a Rust doc comment with the given indentation.
 fn push_doc(doc: &[&str], indent: &str, out: &mut String) {
     for line in doc {
         if line.is_empty() {
@@ -1610,7 +1551,7 @@ fn push_doc(doc: &[&str], indent: &str, out: &mut String) {
     }
 }
 
-/// Every field type of a value enum's variants, as written in the table.
+/// Lists the Rust types of the fields across all variants.
 fn field_types(v: &ValueEnum) -> impl Iterator<Item = &'static str> + '_ {
     v.variants.iter().flat_map(|variant| match variant.fields {
         Fields::Unit => Vec::new(),
@@ -1619,8 +1560,8 @@ fn field_types(v: &ValueEnum) -> impl Iterator<Item = &'static str> + '_ {
     })
 }
 
-/// Emit a value enum with its docs.
-fn gen_value_enum(v: &ValueEnum, out: &mut String) {
+/// Generates a value enum with documentation for its variants.
+fn generate_value_enum(v: &ValueEnum, out: &mut String) {
     push_doc(v.doc, "", out);
     out.push_str(&format!(
         "#[derive({})]\npub enum {} {{\n",
@@ -1651,7 +1592,7 @@ fn gen_value_enum(v: &ValueEnum, out: &mut String) {
 }
 
 /// The category declaring the node, dispatch enum or value enum `name`.
-fn home_of(name: &str) -> &'static Category {
+fn category_for_type(name: &str) -> &'static Category {
     CATEGORIES
         .iter()
         .find(|c| {
@@ -1659,11 +1600,10 @@ fn home_of(name: &str) -> &'static Category {
                 || c.enums.iter().any(|e| e.name == name)
                 || c.value_enums.iter().any(|v| v.name == name)
         })
-        .unwrap_or_else(|| panic!("`{name}` is in no category"))
+        .unwrap_or_else(|| panic!("no category declares the type `{name}`"))
 }
 
-/// The `use` lines a category's file needs: the substrate, and the types its
-/// value enums carry that other categories declare.
+/// Imports the common syntax types and any field types from other modules.
 fn category_imports(category: &Category) -> String {
     let names = table_names();
     let mut substrate = vec!["AstNode", "SyntaxKind", "SyntaxNode"];
@@ -1671,17 +1611,17 @@ fn category_imports(category: &Category) -> String {
     for v in category.value_enums {
         for ty in field_types(v) {
             let shape = shape::classify_str(ty, &names)
-                .unwrap_or_else(|e| panic!("a field of value enum `{}`: {e}", v.name));
+                .unwrap_or_else(|e| panic!("invalid field type `{ty}` in enum `{}`: {e}", v.name));
             for elem in shape.elem().leaves() {
                 match elem {
                     Elem::Token if !substrate.contains(&"SyntaxToken") => {
                         substrate.push("SyntaxToken");
                     }
                     Elem::Node(n) | Elem::Enum(n) | Elem::Value(n) => {
-                        let home = home_of(n);
+                        let home = category_for_type(n);
                         if home.path != category.path {
                             foreign
-                                .entry(module_of(home.path))
+                                .entry(module_name_from_path(home.path))
                                 .or_default()
                                 .insert(n.clone());
                         }
@@ -1700,34 +1640,31 @@ fn category_imports(category: &Category) -> String {
     out
 }
 
-/// Generate one [`Category`]'s union facade file, `rustfmt`-stable.
+/// Returns the formatted Rust source for one of the union's modules.
 pub fn generate(category: &Category) -> String {
     let mut out = format!(
-        "//! GENERATED by `tools/astgen` — do not edit by hand.\n\
-         //! Regenerate with `cargo run -p borzoi-astgen --example generate`; kept honest\n\
-         //! by borzoi-astgen's `tests/up_to_date.rs` staleness test.\n\
-         //!\n\
+        "// Generated by `tools/astgen`. Do not edit by hand.\n\
+         // Regenerate with `cargo run -p borzoi-astgen --example generate`.\n\
          //! {summary}\n\
          //!\n\
-         //! Boilerplate only — bespoke accessors stay hand-written in\n\
-         //! `crate::syntax`, re-exported from there as the real facade (plan PR D).\n\n\
+         //! See `crates/cst/src/syntax/union.rs` for the accessors.\n\n\
          {imports}",
         summary = category.summary,
         imports = category_imports(category),
     );
     for node in category.nodes {
-        gen_node(node, &mut out);
+        generate_node(node, &mut out);
     }
     for e in category.enums {
-        gen_enum(e, category.nodes, &mut out);
+        generate_dispatch_enum(e, category.nodes, &mut out);
     }
     for v in category.value_enums {
-        gen_value_enum(v, &mut out);
+        generate_value_enum(v, &mut out);
     }
     reformat(&out)
 }
 
-/// The type names astgen's tables declare, by what each one is.
+/// Groups the names in [`CATEGORIES`] by node, dispatch enum and value enum.
 pub fn table_names() -> Names {
     let mut names = Names::default();
     for category in CATEGORIES {
@@ -1744,19 +1681,25 @@ pub fn table_names() -> Names {
     names
 }
 
-/// The repo-relative path of the union's lock.
+/// Path to the union lock file from the repository root.
 pub const UNION_LOCK_PATH: &str = "crates/cst/facades/union.lock";
 
-/// The union's surface: every node, dispatch enum and value enum in astgen's
-/// tables, and every accessor in `crates/cst/src/syntax/union.rs`. Panics,
-/// listing them, on any reason the accessors cannot be read
-/// ([`accessors::read_accessors`]) or the result is incoherent
-/// ([`lock::Lock::check`]).
+/// Builds a description of the union API from the tables in [`CATEGORIES`]
+/// and the public methods in `crates/cst/src/syntax/union.rs`.
+///
+/// # Panics
+///
+/// Panics if [`lock_from`] cannot build a valid lock.
 pub fn union_lock() -> Lock {
     lock_from(accessors::UNION_SOURCE)
 }
 
-/// [`union_lock`] over the given text of `union.rs`.
+/// Builds the union lock from the supplied contents of `union.rs`.
+///
+/// # Panics
+///
+/// Panics if [`accessors::read_accessors`] cannot read a method, a field
+/// type is unsupported or [`lock::Lock::check`] reports an inconsistent API.
 pub fn lock_from(union_source: &str) -> Lock {
     let names = table_names();
     let mut lines = BTreeSet::new();
@@ -1788,7 +1731,10 @@ pub fn lock_from(union_source: &str) -> Lock {
             for variant in v.variants {
                 let field = |ty: &str| {
                     shape::classify_str(ty, &names).unwrap_or_else(|e| {
-                        panic!("a field of `{}::{}`: {e}", v.name, variant.name)
+                        panic!(
+                            "invalid field type `{ty}` in `{}::{}`: {e}",
+                            v.name, variant.name
+                        )
                     })
                 };
                 let payload = match variant.fields {
@@ -1813,7 +1759,7 @@ pub fn lock_from(union_source: &str) -> Lock {
     }
     let read = accessors::read_accessors(union_source, &names).unwrap_or_else(|errors| {
         panic!(
-            "{} cannot be read for the lock:\n  {}",
+            "cannot build the union lock from {}:\n  {}",
             accessors::UNION_PATH,
             errors.join("\n  ")
         )
@@ -1830,24 +1776,27 @@ pub fn lock_from(union_source: &str) -> Lock {
     let errors = lock.check();
     assert!(
         errors.is_empty(),
-        "the union's surface is incoherent:\n  {}",
+        "the union lock contains inconsistent declarations:\n  {}",
         errors.join("\n  ")
     );
     lock
 }
 
 /// The generated-module name for a category path, e.g. `union_types`.
-fn module_of(path: &str) -> &str {
+fn module_name_from_path(path: &str) -> &str {
     path.rsplit('/')
         .next()
         .and_then(|f| f.strip_suffix(".rs"))
         .expect("category path is `…/<module>.rs`")
 }
 
-/// Every generated file as `(repo-relative path, contents)` — the union
-/// categories, the feature module, the union's lock, and every per-version
-/// facade's lock and code ([`facade::outputs`]). The single source the
-/// generator binary writes and the staleness test checks.
+/// Returns the path and contents of each file the generator should write.
+/// Paths are relative to the repository root. This includes the Rust
+/// modules, locks, schemas and test data for the syntax tree APIs.
+///
+/// Published locks and their test programs stay out of the result unless
+/// they need to be created or regenerated for a new [epoch](facade::FREEZE_EPOCH).
+/// To find files to remove, see [`facade::obsolete_fixtures`].
 pub fn all_outputs() -> Vec<(String, String)> {
     let rows = features::feature_table();
     let mut out: Vec<(String, String)> = CATEGORIES
@@ -1865,23 +1814,20 @@ pub fn all_outputs() -> Vec<(String, String)> {
     out
 }
 
-/// Pipe `src` through `rustfmt` so the generator's output is byte-stable under
-/// the repo's (default) formatting — i.e. `cargo fmt` never touches the checked-in
-/// file. Requires `rustfmt` on `PATH` (it is, via the toolchain).
+/// Formats generated Rust source for edition 2024.
+///
+/// # Panics
+///
+/// Panics if `rustfmt` is missing from `PATH`, fails or returns invalid UTF-8.
 pub fn reformat(src: &str) -> String {
-    // `BoundedCommand` owns the plumbing: the launch takes the workspace's single
-    // spawn lock (concurrent test threads reformat in parallel, and on macOS
-    // concurrent spawns leak raw pipe descriptors into each other's children), and
-    // the source goes in on a writer thread while both output pipes are drained on
-    // theirs. Writing a whole generated file to stdin by hand — as this did — is
-    // the pipe deadlock waiting for a big enough input: rustfmt's output fills its
-    // stdout buffer, it stops reading, and both sides block.
+    // A generated file can fill a pipe. BoundedCommand reads both output
+    // streams while sending input so rustfmt can keep making progress.
     let mut cmd = Command::new("rustfmt");
     cmd.args(["--edition", "2024", "--emit", "stdout"]);
     let output = BoundedCommand::new(cmd)
         .stdin_bytes(src.as_bytes().to_vec())
         .run_ok("rustfmt");
-    String::from_utf8(output.stdout).expect("rustfmt output is utf-8")
+    String::from_utf8(output.stdout).expect("rustfmt must return UTF-8")
 }
 
 #[cfg(test)]
@@ -1935,12 +1881,10 @@ mod lock_tests {
         }
     }
 
-    /// No public fn in `union.rs` escapes the lock: the accessors it lists
-    /// number exactly the file's `pub fn`s, counted both by a walk of the whole
-    /// syntax tree and by a line scan (which also sees inside macro bodies,
-    /// where the walk cannot).
     #[test]
-    fn every_pub_fn_in_union_is_a_locked_accessor() {
+    fn the_lock_lists_every_public_function_in_union_rs() {
+        // syn skips macro bodies. A separate line count catches public
+        // functions written out inside those bodies.
         let locked = union_lock()
             .lines
             .iter()
@@ -1953,15 +1897,18 @@ mod lock_tests {
             .filter(|l| l.trim_start().starts_with("pub fn "))
             .count();
         assert!(locked > 300, "only {locked} accessors were read");
-        assert_eq!(walk.0, locked, "pub fns in the syntax tree vs the lock");
-        assert_eq!(scanned, locked, "`pub fn` lines vs the lock");
+        assert_eq!(
+            walk.0, locked,
+            "public function count in the syntax tree differs from the lock"
+        );
+        assert_eq!(
+            scanned, locked,
+            "number of `pub fn` lines differs from the lock"
+        );
     }
 
-    /// Every kind a node casts from is a `SyntaxKind` variant, and no kind is
-    /// cast by two nodes (so a kind's typed node, where it has one, is
-    /// unique).
     #[test]
-    fn every_kind_is_a_syntax_kind_cast_by_one_node() {
+    fn each_kind_in_the_lock_exists_and_identifies_one_node_type() {
         let kinds_rs = include_str!("../../../crates/cst/src/syntax/kinds.rs");
         let file = syn::parse_file(kinds_rs).unwrap();
         let variants: BTreeSet<String> = file
@@ -1979,16 +1926,15 @@ mod lock_tests {
             if let Line::Node { node, kind } = line {
                 assert!(
                     variants.contains(kind),
-                    "`{node}` casts from `{kind}`, no SyntaxKind"
+                    "`{node}` accepts `{kind}`, but SyntaxKind has no such variant"
                 );
                 if let Some(other) = owner.insert(kind.clone(), node.clone()) {
-                    panic!("`{kind}` is cast by both `{other}` and `{node}`");
+                    panic!("`{other}` and `{node}` both accept `{kind}`");
                 }
             }
         }
     }
 
-    /// Each type name is declared once across every category's tables.
     #[test]
     fn every_type_name_is_declared_once() {
         let mut seen = BTreeSet::new();
@@ -2005,8 +1951,6 @@ mod lock_tests {
         }
     }
 
-    /// The union's lock reads back as the same surface, and the checked-in
-    /// lock parses (the staleness test holds it equal to a fresh render).
     #[test]
     fn the_union_lock_round_trips() {
         let lock = union_lock();
@@ -2017,15 +1961,14 @@ mod lock_tests {
         assert!(parsed.check().is_empty(), "{:#?}", parsed.check());
     }
 
-    /// An accessor whose return type is outside the shape set fails the lock,
-    /// naming it.
     #[test]
-    fn an_unknown_shape_fails_the_lock_naming_the_accessor() {
+    fn an_unsupported_return_type_reports_the_accessor_name() {
         let source = format!(
             "{}\nimpl ParenExpr {{ pub fn label(&self) -> String {{ todo!() }} }}\n",
             accessors::UNION_SOURCE
         );
-        let panic = std::panic::catch_unwind(|| lock_from(&source)).expect_err("the lock built");
+        let panic = std::panic::catch_unwind(|| lock_from(&source))
+            .expect_err("an accessor returning String should prevent generation");
         let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
         assert!(message.contains("ParenExpr::label"), "{message}");
     }

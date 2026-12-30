@@ -1,55 +1,59 @@
-//! A facade's lock file (`docs/ast-versioning-plan.md` D6): its typed surface,
-//! one fact per line.
+//! Read and write the lock files in `crates/cst/facades`. Each file lists
+//! the types and methods available through one syntax tree API.
 //!
-//! Each line is a tab-separated record whose first field is its tag:
+//! Suppose you want to read the expression inside parentheses in an F# 11
+//! file. You can call `ParenExpr::inner`. Here is the corresponding record
+//! in `v11.lock`, with tabs expanded for readability.
 //!
-//! | tag        | fields                      | one line per                     |
-//! |------------|-----------------------------|----------------------------------|
-//! | `alias-of` | facade module               | (an alias's only line)           |
-//! | `node`     | node, `SyntaxKind`          | kind a node newtype casts from   |
-//! | `enum`     | dispatch enum, variant, node| dispatch-enum variant            |
-//! | `value`    | value enum, variant, payload| value-enum variant               |
-//! | `derive`   | value enum, trait           | trait a value enum derives       |
-//! | `accessor` | owner, method, shape[, delegate] | public accessor             |
+//! ```text
+//! accessor    ParenExpr    inner    option enum Expr    union.inner
+//! ```
 //!
-//! A shape is [`Shape::render`]'s spelling (`option enum Expr`, `iter node
-//! Binding`, `bool`); a payload is `unit`, a tuple of shapes `(token)`, or
-//! named fields `{expr = enum Expr, qualifier = option token}`. Node newtypes
-//! and dispatch enums all derive the same traits, so only value enums carry
-//! `derive` lines. Lines starting `#` are comments.
+//! The method returns `Option<Expr>`. The last field, called the *delegate*,
+//! tells astgen to call the union's `inner` method and convert its result to
+//! the F# 11 types. If you rename the union method, update the delegate so
+//! F# 11 callers can keep using `inner`. The union's own lock omits this field.
 //!
-//! A per-version facade's lock (`crates/cst/facades/vN.lock`) gives each
-//! accessor a fifth field, its **delegate** `union.<method>`: the union
-//! accessor whose result the facade's accessor re-casts. A derived facade's
-//! delegate is the union accessor of the same name; a published facade whose
-//! union accessor has been renamed keeps its own name and points the delegate
-//! at the new one. The union's lock has no delegates. A facade whose surface
-//! equals an earlier version's is an alias of it, and its lock is the single
-//! line `alias-of\t<module>`. A published facade's lock is stamped with the
-//! freeze epoch it was written at, a comment `# freeze-epoch: N`
-//! ([`EPOCH_MARK`], [`freeze_epoch`]); the records do not carry it, so a
-//! published lock and a derived one with the same records are equal.
+//! ## File format
 //!
-//! The records are sorted by tag (in the table's order), then field by field,
-//! with no duplicates; [`parse`] refuses any other order, so a lock has one
-//! spelling and [`render`] is its inverse. Every fact is its own line, so the
-//! changes a frozen surface may take — a new accessor, a new kind for a
-//! node, a new trait on a value enum — are added lines, and everything else
-//! (a removed or changed accessor, a new variant in an exhaustively matched
-//! enum) removes or rewrites one.
+//! Each record starts with a tag. Separate fields with tabs, and put each
+//! record on its own line. Lines starting with `#` are comments.
+//!
+//! | Tag | Fields after the tag | What the record declares |
+//! |-----|----------------------|--------------------------|
+//! | `alias-of` | module | Reuse the API of an earlier version |
+//! | `node` | node type, `SyntaxKind` | One syntax kind the node accepts |
+//! | `enum` | enum, variant, node type | A dispatch enum variant that wraps a node |
+//! | `value` | enum, variant, payload | A value enum variant and its fields |
+//! | `derive` | value enum, trait | A trait the enum derives |
+//! | `accessor` | node type, method, shape, optional delegate | A public method on a node |
+//!
+//! A [`Shape`] describes a Rust type. A [`Payload`] describes
+//! all the fields of one variant. Use `unit` for a variant with no fields,
+//! `(token)` for one positional token, or names and shapes for named
+//! fields, as in `{expr = enum Expr, qualifier = option token}`.
+//!
+//! Records follow the order of the tags above. Within each group, sort by
+//! the fields of [`Line`] in declaration order. An alias has just one record.
+//! For example, `v10.lock` contains `alias-of` followed by a tab and `v9`.
+//!
+//! Use [`parse`] to read the records, then [`Lock::check`] to check that
+//! they agree. Call [`freeze_epoch`] separately to read the publication
+//! information in the comments. See `docs/ast-versioning-plan.md` (D6)
+//! for the changes allowed after publication.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::shape::{Cursor, Names, Shape, Tok, parse_shape, parse_shape_at, tokenize};
 
-/// What a value-enum variant carries.
+/// The fields of a variant in a value enum.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Payload {
-    /// Nothing: `Variant`.
+    /// A variant with no fields, as in `Variant`.
     Unit,
-    /// Positional fields: `Variant(A, B)`.
+    /// Positional fields, as in `Variant(A, B)`.
     Tuple(Vec<Shape>),
-    /// Named fields, in declaration order: `Variant { a: A, b: B }`.
+    /// Named fields in declaration order, as in `Variant { a: A, b: B }`.
     Named(Vec<(String, Shape)>),
 }
 
@@ -101,7 +105,11 @@ impl Payload {
                 }
                 Payload::Named(fields)
             }
-            other => return Err(format!("{other:?} does not begin a payload")),
+            other => {
+                return Err(format!(
+                    "expected `unit`, `(` or `{{` at the start of a payload, found {other:?}"
+                ));
+            }
         };
         if !cur.at_end() {
             return Err(format!("trailing text after the payload in {text:?}"));
@@ -118,30 +126,30 @@ impl Payload {
     }
 }
 
-/// One record of a lock. The variant order is the lock's section order.
+/// One record in a lock file. The order of the variants determines the
+/// order of the sections in the file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Line {
-    /// This facade is `pub use super::<target>::*`: the earlier facade
-    /// `target`'s types, whose surface it equals.
+    /// This version re-exports the syntax tree API of `target`.
     AliasOf { target: String },
-    /// Node newtype `node` casts from `kind`.
+    /// The node type `node` accepts syntax nodes of kind `kind`.
     Node { node: String, kind: String },
-    /// Dispatch enum `name` has `variant(node)`.
+    /// A variant of a dispatch enum, such as `Expr::Paren(ParenExpr)`.
     Enum {
         name: String,
         variant: String,
         node: String,
     },
-    /// Value enum `name` has `variant` carrying `payload`.
+    /// A variant of a value enum, such as `TupleSegment::Star(SyntaxToken)`.
     Value {
         name: String,
         variant: String,
         payload: Payload,
     },
-    /// Value enum `name` derives `trait_`.
+    /// A trait derived by a value enum, such as `Clone` on `TupleSegment`.
     Derive { name: String, trait_: String },
-    /// Node `owner` has `pub fn name(&self) -> shape`; in a facade's lock its
-    /// body re-casts the result of the union accessor `delegate`.
+    /// A public method on `owner` with return type `shape`. In a version's
+    /// lock, `delegate` names the method to call on the union node.
     Accessor {
         owner: String,
         name: String,
@@ -151,7 +159,7 @@ pub enum Line {
 }
 
 impl Line {
-    /// The record as it is spelled in a lock.
+    /// Formats one tab-separated record without a trailing newline.
     pub fn render(&self) -> String {
         match self {
             Line::AliasOf { target } => format!("alias-of\t{target}"),
@@ -218,10 +226,14 @@ impl Line {
                 name: field_name(name)?,
                 shape: parse_shape(shape)?,
                 delegate: Some(field_name(delegate.strip_prefix("union.").ok_or_else(
-                    || format!("delegate {delegate:?} is not `union.<method>`"),
+                    || {
+                        format!(
+                            "expected a delegate of the form `union.<method>`, found {delegate:?}"
+                        )
+                    },
                 )?)?),
             }),
-            _ => Err("not a record: an unknown tag, or the wrong number of fields".to_string()),
+            _ => Err("unknown tag or wrong number of tab-separated fields".to_string()),
         }
     }
 }
@@ -260,7 +272,7 @@ fn field_name(text: &str) -> Result<String, String> {
     )
 }
 
-/// A facade module name: `v4_6`, `v10`, `preview`.
+/// A facade module name such as `v4_6`, `v10` or `preview`.
 fn module_name(text: &str) -> Result<String, String> {
     check_word(
         text,
@@ -270,7 +282,7 @@ fn module_name(text: &str) -> Result<String, String> {
     )
 }
 
-/// `SCREAMING_SNAKE` `SyntaxKind` name.
+/// A `SyntaxKind` name such as `PAREN_EXPR`.
 fn kind_name(text: &str) -> Result<String, String> {
     check_word(
         text,
@@ -280,14 +292,14 @@ fn kind_name(text: &str) -> Result<String, String> {
     )
 }
 
-/// A facade's typed surface: the set of its lock's records.
+/// The declarations in a lock file. Comments, including the freeze epoch,
+/// do not affect equality.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lock {
     pub lines: BTreeSet<Line>,
 }
 
-/// The lock's text: a comment header naming `facade`, then every record in
-/// order.
+/// Formats a generated lock file with a header naming the facade.
 pub fn render(facade: &str, lock: &Lock) -> String {
     let mut out = format!(
         "# The `{facade}` typed facade's surface, one fact per line; the format is \
@@ -302,13 +314,13 @@ pub fn render(facade: &str, lock: &Lock) -> String {
     out
 }
 
-/// The comment that stamps a published lock (and a consumer fixture) with the
-/// freeze epoch it was written at: `# freeze-epoch: N` (`//! freeze-epoch: N`
-/// in a fixture). `tools/ci/facade-lock-check.sh` reads the same line.
+/// The prefix for the freeze epoch in a lock file (`# freeze-epoch: 1`)
+/// or a consumer fixture (`//! freeze-epoch: 1`). The CI check in
+/// `tools/ci/facade-lock-check.sh` also reads these comments.
 pub const EPOCH_MARK: &str = "freeze-epoch: ";
 
-/// A published lock's text: [`render`]'s, stamped with the freeze `epoch`
-/// and saying how the lock may change.
+/// Formats a lock file for publication. The header records the freeze
+/// epoch and explains which changes are allowed after publication.
 pub fn render_published(facade: &str, lock: &Lock, epoch: u32) -> String {
     let records = render(facade, lock);
     let body = records
@@ -329,8 +341,13 @@ pub fn render_published(facade: &str, lock: &Lock, epoch: u32) -> String {
     )
 }
 
-/// The freeze epoch a lock's text is stamped with ([`EPOCH_MARK`]), or `None`
-/// for an unpublished lock's. Refuses a malformed or repeated stamp.
+/// Reads the number in a `# freeze-epoch: N` comment. Returns `None` if
+/// the file has no comment with the [`EPOCH_MARK`] prefix.
+///
+/// # Errors
+///
+/// Returns an error if the prefix appears in more than one comment or
+/// the number after it cannot be parsed as a `u32`.
 pub fn freeze_epoch(text: &str) -> Result<Option<u32>, String> {
     let mut epoch = None;
     for line in text.lines() {
@@ -343,16 +360,22 @@ pub fn freeze_epoch(text: &str) -> Result<Option<u32>, String> {
         };
         let n: u32 = rest
             .parse()
-            .map_err(|_| format!("malformed freeze-epoch stamp {line:?}"))?;
+            .map_err(|_| format!("expected an unsigned 32-bit freeze epoch in {line:?}"))?;
         if epoch.replace(n).is_some() {
-            return Err("two freeze-epoch stamps".to_string());
+            return Err("the lock has more than one freeze-epoch comment".to_string());
         }
     }
     Ok(epoch)
 }
 
-/// Read a lock's text, refusing a malformed record and any record out of order
-/// or repeated (so a lock has exactly one spelling).
+/// Reads the records in a lock file, skipping comments. To check the
+/// declarations against each other, call [`Lock::check`] on the result.
+///
+/// # Errors
+///
+/// Reports the first malformed, duplicate or out-of-order record and
+/// its line number. Even the spacing within a field must match the
+/// format produced by [`Line::render`].
 pub fn parse(text: &str) -> Result<Lock, String> {
     let mut lines = BTreeSet::new();
     let mut previous: Option<Line> = None;
@@ -364,7 +387,7 @@ pub fn parse(text: &str) -> Result<Lock, String> {
         let line = Line::parse(raw).map_err(|e| format!("line {number}: {e}: {raw:?}"))?;
         if line.render() != raw {
             return Err(format!(
-                "line {number} is not in canonical spelling ({:?}): {raw:?}",
+                "line {number} has the wrong format. Expected {:?}, found {raw:?}",
                 line.render()
             ));
         }
@@ -380,7 +403,8 @@ pub fn parse(text: &str) -> Result<Lock, String> {
 }
 
 impl Lock {
-    /// The type names this lock declares, by what each one is.
+    /// Lists the node types, dispatch enums and value enums declared here.
+    /// An alias declares no types of its own.
     pub fn names(&self) -> Names {
         let mut names = Names::default();
         for line in &self.lines {
@@ -400,7 +424,7 @@ impl Lock {
         names
     }
 
-    /// The facade this lock aliases, when it is an alias's.
+    /// Returns the module named by an `alias-of` record, if present.
     pub fn alias_of(&self) -> Option<&str> {
         self.lines.iter().find_map(|line| match line {
             Line::AliasOf { target } => Some(target.as_str()),
@@ -408,19 +432,23 @@ impl Lock {
         })
     }
 
-    /// Every way the records fail to describe one coherent surface: a name
-    /// used for two sorts of type, a kind cast by two nodes, an enum variant
-    /// declared twice or over an undeclared node, a value-enum variant
-    /// declared twice, a `derive` on something other than a value enum, an
-    /// accessor declared twice or on something other than a node, or a shape
-    /// naming an undeclared type; an `alias-of` line beside any other; or
-    /// some accessors with a delegate (a facade's lock) and some without (the
-    /// union's).
+    /// Reports conflicts and missing declarations in this lock. An empty
+    /// list means the records satisfy all the following rules.
+    ///
+    /// - An alias has exactly one record.
+    /// - Node types, dispatch enums and value enums have distinct names.
+    ///   Each syntax kind belongs to at most one node type.
+    /// - Each enum declares each variant once. Dispatch variants must
+    ///   refer to declared node types. Only value enums can list derives.
+    /// - Each accessor belongs to a declared node type and has a unique
+    ///   name on that type. Either every accessor has a delegate or none do.
+    /// - The lock must declare each node type and enum used in an
+    ///   accessor's return type or a variant's fields.
     pub fn check(&self) -> Vec<String> {
         let names = self.names();
         let mut errors = Vec::new();
         if self.alias_of().is_some() && self.lines.len() > 1 {
-            errors.push("an `alias-of` lock has no other line".to_string());
+            errors.push("`alias-of` must be the only record in the lock".to_string());
         }
         let delegated: BTreeSet<bool> = self
             .lines
@@ -431,7 +459,9 @@ impl Lock {
             })
             .collect();
         if delegated.len() > 1 {
-            errors.push("some accessors have a delegate and some do not".to_string());
+            errors.push(
+                "either all accessors must specify a delegate or none of them can".to_string(),
+            );
         }
         for (a, b, set_a, set_b) in [
             ("node", "dispatch enum", &names.nodes, &names.enums),
@@ -459,7 +489,9 @@ impl Lock {
                 Line::AliasOf { .. } => {}
                 Line::Node { node, kind } => {
                     if let Some(other) = kind_owner.insert(kind, node) {
-                        errors.push(format!("`{kind}` is cast by both `{other}` and `{node}`"));
+                        errors.push(format!(
+                            "both `{other}` and `{node}` accept syntax kind `{kind}`"
+                        ));
                     }
                 }
                 Line::Enum {
@@ -471,7 +503,9 @@ impl Lock {
                         errors.push(format!("`{name}::{variant}` is declared twice"));
                     }
                     if !names.nodes.contains(node) {
-                        errors.push(format!("`{name}::{variant}` holds `{node}`, not a node"));
+                        errors.push(format!(
+                            "`{name}::{variant}` refers to undeclared node type `{node}`"
+                        ));
                     }
                 }
                 Line::Value {
@@ -488,7 +522,7 @@ impl Lock {
                 }
                 Line::Derive { name, trait_ } => {
                     if !names.values.contains(name) {
-                        errors.push(format!("`{name}` derives `{trait_}` but is no value enum"));
+                        errors.push(format!("`{name}` derives `{trait_}`, but only value enums may have `derive` records"));
                     }
                 }
                 Line::Accessor {
@@ -498,7 +532,9 @@ impl Lock {
                         errors.push(format!("accessor `{owner}::{name}` is declared twice"));
                     }
                     if !names.nodes.contains(owner) {
-                        errors.push(format!("accessor `{owner}::{name}` is not on a node"));
+                        errors.push(format!(
+                            "accessor `{owner}::{name}` requires a node type named `{owner}`"
+                        ));
                     }
                     resolve(shape, format!("accessor `{owner}::{name}`"), &mut errors);
                 }
@@ -576,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_round_trips_through_its_text() {
+    fn parsing_and_rendering_preserve_the_lock_and_its_text() {
         let lock = sample();
         assert!(lock.check().is_empty(), "{:#?}", lock.check());
         let text = render("test", &lock);
@@ -585,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_out_of_order_or_repeated_is_refused() {
+    fn parse_rejects_duplicate_and_out_of_order_records() {
         let text = render("test", &sample());
         let records: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
         let mut swapped = records.clone();
@@ -597,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_record_is_refused() {
+    fn parse_rejects_malformed_records() {
         for text in [
             "node\tAppExpr",
             "node\tAppExpr\tapp_expr",
@@ -615,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn an_incoherent_lock_is_reported() {
+    fn check_reports_multiple_conflicts_and_missing_types_together() {
         let s = String::from;
         let mut lock = sample();
         lock.lines.insert(Line::Node {
@@ -639,9 +675,9 @@ mod tests {
         });
         let errors = lock.check().join("\n");
         for needle in [
-            "`APP_EXPR` is cast by both",
+            "both `AppExpr` and `OtherExpr` accept syntax kind `APP_EXPR`",
             "`Expr::App` is declared twice",
-            "accessor `Expr::x` is not on a node",
+            "accessor `Expr::x` requires a node type named `Expr`",
             "names an undeclared type",
             "`Expr` derives `Copy`",
         ] {
