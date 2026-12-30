@@ -2228,6 +2228,50 @@ impl Workspace {
         }
     }
 
+    /// Which settings should we use to parse `file` when we search the symbols of
+    /// `projects`? A project may link to a file from another directory, so there is
+    /// one entry for each project that definitely compiles the file. If there are
+    /// none, use the file's ordinary settings ([`Self::file_symbols`] and
+    /// [`Self::lang_version_for`]).
+    ///
+    /// Suppose we don't know the full list of files that one of `projects` compiles,
+    /// and the file doesn't belong to a project of its own. The project might link to
+    /// the file, so the only `#if` symbol we can rely on is `COMPILED`. This doesn't
+    /// apply to a script, which is standalone unless we know that a project compiles it.
+    pub fn symbol_search_settings(
+        &mut self,
+        file: &Path,
+        projects: &[PathBuf],
+    ) -> Vec<(FileSymbols, LanguageVersion)> {
+        let mut settings = Vec::new();
+        let mut might_be_linked = false;
+        let owner = self.owning_project(file);
+        let owned = owner.map(|owner| self.membership(&owner, file));
+        if !matches!(owned, Some(Membership::Member)) {
+            for project in projects {
+                match self.membership(project, file) {
+                    Membership::Member => settings.push((
+                        self.file_symbols_for_project(project),
+                        self.lang_version_for_project(project),
+                    )),
+                    Membership::Unknown => might_be_linked = true,
+                    Membership::NotMember => {}
+                }
+            }
+        }
+        if settings.is_empty() {
+            let mut symbols = self.file_symbols(file);
+            // If the file is in the directory of a project that might compile it,
+            // assume that it belongs to that project.
+            let might_be_owned = matches!(owned, Some(Membership::Unknown));
+            if might_be_linked && !might_be_owned && !is_script_path(file) {
+                symbols.decided = DecidedSymbols::Only(implicit_symbols(false));
+            }
+            settings.push((symbols, self.lang_version_for(file)));
+        }
+        settings
+    }
+
     /// The project whose settings govern `file` given that `linking_project`
     /// enumerates it: `Some(linking_project)` exactly when no ancestor project
     /// conclusively owns `file` **and** `linking_project`'s membership verdict
