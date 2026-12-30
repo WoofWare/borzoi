@@ -5,7 +5,7 @@
 //! must draw from *identical* populations or neither number can be compared to
 //! the other, so the extraction lives here rather than in either of them.
 
-use borzoi_msbuild::observed::host_fs::HostPath;
+use borzoi_msbuild::observed::host_fs;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -56,11 +56,17 @@ pub fn sdk_dir() -> PathBuf {
         .map(PathBuf::from)
         .expect("DOTNET_ROOT is not set; run under nix develop");
     let sdk = root.join("sdk");
-    let mut versions: Vec<PathBuf> = borzoi_msbuild::observed::host_fs::read_dir(&sdk)
+    let mut versions: Vec<PathBuf> = host_fs::read_dir(&sdk)
         .unwrap_or_else(|e| panic!("read {}: {e}", sdk.display()))
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.host_is_dir())
+        .map(|e| {
+            e.unwrap_or_else(|e| panic!("entry under {}: {e}", sdk.display()))
+                .path()
+        })
+        .filter(|p| {
+            host_fs::metadata(p)
+                .unwrap_or_else(|e| panic!("stat {}: {e}", p.display()))
+                .is_dir()
+        })
         .collect();
     versions.sort();
     versions
@@ -69,16 +75,15 @@ pub fn sdk_dir() -> PathBuf {
 }
 
 fn walk_msbuild_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = borzoi_msbuild::observed::host_fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.filter_map(Result::ok) {
+    let entries = host_fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("entry under {}: {e}", dir.display()));
         let path = entry.path();
-        // `file_type` (not `metadata`) so a symlinked directory isn't
-        // followed into a cycle.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+        // Only regular files and directories belong to the corpus. Following
+        // links inside the selected SDK can take the walk outside it or cycle.
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|e| panic!("file type of {}: {e}", path.display()));
         if kind.is_dir() {
             walk_msbuild_files(&path, out);
         } else if kind.is_file() {
@@ -126,7 +131,7 @@ fn dollar_extent(bytes: &[u8], start: usize) -> Option<usize> {
 /// Every top-level `$(…)` in `text` that *calls something* — a property
 /// function (`::`) or an instance member (`.Foo(`). A bare `$(Name)` reference
 /// has no evaluator surface worth censusing (it is a map lookup).
-pub fn extract_call_expressions(text: &str, out: &mut BTreeSet<String>) {
+fn extract_call_expressions(text: &str, out: &mut BTreeSet<String>) {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     while i + 1 < bytes.len() {
@@ -169,10 +174,7 @@ pub fn msbuild_files(dir: &Path) -> Vec<PathBuf> {
 /// Parsed rather than scraped: the XML layer unescapes `&gt;`/`&amp;` before
 /// MSBuild ever sees the condition text, so a raw scan would census a string
 /// the evaluator is never handed.
-pub fn extract_conditions(text: &str, out: &mut BTreeSet<String>) {
-    let Ok(doc) = borzoi_msbuild::document::parse(text) else {
-        return;
-    };
+fn extract_conditions(doc: &roxmltree::Document<'_>, out: &mut BTreeSet<String>) {
     for node in doc.descendants() {
         if let Some(cond) = borzoi_msbuild::document::attribute(node, "Condition")
             && !cond.contains("@(")
@@ -181,4 +183,27 @@ pub fn extract_conditions(text: &str, out: &mut BTreeSet<String>) {
             out.insert(cond.to_string());
         }
     }
+}
+
+pub fn read_sdk_file(file: &Path) -> String {
+    host_fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()))
+}
+
+pub fn parse_sdk_file<'a>(file: &Path, text: &'a str) -> roxmltree::Document<'a> {
+    borzoi_msbuild::document::parse(text)
+        .unwrap_or_else(|e| panic!("parse {}: {e}", file.display()))
+}
+
+/// The census and decline attribution grade the same two sets. Every
+/// selected file must contribute to both scans, even one with no calls.
+pub fn sdk_expressions(files: &[PathBuf]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut expressions = BTreeSet::new();
+    let mut conditions = BTreeSet::new();
+    for file in files {
+        let text = read_sdk_file(file);
+        let doc = parse_sdk_file(file, &text);
+        extract_call_expressions(&text, &mut expressions);
+        extract_conditions(&doc, &mut conditions);
+    }
+    (expressions, conditions)
 }

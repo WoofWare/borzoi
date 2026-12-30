@@ -490,7 +490,8 @@ read_request() {
     length=${header#Content-Length: }
     length=${length%?}
     IFS= read -r blank || exit 1
-    dd bs=1 count="$length" of=/dev/null 2>/dev/null
+    if [ -n "$1" ]; then sleep "$1"; fi
+    head -c "$length" >/dev/null || exit 1
 }
 
 sleep 1
@@ -512,18 +513,60 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
     }
 
     #[cfg(unix)]
+    fn assert_prompt_timeout(elapsed: Duration, timeout: Duration) {
+        assert!(
+            elapsed >= timeout && elapsed < timeout + Duration::from_millis(350),
+            "request with budget {timeout:?} took {elapsed:?}"
+        );
+    }
+
+    /// A large body keeps the write blocked until the fake drains its pipe.
+    /// Both delays fit individually, but their sum exceeds one request budget.
+    #[cfg(unix)]
+    #[test]
+    fn write_and_response_share_one_deadline() {
+        let timeout = Duration::from_millis(1500);
+        for (write, read) in [(1, 0), (0, 1), (1, 1)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = format!(
+                r#"
+read_request {write}
+touch "$0.consumed"
+sleep {read}
+body='{{"jsonrpc":"2.0","id":2,"result":null}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${{#body}}" "$body"
+"#
+            );
+            let mut handle = start_fake_sidecar(&tmp, &script, timeout);
+            let body = "x".repeat(1 << 20);
+            let started = Instant::now();
+            let result = handle.request::<_, ()>("probe", body);
+            let elapsed = started.elapsed();
+            assert!(tmp.path().join("fake-sidecar.sh.consumed").host_exists());
+            if write + read == 2 {
+                assert!(matches!(result, Err(SidecarError::RequestTimedOut { .. })));
+                assert_prompt_timeout(elapsed, timeout);
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn build_metadata_is_bounded_when_the_sidecar_stops_answering() {
         let tmp = tempfile::tempdir().unwrap();
         let timeout = Duration::from_millis(100);
         let mut handle = start_fake_sidecar(&tmp, "read_request\nsleep 1", timeout);
 
+        let started = Instant::now();
         let result = handle.build_metadata(
             &tmp.path().join("Slow.csproj"),
             "Debug",
             "net10.0",
             &BTreeMap::new(),
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })
@@ -542,12 +585,14 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
         let huge_path = PathBuf::from("x".repeat(1 << 20));
         let project_tfms = BTreeMap::from([(huge_path, "net10.0".to_string())]);
 
+        let started = Instant::now();
         let result = handle.build_metadata(
             &tmp.path().join("Slow.csproj"),
             "Debug",
             "net10.0",
             &project_tfms,
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })
@@ -563,6 +608,7 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
         std::fs::write(&script, "sleep 1\n").unwrap();
         let timeout = Duration::from_millis(100);
 
+        let started = Instant::now();
         let result = start_sidecar_with_timeouts(
             Path::new("sh"),
             &script,
@@ -571,6 +617,7 @@ printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
             timeout,
             timeout,
         );
+        assert_prompt_timeout(started.elapsed(), timeout);
         assert!(matches!(
             result,
             Err(SidecarError::RequestTimedOut { method, after })

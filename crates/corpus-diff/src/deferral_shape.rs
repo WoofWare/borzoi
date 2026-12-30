@@ -1,53 +1,37 @@
-//! What a deferral **no guard accounted for** is waiting on, read off the
-//! syntax around it and what the resolver recorded beside it.
+//! Explain why Borzoi couldn't resolve a name that F# Compiler Service (FCS)
+//! reported in a project.
 //!
-//! A [`DeclineSite`] names the precedence-ladder guard
-//! that declined a name, and sema records one only where a guard actually spoke
-//! ([`ResolvedFile::decline_site`]). Most deferrals on real projects are not
-//! that: they are names the resolver has **no model for at all** — a generic
-//! parameter, a record field label, the member tail of `x.Length` — and no
-//! guard is involved, so there is no site to record. Inventing one inside the
-//! resolver would mean adding a recording to every place it *does not* look,
-//! which is exactly the set nothing enumerates.
+//! A guard is a check that stops the resolver from choosing a definition it
+//! can't be sure of. Sometimes Borzoi records which guard stopped it. Other
+//! times it skips the name entirely. For example, in `s.Length` the resolver
+//! may know which `s` this is but need type inference to identify `Length`.
 //!
-//! So this is a classification by **what the resolver lacks**, decided where
-//! the facts are: the oracle record's span, the syntax tree around its last
-//! byte, and the resolutions sema recorded on the path it sits in. Each
-//! [`DeferralShape`] names one missing model and says why no resolution exists
-//! there; fixing a shape means building that model. A record that fits none is
-//! left *unexplained* — that residue, not the shaped count, is the number the
-//! census exists to drive down.
-//!
-//! The classification never reads what the oracle *says the symbol is*. That
-//! would be a histogram by symptom: "FCS calls it a field" does not say whether
-//! the resolver lacked a field model or a guard declined a field. Every test
-//! here is on our own syntax and our own recorded answers, so a shape stays
-//! true when the oracle's vocabulary changes, and moves when the resolver does.
+//! Call [`DeferralCause::of`] with the range FCS reported. If no guard is
+//! recorded, the result describes a recognisable case like
+//! [`MemberAccessOnValue`](DeferralShape::MemberAccessOnValue), or leaves
+//! the deferral [unexplained](DeferralCause::Unexplained). The classification
+//! uses Borzoi's syntax and resolutions. Knowing that FCS found a field, for
+//! example, wouldn't tell us why Borzoi missed it.
 
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{DeclineSite, Resolution, ResolvedFile};
 
-/// What a deferral is attributed to: a guard that declined, a model the
-/// resolver lacks, or neither.
-///
-/// One value rather than two options, because a deferral the resolver's guard
-/// accounted for is never also classified by shape — the guard's site is the
-/// specific claim, and a shape is only consulted where there is none.
+/// What we know about a name that Borzoi didn't resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeferralCause {
-    /// A guard declined, and recorded itself at the record's range
-    /// ([`ResolvedFile::decline_site`]).
+    /// The resolver recorded [which guard stopped it](ResolvedFile::decline_site).
     Guard(DeclineSite),
-    /// No guard spoke; the resolver has no model for what sits here.
+    /// No guard was recorded, but the syntax suggests why the name didn't resolve.
     Shape(DeferralShape),
-    /// Neither: the census cannot say why this record deferred.
+    /// We found no explanation for this deferral.
     Unexplained,
 }
 
 impl DeferralCause {
-    /// The cause of the deferral at oracle record `record`: the guard's site
-    /// when one recorded itself there, else the shape, else unexplained.
+    /// Explain a deferral at the range `record` reported by FCS. Pass
+    /// the syntax tree and resolution results for the same file. A guard
+    /// recorded at this range takes precedence over a [`DeferralShape`].
     pub fn of(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> DeferralCause {
         match rf.decline_site(record) {
             Some(site) => DeferralCause::Guard(site),
@@ -59,85 +43,65 @@ impl DeferralCause {
     }
 }
 
-/// Why no resolution exists at a deferral no guard recorded itself for: the
-/// model the resolver lacks there. Closed, and iterated whole by the census
-/// ([`Self::ALL`]) so a shape that did not occur still reports a zero.
+/// A use of a name that the resolver can't handle on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeferralShape {
-    /// The record sits in a **signature file**. Sema folds a `.fsi` into an
-    /// inert slot carrying its screen and exported surface, and records no
-    /// resolution of its own inside it.
+    /// A name in a signature file (`.fsi`). Borzoi uses the signature to
+    /// limit what the file exports, but records no resolutions inside it.
     SignatureFile,
-    /// The record sits inside an **object expression** the resolver declines
-    /// to walk: the value-binding form's bindings (`{ new T() with X = e }`),
-    /// or, in recovered input, one whose base call takes an alias (`{ new B()
-    /// as b with … }`, which FCS rejects). Other object expressions' members
-    /// are walked.
+    /// A binding in an object expression such as `{ new T() with X = e }`.
+    /// Also covers the body if the parser recovered an alias for the base
+    /// call (`{ new B() as b with … }`), which FCS rejects.
     ObjectExpressionBody,
-    /// The record sits in an **attribute's arguments** (`[<A(Flags.X)>]`,
-    /// `[<A(Name = v)>]`). Only the attribute's type name is resolved.
+    /// An argument such as `Flags.X` in `[<A(Flags.X)>]`. The resolver
+    /// looks up the attribute's type name `A` and skips its arguments.
     AttributeArgument,
-    /// A type in a **member signature** the resolver does not walk: an SRTP
-    /// member constraint's (`when ^T : (static member Zero : ^T)`). Abstract
-    /// slots' and `val` fields' types are walked.
+    /// A type inside a member constraint such as
+    /// `when ^T : (static member Zero : ^T)`. The resolver skips these
+    /// signatures but visits the types of abstract members and `val` fields.
     MemberSignature,
-    /// A **generic type parameter** (`'a`, `^T`) the resolver left
-    /// unanswered. It binds a parameter only to an explicit `<'a>` declaration
-    /// of an enclosing type, member or `let` in scope; an implicitly declared
-    /// one (`(x : 'a)` with no `<'a>`) and a constraint's subject (`when 'a :
-    /// equality`) are not modelled.
+    /// A generic type parameter such as `'a` or `^T`. The resolver can
+    /// find an explicit `<'a>` on an enclosing type, member or `let`. It
+    /// skips implicit parameters and the `'a` in `when 'a : equality`.
     TypeParameter,
-    /// A **unit-of-measure** name (`1<pos>`). Measures are not resolved.
+    /// A unit of measure such as `pos` in `1<pos>`.
     Measure,
-    /// A segment of a `namespace`, `module` or `open` **declaration path**, or a
-    /// module abbreviation's target. Namespaces and modules are not resolution
-    /// targets.
+    /// Part of the path in a `namespace`, `module` or `open` declaration,
+    /// or the target of a module abbreviation.
     DeclarationPath,
-    /// The name a **member definition** defines or overrides (`member
-    /// this.Apply`, `override _.ToString`, `interface I with member …`). FCS
-    /// reports the slot it implements; the resolver does not model slots.
+    /// A member name such as `ToString` in `override _.ToString() = …`.
+    /// FCS can identify which member this implements or overrides.
     MemberDefinitionName,
-    /// A **field label**: a record field in `{ F = … }` / `{ r with F = … }` /
-    /// `{ F = p }`, or a union field named in `Case (field = p)`. Labels are
-    /// not resolved.
+    /// A field name in a record expression, update or pattern, such as
+    /// `F` in `{ r with F = 1 }`. Also covers `field` in `Case (field = p)`.
     FieldLabel,
-    /// The name of a **named argument** (`M (Name = v)`, an attribute's
-    /// `Name = v`): the resolver deliberately leaves an argument that may be
-    /// named unrecorded, since it cannot tell a setter from an equality test.
+    /// A possible argument name, such as `Name` in `M (Name = v)`. The
+    /// resolver can't tell whether the caller is setting a property or
+    /// testing two values for equality.
     NamedArgument,
-    /// A **symbolic operator** (`&&`, `|>`, `::`, `..`, `&`) no guard declined.
-    /// The resolver has no operator model: an operator token that is not an
-    /// identifier is never looked up, and one that is found no scope entry to
-    /// commit.
+    /// A symbolic operator such as `&&`, `|>`, `::`, `..` or `&`.
     Operator,
-    /// A **qualifier** — a segment of a dotted path before the one the record
-    /// names, reached without a value on its left (`List` in `List.map`,
-    /// `Color` in `Color.Red`). The resolver defers every qualifier segment,
-    /// even when the whole path resolves: it has no module-, namespace- or
-    /// type-as-definition model.
+    /// A name that qualifies another, such as `List` in `List.map`.
+    /// The resolver can find `List.map` without resolving `List` separately.
     Qualifier,
-    /// A member or field reached through a **value**: some prefix of the path
-    /// resolved to a local, a module-level value or a referenced static member,
-    /// and the record lies past it (`s.Length`, `state.Nodes.Count`). Which
-    /// member that is depends on the receiver's type, which is inference's
-    /// question, not name resolution's.
+    /// A member or field accessed through a value. For example, finding
+    /// `s` in `s.Length` still leaves the question of which `Length` to use.
+    /// That depends on the type of `s`.
     MemberAccessOnValue,
-    /// A member reached through a receiver that is not a name path at all
-    /// (`f().ToString`, `(x : T).Field`). As [`Self::MemberAccessOnValue`], it
-    /// needs the receiver's type.
+    /// A member or field accessed through an expression such as `f()` in
+    /// `f().ToString`. Here too the resolver needs the expression's type.
     MemberAccessOnExpression,
-    /// An **indexer** (`xs.[i]`): the `Item` property of the receiver's type.
+    /// An indexer such as `xs.[i]`, which accesses the `Item` property.
     Indexer,
-    /// A member of a referenced-assembly **type** the head resolved to, which
-    /// the resolver left unselected (`Path.Combine`, `String.Join`): an
-    /// overloaded method, an instance member named through its type, or one the
-    /// projection does not carry.
+    /// A member of a type in a referenced assembly. For example, in
+    /// `Path.Combine` the resolver may find `Path` but be unable to choose
+    /// an overload of `Combine`. This also covers instance members accessed
+    /// through a type and members missing from Borzoi's view of the assembly.
     AssemblyTypeMember,
 }
 
 impl DeferralShape {
-    /// Every variant, for a census that must emit a count per shape including
-    /// the zeros.
+    /// All categories, including those the current run should report as zero.
     pub const ALL: &'static [DeferralShape] = &[
         DeferralShape::SignatureFile,
         DeferralShape::ObjectExpressionBody,
@@ -157,8 +121,7 @@ impl DeferralShape {
         DeferralShape::AssemblyTypeMember,
     ];
 
-    /// A stable snake-case label: a census key must mean the same thing in
-    /// every run of a series.
+    /// The stable key used to count this category across runs.
     pub fn label(self) -> &'static str {
         match self {
             DeferralShape::SignatureFile => "signature_file",
@@ -181,11 +144,9 @@ impl DeferralShape {
     }
 }
 
-/// The shape of the deferral at oracle record `record` in the file rooted at
-/// `root`, or `None` where none of the models above is what is missing.
-///
-/// Read at the record's **last byte**, the byte the comparator probes
-/// (`served_answer`): that is the token the record names.
+/// Classify a deferral by the syntax and resolutions around the range that FCS
+/// reported. Returns `None` for a case we don't recognise. Use [`DeferralCause::of`]
+/// to check for a recorded guard first.
 pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Option<DeferralShape> {
     if root.kind() == SyntaxKind::SIG_FILE {
         return Some(DeferralShape::SignatureFile);
@@ -193,9 +154,11 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
     if record.is_empty() {
         return None;
     }
+    // Probe the final byte, just as served_answer does. A range can
+    // cover a whole path even when the use names only its last segment.
     let probe = record.end() - TextSize::from(1);
     let token = root.token_at_offset(probe).right_biased()?;
-    if let Some(region) = unwalked_region(&token) {
+    if let Some(region) = skipped_construct(&token) {
         return Some(region);
     }
     let parent = token.parent()?;
@@ -238,10 +201,9 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
     let (Some(head), Some(last)) = (segments.first(), segments.last()) else {
         return None;
     };
-    // The rightmost committed answer on the path that ends before the record
-    // does: the receiver the record is a member of. The resolver keys a whole
-    // path's answer by the prefix it spans and an assembly type's by its own
-    // segment, so both are asked, the longer first.
+    // Look for the longest resolved prefix before this member. The
+    // resolver can record a whole path or just the segment that names
+    // a type in a referenced assembly. Try both at each dot.
     let receiver = segments
         .iter()
         .rev()
@@ -266,8 +228,8 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
             return Some(DeferralShape::MemberAccessOnValue);
         }
         Some(Resolution::Entity(_)) => return Some(DeferralShape::AssemblyTypeMember),
-        // An earlier file's type is recorded only at a single-segment type
-        // name, never a receiver: it shapes nothing here.
+        // The resolver records a type from an earlier file only when
+        // it stands alone, so we can't use it as a receiver here.
         Some(
             Resolution::EarlierFileType { .. } | Resolution::Deferred(_) | Resolution::Unresolved,
         )
@@ -279,14 +241,14 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
     None
 }
 
-/// A record whose last token is not on a dotted path.
+/// Classify a name outside a dotted path.
 fn single_name_shape(
     rf: &ResolvedFile,
     token: &SyntaxToken,
     parent: &SyntaxNode,
 ) -> Option<DeferralShape> {
-    // The resolver leaves a maybe-named argument's label unrecorded; one it
-    // read as an equality operand is recorded, and is not this shape.
+    // If the resolver recorded the left operand, it interpreted the
+    // expression as an equality test. Rule out that case first.
     if parent.kind() == SyntaxKind::IDENT_EXPR
         && rf.committed_resolution_at(token.text_range()).is_none()
         && is_named_argument_name(parent)
@@ -296,16 +258,8 @@ fn single_name_shape(
     None
 }
 
-/// The innermost syntax region around `token` that the resolver does not walk
-/// at all, if there is one:
-///
-/// - an `OBJ_EXPR` whose base call takes an alias, all but the `NEW_EXPR`
-///   carrying the object type and constructor argument; and any `OBJ_EXPR`'s
-///   value bindings;
-/// - an `ATTRIBUTE`'s arguments — every child but the attribute's own type
-///   name, which is;
-/// - a member signature (an SRTP member constraint's), whose types are not.
-fn unwalked_region(token: &SyntaxToken) -> Option<DeferralShape> {
+/// Find the innermost construct whose contents the resolver skips.
+fn skipped_construct(token: &SyntaxToken) -> Option<DeferralShape> {
     let mut child: Option<SyntaxNode> = None;
     for node in token.parent_ancestors() {
         let child_kind = child.as_ref().map(SyntaxNode::kind);
@@ -338,8 +292,8 @@ fn unwalked_region(token: &SyntaxToken) -> Option<DeferralShape> {
     None
 }
 
-/// A symbolic operator token: anything that is not an identifier, or an
-/// identifier spelled with operator characters (`&&`, `|>`).
+/// Does this token represent an operator, including one such as `|>`
+/// that the lexer treats as an identifier?
 fn is_operator(token: &SyntaxToken) -> bool {
     match token.kind() {
         SyntaxKind::IDENT_TOK => token
@@ -358,8 +312,8 @@ fn is_operator(token: &SyntaxToken) -> bool {
     }
 }
 
-/// Whether `pat` (a `LONG_IDENT_PAT`) is the head pattern of a member
-/// definition's binding — the `this.Apply` of `member this.Apply x = …`.
+/// Is `pat` the member name in a definition, such as `this.Apply` in
+/// `member this.Apply x = …`?
 fn is_member_head(pat: &SyntaxNode) -> bool {
     let Some(binding) = pat.parent() else {
         return false;
@@ -379,8 +333,8 @@ fn is_member_head(pat: &SyntaxNode) -> bool {
     })
 }
 
-/// Whether `ident_expr` is the left operand of an `=` that is itself an
-/// argument of a call or attribute: `Name` in `M (Name = v)` or
+/// Could this be a named argument? Look for the name on the left
+/// of `=` in a call such as `M (Name = v)` or an attribute such as
 /// `[<A(Name = v)>]`.
 fn is_named_argument_name(ident_expr: &SyntaxNode) -> bool {
     let Some(infix) = ident_expr.parent() else {
@@ -429,8 +383,8 @@ mod tests {
     use borzoi_cst::syntax::{AstNode, ImplFile};
     use borzoi_sema::{AssemblyEnv, ProjectItems, SyntaxRecovery, resolve_file};
 
-    /// One project file the rows below share: every shape has a use site in
-    /// it, and nothing in it needs a referenced assembly but `Demo.Widget`.
+    /// F# examples for the cases in [`ROWS`]. Only `Demo.Widget` needs
+    /// a referenced assembly.
     const FIXTURE: &str = "\
 module Fixture
 
@@ -479,7 +433,7 @@ let i = arr.[0]
 let p = g () |> f
 ";
 
-    /// The env the fixture's one assembly-rooted path reaches into.
+    /// Supply the referenced type used in the fixture.
     fn env() -> AssemblyEnv {
         AssemblyEnv::from_entities(vec![crate::tests::fixture_entity(
             "Widget",
@@ -489,8 +443,8 @@ let p = g () |> f
         )])
     }
 
-    /// The byte range of `record` inside the one occurrence of `context` in
-    /// `src`: the context pins the site, the record is the span FCS reports.
+    /// Find the byte range FCS would report for `record` within the
+    /// unique occurrence of `context` in `src`.
     fn range_in(src: &str, context: &str, record: &str) -> TextRange {
         let mut at = src.match_indices(context);
         let (start, _) = at
@@ -507,10 +461,9 @@ let p = g () |> f
         )
     }
 
-    /// Every row is an oracle-shaped record — the span FCS would report — at
-    /// which the LSP serves no claim, with the cause the census must give it.
-    /// A row is checked to be a real deferral first, so a resolver change that
-    /// starts answering one makes the row fail rather than pass vacuously.
+    /// Each example identifies a source fragment, a range within it and
+    /// the category we expect. First check that Borzoi still defers there
+    /// so an improvement in resolution forces us to update the example.
     const ROWS: &[(&str, &str, DeferralShape)] = &[
         ("module Fixture", "Fixture", DeferralShape::DeclarationPath),
         ("open Inner", "Inner", DeferralShape::DeclarationPath),
@@ -594,8 +547,7 @@ let p = g () |> f
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// The rows above are the obligation, so every shape must have one: a
-    /// shape no row reaches is a classification nothing checks.
+    /// Every category needs a test case.
     #[test]
     fn every_shape_has_a_row() {
         let missing: Vec<_> = DeferralShape::ALL
@@ -607,8 +559,8 @@ let p = g () |> f
         assert!(missing.is_empty(), "shapes with no row: {missing:?}");
     }
 
-    /// A signature file is classified whole: sema records nothing inside one,
-    /// whatever the syntax there.
+    /// Every use in a signature file belongs to the same category,
+    /// regardless of its syntax.
     #[test]
     fn everything_in_a_signature_file_is_its_shape() {
         let sig = parse_sig("module Fixture\nval f : int -> int\n");

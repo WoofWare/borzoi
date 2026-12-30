@@ -184,14 +184,20 @@ proptest! {
 /// Every one- and two-piece source, under every symbol set, at the default
 /// language version, as an implementation.
 #[test]
-fn every_pair_of_pieces_agrees() {
+fn every_singleton_and_pair_of_pieces_agrees() {
     let mut reached = Reached::default();
-    for a in PIECES {
-        for b in PIECES {
-            for bits in 0..4 {
+    for bits in 0..4 {
+        let (mut singletons, mut pairs) = (0, 0);
+        for a in PIECES {
+            check(&[a], bits, 3, false, &mut reached).unwrap();
+            singletons += 1;
+            for b in PIECES {
                 check(&[a, b], bits, 3, false, &mut reached).unwrap();
+                pairs += 1;
             }
         }
+        assert_eq!(singletons, PIECES.len(), "symbol bits {bits}");
+        assert_eq!(pairs, PIECES.len().pow(2), "symbol bits {bits}");
     }
 }
 

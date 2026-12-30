@@ -1231,155 +1231,160 @@ mod tests {
         (0u32..5, 0u32..10, 0u32..50).prop_map(|(a, b, c)| format!("{a}.{b}.{c}"))
     }
 
-    fn arb_compile_key(idx: usize, with_placeholder: bool) -> String {
-        if with_placeholder {
-            "lib/net8.0/_._".to_string()
-        } else {
-            format!("lib/net8.0/A{idx}.dll")
-        }
-    }
+    const FRAMEWORKS: [(&str, &str); 3] = [
+        ("net8.0", "net8.0"),
+        (".NETStandard,Version=v2.0", "netstandard2.0"),
+        (".NETCoreApp,Version=v3.1", "netcoreapp3.1"),
+    ];
 
-    fn arb_package_entry(
-        idx: usize,
-    ) -> impl Strategy<Value = (String, RawTargetEntry, RawLibrary)> {
+    /// Build the expected references from the generator choices, before
+    /// converting those choices to the raw assets-file representation.
+    fn arb_assets(tfm_count: usize) -> impl Strategy<Value = (RawAssets, Vec<Reference>)> {
+        let packages =
+            proptest::collection::vec((arb_id(), arb_version(), 0..4usize, any::<bool>()), 2..5);
+        let projects = proptest::collection::vec((arb_id(), arb_version()), FRAMEWORKS.len());
+        let frameworks = proptest::collection::vec(arb_id(), 1..4);
         (
-            arb_id(),
-            arb_version(),
-            0usize..4,
-            proptest::bool::weighted(0.3),
+            packages,
+            projects,
+            frameworks,
+            0..FRAMEWORKS.len(),
+            any::<bool>(),
         )
-            .prop_map(move |(name, version, n_dlls, include_placeholder)| {
-                let name_version = format!("{name}{idx}/{version}");
-                let mut compile = BTreeMap::new();
-                for d in 0..n_dlls {
-                    compile.insert(
-                        arb_compile_key(d, false),
-                        serde_json::Value::Object(Default::default()),
+            .prop_map(move |(pkgs, projs, fws, offset, reverse)| {
+                let mut package_folders =
+                    vec![PathBuf::from("/primary/"), PathBuf::from("/fallback/")];
+                if reverse {
+                    package_folders.reverse();
+                }
+                let mut expected = Vec::new();
+                let mut libraries = BTreeMap::new();
+                let mut target = BTreeMap::new();
+                for (i, (name, version, count, placeholder)) in pkgs.into_iter().enumerate() {
+                    let key = format!("Pkg{i}{name}/{version}");
+                    let path = key.to_lowercase();
+                    let mut compile = BTreeMap::new();
+                    // Include multiple assets and a placeholder in every sample.
+                    for d in 0..if i == 0 { 2 } else { count } {
+                        let dll = format!("lib/net8.0/A{d}.dll");
+                        expected.push(Reference::PackageDll {
+                            candidates: package_folders
+                                .iter()
+                                .map(|folder| folder.join(&path).join(&dll))
+                                .collect(),
+                        });
+                        compile.insert(dll, serde_json::json!({}));
+                    }
+                    if i == 0 || placeholder {
+                        compile.insert("lib/net8.0/_._".into(), serde_json::json!({}));
+                    }
+                    target.insert(
+                        key.clone(),
+                        RawTargetEntry {
+                            kind: "package".into(),
+                            compile: Some(compile),
+                            framework: None,
+                            build: None,
+                        },
+                    );
+                    libraries.insert(
+                        key,
+                        RawLibrary {
+                            kind: "package".into(),
+                            path: Some(path),
+                            msbuild_project: None,
+                        },
                     );
                 }
-                if include_placeholder {
-                    compile.insert(
-                        arb_compile_key(0, true),
-                        serde_json::Value::Object(Default::default()),
+                for (i, (name, version)) in projs.into_iter().enumerate() {
+                    let (raw, short) = FRAMEWORKS[(i + offset) % FRAMEWORKS.len()];
+                    let key = format!("Proj{i}{name}/{version}");
+                    let path = format!("../{name}{i}/{name}{i}.fsproj");
+                    expected.push(Reference::ProjectRef {
+                        project_path: Path::new("/tmp").join(&path),
+                        tfm: short.to_string(),
+                        assembly_name: None,
+                    });
+                    target.insert(
+                        key.clone(),
+                        RawTargetEntry {
+                            kind: "project".into(),
+                            compile: None,
+                            framework: Some(raw.into()),
+                            build: None,
+                        },
+                    );
+                    libraries.insert(
+                        key,
+                        RawLibrary {
+                            kind: "project".into(),
+                            path: Some(path),
+                            msbuild_project: None,
+                        },
                     );
                 }
-                let entry = RawTargetEntry {
-                    kind: "package".to_string(),
-                    compile: Some(compile),
-                    framework: None,
-                    build: None,
-                };
-                let library = RawLibrary {
-                    kind: "package".to_string(),
-                    path: Some(format!("{}/{}", name.to_lowercase(), version)),
-                    msbuild_project: None,
-                };
-                (name_version, entry, library)
-            })
-    }
-
-    fn arb_project_entry(
-        idx: usize,
-    ) -> impl Strategy<Value = (String, RawTargetEntry, RawLibrary)> {
-        // Pick from a mix of short and long forms so the type_filter
-        // property exercises long→short conversion as well as straight
-        // pass-through. Picking deterministically per `idx` keeps each
-        // generated assets file stable (no proptest-state-dependence on
-        // tfm).
-        (arb_id(), arb_version()).prop_map(move |(name, version)| {
-            let name_version = format!("P{name}{idx}/{version}");
-            let framework = match idx % 3 {
-                0 => "net8.0",
-                1 => ".NETStandard,Version=v2.0",
-                _ => ".NETCoreApp,Version=v3.1",
-            };
-            let entry = RawTargetEntry {
-                kind: "project".to_string(),
-                compile: None,
-                framework: Some(framework.to_string()),
-                build: None,
-            };
-            let library = RawLibrary {
-                kind: "project".to_string(),
-                path: Some(format!("../{name}{idx}/{name}{idx}.fsproj")),
-                msbuild_project: None,
-            };
-            (name_version, entry, library)
-        })
-    }
-
-    /// Build a `RawAssets` with a given number of TFMs (`tfm_count`). When
-    /// `tfm_count == 1`, the target contains the generated packages and
-    /// project refs; for other counts, targets are empty (we only need
-    /// non-one counts to exercise the gate).
-    fn arb_assets(tfm_count: usize) -> impl Strategy<Value = RawAssets> {
-        let pkg_strat = proptest::collection::vec(arb_package_entry(0), 0..3);
-        let proj_strat = proptest::collection::vec(arb_project_entry(0), 0..2);
-        let fw_strat = proptest::collection::vec(arb_id(), 0..2);
-
-        (pkg_strat, proj_strat, fw_strat).prop_map(move |(pkgs, projs, fws)| {
-            let mut libraries = BTreeMap::new();
-            let mut target = BTreeMap::new();
-            for (i, (nv, entry, lib)) in pkgs.into_iter().enumerate() {
-                let nv = format!("Pkg{i}{nv}");
-                target.insert(nv.clone(), entry);
-                libraries.insert(nv, lib);
-            }
-            for (i, (nv, entry, lib)) in projs.into_iter().enumerate() {
-                let nv = format!("Proj{i}{nv}");
-                target.insert(nv.clone(), entry);
-                libraries.insert(nv, lib);
-            }
-
-            let mut framework_references = BTreeMap::new();
-            for (i, name) in fws.into_iter().enumerate() {
-                framework_references.insert(
-                    format!("Fw{i}{name}"),
-                    serde_json::Value::Object(Default::default()),
-                );
-            }
-
-            let mut targets = BTreeMap::new();
-            let mut frameworks = BTreeMap::new();
-            for i in 0..tfm_count {
-                let tfm = format!("net{}.0", 6 + i);
-                targets.insert(
-                    tfm.clone(),
-                    if i == 0 {
-                        target.clone()
-                    } else {
-                        BTreeMap::new()
+                target.insert(
+                    "Unknown/1.0.0".into(),
+                    RawTargetEntry {
+                        kind: "unknown".into(),
+                        compile: None,
+                        framework: None,
+                        build: None,
                     },
                 );
-                frameworks.insert(
-                    tfm,
-                    RawProjectFramework {
-                        framework_references: if i == 0 {
-                            framework_references.clone()
+                let mut framework_references = BTreeMap::new();
+                for (i, name) in fws.into_iter().enumerate() {
+                    let name = format!("Fw{i}{name}");
+                    expected.push(Reference::Framework {
+                        name: name.clone(),
+                        tfm: "net6.0".into(),
+                        package_ref_dir: None,
+                    });
+                    framework_references.insert(name, serde_json::json!({}));
+                }
+
+                let mut targets = BTreeMap::new();
+                let mut frameworks = BTreeMap::new();
+                for i in 0..tfm_count {
+                    let tfm = format!("net{}.0", 6 + i);
+                    targets.insert(
+                        tfm.clone(),
+                        if i == 0 {
+                            target.clone()
                         } else {
                             BTreeMap::new()
                         },
+                    );
+                    frameworks.insert(
+                        tfm,
+                        RawProjectFramework {
+                            framework_references: if i == 0 {
+                                framework_references.clone()
+                            } else {
+                                BTreeMap::new()
+                            },
+                        },
+                    );
+                }
+
+                (
+                    RawAssets {
+                        version: 3,
+                        targets,
+                        libraries,
+                        package_folders,
+                        project: RawProject { frameworks },
                     },
-                );
-            }
-
-            let package_folders = vec![PathBuf::from("/cache/")];
-
-            RawAssets {
-                version: 3,
-                targets,
-                libraries,
-                package_folders,
-                project: RawProject { frameworks },
-            }
-        })
+                    expected,
+                )
+            })
     }
 
     // ---- properties ----
 
     proptest! {
         #[test]
-        fn roundtrip(assets in arb_assets(1)) {
+        fn roundtrip((assets, _) in arb_assets(1)) {
             let serialised = serde_json::to_string(&assets).unwrap();
             let parsed: RawAssets = serde_json::from_str(&serialised).unwrap();
             prop_assert_eq!(parsed, assets);
@@ -1389,7 +1394,7 @@ mod tests {
         fn tfm_gate(
             input in (0usize..4).prop_flat_map(|n| arb_assets(n).prop_map(move |a| (n, a)))
         ) {
-            let (tfm_count, assets) = input;
+            let (tfm_count, (assets, _)) = input;
             let result = enumerate_one(&assets, Path::new("/tmp"));
             if tfm_count == 1 {
                 prop_assert!(result.is_ok(), "expected Ok for one TFM, got {:?}", result);
@@ -1404,93 +1409,26 @@ mod tests {
         }
 
         #[test]
-        fn package_paths_rooted_at_package_folder(assets in arb_assets(1)) {
+        fn all_references_match_the_generated_assets((assets, mut expected) in arb_assets(1)) {
             let refs = enumerate_one(&assets, Path::new("/tmp")).unwrap();
-            // Every candidate path on a `PackageDll` must be rooted at
-            // one of the configured packageFolders, in the same order.
-            for r in &refs {
-                if let Reference::PackageDll { candidates } = r {
-                    prop_assert_eq!(candidates.len(), assets.package_folders.len());
-                    for (cand, folder) in candidates.iter().zip(assets.package_folders.iter()) {
-                        prop_assert!(
-                            cand.starts_with(folder),
-                            "{} not under {}",
-                            cand.display(),
-                            folder.display()
-                        );
-                    }
+            let mut counts = [0; FRAMEWORKS.len()];
+            for reference in refs {
+                if let Reference::ProjectRef { tfm, .. } = &reference {
+                    let i = FRAMEWORKS.iter().position(|(_, short)| short == tfm).unwrap();
+                    counts[i] += 1;
                 }
+                // Consume one occurrence. Candidate order within a package matters.
+                let Some(pos) = expected.iter().position(|r| *r == reference) else {
+                    return Err(TestCaseError::fail(format!("unexpected reference {reference:?}")));
+                };
+                expected.swap_remove(pos);
             }
+            prop_assert!(expected.is_empty(), "missing references {expected:?}");
+            prop_assert_eq!(counts, [1; FRAMEWORKS.len()]);
         }
 
         #[test]
-        fn placeholder_never_leaks(assets in arb_assets(1)) {
-            let refs = enumerate_one(&assets, Path::new("/tmp")).unwrap();
-            for r in &refs {
-                if let Reference::PackageDll { candidates } = r {
-                    for cand in candidates {
-                        prop_assert!(
-                            cand.file_name().is_none_or(|n| n != "_._"),
-                            "_._ leaked into output: {}",
-                            cand.display()
-                        );
-                    }
-                }
-            }
-        }
-
-        #[test]
-        fn type_filter(assets in arb_assets(1)) {
-            let refs = enumerate_one(&assets, Path::new("/tmp")).unwrap();
-            let (_tfm, target) = single_target(&assets).unwrap();
-            for r in &refs {
-                match r {
-                    Reference::PackageDll { candidates } => {
-                        // Reconstruct which library this came from: the first candidate
-                        // path must contain a libraries[k].path component for some k
-                        // whose target entry has kind "package".
-                        let abs_str = candidates[0].to_string_lossy().to_string();
-                        let mut matched_package = false;
-                        for (nv, entry) in target {
-                            if entry.kind != "package" { continue; }
-                            let Some(lib_path) = assets.libraries.get(nv).and_then(|l| l.path.as_deref()) else {
-                                continue;
-                            };
-                            if abs_str.contains(lib_path) {
-                                matched_package = true;
-                                break;
-                            }
-                        }
-                        prop_assert!(matched_package, "PackageDll {} not traceable to a package-typed library", abs_str);
-                    }
-                    Reference::ProjectRef { project_path, tfm: produced_tfm, assembly_name: _ } => {
-                        let proj_str = project_path.to_string_lossy().to_string();
-                        let mut matched_project = false;
-                        for (nv, entry) in target {
-                            if entry.kind != "project" { continue; }
-                            let Some(lib) = assets.libraries.get(nv) else { continue; };
-                            let Some(p) = lib.path.as_deref() else { continue; };
-                            if proj_str.ends_with(p) {
-                                matched_project = true;
-                                // The produced tfm must equal the long→short
-                                // conversion of whatever was in the target
-                                // entry's `framework` field; absence is an
-                                // error the enumerator would have surfaced
-                                // before we got here.
-                                let raw = entry.framework.as_deref().expect("project entry must have framework");
-                                prop_assert_eq!(Some(produced_tfm.clone()), super::tfm::short_framework_name(raw));
-                                break;
-                            }
-                        }
-                        prop_assert!(matched_project, "ProjectRef {} not traceable to a project-typed library", proj_str);
-                    }
-                    Reference::Framework { .. } => {}
-                }
-            }
-        }
-
-        #[test]
-        fn determinism(assets in arb_assets(1)) {
+        fn determinism((assets, _) in arb_assets(1)) {
             let a = enumerate_one(&assets, Path::new("/tmp")).unwrap();
             let b = enumerate_one(&assets, Path::new("/tmp")).unwrap();
             prop_assert_eq!(a, b);

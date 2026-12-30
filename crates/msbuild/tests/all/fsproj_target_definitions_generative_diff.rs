@@ -110,8 +110,13 @@ fn tree(rng: &mut SplitMix64) -> Vec<(&'static str, String)> {
 struct Tally {
     cases: usize,
     rejected: usize,
-    /// Reads of a name in [`PLAIN`], the only ones that can be exact.
-    plain_reads: usize,
+    plain: Reads,
+    odd: Reads,
+}
+
+#[derive(Default)]
+struct Reads {
+    total: usize,
     exact: usize,
     exact_defined: usize,
 }
@@ -145,12 +150,17 @@ fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
     )
     .unwrap();
     for query in queries {
-        tally.plain_reads += usize::from(PLAIN.contains(&query));
+        let reads = if PLAIN.contains(&query) {
+            &mut tally.plain
+        } else {
+            &mut tally.odd
+        };
+        reads.total += 1;
         let read = &ours.targets[query];
         match common::check_target(read, &theirs["targets"][query]) {
             Ok(true) => {
-                tally.exact += 1;
-                tally.exact_defined += usize::from(read.definition.is_some());
+                reads.exact += 1;
+                reads.exact_defined += usize::from(read.definition.is_some());
             }
             Ok(false) => {}
             Err(why) => panic!("target {query:?}: {why}, in\n{files:#?}"),
@@ -185,17 +195,21 @@ fn many_target_reads_are_exact() {
         tally.rejected,
         tally.cases
     );
+    let accepted = tally.cases - tally.rejected;
+    assert_eq!(tally.plain.total, accepted * PLAIN.len());
+    assert_eq!(tally.odd.total, accepted * ODD.len());
+    let reads = tally.plain;
     assert!(
-        tally.exact * 4 > tally.plain_reads,
+        reads.exact * 4 > reads.total,
         "only {} of {} reads of a plain target name were exact",
-        tally.exact,
-        tally.plain_reads
+        reads.exact,
+        reads.total
     );
     assert!(
-        tally.exact_defined * 10 > tally.plain_reads,
+        reads.exact_defined * 10 > reads.total,
         "only {} of {} reads of a plain target name found an exact definition",
-        tally.exact_defined,
-        tally.plain_reads
+        reads.exact_defined,
+        reads.total
     );
 }
 

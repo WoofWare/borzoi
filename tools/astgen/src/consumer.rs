@@ -479,6 +479,31 @@ mod tests {
     use crate::facade::{self, versions};
     use crate::features;
 
+    /// A fixture being frozen has no historical additions to excuse.
+    #[test]
+    fn fresh_fixtures_exercise_all_handles_and_accessors() {
+        let rows = features::feature_table();
+        let union = crate::union_lock();
+        for version in versions() {
+            let lock = facade::derived_lock(&union, &rows, version.decimal);
+            let text = generate_fixture(&version, &lock, 3);
+            let read = Exercised::read(&syn::parse_file(&text).expect("fresh fixture parses"));
+            assert!(read.errors.is_empty(), "{:?}", read.errors);
+            let names = lock.names();
+            let handles = names.nodes.union(&names.enums).cloned().collect();
+            assert_eq!(read.handles, handles, "handles for {version:?}");
+            let accessors = lock
+                .lines
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Accessor { owner, name, .. } => Some((owner.clone(), name.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(read.accessors, accessors, "accessors for {version:?}");
+        }
+    }
+
     /// A fixture generated from a lock passes the check against it, and the
     /// check notices a dropped arm, a wildcard, a missing handle, a call the
     /// lock lacks and a stale stamp.

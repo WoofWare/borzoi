@@ -1,44 +1,27 @@
-//! A copy of a project's sources with non-ASCII text put where it changes no
-//! meaning — the input to the handler differential's perturbed run
-//! ([`crate::handler_diff`]).
+//! Make a copy of an F# file to test how the server counts columns.
 //!
-//! The pinned corpus is almost all ASCII, and on ASCII a byte offset, a UTF-16
-//! column and a character count are the same number. An LSP that counted
-//! columns in bytes would answer every question on it correctly. So the
-//! differential asks its questions a second time, of a copy with two kinds of
-//! edit:
+//! In an ASCII line, counting bytes or characters gives the correct UTF-16
+//! column by accident. For example, consider `let y = (* ab *) x`. Replacing
+//! `ab` with `𝔸` moves `x` two bytes to the right and one character to the left.
+//! The LSP column of `x` stays the same because both spellings take two UTF-16
+//! code units.
 //!
-//! - **Substitution.** Inside comments and plain string literals, ASCII letters
-//!   are replaced by non-ASCII text of the same **UTF-16 width**: a pair of
-//!   letters by one astral-plane character (two UTF-16 units, four bytes, one
-//!   character), a single letter by a two- or three-byte BMP character (one
-//!   unit). Every LSP position in the file is unchanged — the line structure is
-//!   untouched and every column is the same number of UTF-16 units — while the
-//!   bytes before a use on the same line, and the characters, are not. The
-//!   offside rule reads columns in the same units, so layout is unchanged too.
-//!   Whatever the server answers at a position, it must answer identically on
-//!   the copy: a server counting bytes or characters would not.
-//! - **Appended code.** Each implementation file gains a module at its end
-//!   whose identifiers are backticked non-ASCII names, used after non-ASCII
-//!   comments and strings on the same line. These uses carry non-ASCII inside
-//!   the name itself, and their columns genuinely shift; nothing in the
-//!   unperturbed project answers for them, so they are graded against the
-//!   oracle's verdict on the copy alone.
+//! [`perturb`] makes substitutions like this in comments and strings. It
+//! preserves line breaks and UTF-16 widths so F# indentation stays the same.
+//! It leaves documentation comments alone because hover displays them. It
+//! also skips byte strings, interpolated strings, directive arguments and
+//! strings containing `%` or `\`.
 //!
-//! The copy is type-checked by FCS too: that is what licenses the claim that
-//! the edits changed no meaning, rather than this module's say-so (see
-//! [`crate::handler_diff`]'s inertness check).
-//!
-//! Strings are left alone where their content can matter to the compiler: a
-//! format string (any `%`), an escape (any `\`), a byte string, an
-//! interpolated string, and the argument of a `#` directive (`#line` names a
-//! file, `#nowarn` a warning). A `///` doc comment is left alone because its
-//! content matters to the server: hover shows it.
+//! The [handler tests](crate::handler_diff) ask F# Compiler Service to check
+//! that the original symbols still resolve to the same declarations in the
+//! copy. They can also test identifiers containing non-ASCII characters by
+//! adding a [new module](appended_module) and checking its uses directly.
 
 use borzoi::xml_doc::source::doc_line_text;
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 
-/// One replacement of the original text: `len` bytes at `at` become `with`.
+/// Replace `len` bytes of the original file starting at byte offset `at` with
+/// the text in `with`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub at: usize,
@@ -46,20 +29,21 @@ pub struct Edit {
     pub with: String,
 }
 
-/// A perturbed source text and how it was made from the original.
+/// An edited copy of a source file, with enough information to locate the
+/// original symbols in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Perturbed {
     pub text: String,
-    /// The substitutions, in order and non-overlapping. The appended module is
-    /// not among them: it is after the end of the original text.
+    /// Substitutions in source order. They don't overlap. Any extra module
+    /// comes after the original text and is recorded separately.
     pub edits: Vec<Edit>,
-    /// Where the appended module starts in [`Self::text`], if one was appended.
+    /// Byte offset in [`Self::text`] where the appended text starts, if any.
     pub appended_at: Option<usize>,
 }
 
 impl Perturbed {
-    /// Where original byte `offset` is in the copy. `offset` must not fall
-    /// inside an edit.
+    /// Convert a byte offset in the original file to a byte offset in the copy.
+    /// Use an offset outside the substitutions or at either end of one.
     pub fn map(&self, offset: usize) -> usize {
         let mut shift: isize = 0;
         for edit in &self.edits {
@@ -75,8 +59,8 @@ impl Perturbed {
             .expect("an edit never shrinks the text")
     }
 
-    /// Whether some substitution lies on the same line as `offset` (an
-    /// original offset), before it.
+    /// Was any text replaced earlier on this line? Pass the original text and
+    /// a byte offset at a character boundary in that text.
     pub fn substituted_before_on_line(&self, original: &str, offset: usize) -> bool {
         let line_start = original[..offset].rfind(['\n', '\r']).map_or(0, |i| i + 1);
         self.edits
@@ -85,14 +69,13 @@ impl Perturbed {
     }
 }
 
-/// The text a substituted run of ASCII letters becomes: pairs of letters as one
-/// astral-plane character, singles as BMP characters of two and three bytes,
-/// cycling so a long run mixes all three. The UTF-16 width always equals the
-/// number of letters replaced.
+/// Produce non-ASCII text with the UTF-16 width of `letters` ASCII letters.
 fn substitute_run(letters: usize) -> String {
     let mut out = String::new();
     let mut remaining = letters;
     let mut phase = 0;
+    // Cycle through four-, three- and two-byte characters. Only the
+    // first needs two UTF-16 units, so it replaces a pair of letters.
     while remaining > 0 {
         match phase % 3 {
             0 if remaining >= 2 => {
@@ -113,9 +96,8 @@ fn substitute_run(letters: usize) -> String {
     out
 }
 
-/// The substitutions inside one token's text, `start` being the token's
-/// offset. Only runs of ASCII letters are replaced, so delimiters, quotes and
-/// nested-comment markers keep their places.
+/// Record edits for runs of ASCII letters in a token at byte offset `start`.
+/// This leaves quotes and nested comment markers intact.
 fn substitutions_in(text: &str, start: usize, edits: &mut Vec<Edit>) {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -138,9 +120,8 @@ fn substitutions_in(text: &str, start: usize, edits: &mut Vec<Edit>) {
     }
 }
 
-/// Whether a string literal's content is inert: no format specifier, no
-/// escape, and not the argument of a `#` directive.
-fn inert_string(token: &borzoi_cst::syntax::SyntaxToken) -> bool {
+/// Skip strings containing `%` or `\` and arguments to `#` directives.
+fn can_edit_string(token: &borzoi_cst::syntax::SyntaxToken) -> bool {
     let text = token.text();
     !text.contains(['%', '\\'])
         && !token
@@ -148,28 +129,25 @@ fn inert_string(token: &borzoi_cst::syntax::SyntaxToken) -> bool {
             .any(|node| node.kind() == SyntaxKind::HASH_DIRECTIVE_DECL)
 }
 
-/// The letters of a token that may be substituted, as a byte range within it:
-/// a comment's body and a string's content, delimiters excluded. A `///` doc
-/// comment is not inert — hover shows its text — so it is left alone, by the
-/// predicate hover reads it with.
+/// Which bytes of this token can we edit? Exclude any delimiters.
 fn substitutable_body(token: &borzoi_cst::syntax::SyntaxToken) -> Option<(usize, usize)> {
     let text = token.text();
     let len = text.len();
     match token.kind() {
+        // Use the same test as hover so we preserve the text it displays.
         SyntaxKind::LINE_COMMENT if doc_line_text(text).is_some() => None,
         SyntaxKind::LINE_COMMENT => Some((2.min(len), len)),
         SyntaxKind::BLOCK_COMMENT if len >= 4 => Some((2, len - 2)),
-        SyntaxKind::STRING_LIT if len >= 2 && inert_string(token) => Some((1, len - 1)),
-        SyntaxKind::VERBATIM_STRING_LIT if len >= 3 && inert_string(token) => Some((2, len - 1)),
-        SyntaxKind::TRIPLE_STRING_LIT if len >= 6 && inert_string(token) => Some((3, len - 3)),
+        SyntaxKind::STRING_LIT if len >= 2 && can_edit_string(token) => Some((1, len - 1)),
+        SyntaxKind::VERBATIM_STRING_LIT if len >= 3 && can_edit_string(token) => Some((2, len - 1)),
+        SyntaxKind::TRIPLE_STRING_LIT if len >= 6 && can_edit_string(token) => Some((3, len - 3)),
         _ => None,
     }
 }
 
-/// The module appended to implementation file number `index` of the project:
-/// backticked non-ASCII names, used after non-ASCII comments and strings on
-/// their own lines. Unique per file, so two files in one namespace cannot
-/// collide.
+/// Generate an F# module that uses non-ASCII names after non-ASCII comments
+/// and strings on the same line. Use a distinct `index` for each file so
+/// the generated module names are unique within a namespace.
 pub fn appended_module(index: usize) -> String {
     format!(
         "\n\nmodule ``Perturbed𝔸{index}`` =\n    \
@@ -179,9 +157,10 @@ pub fn appended_module(index: usize) -> String {
     )
 }
 
-/// Perturb one source file whose parse tree is `root`. `append` is the index to
-/// append a module under, or `None` for a file that must not gain one (a
-/// signature, or the file holding the entry point, which must stay last).
+/// Copy `text` using its syntax tree `root` to find comments and strings to edit.
+///
+/// Pass `Some(file_index)` to add an [`appended_module`] at the end of the copy.
+/// Pass `None` for a signature file or a file whose entry point must stay last.
 pub fn perturb(text: &str, root: &SyntaxNode, append: Option<usize>) -> Perturbed {
     let mut edits = Vec::new();
     for token in root
@@ -225,9 +204,8 @@ mod tests {
         perturb(src, &parse.root, None)
     }
 
-    /// What a run of 1 to 8 letters becomes, written out: the cycle of
-    /// astral, three-byte and two-byte characters twice over, and the
-    /// two-byte character where a pair is due but one letter is left.
+    /// Expected substitutions for one to eight letters. A final single
+    /// letter becomes `é` if there isn't room for `𝔸`.
     const RUNS: [&str; 8] = [
         "é",
         "𝔸",
@@ -255,15 +233,12 @@ mod tests {
         assert!(substitute_run(5).contains('é'));
     }
 
-    /// Lines of source, each with the line it must become: one per kind of
-    /// token [`substitutable_body`] substitutes in, one per kind it leaves
-    /// alone, and code. Every token closes on its own line, as F# reads lines,
-    /// so a text made of these lines becomes the same lines' expectations,
-    /// whatever breaks join them.
+    /// Each F# line and its expected replacement. Tokens end on the same
+    /// line they start on, so we can combine the examples in any order.
     ///
-    /// F# ends a line only at LF or CRLF; a bare CR is content to it, but a
-    /// line break to the LSP. So bare CRs appear inside a comment and a
-    /// string, where they split what the LSP calls a line.
+    /// F# treats a lone CR as part of the text. The LSP treats it as a line
+    /// break. Include a lone CR inside a comment and inside a string to
+    /// exercise both interpretations.
     const LINES: &[(&str, &str)] = &[
         // Substituted: a plain, verbatim and triple-quoted string, a line
         // comment, a `////` comment, a block comment and a nested one, and a
@@ -314,8 +289,8 @@ mod tests {
     /// The line breaks F# and the LSP agree on.
     const BREAKS: [&str; 2] = ["\n", "\r\n"];
 
-    /// The source and the text it must become, from lines of [`LINES`] each
-    /// ended by a break of [`BREAKS`].
+    /// Build the input and expected output from the same sequence of lines
+    /// and line breaks.
     fn assemble(lines: &[(usize, usize)]) -> (String, String) {
         let mut src = String::new();
         let mut want = String::new();
@@ -329,21 +304,10 @@ mod tests {
         (src, want)
     }
 
-    /// Everything [`Perturbed`] says about `src`, against what `want`, the
-    /// text it must become, implies:
-    ///
-    /// - `src` parses without error, so its tokens are the ones F# reads;
-    /// - the copy is `want`, and appending puts [`appended_module`] after it,
-    ///   `appended_at` where it starts, and makes a copy whose last
-    ///   declaration is that module ([`ends_in_the_appended_module`]);
-    /// - each edit replaces a whole run of ASCII letters (no letter either
-    ///   side of it), in order, without overlap;
-    /// - [`Perturbed::map`] takes every byte offset outside an edit to where
-    ///   splicing the edits into the original puts it, and that byte holds
-    ///   what the original held there;
-    /// - [`Perturbed::substituted_before_on_line`] holds exactly where an edit
-    ///   ends at or before the offset with no line break between its start and
-    ///   the offset.
+    /// Check the copy with and without the extra module. Confirm that
+    /// the source parses and the edits replace whole runs of letters in
+    /// order, without overlap. Check every offset outside the edits against
+    /// the expected text and the positions of earlier edits on its line.
     fn check(src: &str, want: &str) -> Result<(), TestCaseError> {
         let parse = borzoi_cst::parser::parse(src);
         prop_assert!(parse.errors.is_empty(), "{:?}: {:?}", src, parse.errors);
@@ -453,11 +417,8 @@ mod tests {
         Ok(())
     }
 
-    /// `text`, a copy with module `index` appended at `at`, parses without
-    /// error, and its suffix is that module's declaration and nothing else:
-    /// one nested module, opening a line at the suffix's first non-blank
-    /// byte, ending at the copy's last, holding no module of its own, and
-    /// declaring every `let` the suffix holds.
+    /// Check that the appended text parses as one module with the expected
+    /// name, range and bindings.
     fn ends_in_the_appended_module(
         text: &str,
         at: usize,
@@ -506,8 +467,7 @@ mod tests {
     }
 
     proptest! {
-        /// Any text made of [`LINES`] joined by any of [`BREAKS`] becomes its
-        /// lines' expectations, and [`check`]'s properties hold of its edits.
+        /// Joining the lines before or after editing them gives the same result.
         #[test]
         fn a_text_of_known_lines_perturbs_as_its_lines_do(
             lines in prop::collection::vec((0..LINES.len(), 0..BREAKS.len()), 0..10),

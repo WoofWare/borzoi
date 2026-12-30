@@ -1,15 +1,15 @@
-//! The owned syntax tree a program builds and [`crate::print_impl_file`]
-//! writes.
+//! Build an F# implementation file and pass it to [`crate::print_impl_file`].
 //!
-//! It models what source *means* to F#'s parser, not how it was laid out:
-//! there are no parentheses, no comments and no layout, and two spellings with
-//! one parse share one value. Where F#'s grammar has a constraint the parser
-//! enforces, the types enforce it too, so every value prints as source F#
-//! parses back to that value.
+//! Start with [`ImplFile`]. Choose a file with no header, a named module,
+//! or a sequence of namespace sections. Use [`ModuleDecls`] to collect
+//! declarations and check for conflicting names.
 //!
-//! The types that can hold a version-gated construct take the F# version the
-//! tree targets as a parameter ([`crate::version`]), so a tree holds only what
-//! its version has.
+//! Choose the target F# [version](crate::version) when you build the tree.
+//! For example, `ImplFile<V8_0>` lets you use `_.Length`, which requires
+//! F# 8. See [`Version`] for the features the tree checks.
+//!
+//! The tree stores syntax. The printer chooses line breaks and parentheses
+//! to preserve the grouping. The tree omits comments and original layout.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
@@ -34,7 +34,7 @@ pub enum ImplFile<V: Version> {
     Namespaces(Sections<V>),
 }
 
-/// A file-level `module A.B`.
+/// A `module A.B` header and the declarations that follow it in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedModule<V: Version> {
     pub attributes: Vec<Attribute<V>>,
@@ -43,9 +43,10 @@ pub struct NamedModule<V: Version> {
     pub body: ModuleBody<V>,
 }
 
-/// A `namespace` section. A namespace holds no value: F#'s checker refuses a
-/// `let` or an expression directly in one (FS0201), but `()` and `do ()`, so
-/// [`Namespace::new`] refuses them ([`ModuleDecl::is_namespace_value`]).
+/// A namespace header and its declarations.
+///
+/// To define a value in a namespace, put its `let` binding inside a
+/// [`NestedModule`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace<V: Version> {
     name: NamespaceName,
@@ -53,7 +54,12 @@ pub struct Namespace<V: Version> {
 }
 
 impl<V: Version> Namespace<V> {
-    /// The section, or why F#'s checker refuses it.
+    /// Creates one namespace section.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::ValueInNamespace`] if the body contains a
+    /// top-level `let` or an expression other than `()` or `do ()` (FS0201).
     pub fn new(name: NamespaceName, body: ModuleBody<V>) -> Result<Self, DeclRefusal> {
         if body.decls().iter().any(ModuleDecl::is_namespace_value) {
             return Err(DeclRefusal::ValueInNamespace);
@@ -70,7 +76,7 @@ impl<V: Version> Namespace<V> {
     }
 }
 
-/// What a `namespace` section names.
+/// The namespace that a section contributes declarations to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NamespaceName {
     /// `namespace global`
@@ -79,38 +85,32 @@ pub enum NamespaceName {
     Named(EntityPath),
 }
 
-/// A file's `namespace` sections. F#'s checker gives each section's entities
-/// (its types, exceptions and modules) to the namespace it names, and refuses
-/// a file whose sections give one namespace two entities of one name, or an
-/// entity and a namespace of one name, so [`Sections::new`] refuses them.
+/// The namespace sections of one file, in source order.
 ///
-/// A section `namespace A.B` puts a namespace `B` in a namespace `A` at the
-/// file's root, whether or not it declares anything. F# folds each named
-/// section into what the file has declared so far, comparing the entities
-/// of a namespace by the names it keys them by: a type's with its number of
-/// type parameters, an exception's own, and a module's as its own section
-/// suffixes it (`XModule` beside a type `X` of that section with no type
-/// parameters, or marked `CompilationRepresentation(ModuleSuffix)`). Two
-/// namespaces of one name are one namespace; any other two entities of one
-/// name clash (FS0247 to FS0250, FS3889). What `CompiledName` gives a type,
-/// and an exception's `XException`, are not compared.
+/// You can split a namespace across several sections. For example, two
+/// `namespace Acme` sections can each declare a different type. They
+/// cannot both define a type called `Order` with no type parameters.
 ///
-/// A `namespace global` section is not folded in. F# checks its
-/// declarations, as it checks one list's ([`ModuleDecls`]), against what the
-/// sections before it put at the file's root (FS0037): the entities of the
-/// global sections before it, and the first namespace each named section
-/// before it names. That check reads the names a list's does, compiled ones
-/// too. But the types of one section do not suffix a module of another.
+/// A namespace can also conflict with a declaration. For example,
+/// `namespace Acme.Orders` introduces `Orders` inside `Acme`, even if that
+/// section is empty. A separate `namespace Acme` section can't then
+/// define a type called `Orders` with no type parameters.
 ///
-/// Where an entity's name depends on what an attribute names, it counts as
-/// named every way it may be, as in a list, and the refusal says so
-/// ([`DeclRefusal::SectionsMayClash`]).
+/// A `namespace global` section adds declarations at the file's root.
+/// Its names are checked against earlier global declarations and the
+/// first component of each earlier namespace path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sections<V: Version>(Vec1<Namespace<V>>);
 
 impl<V: Version> Sections<V> {
-    /// `sections` as one file's, in order, or why F#'s checker refuses them
-    /// as one.
+    /// Checks for name conflicts between sections in the order given.
+    /// Use [`Self::one`] if you have just one section.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::SectionsClash`] for a conflict or
+    /// [`DeclRefusal::SectionsMayClash`] if the result depends on how
+    /// the compiler resolves an attribute.
     pub fn new(sections: Vec1<Namespace<V>>) -> Result<Self, DeclRefusal> {
         let mut file = FileScope::new();
         let no_names = HashSet::new();
@@ -120,6 +120,8 @@ impl<V: Version> Sections<V> {
             for d in decls {
                 entities.extend(d.claims()?.1);
             }
+            // A type named X with no type parameters makes F# compile
+            // a module named X as XModule only in this same section.
             let own_types: HashSet<String> = decls
                 .iter()
                 .flat_map(ModuleDecl::plain_type_names)
@@ -133,7 +135,7 @@ impl<V: Version> Sections<V> {
         Ok(Sections(sections))
     }
 
-    /// One section alone, which clashes with none.
+    /// Creates a file's list of sections from a single namespace.
     pub fn one(section: Namespace<V>) -> Self {
         Sections(Vec1::new(section, Vec::new()))
     }
@@ -162,51 +164,53 @@ pub struct Attribute<V: Version> {
     pub args: ConstructorArgs<V>,
 }
 
-/// What a type's constructor is given, by an attribute or by `new`.
+/// Arguments to a constructor in an attribute or a `new` expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstructorArgs<V: Version> {
-    /// `[<A(e)>]`, `new T (e)`: one argument, passed whole, so a tuple is one
-    /// argument, and so is `()`, `new T (())`.
+    /// Pass one value. For example, `new T ((x, y))` passes one tuple and
+    /// `new T (())` passes the unit value.
     Value(Expr<V>),
-    /// `[<A(a, b, X = c)>]`, `new T (a, b, X = c)`: an argument list, whose
-    /// named arguments may be the type's properties to set. The empty one is
-    /// `new T ()`, and an attribute written without arguments, as F# reads
-    /// `[<A>]` and `[<A()>]` alike.
+    /// Pass an argument list, as in `new T (x, y, Width = 5)`. A named
+    /// argument can set a property. Use [`Args::Empty`] for `new T ()`
+    /// or an attribute without arguments. F# treats `[<A>]` and `[<A()>]`
+    /// alike.
     List(Args<V>),
 }
 
-/// A parenthesised argument list, `(a, b, x = c)`, as F#'s checker reads one:
-/// each comma-separated element is an argument, and an element `x = c` or `?x =
-/// c` whose left side is a bare name is the argument named `x`. One positional
-/// argument is no list (it is [`Expr::App`]'s argument), and F# requires the
-/// named arguments to come last, so the cases are a list of no arguments, one of
-/// at least two positional ones, and positional arguments followed by named
-/// ones.
+/// The arguments to a call such as `M(a, b, width = 5)`.
+///
+/// Use [`Expr::MethodApp`] with [`Args::Positional`] to pass `a` and `b`
+/// as two separate arguments. To pass just one value, use [`Expr::App`].
+/// For example, `M((a, b))` passes a single tuple.
+///
+/// Use [`Args::Named`] for `M(width = 5)`. To pass the result of an
+/// equality test, use a positional expression as in `M((width = 5))`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Args<V: Version> {
-    /// `()`. A method with no parameters takes this and not the value `()`,
-    /// `f (())` (FS0501), and one with overloads may take each by another. A
-    /// function takes `()` as either.
+    /// Call a method with no arguments, as in `M()`. Passing unit, as in
+    /// `M(())`, can select another overload or fail with FS0501.
     Empty,
-    /// `(a, b, …)`
+    /// Two or more positional arguments, as in `M(a, b)`.
     Positional(Vec2<Expr<V>>),
-    /// `(a, …, x = c, …)`
+    /// One or more named arguments. Any positional arguments come first,
+    /// as in `M(a, width = 5)`.
     Named {
         positional: Vec<Expr<V>>,
         named: NamedArgs<V>,
     },
 }
 
-/// The named arguments of an argument list, `x = c, y = d`, each of a name of
-/// its own: F# refuses a method, a constructor or an attribute given one name
-/// twice (FS0364). A function, or a union case with no field of the name, takes
-/// `x = c, x = d` as two comparisons. The tree does not know what takes a list,
-/// so it holds none for those either: a comparison is a positional argument.
+/// One or more named arguments with distinct names.
+///
+/// For example, `M(x = 1, x = 2)` repeats `x`. If you intend to pass two
+/// comparisons to a function, use [`Args::Positional`] instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedArgs<V: Version>(Vec1<NamedArg<V>>);
 
 impl<V: Version> NamedArgs<V> {
-    /// `args`, or `args` back if two are of one name.
+    /// Checks that each name occurs only once (FS0364). Returns the
+    /// original arguments on failure. The arguments `x = 1` and `?x = None`
+    /// both count as uses of `x`.
     pub fn new(args: Vec1<NamedArg<V>>) -> Result<Self, Vec1<NamedArg<V>>> {
         if first_duplicate(args.as_slice().iter().map(|arg| &arg.name)).is_some() {
             return Err(args);
@@ -214,7 +218,7 @@ impl<V: Version> NamedArgs<V> {
         Ok(NamedArgs(args))
     }
 
-    /// The one argument `name = value`.
+    /// Creates a list containing just `name = value`.
     pub fn one(name: Ident, value: Expr<V>) -> Self {
         let arg = NamedArg {
             name,
@@ -233,9 +237,10 @@ impl<V: Version> NamedArgs<V> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedArg<V: Version> {
     pub name: Ident,
-    /// `?x = e`: an optional parameter is given as the option `e`, which may be
-    /// `None`, rather than as a value. F# accepts one in no attribute, whose
-    /// arguments are constants.
+    /// Set this to `true` to pass an option, as in `?x = Some 1` or
+    /// `?x = None`. Use `false` for `x = 1`. F# permits the `?x` form for
+    /// optional parameters of methods and constructors. Keep this `false`
+    /// for attributes and ordinary function calls.
     pub as_option: bool,
     pub value: Expr<V>,
 }
@@ -262,9 +267,9 @@ pub enum ModuleDecl<V: Version> {
 }
 
 impl<V: Version> ModuleDecl<V> {
-    /// Whether F#'s checker refuses the declaration directly in a namespace
-    /// (FS0201): a `let`, or an expression other than `()` and `do ()`,
-    /// which the printer writes bare for a namespace to take.
+    /// Returns `true` if [`Namespace::new`] would reject this declaration
+    /// directly inside a namespace (FS0201). This applies to `let` bindings
+    /// and all expressions except `()` and `do ()`.
     pub fn is_namespace_value(&self) -> bool {
         match self {
             ModuleDecl::Let(_) => true,
@@ -285,8 +290,8 @@ pub struct NestedModule<V: Version> {
     pub body: ModuleBody<V>,
 }
 
-/// A module's or namespace's declarations, and whether they are one
-/// recursive group (`module rec`, `namespace rec`).
+/// The declarations in a module or namespace. Use [`Self::Rec`] for
+/// `module rec` or `namespace rec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModuleBody<V: Version> {
     NonRec(ModuleDecls<V>),
@@ -306,58 +311,35 @@ impl<V: Version> ModuleBody<V> {
     }
 }
 
-/// One list of declarations: an anonymous module's, or a module's or
-/// namespace's body. F#'s checker refuses two declarations in one list that
-/// claim one name (FS0037), so [`ModuleDecls::new`] and [`ModuleDecls::push`]
-/// refuse them.
+/// Declarations in one module or namespace, in source order.
 ///
-/// Values claim names among values. A value claims its own name (an
-/// operator's is its compiled name, `op_Addition` for `+`); one bound without
-/// parameters claims its property getter's, `get_x`, and a mutable one its
-/// setter's, `set_x`; and `CompiledName` gives it another. Two values clash
-/// when one claims the other's name. Entities claim names among entities: a
-/// type its name and number of type parameters, an exception its name and
-/// `XException`, and a module its name, or `XModule` when the list defines a
-/// type `X` with no type parameters or the module is marked
-/// `CompilationRepresentation(ModuleSuffix)`. Two modules clash by name too.
-/// A module abbreviation and a union case claim nothing.
+/// Use [`Self::new`] when you have all the declarations, or start with
+/// `ModuleDecls::default()` and call [`Self::push`] to add them one at a time.
 ///
-/// A `let _` binds nothing, but F# gives a recursive one a value, which it
-/// names itself: one in a `let rec` group, or anywhere in a recursive module
-/// or namespace, a module nested in one included. `CompiledName` renames
-/// that value, which then clashes with a value of that name in its list. A
-/// list cannot see whether a module or namespace around it is recursive, so
-/// a `_` binding counts as a value wherever it stands, claiming no name of
-/// its own and each name an attribute may give it
-/// ([`DeclRefusal::WildcardMayClaimValue`]). That refuses a `let _` that is
-/// not recursive, whose attribute names nothing (#1658).
+/// # Conflicting names
 ///
-/// Where what a declaration claims depends on what the tree cannot see, it
-/// counts as claiming every name it may, and the refusal says so
-/// ([`DeclRefusal::MayDuplicateValue`], [`DeclRefusal::MayDuplicateEntity`]):
-/// the string an attribute is passed where `CompiledName` takes its name,
-/// which may be `CompiledName`'s, and an operator's compiled name when the
-/// string starts `op_`; a module's suffix, when an attribute passed anything
-/// but a constant where `CompilationRepresentation` takes its flags may be
-/// that; a value's getter and setter, which F# omits if it infers the value
-/// generic or a function, and which take no name another value may if F#
-/// quotes the value's display name, by its own keyword list and identifier
-/// rules (`not`, `type`); and a single name in a pattern, which F# reads as a union case, exception or
-/// literal, binding nothing, when one of that name is in scope. F#'s checker
-/// makes every other refusal in every list that is not recursive. It reads a
-/// recursive list more loosely in places (a `module rec` takes a module and
-/// an exception of one name, a recursive group checks neither an exception's
-/// compiled name nor a module's suffixed one, and before F# 8.0 takes two
-/// modules of one name), and the tree refuses those lists too.
+/// Both methods check for duplicate definitions (FS0037). They compare
+/// values with other values. They also compare types, exceptions and modules
+/// with each other. A type's name includes its number of type parameters, so `Box`
+/// and `Box<'T>` can coexist. Module abbreviations and union cases don't
+/// reserve names in these checks.
 ///
-/// Two declarations the tree refuses wherever they are, so that the names
-/// after them need not be: a value or type marked by an attribute passed an
-/// argument that is not a constant where `CompiledName` takes its name,
-/// which may be it naming anything ([`DeclRefusal::UnreadableName`]); and a
-/// value whose name F# may read as an operator's, so that the tree cannot
-/// say how F# spells its display name, from which F# derives its getter's
-/// ([`DeclRefusal::UnmodelledName`]). A name F# certainly quotes, as
-/// ``` ``a b`` ```, claims only itself.
+/// A conflict can involve a name that only appears in the compiled code.
+/// For example, a module that defines `let size = 3` may already have a
+/// getter called `get_size`. Adding `let get_size () = 3` can then fail.
+/// Likewise, if the module `Box` sits beside a non-generic type `Box`, F#
+/// compiles the module as `BoxModule`. That name can conflict with another
+/// declaration.
+///
+/// Both methods reject even a possible conflict. For example, an attribute
+/// that takes a string might be an alias for `CompiledName`. Even on
+/// `let _ = …`, that string could become the name of a value if the
+/// enclosing module is recursive. See [`DeclRefusal`] for how to tell
+/// which name was involved.
+///
+/// The same checks apply to recursive groups, even when F# would accept
+/// a particular combination, such as a module and an exception of the
+/// same name in a `module rec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDecls<V: Version> {
     decls: Vec<ModuleDecl<V>>,
@@ -374,9 +356,14 @@ impl<V: Version> Default for ModuleDecls<V> {
 }
 
 impl<V: Version> ModuleDecls<V> {
-    /// `decls` as one list, or why F#'s checker refuses them as one. F#
-    /// reads the list's type names before checking it, so a type suffixes a
-    /// module of its name before it as well as after.
+    /// Checks the declarations together, preserving their order. A type
+    /// can affect the compiled name of a module even if the type appears
+    /// later in the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DeclRefusal`] if names conflict, might conflict or
+    /// can't be determined from the declarations.
     pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, DeclRefusal> {
         let mut list = ModuleDecls::default();
         list.claims.type_names = decls
@@ -389,8 +376,14 @@ impl<V: Version> ModuleDecls<V> {
         Ok(list)
     }
 
-    /// Adds `decl` to the end of the list, or hands it back with why F#'s
-    /// checker refuses the list it would make, leaving the list as it was.
+    /// Appends `decl` if its names are compatible with the list so far.
+    /// Use [`Self::new`] if a later type declaration will resolve a name
+    /// conflict by giving a module the `Module` suffix.
+    ///
+    /// # Errors
+    ///
+    /// On failure the list stays unchanged. You get back the reason and
+    /// the declaration you tried to add.
     pub fn push(&mut self, decl: ModuleDecl<V>) -> Result<(), (DeclRefusal, Box<ModuleDecl<V>>)> {
         let admitted = decl
             .claims()
@@ -413,17 +406,17 @@ impl<V: Version> ModuleDecls<V> {
     }
 }
 
-/// How sure the tree is that F#'s checker reads a declaration as claiming a
-/// name. `May` sorts first, so the weaker of two is their `min`.
+/// Whether a declaration definitely uses a name or only might use it.
+/// `May` sorts first so `min` gives the weaker of two claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Sure {
     May,
     Certain,
 }
 
-/// One value a declaration binds: its own name, how surely it binds one,
-/// and the names it claims beside its own, each with how surely. A `_`
-/// binding's value has no name of its own that another value can take.
+/// The source name of a value and the additional names F# may generate
+/// for it. A wildcard binding can have a compiled name without having
+/// a source name.
 #[derive(Debug, Clone)]
 struct ValueClaims {
     name: Option<ValueName>,
@@ -431,52 +424,50 @@ struct ValueClaims {
     derived: Vec<(String, Sure)>,
 }
 
-/// One entity a declaration defines.
+/// A type, exception or module that contributes names to the current scope.
 #[derive(Debug, Clone)]
 enum EntityClaims {
-    /// A type: its name (`X`, or ``X`2`` with two type parameters), whether
-    /// it has no type parameters, and the names its attributes may give it.
+    /// A type's logical name (for example, ``X`2`` for `X<'T, 'U>`), whether
+    /// it has no type parameters, and any possible compiled names.
     Type {
         logical: String,
         plain: bool,
         renamed: Vec<String>,
     },
-    /// An exception, which claims its name and `XException`.
+    /// An exception `X` can conflict with an earlier `X` or `XException`.
     Exception(String),
-    /// A module, and whether an attribute may suffix its name.
+    /// An attribute can make F# append `Module` to the module name.
     Module { name: String, maybe_suffixed: bool },
 }
 
-/// The names a list's declarations claim, indexed so that a declaration is
-/// checked against them in time proportional to its own claims.
+/// Names reserved by earlier declarations, indexed so that adding a
+/// declaration requires checking only the names it affects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Claims {
-    /// Each value's own name, but an operator's, with how surely it binds.
-    /// None starts `op_` ([`spelling`]).
+    /// Value identifiers other than operators. We reject identifiers
+    /// starting with `op_` before recording any names.
     idents: HashMap<String, Sure>,
     operators: HashMap<Operator, Sure>,
-    /// Whether a name some value claims beside its own starts `op_`, which
-    /// may be an operator's compiled name.
+    /// A derived name starting with `op_` could conflict with an operator.
     op_prefixed: bool,
-    /// The names values claim beside their own, each with how surely.
+    /// Additional names that values can reserve, such as `get_x`.
     derived: HashMap<String, Sure>,
-    /// The names types and exceptions claim, each with how surely.
+    /// Names reserved by types and exceptions.
     entity_names: HashMap<String, Sure>,
-    /// Each module's name, and whether an attribute may suffix it.
+    /// Maps a module name to whether an attribute might add the `Module` suffix.
     modules: HashMap<String, bool>,
-    /// The names of the types with no type parameters, which suffix a
-    /// module's.
+    /// Names of non-generic types. A module with one of these names gets a suffix.
     type_names: HashSet<String>,
 }
 
-/// Raises `map[key]` to `sure`.
-fn raise<K: Eq + Hash>(map: &mut HashMap<K, Sure>, key: K, sure: Sure) {
+/// Keeps the strongest claim to a name.
+fn record_claim<K: Eq + Hash>(map: &mut HashMap<K, Sure>, key: K, sure: Sure) {
     let slot = map.entry(key).or_insert(sure);
     *slot = (*slot).max(sure);
 }
 
-/// The names of a list's types with no type parameters, which suffix a
-/// module's: the ones already claimed, and those a declaration adds.
+/// Non-generic type names from earlier declarations and the declaration
+/// currently being checked.
 #[derive(Clone, Copy)]
 struct TypeNames<'a> {
     claimed: &'a HashSet<String>,
@@ -489,7 +480,7 @@ impl TypeNames<'_> {
     }
 }
 
-/// The names module `name` claims, given the list's type names.
+/// The possible compiled names of a module in this list.
 fn module_names(
     name: &str,
     maybe_suffixed: bool,
@@ -506,7 +497,8 @@ fn module_names(
 }
 
 impl Claims {
-    /// How surely `v` clashes with a value already claimed.
+    /// Does `v` conflict with an earlier value? A definite conflict takes
+    /// precedence over a possible one.
     fn value_clash(&self, v: &ValueClaims) -> Option<Sure> {
         let mut out = None;
         let mut hit = |s: Option<Sure>| out = out.max(s);
@@ -534,18 +526,20 @@ impl Claims {
 
     fn add_value(&mut self, v: &ValueClaims) {
         match &v.name {
-            Some(ValueName::Ident(i)) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
-            Some(ValueName::Operator(o)) => raise(&mut self.operators, o.clone(), v.binds),
+            Some(ValueName::Ident(i)) => {
+                record_claim(&mut self.idents, i.as_str().to_owned(), v.binds)
+            }
+            Some(ValueName::Operator(o)) => record_claim(&mut self.operators, o.clone(), v.binds),
             None => {}
         }
         for (n, sure) in &v.derived {
-            raise(&mut self.derived, n.clone(), (*sure).min(v.binds));
+            record_claim(&mut self.derived, n.clone(), (*sure).min(v.binds));
             self.op_prefixed |= n.starts_with("op_");
         }
     }
 
-    /// How surely a module other than one named `except` claims `name`,
-    /// given type names `type_names`.
+    /// Checks whether any module other than `except` uses `name`, either
+    /// directly or after adding the `Module` suffix.
     fn module_claiming(
         &self,
         name: &str,
@@ -566,8 +560,8 @@ impl Claims {
         out
     }
 
-    /// How surely an entity claiming `name` (surely `sure`) clashes with an
-    /// entity already claimed, but a module named `except`.
+    /// Checks for a conflict with an earlier type, exception or module.
+    /// Pass `except` to skip a module whose name is being rechecked.
     fn entity_clash(
         &self,
         name: &str,
@@ -581,9 +575,9 @@ impl Claims {
             .map(|s| s.min(sure))
     }
 
-    /// The names F# keys `e` by among the entities of its module or
-    /// namespace, each with how surely, given type names `type_names`: a
-    /// type's and an exception's own, and a module's as suffixed.
+    /// The names F# compares across sections of a named namespace. These
+    /// include the `Module` suffix but exclude a type's `CompiledName` and
+    /// an exception's `Exception` suffix.
     fn logical_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
         match e {
             EntityClaims::Type { logical, .. } => vec![(logical.clone(), Sure::Certain)],
@@ -595,9 +589,8 @@ impl Claims {
         }
     }
 
-    /// The names `e` claims, each with how surely, given type names
-    /// `type_names`: the ones F# keys it by ([`Claims::logical_names_of`]),
-    /// and the ones it compiles a type or an exception to.
+    /// The names to check within a declaration list. These include possible
+    /// compiled names of types and exceptions.
     fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
         let mut names = Claims::logical_names_of(e, type_names);
         match e {
@@ -619,9 +612,9 @@ impl Claims {
                 plain,
                 renamed,
             } => {
-                raise(&mut self.entity_names, logical.clone(), Sure::Certain);
+                record_claim(&mut self.entity_names, logical.clone(), Sure::Certain);
                 for n in renamed {
-                    raise(&mut self.entity_names, n.clone(), Sure::May);
+                    record_claim(&mut self.entity_names, n.clone(), Sure::May);
                 }
                 if *plain {
                     self.type_names.insert(logical.clone());
@@ -630,7 +623,7 @@ impl Claims {
             // An exception checks its compiled name against the entities
             // before it, but F# keys it by its name alone for the ones after.
             EntityClaims::Exception(name) => {
-                raise(&mut self.entity_names, name.clone(), Sure::Certain);
+                record_claim(&mut self.entity_names, name.clone(), Sure::Certain);
             }
             EntityClaims::Module {
                 name,
@@ -641,8 +634,8 @@ impl Claims {
         }
     }
 
-    /// Adds one declaration's claims, or says why F#'s checker refuses them
-    /// beside the ones already claimed, adding none.
+    /// Records all the names of a declaration if none conflict. On failure,
+    /// returns the reason and leaves the list of names unchanged.
     fn admit(
         &mut self,
         values: &[ValueClaims],
@@ -656,8 +649,8 @@ impl Claims {
                 worst = Some((s, why(s)));
             }
         };
-        // The declaration's own claims, checked against each other as they
-        // are added to a scratch index of their own.
+        // A single declaration can bind several values. Check for
+        // conflicts within it as well as with earlier declarations.
         let mut own = Claims::default();
         for v in values {
             let sure = self.value_clash(v).max(own.value_clash(v));
@@ -704,8 +697,8 @@ impl Claims {
             }
             own.add_entity(e);
         }
-        // A type with no type parameters suffixes an earlier module of its
-        // name, which then claims `XModule`.
+        // Adding a non-generic type X can change the compiled name of an
+        // earlier module X. Check XModule against all the other declarations.
         for name in &added {
             if self.modules.contains_key(name) {
                 let suffixed = format!("{name}Module");
@@ -724,35 +717,31 @@ impl Claims {
     }
 }
 
-/// What a file's sections so far put in one namespace.
+/// Declarations in one namespace across the sections processed so far.
 #[derive(Debug, Default)]
 struct NamespaceScope {
-    /// The names F# keys the namespace's entities by
-    /// ([`Claims::logical_names_of`]), each with how surely.
+    /// The logical names of types, exceptions and modules in this namespace.
     entities: HashMap<String, Sure>,
-    /// The namespaces in it, each by its place in [`FileScope::namespaces`].
+    /// Maps nested namespace names to indices in [`FileScope::namespaces`].
     namespaces: HashMap<String, usize>,
 }
 
-/// What a file's sections so far declare ([`Sections`]).
+/// Names introduced by the namespace sections processed so far.
 #[derive(Debug)]
 struct FileScope {
-    /// Every namespace the sections name, the file's root first. A
-    /// namespace names the ones in it by their places here, not by holding
-    /// them, so that neither walking a path nor letting the scope go takes
-    /// stack for the path's depth.
+    /// Every namespace in the file, starting at the root. Indexing into a
+    /// flat list keeps stack usage independent of namespace depth, even
+    /// when dropping the scope.
     namespaces: Vec<NamespaceScope>,
-    /// The names attributes may give the types of the `namespace global`
-    /// sections, which the check of a later one reads. As in a list
-    /// ([`Claims::add_entity`]), an exception's `XException` is not kept
-    /// for the entities after it.
+    /// Possible compiled names of types declared in `namespace global`.
+    /// Later global sections check these too.
     renamed: HashSet<String>,
 }
 
-/// The surest clash found so far: how sure, and the name clashed over.
+/// The strongest conflict found so far and the name involved.
 type Clash = Option<(Sure, String)>;
 
-/// Keeps a clash over `name`, `sure` sure, if it is surer than `worst`.
+/// Records the first conflict. A definite conflict replaces a possible one.
 fn note_clash(worst: &mut Clash, sure: Option<Sure>, name: &str) {
     if let Some(s) = sure
         && worst.as_ref().is_none_or(|(w, _)| s > *w)
@@ -762,10 +751,10 @@ fn note_clash(worst: &mut Clash, sure: Option<Sure>, name: &str) {
 }
 
 impl FileScope {
-    /// The place of the file's root in [`FileScope::namespaces`].
+    /// Index of the global namespace.
     const ROOT: usize = 0;
 
-    /// A file of no section.
+    /// Starts with an empty global namespace.
     fn new() -> Self {
         FileScope {
             namespaces: vec![NamespaceScope::default()],
@@ -773,10 +762,9 @@ impl FileScope {
         }
     }
 
-    /// Adds a section named `name` that declares `entities`, whose modules
-    /// the types named `type_names` suffix, or says why F#'s checker refuses
-    /// it after the sections added so far. A section refused leaves the
-    /// scope unfit for another.
+    /// Checks a section against the preceding sections and adds its
+    /// declarations to the file. On error, discard the scope because
+    /// some of the new names may already have been recorded.
     fn add(
         &mut self,
         name: &NamespaceName,
@@ -789,12 +777,9 @@ impl FileScope {
             NamespaceName::Global => {
                 let root = &self.namespaces[Self::ROOT];
                 for e in entities {
-                    // Unlike the fold of a named section, this reads the
-                    // names an entity compiles to as well. F# also refuses
-                    // a module named, as written, as a module or namespace
-                    // before it, which the names here already refuse: a
-                    // module claims its name as written unless a type of
-                    // its section takes that name.
+                    // The global namespace uses the same checks as one list
+                    // of declarations. Compare compiled names too, including
+                    // those supplied by earlier types' attributes.
                     for (name, sure) in Claims::entity_names_of(e, type_names) {
                         let entity = root.entities.get(&name).copied();
                         let renamed = self.renamed.contains(&name).then_some(Sure::May);
@@ -828,7 +813,7 @@ impl FileScope {
                         }
                     };
                 }
-                // The fold reads the names F# keys an entity by alone.
+                // Named sections only compare logical names.
                 let scope = &self.namespaces[at];
                 for e in entities {
                     for (name, sure) in logical(e) {
@@ -841,11 +826,11 @@ impl FileScope {
                 at
             }
         };
-        // A section's entities are compared with those of the sections
-        // before it, not with each other: its own list has checked them.
+        // ModuleDecls has already checked for conflicts within this
+        // section, so only earlier sections count in the checks above.
         for e in entities {
             for (name, sure) in logical(e) {
-                raise(&mut self.namespaces[scope].entities, name, sure);
+                record_claim(&mut self.namespaces[scope].entities, name, sure);
             }
         }
         match worst {
@@ -856,14 +841,12 @@ impl FileScope {
     }
 }
 
-/// The arguments an attribute is passed that may be `CompiledName`'s name or
-/// `CompilationRepresentation`'s flags. Each of the two takes one argument,
-/// by position or by name (`compiledName`, `flags`, which F# matches
-/// exactly), and its one property is
-/// read-only, so an attribute passed two by position, or one by position
-/// and others by name, is neither, and of one passed arguments by name only
-/// the one of those names may be.
+/// Returns arguments that might specify a compiled name or a module suffix.
 fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
+    // CompiledName and CompilationRepresentation each take one constructor
+    // argument. Their properties are read-only, so neither accepts a
+    // positional argument followed by property assignments. A named
+    // argument has to match the constructor parameter exactly.
     let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
     match &a.args {
         ConstructorArgs::Value(e) => vec![e],
@@ -878,23 +861,20 @@ fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
     }
 }
 
-/// Whether F# may read one of `attributes` as `CompiledName` naming what
-/// they mark: by [`attribute_names`]'s reading, one is passed a string, or an
-/// argument the tree cannot read, where `CompiledName` takes its name or
-/// `CompilationRepresentation` its flags ([`renaming_args`]). The tree cannot
-/// resolve an attribute's name (an abbreviation may name `CompiledName`
-/// anything), so it reads every attribute so. That reading takes for
-/// `CompiledName` some attributes no name makes it: one passed a string by
-/// the name `flags`, or other arguments by name beside `compiledName`
-/// (#1553).
+/// Could an attribute on this binding specify a compiled name?
 fn may_be_compiled_name<V: Version>(attributes: &[Attribute<V>]) -> bool {
-    attribute_names(attributes).map_or(true, |names| !names.is_empty())
+    // An alias can hide CompiledName behind any attribute name. With no
+    // name resolution we have to err on the side of rejecting a binding.
+    // This includes a string passed as `flags` or extra named arguments
+    // alongside `compiledName` (#1553).
+    possible_compiled_names(attributes).map_or(true, |names| !names.is_empty())
 }
 
-/// The names attributes may give what they mark, each a string one is
-/// passed where `CompiledName` takes its name, or the first attribute passed
-/// an argument there that is not a constant, which the tree cannot read.
-fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Result<Vec<String>, DeclRefusal> {
+/// Collects strings that could be compiled names. A non-constant argument
+/// could evaluate to any name, so return the offending attribute instead.
+fn possible_compiled_names<V: Version>(
+    attributes: &[Attribute<V>],
+) -> Result<Vec<String>, DeclRefusal> {
     let mut out = Vec::new();
     for a in attributes {
         for arg in renaming_args(a) {
@@ -911,34 +891,30 @@ fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Result<Vec<String
     Ok(out)
 }
 
-/// How F#'s checker spells a value's display name, from which it derives
-/// its getter's and setter's (`get_` and `set_` before it).
+/// How F# may quote a value's name when forming `get_x` and `set_x`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Spelling {
-    /// Quoted in double backticks, so that neither it nor a name derived
-    /// from it is the own name of a value the tree admits, which holds no
-    /// backtick.
+    /// F# adds double backticks. Since identifiers in the tree can't
+    /// contain backticks, no explicit name can match a generated accessor.
     Quoted,
-    /// As the name itself or quoted, as F#'s own keyword list and identifier
-    /// rules decide, which are not the printer's: F# quotes some names the
-    /// printer writes plainly.
+    /// The compiler may quote a name even when the printer writes it
+    /// without quotes. Its keyword list and identifier rules differ.
     PlainOrQuoted,
 }
 
-/// How F# spells `name`, or why the tree cannot say. A name it certainly
-/// quotes holds an ASCII character no identifier does (any but a letter, a
-/// digit, `_` and `'`). A name starting `op_` F# decodes as an operator's,
-/// and one parenthesised after an optional `get_` or `set_` it may read as
-/// an operator's or active pattern's display name (`(+)`, `(|A|_|)`) or a
-/// getter's or setter's from one, so the tree cannot say what they claim.
-/// Any other it spells as itself or quoted.
-fn spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
+/// Determines whether F# must quote this identifier. Returns an error if
+/// F# might interpret it as an operator name or an active pattern.
+fn identifier_spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
     let s = name.as_str();
     let quoted = |c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_' || c == '\'');
     let display = s
         .strip_prefix("get_")
         .or_else(|| s.strip_prefix("set_"))
         .unwrap_or(s);
+    // F# can turn op_Addition into (+). It can also interpret a name in
+    // parentheses as an operator, an active pattern, or the part of a
+    // getter or setter name after get_ or set_. We can't reliably predict
+    // the resulting display name.
     let parenthesised = display.starts_with('(') && display.ends_with(')');
     if s.starts_with("op_") || parenthesised {
         Err(DeclRefusal::UnmodelledName(name.clone()))
@@ -949,18 +925,16 @@ fn spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
     }
 }
 
-/// How F# spells `name`, an operator's as an operator's, or why the tree
-/// cannot say.
+/// Returns the quoting rules for an identifier, or `None` for an operator.
 fn value_spelling(name: &ValueName) -> Result<Option<Spelling>, DeclRefusal> {
     match name {
-        ValueName::Ident(i) => spelling(i).map(Some),
+        ValueName::Ident(i) => identifier_spelling(i).map(Some),
         ValueName::Operator(_) => Ok(None),
     }
 }
 
 impl<V: Version> ModuleDecl<V> {
-    /// The names of the types with no type parameters the declaration
-    /// defines.
+    /// Returns the names of non-generic types in this declaration.
     fn plain_type_names(&self) -> Vec<String> {
         match self {
             ModuleDecl::Types(defs) => defs
@@ -973,8 +947,7 @@ impl<V: Version> ModuleDecl<V> {
         }
     }
 
-    /// The values the declaration binds and the entities it defines, or why
-    /// the tree cannot say what they claim.
+    /// Lists the names this declaration reserves for values and for entities.
     fn claims(&self) -> Result<(Vec<ValueClaims>, Vec<EntityClaims>), DeclRefusal> {
         let mut values = Vec::new();
         let mut entities = Vec::new();
@@ -993,7 +966,7 @@ impl<V: Version> ModuleDecl<V> {
                             n => format!("{name}`{n}"),
                         },
                         plain: t.typars.is_empty(),
-                        renamed: attribute_names(&t.attributes)?,
+                        renamed: possible_compiled_names(&t.attributes)?,
                     });
                 }
             }
@@ -1018,19 +991,17 @@ impl<V: Version> ModuleDecl<V> {
 }
 
 impl<V: Version> Binding<V> {
-    /// Adds the values the binding binds to `out`, or says why the tree
-    /// cannot say what they claim.
+    /// Adds the possible names of the values introduced by this binding.
     fn claims(&self, out: &mut Vec<ValueClaims>) -> Result<(), DeclRefusal> {
-        let attributes = attribute_names(&self.attributes)?;
+        let attributes = possible_compiled_names(&self.attributes)?;
         let renamed = || attributes.iter().map(|n| (n.clone(), Sure::May));
         match &self.head {
             BindingHead::Name {
                 is_mutable, name, ..
             } => {
                 let mut derived: Vec<(String, Sure)> = renamed().collect();
-                // F# may compile the value as a property, whose accessors'
-                // names it derives from a display name the tree cannot
-                // spell for certain.
+                // F# may generate a getter and, for mutable values, a setter.
+                // It omits these when it infers a function or generic value.
                 if let (ValueName::Ident(i), Some(Spelling::PlainOrQuoted)) =
                     (name, value_spelling(name)?)
                 {
@@ -1054,9 +1025,10 @@ impl<V: Version> Binding<V> {
                 });
             }
             BindingHead::Pattern(p) => {
-                // F# gives a recursive `_` binding a value, which an
-                // attribute may rename; the binding cannot see whether a
-                // module around it makes it recursive.
+                // A recursive `_` binding creates a value that an attribute
+                // can rename. An enclosing module could make this recursive
+                // even without `let rec`, so we may also reject a harmless
+                // attribute on a non-recursive binding (#1658).
                 if matches!(p.pat(), Pat::Wildcard) && !attributes.is_empty() {
                     out.push(ValueClaims {
                         name: None,
@@ -1064,11 +1036,13 @@ impl<V: Version> Binding<V> {
                         derived: renamed().collect(),
                     });
                 }
+                // A pattern name could refer to a union case, exception or
+                // literal in scope. Treat each binding as a possibility.
                 let mut names: Vec<Ident> = Vec::new();
                 p.pat().names(&mut names);
                 let mut seen = HashSet::new();
                 for n in names.into_iter().filter(|n| seen.insert(n.clone())) {
-                    let getter = match spelling(&n)? {
+                    let getter = match identifier_spelling(&n)? {
                         Spelling::PlainOrQuoted => Some((format!("get_{}", n.as_str()), Sure::May)),
                         Spelling::Quoted => None,
                     };
@@ -1084,10 +1058,9 @@ impl<V: Version> Binding<V> {
     }
 }
 
-/// Whether F# may read two of a recursive group's values `names` as one
-/// name: one name twice, or an operator beside an identifier starting `op_`,
-/// which may be its compiled name.
-fn names_one_twice<'a>(names: impl IntoIterator<Item = &'a ValueName>) -> bool {
+/// Checks for repeated names. An identifier starting with `op_` might be
+/// the compiled name of any operator in the group.
+fn has_conflicting_names<'a>(names: impl IntoIterator<Item = &'a ValueName>) -> bool {
     let mut seen = HashSet::new();
     let (mut operator, mut op_prefixed) = (false, false);
     for name in names {
@@ -1105,20 +1078,24 @@ fn names_one_twice<'a>(names: impl IntoIterator<Item = &'a ValueName>) -> bool {
     false
 }
 
-/// The declarations of a recursive module or namespace. Every module of a
-/// recursive group, its nested modules' included, must open first (FS3200),
-/// then abbreviate modules (FS3201), then declare the rest; and each of its
-/// `let`s is recursive, so none may bind a mutable (FS0874) or a pattern
-/// other than `_` (FS3521). [`RecDecls::new`] refuses declarations that break
-/// a rule.
+/// The body of a `module rec` or `namespace rec` declaration.
+///
+/// Put `open` declarations first (FS3200), followed by module abbreviations
+/// such as `module M = A.B` (FS3201), then the remaining declarations.
+/// Each `let` binding is implicitly recursive, so it cannot be mutable
+/// (FS0874) and the only pattern allowed is `_` (FS3521). You can still
+/// bind values and functions by name.
+///
+/// The same rules apply inside every nested module, even one written
+/// without `rec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecDecls<V: Version>(ModuleDecls<V>);
 
 impl<V: Version> RecDecls<V> {
-    /// `decls` as a recursive group, or `decls` back if F# refuses them as
-    /// one.
+    /// Checks that the declarations can form a recursive group. Returns
+    /// the original list if it breaks any of the rules for [`RecDecls`].
     pub fn new(decls: ModuleDecls<V>) -> Result<Self, ModuleDecls<V>> {
-        if rec_group_admits(decls.decls()) {
+        if valid_in_recursive_module(decls.decls()) {
             Ok(RecDecls(decls))
         } else {
             Err(decls)
@@ -1134,9 +1111,8 @@ impl<V: Version> RecDecls<V> {
     }
 }
 
-/// Whether one module's `decls`, and every module nested in it, keep a
-/// recursive group's rules.
-fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
+/// Checks the rules for a recursive group, including its nested modules.
+fn valid_in_recursive_module<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
     // 0: opens, 1: module abbreviations, 2: the rest.
     let rank = |d: &ModuleDecl<V>| match d {
         ModuleDecl::Open(_) => 0,
@@ -1152,15 +1128,17 @@ fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
                 BindingHead::Pattern(p) => matches!(p.pat(), Pat::Wildcard),
             }),
             ModuleDecl::NestedModule(m) => match &m.body {
-                ModuleBody::NonRec(inner) => rec_group_admits(inner.decls()),
+                ModuleBody::NonRec(inner) => valid_in_recursive_module(inner.decls()),
                 ModuleBody::Rec(_) => true,
             },
             _ => true,
         })
 }
 
-/// One `let` group. A non-recursive group has one binding: F# rejects
-/// `let a = 1 and b = 2` at module level.
+/// A single `let` binding or a group introduced by `let rec`.
+///
+/// Use [`ModuleBindings::new`] to check the group for use at module level
+/// or [`LocalBindings::new`] for use inside an expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LetBindings<V: Version> {
     /// `let …`
@@ -1177,18 +1155,14 @@ impl<V: Version> LetBindings<V> {
         }
     }
 
-    /// Whether F# admits the group wherever a `let` group goes: an inline
-    /// binding must be a function (FS0832, and FS0829 for a mutable one),
-    /// and a recursive group must bind neither a mutable (FS0874) nor a
-    /// pattern other than `_`, which is printed parenthesised (FS3521), nor
-    /// one name twice (FS0037).
-    fn admitted_anywhere(&self) -> bool {
+    /// Checks the restrictions shared by module bindings and local bindings.
+    fn satisfies_common_rules(&self) -> bool {
         let is_rec = matches!(self, LetBindings::Rec(_));
         let names = self.as_slice().iter().filter_map(|b| match &b.head {
             BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => Some(name),
             BindingHead::Pattern(_) => None,
         });
-        !names_one_twice(names)
+        !has_conflicting_names(names)
             && self.as_slice().iter().all(|b| match &b.head {
                 BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
                 BindingHead::Function { .. } => true,
@@ -1199,19 +1173,25 @@ impl<V: Version> LetBindings<V> {
     }
 }
 
-/// A `let` group in a module. F# refuses an inline binding that is not a
-/// function (FS0832, and FS0829 for a mutable one), and a recursive group
-/// binding a mutable (FS0874) or a pattern (FS3521), so
-/// [`ModuleBindings::new`] refuses a group with any of them. A recursive
-/// module refuses a mutable binding too, which [`RecDecls`] holds.
+/// A group of `let` bindings that can appear at module level.
+///
+/// Only functions can be `inline` (FS0832, FS0829). In a `let rec` group
+/// the names must be distinct (FS0037), a binding cannot be mutable
+/// (FS0874), and the only pattern allowed is `_` (FS3521). For example,
+/// `let (x, y) = pair` is valid, but `let rec (x, y) = pair` is rejected.
+///
+/// [`RecDecls::new`] checks the additional restrictions that apply when
+/// the enclosing module is recursive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleBindings<V: Version>(LetBindings<V>);
 
 impl<V: Version> ModuleBindings<V> {
-    /// `bindings` as a module's group, or `bindings` back if F# refuses it
-    /// there.
+    /// Checks the rules for [`ModuleBindings`]. Returns the original
+    /// bindings if a check fails, including when the group contains both
+    /// an operator and a name starting with `op_` that could be its
+    /// compiled name.
     pub fn new(bindings: LetBindings<V>) -> Result<Self, Box<LetBindings<V>>> {
-        if bindings.admitted_anywhere() {
+        if bindings.satisfies_common_rules() {
             Ok(ModuleBindings(bindings))
         } else {
             Err(Box::new(bindings))
@@ -1227,16 +1207,17 @@ impl<V: Version> ModuleBindings<V> {
     }
 }
 
-/// A `let` group in an expression or a computation expression's body. F#
-/// refuses there what it refuses in a module ([`ModuleBindings`]), and also
-/// an access modifier (FS0646) and attributes (FS0824), so
-/// [`LocalBindings::new`] refuses a group with any of them.
+/// A group of `let` bindings inside an expression or computation expression.
+///
+/// Local bindings must satisfy the rules for [`ModuleBindings`]. They also
+/// cannot have access modifiers such as `private` (FS0646) or attributes
+/// (FS0824).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalBindings<V: Version>(LetBindings<V>);
 
 impl<V: Version> LocalBindings<V> {
-    /// `bindings` as a local group, or `bindings` back if F# refuses it in an
-    /// expression.
+    /// Checks that the group can be used inside an expression. Returns
+    /// the original bindings if a check fails.
     pub fn new(bindings: LetBindings<V>) -> Result<Self, Box<LetBindings<V>>> {
         let local = |b: &Binding<V>| {
             let access = match &b.head {
@@ -1245,7 +1226,7 @@ impl<V: Version> LocalBindings<V> {
             };
             b.attributes.is_empty() && access.is_none()
         };
-        if bindings.admitted_anywhere() && bindings.as_slice().iter().all(local) {
+        if bindings.satisfies_common_rules() && bindings.as_slice().iter().all(local) {
             Ok(LocalBindings(bindings))
         } else {
             Err(Box::new(bindings))
@@ -1261,18 +1242,11 @@ impl<V: Version> LocalBindings<V> {
     }
 }
 
-/// One binding of a `let` group. F#'s checker refuses `CompiledName` on a
-/// binding that binds several values, which it would give one compiled name
-/// (FS0755), so [`Binding::new`] refuses a pattern that may bind two names or
-/// more (`may_bind_several`) marked by an attribute that may be
-/// `CompiledName` (`may_be_compiled_name`). The tree cannot resolve either
-/// name, so the refusal is sound, not exact: it refuses an attribute that is
-/// not `CompiledName`, passed a string or an argument the tree cannot read
-/// where `may_be_compiled_name` looks for one, and a pattern whose
-/// capitalised name resolves to a union case or a literal, binding nothing
-/// (#1553). It refuses at every version, as the checker's rule reads none,
-/// though the compilers that take a version below 8.0 predate the rule
-/// (#1554).
+/// One binding in a [`LetBindings`] group.
+///
+/// For example, in `let inline twice x = x + x`, the head is a
+/// [`BindingHead::Function`] named `twice` with one parameter, `is_inline`
+/// is `true`, and the body is the expression `x + x`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -1282,8 +1256,19 @@ pub struct Binding<V: Version> {
 }
 
 impl<V: Version> Binding<V> {
-    /// The binding, or why not and its parts back if F#'s checker refuses
-    /// it.
+    /// Builds a binding and checks whether an attribute might give several
+    /// values the same compiled name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::RenamesSeveralValues`] and all four inputs
+    /// if a pattern could bind several values and an attribute could be
+    /// `CompiledName` (FS0755). For example, `let (x, y) = pair` binds two
+    /// values, so it cannot have a single compiled name.
+    ///
+    /// The check applies to every target version, including versions before
+    /// F# 8. It can reject code the compiler accepts. For example, a custom
+    /// attribute that takes a string might be an alias for `CompiledName`.
     #[allow(clippy::type_complexity)]
     pub fn new(
         attributes: Vec<Attribute<V>>,
@@ -1297,6 +1282,9 @@ impl<V: Version> Binding<V> {
             Box<(Vec<Attribute<V>>, bool, BindingHead<V>, Expr<V>)>,
         ),
     > {
+        // Apply FS0755 even for target versions below F# 8. Some older
+        // compilers predate the rule, but it is independent of the language
+        // version selected in a compiler that enforces it (#1554).
         if let BindingHead::Pattern(p) = &head
             && may_bind_several(p.pat())
             && may_be_compiled_name(&attributes)
@@ -1331,7 +1319,7 @@ impl<V: Version> Binding<V> {
     }
 }
 
-/// What a binding binds.
+/// The name, function parameters or pattern on the left of a `let` binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingHead<V: Version> {
     /// `let [mutable] [access] x = …`
@@ -1346,25 +1334,18 @@ pub enum BindingHead<V: Version> {
         name: ValueName,
         params: Params<V>,
     },
-    /// `let (p) = …`: a pattern, printed parenthesised so that `Some x`
-    /// destructures rather than defining a function called `Some`. `_` is
-    /// printed bare, as F# refuses a parenthesised head in a recursive group
-    /// (FS3521) but not `let rec _ = …`.
+    /// Use a pattern to destructure a value. For example, `let (Some x) = v`
+    /// extracts `x` from `v`. Without the parentheses, `let Some x = v`
+    /// defines a function named `Some`. The wildcard `_` can also appear
+    /// in a recursive group as `let rec _ = …`.
     Pattern(LinearPat<V>),
 }
 
-/// A type definition, one of a `type … and …` group. F#'s checker refuses a
-/// type parameter declared twice (FS0037), an abbreviation that does not use
-/// every one it declares (FS0035), a record field or union case declared
-/// twice (FS0037), a `_` in a type (FS0715), a type parameter it does not
-/// declare (FS0039), an interface implemented twice (FS0888) or before F# 5 at
-/// two types (FS3350), and from F# 9 a union case named as a case's tester
-/// property (FS0023) or two cases with one tester (FS0438), so
-/// [`TypeDefn::new`] refuses them. Two interfaces are one to it if they are
-/// written alike: F# reports two that only it can tell are one, `I` and `M.I`,
-/// or may be, `G<int>` and `G<'t>`. It does not check a name a member takes:
-/// F# reports one it refuses, and overloads a method by types the tree does
-/// not know.
+/// A type definition, either on its own or in a `type … and …` group.
+///
+/// For example, in `type Pair<'T> = { Left: 'T; Right: 'T }` the name is
+/// `Pair`, the only type parameter is `'T`, and the representation is a
+/// [`TypeRepr::Record`] with two fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -1374,98 +1355,105 @@ pub struct TypeDefn<V: Version> {
     repr: TypeRepr<V>,
 }
 
-/// Why F#'s checker refuses a declaration a constructor was handed.
+/// Why a constructor rejected a declaration or a group of declarations.
+///
+/// Some conflicts depend on information only the F# compiler can resolve.
+/// For example, [`Self::DuplicateValue`] means two bindings use the same
+/// name. [`Self::MayDuplicateValue`] means the names could conflict once
+/// F# resolves a pattern or chooses a compiled name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclRefusal {
-    /// A type parameter is declared twice.
+    /// A type parameter is declared twice (FS0037).
     DuplicateTypar(TyparName),
-    /// An abbreviation does not use this type parameter.
+    /// An abbreviation does not use this type parameter (FS0035).
     UnusedTypar(TyparName),
-    /// A record field, or a union case's or exception's field, is named
-    /// twice.
+    /// Two fields in the same record, union case or exception have this name.
     DuplicateField(Ident),
-    /// A union case is declared twice.
+    /// A union case is declared twice (FS0037).
     DuplicateCase(Ident),
     /// A type implements an interface twice (FS0888).
     DuplicateInterface(NamedType),
-    /// A type implements this generic interface at two types, which F# takes
-    /// from 5.0 (FS3350).
+    /// The target version predates F# 5, so a type can't implement both
+    /// `I<int>` and `I<string>`, for example (FS3350).
     InterfaceAtTwoTypes(LongIdent),
     /// Two parameters of an abstract slot have this name (FS3550).
     DuplicateParameter(Ident),
-    /// This parameter is optional, in an abstract slot that takes its arguments
-    /// in two groups or more (FS0440).
+    /// A curried abstract member has an optional parameter (FS0440).
     OptionalInCurried(Ident),
-    /// A union case is named `Tags`, the name of the type F# generates for
-    /// the cases' tags (FS1219).
+    /// The union case name `Tags` conflicts with the type F# generates
+    /// for case tags (FS1219).
     CaseNamedTags,
-    /// A declaration's type holds `_` (FS0715).
+    /// A type contains `_` where F# requires an explicit type (FS0715).
     AnonymousType,
-    /// A namespace holds a `let` or an expression (FS0201).
+    /// A namespace contains a `let` binding or an expression other than
+    /// `()` or `do ()` at the top level (FS0201).
     ValueInNamespace,
-    /// A type uses a type parameter its definition does not declare (FS0039);
-    /// an exception declares none.
+    /// A type parameter is used without being declared (FS0039).
+    /// Exception declarations cannot introduce type parameters.
     UndeclaredTypar(TyparName),
-    /// Two union cases have the same F# 9 tester property (FS0438), as `[]`
-    /// and `Empty` both have `IsEmpty`.
+    /// Two union cases generate the same test property in F# 9 or later
+    /// (FS0438). For example, `[]` and `Empty` both generate `IsEmpty`.
     DuplicateTester(String),
-    /// A union case is named as F# 9 names another case's tester property,
-    /// `IsA` for `A` (FS0023).
+    /// A case name conflicts with a test property in F# 9 or later
+    /// (FS0023). For example, the case `A` generates a property `IsA`,
+    /// so another case cannot be called `IsA`.
     CaseNamedAsTester(Ident),
-    /// A field is named what F# names one of the case's unnamed fields:
-    /// `Item`, `Item1`, … in a union case, `Data0`, … in an exception
-    /// (FS3176).
+    /// An explicit field name conflicts with one F# generates for an
+    /// unnamed field (FS3176). Examples include `Item` and `Item1` in a
+    /// union case, and `Data0` in an exception.
     FieldNamedAsGenerated(Ident),
-    /// This value claims a name that a value before it in the list, or
-    /// beside it in its declaration, claims too, which F#'s checker refuses
-    /// (FS0037) ([`ModuleDecls`]). The name it shares may be one it derives,
-    /// such as its getter's.
+    /// This value conflicts with another value in the same declaration
+    /// or an earlier declaration in the list (FS0037).
     DuplicateValue(ValueName),
-    /// This value may claim a name that a value before it in the list, or
-    /// beside it in its declaration, claims too: what one claims depends on
-    /// what the tree cannot see, such as what an attribute names or whether a
-    /// pattern's name binds ([`ModuleDecls`]).
+    /// This value could conflict with another value. For example, a
+    /// name in a pattern might bind a new value or refer to an existing
+    /// union case. See [`ModuleDecls`].
     MayDuplicateValue(ValueName),
-    /// A `_` binding is marked by an attribute that may be `CompiledName`
-    /// naming a value before it in the list, or beside it in its
-    /// declaration. F# gives a recursive `_` binding a value, which the
-    /// attribute renames, and refuses two values of one name (FS0037); the
-    /// tree cannot see whether the binding is recursive, nor what the
-    /// attribute is ([`ModuleDecls`]).
+    /// An attribute on `let _ = …` might assign the same compiled name
+    /// as another value in the list. A recursive wildcard binding creates
+    /// a value even though the source gives it no name (FS0037).
     WildcardMayClaimValue,
-    /// Two entities of one list (types, exceptions or modules) claim this
-    /// name, which F#'s checker refuses (FS0037) ([`ModuleDecls`]).
+    /// Two types, exceptions or modules in one list use this name (FS0037).
     DuplicateEntity(String),
-    /// Two entities of one list may claim this name: what one claims depends
-    /// on what an attribute names ([`ModuleDecls`]).
+    /// Two types, exceptions or modules could share this name, depending
+    /// on how F# resolves their attributes.
     MayDuplicateEntity(String),
-    /// A value or type is marked by this attribute, passed an argument the
-    /// tree cannot read where `CompiledName` takes its name, so that it may
-    /// be `CompiledName` naming anything ([`ModuleDecls`]).
+    /// An attribute on a value or type could set its compiled name, but
+    /// the argument isn't a constant. The string identifies the attribute.
     UnreadableName(String),
-    /// A value is given this name, whose display name F#'s checker compares,
-    /// and derives a getter's from, but which the tree cannot say how F#
-    /// spells: one starting `op_`, which F# decodes as an operator's, and
-    /// one that may be an operator's display name or a getter's from it,
-    /// parenthesised ([`ModuleDecls`]).
+    /// F# may treat this identifier as an operator or a related name,
+    /// so the constructor can't determine the names to check. Examples
+    /// include `op_Addition`, `(+)` and `get_(+)`.
     UnmodelledName(Ident),
-    /// A pattern binding that may bind several values is marked by an
-    /// attribute that may be `CompiledName`, which can name only one
-    /// (FS0755) ([`Binding::new`]).
+    /// An attribute on a pattern might give several values the same
+    /// compiled name (FS0755). See [`Binding::new`].
     RenamesSeveralValues,
-    /// Two of a file's `namespace` sections give one namespace two entities
-    /// of this name, or an entity and a namespace of it, which F#'s checker
-    /// refuses (FS0247 to FS0250 and FS3889, or FS0037 at the file's root)
-    /// ([`Sections`]).
+    /// Two [namespace sections](Sections) introduce conflicting names
+    /// (FS0247–FS0250, FS3889 or FS0037). For example, a type and a
+    /// nested namespace have the same name.
     SectionsClash(String),
-    /// Two of a file's `namespace` sections may give one namespace two
-    /// entities of this name, or an entity and a namespace of it: what an
-    /// entity is named depends on what an attribute names ([`Sections`]).
+    /// Two [namespace sections](Sections) may introduce conflicting names,
+    /// depending on how F# resolves an attribute.
     SectionsMayClash(String),
 }
 
 impl<V: Version> TypeDefn<V> {
-    /// The definition, or why F#'s checker refuses it.
+    /// Builds a type from its name, type parameters and representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DeclRefusal`] if a type parameter is repeated or missing,
+    /// or if an abbreviation leaves a parameter unused. The constructor
+    /// also checks for `_` in types, duplicate fields or cases, and
+    /// conflicting interface implementations.
+    ///
+    /// Before F# 5, a type can't implement the same generic interface with
+    /// different arguments. From F# 9, union case names must also avoid
+    /// conflicts with generated properties such as `IsSome` for `Some`.
+    ///
+    /// The constructor compares interfaces as written. Only the compiler
+    /// can tell whether `I` and `M.I` refer to the same interface or whether
+    /// two methods have conflicting signatures.
     pub fn new(
         attributes: Vec<Attribute<V>>,
         access: Option<Access>,
@@ -1486,7 +1474,8 @@ impl<V: Version> TypeDefn<V> {
             return Err(DeclRefusal::DuplicateInterface(i.clone()));
         }
         if !V::LANGUAGE.supports(LanguageFeature::InterfacesWithMultipleGenericInstantiation) {
-            // Two of one name and as many arguments differ in the arguments.
+            // Exact duplicates have already failed. A repeated name and
+            // arity here means that the type arguments differ.
             let mut generic = HashSet::new();
             for NamedType { name, args } in repr.interfaces() {
                 if !generic.insert((name, args.len())) {
@@ -1566,14 +1555,15 @@ impl<V: Version> TypeDefn<V> {
     }
 }
 
-/// The first item of `items` equal to an earlier one.
+/// Returns the first item equal to an earlier one.
 fn first_duplicate<'a, T: Eq + Hash + 'a>(items: impl Iterator<Item = &'a T>) -> Option<&'a T> {
     let mut seen: HashSet<&T> = HashSet::new();
     items.into_iter().find(|item| !seen.insert(item))
 }
 
-/// What a type definition defines, with its members if F# takes any: an
-/// abbreviation has none.
+/// The part of an F# type definition after the `=`.
+///
+/// Use [`TypeDefn::new`] to give the type a name and declare its type parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeRepr<V: Version> {
     /// `type T = int list`
@@ -1588,13 +1578,16 @@ pub enum TypeRepr<V: Version> {
         cases: Vec1<UnionCase>,
         members: Vec<TypeMember<V>>,
     },
-    /// A type of abstract slots alone. F# makes it an interface, or a class if
-    /// it is marked `AbstractClass`.
+    /// A type that declares only abstract members, such as
+    /// `type IShape = abstract Area : float`. F# treats it as an interface
+    /// unless you add the `AbstractClass` attribute to the type definition.
     Slots(Vec1<AbstractSlot<V>>),
 }
 
 impl<V: Version> TypeRepr<V> {
-    /// What the definition holds after its fields or cases, in order.
+    /// Returns the members and interface implementations of a record or
+    /// union in declaration order. Returns an empty slice for an abbreviation
+    /// or a type that declares only abstract members.
     pub fn members(&self) -> &[TypeMember<V>] {
         match self {
             TypeRepr::Abbrev(_) | TypeRepr::Slots(_) => &[],
@@ -1602,7 +1595,7 @@ impl<V: Version> TypeRepr<V> {
         }
     }
 
-    /// The interfaces the definition implements, in order.
+    /// Lists the interfaces this type implements, in declaration order.
     fn interfaces(&self) -> impl Iterator<Item = &NamedType> {
         self.members().iter().filter_map(|m| match m {
             TypeMember::Interface(i) => Some(&i.interface),
@@ -1610,11 +1603,11 @@ impl<V: Version> TypeRepr<V> {
         })
     }
 
-    /// The type variables the definition must declare: those the fields',
-    /// cases', abbreviated or implemented types use. F# makes one that only a
-    /// member or a method's slot uses its own, and reports one a property's
-    /// slot uses.
+    /// Lists the type parameters the enclosing type must declare.
     fn typars(&self) -> Vec<TyparName> {
+        // A method can introduce a type parameter of its own, even in an
+        // abstract signature. F# reports undeclared parameters in abstract
+        // properties when it checks the property.
         let mut used = Vec::new();
         match self {
             TypeRepr::Abbrev(ty) => ty.typars(&mut used),
@@ -1636,54 +1629,47 @@ impl<V: Version> TypeRepr<V> {
     }
 }
 
-/// What a record or a union holds after its fields or cases.
+/// A declaration that follows the fields of a record or the cases of a union.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeMember<V: Version> {
-    /// A member of the type's own.
+    /// A member you can access directly on the type or one of its instances.
     Member(Member<V>),
     /// `interface I with …`
     Interface(InterfaceImpl<V>),
 }
 
-/// An interface and the members that implement it, of a type, `interface I<int>
-/// with <members>`, or an object expression, `{ new I<int> with <members> }`.
+/// An explicit implementation of one interface.
 ///
-/// A member of one is reached through the interface alone. The tree knows
-/// nothing of the interface's slots, so it checks no member against them, nor
-/// that every slot has one: F# reports each that does not fit (FS0366, FS0856,
-/// FS0859 and others).
+/// Use [`TypeMember::Interface`] for an implementation on a record or union,
+/// such as `interface IDisposable with …`. Use [`Expr::Object`] for an
+/// object expression such as `{ new IDisposable with … }`. In either case,
+/// callers access these members through the interface.
 ///
-/// The members are an instance's: F# 7's static slots, which a static one
-/// implements, are not in the tree.
+/// You can implement instance members only. F# checks the signatures
+/// against the interface when it compiles the implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceImpl<V: Version> {
     pub interface: NamedType,
-    /// With none, `interface I` or `{ new I }`, for an interface that needs
-    /// nothing implemented. The tree does not hold `interface I with` and no
-    /// members, which F# checks against the slots of `I` where it skips
-    /// `interface I`; in an object expression F# refuses that `with` (FS0010).
+    /// Leave this empty for an interface that requires no implementations.
+    /// The printer then omits `with`, producing `interface I` or `{ new I }`.
+    /// On a type, F# skips the check for missing members when `with` is absent.
     pub members: Vec<InstanceMember<V>>,
 }
 
-/// A type that is a name, applied to arguments or not, `I` or `G<int>`. An
-/// implementation is of one, as F# takes no other type there (FS0887).
+/// A type name with optional type arguments, such as `IDisposable` or
+/// `IComparable<int>`. Use this to name an interface or call a constructor.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NamedType {
     pub name: LongIdent,
     pub args: Vec<Type>,
 }
 
-/// `type A.T<'a, 'b> with <members>`: members added to a type defined before.
+/// Adds members to an existing type, as in `type A.T<'a, 'b> with …`.
 ///
-/// F# makes them the type's own where it is defined in the same file and the
-/// same namespace or module, and otherwise compiles them to functions of the
-/// module the extension is in. The tree does not say which, as the text does
-/// not, and checks nothing of the type: F# reports one it does not find, one
-/// with another number of parameters (FS0957), one it does not extend, such as
-/// an abbreviation (FS0964), and one defined elsewhere than the namespace the
-/// extension stands directly in (FS0644). A parameter named twice F# refuses
-/// whatever the type is (FS0037), so [`TypeExtension::new`] does. It takes no
-/// attributes (FS3246).
+/// If the extension and type definition are in the same file and the same
+/// namespace or module, F# compiles the members as part of the type. To
+/// extend a type defined elsewhere, put the extension in a module. F#
+/// compiles those members as functions in that module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeExtension<V: Version> {
     name: LongIdent,
@@ -1692,8 +1678,16 @@ pub struct TypeExtension<V: Version> {
 }
 
 impl<V: Version> TypeExtension<V> {
-    /// The extension of the type `name` that calls its parameters `typars`, in
-    /// order, or why F#'s checker refuses it.
+    /// Extends `name` with at least one member. Give each type parameter
+    /// a name in declaration order. For `type A.T<'a, 'b> with …`, supply
+    /// `A.T` as the name and `'a` and `'b` as the two parameters.
+    ///
+    /// F# checks whether the named type exists, whether you can extend it
+    /// here and whether the number of parameters matches its definition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::DuplicateTypar`] if two parameters share a name.
     pub fn new(
         name: LongIdent,
         typars: Vec<TyparName>,
@@ -1713,7 +1707,7 @@ impl<V: Version> TypeExtension<V> {
         &self.name
     }
 
-    /// The names the members use for the type's parameters, in order.
+    /// Returns the names the extension uses for the type parameters, in order.
     pub fn typars(&self) -> &[TyparName] {
         &self.typars
     }
@@ -1723,13 +1717,16 @@ impl<V: Version> TypeExtension<V> {
     }
 }
 
-/// An abstract slot, `abstract M : x : a * ?y : b -> t`.
+/// An abstract property or method declaration, also called a slot.
 ///
-/// `ty` is what the slot gives, a function only if it is one the slot gives:
-/// `a -> (b -> t)` takes one argument, and `a -> b -> t` two in turn.
+/// For `abstract Find : key : string -> int`, put the parameter `key` of
+/// type `string` in `params` and the return type `int` in `ty`. F# checks
+/// the types and whether this declaration conflicts with another member.
 ///
-/// The tree checks neither the name, which F# reports if it refuses it beside
-/// another slot's, nor the types.
+/// If the method returns a function, put the whole function type in `ty`.
+/// For example, `int -> (string -> bool)` takes one argument and returns
+/// a function. To declare `int -> string -> bool`, supply two parameter
+/// groups and use `bool` as the return type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbstractSlot<V: Version> {
     pub attributes: Vec<Attribute<V>>,
@@ -1738,20 +1735,25 @@ pub struct AbstractSlot<V: Version> {
     pub ty: Type,
 }
 
-/// A slot's parameters: curried groups, each a list of them. With none the slot
-/// is a property, and with any a method; one group of `unit` alone is no
-/// argument.
+/// The parameter groups of an [`AbstractSlot`]. Use [`Self::none`] for a
+/// property. For a method with no arguments, use a single group containing
+/// one parameter of type `unit`.
 ///
-/// How they are grouped is part of what a slot compiles to, and [`Type`] does
-/// not say it: `a * b -> t` takes two arguments and `(a * b) -> t` one.
-///
-/// F# refuses a name two of them have (FS3550), and an optional one in a slot of
-/// two groups or more (FS0440).
+/// The grouping determines how callers pass arguments. For example,
+/// `int * string -> bool` takes two arguments in one group. To accept a
+/// single pair, use one parameter of type [`Type::Tuple`]. Its signature
+/// is `(int * string) -> bool`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotParams<V: Version>(Vec<Vec1<SlotParam<V>>>);
 
 impl<V: Version> SlotParams<V> {
-    /// `groups`, or why F#'s checker refuses them.
+    /// Checks the parameter names and whether optional parameters are allowed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeclRefusal::DuplicateParameter`] if a name occurs twice,
+    /// even across groups. Returns [`DeclRefusal::OptionalInCurried`] if
+    /// any parameter is optional and there is more than one group.
     pub fn new(groups: Vec<Vec1<SlotParam<V>>>) -> Result<Self, DeclRefusal> {
         let labels = || {
             let params = groups.iter().flat_map(|group| group.as_slice());
@@ -1766,7 +1768,7 @@ impl<V: Version> SlotParams<V> {
         Ok(SlotParams(groups))
     }
 
-    /// No parameters: a property's.
+    /// Declares a property such as `abstract Count : int`.
     pub fn none() -> Self {
         SlotParams(Vec::new())
     }
@@ -1776,21 +1778,23 @@ impl<V: Version> SlotParams<V> {
     }
 }
 
-/// A parameter of an abstract slot, `int` or `[<A>] ?x : int`.
+/// A parameter in an abstract method signature. Set `label` to `None`
+/// for a type alone, such as `int`, or supply a label for `?x : int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotParam<V: Version> {
     pub label: Option<ParamLabel<V>>,
     pub ty: Type,
 }
 
-/// What a slot calls a parameter, `[<A>] ?x`. Only one with a name has
-/// attributes, as F# refuses them of one without (FS0640), or is optional.
+/// The name, attributes and optional `?` before a parameter's type.
+/// For example, in `[<A>] ?x : int`, the label is `[<A>] ?x`.
+/// F# requires a name for optional parameters and parameters with attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParamLabel<V: Version> {
-    /// The tree does not check them: F# reports each it refuses on a parameter.
+    /// F# checks which attributes can appear on parameters.
     pub attributes: Vec<Attribute<V>>,
-    /// Whether a call may leave it out, `?x`. The parameter's type is that of the
-    /// value it is given, which F# makes an option of.
+    /// Set this to `true` if callers may omit the argument. For `?x : int`,
+    /// supply `int` as [`SlotParam::ty`]. F# wraps it in an option.
     pub is_optional: bool,
     pub name: Ident,
 }
@@ -1805,7 +1809,8 @@ pub enum Member<V: Version> {
 }
 
 impl<V: Version> Member<V> {
-    /// What it defines, but for its self identifier.
+    /// Returns the part of the declaration shared by static and instance
+    /// members, including the name, parameters and body.
     pub fn defn(&self) -> &MemberDefn<V> {
         match self {
             Member::Static(member) => member,
@@ -1814,66 +1819,66 @@ impl<V: Version> Member<V> {
     }
 }
 
-/// `member this.M … = e`: a member and what it calls the value it is of.
+/// An instance member. In `member this.M x = x`, `self_id` names `this`
+/// and `member` describes `M x = x`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceMember<V: Version> {
     pub self_id: SelfId<V>,
     pub member: MemberDefn<V>,
 }
 
-/// What an instance member calls the value it is a member of.
+/// The name an instance member uses to refer to its receiver.
 ///
-/// The tree does not check it against the member's parameters. F# reports an
-/// argument of the same name (FS0038), and a pattern that binds the name inside
-/// an argument, `member this.M ((this, x)) = …`, shadows the instance in the
-/// body, as a `let` there would.
+/// Choose a name distinct from the parameters. [`MemberParams::new`] does
+/// not check the receiver's name. F# rejects `member this.M this = …`
+/// (FS0038). In `member this.M ((this, x)) = …` the inner pattern binds
+/// `this`, so the body sees the first tuple element as `this`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelfId<V: Version> {
     /// `this`, or any other name.
     Name(Ident),
-    /// `_`, which names nothing (F# 4.7).
+    /// Use `_` if the body doesn't need the receiver (F# 4.7 or later).
     Underscore(V::SingleUnderscorePattern),
 }
 
-/// `M (a, b) (c) : t = e`: a member but for what makes it static or an
-/// instance's.
+/// The definition shared by static and instance members. For example,
+/// `M (a, b) : int = a + b` can follow `static member` or `member this.`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberDefn<V: Version> {
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
     pub params: MemberParams<V>,
-    /// The type written on the member. It is not [`Expr::Typed`] of the
-    /// body: the members of a type are checked together, and a use of this
-    /// one before F# has checked its body is checked against this type.
+    /// The return type annotation before the `=`. Other members can use
+    /// this type before F# checks the body. An [`Expr::Typed`] annotation
+    /// inside the body only takes effect when F# checks that expression.
     pub return_type: Option<Type>,
     pub body: Expr<V>,
 }
 
-/// A member's parameters: curried groups, each a list of arguments. With none
-/// the member is a property, and with any a method.
+/// The parameters of a property or method. Use [`Self::none`] for a property.
+/// For a method, supply one [`ParamGroup`] per set of arguments.
 ///
-/// How the arguments are grouped is part of what a member compiles to, so
-/// `M (a, b)`, `M ((a, b))` and `M (a) (b)` are three values here, where a
-/// function's parameters ([`Params`]) are only patterns.
+/// F# compiles these three declarations to different method signatures.
 ///
-/// They share one set of names, as a function's do ([`Params`]), and the tree
-/// refuses the same ones: a group is read as the tuple of its arguments.
+/// - `M (a, b)` takes two arguments in a single group.
+/// - `M ((a, b))` takes one argument. Put a single tuple pattern in the group.
+/// - `M (a) (b)` is curried. Supply two groups of one argument each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberParams<V: Version>(Vec<ParamGroup<V>>);
 
 /// One group of a member's parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamGroup<V: Version> {
-    /// `()`. Alone it is no argument, and among others an argument of type
-    /// `unit`.
+    /// A group written `()`. As the only group, it declares a method that
+    /// takes no arguments. In a curried method it takes a `unit` argument.
     Unit,
-    /// `(a, b)`. An argument `()` is one of type `unit`, `(())`, and a tuple
-    /// alone is one argument, `((a, b))`.
+    /// One or more argument patterns. For a method that takes one `unit`
+    /// value, use a single `()` pattern here to declare `M (())`.
     Args(Vec1<Pat<V>>),
 }
 
 impl<V: Version> ParamGroup<V> {
-    /// The group's arguments.
+    /// Returns the patterns in order, or an empty slice for [`Self::Unit`].
     pub fn args(&self) -> &[Pat<V>] {
         match self {
             ParamGroup::Unit => &[],
@@ -1883,8 +1888,13 @@ impl<V: Version> ParamGroup<V> {
 }
 
 impl<V: Version> MemberParams<V> {
-    /// `groups`, or why not and `groups` back if FCS might refuse them
-    /// (`params_refusal`).
+    /// Checks the names bound by all the parameter groups together.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PatRefusal`] and the original groups if a name could
+    /// be bound twice or the sides of an or-pattern bind different names.
+    /// As with [`Params`], the check can reject patterns that F# accepts.
     pub fn new(groups: Vec<ParamGroup<V>>) -> Result<Self, (PatRefusal, Vec<ParamGroup<V>>)> {
         let args: Vec<&[Pat<V>]> = groups.iter().map(ParamGroup::args).collect();
         match params_refusal(&args) {
@@ -1893,7 +1903,7 @@ impl<V: Version> MemberParams<V> {
         }
     }
 
-    /// No parameters: a property's.
+    /// Declares a property such as `member this.Count = 0`.
     pub fn none() -> Self {
         MemberParams(Vec::new())
     }
@@ -1907,10 +1917,8 @@ impl<V: Version> MemberParams<V> {
     }
 }
 
-/// A record type's field, `[<A>] mutable X : t`.
-///
-/// The tree does not check its attributes: F# reports each it refuses on a
-/// field, and one names nothing the definition makes.
+/// A field in a record definition, such as `mutable Count : int`.
+/// F# checks whether the field's attributes are valid here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordField<V: Version> {
     pub attributes: Vec<Attribute<V>>,
@@ -1919,9 +1927,7 @@ pub struct RecordField<V: Version> {
     pub ty: Type,
 }
 
-/// A union case. F#'s checker refuses one named `Tags` (FS1219), a field
-/// named twice (FS3176), and a field named as F# names an unnamed one
-/// (FS3176), so [`UnionCase::new`] refuses them.
+/// One case of a discriminated union, such as `Empty` or `Point of int * int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionCase {
     name: UnionCaseName,
@@ -1929,14 +1935,21 @@ pub struct UnionCase {
 }
 
 impl UnionCase {
-    /// The case, or why F#'s checker refuses it.
+    /// Builds a union case. Pass an empty vector for a case without fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DeclRefusal`] if the case is named `Tags`, a field type
+    /// contains `_` or two fields have the same name. F# names a single
+    /// unnamed field `Item`. With several fields, it uses each field's
+    /// position, starting at `Item1`. For example, `Point of int * Item1 : int`
+    /// gives both fields the name `Item1`.
     pub fn new(name: UnionCaseName, fields: Vec<UnionField>) -> Result<Self, DeclRefusal> {
         if name.as_str() == "Tags" {
             return Err(DeclRefusal::CaseNamedTags);
         }
-        // An unnamed field is `Item` in a case of one field, else `Item1`, ….
         let n = fields.len();
-        check_fields(&fields, |i| {
+        check_field_types_and_names(&fields, |i| {
             if n == 1 {
                 "Item".to_owned()
             } else {
@@ -1955,10 +1968,7 @@ impl UnionCase {
     }
 }
 
-/// An exception's declaration, `exception E of …`. F#'s checker refuses a
-/// type parameter, which an exception cannot declare (FS0039), a field named
-/// twice (FS3176), and a field named as F# names an unnamed one (FS3176), so
-/// [`ExceptionDefn::new`] refuses them.
+/// An exception declaration, such as `exception InvalidPort of int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionDefn {
     name: ExceptionName,
@@ -1966,7 +1976,14 @@ pub struct ExceptionDefn {
 }
 
 impl ExceptionDefn {
-    /// The exception, or why F#'s checker refuses it.
+    /// Declares an exception. Pass an empty vector for an exception without fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DeclRefusal`] if any field type contains a type variable
+    /// or `_`, or if two fields have the same name. F# assigns names by
+    /// position to unnamed fields, starting at `Data0`. For example,
+    /// `exception E of int * Data0 : int` gives both fields the name `Data0`.
     pub fn new(name: ExceptionName, fields: Vec<UnionField>) -> Result<Self, DeclRefusal> {
         // An exception declares no type parameters.
         let mut used = Vec::new();
@@ -1974,8 +1991,7 @@ impl ExceptionDefn {
         if let Some(t) = used.into_iter().next() {
             return Err(DeclRefusal::UndeclaredTypar(t));
         }
-        // An unnamed field is `Data0`, `Data1`, ….
-        check_fields(&fields, |i| format!("Data{i}"))?;
+        check_field_types_and_names(&fields, |i| format!("Data{i}"))?;
         Ok(ExceptionDefn { name, fields })
     }
 
@@ -1988,9 +2004,9 @@ impl ExceptionDefn {
     }
 }
 
-/// Whether F# admits `fields`' names, where `generated(i)` names the `i`th
-/// field if it is unnamed: no name twice, and none an unnamed field's.
-fn check_fields(
+/// Rejects `_` in field types and duplicate names. For each unnamed field,
+/// `generated` maps its zero-based position to the name F# assigns it.
+fn check_field_types_and_names(
     fields: &[UnionField],
     generated: impl Fn(usize) -> String,
 ) -> Result<(), DeclRefusal> {
@@ -2016,7 +2032,8 @@ fn check_fields(
     }
 }
 
-/// One field of a union case, `int` or `x : int`.
+/// A field in a union case or exception. Set `name` to `None` for `int`
+/// or supply a name for `x : int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionField {
     pub name: Option<Ident>,
@@ -2053,13 +2070,14 @@ pub enum Const {
     Single(Float32),
     /// `1.0`
     Double(Float64),
-    /// A UTF-16 code unit, as F#'s `char` is; a lone surrogate is a value.
+    /// An F# `char` is one UTF-16 code unit and can be a lone surrogate.
     Char(u16),
     String(String),
 }
 
-/// An IEEE 754 single, compared by its bits, so every value (`-0.0`, each NaN)
-/// is distinct and has a literal.
+/// An F# single-precision literal stored as its IEEE 754 bits. Equality
+/// compares the bits, so `-0.0f` and `0.0f` are distinct and two NaNs with
+/// the same bits compare equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Float32(pub u32);
 
@@ -2073,8 +2091,9 @@ impl Float32 {
     }
 }
 
-/// An IEEE 754 double, compared by its bits, so every value (`-0.0`, each NaN)
-/// is distinct and has a literal.
+/// An F# double-precision literal stored as its IEEE 754 bits. Equality
+/// compares the bits, so `-0.0` and `0.0` are distinct and two NaNs with
+/// the same bits compare equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Float64(pub u64);
 
@@ -2088,21 +2107,23 @@ impl Float64 {
     }
 }
 
-/// What takes type arguments: F# reads `<` as opening them only straight after
-/// a name, and `(f)<int>` as a comparison.
+/// The name or member immediately before the `<` in [`Expr::TypeApp`].
+/// For example, `f<int>` gives a type argument to `f`. If you put
+/// parentheses around `f`, F# reads the `<` as a comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAppHead<V: Version> {
     /// `f` or `A.B.f`.
     Name(LongIdent),
-    /// `(e).M`, as [`Expr::FieldGet`].
+    /// The member `M` in `(e).M<int>`.
     Member { expr: Box<Expr<V>>, name: Ident },
 }
 
 impl<V: Version> Expr<V> {
-    /// Whether `self` starts with a [`Expr::TypeApp`], as `C<int>` and
-    /// `C<int>.A.B` do. F# reads a member of one in parentheses as a member of
-    /// a value, and `C<int>` or `C<int>.A` may be a type.
+    /// Returns `true` for a type application such as `C<int>` and for
+    /// a chain of member accesses starting with one, such as `C<int>.A.B`.
     pub fn starts_with_type_app(&self) -> bool {
+        // In `C<int>.A.B`, either `C<int>` or `C<int>.A` may name a type.
+        // Parentheses around either would force F# to treat it as a value.
         let mut e = self;
         while let Expr::FieldGet { expr, .. } = e {
             e = expr;
@@ -2111,7 +2132,13 @@ impl<V: Version> Expr<V> {
     }
 }
 
-/// An expression.
+/// An F# expression for language version `V`.
+///
+/// When calling a method, choose the variant by what the method takes.
+/// For example, to pass a single pair to `M`, use [`Self::App`] with a
+/// [`Self::Tuple`] argument. To pass two separate arguments, use
+/// [`Self::MethodApp`] with [`Args::Positional`]. The parentheses in
+/// `M ((a, b))` and `M (a, b)` let F# distinguish the two calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr<V: Version> {
     Const(Const),
@@ -2121,37 +2148,38 @@ pub enum Expr<V: Version> {
     Name(LongIdent),
     /// An operator as a value, `( + )`.
     OpValue(Operator),
-    /// `f x`: `func` applied to one argument, passed whole, so `f (a, b)`
-    /// with a tuple argument is printed `f ((a, b))`, and `f ()` with a
-    /// [`Const::Unit`] one `f (())`. The call of a method with no arguments,
-    /// `f ()`, is an [`Expr::MethodApp`].
+    /// Applies `func` to a single value, as in `f x`. A tuple counts as
+    /// one value. Passing [`Const::Unit`] produces `f (())`.
     App {
         func: Box<Expr<V>>,
         arg: Box<Expr<V>>,
     },
-    /// `f (a, b, x = c)`, `f ()`: `func` applied to an argument list, as a
-    /// method is called.
+    /// Calls `func` with an argument list, as in `M (a, b, x = c)`.
+    /// Use [`Args::Empty`] for a method that takes no arguments, `M ()`.
     MethodApp {
         func: Box<Expr<V>>,
         args: Args<V>,
     },
-    /// `new T<int> (a, b)`: an object of the type `T`. A constructor is called
-    /// without the `new` too, as [`Expr::App`] and [`Expr::MethodApp`] of the
-    /// type's name, of which F# warns where the type is disposable (FS0760).
+    /// Calls a constructor with `new`, as in `new T<int> (a, b)`.
+    /// [`Self::App`] and [`Self::MethodApp`] can call a constructor by
+    /// name, but F# warns if you omit `new` for a disposable type (FS0760).
     New {
         ty: NamedType,
         args: Box<ConstructorArgs<V>>,
     },
-    /// `-x`: an operator applied before its operand. It applies
-    /// [`PrefixOperator::applies`], `~-` for `-`, so it is not
-    /// `App { func: OpValue(-), arg }`, which subtracts from `arg`. The
-    /// literal `-1` is a [`Const`] of its own, not `-` applied to `1`: the two
-    /// differ where `~-` is defined anew.
+    /// Applies a prefix operator to its operand. For example, `-x` calls
+    /// the unary operator `~-` (see [`PrefixOperator::applies`]). Applying
+    /// the operator value `(-)` to `x` gives a function that subtracts
+    /// its argument from `x`.
+    ///
+    /// For the literal `-1`, use `Expr::Const(Const::Int32(-1))`. Applying
+    /// the prefix operator to `1` can give a different result if the
+    /// program defines its own `~-`.
     Prefix {
         op: PrefixOperator,
         arg: Box<Expr<V>>,
     },
-    /// `a op b`
+    /// Applies an operator between two operands, as in `a + b`.
     Infix {
         op: InfixOperator,
         lhs: Box<Expr<V>>,
@@ -2159,45 +2187,48 @@ pub enum Expr<V: Version> {
     },
     /// `a, b`
     Tuple(Vec2<Expr<V>>),
-    /// `[]`, or `[ body ]`.
+    /// A list. Use `None` for `[]`.
     List(Option<Box<ListBody<V>>>),
-    /// `[||]`, or `[| body |]`, as [`Expr::List`].
+    /// An array. Use `None` for `[||]`.
     Array(Option<Box<ListBody<V>>>),
-    /// `{ A = a }` or `{ r with A = a }`
+    /// Creates a record, as in `{ A = a }`. Supply `copy` to update a
+    /// copy of an existing record, as in `{ r with A = a }`.
     Record {
         copy: Option<Box<Expr<V>>>,
         fields: Vec1<(LongIdent, Expr<V>)>,
     },
-    /// `(e).f`: a field of an expression's value. `A.B.c` is a [`Expr::Name`].
+    /// Reads a member of an expression's value, as in `(e).f`.
+    /// Use [`Self::Name`] for a qualified name such as `A.B.c`.
     FieldGet {
         expr: Box<Expr<V>>,
         field: Ident,
     },
-    /// `(e).[(i)]`: one index into a value, passed whole, so a tuple is one
-    /// index that is a pair, as [`Expr::App`]'s argument is.
+    /// Looks up a value using one index. A tuple index gives `e.[(i, j)]`.
+    /// F# would read `e.[i, j]` as two separate indices.
     Index {
         expr: Box<Expr<V>>,
         index: Box<Expr<V>>,
     },
-    /// `(e).[(a) .. (b)]`: a slice of a value, from its start or to its end
-    /// where a bound is left out, and all of it, `(e).[*]`, where both are. A
-    /// range is no expression, so a slice is no [`Expr::Index`].
+    /// Takes a slice such as `xs.[a .. b]`. Omit `from` to start at the
+    /// beginning or `to` to continue to the end. Omit both for `xs.[*]`.
     Slice {
         expr: Box<Expr<V>>,
         from: Option<Box<Expr<V>>>,
         to: Option<Box<Expr<V>>>,
     },
-    /// `{ new I with <members> }`: a value of the interface `I`. As it is no
-    /// type of the program's, the interface may be at a `_` or at a type
-    /// variable nothing declares.
+    /// Creates an object that implements one interface, as in
+    /// `{ new IDisposable with member this.Dispose() = () }`.
+    /// The interface's type arguments may include `_` or type variables
+    /// that F# can infer from the expression.
     Object(Box<InterfaceImpl<V>>),
-    /// `f<int>`, `(e).M<int>`: a name given its type arguments. What it names
-    /// may be a type, as in `C<int> ()` and `C<int>.S`.
+    /// Supplies type arguments to a name or member, as in `f<int>` or
+    /// `(e).M<int>`. You can also use `C<int>` as the target of a
+    /// constructor call or a static member access such as `C<int>.S`.
     TypeApp {
         head: TypeAppHead<V>,
         args: Vec1<Type>,
     },
-    /// `a.b <- v`
+    /// Assigns a value to a name or path, as in `point.X <- 1`.
     Set {
         target: LongIdent,
         value: Box<Expr<V>>,
@@ -2207,14 +2238,16 @@ pub enum Expr<V: Version> {
         params: Params<V>,
         body: Box<Expr<V>>,
     },
-    /// `function | p -> e …`
+    /// A function that matches its argument against the clauses,
+    /// as in `function | Some x -> x | None -> 0`.
     Function(Vec1<MatchClause<V>>),
-    /// `match e with | p -> e …`
+    /// Matches `scrutinee` against the clauses in order, as in
+    /// `match value with | Some x -> x | None -> 0`.
     Match {
         scrutinee: Box<Expr<V>>,
         clauses: Vec1<MatchClause<V>>,
     },
-    /// `if c then a [else b]`
+    /// A conditional. Use `None` for `else_branch` to omit the `else`.
     IfThenElse {
         cond: Box<Expr<V>>,
         then_branch: Box<Expr<V>>,
@@ -2225,29 +2258,29 @@ pub enum Expr<V: Version> {
         bindings: LocalBindings<V>,
         body: Box<Expr<V>>,
     },
-    /// `a; b`
+    /// Evaluates two expressions in order and returns the second result, `a; b`.
     Sequential(Box<Expr<V>>, Box<Expr<V>>),
-    /// `e : t`
+    /// Annotates an expression with a type, as in `x : int`.
     Typed {
         expr: Box<Expr<V>>,
         ty: Type,
     },
-    /// `e :? t`
+    /// Tests the runtime type of a value, as in `x :? string`.
     TypeTest {
         expr: Box<Expr<V>>,
         ty: Type,
     },
-    /// `e :> t`
+    /// Converts a value to a supertype, as in `x :> obj`.
     Upcast {
         expr: Box<Expr<V>>,
         ty: Type,
     },
-    /// `e :?> t`
+    /// Casts a value to a subtype at runtime, as in `x :?> string`.
     Downcast {
         expr: Box<Expr<V>>,
         ty: Type,
     },
-    /// `h :: t`
+    /// Prepends one element to a list, as in `x :: xs`.
     Cons {
         head: Box<Expr<V>>,
         tail: Box<Expr<V>>,
@@ -2287,48 +2320,46 @@ pub enum Expr<V: Version> {
     Assert(Box<Expr<V>>),
     /// `do e`
     Do(Box<Expr<V>>),
-    /// `_.A.B`: a function reading a member path of its argument.
+    /// A shorthand function such as `_.A.B`, equivalent to
+    /// `fun x -> x.A.B` (F# 8 or later).
     DotLambda {
         gate: V::AccessorFunctionShorthand,
         path: LongIdent,
     },
-    /// `builder { body }`, a computation expression.
+    /// A computation expression such as `async { return 1 }`.
+    /// See [`Context`] for the rules that apply to `seq { … }`.
     Computation {
         builder: Box<Expr<V>>,
         body: Box<Comp<V, InBuilder>>,
     },
 }
 
-/// Where a computation expression's body sits, as a type: in a builder's
-/// braces ([`InBuilder`]) or in a list's or array's brackets
-/// ([`InCollection`]). F#'s checker translates the two by different rules: a
-/// list's body is a sequence expression, which has no `let!` or `return`
-/// and, before F# 8, no `try … with`. Each such statement carries a field of
-/// the context's gate type, as a version-gated construct carries its
-/// version's ([`crate::version`]), so a list cannot hold one.
+/// Determines which statements you can put in a [`Comp`].
 ///
-/// `seq { … }` is a sequence expression too, but only because `seq` names
-/// FSharp.Core's function, which the tree cannot see: a
-/// [`Expr::Computation`] is checked as a builder's, so its builder must not
-/// be `seq`.
+/// Use [`InBuilder`] for a computation expression such as `async { return 1 }`.
+/// Use [`InCollection`] for a list or array comprehension such as `[yield 1]`.
+/// A comprehension can contain `yield` but can't contain `return` or `let!`.
+/// Some statements also depend on the target [F# version](crate::version).
+///
+/// Avoid using FSharp.Core's `seq` as the builder in [`Expr::Computation`].
+/// F# applies the rules for sequence expressions to `seq { … }`. The tree
+/// can't resolve the name `seq`, so it applies the usual builder rules.
 pub trait Context:
     sealed::Sealed + Debug + Clone + Copy + PartialEq + Eq + Hash + Send + Sync + 'static
 {
-    /// What only a builder translates: `let!`, `use!`, `do!`, `match!`,
-    /// `while!`, `return` and `return!`.
+    /// Allows `let!`, `use!`, `do!`, `match!`, `while!`, `return` and `return!`
+    /// in a builder.
     type Bang: Gate;
 
-    /// `try … with` as a statement.
+    /// Allows `try … with` in a builder at every version and in a list or
+    /// array comprehension from F# 8 onwards.
     type TryWith<V: Version>: Gate;
 
-    /// An expression statement printed in parentheses
-    /// ([`needs_parentheses`]): a builder's checker refuses it ("this
-    /// construct is ambiguous"), and a list's does in a comprehension before
-    /// implicit yields.
+    /// Allows an expression statement that [needs parentheses](needs_parentheses)
+    /// in a list or array comprehension from F# 4.7 onwards.
     type ParenExpr<V: Version>: Gate;
 
-    /// Whether the body is in braces, where F# reads a first statement
-    /// `a = b` as a record's field.
+    /// Whether the body is enclosed in braces, as in `async { … }`.
     const BRACED: bool;
 }
 
@@ -2360,62 +2391,67 @@ impl Context for InCollection {
     const BRACED: bool = false;
 }
 
-/// A list's or array's contents. F# reads a body as a literal's elements
-/// exactly when each statement is an expression other than a bare `do` (its
-/// `SimpleSemicolonSequence`), and as a comprehension otherwise; the two can
-/// mean different things (`[(do ())]` is `[()]`, `[do ()]` is `[]`), so
-/// they are different values here.
+/// The contents of a list or array. For an empty list or array, pass `None`
+/// to [`Expr::List`] or [`Expr::Array`].
+///
+/// Choose [`Self::Elements`] when each expression contributes one element.
+/// For example, `[(do ())]` contains one value, `()`. Choose [`Self::Comp`]
+/// when statements determine which values to yield. For example, `[do ()]`
+/// runs the statement and yields no values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListBody<V: Version> {
-    /// `[a; b]`: a literal's elements, each printed in parentheses.
+    /// The elements of a literal such as `[a; b]`. The printer puts
+    /// parentheses around each element.
     Elements(Vec1<Expr<V>>),
-    /// `[a .. b]`. F# has a range only as a whole list body and as a
-    /// `for … in` loop's source; it is not an expression or a statement.
+    /// A range such as `[1 .. 10]` or `[|2 .. 2 .. 10|]`.
     Range(Range<V>),
-    /// A comprehension.
+    /// A comprehension such as `[for x in xs do yield x * x]`.
     Comp(ListComp<V>),
 }
 
-/// A comprehension: a list's statements, which F# must not read as a
-/// literal's elements ([`ListComp::new`]). Before implicit yields (F# 4.7)
-/// F#'s checker reads an `if` that yields nothing among expression
-/// statements as a literal's element too, and refuses it (FS0035), so such a
-/// body has no spelling there; in parentheses the `if` is an element of
-/// [`ListBody::Elements`].
+/// A list or array comprehension that F# can distinguish from a literal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListComp<V: Version>(Comp<V, InCollection>);
 
 impl<V: Version> ListComp<V> {
-    /// `comp` as a comprehension, or `comp` back if F# at `V` would read it
-    /// as a literal's elements.
+    /// Checks that F# will read `comp` as a comprehension at version `V`.
+    /// For example, `[yield x]` is a comprehension. For `[x]`, use
+    /// [`ListBody::Elements`].
+    ///
+    /// Returns the original body in `Err` if F# would read it as a literal.
+    /// Before F# 4.7 this also rules out an `if` without a yield among
+    /// ordinary expressions (FS0035). To include a conditional value as
+    /// one element, put [`Expr::IfThenElse`] in [`ListBody::Elements`].
     pub fn new(comp: Comp<V, InCollection>) -> Result<Self, Box<Comp<V, InCollection>>> {
-        if is_literal_shaped(&comp) {
+        if reads_as_literal(&comp) {
             return Err(Box::new(comp));
         }
         Ok(ListComp(comp))
     }
 
-    /// `comp` as a comprehension, unchecked, so an oracle can print a body
-    /// [`ListComp::new`] refuses and show that F# refuses it too.
+    /// Skips the check so tests can ask the F# compiler how it treats
+    /// a body that [`ListComp::new`] rejects.
     #[cfg(feature = "test-support")]
     pub fn unchecked(comp: Comp<V, InCollection>) -> Self {
         ListComp(comp)
     }
 
+    /// Borrows the body of the comprehension.
     pub fn comp(&self) -> &Comp<V, InCollection> {
         &self.0
     }
 
+    /// Returns the body so you can reuse its statements.
     pub fn into_comp(self) -> Comp<V, InCollection> {
         self.0
     }
 }
 
-/// Whether F# at `V` reads `comp`, printed, as a literal's elements: no
-/// binding, and every statement an expression other than a bare `do` or,
-/// before implicit yields, an `if` that yields nothing (FCS's
-/// `IsSimpleSemicolonSequenceElement`).
-fn is_literal_shaped<V: Version>(comp: &Comp<V, InCollection>) -> bool {
+/// Would F# treat every statement as an element of a literal?
+fn reads_as_literal<V: Version>(comp: &Comp<V, InCollection>) -> bool {
+    // Follow FCS's IsSimpleSemicolonSequenceElement. A binding or a bare
+    // `do` makes this a comprehension. Before implicit yields, an `if`
+    // with no yield in either branch could still count as an element.
     let deprecated_if = V::ImplicitYield::WITNESS.is_none();
     let simple = |s: &Stmt<V, InCollection>| match s {
         Stmt::Expr(e) => !matches!(e.expr(), Expr::Do(_)),
@@ -2428,9 +2464,7 @@ fn is_literal_shaped<V: Version>(comp: &Comp<V, InCollection>) -> bool {
         && simple(&comp.last)
 }
 
-/// Whether `comp` has no `yield`, as F# before implicit yields reckoned it
-/// (its `YieldFree`, the only version that asks), which counts `yield!` and a
-/// bare `do` as yielding.
+/// Does the body pass the F# 4.6 compiler's `YieldFree` check?
 fn yield_free<V: Version, K: Context>(comp: &Comp<V, K>) -> bool {
     comp.init.iter().all(|item| match item {
         CompItem::Stmt(s) => yield_free_stmt(s),
@@ -2439,6 +2473,7 @@ fn yield_free<V: Version, K: Context>(comp: &Comp<V, K>) -> bool {
 }
 
 fn yield_free_stmt<V: Version, K: Context>(s: &Stmt<V, K>) -> bool {
+    // YieldFree treats a bare `do` like a yield even though it produces no element.
     let clauses = |cs: &Vec1<CompClause<V, K>>| cs.as_slice().iter().all(|c| yield_free(&c.body));
     match s {
         Stmt::Yield(_) | Stmt::YieldFrom(_) => false,
@@ -2461,24 +2496,23 @@ fn yield_free_stmt<V: Version, K: Context>(s: &Stmt<V, K>) -> bool {
     }
 }
 
-/// A computation expression's body: statements and bindings one after
-/// another, ending in a statement. Each binding scopes over everything after
-/// it, which is how F# nests a block's bindings; the tree keeps the block
-/// flat, so a long body (a list literal's elements) is a vector, not a chain.
+/// The body of a computation expression or a collection comprehension.
+/// Each binding is in scope for everything that follows it. The body must
+/// end with a statement.
 ///
-/// Its statements are not expressions. F#'s checker translates a body by its
-/// shape, and refuses a control construct in parentheses ("this construct is
-/// ambiguous"), so the printer writes statements bare, one per line, and keeps
-/// only their operands in parentheses.
+/// For example, suppose an `async` block binds `let! x = work` and then
+/// runs `return x`. Put a [`CompItem::LetBang`] in `init` and a
+/// [`Stmt::Return`] in `last`. Use [`Comp::stmt`] for a single statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comp<V: Version, K: Context> {
-    /// What comes before the last statement.
+    /// Statements and bindings before the final statement, in source order.
     pub init: Vec<CompItem<V, K>>,
+    /// The final statement, such as `return x`.
     pub last: Stmt<V, K>,
 }
 
 impl<V: Version, K: Context> Comp<V, K> {
-    /// A body of one statement.
+    /// Creates a body containing just `last`.
     pub fn stmt(last: Stmt<V, K>) -> Self {
         Comp {
             init: Vec::new(),
@@ -2487,7 +2521,7 @@ impl<V: Version, K: Context> Comp<V, K> {
     }
 }
 
-/// A statement or binding of a [`Comp`] before its last statement.
+/// A binding or statement before the final statement of a [`Comp`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompItem<V: Version, K: Context> {
     Stmt(Stmt<V, K>),
@@ -2495,32 +2529,32 @@ pub enum CompItem<V: Version, K: Context> {
     Let(LocalBindings<V>),
     /// `use x = e`
     Use(UseBinding<V>),
-    /// `let! p = e`, and any `and! q = f`.
+    /// A `let!` binding and any `and!` bindings in the same group.
     LetBang(LetBang<V, K>),
     /// `use! x = e`
     UseBang(UseBang<V, K>),
 }
 
-/// `use x = e` or `use _ = e`. In a computation expression F# takes the
-/// discard at every version; F# 6 added it to `use … in` expressions, which
-/// the tree does not have.
+/// A `use` binding in a computation expression or a comprehension.
+/// All supported versions allow both `use x = e` and `use _ = e` here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseBinding<V: Version> {
     pub name: UseName<Available>,
     pub value: Expr<V>,
 }
 
-/// What a `use` or `use!` binds: a name, or nothing, where the version has
-/// the discard (`gate`). F# takes no other pattern there.
+/// The name or wildcard in a `use` or `use!` binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UseName<G: Gate> {
+    /// Bind the resource to a name, as in `use stream = openFile path`.
     Named(ValueName),
+    /// Discard the name. For `use! _ = e` this requires F# 10 or later.
     Discard(G),
 }
 
-/// `let! p = e`, and any `and! q = f`. Their patterns share one set of
-/// names, so F#'s checker refuses one name bound twice among them (FS0038),
-/// and an or-pattern among them whose sides bind different names (FS0018).
+/// One `let!` binding followed by zero or more [`AndBang`] bindings.
+/// For example, `let! x = left` followed by `and! y = right` binds both
+/// `x` and `y` for the statements that follow the group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
     gate: K::Bang,
@@ -2530,8 +2564,12 @@ pub struct LetBang<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> LetBang<V, K> {
-    /// `let! pat = value` and `ands`, or why not and them back if F#'s
-    /// checker refuses their patterns.
+    /// Checks all the patterns in the binding group together.
+    ///
+    /// For example, `let! x = left` followed by `and! x = right` binds `x` twice.
+    /// If a name is repeated or the two sides of an or-pattern bind
+    /// different names, returns the [`PatRefusal`] along with `pat`,
+    /// `value` and `ands`.
     #[allow(clippy::type_complexity)]
     pub fn new(
         gate: K::Bang,
@@ -2539,7 +2577,7 @@ impl<V: Version, K: Context> LetBang<V, K> {
         value: Expr<V>,
         ands: Vec<AndBang<V>>,
     ) -> Result<Self, (PatRefusal, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>)> {
-        match Bound::refusal(bound_apart(
+        match Bound::refusal(collect_disjoint_bindings(
             std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat)),
             Counted::Bound,
         )) {
@@ -2553,24 +2591,29 @@ impl<V: Version, K: Context> LetBang<V, K> {
         }
     }
 
+    /// The gate that permits `let!` in this context.
     pub fn gate(&self) -> K::Bang {
         self.gate
     }
 
+    /// The pattern between `let!` and `=`.
     pub fn pat(&self) -> &Pat<V> {
         &self.pat
     }
 
+    /// The expression on the right of the `let!` binding.
     pub fn value(&self) -> &Expr<V> {
         &self.value
     }
 
+    /// The `and!` bindings in source order.
     pub fn ands(&self) -> &[AndBang<V>] {
         &self.ands
     }
 }
 
-/// `use! x = e` or `use! _ = e`. F# takes no `and!` after it.
+/// A `use!` binding, such as `use! stream = openAsync path`.
+/// F# allows `and!` only after `let!` or another `and!`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseBang<V: Version, K: Context> {
     pub gate: K::Bang,
@@ -2578,7 +2621,7 @@ pub struct UseBang<V: Version, K: Context> {
     pub value: Expr<V>,
 }
 
-/// `and! p = e`.
+/// An `and!` binding in a [`LetBang`] group. Requires F# 5 or later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndBang<V: Version> {
     pub gate: V::AndBang,
@@ -2586,12 +2629,11 @@ pub struct AndBang<V: Version> {
     pub value: Expr<V>,
 }
 
-/// An expression statement's expression. One that bare F# would not read as
-/// an expression statement ([`needs_parentheses`]) is printed in
-/// parentheses, which only some contexts and versions accept
-/// ([`Context::ParenExpr`]); [`StmtExpr::new`] refuses it elsewhere. An
-/// `if`, `match`, `let`, `try`, loop or sequence written as the statement
-/// instead (an `if` statement of expression statements) means the same.
+/// An expression used as a statement in a [`Comp`].
+///
+/// For control flow, prefer the corresponding [`Stmt`] variant. For
+/// example, to generate `if ready then return x` in a builder, use
+/// [`Stmt::IfThenElse`] with [`Stmt::Return`] in the `then` branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StmtExpr<V: Version, K: Context> {
     expr: Expr<V>,
@@ -2599,8 +2641,11 @@ pub struct StmtExpr<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> StmtExpr<V, K> {
-    /// `expr` as a statement, or `expr` back if it needs parentheses and `K`
-    /// at `V` refuses them.
+    /// Checks whether the printer can use `expr` as a statement.
+    ///
+    /// Returns `Err(expr)` if the expression [needs parentheses](needs_parentheses)
+    /// and the surrounding body doesn't allow them. Only list and array
+    /// comprehensions from F# 4.7 onwards allow those parentheses.
     pub fn new(expr: Expr<V>) -> Result<Self, Expr<V>> {
         if needs_parentheses::<V, K>(&expr) && K::ParenExpr::<V>::WITNESS.is_none() {
             return Err(expr);
@@ -2611,23 +2656,28 @@ impl<V: Version, K: Context> StmtExpr<V, K> {
         })
     }
 
+    /// Borrows the expression used as a statement.
     pub fn expr(&self) -> &Expr<V> {
         &self.expr
     }
 
+    /// Returns the original expression.
     pub fn into_expr(self) -> Expr<V> {
         self.expr
     }
 }
 
-/// Whether `e`, as an expression statement in a body of context `K`, needs
-/// parentheses. Bare, F# would read an `if`, `match`, `let`, `try`, loop or
-/// sequence as a statement of its own, refuse a type annotation `e : t` and
-/// `( * )` (a parenthesised wildcard to F#), and, first in a builder's
-/// braces, read `a = b` as a record's field (a builder takes no such
-/// statement anywhere).
+/// Does `e` need parentheses for F# to read it as an expression statement
+/// in context `K`?
+///
+/// For example, F# can read `a = b` at the start of a builder body as a
+/// record field. This function therefore returns `true` for equality in
+/// any position in a builder. Use [`StmtExpr::new`] to check whether the
+/// context and F# version allow the required parentheses.
 pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
     match e {
+        // Without parentheses, F# treats control flow as a statement in
+        // its own right and rejects a type annotation such as `x : int`.
         Expr::IfThenElse { .. }
         | Expr::Match { .. }
         | Expr::LetIn { .. }
@@ -2674,10 +2724,11 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
     }
 }
 
-/// A statement of a computation expression.
+/// A statement in a computation expression or a collection comprehension.
+/// The [`Context`] determines which variants are available.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stmt<V: Version, K: Context> {
-    /// An expression: a value the builder combines, or an implicit yield.
+    /// An expression statement, such as `do log x`, or an implicit yield.
     Expr(StmtExpr<V, K>),
     /// `do! e`
     DoBang { gate: K::Bang, expr: Expr<V> },
@@ -2711,7 +2762,7 @@ pub enum Stmt<V: Version, K: Context> {
         cond: Expr<V>,
         body: Box<Comp<V, K>>,
     },
-    /// `while! c do b done`
+    /// `while! c do b done` in a builder, from F# 8 onwards.
     WhileBang {
         gate: V::WhileBang,
         bang: K::Bang,
@@ -2745,15 +2796,17 @@ pub enum Stmt<V: Version, K: Context> {
     },
 }
 
-/// What a `for … in` loop runs over.
+/// The expression or range after `in` in a `for` loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForSource<V: Version> {
+    /// An expression such as `items` in `for x in items do …`.
     Expr(Expr<V>),
+    /// A range such as `1 .. 10` in `for x in 1 .. 10 do …`.
     Range(Range<V>),
 }
 
-/// `from .. to`, or `from .. step .. to`: a whole list body
-/// ([`ListBody::Range`]) or a `for … in` loop's source.
+/// A range for [`ListBody::Range`] or [`ForSource::Range`].
+/// Leave `step` as `None` for `1 .. 5` or supply it for `1 .. 2 .. 5`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Range<V: Version> {
     pub from: Expr<V>,
@@ -2761,7 +2814,8 @@ pub struct Range<V: Version> {
     pub to: Expr<V>,
 }
 
-/// `| pat [when guard] -> body` in a computation expression.
+/// A branch in a computation expression or comprehension, such as
+/// `| Some x when x > 0 -> yield x`. The body can contain several statements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompClause<V: Version, K: Context> {
     pub pat: LinearPat<V>,
@@ -2769,14 +2823,18 @@ pub struct CompClause<V: Version, K: Context> {
     pub body: Comp<V, K>,
 }
 
-/// Which way a `for … to/downto` loop counts.
+/// The direction of an integer `for` loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ForDirection {
+    /// Count up, as in `for i = 1 to 10 do …`.
     To,
+    /// Count down, as in `for i = 10 downto 1 do …`.
     Downto,
 }
 
-/// `| pat [when guard] -> result`
+/// A branch with an expression as its result, such as
+/// `| Some x when x > 0 -> x`. For a branch that contains statements,
+/// use [`CompClause`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchClause<V: Version> {
     pub pat: LinearPat<V>,
@@ -2784,23 +2842,27 @@ pub struct MatchClause<V: Version> {
     pub result: Expr<V>,
 }
 
-/// A pattern.
+/// An F# pattern, such as `Some x` in `match value with Some x -> x | None -> 0`.
+/// Use [`LinearPat::new`] to check the variable bindings in a single pattern
+/// or [`Params::new`] to check a whole parameter list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pat<V: Version> {
-    /// `_`
+    /// The wildcard `_` matches any value without binding a name.
     Wildcard,
-    /// A name or dotted path, `x`, `None` or `A.B`. Whether it binds a variable
-    /// or matches a union case is name resolution's business, not the
-    /// parser's.
+    /// A name or dotted path, such as `x`, `Red` or `A.B`. The F# compiler
+    /// uses the names in scope to decide whether `Red` matches a union case
+    /// or binds a variable.
     Name(LongIdent),
-    /// `A.B e1 e2 p`: a union case, an exception or an active pattern
-    /// applied to its arguments, an active pattern's before its last
-    /// (`exprs`) apart from the last.
+    /// A union case, exception or active pattern with arguments.
+    /// For `Some x`, put `x` in `last` and leave `exprs` empty.
+    /// For a parameterised active pattern such as `MultipleOf 3 x`, put
+    /// `3` in `exprs` and `x` in `last`.
     Ctor {
         name: LongIdent,
         exprs: Vec<ExprArg<V>>,
         last: Box<Pat<V>>,
     },
+    /// Match a constant, such as `42`.
     Const(Const),
     /// `null`
     Null,
@@ -2810,42 +2872,32 @@ pub enum Pat<V: Version> {
     List(Vec<Pat<V>>),
     /// `[|a; b|]`
     Array(Vec<Pat<V>>),
-    /// `h :: t`
+    /// `head :: tail` matches a nonempty list.
     Cons {
         head: Box<Pat<V>>,
         tail: Box<Pat<V>>,
     },
     /// `p : t`
-    Typed {
-        pat: Box<Pat<V>>,
-        ty: Type,
-    },
-    /// `p as q`. With `p` a type test, `:? t as x`, F# binds `x` at `t`, so
-    /// the type test is printed bare.
-    As {
-        pat: Box<Pat<V>>,
-        alias: AsAlias<V>,
-    },
-    /// `p | q`
+    Typed { pat: Box<Pat<V>>, ty: Type },
+    /// `p as q`. For example, `:? string as text` binds `text` as a string.
+    As { pat: Box<Pat<V>>, alias: AsAlias<V> },
+    /// `p | q`. Both alternatives must bind the same names.
     Or(Box<Pat<V>>, Box<Pat<V>>),
-    /// `p & q`
+    /// `p & q` matches a value only if both patterns match it.
     Ands(Vec2<Pat<V>>),
-    /// `{ A = p }`
+    /// Match selected fields of a record, as in `{ Age = age }`.
     Record(Vec1<(LongIdent, Pat<V>)>),
-    /// `:? t`
+    /// A type test, as in `:? string`.
     IsInst(Type),
 }
 
 impl<V: Version> Pat<V> {
-    /// Adds every single name in `self` to `out`: each binds a variable unless
-    /// it resolves to a union case, an active pattern or a literal, which
-    /// only name resolution can tell.
-    ///
-    /// The walk keeps its own stack of what is left to read, as
-    /// [`bound_apart`] does, so the stack it needs does not grow with the
-    /// pattern's depth.
+    /// Appends simple names and variable aliases to `out` in source order.
+    /// Includes names that might resolve to a union case, active pattern
+    /// or literal, as well as names in active pattern arguments.
     fn names(&self, out: &mut Vec<Ident>) {
-        /// What is left to read, the next on top.
+        // Keep pending visits on an explicit stack. Deeply nested patterns
+        // must not exhaust the call stack during validation.
         enum Left<'a, V: Version> {
             Pat(&'a Pat<V>),
             Alias(&'a VarName),
@@ -2891,11 +2943,9 @@ impl<V: Version> Pat<V> {
         }
     }
 
-    /// Whether a single name in `self` is spelled as an active pattern's, or
-    /// starts with a letter whose case Unicode versions disagree on, which
-    /// FCS and our parser may read differently (#1053).
-    fn holds_unsure_name(&self) -> bool {
-        let one = |p: &Pat<V>| p.holds_unsure_name();
+    /// Checks for names that make an alias invalid or ambiguous.
+    fn contains_ambiguous_alias_name(&self) -> bool {
+        let one = |p: &Pat<V>| p.contains_ambiguous_alias_name();
         match self {
             Pat::Name(path) => match path.segments() {
                 [only] => {
@@ -2926,18 +2976,19 @@ impl<V: Version> Pat<V> {
     }
 }
 
-/// An argument a constructor pattern takes before its last, `e` in `A e p`:
-/// an active pattern's, which F# reads as an expression written in a
-/// pattern's syntax. [`ExprArg::new`] refuses a pattern F# does not read as
-/// one (FS0723), and reads no scope to do so: of everything the name of a
-/// constructor pattern of two arguments or more is known to resolve to, F#
-/// accepts only an active pattern.
+/// An argument before the last pattern in [`Pat::Ctor`].
+///
+/// Suppose `MultipleOf` is an active pattern that takes a divisor.
+/// In `MultipleOf divisor x`, F# uses the existing value of `divisor`
+/// and binds the result to `x`. Wrap `divisor` in an [`ExprArg`] and
+/// put `x` in `last`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExprArg<V: Version>(Pat<V>);
 
 impl<V: Version> ExprArg<V> {
-    /// `pat` as an argument before the last, or `pat` back if F# does not
-    /// read it as an expression.
+    /// Checks whether F# can interpret the pattern as an expression.
+    /// For example, a name or a constant works, but a wildcard does not.
+    /// Returns the original pattern in `Err` if the check fails (FS0723).
     pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
         if reads_as_expression(&pat) {
             Ok(ExprArg(pat))
@@ -2946,26 +2997,22 @@ impl<V: Version> ExprArg<V> {
         }
     }
 
-    /// The argument, in the pattern's syntax it is written in.
+    /// Borrows the original pattern.
     pub fn pat(&self) -> &Pat<V> {
         &self.0
     }
 }
 
-/// Whether F# reads `pat` as an expression where an active pattern takes
-/// one. FCS parses the argument as a pattern and converts it
-/// (`ConvSynPatToSynExpr`): a name, a constant and `null` are each an
-/// expression; a tuple, a list, an array and a type annotation are one of
-/// their parts, each converted; a constructor applied to arguments is an
-/// application of them all, the last included; and every other pattern is
-/// refused.
+/// Can F# use `pat` as an argument to an active pattern?
 fn reads_as_expression<V: Version>(pat: &Pat<V>) -> bool {
+    // FCS first parses these arguments as patterns. ConvSynPatToSynExpr
+    // then converts the whole argument, including each nested pattern.
     match pat {
         Pat::Name(_) | Pat::Const(_) | Pat::Null => true,
         Pat::Tuple(ps) => ps.as_slice().iter().all(reads_as_expression),
         Pat::List(ps) | Pat::Array(ps) => ps.iter().all(reads_as_expression),
         Pat::Typed { pat, .. } => reads_as_expression(pat),
-        // The arguments before the last are read so already.
+        // Every earlier argument has already passed ExprArg::new.
         Pat::Ctor { last, .. } => reads_as_expression(last),
         Pat::Wildcard
         | Pat::Cons { .. }
@@ -2977,21 +3024,17 @@ fn reads_as_expression<V: Version>(pat: &Pat<V>) -> bool {
     }
 }
 
-/// What follows `as` in a pattern.
+/// The right side of `as` in a pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AsAlias<V: Version> {
-    /// `p as x`: a variable, the only alias before F# 6.
+    /// A variable, as in `Some x as whole`. This works at every version.
     Var(VarName),
-    /// `p as (q)`: any other pattern (F# 6).
+    /// A second pattern, such as `(x, y)` in `pair as (x, y)`, from F# 6.
     Pat(AliasPat<V>),
 }
 
-/// A pattern after `as` other than a variable. F# reads `p as (x)` as
-/// `p as x`, so [`AliasPat::new`] refuses a single name unless it starts
-/// with a capital every Unicode version agrees on: a variable is
-/// [`AsAlias::Var`]'s, and on an uncertain initial FCS and our parser may
-/// read the name differently. It refuses a name spelled as an active
-/// pattern's too (FS1209).
+/// A pattern on the right of `as` in F# 6 or later. For a variable such as
+/// `x` in `p as (x)`, use [`AsAlias::Var`] even when it has parentheses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AliasPat<V: Version> {
     gate: V::NonVariablePatternsToRightOfAsPatterns,
@@ -2999,16 +3042,21 @@ pub struct AliasPat<V: Version> {
 }
 
 impl<V: Version> AliasPat<V> {
-    /// `pat` as an alias, or `pat` back if it is a variable.
+    /// Checks whether `pat` can be used as [`AsAlias::Pat`].
+    ///
+    /// Returns `pat` in `Err` for a single name unless it starts with a
+    /// [recognised capital letter](crate::names::leads_stably_uppercase).
+    /// Also rejects a pattern containing a simple name that looks like
+    /// an active pattern definition or whose initial letter Borzoi and
+    /// the F# compiler may classify differently.
     pub fn new(
         gate: V::NonVariablePatternsToRightOfAsPatterns,
         pat: Pat<V>,
     ) -> Result<Self, Box<Pat<V>>> {
-        // A single name is a variable, `AsAlias::Var`'s, unless it starts with
-        // a capital F# and our parser both read as one; anywhere in the
-        // alias, a name spelled as an active pattern's would define one,
-        // which FCS refuses of a value that is no function (FS1209), and one
-        // on an uncertain initial FCS and our parser may read differently.
+        // FCS rejects an active pattern definition here because the value
+        // isn't a function (FS1209). FCS and Borzoi also use different
+        // Unicode tables to decide whether a name starts with a capital
+        // (#1053), which affects whether it can name a constructor.
         let bare_var = match &pat {
             Pat::Name(path) => match path.segments() {
                 [only] => !crate::names::leads_stably_uppercase(only.as_str()),
@@ -3016,7 +3064,7 @@ impl<V: Version> AliasPat<V> {
             },
             _ => false,
         };
-        let refused = bare_var || pat.holds_unsure_name();
+        let refused = bare_var || pat.contains_ambiguous_alias_name();
         if refused {
             Err(Box::new(pat))
         } else {
@@ -3027,27 +3075,30 @@ impl<V: Version> AliasPat<V> {
         }
     }
 
+    /// The gate that permits a pattern after `as` in this F# version.
     pub fn gate(&self) -> V::NonVariablePatternsToRightOfAsPatterns {
         self.gate
     }
 
+    /// Borrows the pattern after `as`.
     pub fn pat(&self) -> &Pat<V> {
         &self.pat
     }
 }
 
-/// Why the tree refuses the patterns of a site, which F#'s checker refuses.
-/// A site that has both is refused as [`PatRefusal::BoundTwice`].
+/// Why the pattern or group of patterns failed the binding check.
+/// If both problems occur, the check reports [`Self::BoundTwice`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PatRefusal {
-    /// A name bound twice (FS0038).
+    /// A name would be bound twice, as in `(x, x)` (FS0038), or might
+    /// clash with a parameter name generated by the F# compiler.
     BoundTwice,
-    /// An or-pattern whose two sides bind different names (FS0018).
+    /// The alternatives bind different names, as in `Some x | None` (FS0018).
     SidesBindDifferently,
 }
 
-/// The names a pattern binds, and whether an or-pattern in it has sides
-/// binding different names ([`bound`]).
+/// The names a pattern binds. `sides_differ` records whether any
+/// or-pattern within it binds different names on the two sides.
 struct Bound {
     names: HashSet<Ident>,
     sides_differ: bool,
@@ -3061,7 +3112,7 @@ impl Bound {
         }
     }
 
-    /// The site's refusal for the names its patterns bind, if any.
+    /// Reports a duplicate name first, even if an or-pattern also fails.
     fn refusal(bound: Result<Bound, Ident>) -> Result<(), PatRefusal> {
         match bound {
             Err(_) => Err(PatRefusal::BoundTwice),
@@ -3071,66 +3122,38 @@ impl Bound {
     }
 }
 
-/// Which single names of a pattern [`bound`] counts. A single name binds a
-/// variable unless name resolution finds a union case, an exception, an
-/// active pattern's case or a literal of that name, and FCS's parser asks
-/// name resolution only of a name starting with an upper-case letter.
+/// How to count a name like `Red` that could be a variable or a
+/// union case. F# considers an existing union case, exception, active
+/// pattern case or literal only if the name starts with a capital.
 #[derive(Clone, Copy)]
 enum Counted {
-    /// The names that bind whatever is in scope: those not starting with a
-    /// capital every Unicode version agrees on
-    /// ([`crate::names::leads_stably_uppercase`]). Whether an upper-case one
-    /// binds is name resolution's business, as whether a name is bound at
-    /// all is.
+    /// Ignore names that [start with a capital](crate::names::leads_stably_uppercase).
+    /// For example, `Red | _` binds different names only if `Red`
+    /// doesn't resolve to an existing case or literal.
     Bound,
-    /// The names that may bind: every one, as an upper-case one binds unless
-    /// it resolves.
+    /// Count even `Red`, since it could bind a variable.
     MayBeBound,
 }
 
-/// The names `pat` binds as `counted` reads them, or the first it binds
-/// twice, and whether an or-pattern in it has sides binding different names.
-/// Of the names that bind whatever is in scope ([`Counted::Bound`]), F#'s
-/// checker refuses one bound twice (FS0038) and two sides binding different
-/// ones (FS0018). Of a constructor's arguments only the last may bind: before
-/// it are an active pattern's arguments, expressions.
-///
-/// FCS keeps one set of names for a whole pattern, and an or-pattern's two
-/// sides each start from the set before it. So the parts of a pattern bind
-/// disjoint sets ([`bound_apart`]), and an or-pattern binds the union of its
-/// sides' sets, each side's checked against the parts around the or-pattern
-/// as the union is. FCS reports FS0018 when the two sides leave different
-/// sets (`TcPatOr`); where no name is bound twice, neither side binds a name
-/// the set before held, so that is when the sides' own sets differ.
-///
-/// Counting [`Counted::Bound`]'s names for FS0018 refuses what F# refuses
-/// whatever is in scope: a side's counted name binds in every scope, so sides
-/// counting different names differ in every scope (`(x | X)` binds `x` on the
-/// left and, on the right, `X` or nothing). Sides counting the same names
-/// leave the rest to name resolution: `(X | _)` differs only if nothing
-/// resolves `X`.
-/// A name with an uncertain or caseless initial is counted, which refuses
-/// `(Ā | _)` though `Ā` may be a literal F# reads as upper-case (#1457), and
-/// an active pattern's last argument is read as a pattern, which refuses
-/// `(Ap x | _)` though `Ap` may take `x` as an expression (#1449).
-fn bound<V: Version>(pat: &Pat<V>, counted: Counted) -> Result<Bound, Ident> {
-    bound_apart([pat], counted)
+/// Collects the names `pat` binds, or returns the first duplicate.
+fn collect_bindings<V: Version>(pat: &Pat<V>, counted: Counted) -> Result<Bound, Ident> {
+    collect_disjoint_bindings([pat], counted)
 }
 
-/// A step of [`bound_apart`]'s walk.
+/// One step in [`collect_disjoint_bindings`].
 enum BoundStep<'a, V: Version> {
-    /// Push what this pattern binds.
+    /// Push the names this pattern binds.
     Bound(&'a Pat<V>),
-    /// Replace the two sets on top with their union, which must be disjoint.
+    /// Combine the top two sets, rejecting any name they share.
     Apart,
-    /// Replace the two sets on top with their union, noting whether they
-    /// differ: an or-pattern's sides, the left beneath the right.
+    /// Combine the two alternatives of an or-pattern, recording
+    /// whether they bind different names.
     Either,
 }
 
-/// Queues, to run in order, each of `pats` and its set's joining the one
-/// beneath it.
-fn queue_apart<'a, V: Version + 'a>(
+/// For each pattern in order, collect its names and check that none
+/// have already been bound.
+fn queue_disjoint_patterns<'a, V: Version + 'a>(
     steps: &mut Vec<BoundStep<'a, V>>,
     pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
 ) {
@@ -3139,21 +3162,19 @@ fn queue_apart<'a, V: Version + 'a>(
     }
 }
 
-/// The names `pats` bind as `counted` reads them, sharing one set, or the
-/// first any binds twice.
-///
-/// The walk keeps its own stack of steps and of the sets they have made, so
-/// the stack it needs does not grow with a pattern's depth: a holder that
-/// runs it takes a pattern too deep for the printer's recursion, in a debug
-/// build and an optimised one (`tests/all/stack_bound.rs`).
-fn bound_apart<'a, V: Version + 'a>(
+/// Collects names across patterns that must bind distinct variables.
+/// Returns the first name bound twice.
+fn collect_disjoint_bindings<'a, V: Version + 'a>(
     pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
     counted: Counted,
 ) -> Result<Bound, Ident> {
     let none = || Bound::of(HashSet::new());
+    // Patterns can be too deep to walk recursively, even in an optimised
+    // build (tests/all/stack_bound.rs). Store pending steps and their
+    // results on two explicit stacks.
     let mut sets = vec![none()];
     let mut steps = Vec::new();
-    queue_apart(&mut steps, pats);
+    queue_disjoint_patterns(&mut steps, pats);
     while let Some(step) = steps.pop() {
         let pat = match step {
             BoundStep::Bound(pat) => pat,
@@ -3164,6 +3185,12 @@ fn bound_apart<'a, V: Version + 'a>(
                 sets.push(if matches!(step, BoundStep::Apart) {
                     disjoint_union(a, b)?
                 } else {
+                    // FCS's TcPatOr starts each alternative with the same
+                    // set of names and compares the two resulting sets
+                    // (FS0018). We can compare just the names added here.
+                    // If either side repeats a name from the surrounding
+                    // pattern, merging the union with that pattern will
+                    // report the duplicate (FS0038) first.
                     let sides_differ = a.sides_differ || b.sides_differ || a.names != b.names;
                     let (mut big, small) = if a.names.len() >= b.names.len() {
                         (a.names, b.names)
@@ -3179,11 +3206,13 @@ fn bound_apart<'a, V: Version + 'a>(
                 continue;
             }
         };
-        // Each arm leaves one more set on `sets` once the steps it queues
-        // have run.
+        // Each pattern contributes one set once all its steps have run.
         match pat {
             Pat::Name(path) => sets.push(Bound::of(match path.segments() {
                 [only] => match counted {
+                    // When Unicode versions disagree, count the name.
+                    // This can reject `Ā | _` even if F# recognises
+                    // `Ā` as a literal (#1457).
                     Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
                         HashSet::new()
                     }
@@ -3192,26 +3221,27 @@ fn bound_apart<'a, V: Version + 'a>(
                 _ => HashSet::new(),
             })),
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => sets.push(none()),
-            // A union case or an exception takes one argument, and an active
-            // pattern's arguments before its last are expressions, which bind
-            // nothing.
+            // A union case or exception takes one argument. For an active
+            // pattern, earlier arguments are expressions. Counting the
+            // last as a pattern can reject `Ap x | _` if `Ap` takes `x`
+            // as an expression too (#1449).
             Pat::Ctor { last, .. } => steps.push(BoundStep::Bound(last)),
             Pat::Typed { pat, .. } => steps.push(BoundStep::Bound(pat)),
             Pat::Tuple(ps) | Pat::Ands(ps) => {
                 sets.push(none());
-                queue_apart(&mut steps, ps.as_slice());
+                queue_disjoint_patterns(&mut steps, ps.as_slice());
             }
             Pat::List(ps) | Pat::Array(ps) => {
                 sets.push(none());
-                queue_apart(&mut steps, ps);
+                queue_disjoint_patterns(&mut steps, ps);
             }
             Pat::Cons { head, tail } => {
                 sets.push(none());
-                queue_apart(&mut steps, [&**head, &**tail]);
+                queue_disjoint_patterns(&mut steps, [&**head, &**tail]);
             }
             Pat::Record(fields) => {
                 sets.push(none());
-                queue_apart(&mut steps, fields.as_slice().iter().map(|(_, p)| p));
+                queue_disjoint_patterns(&mut steps, fields.as_slice().iter().map(|(_, p)| p));
             }
             Pat::As { pat, alias } => {
                 steps.push(BoundStep::Apart);
@@ -3231,19 +3261,18 @@ fn bound_apart<'a, V: Version + 'a>(
     Ok(bound)
 }
 
-/// Whether `pat` may bind several values, whatever is in scope: two or more
-/// of the names that may bind ([`Counted::MayBeBound`]); or one of them
-/// twice, which is a capitalised name bound twice (FS0038) unless it
-/// resolves, and then the pattern's other names may be several, which the
-/// count stopped short of.
+/// Could `pat` bind more than one value in some scope?
 fn may_bind_several<V: Version>(pat: &Pat<V>) -> bool {
-    bound(pat, Counted::MayBeBound).map_or(true, |b| b.names.len() >= 2)
+    // A duplicate stops the count early. For example, in `(Red, Red, x, y)`,
+    // `Red` may be a case, and we haven't counted `x` or `y` yet.
+    collect_bindings(pat, Counted::MayBeBound).map_or(true, |b| b.names.len() >= 2)
 }
 
-/// `a` and `b` together, or a name both hold. The smaller goes into the
-/// larger, so a name moves into a larger set each time it moves, and a
-/// pattern of `n` names is checked in `O(n log n)`.
+/// Combines two sets of names, or returns a name they share.
 fn disjoint_union(a: Bound, b: Bound) -> Result<Bound, Ident> {
+    // Move the smaller set into the larger one. Each move at least
+    // doubles the size of the set a name belongs to, so checking n
+    // names takes O(n log n) work.
     let sides_differ = a.sides_differ || b.sides_differ;
     let (mut big, small) = if a.names.len() >= b.names.len() {
         (a.names, b.names)
@@ -3262,60 +3291,61 @@ fn disjoint_union(a: Bound, b: Bound) -> Result<Bound, Ident> {
     })
 }
 
-/// A pattern that binds no name twice (FS0038) and holds no or-pattern whose
-/// sides bind different names (FS0018), both of which F#'s checker refuses:
-/// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
-/// variable whatever is in scope counts: one that does not start with a
-/// capital ([`crate::names::leads_stably_uppercase`]; `Counted` says why).
+/// A pattern for a match clause, a `for` loop or a `let` binding.
+///
+/// Each variable can occur only once on any path through the pattern.
+/// For example, `(x, x)` binds `x` twice. In `Ok x | Error x`, only
+/// one branch matches at a time, so `x` is bound once. Both branches
+/// must bind the same names, which rules out `Some x | None`.
+///
+/// The check skips simple names starting with a
+/// [recognised capital letter](crate::names::leads_stably_uppercase).
+/// For example, whether `Red` in `Red | _` names a union case or binds
+/// a new variable depends on what's in scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearPat<V: Version>(Pat<V>);
 
 impl<V: Version> LinearPat<V> {
-    /// `pat`, or why not and `pat` back if F#'s checker refuses it.
+    /// Checks the variable bindings. On failure, returns both the
+    /// [reason](PatRefusal) and the original pattern.
+    ///
+    /// ```
+    /// use borzoi_print::names::{Ident, LongIdent};
+    /// use borzoi_print::tree::{LinearPat, Pat, PatRefusal};
+    /// use borzoi_print::vec::Vec2;
+    /// use borzoi_print::version::V8_0;
+    ///
+    /// let x = Pat::<V8_0>::Name(LongIdent::single(Ident::new("x").unwrap()));
+    /// let pair = Pat::Tuple(Vec2::new(x.clone(), x, vec![]));
+    /// let (reason, original) = LinearPat::new(pair.clone()).unwrap_err();
+    /// assert_eq!(reason, PatRefusal::BoundTwice);
+    /// assert_eq!(*original, pair);
+    /// ```
     pub fn new(pat: Pat<V>) -> Result<Self, (PatRefusal, Box<Pat<V>>)> {
-        match Bound::refusal(bound(&pat, Counted::Bound)) {
+        match Bound::refusal(collect_bindings(&pat, Counted::Bound)) {
             Ok(()) => Ok(LinearPat(pat)),
             Err(why) => Err((why, Box::new(pat))),
         }
     }
 
+    /// Borrows the checked pattern.
     pub fn pat(&self) -> &Pat<V> {
         &self.0
     }
 
+    /// Returns the pattern so you can reuse it elsewhere.
     pub fn into_pat(self) -> Pat<V> {
         self.0
     }
 }
 
-/// Why FCS's checker may refuse the parameters `groups` of a function, a
-/// lambda or a member, if it may. A member's group of several arguments is one
-/// parameter, their tuple; every other group is one pattern, or none for `()`.
-/// FCS refuses a name bound twice among them (FS0038), or an or-pattern whose
-/// sides bind different names (FS0018). FCS's `TcSimplePats` binds the
-/// parameters' names into one set, as [`bound`] counts them, and reserves
-/// two more kinds of name:
-///
-/// - after the first parameter, every name its pattern spells where a
-///   variable could be (`collectBoundIdTextsFromPat`), so that a later
-///   parameter cannot bind one. The tree reserves every single name the first
-///   parameter spells ([`Pat::names`]), which holds every name it binds and is
-///   more than FCS reserves: FCS reserves none beneath a type annotation, and
-///   none that leads with a capital, which FCS's parser reads as a
-///   constructor's, but [`Counted::Bound`] counts no such name, so reserving
-///   it refuses nothing.
-/// - a name of its own making for a parameter that is not a variable, `_arg`
-///   and a number, and `unitVar` and a number for `()`. Which number cannot
-///   be read off the parameters alone, so the tree refuses a parameter
-///   spelling either anywhere.
-///
-/// FCS also checks a parameter, or a tuple parameter's element, that is not a
-/// variable later, in a match with a set of names of its own, so it accepts
-/// `fun x (Some x) -> e` and `fun ((x | x), x) -> e`, which the tree refuses
-/// (#1445). Every or-pattern in a parameter is in such a match, where FCS
-/// reports FS0018 as [`bound`] says; so where the tree finds no name bound
-/// twice, it refuses as FCS does.
+/// Checks for conflicting names across function, lambda or member parameters.
+/// A group represents one parameter. It can contain several patterns for
+/// a tuple of member arguments, or none for `()`.
 fn params_refusal<V: Version>(groups: &[&[Pat<V>]]) -> Result<(), PatRefusal> {
+    // TcSimplePats assigns names like _arg1 to patterns and unitVar2 to
+    // unit arguments. We can't predict the suffix from the parameters,
+    // so reserve every name of either form.
     let mut spelled = Vec::new();
     for p in groups.iter().copied().flatten() {
         p.names(&mut spelled);
@@ -3326,20 +3356,27 @@ fn params_refusal<V: Version>(groups: &[&[Pat<V>]]) -> Result<(), PatRefusal> {
     let Some((first, rest)) = groups.split_first() else {
         return Ok(());
     };
+    // FCS reserves names from the first parameter for the rest of the
+    // parameter list (collectBoundIdTextsFromPat). Reserve all its simple
+    // names, even those under a type annotation that FCS skips. A capitalised
+    // name here can't collide with a later name counted by Counted::Bound.
     let mut spelled = Vec::new();
     first.iter().for_each(|p| p.names(&mut spelled));
-    let first = bound_apart(*first, Counted::Bound).map_err(|_| PatRefusal::BoundTwice)?;
+    let first =
+        collect_disjoint_bindings(*first, Counted::Bound).map_err(|_| PatRefusal::BoundTwice)?;
     let reserved = Bound {
         names: spelled.into_iter().collect(),
         sides_differ: first.sides_differ,
     };
+    // FCS checks some nested patterns in separate matches with their own
+    // sets of names. Using one set here also rejects `fun x (Some x) -> x`
+    // and `fun ((x | x), x) -> x` (#1445).
     Bound::refusal(rest.iter().try_fold(reserved, |names, group| {
-        disjoint_union(names, bound_apart(*group, Counted::Bound)?)
+        disjoint_union(names, collect_disjoint_bindings(*group, Counted::Bound)?)
     }))
 }
 
-/// Whether `name` is spelled as one FCS gives a parameter it names itself:
-/// `_arg` or `unitVar` and a number.
+/// Could FCS generate this parameter name?
 fn is_generated_param_name(name: &str) -> bool {
     ["_arg", "unitVar"].iter().any(|prefix| {
         name.strip_prefix(prefix)
@@ -3347,20 +3384,21 @@ fn is_generated_param_name(name: &str) -> bool {
     })
 }
 
-/// A function's or a lambda's parameters, which share one set of names, so
-/// that F#'s checker refuses one name bound twice among them (FS0038); it
-/// refuses an or-pattern among them whose sides bind different names too
-/// (FS0018).
+/// One or more parameter patterns for a function or lambda.
+/// For example, `fun x (y, z) -> x + y + z` has two parameters,
+/// `x` and `(y, z)`.
 ///
-/// The tree's verdict is sound, not exact: it refuses whatever FCS refuses,
-/// and refuses some parameters FCS accepts (`params_refusal` says which;
-/// #1445).
+/// The [pattern rules](LinearPat) apply across all parameters.
+/// For example, `fun x y -> x` is fine, but `fun x x -> x` binds `x` twice.
+/// The check also rejects some forms F# accepts, such as `fun x (Some x) -> x`.
+/// Use distinct names and avoid names like `_arg1` and `unitVar2` that
+/// the compiler might generate for a parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    /// `pats`, or why not and `pats` back if FCS might refuse them
-    /// (`params_refusal`).
+    /// Checks all parameter patterns together. On failure, returns the
+    /// [reason](PatRefusal) and all the original patterns in order.
     pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, (PatRefusal, Vec1<Pat<V>>)> {
         let each: Vec<&[Pat<V>]> = pats.as_slice().iter().map(std::slice::from_ref).collect();
         match params_refusal(&each) {
@@ -3369,16 +3407,18 @@ impl<V: Version> Params<V> {
         }
     }
 
+    /// Borrows the parameter patterns in source order.
     pub fn pats(&self) -> &Vec1<Pat<V>> {
         &self.0
     }
 
+    /// Returns the parameter patterns in source order.
     pub fn into_pats(self) -> Vec1<Pat<V>> {
         self.0
     }
 }
 
-/// A type.
+/// An F# type, as written in a type annotation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     /// A named type, `int` or `System.String`.
@@ -3387,18 +3427,18 @@ pub enum Type {
     App { head: LongIdent, args: Vec1<Type> },
     /// A type variable, `'a`.
     Var(TyparName),
-    /// `a -> b`
+    /// A function type such as `string -> int`.
     Fun { arg: Box<Type>, ret: Box<Type> },
-    /// `a * b`
+    /// A tuple type such as `string * int`.
     Tuple(Vec2<Type>),
-    /// `t[]`, `t[,]`, …
+    /// An array type such as `int[]` or `int[,]`.
     Array { rank: ArrayRank, elem: Box<Type> },
-    /// `_`
+    /// The placeholder `_` asks F# to infer this part of the type.
     Anon,
 }
 
 impl Type {
-    /// Whether `self` holds `_` anywhere.
+    /// Does any part of this type use the placeholder `_`?
     fn has_anon(&self) -> bool {
         match self {
             Type::Anon => true,
@@ -3410,7 +3450,7 @@ impl Type {
         }
     }
 
-    /// Push the type variables `self` uses onto `out`.
+    /// Appends each occurrence of a type variable to `out` in source order.
     fn typars(&self, out: &mut Vec<TyparName>) {
         match self {
             Type::Name(_) | Type::Anon => {}
@@ -3426,16 +3466,18 @@ impl Type {
     }
 }
 
-/// An array type's rank: 1 for `t[]`, 2 for `t[,]`, up to 32, .NET's limit.
+/// The number of dimensions of an array. For example, `int[]` has
+/// rank 1 and `int[,]` has rank 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ArrayRank(u8);
 
 impl ArrayRank {
-    /// `rank`, or `None` outside 1–32.
+    /// Returns `None` for zero or for more than 32 dimensions, .NET's limit.
     pub fn new(rank: u8) -> Option<Self> {
         (1..=32).contains(&rank).then_some(ArrayRank(rank))
     }
 
+    /// Returns the number of dimensions.
     pub fn get(self) -> u8 {
         self.0
     }

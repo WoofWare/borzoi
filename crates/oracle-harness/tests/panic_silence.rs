@@ -118,40 +118,36 @@ fn a_silenced_panic_is_captured_for_the_caller() {
     assert!(take_silenced_panic().is_none());
 }
 
-/// Check that the printing hook actually runs outside a silent region.
-/// Read each counter on the thread that raised the panic.
+/// A panic outside a silent region must still print its message exactly
+/// once. The panic inside the region must print nothing.
 #[test]
 fn an_unsilenced_panic_still_reaches_the_printing_hook() {
-    // A panic inside a silent region must not reach the printing hook…
-    let printed = std::thread::scope(|s| {
-        s.spawn(|| {
-            let before = panics_printed_here();
-            let caught = catch_unwind_silent(|| panic!("silenced"));
-            assert!(caught.is_err(), "the panic should still be caught");
-            panics_printed_here() - before
-        })
-        .join()
-        .expect("silencing thread panicked")
-    });
-    assert_eq!(
-        printed, 0,
-        "a panic inside a silent region was printed anyway"
-    );
-
-    // …and a panic outside one must.
-    let printed = std::thread::scope(|s| {
-        s.spawn(|| {
-            let before = panics_printed_here();
-            let caught = std::panic::catch_unwind(|| panic!("printed"));
-            assert!(caught.is_err());
-            panics_printed_here() - before
-        })
-        .join()
-        .expect("printing thread panicked")
-    });
-    assert_eq!(
-        printed, 1,
-        "a panic outside any silent region never reached the printing hook — a \
-         genuine failure's message would have been swallowed"
-    );
+    const CHILD: &str = "BORZOI_PANIC_PRINT_CHILD";
+    const SILENT: &str = "borzoi-silent-marker";
+    const PRINTED: &str = "borzoi-printed-marker";
+    if borzoi_oracle_harness::stack_probe::requested_case(CHILD).as_deref() == Some("1") {
+        let before = panics_printed_here();
+        assert!(catch_unwind_silent(|| panic!("{SILENT}")).is_err());
+        assert_eq!(panics_printed_here(), before);
+        assert!(std::panic::catch_unwind(|| panic!("{PRINTED}")).is_err());
+        assert_eq!(panics_printed_here(), before + 1);
+        return;
+    }
+    // Run this test alone with output capture disabled so we can check
+    // stderr independently of the counter in the child process.
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "an_unsilenced_panic_still_reaches_the_printing_hook",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("RUST_BACKTRACE", "0");
+    let output = borzoi_oracle_harness::BoundedCommand::new(command)
+        .timeout(borzoi_oracle_harness::default_timeout())
+        .run_ok("panic hook probe");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains(SILENT), "{stderr}");
+    assert_eq!(stderr.matches(PRINTED).count(), 1, "{stderr}");
 }

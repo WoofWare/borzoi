@@ -1557,8 +1557,8 @@ struct Outcome {
     /// The walk claims MSBuild rejects the project, and it does.
     claimed_rejection: bool,
     committed_properties: usize,
-    /// The properties the walk committed, graded against MSBuild.
-    committed: Vec<&'static str>,
+    /// Present repeat markers whose values matched MSBuild.
+    matched_repeats: BTreeMap<&'static str, String>,
     exact_targets: usize,
     /// The walk called the Compile set certain (and MSBuild accepted the
     /// project).
@@ -1788,7 +1788,6 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
             }
         };
         outcome.committed_properties += 1;
-        outcome.committed.push(name);
         if let Some(ours) = committed {
             outcome.findings.push(Finding {
                 what: name.to_owned(),
@@ -1796,6 +1795,10 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
                 theirs: theirs.to_string(),
                 kind: FindingKind::Property,
             });
+        } else if name.starts_with("Repeat")
+            && let PropertyRead::Value(value) = read
+        {
+            outcome.matched_repeats.insert(name, value.clone());
         }
     }
     // A Compile set the walk calls certain must be MSBuild's, file for file
@@ -2062,20 +2065,15 @@ fn sweep(seed: u64, cases: usize) -> Report {
             *report.census.entry(key).or_default() += 1;
         }
         let (outcome, describe) = evaluate(&mut shared, &case);
-        // Which re-imports reached a graded commit: the walk committed what
-        // the import left in `Repeat<i>`, and MSBuild agreed or it is a
-        // finding.
+        // The copy for this repeat's target records whether its file
+        // ran. An unreached site leaves its copies unset.
         for (i, r) in case.repeats.iter().enumerate() {
-            let copies = [
-                format!("Repeat{i}"),
-                format!("Repeat{i}Child"),
-                format!("Repeat{i}Grandchild"),
-            ];
-            if outcome
-                .committed
-                .iter()
-                .any(|name| copies.iter().any(|copy| copy == name))
-            {
+            let marker = match r.target {
+                RepeatTarget::File => format!("Repeat{i}"),
+                RepeatTarget::Child => format!("Repeat{i}Child"),
+                RepeatTarget::Grandchild => format!("Repeat{i}Grandchild"),
+            };
+            if outcome.matched_repeats.contains_key(marker.as_str()) {
                 for key in [
                     format!("repeat_commit.site={:?}", r.site),
                     format!("repeat_commit.target={:?}", r.target),
@@ -2596,4 +2594,52 @@ fn a_gate_reading_a_doubted_value_is_exact_or_declined_on_every_axis() {
 fn soak() {
     let (seed, cases) = common::soak_parameters("fsproj_sdk_import_graph_generative_diff", 3000);
     assert_clean(&sweep(seed, cases));
+}
+
+#[test]
+fn an_unreached_grandchild_repeat_earns_no_credit() {
+    let case = Case {
+        targets_present: false,
+        repeats: vec![Repeat {
+            target: RepeatTarget::Grandchild,
+            site: RepeatSite::InGrandchild,
+        }],
+        ..Case::usual()
+    };
+    let (outcome, describe) = evaluate(&mut Shared::new(), &case);
+    assert!(
+        !outcome.rejected && outcome.findings.is_empty(),
+        "{describe}"
+    );
+    assert!(outcome.matched_repeats.is_empty(), "{describe}");
+}
+
+#[test]
+fn a_first_import_and_a_duplicate_leave_distinct_grandchild_markers() {
+    let case = Case {
+        repeats: vec![
+            Repeat {
+                target: RepeatTarget::Grandchild,
+                site: RepeatSite::SdkBeforePoint,
+            },
+            Repeat {
+                target: RepeatTarget::Grandchild,
+                site: RepeatSite::SdkAfterPoint,
+            },
+        ],
+        ..Case::usual()
+    };
+    let (outcome, describe) = evaluate(&mut Shared::new(), &case);
+    assert!(
+        !outcome.rejected && outcome.findings.is_empty(),
+        "{describe}"
+    );
+    assert_eq!(
+        outcome.matched_repeats["Repeat0Grandchild"], "grandchild",
+        "{describe}"
+    );
+    assert_eq!(
+        outcome.matched_repeats["Repeat1Grandchild"], "pre1",
+        "{describe}"
+    );
 }

@@ -61,34 +61,38 @@ commit() { # dir message
   git -C "$1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit --quiet --allow-empty -m "$2"
 }
 
-n=0
-# Run the script on CHANGE (a function editing the tree in its argument)
-# committed over the base; print its exit status and its output.
-run_case() { # change
-  n=$((n + 1))
-  local d="$tmp/case$n"
-  git init --quiet "$d"
-  base_tree "$d"
-  commit "$d" base
-  local base
-  base="$(git -C "$d" rev-parse HEAD)"
-  "$1" "$d"
-  commit "$d" change
-  local out status
-  out="$(cd "$d" && env -u GITHUB_EVENT_NAME bash "$script" "$base" 2>&1)"
-  status=$?
-  printf '%s\n%s' "$status" "$out"
-}
-
-status_of() { head -n1 <<<"$1"; }
 mentions() { # output needle
   if grep -qF -- "$2" <<<"$1"; then echo yes; else echo no; fi
 }
 
-check() { # name change expected-status [needle]
-  local out
-  out="$(run_case "$2")"
-  assert_eq "$1: exit status" "$3" "$(status_of "$out")"
+check() { # name change expected-status [needle [event]]
+  local d base out status
+  d="$(mktemp -d "$tmp/case.XXXXXX")" || exit 1
+  git init --quiet "$d" || exit 1
+  base_tree "$d" || exit 1
+  commit "$d" base || exit 1
+  base="$(git -C "$d" rev-parse HEAD)" || exit 1
+  "$2" "$d" || exit 1
+  commit "$d" change || exit 1
+
+  local -a command
+  if [[ $# -eq 5 ]]; then
+    # HEAD and HEAD^ both lack the removed accessor. Only the event's
+    # supplied base sees the break.
+    commit "$d" tip || exit 1
+    command=(env -u GITHUB_PR_BASE_SHA -u GITHUB_MERGE_GROUP_BASE_SHA "GITHUB_EVENT_NAME=$5")
+    case "$5" in
+      pull_request) command+=("GITHUB_PR_BASE_SHA=$base") ;;
+      merge_group) command+=("GITHUB_MERGE_GROUP_BASE_SHA=$base") ;;
+      *) exit 1 ;;
+    esac
+    command+=(bash "$script")
+  else
+    command=(env -u GITHUB_EVENT_NAME bash "$script" "$base")
+  fi
+  out="$(cd "$d" && "${command[@]}" 2>&1)"
+  status=$?
+  assert_eq "$1: exit status" "$3" "$status"
   if [[ $# -ge 4 ]]; then
     assert_eq "$1: says '$4'" yes "$(mentions "$out" "$4")"
   fi
@@ -156,6 +160,8 @@ delete_fixture() { rm "$1/$FIXTURES/v8.rs"; }
 lower() { printf 'pub const FREEZE_EPOCH: u32 = 0;\n' >"$1/$EPOCH_FILE"; }
 
 check "a removed accessor" remove_accessor 1 "- accessor${T}ParenExpr${T}inner"
+check "a pull_request base detects a removed accessor" remove_accessor 1 "- accessor${T}ParenExpr${T}inner" pull_request
+check "a merge_group base detects a removed accessor" remove_accessor 1 "- accessor${T}ParenExpr${T}inner" merge_group
 check "a changed accessor shape" change_shape 1 "removes or rewrites"
 check "a removed kind" remove_kind 1 "- node${T}ParenExpr${T}PAREN_EXPR"
 check "a removed derive" remove_derive 1 "removes or rewrites"
@@ -181,12 +187,8 @@ assert_eq "an unknown base is an error" 2 \
   "$(cd "$d" && bash "$script" 0123456789012345678901234567890123456789 >/dev/null 2>&1; echo $?)"
 assert_eq "a pull_request event without its base is an error" 2 \
   "$(cd "$d" && GITHUB_EVENT_NAME=pull_request GITHUB_PR_BASE_SHA= bash "$script" >/dev/null 2>&1; echo $?)"
-assert_eq "a pull_request event's base is its base" 0 \
-  "$(cd "$d" && GITHUB_EVENT_NAME=pull_request GITHUB_PR_BASE_SHA="$(git rev-parse HEAD)" \
-    bash "$script" >/dev/null 2>&1; echo $?)"
-assert_eq "a merge_group event's base is its base" 0 \
-  "$(cd "$d" && GITHUB_EVENT_NAME=merge_group GITHUB_MERGE_GROUP_BASE_SHA="$(git rev-parse HEAD)" \
-    bash "$script" >/dev/null 2>&1; echo $?)"
+assert_eq "a merge_group event without its base is an error" 2 \
+  "$(cd "$d" && GITHUB_EVENT_NAME=merge_group GITHUB_MERGE_GROUP_BASE_SHA= bash "$script" >/dev/null 2>&1; echo $?)"
 assert_eq "another event has no base" 2 \
   "$(cd "$d" && GITHUB_EVENT_NAME=push bash "$script" >/dev/null 2>&1; echo $?)"
 

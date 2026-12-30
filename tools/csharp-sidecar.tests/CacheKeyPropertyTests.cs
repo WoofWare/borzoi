@@ -1,5 +1,9 @@
 namespace CSharpSidecar.Tests;
 
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+
 using Microsoft.CodeAnalysis.Emit;
 
 using CSharpSidecar.Tests.TestHelpers;
@@ -97,66 +101,64 @@ public sealed class CacheKeyPropertyTests
     }
 
     /// <summary>
-    /// Mutating any byte of any transitive project <em>path</em> must change
-    /// the cache key. Same shape as the byte-key test; paths are folded into
-    /// the hash under their own tag.
+    /// A substitution at any position preserves both UTF-16 and UTF-8 length.
+    /// Exercise a length change independently on the same compilation.
     /// </summary>
     [Property]
     public bool TransitiveKey_PathMutationChangesKey(
-        NonEmptyString depPath,
+        NonEmptyArray<byte> depPath,
         NonEmptyArray<byte> depKey,
-        char suffix)
+        uint index)
     {
-        var path = depPath.Get;
-        var altered = path + suffix;
-        if (altered == path)
-        {
-            return true;
-        }
+        var path = Convert.ToHexString(depPath.Get);
+        var changed = path.ToCharArray();
+        var at = index % path.Length;
+        changed[at] = changed[at] == '0' ? '1' : '0';
 
         using var csproj = new TempCsproj(MinimalCsproj);
         var built = AdhocCompilation.Build("pathmut", csproj.Path);
-
-        var originalKey = Cache.ComputeKey(
+        byte[] Key(string name) => Cache.ComputeKey(
             built.Project, built.Compilation, EmitOpts, csproj.Path,
-            new[] { (path, depKey.Get) });
-        var alteredKey = Cache.ComputeKey(
-            built.Project, built.Compilation, EmitOpts, csproj.Path,
-            new[] { (altered, depKey.Get) });
+            new[] { (name, depKey.Get) });
 
-        return !originalKey.SequenceEqual(alteredKey);
+        var original = Key(path);
+        return !original.SequenceEqual(Key(new string(changed)))
+            && !original.SequenceEqual(Key(path + "0"));
     }
 
     /// <summary>
-    /// Two semantically distinct input slots must not collide even when
-    /// fed identical bytes: feeding bytes <c>B</c> as the csproj content
-    /// must produce a different cache key than feeding a minimal csproj and
-    /// the same <c>B</c> as a transitive project key. This is the
-    /// surface-level manifestation of the tagged-length-prefix encoding
-    /// in <c>Cache.AppendBytes</c> — without distinct tags, two record
-    /// streams that happen to concatenate to the same bytes could collide.
+    /// Independently encode every record in one compilation. The project file
+    /// and transitive key carry identical bytes under their respective tags.
     /// </summary>
     [Property]
-    public bool TaggedRecord_CsprojBytesVsTransitiveKey_DoNotCollide(NonEmptyArray<byte> payload)
+    public bool TaggedRecords_MatchWireFormat(NonEmptyArray<byte> payload)
     {
-        var bytes = payload.Get;
+        using var csproj = new TempCsproj(payload.Get);
+        var built = AdhocCompilation.Build(
+            "records", csproj.Path,
+            additionalDocs: new[] { ("/extra.txt", "extra") },
+            analyzerConfigDocs: new[] { ("/.editorconfig", "root = true") });
+        var actual = Cache.ComputeKey(
+            built.Project, built.Compilation, EmitOpts, csproj.Path,
+            new[] { ("/leaf.csproj", payload.Get) });
 
-        // Case A: bytes live in the csproj slot, no transitive ref.
-        using var csprojA = new TempCsproj(bytes);
-        var builtA = AdhocCompilation.Build("collide-a", csprojA.Path);
-        var keyA = Cache.ComputeKey(
-            builtA.Project, builtA.Compilation, EmitOpts, csprojA.Path,
-            Array.Empty<(string, byte[])>());
-
-        // Case B: csproj is minimal; identical bytes live in the transitive
-        // ref slot at a fixed path.
-        using var csprojB = new TempCsproj(MinimalCsproj);
-        var builtB = AdhocCompilation.Build("collide-b", csprojB.Path);
-        var keyB = Cache.ComputeKey(
-            builtB.Project, builtB.Compilation, EmitOpts, csprojB.Path,
-            new[] { ("/abs/leaf.csproj", bytes) });
-
-        return !keyA.SequenceEqual(keyB);
+        using var records = new MemoryStream();
+        void Record(string tag, ReadOnlySpan<byte> data)
+        {
+            records.Write(BitConverter.GetBytes(IPAddress.HostToNetworkOrder(tag.Length)));
+            records.Write(Encoding.ASCII.GetBytes(tag));
+            records.Write(BitConverter.GetBytes(IPAddress.HostToNetworkOrder((long)data.Length)));
+            records.Write(data);
+        }
+        Record("csproj", payload.Get);
+        Record("roslyn-detkey", RoslynDeterministicKey.Compute(built.Compilation, EmitOpts));
+        Record("add-path", "/extra.txt"u8);
+        Record("add-bytes", "extra"u8);
+        Record("cfg-path", "/.editorconfig"u8);
+        Record("cfg-bytes", "root = true"u8);
+        Record("proj-ref-path", "/leaf.csproj"u8);
+        Record("proj-ref-key", payload.Get);
+        return actual.SequenceEqual(SHA256.HashData(records.ToArray()));
     }
 
     /// <summary>
