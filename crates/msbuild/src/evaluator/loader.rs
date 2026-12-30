@@ -1,13 +1,10 @@
-//! MSBuild's loader schema (#888, #917): a port of `ProjectParser`, the pass
-//! that turns a file's XML into project elements before anything in it is
-//! evaluated, and refuses the whole project for a file it cannot parse,
-//! whatever any condition in the file holds.
+//! Check the XML structure before evaluating a project or import. MSBuild
+//! loads each file before it evaluates any of the conditions in that file.
+//! A false condition therefore can't hide an invalid child element.
 //!
-//! [`first_violation`] walks a file's root as `ProjectParser.Parse` does and
-//! returns the first rule it breaks. Names are read as `XmlDocument` reads
-//! them, the prefix included (a start tag's qualified name, and its
-//! attributes', namespace declarations among them), which `roxmltree` does
-//! not hand out, so they come from the start tag's source text.
+//! [`first_violation`] returns the first rule a file breaks. MSBuild uses
+//! qualified names, including prefixes and namespace declarations. Read
+//! those from the start tag because `roxmltree` doesn't preserve them all.
 //!
 //! **Relaxable rules.** SDK 11's MSBuild skips an unrecognised attribute or
 //! child that a parse configuration (`ParserIgnoreConfiguration`) lists by its

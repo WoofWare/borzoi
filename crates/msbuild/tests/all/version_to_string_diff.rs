@@ -1,18 +1,11 @@
-//! Differential: `[System.Version]::Parse(v).ToString(n)` against MSBuild's
-//! evaluator, through the `tools/msbuild-condition-oracle` `expand` op,
-//! certain-implies-exact (#1219).
+//! Compare `System.Version.ToString(n)` with MSBuild. The .NET SDK uses it
+//! to compute `_MSBuildVersionMajorMinor`.
 //!
-//! The domain the property evaluator commits on is closed: a version
-//! `[System.Version]::Parse` reads (2–4 fields of ASCII digits, each at most
-//! `Int32.MaxValue`), and a field count spelled as one ASCII digit no larger
-//! than the version's field count. Every such point must commit, to the first
-//! `n` fields with their leading zeros dropped, computed here independently,
-//! and MSBuild must give the same; every other point may decline, and any it
-//! commits on MSBuild must agree with. The evaluator claims nothing else of
-//! this family: no throw, and no value or boolean it does not compute. Every
-//! .NET SDK's
-//! `Microsoft.NETCoreSdk.BundledMSBuildInformation.props` derives
-//! `_MSBuildVersionMajorMinor` this way.
+//! Check versions with two to four decimal components in the `Int32` range.
+//! For a single-digit count up to the number of components, Borzoi must
+//! return the first `n` components without leading zeros. Outside these
+//! cases it can leave the call unevaluated, but any result must still
+//! match MSBuild.
 
 use crate::common;
 

@@ -1,23 +1,9 @@
-//! Shared helpers for the msbuild crate's integration tests.
+//! Shared helpers for MSBuild integration tests. Import them from
+//! `crate::common` in any module under `tests/all`.
 //!
-//! Every case group is a module of the one test binary (`tests/all/main.rs`)
-//! and reaches this as `crate::common`. (A `tests/foo.rs` *outside* `all/`
-//! would be compiled as a second test binary, which is the trap
-//! `all_case_groups_are_declared` guards.)
-//!
-//! The `corpus_root` helper is duplicated in the CST and assembly
-//! crates' `tests/all/common/mod.rs`. That surface is stable, tiny, and pure, so the
-//! duplication is harmless — unlike the process plumbing, which made the same
-//! argument for itself and was wrong (see the [`Oracle`] docs).
-//!
-//! The [`Oracle`] harness below drives `tools/msbuild-condition-oracle` (the
-//! real MSBuild condition evaluator, in-process) for the condition
-//! differential tests. Its *process plumbing* is the shared [`BatchChild`]; this
-//! module only knows the JSON protocol and how to build the tool. The round-trip
-//! used to be a hand-rolled, unbounded `read_line` — copied from the
-//! `tools/nuget-oracle` runner, which had copied it from the CST harness, which
-//! had meanwhile fixed it — so a wedged oracle hung the suite indefinitely. That
-//! is what the shared crate exists to stop.
+//! [`Oracle`] runs `tools/msbuild-condition-oracle` to evaluate inputs with
+//! real MSBuild. This module builds the tool and handles its JSON protocol.
+//! [`BatchChild`] starts the process and limits how long requests can take.
 
 #![allow(dead_code)] // each importer uses a different subset.
 

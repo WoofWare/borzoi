@@ -1,12 +1,10 @@
-//! The MSBuild *item pass*: evaluation of `<ItemGroup>` contents —
-//! Compile/CompileBefore/CompileAfter ordering, `<ProjectReference>`,
-//! `<PackageReference>` / `<FrameworkReference>` / CPM item capture,
-//! generic helper item lists, item conditions, and item metadata.
+//! Evaluate the item groups collected while reading the project and imports.
+//! At this point all property values are available, so even a `Compile` item
+//! near the top of a project can depend on a property set in a later import.
 //!
-//! Split out of the parent walker so the property/import pass and the item
-//! pass are separate units: MSBuild finalises every property (across the
-//! whole import graph) before evaluating any item, and keeping the two
-//! passes in one module made that ordering easy to violate.
+//! Process the groups in order. A later `Update` or `Remove` can affect an
+//! earlier item. Keep the F# source order separate from project references,
+//! packages, framework references and the other item lists.
 
 use std::sync::Arc;
 

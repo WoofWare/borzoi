@@ -1,18 +1,9 @@
-//! Proptest fuzzer for the `Condition` evaluator against the real MSBuild
-//! evaluator (`tools/msbuild-condition-oracle`).
+//! Generate conditions and property values, then compare Borzoi's answers
+//! with MSBuild's. When a boolean answer differs, proptest tries to reduce
+//! the failure to a small condition and set of properties.
 //!
-//! Same *certain-implies-exact* contract as `condition_diff.rs` (see its module
-//! docs and [`common::check_certain_implies_exact`]): whenever our evaluator
-//! commits to a boolean, MSBuild must agree with that exact boolean; an
-//! `Unsupported` makes no claim. The deterministic fixed-seed sweep lives next
-//! door; this file adds proptest's *shrinking* — when a divergence exists,
-//! proptest reduces it to a minimal `(condition, props)` witness, which is far
-//! more useful for diagnosis than whatever 60-character soup first tripped it.
-//!
-//! One oracle child is shared across all cases (it is a pure, deterministic
-//! function of `(condition, props)`, so reuse is safe and amortises the
-//! `dotnet build` + process spawn). Runs under `nix develop` like the sibling
-//! differential, since the harness builds the oracle on first use.
+//! Run under `nix develop`. All cases share one MSBuild process. The cases
+//! in `condition_diff.rs` use a fixed seed for repeatable comparisons.
 
 use crate::common;
 

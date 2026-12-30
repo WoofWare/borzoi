@@ -1,4 +1,5 @@
-//! The directory an SDK reference resolves to, held to `dotnet msbuild`.
+//! Check that we choose the same directory for an SDK reference as
+//! `dotnet msbuild`.
 //!
 //! `locate_dotnet_sdk` stands for two resolvers. For a name with no version,
 //! MSBuild's default resolver serves `$(MSBuildSDKsPath)/{name}/Sdk` of the

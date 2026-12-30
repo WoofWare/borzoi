@@ -1,26 +1,18 @@
-//! Differential: the shipped glob resolver ([`glob_resolver::resolve`], wired
-//! into [`parse_fsproj_with_imports`] exactly as the LSP wires it) against the
-//! real MSBuild evaluator (the oracle's `items` op), comparing the **ordered**
-//! `Compile` list.
+//! Compare the ordered `Compile` list with MSBuild's `items` result.
+//! Pass [`glob_resolver::resolve`] to [`parse_fsproj_with_imports`] as
+//! the LSP does.
 //!
-//! ## Why order, and why it is checkable
+//! F# resolves names in a file using the files that precede it. Returning
+//! the right files in the wrong order can therefore change what a name
+//! means. MSBuild's `EngineFileUtilities.GetFileList` sorts each wildcard
+//! fragment's matches with `StringComparer.OrdinalIgnoreCase`. MSBuild
+//! then combines the fragments in document order.
 //!
-//! F# compiles files in `Compile` order, and the LSP folds name resolution over
-//! that order, so the order *is* the product: a resolver that selected the right
-//! files in the wrong order would resolve names against the wrong prefix of the
-//! project. MSBuild's order within one wildcard fragment is not the
-//! filesystem's: `EngineFileUtilities.GetFileList` sorts each fragment's matches
-//! with `StringComparer.OrdinalIgnoreCase` ("for determinism") before returning
-//! them, and fragments concatenate in document order. So the order is a
-//! function of the names alone, and this harness asserts it exactly.
-//!
-//! ## The asserted property
-//!
-//! Certain implies exact: whenever our parse commits (the Compile capture is not
-//! marked uncertain), our ordered `Compile` paths equal MSBuild's. A decline
-//! makes no claim. Hand-picked corners must commit, and so must every generated
-//! case whose patterns cannot meet a case variant of a generated name: MSBuild's
-//! case behaviour is host-dependent, so only those may decline.
+//! Whenever Borzoi reports a definite list, every path must match MSBuild's
+//! at the same position. We require a definite answer on the hand-picked
+//! cases and on generated cases where no pattern can match a name in a
+//! different case. Otherwise the host's handling of case can affect the
+//! answer, and we allow Borzoi to decline.
 //!
 //! The generated file names mix case, digits, `_` and `-` — exactly the
 //! characters where an ordinal sort and an `OrdinalIgnoreCase` sort disagree

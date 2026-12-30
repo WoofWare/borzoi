@@ -1,6 +1,7 @@
-//! Calibration of [`borzoi_oracle_harness::msbuild_oracle::fsc_args`], and of
-//! the reading of fsc's arguments ([`borzoi_oracle_harness::fsc_args`]),
-//! against what real compiling builds do.
+//! Check that [the build log reader](borzoi_oracle_harness::msbuild_oracle::fsc_args)
+//! captures the arguments that MSBuild passes to the F# compiler and that
+//! [our parser](borzoi_oracle_harness::fsc_args) interprets them as the
+//! compiler does.
 //!
 //! `fsc_args` runs a real `dotnet msbuild -restore -t:Build` on the fixture
 //! and reads each `Fsc` invocation's response file off the command line the

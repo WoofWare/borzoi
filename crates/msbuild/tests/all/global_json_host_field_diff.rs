@@ -1,6 +1,6 @@
-//! Differential: which SDK a `global.json`'s `sdk` block makes the .NET host
-//! run, against [`parse_global_json`] and [`running_sdk_dir`], for every
-//! field the block can carry.
+//! Vary each field in the `sdk` block of `global.json` and check that
+//! [`parse_global_json`] and [`running_sdk_dir`] select the same SDK as
+//! the .NET host.
 //!
 //! The host reads five `sdk` fields, by their exact case: `version`,
 //! `rollForward`, `allowPrerelease`, `paths` and `errorMessage`. A value of a

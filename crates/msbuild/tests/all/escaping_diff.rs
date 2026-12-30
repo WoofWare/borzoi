@@ -1,47 +1,14 @@
-//! Differential test: our `%XX` decoder
-//! ([`unescape`](borzoi_msbuild::test_support::unescape)) vs the real
-//! MSBuild evaluator via the `tools/msbuild-condition-oracle` `expand` op.
+//! Check whether decoding MSBuild escapes produces the same text as
+//! reading the value of a property. For example, `A%3bB` should give `A;B`.
+//! Every answer from the MSBuild `expand` operation must match
+//! `unescape` byte for byte.
 //!
-//! Stage E0 of `docs/completed/msbuild-escaped-value-plan.md`. The decoder is the
-//! foundation the whole escaped-value refactor stands on: E1 will store every
-//! property value escaped and unescape exactly once at each point of use, so a
-//! decoder that is subtly wrong becomes a *wrong committed value* everywhere at
-//! once. Pin it against MSBuild before wiring anything to it.
-//!
-//! **The asserted property.** For a property body that engages no expansion
-//! machinery, MSBuild's evaluated value *is* the unescaped body:
-//! `Project.GetPropertyValue` returns `EscapingUtilities.UnescapeAll` of the
-//! stored text (`ProjectProperty.cs:89`). So for every generated `s`, if the
-//! oracle answers at all, MSBuild's answer must equal `unescape(s)` — byte for
-//! byte, no partiality, no fail-safe channel. This differential *cannot*
-//! decline; a mismatch is a bug in the decoder.
-//!
-//! **What is deliberately out of the generated space**, because it belongs to a
-//! different layer and a different differential:
-//!
-//! - `$(…)`, `@(…)`, `%(…)` references — the expansion machinery, covered by
-//!   `property_expr_diff.rs`. The sigils themselves (`$`, `@`, `%`, parens)
-//!   *are* generated; only the two-character openers are filtered out.
-//! - leading/trailing whitespace — MSBuild's XML layer, covered by
-//!   `fsproj_property_table_diff.rs` (the `expand` op is structurally blind to
-//!   it: it hands MSBuild a property *body*).
-//! - **backslashes** — MSBuild's unix-only path fixup, which this differential
-//!   found on its first run and which is *not* an escaping behaviour at all.
-//!   On non-Windows hosts `Expander` runs every expanded piece through
-//!   `FileUtilities.MaybeAdjustFilePath`: a value containing `\` whose first
-//!   segment (after `\`→`/` conversion *and* slash-run collapsing) exists as a
-//!   directory **relative to the MSBuild process's working directory** is
-//!   rewritten. So `<Out>obj\Debug\</Out>` evaluates to `obj/Debug/` when
-//!   `obj/` exists and stays `obj\Debug\` when it does not (oracle-pinned
-//!   2026-07-12). We commit both verbatim. That is a live wrong-value class,
-//!   tracked as its own item in `docs/completed/msbuild-escaped-value-plan.md` — it needs
-//!   its own branch, because the fixup depends on process state the LSP does
-//!   not share with MSBuild, so the answer is probably to decline rather than
-//!   to model. Keeping `\` out of this alphabet keeps E0 about the decoder.
-//!
-//! Inputs are deterministic (fixed-seed SplitMix64 plus the hand corner list),
-//! so a failure reproduces exactly. The random exploration of the algebraic
-//! laws (`unescape(escape(s)) == s`) lives in the module's own proptests.
+//! The generated bodies exclude expressions, leading and trailing spaces,
+//! and backslashes. Those can trigger property expansion, XML whitespace
+//! handling or Unix path rewriting, each tested separately. For example,
+//! MSBuild may turn `obj\Debug` into `obj/Debug` depending on its working
+//! directory. The result of decoding `%XX` alone doesn't depend on that
+//! directory.
 
 use crate::common;
 

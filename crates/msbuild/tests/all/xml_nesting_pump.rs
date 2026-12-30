@@ -1,18 +1,16 @@
-//! Every project file the evaluator reads is held to bounded recursion: no
-//! element path, repeated thousands of levels deep, may overflow the stack.
+//! Check that deeply nested XML in a project or import can't overflow the
+//! stack and abort the LSP. A user may have no control over a `.fsproj`,
+//! a `Directory.Build.*` file or a `.props` or `.targets` file that ships
+//! in a NuGet package's `build/` folder.
 //!
-//! A `.fsproj`, a `Directory.Build.*` file, or a `.props`/`.targets` shipped in
-//! a NuGet package's `build/` folder is input the user need not control, and a
-//! stack overflow aborts the LSP outright. `roxmltree` parses iteratively; the
-//! hazard is a walk of ours that recurses per element along some path of the
-//! MSBuild grammar. [`borzoi_oracle_harness::xml_pump`] repeats every short
-//! path of the inputs below, so a recursion through any of them is found
-//! without this file naming it. The inputs between them hold every element of
-//! the MSBuild project schema.
+//! `roxmltree` parses iteratively, but Borzoi could still recurse once per
+//! element when it visits the tree. The examples below cover every element
+//! of the MSBuild project schema. [`borzoi_oracle_harness::xml_pump`]
+//! repeats each short sequence of nested elements thousands of times.
 //!
-//! A failure aborts the test binary, every group's run with it; the overflow
-//! line on stderr, `thread 'pump <path>' ... has overflowed its stack`, names
-//! the path that overflowed (`borzoi_oracle_harness::xml_pump::on_pump_stack`).
+//! A stack overflow aborts the entire test binary. Look for
+//! `thread 'pump <path>' ... has overflowed its stack` on stderr to see
+//! which sequence caused it (`borzoi_oracle_harness::xml_pump::on_pump_stack`).
 
 use borzoi_msbuild::observed::host_fs::HostPath;
 use std::collections::HashMap;

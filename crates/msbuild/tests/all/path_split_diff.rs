@@ -1,20 +1,13 @@
-//! Differential: `[System.IO.Path]::GetFileName` and `GetDirectoryName`
-//! against MSBuild's evaluator, through the `tools/msbuild-condition-oracle`
-//! `expand` and `project` ops, certain-implies-exact.
+//! Compare `System.IO.Path.GetFileName` and `GetDirectoryName` with
+//! MSBuild on Unix. The `Microsoft.Testing.*` packages use these functions
+//! to select which file to import from a target framework directory.
 //!
-//! The domain the property evaluator commits on is closed: on a Unix host, a
-//! whole `$(…)` that is one of the two calls on `$(Name)`, or on one of the two
-//! calls on `$(Name)`, where the property decodes to an absolute path below the root, holding no `\`, no control
-//! character, no character above U+FFFF, no empty component but the last (one
-//! trailing slash) and no `.` or `..`. There the two split the path at its last
-//! slash. Every
-//! such point must commit, to a value computed here independently, and
-//! MSBuild must give the same; every other point may decline, and any it
-//! commits on MSBuild must agree with.
-//!
-//! The `Microsoft.Testing.*` packages import the file of their own
-//! target-framework folder this way ([`PACKAGE_IMPORT`]), so a decline leaves
-//! the import set of every project holding one undecided.
+//! For simple absolute paths, calculate the expected results by splitting at
+//! the last slash. Check single calls and two nested calls on a property.
+//! These cases allow one trailing slash and exclude other empty components,
+//! `.`, `..`, backslashes, control characters and characters above U+FFFF.
+//! Borzoi must answer these cases. For other inputs, any answer Borzoi
+//! gives must still agree with MSBuild.
 #![cfg(unix)]
 
 use crate::common;

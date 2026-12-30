@@ -1,4 +1,5 @@
-//! What reserved-name seeding would actually buy on the SDK chain.
+//! How many more SDK expressions can we evaluate if we supply values for
+//! MSBuild's reserved names?
 //!
 //! [`sdk_chain_expression_census`](../sdk_chain_expression_census.rs) buckets
 //! its declines by the *function being called*, which answers "what would I

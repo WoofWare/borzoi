@@ -1,24 +1,14 @@
-//! The existence predicates of .NET's `System.IO` that MSBuild's evaluation
-//! asks, answered as .NET answers them on Unix and queried through
-//! [`observed`] so the evaluation's read set records them.
+//! Check whether a file or directory exists using the Unix rules that
+//! MSBuild gets from .NET. [`observed`] records the filesystem queries.
 //!
-//! Two rules part them from the operating system's own answer, which is what
-//! [`observed::exists`] and [`observed::is_file`] give:
+//! For example, if `/src/link` points to `/tmp/build`, .NET resolves
+//! `/src/link/..` to `/src` before looking at the filesystem. Asking the
+//! operating system directly would follow the link and give `/tmp`.
 //!
-//! - **`..` is lexical.** `File.Exists` and `Directory.Exists` take
-//!   `Path.GetFullPath` of their argument first, which collapses `.`, `..` and
-//!   repeated separators as text. The OS resolves `..` physically, so the two
-//!   part when a `..` follows a symlinked directory: `link/..` is the
-//!   directory holding `link` to .NET, and the link target's parent to the OS.
-//! - **A dangling symlink exists.** `File.Exists` asks `stat` and, when that
-//!   fails, `lstat`: a link whose target is missing is a file that exists.
-//!   `Directory.Exists` asks the same pair, and a link is no directory, so it
-//!   follows the link in effect.
-//!
-//! A path whose full form ends in a separator is no file to `File.Exists`,
-//! and `Directory.Exists` asks `stat`, which follows a final link before
-//! looking for a directory. All of this is oracle-pinned through `Exists()`
-//! (`tests/all/condition_diff.rs`, `exists_matches_msbuild_over_a_generated_tree`).
+//! `File.Exists` also counts a dangling symlink as a file, but rejects paths
+//! that end in a separator. `Directory.Exists` follows the final link and
+//! requires a directory. The `condition_diff` tests check these rules against
+//! MSBuild's `Exists()` function.
 
 use std::path::{Path, PathBuf};
 

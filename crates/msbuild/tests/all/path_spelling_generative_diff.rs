@@ -1,42 +1,16 @@
-//! Generative differential: how the walk reads **path spellings** — of the
-//! project's own path, of its imports (plain, behind a condition the walk
-//! cannot decide, and wildcard) and of an SDK's root — against MSBuild.
+//! Compare how Borzoi and MSBuild interpret paths to projects, imports
+//! and SDKs. Vary separators, `.` and `..` components, symbolic links,
+//! escaped characters, wildcard matches and import conditions.
 //!
-//! MSBuild takes every path it loads as its full path (`Path.GetFullPath`:
-//! `.` dropped, runs of `/` collapsed, `..` resolved lexically, whatever the
-//! segment before it links to), and on Unix reads a `\` as `/`: the attribute
-//! text of an `<Import>` before it expands it, the path of a file it loads
-//! (a project, a wildcard's match) when it loads it. Whether a `\` is read
-//! before or after a `..` resolves even differs between the in-process API
-//! and `dotnet msbuild`. Each route has had its own bug, found one review
-//! round at a time; this harness draws the routes together over one
-//! adversarial alphabet:
+//! Use MSBuild's `ProjectInstance` for every case. Also run `dotnet msbuild`
+//! for exact results involving a backslash, because the two can differ in
+//! when they translate a backslash relative to resolving `..`.
 //!
-//! - project paths: `//`, `/./`, `dir/../dir`, a `..` through a directory
-//!   link (which the file system resolves elsewhere), a `\`, a `\` before a
-//!   `..`, a NUL, a trailing separator;
-//! - imports: the same spellings, a written `\`, an escaped `%5C`, an escaped
-//!   NUL, a trailing separator, and wildcards whose matches include literal
-//!   backslash names (with and without the file the rewrite names);
-//! - gates: none, an undecidable `Condition` on the import, and the same on
-//!   an `<ImportGroup>`;
-//! - SDK roots with and without a `\` (imports relative to the root, and an
-//!   absolute one, which `Path.Combine` takes over the root).
-//!
-//! Graded against `ProjectInstance` (the oracle's `evaluated` op) under:
-//!
-//! - **certain-implies-exact**: a property the walk commits (a value, or an
-//!   exact "unset") is MSBuild's;
-//! - **rejection**: where MSBuild evaluates the project, the walk claims no
-//!   certain rejection. One it rejects is out of domain: it is counted, and
-//!   not graded;
-//! - **must commit**: a case whose every spelling the walk models commits
-//!   the body's last write, so declining is not free;
-//!
-//! and, for a case holding a `\` that the walk commits anything for, against
-//! `dotnet msbuild` too, which reads the backslash at a different point.
-//! A project path the walk refuses ([`ProjectFile::read`]) makes no claim.
-//! The census printed at the end counts each verdict by route.
+//! Whenever MSBuild evaluates the project, Borzoi must agree on each
+//! property it reports as exact, including a property it says is unset.
+//! It must also avoid reporting a definite project rejection. For paths
+//! Borzoi fully supports, require a result for the last assignment.
+//! Count projects MSBuild rejects separately.
 
 #![cfg(unix)]
 

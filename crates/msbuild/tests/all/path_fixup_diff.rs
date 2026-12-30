@@ -1,19 +1,11 @@
-//! Differential: our [`path_fixup_worlds`] brackets MSBuild's unix path fixup.
+//! Check which path spellings MSBuild can produce on Unix. For example,
+//! whether `src\File.fs` becomes `src/File.fs` can depend on whether
+//! `src` exists relative to the build's working directory.
 //!
-//! Stage P0 of `docs/msbuild-unix-path-fixup-plan.md`. MSBuild's
-//! `MaybeAdjustFilePath` rewrites a backslash-bearing property value `\`→`/` iff
-//! its first segment exists as a directory relative to the process's working
-//! directory — cwd-dependent, so the value it commits is one of exactly two.
-//!
-//! This test proves the bracketing: for a value the fixup is eligible on,
-//! `path_fixup_worlds` returns the rewrite, and **whatever MSBuild commits — run
-//! from a directory where the first segment exists, and from one where it does
-//! not — is one of `{value, rewrite}`**. For an ineligible value, MSBuild
-//! commits the value verbatim from either directory.
-//!
-//! Unlike the resident-oracle differentials, this one must spawn `dotnet msbuild`
-//! itself: the fixup's base directory is the *process cwd*, which a long-lived
-//! oracle fixes once. So it is a small hand-corner set, each run twice.
+//! Run `dotnet msbuild` in two directories, one with the relevant directory
+//! and one without. Both results must be either the original text or the
+//! alternative returned by `path_fixup_worlds`. When there's no alternative,
+//! both must match the original text.
 
 use crate::common;
 

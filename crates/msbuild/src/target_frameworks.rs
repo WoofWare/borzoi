@@ -1,41 +1,17 @@
-//! Read the declared `<TargetFramework>` or `<TargetFrameworks>` from a
-//! parsed fsproj.
-//!
-//! MSBuild's multi-targeting model treats `<TargetFrameworks>` (plural,
-//! semicolon-separated) and `<TargetFramework>` (singular) as siblings:
-//! if both are non-empty, the plural value drives an *outer build* that
-//! dispatches per-TFM *inner builds* with `TargetFramework=X` set. For
-//! a pure-parse view ("which TFMs does this project declare?") the
-//! preference is therefore plural-when-non-empty, singular-as-fallback.
-//!
-//! This entry point is enumeration-only. Policy — whether to auto-pick
-//! when there's exactly one, or error when the caller hasn't
-//! disambiguated — belongs to the consumer (e.g. the LSP layer that
-//! decides what TFM to ask the C# sidecar for). Keeping the parser
-//! policy-free matches the [`find_global_json`](crate::find_global_json)
-//! / [`parse_global_json`](crate::parse_global_json) split: discovery
-//! is one concern, selection another.
-//!
-//! See [`docs/completed/fsproj-parser-plan.md`](../../../docs/completed/fsproj-parser-plan.md)
-//! D9 for the rationale.
+//! List the target frameworks in an evaluated F# project.
 
 use crate::ParsedProject;
 
-/// Extract the target framework(s) the project declares, after the
-/// usual `$(...)` substitution / condition evaluation has run.
+/// List the frameworks declared by `TargetFrameworks`, in order.
+/// If that property has no nonempty entries, use `TargetFramework`.
+/// If both are absent or blank, return an empty list.
 ///
-/// Preference order matches MSBuild:
-/// 1. If `<TargetFrameworks>` is declared and resolves to at least one
-///    non-empty entry (after splitting on `;` and trimming), those
-///    entries are returned in document order.
-/// 2. Otherwise, if `<TargetFramework>` is declared and non-empty after
-///    trimming, it is returned as a single-element vec.
-/// 3. Otherwise, an empty vec.
+/// For example, a project might declare `net8.0;net10.0` and set
+/// `TargetFramework` to `net8.0` for one build. This function returns both
+/// frameworks. The caller decides which one to build.
 ///
-/// The function is total: a [`ParsedProject`] always has a properties
-/// map, and reading a property is infallible. Callers that need to
-/// distinguish "no TFM declared" from "valid empty result" should
-/// branch on `Vec::is_empty`.
+/// This is the evaluator's best guess. If you need to know whether a
+/// property is reliable, check [`ParsedProject::property`] too.
 pub fn target_frameworks(project: &ParsedProject) -> Vec<String> {
     // The list is computed by the evaluator, where the values are still escaped:
     // MSBuild splits a property into a list on the semicolons of the *escaped*
@@ -54,11 +30,7 @@ pub fn target_frameworks(project: &ParsedProject) -> Vec<String> {
     Vec::new()
 }
 
-/// MSBuild property names are case-insensitive, but
-/// [`ParsedProject::properties`] preserves the project's spelling (see the
-/// evaluator's `into_parsed` comment). Look up the value with an ASCII
-/// case-insensitive comparison so `<targetframeworks>` and `<TargetFrameworks>`
-/// alike resolve.
+/// Look up a property regardless of how the project capitalised its name.
 fn lookup_ci<'a>(project: &'a ParsedProject, name: &str) -> Option<&'a str> {
     project
         .properties

@@ -1,14 +1,14 @@
-//! Content the walk does not take, which MSBuild may: the arms of a `<Choose>`
-//! whose gates it could not decide. The walk evaluates nothing there, but a
-//! `<ProjectReference>` it holds may be the build's, so each such item group is
-//! handed to the item pass ([`State::defer_untaken_group`]), which doubts the
-//! reference list where one reads a name the walk doubts
-//! (`item_pass::taint_group_references_on_doubted_reads`).
+//! Account for project references in branches the evaluator skipped.
 //!
-//! An arm MSBuild cannot take holds no reference the build makes
-//! ([`arm_is_dead`]). Whether it can is decided by gates that may read what the
-//! content before them writes, whose value there the walk does not hold
-//! ([`State::unheld_on_the_path`]).
+//! For example, if we can't determine which `When` branch MSBuild will take,
+//! a skipped branch can still add a project reference. Pass its item groups to
+//! [`State::defer_untaken_group`] so the item pass can check the properties
+//! they depend on. A branch that MSBuild cannot take ([`arm_is_dead`]) adds
+//! no references.
+//!
+//! An earlier assignment in a skipped branch can itself decide a later
+//! condition. [`State::unheld_on_the_path`] identifies the property values
+//! we can't assume along that path.
 
 use std::collections::{HashMap, HashSet};
 

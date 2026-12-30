@@ -1,11 +1,9 @@
-//! MSBuild oracle over every real `.fsproj` in the pinned corpus.
+//! Compare every `.fsproj` in the pinned corpus with MSBuild. Use the SDK
+//! and wildcard resolvers that the language server uses, then compare each
+//! result with the items and properties reported by `dotnet msbuild`.
 //!
-//! The small `fsproj_msbuild_diff` integration test pins a handful of known
-//! F# compiler projects. This ignored runner is the wide empirical harness:
-//! it discovers every `.fsproj` under the corpus, evaluates each one through
-//! this crate (with the SDK resolver and the shipped glob resolver, exactly as
-//! the LSP does), asks `dotnet msbuild -getItem/-getProperty` for the same
-//! facts, and compares them facet by facet.
+//! This test is ignored by default. For a smaller set of F# compiler
+//! projects, use `fsproj_msbuild_diff`.
 //!
 //! ```text
 //! cargo test -p borzoi-msbuild --test all fsproj_msbuild_corpus_diff:: \

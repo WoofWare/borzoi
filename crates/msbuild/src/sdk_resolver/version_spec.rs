@@ -1,81 +1,49 @@
-//! Pure version-selection logic for `Microsoft.NET.Sdk` resolution.
+//! Choose an installed .NET SDK version that meets [`VersionSpec`].
 //!
-//! Phase 7b-v1a always picked the highest installed SDK. Real-world
-//! projects use `global.json` to pin a specific version with a
-//! [`RollForward`] policy describing what to accept when the exact
-//! pin isn't installed — and the MSBuild `Sdk="Name/Version"` form
-//! amounts to an exact pin. This module models both with a single
-//! [`VersionSpec`] value and exposes [`select_sdk_version`], a pure
-//! function from `(candidates, spec)` to the chosen version.
-//!
-//! Filesystem discovery (`global.json` upward walk, JSONC parsing)
-//! lives in [`super::global_json`]: the shell constructs a
-//! `VersionSpec` from those settings and hands it to the resolver.
-//! This file deliberately knows nothing about either.
-//!
-//! ## Feature bands
-//!
-//! .NET SDK versions encode a "feature band" in the third numeric
-//! component: in `9.0.100`, the band is `9.0.1xx` (third component
-//! integer-divided by 100). Patch versions within a band share that
-//! band but differ in the last two digits — `9.0.100`, `9.0.101`,
-//! `9.0.199` are all in `9.0.1xx`. `9.0.200` is a *different* band.
-//! Roll-forward policies operate on these bands; see [`SdkVersion`]
-//! for the accessors.
-//!
-//! ## Selection model
-//!
-//! Each [`RollForward`] variant determines two things:
-//!
-//! 1. The **admission predicate** — which candidates the spec is
-//!    willing to consider at all.
-//! 2. The **selection rule** within the admitted set.
-//!
-//! `LatestPatch`/`LatestFeature`/`LatestMinor`/`LatestMajor` use a
-//! flat "highest in admitted set" rule. `Patch`/`Feature`/`Minor`/
-//! `Major` are *cascading*: they prefer the exact pin if installed,
-//! else they pick the lowest band/minor/major *above* the pin that has
-//! any candidates and take the highest within. This matches the
-//! .NET SDK's behaviour described in the `global.json` docs ("rolls
-//! forward to the next higher feature band" etc.).
+//! For example, `9.0.100` and `9.0.101` are patches in the same feature
+//! band, `9.0.1xx`. Moving from `9.0.101` to `9.0.200` changes bands.
+//! [`RollForward`] controls how far the selection can move and which
+//! version wins when several qualify.
 
 use super::SdkVersion;
 
-/// Roll-forward policy taken verbatim from .NET SDK's `global.json`
-/// schema. Names match the JSON values (case-insensitive on the wire,
-/// canonicalised here).
+/// How to select an installed .NET SDK when the project requests a version.
+/// No policy accepts an older version.
+///
+/// For example, suppose a project requests `9.0.100` and you have both
+/// `9.0.100` and `9.0.105` installed. [`Self::Patch`] prefers the exact
+/// match, so it picks `9.0.100`. [`Self::LatestPatch`] and [`Self::Feature`]
+/// both pick `9.0.105`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RollForward {
-    /// Exact match only. The pin must be installed; anything else
-    /// fails.
+    /// Require the exact version.
     Disable,
-    /// Same `(major, minor, feature_band)` as the pin, patch `>=` pin.
-    /// Prefers the exact pin if installed; else highest patch in band.
-    /// This is .NET's default when a `version` is specified.
+    /// Prefer the exact version. If it's missing, take the highest eligible
+    /// patch in the same feature band. This is the default for a version
+    /// specified in `global.json`.
     Patch,
-    /// Same `(major, minor)`, version `>=` pin. Cascades by feature
-    /// band — lowest band `>=` pin's that has candidates wins, then
-    /// highest within. Exact pin preferred if installed.
+    /// Keep the major and minor versions. Take the highest patch in the
+    /// first eligible feature band, starting with the requested band.
     Feature,
-    /// Same `major`, version `>=` pin. Cascades by minor.
+    /// As for [`Self::Feature`], but try later minor versions in ascending
+    /// order if necessary. Keep the major version.
     Minor,
-    /// Version `>=` pin (across majors). Cascades by major.
+    /// As for [`Self::Minor`], but also try later major versions in
+    /// ascending order if necessary.
     Major,
-    /// Same `(major, minor, feature_band)` as the pin; highest in
-    /// band wins (ignoring where the pin sits within it — no exact
-    /// preference).
+    /// Take the highest eligible version in the requested feature band.
     LatestPatch,
-    /// Same `(major, minor)`; highest wins.
+    /// Take the highest eligible version with the same major and minor numbers.
     LatestFeature,
-    /// Same `major`; highest wins.
+    /// Take the highest eligible version with the same major number.
     LatestMinor,
-    /// Highest installed wins overall. This is the spec implied by
-    /// v1a's "no `global.json` discovered" branch, and .NET's default
-    /// when no `version` is specified.
+    /// Take the highest eligible version. This is the default when
+    /// `global.json` specifies no version.
     LatestMajor,
 }
 
-/// A version constraint to apply when selecting an installed SDK.
+/// The requested .NET SDK version, which newer versions can replace it
+/// and whether prereleases are eligible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionSpec {
     version: Option<SdkVersion>,
@@ -84,20 +52,9 @@ pub struct VersionSpec {
 }
 
 impl VersionSpec {
-    /// Pin a specific version. `roll_forward` describes how to relax
-    /// the pin.
-    ///
-    /// `allow_prerelease` is the *host-supplied default* — .NET's CLI
-    /// host passes `true`, the VS host passes `false`. It can also be
-    /// overridden by `sdk.allowPrerelease` in `global.json`; the
-    /// caller has already collapsed those into a single boolean by
-    /// the time it reaches this constructor.
-    ///
-    /// Independently, a prerelease pin unconditionally forces
-    /// `allow_prerelease = true` (without this, the pin itself
-    /// wouldn't satisfy, which would be a contradiction).
-    /// dotnet-runtime's `from_nearest_global_file` applies the same
-    /// override at the end of its construction.
+    /// Request `version` and allow newer versions according to `roll_forward`.
+    /// Pass the effective prerelease setting, including any override from
+    /// `global.json`. Requesting a prerelease always enables prereleases.
     pub fn with_version(
         version: SdkVersion,
         roll_forward: RollForward,
@@ -111,9 +68,8 @@ impl VersionSpec {
         }
     }
 
-    /// "No pin, take the latest." Reproduces v1a's behaviour. The only
-    /// roll-forward policy that's well-defined without a pin is
-    /// `LatestMajor`, so it's hard-coded.
+    /// Choose the highest installed version, excluding prereleases if
+    /// `allow_prerelease` is false.
     pub fn any_version(allow_prerelease: bool) -> Self {
         Self {
             version: None,
@@ -122,27 +78,25 @@ impl VersionSpec {
         }
     }
 
+    /// The requested version, if any, before checking what's installed.
     pub fn version(&self) -> Option<&SdkVersion> {
         self.version.as_ref()
     }
 
+    /// Which policy to apply when choosing among the installed versions.
     pub fn roll_forward(&self) -> RollForward {
         self.roll_forward
     }
 
+    /// Whether prerelease SDKs are eligible for selection.
     pub fn allow_prerelease(&self) -> bool {
         self.allow_prerelease
     }
 }
 
-/// Select the best installed SDK version against a spec.
-///
-/// Returns `None` if no candidate satisfies the spec.
-///
-/// `spec == None` reproduces v1a: pick the highest installed
-/// (including prereleases — same semantics as a `VersionSpec` built
-/// with `any_version(true)`, just stated separately for the
-/// no-`global.json` call site).
+/// Select an installed SDK that meets `spec`, or return `None` if none
+/// qualifies. Without a version specification, choose the highest version
+/// including prereleases.
 pub fn select_sdk_version<'a>(
     candidates: &'a [SdkVersion],
     spec: Option<&VersionSpec>,

@@ -1,36 +1,38 @@
-//! What a read of a property name sees at the end of the walk, and whether
-//! that is the real build's answer: one [`PropertyRead`] per name, published
-//! on [`crate::ParsedProject::property_reads`].
+//! Check which property values a build can rely on after project evaluation.
 //!
-//! A read has four outcomes, not two, because "the walk holds no value" says
-//! two different things: the name is undefined in the real build too
-//! ([`PropertyRead::Unset`]), or the real build may hold a value the walk does
-//! not ([`PropertyRead::UnsetInexact`]), a refused write among them. A
-//! consumer that reads a value off a map and treats a missing key as "never
-//! written" conflates the two (#780).
+//! A project can omit a property, or it can set the property with an expression
+//! that Borzoi can't evaluate. A plain map would look the same in both cases.
+//! [`PropertyRead`] distinguishes them so callers can decide when to use a default.
 
 use std::collections::HashMap;
 
 use super::{State, is_build_process_environment_name, is_toolset_initial_property_name};
 use crate::UntrustedCause;
 
-/// A read of one property at the end of the walk.
+/// What [`crate::ParsedProject::property`] knows about one MSBuild property.
+///
+/// For example, suppose a project uses the project name as its assembly
+/// name when `AssemblyName` is undefined. You can apply that rule for
+/// [`Self::Unset`]. With [`Self::UnsetInexact`], an import you couldn't read
+/// might have set a different assembly name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PropertyRead {
-    /// A value the walk trusts, unescaped as a target's read sees it.
+    /// The value MSBuild would read, with escapes decoded. An empty string
+    /// is a value in its own right.
     Value(String),
-    /// Undefined, and undefined in the real build too.
+    /// MSBuild leaves the property undefined.
     Unset,
-    /// Undefined in the walk, but the real build may define it.
+    /// Borzoi has no value for this property and can't establish that
+    /// MSBuild leaves it undefined.
     UnsetInexact(InexactUnset),
-    /// A value the walk holds but may have wrong: computed from something it
-    /// could not pin down, or held from before content it could not see, which
-    /// may have rewritten it.
+    /// Borzoi has a value, but the build could see a different one.
+    /// For example, an unreadable import could have overwritten it.
     Untrusted(UntrustedCause),
 }
 
 impl PropertyRead {
-    /// The value, when the walk trusts one.
+    /// Return the value only if it's known. Match on [`PropertyRead`] itself
+    /// if you need to distinguish an unset property from an uncertain result.
     pub fn value(&self) -> Option<&str> {
         match self {
             PropertyRead::Value(value) => Some(value),
@@ -38,8 +40,9 @@ impl PropertyRead {
         }
     }
 
-    /// Why the walk's value may not be the real build's, for a value it
-    /// holds and may have wrong.
+    /// Explain why a value Borzoi found might be wrong. This returns `None`
+    /// for [`Self::UnsetInexact`] too. To explain that case, pass the property
+    /// name to [`InexactUnset::cause`].
     pub fn untrusted_cause(&self) -> Option<&UntrustedCause> {
         match self {
             PropertyRead::Untrusted(cause) => Some(cause),
@@ -47,41 +50,38 @@ impl PropertyRead {
         }
     }
 
-    /// Whether the read is the real build's: a trusted value, or a name the
-    /// real build leaves undefined too.
+    /// Is the property known to have this value or known to be unset?
     pub fn is_exact(&self) -> bool {
         matches!(self, PropertyRead::Value(_) | PropertyRead::Unset)
     }
 }
 
-/// Why an undefined name might be defined in the real build.
+/// Why a missing value doesn't establish that a property is unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InexactUnset {
-    /// The walk refused a write of it (a value it could not evaluate), so the
-    /// real build holds a value where the walk holds none.
+    /// Borzoi couldn't evaluate an assignment to this property.
     Refused,
-    /// The environment may define it: the caller's snapshot names it, or it
-    /// is one the build process sets in its own environment.
+    /// The caller's environment or the build process may supply the value.
     Environment,
-    /// MSBuild's toolset defines it before evaluation starts, and the walk
-    /// does not model that one.
+    /// MSBuild supplies an initial value that Borzoi doesn't model.
     Toolset,
-    /// The walk passed content it could not see, which may define it.
+    /// Part of the project couldn't be evaluated and might set this property.
     Opaque(UntrustedCause),
-    /// A name the walk keeps inexact for its own consumers (`DefineConstants`).
+    /// Borzoi treats a missing `DefineConstants` as uncertain because the
+    /// SDK may supply symbols such as `DEBUG` or `TRACE`.
     ConsumerCarveOut,
-    /// MSBuild rejects the whole project, so no name has a value in it
-    /// ([`crate::ParsedProject::rejection`]).
+    /// MSBuild rejects the project, so there is no completed evaluation to
+    /// consult. See [`crate::ParsedProject::rejection`].
     Rejected(Box<crate::Rejection>),
-    /// An `MSBuildThisFile*` name: each file reads its own while it is
-    /// evaluated, and a target the file that defines it, so no value is the
-    /// evaluation's (MSBuild's evaluated property table holds none of them).
+    /// An `MSBuildThisFile*` property depends on the file that uses it.
+    /// For example, a target reads the directory of the file that defines
+    /// it. There is no single value for the whole project.
     ThisFile,
 }
 
 impl InexactUnset {
-    /// Why a read of `name`, undefined to the walk for this reason, may not be
-    /// the real build's.
+    /// Describe this result as an [`UntrustedCause`] for a diagnostic about
+    /// `name`. Pass the same name you used to query the property.
     pub fn cause(&self, name: &str) -> UntrustedCause {
         let undefined = |hidden_by: Option<&UntrustedCause>| UntrustedCause::UndefinedProperty {
             name: name.into(),
@@ -99,20 +99,15 @@ impl InexactUnset {
     }
 }
 
-/// The read of every property name at the end of the walk, globals and
-/// reserved names included: what `$(Name)` in a target running on the
-/// evaluation would see.
+/// The properties available at the end of evaluation, including global
+/// and reserved names. Use [`Self::read`] to look up a name. A missing
+/// entry in [`Self::named`] can still have a value in MSBuild.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertyReads {
-    /// The read of each name the walk holds an entry for (bound, or given a
-    /// verdict such as a refusal), or whose read otherwise depends on the
-    /// name, keyed by the lowercased name.
+    /// Results for individual names, keyed by their lowercase spelling.
     pub named: HashMap<String, PropertyRead>,
-    /// The read of a name not in [`Self::named`], not one of MSBuild's
-    /// toolset names and not one the build process sets in its own
-    /// environment: [`PropertyRead::Unset`], or, once the walk has passed
-    /// content it could not see, [`InexactUnset::Opaque`], or, when MSBuild may
-    /// reject the project, [`InexactUnset::Rejected`].
+    /// The default result for other names. [`Self::read`] also checks for
+    /// properties supplied by the toolset or build process.
     pub otherwise: PropertyRead,
 }
 
@@ -126,7 +121,8 @@ impl Default for PropertyReads {
 }
 
 impl PropertyReads {
-    /// The read of `name`, compared case-insensitively.
+    /// Look up a property by name without the surrounding `$(...)`.
+    /// ASCII case doesn't matter.
     pub fn read(&self, name: &str) -> PropertyRead {
         let lower = name.to_ascii_lowercase();
         if let Some(read) = self.named.get(&lower) {
@@ -148,7 +144,7 @@ impl PropertyReads {
 }
 
 impl State<'_> {
-    /// What a read of `name` sees at the end of the walk.
+    /// Determine the value and certainty of one property after evaluation.
     pub(super) fn read_property(&self, name: &str) -> PropertyRead {
         // Bound to the entry project at the end of the walk, but each file's
         // own while it is walked.
@@ -200,12 +196,8 @@ impl State<'_> {
         PropertyRead::UnsetInexact(why)
     }
 
-    /// [`Self::read_property`] of every name, as [`PropertyReads`] holds it.
-    ///
-    /// A name outside the table's entries, the environment's names and the
-    /// consumer carve-outs reads as `otherwise` or as a toolset name: its
-    /// trust is certain and it is unbound, so `read_property` decides it on
-    /// the walk's opacity and the toolset rule alone.
+    /// Collect the results that depend on individual names and the fallback
+    /// for names we didn't encounter.
     pub(super) fn property_reads(&self) -> PropertyReads {
         let named = self
             .lookup

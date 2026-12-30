@@ -1,28 +1,12 @@
-//! The reference scanner must never under-report.
+//! Check that the scanner reports every property that can affect an
+//! expansion. Change one property's value and expand the text again. If
+//! the result changes, the scanner must have listed that property, even
+//! if the reference was nested inside a function argument.
 //!
-//! [`property_references`](borzoi_msbuild::test_support::property_references)
-//! is what every trust/uncertainty scan in the crate is built on: given a
-//! write's value body, an item spec or a condition leaf, it names the
-//! properties that text depends on. A name it *misses* is a property whose
-//! untrustworthiness never reaches the value derived from it — so we commit a
-//! value we cannot stand behind, which is a certain-implies-exact violation
-//! that no differential can see (a wrong decline and a right decline look
-//! identical to an oracle).
-//!
-//! Over-reporting is free: it costs a spurious decline. So the asserted
-//! property is one-sided containment, not equality.
-//!
-//! **The read detector needs no instrumentation.** If changing property `P`'s
-//! value changes what `substitute` produces, then the expansion read `P`. That
-//! is a black-box oracle for "was this property read", and it sees through
-//! member accesses, argument splices and nesting alike — which is the point,
-//! since those are exactly where a hand-rolled scanner drifts from the real
-//! parser.
-//!
-//! Scoped deliberately to **value bodies**. The condition layer's scan is a
-//! whole-parsed-tree walk precisely *because* `eval_bool` short-circuits, so an
-//! evaluation-order read set would under-report there; that obligation is a
-//! different shape and is pinned by unit tests in `condition.rs`.
+//! An extra name can make the evaluator unnecessarily cautious. A missing
+//! name can lead to an incorrect answer. This test checks for missing
+//! names in value expressions. The condition tests in `condition.rs` also
+//! cover references that short-circuit evaluation can skip.
 
 use crate::common;
 

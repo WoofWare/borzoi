@@ -1,33 +1,20 @@
-//! `Directory.Build.props` and `Directory.Build.targets` (#677).
+//! Follow the SDK's imports of `Directory.Build.props` and
+//! `Directory.Build.targets`. MSBuild processes these files where the common
+//! props and targets import them, under the conditions on those imports.
+//! For example, a file can exist next to a project but have no effect when
+//! the project doesn't use the SDK that imports it.
 //!
-//! MSBuild has no implicit import of either file. `Microsoft.Common.props`
-//! imports the first and `Microsoft.Common.targets` (and its cross-targeting
-//! twin) the second, each through an ordinary `<Import>` of
-//! `$(DirectoryBuild{Props,Targets}Path)` under a condition that reads the
-//! file's gate (`ImportDirectoryBuild{Props,Targets}`) and tests the file
-//! exists. So the walk follows those imports, at their own positions and
-//! under their own conditions, and a project no SDK reaches gets neither file.
+//! [`is_decided_point`] checks whether we can treat the import as an
+//! ordinary import. We need to know which earlier imports ran, including
+//! those that led to this one. A file we missed could already have imported
+//! the same path, making this import a duplicate.
 //!
-//! **The domain.** An import point is *decided*, and followed as an ordinary
-//! import, exactly when [`is_decided_point`] holds, which is all of:
-//!
-//! - the walk is not opaque there ([`State::walk_opaque`]): content it could
-//!   not see may have imported the file already, which would make this import
-//!   a duplicate MSBuild skips;
-//! - the walk reached it along a route of import gates it decided
-//!   ([`Bookkeeping::route_undecided`]);
-//! - its condition is a conjunction each of whose conjuncts is either decided
-//!   from certain inputs on its own, or exactly `Exists` of the point's own
-//!   `Project` path ([`condition::decided_conjunctwise`]);
-//! - the path property is certain, and names one literal file: no `;` list and
-//!   no wildcard ([`names_one_file`]).
-//!
-//! "Certain" is [`Trust::is_certain`](super::Trust::is_certain) on the entry the read
-//! consults, which joins every channel, [`Trust::stale`](super::Trust::stale) included; a name with
-//! no binding is certain only when [`State::undefined_read_is_exact`] says the
-//! real build has none either. Nothing else is decided, however precise a
-//! special case could be: a shape that deserves precision declines until it is
-//! added here.
+//! Check each part of the condition independently. It must either have a
+//! known result or check `Exists` on the import's own path. The path must
+//! name one literal file ([`names_one_file`]). Use
+//! [`Trust::is_certain`](super::Trust::is_certain) to rule out stale values.
+//! An unset property only counts as known if [`State::undefined_read_is_exact`]
+//! says the build would also leave it unset.
 //!
 //! **The fallback.** Every other point the walk reaches, and every point it
 //! never reaches once it has passed something it could not decide (which may

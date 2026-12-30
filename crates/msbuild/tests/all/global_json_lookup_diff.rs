@@ -1,5 +1,5 @@
-//! The `global.json` that governs a project directory, held to hostfxr's
-//! choice.
+//! Check that we find the same `global.json` as the .NET host when we start
+//! in a project's directory.
 //!
 //! hostfxr walks up from the working directory for a `global.json` and picks
 //! the SDK by it, natively (`stat`, not CLR `File.Exists`). Its trace

@@ -1,57 +1,18 @@
-//! Two-pass evaluation of a parsed `.fsproj` XML tree, mirroring
-//! MSBuild's own pass ordering:
+//! Evaluate properties before items across the project and its imports.
 //!
-//!   1. **Property pass** — a document-order walk over the project body
-//!      and (in the with-imports variant) every followed import.
-//!      `<PropertyGroup>`s evaluate as encountered, so a property VALUE's
-//!      forward reference to a name defined later in the file reads empty
-//!      and emits [`DiagnosticKind::UndefinedProperty`]. Each
-//!      `<ItemGroup>` encountered is *deferred* — recorded, in encounter
-//!      order, for the second pass ([`State::defer_item_group`]).
-//!   2. **Item pass** ([`item_pass::replay_deferred_item_groups`]) — the
-//!      deferred groups evaluate against the now-final property table, so
-//!      an item's `Include`, `Condition`, and metadata see properties no
-//!      matter where in the import graph they were written. This matches
-//!      MSBuild, which finalises every property before evaluating any
-//!      item.
+//! For example, suppose a project uses `$(Dir)` in both a property value and
+//! a `Compile` item, then sets `Dir` later in the file. The earlier property
+//! sees the value at the point of assignment. The item sees the final value.
 //!
-//! `Condition` attributes are evaluated on every gated construct
-//! (`<ItemGroup>`, `<PropertyGroup>`, individual `<Compile>` items,
-//! individual property elements), each against the property table of its
-//! own pass. Conditions outside the supported subset surface as
-//! [`DiagnosticKind::UnsupportedCondition`] and treat the containing
-//! construct as **excluded** — plan D5's "never silently include"
-//! stance, since we can't tell whether the construct would have
-//! contributed any items. Conditions that we *can* evaluate but only
-//! by treating an unknown `$(Name)` reference as the empty string
-//! emit [`DiagnosticKind::UndefinedProperty`] for each such name, so
-//! the project is marked partial: our property map may be missing
-//! values MSBuild itself would have seen.
+//! [`walk`] reads only the project text. [`walk_with_imports`] follows each
+//! import at its position in the document, sharing the same [`State`] so that
+//! later properties can use earlier assignments. Both defer item groups with
+//! [`State::defer_item_group`]. Once the property pass finishes,
+//! [`item_pass::replay_deferred_item_groups`] evaluates the groups in order.
 //!
-//! Property values and item attributes have `$(Name)` substituted
-//! against a map seeded with caller globals and well-known MSBuild
-//! path properties, then extended by the project's own
-//! `<PropertyGroup>` writes.
-//!
-//! What the pure entry point still doesn't model: `<Import>`, `<Choose>`,
-//! glob expansion, item-list `@(...)` and metadata `%(...)` references.
-//! Each emits a [`Diagnostic`] and marks the project partial.
-//!
-//! ## Two entry points
-//!
-//! [`walk`] is the pure document-order walker reached from
-//! [`super::parse_fsproj`]: no IO, `<Import>` elements emit
-//! [`DiagnosticKind::UnresolvedImport`].
-//!
-//! [`walk_with_imports`] is the filesystem-touching variant reached from
-//! [`super::parse_fsproj_with_imports`]. It follows explicit `<Import>`
-//! (substituting `$(...)` in the path, resolving relative to the
-//! importing file, recursing depth-limited, with duplicate imports —
-//! cycles included — skipped exactly as MSBuild skips them), the SDK's
-//! own `Directory.Build.props` / `Directory.Build.targets` imports among
-//! them. Walked-imported files share the same [`State`] as the project
-//! body, so properties they define become visible to substitutions
-//! further down the project file.
+//! Evaluate each condition in the pass that processes the corresponding
+//! element. When a condition can't be decided, record which answers might
+//! change. Callers can then check the particular result they need.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -119,9 +80,8 @@ const MAX_IMPORT_DEPTH: usize = 64;
 #[cfg(any(test, feature = "test-support"))]
 const MSBUILD_TASKS_ASSEMBLY: &str = "Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
 
-/// Pure walker reachable from [`super::parse_fsproj`]: no IO, every
-/// `<Import>` element produces an [`DiagnosticKind::UnresolvedImport`]
-/// diagnostic and is *not* followed.
+/// Evaluate the entry file without accessing the file system. Report
+/// explicit imports as [`DiagnosticKind::UnresolvedImport`].
 pub fn walk(
     doc: &Document<'_>,
     project_path: &Path,
@@ -140,7 +100,7 @@ pub fn walk(
     project
 }
 
-/// [`walk`]'s walk, up to its publication.
+/// Collect the state of an in-memory evaluation before producing the result.
 fn pure_walk<'r>(
     doc: &Document<'_>,
     project_path: &Path,
@@ -188,25 +148,13 @@ fn pure_walk<'r>(
     state
 }
 
-/// With-imports walker reachable from [`super::parse_fsproj_with_imports`].
+/// Evaluate the entry project and its imports, including the entry files
+/// of any SDK the resolver can locate. A missing SDK leaves a diagnostic.
+/// The evaluator continues with the project body.
 ///
-/// The import graph is the document's own, as MSBuild's is. A root `Sdk`
-/// attribute imports the SDK's `Sdk.props` before the body and `Sdk.targets`
-/// after it; every other file arrives through an `<Import>` some file makes,
-/// under that import's own condition, at that import's position. All share
-/// one [`State`], so properties written by an earlier file are visible to
-/// substitutions in later ones, as in MSBuild's left-to-right evaluation.
-///
-/// `Directory.Build.props` and `.targets` arrive the same way: through the
-/// SDK's own imports in `Microsoft.Common.props` and `.targets`, so a project
-/// no SDK reaches gets neither. Where the walk cannot decide such an import
-/// point, the whole evaluation is uncertain from there, and the file is
-/// walked doubted ([`directory_build`]).
-///
-/// When the resolver does not know the SDK the walker emits
-/// [`DiagnosticKind::SdkNotFound`]; when `sdk_resolver` is `None`, the SDK
-/// attribute surfaces as [`DiagnosticKind::SdkResolverAbsent`], as in the
-/// pure walker. Either way the body is still walked.
+/// An SDK can import `Directory.Build.props` and `Directory.Build.targets`
+/// at different points in the evaluation. See [`directory_build`] for how
+/// to handle a path or condition we couldn't determine.
 #[allow(clippy::too_many_arguments)]
 pub fn walk_with_imports<'r>(
     doc: &Document<'_>,
@@ -258,7 +206,7 @@ pub fn walk_with_imports<'r>(
     }
 }
 
-/// [`walk_with_imports`]'s walk, up to its publication.
+/// Collect the state of an evaluation with imports before producing the result.
 #[allow(clippy::too_many_arguments)]
 fn walk_imported<'r>(
     doc: &Document<'_>,
@@ -431,11 +379,10 @@ fn walk_imported<'r>(
     state
 }
 
-/// [`walk_with_imports`]'s result.
+/// The evaluated project and any extra information requested by a test.
 pub struct Walked {
     pub project: ParsedProject,
-    /// The walk's answer to the caller's [`ReadProbe`], when it passed one.
-    /// Only the differential tests probe the walk.
+    /// Answers to the test's [`ReadProbe`], if it supplied one.
     #[cfg(any(test, feature = "test-support"))]
     pub reads: Option<EvaluationReads>,
 }

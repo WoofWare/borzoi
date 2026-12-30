@@ -1,25 +1,18 @@
-//! Snapshot tests for `src/fsproj` against real `.fsproj` files vendored
-//! from the F# compiler tree (see `tests/fixtures/fsproj-corpus/SOURCES.md`).
+//! Check how Borzoi evaluates projects from the F# compiler repository.
+//! See `tests/fixtures/fsproj-corpus/SOURCES.md` for the source of the fixtures.
 //!
-//! Each test renders a deterministic textual summary of what the parser
-//! produced — items in compile order, their `<Link>` metadata, project-
-//! defined property names, and diagnostics — and compares it to a checked-in
-//! `.snap` file. To refresh the snapshots after intentional parser changes
-//! or after re-vendoring upstream sources, run:
+//! The snapshots record the compile list, project properties and diagnostics.
+//! Each configuration should list a given source file only once, with project
+//! references kept separately. For example, FSharp.Core can include
+//! `prim-types-prelude.fs` in two places. Its conditions select just one
+//! for a given build.
+//!
+//! To refresh the snapshots after an intentional change, run the following
+//! command and review the diff.
 //!
 //! ```text
 //! UPDATE_FSPROJ_SNAPSHOTS=1 cargo test -p borzoi-msbuild --test all fsproj_corpus::
 //! ```
-//!
-//! In addition to the snapshot match, each case asserts two invariants the
-//! parser must hold on real code:
-//!
-//! 1. `ParsedProject::items` contains only Compile-flavoured items; project
-//!    references stay in `ParsedProject::project_references`.
-//! 2. No `Include` path appears twice within a single resolved config. The
-//!    `FSharp.Core` Proto/Release pair is the motivating case: naive
-//!    `[CompileBefore…, Compile…]` concatenation that ignored the Proto-vs-
-//!    Release condition gates would duplicate `prim-types-prelude.fs`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;

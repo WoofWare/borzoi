@@ -1,7 +1,7 @@
-//! The register of what reaches fsc ([`borzoi_msbuild::fsc::FSC_PARAMETERS`],
-//! [`borzoi_msbuild::fsc::BUILD_TIME_SITES`]) held to each verified SDK's own
-//! targets, so a parameter or an item source nobody accounted for fails here
-//! rather than in review.
+//! Check that [`borzoi_msbuild::fsc::FSC_PARAMETERS`] lists every parameter
+//! each verified SDK passes to the F# compiler and that
+//! [`borzoi_msbuild::fsc::BUILD_TIME_SITES`] accounts for the places where
+//! build targets set those parameters' inputs.
 //!
 //! - The SDK invokes fsc once, in `FSharp/Microsoft.FSharp.Targets` (no other
 //!   file of it invokes `Fsc`, bare, qualified or registered under another
