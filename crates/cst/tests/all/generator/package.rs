@@ -5,6 +5,10 @@
 //! The package should contain a `doggerel` program for each supported platform, but building all
 //! of them here would be slow. So the tests only include a real program for the platform they are
 //! running on. For the other platforms, they pack a short text file as a placeholder.
+//!
+//! If the environment variable `DOGGEREL_RELEASE` is set, the tests use an existing package instead
+//! of packing one. `.github/workflows/doggerel.yml` sets it, to test the package that it is about
+//! to release on each of the platforms.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -12,7 +16,7 @@ use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::SystemTime;
 
 use borzoi_oracle_harness::BoundedCommand;
@@ -23,7 +27,7 @@ use tempfile::TempDir;
 use super::step::{COMMAND, GENERATOR, INPUT, ONE, THREE, USE, dotnet, succeeds, text_of};
 
 /// The version of the package that the tests pack.
-const VERSION: &str = "0.0.1-test";
+const TEST_VERSION: &str = "0.0.1-test";
 /// The platforms that the package supports, as they are named in the package.
 const PLATFORMS: [&str; 3] = ["linux-x64", "linux-arm64", "osx-arm64"];
 /// The Rust target that `flake.nix` builds for each of the `PLATFORMS`, in the same order.
@@ -32,6 +36,34 @@ const TARGETS: [&str; 3] = [
     "aarch64-unknown-linux-musl",
     "aarch64-apple-darwin",
 ];
+
+/// The directory in `DOGGEREL_RELEASE`, if it is set. It contains the package, as
+/// `packages/WoofWare.Doggerel.<version>.nupkg`, and the programs that were packed in it, as
+/// `programs/<platform>/doggerel`.
+static RELEASE: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let release = PathBuf::from(std::env::var_os("DOGGEREL_RELEASE")?);
+    assert!(release.is_absolute(), "{}", release.display());
+    Some(release)
+});
+
+/// The version of the package under test.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let Some(release) = &*RELEASE else {
+        return TEST_VERSION.to_owned();
+    };
+    let packages: Vec<String> = fs::read_dir(release.join("packages"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let [package] = &packages[..] else {
+        panic!("expected one package, but found {packages:?}");
+    };
+    package
+        .strip_prefix("WoofWare.Doggerel.")
+        .and_then(|rest| rest.strip_suffix(".nupkg"))
+        .unwrap_or_else(|| panic!("{package} has the wrong name"))
+        .to_owned()
+});
 
 /// The platform that the tests are running on, as it is named in the package.
 fn current_platform() -> &'static str {
@@ -95,6 +127,45 @@ fn packed() -> Arc<Packed> {
 fn pack() -> Packed {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
+    match &*RELEASE {
+        Some(release) => copy_release(release, &root),
+        None => pack_doggerel(&root),
+    }
+    pack_generator(&root);
+    let devshell_packages =
+        std::env::var_os("NUGET_PACKAGES").expect("run the tests under `nix develop`");
+    for package in fs::read_dir(devshell_packages).unwrap() {
+        let package = package.unwrap();
+        let restored = root.join("restored").join(package.file_name());
+        fs::create_dir_all(&restored).unwrap();
+        for version in fs::read_dir(package.path()).into_iter().flatten() {
+            let version = version.unwrap();
+            if version.file_name() == VERSION.as_str() {
+                // Skip any copy of our own package that is left in the devshell's folder. NuGet
+                // would use it instead of the one we just packed.
+                continue;
+            }
+            symlink(version.path(), restored.join(version.file_name())).unwrap();
+        }
+    }
+    Packed {
+        root,
+        _directory: directory,
+    }
+}
+
+/// Copies the package in `DOGGEREL_RELEASE`, and the programs that were packed in it.
+fn copy_release(release: &Path, root: &Path) {
+    let package = format!("packages/WoofWare.Doggerel.{}.nupkg", *VERSION);
+    let programs = PLATFORMS.map(|platform| format!("programs/{platform}/doggerel"));
+    for file in programs.into_iter().chain([package]) {
+        fs::create_dir_all(root.join(&file).parent().unwrap()).unwrap();
+        fs::copy(release.join(&file), root.join(&file)).unwrap();
+    }
+}
+
+/// Packs `WoofWare.Doggerel`, with a real program only for the platform we are running on.
+fn pack_doggerel(root: &Path) {
     let project = package_source().join("WoofWare.Doggerel.csproj");
     let set = |name: &str, path: &str| format!("-p:{name}={}", root.join(path).display());
     let arguments = [
@@ -103,7 +174,7 @@ fn pack() -> Packed {
         // Keep the build's output out of the source tree.
         set("BaseIntermediateOutputPath", "obj/"),
         set("BaseOutputPath", "bin/"),
-        format!("-p:Version={VERSION}"),
+        format!("-p:Version={TEST_VERSION}"),
     ];
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     fs::create_dir(root.join("programs")).unwrap();
@@ -131,27 +202,6 @@ fn pack() -> Packed {
         }
         succeeds("pack", &project, &arguments);
     }
-    pack_generator(&root);
-    let devshell_packages =
-        std::env::var_os("NUGET_PACKAGES").expect("run the tests under `nix develop`");
-    for package in fs::read_dir(devshell_packages).unwrap() {
-        let package = package.unwrap();
-        let restored = root.join("restored").join(package.file_name());
-        fs::create_dir_all(&restored).unwrap();
-        for version in fs::read_dir(package.path()).into_iter().flatten() {
-            let version = version.unwrap();
-            if version.file_name() == VERSION {
-                // Skip any copy of our own package that is left in the devshell's folder. NuGet
-                // would use it instead of the one we just packed.
-                continue;
-            }
-            symlink(version.path(), restored.join(version.file_name())).unwrap();
-        }
-    }
-    Packed {
-        root,
-        _directory: directory,
-    }
 }
 
 /// Packs `Some.Plugin`, a package that only contains a generator, next to `WoofWare.Doggerel`.
@@ -172,7 +222,7 @@ fn pack_generator(root: &Path) {
     )
     .unwrap();
     let output = format!("-p:PackageOutputPath={}", root.join("packages").display());
-    let version = format!("-p:Version={VERSION}");
+    let version = format!("-p:Version={}", *VERSION);
     succeeds("pack", &project, &[&output, &version]);
 }
 
@@ -194,12 +244,13 @@ impl Consumer {
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{properties}\
              <RestoreAdditionalProjectSources>{}</RestoreAdditionalProjectSources>\
              <RestorePackagesPath>{}</RestorePackagesPath></PropertyGroup>\n<ItemGroup>\
-             <PackageReference Include=\"WoofWare.Doggerel\" Version=\"{VERSION}\" \
+             <PackageReference Include=\"WoofWare.Doggerel\" Version=\"{}\" \
              PrivateAssets=\"all\" />\
              <Compile Include=\"R.fs\" /><Compile Include=\"Generated/Record.fs\" />\
              <Compile Include=\"Use.fs\" /></ItemGroup>\n</Project>\n",
             packed.join("packages").display(),
             packed.join("restored").display(),
+            *VERSION,
         );
         consumer.put("P.fsproj", project.as_bytes());
         consumer.put(
@@ -333,8 +384,9 @@ fn use_packaged_generator(consumer: &Consumer) {
 /// Adds a package reference to a consumer's project, with an MSBuild condition that can be empty.
 fn add_reference(consumer: &Consumer, package: &str, condition: &str) {
     let reference = format!(
-        "<ItemGroup Condition=\"{condition}\"><PackageReference Include=\"{package}\" Version=\"{VERSION}\" \
-         PrivateAssets=\"all\" /></ItemGroup></Project>"
+        "<ItemGroup Condition=\"{condition}\"><PackageReference Include=\"{package}\" Version=\"{}\" \
+         PrivateAssets=\"all\" /></ItemGroup></Project>",
+        *VERSION
     );
     replace(consumer, "P.fsproj", "</Project>", &reference);
 }
@@ -394,7 +446,7 @@ fn the_packages_of_a_failed_restore_are_not_used() {
     assert!(text.contains("NU1101"), "{text}");
     let assets = fs::read_to_string(consumer.path("obj/project.assets.json")).unwrap();
     assert!(
-        assets.contains(&format!("\"Some.Plugin/{VERSION}\"")),
+        assets.contains(&format!("\"Some.Plugin/{}\"", *VERSION)),
         "{assets}"
     );
     let errors = check(&consumer).errors;
@@ -429,7 +481,7 @@ fn the_package_has_the_expected_contents() {
         .packed
         .root
         .join("restored/woofware.doggerel")
-        .join(VERSION);
+        .join(VERSION.as_str());
     let mut files = BTreeSet::new();
     let mut left = vec![package.clone()];
     while let Some(directory) = left.pop() {
@@ -447,27 +499,38 @@ fn the_package_has_the_expected_contents() {
     for file in [
         ".nupkg.metadata".to_owned(),
         "woofware.doggerel.nuspec".to_owned(),
-        format!("woofware.doggerel.{VERSION}.nupkg"),
-        format!("woofware.doggerel.{VERSION}.nupkg.sha512"),
+        format!("woofware.doggerel.{}.nupkg", *VERSION),
+        format!("woofware.doggerel.{}.nupkg.sha512", *VERSION),
     ] {
         assert!(files.remove(&file), "{file} is missing from {files:?}");
     }
-    let expected = [
-        "LICENCE_fsharp.md",
-        "LICENSE-APACHE",
-        "LICENSE-MIT",
-        "LICENSE-compiler-rt",
-        "LICENSE-libunwind",
-        "LICENSE-musl",
-        "README.md",
-        "THIRD-PARTY-NOTICES.txt",
-        "build/WoofWare.Doggerel.targets",
-        "buildMultiTargeting/WoofWare.Doggerel.targets",
-        "tools/linux-arm64/doggerel",
-        "tools/linux-x64/doggerel",
-        "tools/osx-arm64/doggerel",
+    // Each file, and where its contents come from.
+    let sources = [
+        ("LICENCE_fsharp.md", "../../../LICENCE_fsharp.md"),
+        ("LICENSE-APACHE", "../../../LICENSE-APACHE"),
+        ("LICENSE-MIT", "../../../LICENSE-MIT"),
+        ("LICENSE-compiler-rt", "LICENSE-compiler-rt"),
+        ("LICENSE-libunwind", "LICENSE-libunwind"),
+        ("LICENSE-musl", "LICENSE-musl"),
+        ("README.md", "README.md"),
+        ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"),
+        (
+            "build/WoofWare.Doggerel.targets",
+            "../command/msbuild/WoofWare.Doggerel.targets",
+        ),
+        (
+            "buildMultiTargeting/WoofWare.Doggerel.targets",
+            "buildMultiTargeting/WoofWare.Doggerel.targets",
+        ),
     ];
-    assert_eq!(files, expected.map(str::to_owned).into());
+    let programs = PLATFORMS.map(|platform| format!("tools/{platform}/doggerel"));
+    let expected = sources.iter().map(|(file, _)| (*file).to_owned());
+    assert_eq!(files, expected.chain(programs).collect());
+    for (file, source) in sources {
+        let packed = fs::read(package.join(file)).unwrap();
+        let source = fs::read(package_source().join(source)).unwrap();
+        assert!(packed == source, "{file}");
+    }
     for platform in PLATFORMS {
         let program = |root: PathBuf| fs::read(root.join(platform).join("doggerel")).unwrap();
         let staged = program(consumer.packed.root.join("programs"));
