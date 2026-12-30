@@ -108,8 +108,8 @@ struct Slot {
     server: ResidentChild,
 }
 
-/// The resident accelerator of one helper binary. See the module docs for
-/// the claim.
+/// A long-lived helper for SDK queries. It can fall back to a fresh process within
+/// the same request deadline.
 pub struct ResidentHostfxr {
     helper: PathBuf,
     slot: Option<Slot>,
@@ -133,17 +133,17 @@ impl ResidentHostfxr {
         }
     }
 
-    /// How many servers have been spawned.
+    /// How many times have we started a server?
     pub fn spawns(&self) -> usize {
         self.spawns
     }
 
-    /// How many asks were put to a fresh helper, answered or not.
+    /// How many requests needed a fresh helper, including unsuccessful attempts?
     pub fn fallbacks(&self) -> usize {
         self.fallbacks
     }
 
-    /// How many asks a server answered in its own process, not in a fork.
+    /// How many requests did the running server answer without forking?
     pub fn answered_in_server(&self) -> usize {
         self.answered_in_server
     }

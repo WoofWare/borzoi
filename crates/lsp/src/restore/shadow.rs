@@ -1,19 +1,9 @@
-//! B₁ in shadow: every on-demand restore also hands the spec it read to the
-//! spawn-free half B (`borzoi_nuget::dgspec::resolve_dgspec`) and checks B₁'s
-//! answer against the restore's own.
+//! Compare Borzoi's package resolver with a real restore. Both use the dependency
+//! graph that NuGet read. The comparison checks the selected packages for each
+//! framework and any warning codes Borzoi predicts.
 //!
-//! The restore stays the answer the LSP serves; nothing here changes it. What
-//! this buys is B₁ run on every real project the LSP restores, under the
-//! user's SDK, packages folder and environment, rather than on the corpus and
-//! generated specs alone. B₁'s contract is certain-implies-exact against the
-//! restore (`docs/nuget-dgspec-boundary-plan.md`), so a commit must name, per
-//! framework, exactly the packages the assets file's target lists, predict
-//! exactly the warning codes it logs where it predicts any, and never be made
-//! where the restore failed. A [`ShadowVerdict::Disagreed`] is therefore a B₁
-//! bug; a decline makes no claim.
-//!
-//! `tests/all/restore_graph.rs` runs this same comparison against the
-//! restore on its fixtures and on every corpus project.
+//! The server always uses the real restore's result. A [`ShadowVerdict::Disagreed`]
+//! reports a problem with Borzoi's resolver.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -28,7 +18,7 @@ use serde_json::Value;
 
 use super::nuget_identity::IdentityDecline;
 
-/// What the restore produced, as B₁ is checked against it.
+/// The outputs of a NuGet restore used for comparison.
 #[derive(Debug, Clone, Copy)]
 pub struct RestoreRecord<'a> {
     /// Whether NuGet's restore succeeded, as NuGet recorded it: not the exit
@@ -40,24 +30,24 @@ pub struct RestoreRecord<'a> {
     pub assets: Option<&'a Value>,
 }
 
-/// B₁'s answer, checked against the restore's.
+/// Whether Borzoi's package resolver agreed with NuGet.
 #[derive(Debug)]
 pub enum ShadowVerdict {
-    /// B₁ was not asked.
+    /// The comparison couldn't run.
     NotRun(NotRun),
-    /// B₁ declined: no claim.
+    /// Borzoi couldn't predict the result.
     Declined(DgSpecResolveDecline),
-    /// B₁ committed, to exactly the restore's closures (and warnings, where it
-    /// predicts them).
+    /// Borzoi selected the same packages as NuGet and any predicted warning codes
+    /// matched.
     Agreed(Vec<ResolvedFramework>),
-    /// B₁ committed to something the restore did not do: a B₁ bug.
+    /// Borzoi predicted a different result from NuGet.
     Disagreed(Disagreement),
 }
 
-/// Why B₁ was not asked.
+/// Why the comparison couldn't run.
 #[derive(Debug)]
 pub enum NotRun {
-    /// The restoring NuGet's identity cannot be said.
+    /// We couldn't identify the NuGet version that ran the restore.
     NoIdentity(IdentityDecline),
     /// The restore left no record of whether NuGet's restore succeeded.
     NoNuGetResult(String),
@@ -70,7 +60,7 @@ pub enum NotRun {
     AssetsUnreadable(String),
 }
 
-/// How a B₁ commit differs from the restore.
+/// How Borzoi's prediction differed from NuGet's result.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Disagreement {
     /// B₁ committed where the restore failed.
@@ -118,8 +108,8 @@ impl ShadowVerdict {
     }
 }
 
-/// B₁ over the spec text the restore read, checked against the restore.
-/// `environment` is the one the restore ran under.
+/// Run Borzoi's resolver on the dependency graph from a restore and compare the
+/// results.
 pub fn shadow(
     identity: Result<NuGetIdentity, IdentityDecline>,
     spec: &str,

@@ -12,8 +12,7 @@ use lsp_types::InitializeParams;
 mod hostfxr_helper;
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    // Re-run as the hostfxr helper (`hostfxr_helper`), the binary does that
-    // alone and exits.
+    // A helper subprocess only answers the SDK query and exits.
     #[cfg(unix)]
     hostfxr_helper::run_if_asked();
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
@@ -36,8 +35,9 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     // This binary is the hostfxr helper
     // (`borzoi::sdk_discovery::HostfxrHelper`); a server that cannot name it
     // does not start.
-    let helper = std::env::current_exe()
-        .map_err(|error| format!("no path to this binary, the hostfxr helper: {error}"))?;
+    let helper = std::env::current_exe().map_err(|error| {
+        format!("could not locate the borzoi executable to run the hostfxr helper: {error}")
+    })?;
     log_info!("starting on stdio");
 
     let (connection, io_threads) = Connection::stdio();

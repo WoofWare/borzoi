@@ -1,25 +1,7 @@
-//! Explaining *why* go-to-definition finds nothing at a cursor.
-//!
-//! [`crate::handlers::definition`] is deliberately silent on every failure mode
-//! (D5: say nothing rather than guess), so a jump that lands on a name we can't
-//! resolve yields a bare `null`. That's honest but unhelpful: an agent can't
-//! tell an unmodelled `AutoOpen` import from a genuine typo from a click on
-//! whitespace. This module turns the *resolution outcome already computed by
-//! sema* into an inspectable [`DefinitionUnavailable`] value — a data
-//! description of the reason, per "data descriptions over behavioural
-//! abstractions" — that a surface (hover today; a structured extension or
-//! `window/logMessage` later) can render without re-deriving anything.
-//!
-//! The reasons [`classify`] gives mirror sema's [`Resolution`] taxonomy
-//! one-for-one, so the classifier is a total, side-effect-free function of the
-//! resolution at the cursor. The rest come from what only the env sema read
-//! knows ([`DefinitionUnavailable::in_env`]): why a project's env was
-//! incomplete, or that a file analysed alone read no reference at all. The classifier never claims
-//! "unavailable" for a *navigable* resolution ([`Resolution::Local`] /
-//! [`Resolution::Item`] / [`Resolution::Entity`] / [`Resolution::Member`]) —
-//! those are what go-to-definition *can* answer (modulo the
-//! referenced-assembly PDB read, which is a separate downstream concern this
-//! layer intentionally does not predict).
+//! Explain why go-to-definition has no destination. Use [`classify`] for an
+//! implementation file and [`classify_signature`] for a signature file. Include the
+//! scope of the analysis in the explanation. A name that Borzoi can't find in a
+//! single file might be declared in another file in the project.
 
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 use borzoi_cst::syntax::{TextRange, TextSize};
@@ -29,106 +11,58 @@ use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 use super::served_resolution_with_range;
 use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined};
 
-/// Why go-to-definition produced no navigable location under the cursor. Each
-/// variant is a distinct, honest reason we declined — the closed set mirrors
-/// sema's [`Resolution`] failure taxonomy, plus the one case sema records
-/// nothing for (an identifier with no occurrence).
+/// Why go-to-definition couldn't offer a location at this cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnavailableReason {
-    /// A single-segment name we can't bind ([`DeferredReason::UnboundName`]):
-    /// no in-file scope binds it, or one may but something unmodelled could
-    /// shadow it (a custom operation of the computation expression around it,
-    /// say). It may come from an `open`ed / `AutoOpen`'d module or a
-    /// referenced assembly we don't model yet — the "unmodelled import" case,
-    /// not necessarily a typo.
+    /// We can't identify a definition for this name. It might come from an import or
+    /// be hidden by something in scope, such as a custom operation in a computation
+    /// expression.
     UnboundName,
-    /// The member / qualified tail of a dotted path (`a.B`, `M.N.x`)
-    /// ([`DeferredReason::QualifiedAccess`]): resolving the segments after the
-    /// first needs the receiver's inferred type or a module / assembly
-    /// environment we don't have here.
+    /// The cursor is on part of a qualified name such as `B` in `a.B`. We may need
+    /// the type of `a` or information from another module or assembly.
     QualifiedAccess,
-    /// A type-position name sema declined to pin to one type
-    /// ([`DeferredReason::ShadowableType`]), so we decline rather than guess.
-    /// Sema records it for many causes, which the explanation does not tell
-    /// apart; most are a competitor it cannot rule out (an opaque `open`, a
-    /// referenced assembly that may declare a type in the same namespace,
-    /// another declaration of the file or project), and some are a way of
-    /// writing the name it does not model (a qualified attribute path, an
-    /// abbreviation it cannot follow). So its sentence names every one of
-    /// those, hedged, and blames none alone.
+    /// We can't identify a single type. Another declaration might have the same name,
+    /// or we may be unable to follow a type abbreviation or a qualified attribute
+    /// name.
     ShadowableType,
-    /// The name *did* resolve into a referenced assembly, or to a declaration
-    /// an `open` after it could rebind, but the env is missing something
-    /// ([`DeferredReason::IncompleteAssemblies`]): a referenced DLL or project
-    /// that could not be read, or a project, the project itself among them,
-    /// whose reference list or what a reference contributes is in doubt. So
-    /// neither is provably the right target. A file analysed on its own gets
-    /// [`Self::OpenedOverUnread`] instead. The user's code is fine; the
-    /// analyzer's view of the project is not — which is why this is worth
-    /// distinguishing from an ordinary unresolved access.
+    /// A missing or uncertain reference could change which declaration this name
+    /// refers to. Use [`DefinitionUnavailable::in_env`] to explain what we know about
+    /// the missing references.
     IncompleteAssemblies,
-    /// [`Self::IncompleteAssemblies`] where nothing went unread and what is
-    /// missing is the output of a project the project references
-    /// ([`ReferenceShortfall::NotBuilt`]): no output in the standard layout
-    /// (`bin/<configuration>/<target framework>/`), which building it clears
-    /// unless it writes its output elsewhere.
-    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    /// A referenced project has no current DLL in the standard output directory.
+    /// Building it may help if it writes output there.
     ReferencesNotBuilt,
-    /// [`Self::IncompleteAssemblies`] in a project whose references the
-    /// analyzer did not resolve ([`ReferenceShortfall::Declined`]): there is no
-    /// one reference that couldn't be read for the server log to name, and
-    /// the note under it ([`Analysis::WithoutReferences`]) says why the
-    /// references weren't resolved.
-    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    /// The server couldn't resolve the project's references.
+    /// [`Analysis::WithoutReferences`] explains why.
     ReferencesUnresolved,
-    /// [`Self::IncompleteAssemblies`] in a file analysed on its own
-    /// ([`Analysis::SingleFile`], [`Analysis::Signature`]), whose env read
-    /// nothing: an `open` after the name's declaration may bring in another
-    /// of the same name from an assembly or file the analysis hasn't read.
-    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    /// While analysing one file, we found an `open` that might bring another
+    /// declaration of this name into scope from a file or assembly we haven't read.
     OpenedOverUnread,
-    /// The name resolves to nothing in any scope or import we model
-    /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
-    /// not produce it yet; carried so the mapping is total the day it does.
+    /// None of the scopes or imports we checked defines this name.
     Unresolved,
-    /// The cursor is on an identifier the resolver recorded *no* occurrence for
-    /// — a resolver-coverage gap, not a definite error in the user's code.
-    /// Distinct so a surface can hedge it (or route it to telemetry) rather
-    /// than present it as a confident diagnosis.
+    /// The resolver has no record for this identifier. This alone tells us nothing
+    /// about whether the code is valid.
     UntrackedName,
 }
 
-/// How the cursor's file was resolved — which bounds what an explanation may
-/// claim. It is *context*, not a separate reason: an `UnboundName` in a file
-/// resolved on its own may really be a cross-file symbol its project would
-/// have supplied, so this colours the explanation without changing which
-/// resolution arm fired.
+/// How much of the project Borzoi could consult when looking up the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Analysis {
-    /// With its evaluated project, so cross-file and referenced-assembly names
-    /// were in reach.
+    /// We looked up names in the project and its available references.
     Project,
-    /// With its evaluated project, against none of its references: their
-    /// resolution declined ([`ReferenceShortfall::Declined`]), so cross-file
-    /// names were in reach and no referenced-assembly name was, and every
-    /// name one of them could declare is declined.
+    /// We could check other source files in the project, but we couldn't resolve its
+    /// assembly references.
     WithoutReferences(DeclinedReferences),
-    /// With its evaluated project, against an env short of exactly the built
-    /// output of some project it references ([`ReferenceShortfall::NotBuilt`]),
-    /// for a reason a missing assembly may be behind (every reason but those
-    /// whose own sentence already says what is missing, and an identifier the
-    /// analyzer recorded nothing for): building the reference may give the
-    /// name an answer.
+    /// A referenced project's missing or outdated DLL might explain this failure.
     WithoutBuiltReferences,
-    /// On its own, because no evaluated project compiles it.
+    /// We checked only this file because we couldn't find a project that compiles it.
     SingleFile,
-    /// On its own although an evaluated project compiles it: a signature file,
-    /// which is not yet analysed with its project.
+    /// The project includes this signature file, but the server currently checks
+    /// signatures in isolation.
     Signature,
 }
 
-/// Why go-to-definition is unavailable at a cursor: the [`UnavailableReason`],
-/// and how the file was resolved ([`Analysis`]).
+/// Why navigation failed and what information was available during the search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefinitionUnavailable {
     pub reason: UnavailableReason,
@@ -136,22 +70,8 @@ pub struct DefinitionUnavailable {
 }
 
 impl DefinitionUnavailable {
-    /// This explanation where the env the file was resolved against is short
-    /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
-    /// env lacks only unbuilt project references says so
-    /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
-    /// env is short of exactly unbuilt project references says, after the
-    /// reason's own sentence, that building them may answer, wherever a
-    /// missing assembly may be behind the reason
-    /// ([`Analysis::WithoutBuiltReferences`]); a file of a project whose
-    /// references were not resolved at all says why, whatever the reason
-    /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
-    /// reference would answer; a file analysed on its own, whose env read
-    /// nothing, blames the `open` after the declaration rather than a
-    /// project's DLL ([`UnavailableReason::OpenedOverUnread`]); and every
-    /// other explanation stands. No shortfall changes a reason's sentence but
-    /// IncompleteAssemblies': a [`UnavailableReason::ShadowableType`]'s
-    /// already names a reference among its possible sources.
+    /// Adjust the explanation to reflect missing assemblies, unbuilt projects or
+    /// analysis of a single file.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let alone = matches!(self.analysis, Analysis::SingleFile | Analysis::Signature);
         let reason = match (self.reason, shortfall) {
@@ -180,10 +100,7 @@ impl DefinitionUnavailable {
         DefinitionUnavailable { reason, analysis }
     }
 
-    /// A markdown explanation for a hover (or any client that renders markdown).
-    /// A `**No definition available**` header, the reason sentence, then — for
-    /// a file resolved on its own — a note saying why project context was
-    /// missing.
+    /// Explain the failure in Markdown under the heading **No definition available**.
     pub fn explain(&self) -> String {
         let mut body = format!("**No definition available**\n\n{}", self.reason.sentence());
         let note = match self.analysis {
@@ -399,20 +316,8 @@ const DEGRADED_NOTE: &str = "_Analyzed without project context, so cross-file an
                              it couldn't analyze the file's project as a whole, which the \
                              server's message about that project explains._";
 
-/// Classify why go-to-definition finds nothing at `byte` in `file`. `None` when
-/// there *is* something to navigate to (a resolution of a navigable kind) or
-/// when the cursor is on nothing name-like (whitespace, a keyword, punctuation)
-/// — in both cases there is no honest explanation to give. `analysis` is
-/// threaded through unchanged: it reflects *how* `file` was resolved, which the
-/// caller knows and the classifier does not.
-///
-/// `inferred` is the same side-table go-to-definition consults, under the same
-/// precedence: the resolver's answer wins unless it deferred or recorded
-/// nothing, in which case inference's member resolution decides. It must be
-/// passed wherever it exists, or this explains a member-name deferral the
-/// *resolver* left behind while go-to-definition acts on inference's verdict —
-/// two surfaces disagreeing about the same cursor. `None` where there is no
-/// inference to consult (a signature buffer, or the single-file fallback).
+/// Explain why navigation fails at `byte`. Return `None` if no explanation applies,
+/// for example when there is a source location.
 pub fn classify(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -455,11 +360,7 @@ pub fn classify(
     Some(DefinitionUnavailable { reason, analysis })
 }
 
-/// [`classify`] for a signature file, and the range to anchor the explanation
-/// on. The resolver analyses implementation files only, so nothing in a
-/// signature file has a resolution: an identifier under the cursor is an
-/// [`UnavailableReason::UntrackedName`], and anything else has nothing to
-/// explain. `root` is the signature-grammar tree.
+/// Like [`classify`] for a signature file. Also return the span to highlight.
 pub fn classify_signature(
     root: &SyntaxNode,
     byte: usize,
@@ -484,15 +385,8 @@ fn effective_resolution(
     served_resolution_with_range(file, inferred, byte).map(|(_, res)| res)
 }
 
-/// Where to anchor the explanation tooltip: the occurrence range the verdict in
-/// force came from, else the identifier token's range. `Some` whenever
-/// [`classify`] returns `Some` (a resolution carries a range; an
-/// [`UnavailableReason::UntrackedName`] came from an identifier token).
-///
-/// Takes `inferred` for the same reason [`classify`] does: when inference's
-/// member resolution is the verdict, its *member* range is what the tooltip
-/// covers — the resolver's range at that cursor is a different span (often the
-/// whole dotted path), or absent entirely.
+/// Use the range of the selected name, falling back to the identifier token when
+/// needed.
 pub fn explanation_range(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -518,8 +412,7 @@ fn identifier_token_range(root: &SyntaxNode, byte: usize) -> Option<TextRange> {
 }
 
 impl DefinitionUnavailable {
-    /// [`Self::explain`] without its heading: the reason sentence, then the
-    /// note where there is one.
+    /// Return the explanation from [`Self::explain`] without the heading.
     pub fn explain_without_heading(&self) -> String {
         let body = self.explain();
         body.strip_prefix("**No definition available**\n\n")

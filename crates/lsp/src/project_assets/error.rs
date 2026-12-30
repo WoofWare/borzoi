@@ -1,6 +1,9 @@
+//! Failures while looking up references in a restored project.
+
 use std::fmt;
 use std::path::PathBuf;
 
+/// Why the server couldn't use a restore to locate the requested assemblies.
 #[derive(Debug)]
 pub enum ProjectAssetsError {
     Io {

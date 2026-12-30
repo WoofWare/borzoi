@@ -1,13 +1,5 @@
-//! Runtime supervisor for the C# sidecar.
-//!
-//! The [`crate::csharp_sidecar`] module is the low-level client (spawn,
-//! handshake, one request-response). This is the *policy* layer the semantic
-//! env build drives: it holds **one** lazily-spawned bundled sidecar for the
-//! server's lifetime, reuses it across every C# `<ProjectReference>` of every
-//! project, respawns it after a transport failure (D10), and — crucially —
-//! degrades to under-resolution (gospel P5 / D5) whenever the sidecar is
-//! unavailable or a build fails. A C# ref that can't be resolved costs its
-//! types; it never errors the whole assembly env or crashes the server.
+//! Reuse a C# sidecar across metadata requests. Callers can keep the other references
+//! in a project even when the sidecar fails to build a C# dependency.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,13 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::csharp_sidecar::{SidecarError, SidecarHandle, start_bundled_sidecar};
 use crate::sdk_discovery::HostLauncher;
 
-/// Owns the single reused sidecar process. Held on
-/// [`crate::semantic::SemanticState`], which hands it to the env build only
-/// when the host opted into C# project references
-/// ([`crate::semantic::SemanticState::set_csharp_project_references_enabled`]);
-/// spawned on the first C# reference encountered then, never before (a project
-/// with no `.csproj` refs never pays for a sidecar). [`Default`] is the
-/// un-spawned state.
+/// Owns the sidecar process shared by C# metadata requests.
 #[derive(Default)]
 pub struct SidecarManager {
     /// The live sidecar, or `None` if not yet spawned / dropped after a
@@ -79,23 +65,14 @@ impl std::fmt::Debug for SidecarManager {
 }
 
 impl SidecarManager {
-    /// The metadata DLLs backing a C# `.csproj` reference: the referenced
-    /// project's own Roslyn-emitted metadata DLL, plus one per project in its
-    /// transitive C# `<ProjectReference>` closure (the sidecar expands that
-    /// closure itself — see the sidecar plan's D7). Deduplicating across calls
-    /// is the caller's job (metadata DLLs are content-addressed, so a project
-    /// reached via two direct refs yields the same path).
+    /// Request metadata for a trusted C# project and its C# dependencies. The first
+    /// launch fixes the workspace root for subsequent calls. Pass the target
+    /// frameworks chosen by restore in `project_tfms`, or an empty map if
+    /// unavailable.
     ///
-    /// Returns an empty vec — **never** an error — when the sidecar is
-    /// unavailable or the build fails, so a C# ref degrades to under-resolution
-    /// without disturbing the package / framework / F#-ref DLLs already in the
-    /// env (D5). All failures are logged.
-    ///
-    /// `workspace_root` is where the sidecar publishes its content-addressed
-    /// metadata DLLs (`<root>/obj/borzoi/csharp-sidecar/`); it is fixed
-    /// at the first spawn and reused. `project_tfms` is the closure-wide TFM map
-    /// (from [`crate::project_assets::resolve_transitive_project_tfms`]); an
-    /// empty map is valid.
+    /// On failure the DLL list is empty. Check [`CsharpMetadata::retryable`] before
+    /// caching a result that depends on it. Two requests can reach the same
+    /// dependency, so remove duplicate DLL paths when combining results.
     pub fn metadata_dlls_for_csproj(
         &mut self,
         launcher: &HostLauncher,

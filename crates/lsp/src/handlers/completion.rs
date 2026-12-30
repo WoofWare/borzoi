@@ -1,38 +1,9 @@
-//! `textDocument/completion` — member (`recv.`) completion.
+//! Offer public instance members after a dot. For example, at `s.Le` the receiver is
+//! `s`. Its type must be known at that point. A later use of `s` that fixes its type
+//! can't justify completions here.
 //!
-//! Stage 3.3b: when the cursor sits **after a dot** in a member access
-//! (`s.`, mid-`s.Le`, `"hi".Le`), offer the **receiver type's public instance
-//! members** — fields, non-indexer readable properties, *and* methods. A
-//! completion list is a set of genuinely-callable candidates, not a type
-//! assertion, so methods belong even though inference (Stage 3.3a) only *types*
-//! data members. The receiver type comes from inference: the receiver's type
-//! *at the access*, where FCS looks the member up
-//! ([`InferredFile::receiver_type_at`]); its [`borzoi_sema::TyKind::Named`] head
-//! is resolved through the project's [`AssemblyEnv`] to the entity's member list.
-//!
-//! **Soundness (D5: silence over noise).** A completion list requires a
-//! **ground** receiver type known at the access. An open / deferred receiver (an
-//! unannotated parameter nothing fixed before the dot, a receiver inference
-//! could not type) offers **nothing** — never a guess, and never the members of
-//! the type a later use gives it (`(x.Le, g x)` is FS0072 in FCS, #662's D4).
-//! Only *public instance* members are offered; static members (`Empty`)
-//! need a type-qualified path, not a value receiver, so they are excluded, and
-//! a `private get` / write-only property is excluded (unreadable). No base-class
-//! walk yet — exact-entity members only (as Stage 3.3a).
-//!
-//! **Parse-shape coverage** (probed against the CST — see
-//! `docs/sema-phase3-impl-plan.md` §3.3b). The two *partial-member* shapes parse
-//! cleanly and are fully covered: `s.Le` is a `LONG_IDENT_EXPR`
-//! (`[IDENT s, DOT, IDENT Le]`) and `"hi".Le` a `DOT_GET_EXPR` (receiver
-//! expression + member path). The *trailing-dot* `s.` also recovers as a
-//! `LONG_IDENT_EXPR` (`[IDENT s, DOT]`) whose receiver token is still present;
-//! inference walks the declaration holding it for the receiver types up to it
-//! when it is the file's first recovery. A later dot (`s.Length.`) has its own
-//! receiver (`s.Length`), recorded as the head's is. The literal trailing-dot `"hi".`
-//! is **scoped out**: under error recovery its `DOT_GET_EXPR` collapses — the
-//! receiver becomes a bare sibling `CONST_EXPR` and the `DOT` an orphan — so no
-//! member-access node survives to anchor the receiver (a parser-side follow-up,
-//! not hacked here).
+//! Candidates include methods, fields and readable properties without index
+//! parameters. Static members and write-only properties are excluded.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::syntax::TextSize;
@@ -49,11 +20,8 @@ use crate::position::position_to_offset;
 use crate::semantic::PrefixInference;
 use crate::server::State;
 
-/// Run the completion handler. Returns member candidates for a `recv.`
-/// member-access position whose receiver has a **ground** inferred type resolving
-/// to a referenced-assembly entity; `None` for every other position (D5: silence
-/// over noise). Project-only in v1 — member completion needs the project's
-/// `AssemblyEnv` to enumerate members, which an orphan buffer has no way to build.
+/// Return the member candidates we can identify at the cursor. Leave the list absent
+/// when the receiver type is unknown.
 pub fn handle(state: &mut State, params: CompletionParams) -> Option<CompletionResponse> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }

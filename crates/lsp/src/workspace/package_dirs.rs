@@ -1,33 +1,6 @@
-//! The package versions an env build reads DLLs of, each read through a handle
-//! on its version's directory ([`PackageDirs`]).
-//!
-//! A DLL's contents are trusted without being confirmed (D3's axiom) only as
-//! those of a version NuGet had finished extracting. The commit marker that
-//! says so is found by a path, as the DLL is, and between any two looks at one
-//! path another directory can be put there: renamed in, at the version or
-//! above it, or led to by a link. So whether the path stayed the same is not
-//! asked. A version's directory is opened, and stamped, before any read; each
-//! DLL is opened relative to a handle on a directory with that stamp, and so is
-//! the marker, before the reads and after them. A DLL so opened is read only
-//! if its own path, as the build's list spells it, then leads to it: to a file
-//! with its stamp. Any other read is one of a file at a path, which is
-//! confirmed by its contents.
-//!
-//! It rests on two things: a live directory or file has a device and inode of
-//! its own, and a directory made after the reads began has a change time later
-//! than a stamp settled before them. What lies below a version's directory is
-//! the axiom's.
-//!
-//! An entry made in the version's own directory moves its stamp, though what
-//! was read of it stands: that costs the version its trust until the env is
-//! built again.
-//!
-//! Whether a DLL's own path leads to it is asked when it is read, and not again:
-//! a later generation looks at its version's directory alone (#1951).
-//!
-//! A DLL whose path has a `..` is read by its path, and confirmed by its
-//! contents ([`split`]). A reference pack under a dotnet root has no commit
-//! marker, and is not one of these.
+//! Read DLLs from the installed package versions selected for a project. Opening a
+//! package directory once lets us tell whether we read its DLLs from the same
+//! installation, even if a restore replaces the directory while we're working.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -67,9 +40,7 @@ impl Committed {
     }
 }
 
-/// The package version each DLL of an env build lies in, and what each
-/// version's directory showed before any was read. Plain data, which the
-/// build's threads share.
+/// The installed package versions that contain a project's DLLs.
 #[derive(Debug, Default)]
 pub struct PackageDirs {
     /// Each version's directory and what it showed;
@@ -80,7 +51,7 @@ pub struct PackageDirs {
     dlls: HashMap<OsString, (usize, PathBuf)>,
 }
 
-/// What an env build read through handles on package versions' directories.
+/// Which DLLs we read through open package directories and what those reads cost.
 #[derive(Debug, Default)]
 pub struct ReadThrough {
     /// The DLLs some read of was made so, or served from the assembly cache in
@@ -187,24 +158,7 @@ impl PackageDirs {
     }
 }
 
-/// Reads DLLs through their versions' directories, on one thread
-/// ([`PackageDirs::reader`]).
-///
-/// It keeps the last directory it opened, and at most that one, for the next
-/// DLL of the same version. The handle stays on the directory whose stamp was
-/// compared, wherever its path leads by then, so every DLL opened through it is
-/// that directory's; and the look after the last read
-/// (`PackageDirs::standing`) refuses the version if that directory has changed
-/// since or its path leads elsewhere.
-///
-/// What makes the env built hold the DLL that is at the path is that each,
-/// once open, is compared with what its path leads to. An open file's device
-/// and inode are no other's, so if the path's are the same, that file stood at
-/// that path at that moment. The path is looked up as it is spelt, by the
-/// kernel, so a DLL its path does not lead to (too long, too many links, a
-/// separator after its name) is not read through a handle either. A directory
-/// whose DLL is not at its path is let go: its path leads elsewhere, and
-/// opening it again would not change that.
+/// Read DLLs through open package directories on a single thread.
 #[derive(Debug)]
 pub struct PackageReader<'d> {
     dirs: &'d PackageDirs,

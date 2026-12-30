@@ -1,42 +1,8 @@
-//! The paths a watch event names, looked at once: what every cache that
-//! confirms its answers by stamps judges a hint by
-//! ([`crate::read_checks::ReadChecks::hint`], [`crate::vfs::DiskCache::hint`];
-//! `docs/incremental-lsp-plan.md`, "A hint, not a drop").
+//! Work out which cached reads a file watcher notification might affect.
 //!
-//! An event says that something changed at a path. A cache asks again what the
-//! event's paths match, whatever the stamps say. The
-//! event spells a path its watcher's way, and a cached answer its reader's,
-//! so they are matched by spelling, which needs no look at the disk, and by
-//! the device and inode the look finds.
-//!
-//! The caches share the look and ask it two questions, by what each holds of
-//! its answers:
-//!
-//! - A [`crate::read_checks::ReadChecks`] witness holds the steps of the walk
-//!   to its answer. It asks of each step whether it, or a directory above it
-//!   by spelling, is named ([`Named::names`]), or is a directory an entry of
-//!   which is ([`Named::names_entry_of`]).
-//! - A [`crate::vfs::DiskCache`] entry holds the path asked and the file it
-//!   led to, and nothing between: a symlink on the way is not in it. It asks
-//!   whether that path is named, or that file is where a named path leads, or
-//!   a named path is a directory or a symlink to one, through which any path
-//!   may lead on ([`Named::may_move`]).
-//!
-//! Where the look cannot tell which entry is at a named path, or which
-//! directory holds it (a call failed, and not for want of an entry there),
-//! what the event names is unknown, and everything is in doubt. Where it
-//! cannot tell only what a named symlink leads to, every text is.
-//!
-//! These do not match every change. The device and inode are those the look
-//! finds at the named path when the event is handled: a path gone or replaced
-//! by then is matched by its spelling alone, whether or not an event named that
-//! change too. A witness's step is known by its last look, which need not be
-//! the one the witness rests on. An event that names a symlink to a directory
-//! names the symlink, not the steps that hold the directory. No answer rests on
-//! them: on a known mount the stamps show every change (D1), and on any other
-//! every event puts everything in doubt, whatever it names
-//! ([`crate::read_checks::ReadChecks::event`],
-//! [`crate::vfs::DiskCache::event`]).
+//! For example, an editor might save a file through a symlink while a project reads
+//! the target directly. [`Named`] records what the reported paths point to so each
+//! cache can check its own paths against the same observations.
 
 use std::collections::HashSet;
 use std::io;
@@ -46,8 +12,7 @@ use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 use crate::read_checks::{Kind, Probe};
 use crate::vfs::Stamp;
 
-/// The device and inode of a directory entry: which entry it is, whatever
-/// path names it.
+/// Identifies a directory entry by device and inode, independent of its spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EntryId {
     dev: u64,
@@ -68,7 +33,7 @@ impl EntryId {
     }
 }
 
-/// What one call about a path found.
+/// The result of querying one path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
     Entry(EntryId),
@@ -175,8 +140,7 @@ impl Look {
     }
 }
 
-/// The paths one watch event names, as a look at each found them: what a
-/// cached answer is judged by (see the module docs).
+/// The paths from one file watcher notification and what we found at each of them.
 #[derive(Debug, Default)]
 pub struct Named {
     /// The [`PathKey`]s of the paths named, lexically normalised, as paths:
@@ -250,7 +214,7 @@ impl Named {
         named
     }
 
-    /// Whether the event names no path.
+    /// Did the notification contain no paths?
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
     }
@@ -275,11 +239,7 @@ impl Named {
         self.holding_paths.contains(path) || directory.is_some_and(|id| self.holding.contains(&id))
     }
 
-    /// Whether the event puts in doubt the text read at `path`, the key of
-    /// its normalised spelling, from `file` (`None` if it led to no file): it
-    /// names that path, or one that leads to that file, or one that others
-    /// lead on through, or what it names is unknown. A named directory above
-    /// `path` is not looked up by spelling: others lead on through it.
+    /// Could this event have changed the text we read from `path`?
     pub fn may_move(&self, path: &PathKey, file: Option<EntryId>) -> bool {
         self.unknown
             || self.further

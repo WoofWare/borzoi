@@ -1,26 +1,6 @@
-//! The parse memo: the one place the server parses a source at the settings
-//! it is read under (`docs/incremental-lsp-plan.md`, D2 and Stage 5).
-//!
-//! A parse is a pure function of the text, the file kind (implementation or
-//! signature grammar), the `#if` symbols and the language version
-//! ([`SourceParse::new`]). [`ParseMemo::parse`] keys each file's parses on
-//! exactly those inputs and hands back the remembered one when they all
-//! match, the text compared by pointer and then by bytes. So the syntactic
-//! diagnostics, the project fold and the single-file handlers share one parse
-//! of a text, and a hit is never stale: nothing is invalidated, an entry is
-//! simply not what a lookup with other inputs finds.
-//!
-//! What the parse carries beside the tree is what its readers need from the
-//! lex it made: the preprocessor's errors and `#line` directives
-//! ([`borzoi_cst::parser::Parse::preprocessor`]), which the diagnostics
-//! report. So a source is lexed once, by its parse.
-//!
-//! A parse also keeps what is a pure function of it that more than one
-//! request reads: its outline ([`SourceParse::outline`]), so `workspace/symbol`
-//! and `documentSymbol` compute a file's once per parse.
-//!
-//! The memo counts what it does per generation ([`ParseCounts`]): the parses
-//! it ran and the ones it handed back again.
+//! Share F# parses across requests. [`ParseMemo`] keeps the text and parse settings
+//! together. A file can need a fresh parse even when the editor hasn't changed it,
+//! for example when a project starts defining a symbol used by `#if`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -36,7 +16,7 @@ use borzoi_sema::SyntaxRecovery;
 use crate::handlers::OutlineEntry;
 use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 
-/// One parse of one text under one set of inputs, as the memo hands it out.
+/// A source file's text and parse settings, together with the result of parsing it.
 #[derive(Debug)]
 pub struct SourceParse {
     text: Arc<str>,
@@ -152,7 +132,7 @@ impl SourceParse {
     }
 }
 
-/// What the memo did in one generation.
+/// Number of parses reused or computed in a generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseCounts {
     /// Sources parsed: lookups the memo did not hold.
@@ -161,7 +141,7 @@ pub struct ParseCounts {
     pub reused: u64,
 }
 
-/// Every file's latest parse under each set of inputs it was read under.
+/// The most recent parse of each file for each combination of parse settings.
 #[derive(Debug, Default)]
 pub struct ParseMemo {
     /// Per file, by [`path_dedup_key`] of its lexically normalised path, the

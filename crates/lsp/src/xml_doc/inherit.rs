@@ -1,45 +1,12 @@
-//! `<inheritdoc>` expansion, reproducing Roslyn's IDE — what Visual Studio
-//! and the C# language server show on hover
-//! (`ISymbolExtensions.GetDocumentationComment(…, expandInheritdoc: true)` in
-//! Microsoft.CodeAnalysis.Workspaces).
+//! Fill in `<inheritdoc>` elements the way Roslyn does for hover text.
 //!
-//! Roslyn rewrites the documentation *tree*; it does not merge sections. Each
-//! `<inheritdoc>` element (unnamespaced, at any depth) is replaced, in place,
-//! by nodes selected from the inherited symbol's own — recursively expanded —
-//! documentation:
+//! An explicit `cref` tells us which symbol to read. Otherwise [`super::candidate`]
+//! chooses a base declaration or interface member. The optional `path` selects which
+//! parts to copy. For example, `<summary><inheritdoc/></summary>` copies just the
+//! inherited summary's contents.
 //!
-//! - the inherited symbol is the `cref`'s, when there is one, resolved by
-//!   documentation-comment ID across the whole compilation; otherwise
-//!   [`candidate`]'s (base member, implemented interface member, base type);
-//! - the nodes are those an XPath selects from the inherited entry: the
-//!   `path` attribute's, or one built from the `<inheritdoc>`'s ancestry, so a
-//!   top-level `<inheritdoc/>` takes every child but `<overloads>` and one
-//!   inside `<summary>` takes the inherited summary's content ([`xpath`](super::xpath));
-//! - in the inherited entry, a `<typeparamref>` naming a type parameter of the
-//!   inherited symbol's containing types becomes `<see cref="…"/>` of the type
-//!   argument it is reached with, when that argument has a documentation ID
-//!   (`class D : B<int>` inherits "a `T:System.Int32`", not "a `T`"); the name
-//!   is looked up innermost first, so a method's own `T` shadows its type's;
-//! - a symbol already being expanded on the current path is a cycle.
-//!
-//! So an entry with its own `<summary>` and a top-level `<inheritdoc/>` shows
-//! *both* summaries, exactly as Roslyn's expansion holds them.
-//!
-//! Every way the expansion could fail to be exactly Roslyn's declines — the
-//! entry keeps its `<inheritdoc>`, which renders as the honest marker — with a
-//! typed [`Decline`]: no candidate or an undecidable one, a `cref` that does not
-//! name exactly one importable symbol, an inherited entry that is missing or
-//! that Roslyn would read differently, a path outside the modelled XPath, a
-//! type argument whose documentation ID cannot be settled, a cycle, too many
-//! hops, or a result too large. One decline anywhere declines the whole entry:
-//! a partly expanded entry would hold a marker where Roslyn shows text, and
-//! the comparison against Roslyn is per entry.
-//!
-//! Where Roslyn itself expands to nothing — no candidate, a cycle, an
-//! inherited symbol with no documentation, an XPath it cannot evaluate or
-//! that selects nothing to show — this module declines too rather than delete
-//! the element: an `<inheritdoc>` whose inherited text is not shown is marked,
-//! never silently dropped.
+//! If we can't identify the source or reproduce the selection, [`expand`] returns the
+//! original entry and explains why.
 
 use std::sync::Arc;
 
@@ -57,7 +24,7 @@ use super::lookup::{DocLookup, DocSources, Located, xml_path_for};
 use super::tree::{DocElement, DocNode, MAX_DEPTH, Namespacing, name_is};
 use super::xpath::{Unsupported, authored_path, default_path};
 
-/// An entry, expanded or not, and how.
+/// The entry to display and whether we expanded all its inherited documentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expansion {
     /// The entry to render: the expanded one, or the original when there was
@@ -66,6 +33,8 @@ pub struct Expansion {
     pub outcome: Outcome,
 }
 
+/// Whether we found inherited documentation to expand and could reproduce Roslyn's
+/// result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// The entry has no `<inheritdoc>`, and Roslyn reads it as the index
@@ -222,7 +191,8 @@ pub const MAX_NODES: usize = 20_000;
 /// long, so [`MAX_NODES`] alone does not bound what an expansion produces.
 pub const MAX_BYTES: usize = 1 << 20;
 
-/// Expand the `<inheritdoc>` elements of `start`'s entry.
+/// Replace each `<inheritdoc>` in the documentation for `start`. If any step fails,
+/// keep the whole original entry and report the reason in [`Expansion::outcome`].
 pub fn expand(
     sources: &mut DocSources,
     env: &Arc<AssemblyEnv>,

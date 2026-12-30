@@ -1,20 +1,6 @@
-//! Closure-wide TFM mapping for multi-TFM dispatch.
-//!
-//! When a consumer csproj has selected a TFM and the LSP needs to ask
-//! the C# sidecar to build the closure, every csproj in that closure
-//! must be built under the producer TFM NuGet's restore selected for it
-//! — not under the consumer's TFM. The map produced here keys each
-//! closure node's absolute csproj path to its short-form TFM and is
-//! consumed by the sidecar protocol layer (Phase 3 of
-//! `docs/completed/multi-tfm-resolution-plan.md`).
-//!
-//! Phase 2b cross-references each producer's own declared TFMs to
-//! recover the platform suffix that the consumer's assets file does not
-//! carry: NuGet writes the `framework` field on a project-kind target
-//! entry as the *base* moniker only (e.g. `.NETCoreApp,Version=v8.0`
-//! even for a `net8.0-windows` ⇒ `net8.0-windows` reference). Callers
-//! supply the producer's declared TFM list as part of the input map and
-//! `pick_producer_tfm` (module-private) picks the most-specific match.
+//! Find the target framework each project supplies to a build. For example, a library
+//! may target both `net8.0` and `net10.0`, but an application using it needs
+//! references from just the framework NuGet chose for that application.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

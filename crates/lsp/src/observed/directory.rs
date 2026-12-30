@@ -1,7 +1,6 @@
-//! A directory held open, so that what is read of it is read of that
-//! directory, whatever its path leads to by then.
-//!
-//! The `unsafe` is `openat` and `fstatat`, which `std` does not offer.
+//! Read files relative to an open directory. Holding the directory open ensures that
+//! replacing it at the same path doesn't redirect later reads to a different
+//! directory.
 
 use std::fs::{File, Metadata};
 use std::path::Path;

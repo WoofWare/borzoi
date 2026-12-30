@@ -1,3 +1,6 @@
+//! The fields of NuGet's `project.assets.json` that we read to resolve assembly
+//! references.
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,3 +1,5 @@
+//! Find the reference assemblies supplied by the SDK or NuGet for a target framework.
+
 use borzoi_msbuild::observed::{self as msbuild_observed, Observer};
 use std::path::{Path, PathBuf};
 
@@ -5,59 +7,18 @@ use crate::project_assets::io_error;
 
 use crate::project_assets::error::ProjectAssetsError;
 
-/// Locate the reference assemblies for a shared framework pack on disk.
-///
-/// Searches two kinds of root, in this order, for a `{name}.Ref` ref pack:
-///
-/// 1. `{dotnet_root}/packs/{name}.Ref/` — the pack the running SDK bundles.
-/// 2. `{pf}/{name-lowercased}.ref/` for each NuGet package folder `pf` — the
-///    targeting pack NuGet restores as a `downloadDependency` (the assets'
-///    `packageFolders`). This is how a project targeting an *older* TFM than
-///    the running SDK (e.g. `net6.0` developed with the .NET 10 SDK) gets its
-///    reference assemblies: the SDK ships only its own TFM's pack, while the
-///    older TFM's pack lands under `~/.nuget/packages/microsoft.netcore.app.ref/`.
-///
-/// Both layouts are `{version}/ref/{tfm}/*.dll`. The SDK's bundled pack is
-/// **authoritative**: if it has any version with a matching `ref/{tfm}/`, the
-/// highest such is used and the NuGet folders are ignored — mirroring MSBuild,
-/// where the bundled pack is what builds and the `downloadDependency` only fills
-/// in TFMs the running SDK doesn't ship. Only when the SDK pack has no matching
-/// TFM do the NuGet folders' packs come into play (highest matching version).
-/// In all cases every `*.dll` in the chosen `ref/{tfm}/` is returned.
-///
-/// This is *not* full MSBuild rollForward logic — it just picks the highest
-/// locally-available pack that contains a `ref/{tfm}` directory. Good enough for
-/// an LSP that wants to know which assemblies the compiler would resolve.
-///
-/// # Errors
-///
-/// - [`ProjectAssetsError::FrameworkPackNotFound`] when *no* candidate root
-///   directory exists at all (`searched` reports the SDK packs path).
-/// - [`ProjectAssetsError::FrameworkRefForTfmMissing`] when a root exists but
-///   none holds a version with a matching `ref/{tfm}/`.
-///
-/// # Unsupported: Windows-desktop frameworks and platform TFMs
-///
-/// Some framework reference names don't directly correspond to a pack
-/// directory and need a mapping (e.g. `Microsoft.WindowsDesktop.App.WPF`
-/// and `Microsoft.WindowsDesktop.App.WindowsForms` both resolve to
-/// `Microsoft.WindowsDesktop.App.Ref`). We don't carry that table —
-/// projects referencing WPF or Windows Forms will see
-/// `FrameworkPackNotFound`.
-///
-/// Similarly, platform-TFM suffixes (`net8.0-windows`, `net8.0-android`,
-/// `net8.0-ios`, etc.) are passed straight through to the `ref/{tfm}`
-/// probe, but ref-packs file BCL assemblies under the bare TFM
-/// (`ref/net8.0`). Platform-TFM projects will see
-/// `FrameworkRefForTfmMissing`. Both gaps are deliberate: this LSP
-/// targets cross-platform F# work, not Windows-desktop or
-/// mobile-platform development.
-/// The framework whose reference assemblies a **netstandard** project compiles
-/// against. Named here rather than at the call site because both halves — the
-/// enumerator that emits the reference and the resolver that finds its
-/// non-standard layout — have to agree on the spelling.
+/// The package name used for .NET Standard reference assemblies.
 pub const NETSTANDARD_LIBRARY: &str = "NETStandard.Library";
 
+/// Find the DLLs to compile against for framework `name` and target `tfm`. If the
+/// assets file selects a directory inside a package, pass it as `package_ref_dir`. A
+/// missing directory is an error.
+///
+/// Otherwise prefer a matching pack under `dotnet_root/packs` and fall back to
+/// NuGet's package folders. For example, a newer SDK may need a downloaded pack to
+/// target `net6.0`. We choose the highest matching version in the preferred location.
+/// Windows desktop pack aliases and platform suffixes such as `-android` may fail to
+/// match.
 pub fn resolve_framework(
     dotnet_root: &Path,
     package_folders: &[PathBuf],

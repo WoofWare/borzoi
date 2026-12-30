@@ -1,26 +1,14 @@
-//! A tiny logging facade that is structured under the `otel` feature and a
-//! plain stderr `eprintln!` otherwise.
+//! Log server events without writing to the LSP connection. The default build writes
+//! messages to standard error. With `otel` enabled, messages also go to the tracing
+//! subscriber as structured events.
 //!
-//! The macros [`log_info!`](crate::log_info), [`log_warn!`](crate::log_warn)
-//! and [`log_error!`](crate::log_error) share one call grammar:
+//! Use [`log_info!`](crate::log_info), [`log_warn!`](crate::log_warn) or
+//! [`log_error!`](crate::log_error) with a literal message and fields that implement
+//! [`Display`](std::fmt::Display).
 //!
-//! ```ignore
-//! log_warn!("message literal", field = expr, other = expr);
 //! ```
-//!
-//! - With `--features otel` they forward to `tracing::{info,warn,error}!`, so
-//!   the event reaches the stderr fmt layer *and* the OpenTelemetry log bridge
-//!   (which ships it to Loki, tagged with the active span's trace context). All
-//!   field values are recorded via [`Display`](std::fmt::Display).
-//! - Without the feature they expand to an `eprintln!` carrying the same
-//!   `borzoi:` prefix as the code they replaced, with fields flattened
-//!   as ` key=value`. No subscriber, no telemetry dependencies — the default
-//!   build's behaviour is unchanged.
-//!
-//! This keeps a single call site per log point: the transport is chosen at
-//! compile time, so there is no duplication and the default build never loses
-//! its diagnostics. Field values must implement `Display` in both builds; for a
-//! `Debug`-only value, format it to a `String` at the call site.
+//! borzoi::log_warn!("project could not be read", path = "Example.fsproj");
+//! ```
 
 /// Internal: render a log line as a `String` in the non-`otel` build. Split out
 /// from the `eprintln!` so the `concat!`/`stringify!` field-flattening can be

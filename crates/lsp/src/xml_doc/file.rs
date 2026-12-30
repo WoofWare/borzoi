@@ -1,6 +1,6 @@
-//! One sidecar `.xml` documentation file, indexed by documentation-comment ID.
-//!
-//! The file format is the one Roslyn and fsc both write (ECMA-334 §D.4):
+//! Index XML documentation by the `name` attribute on each `<member>`. For example, a
+//! lookup for `M:System.Console.WriteLine(System.String)` finds the overload that
+//! takes a string.
 //!
 //! ```xml
 //! <doc>
@@ -11,22 +11,9 @@
 //! </doc>
 //! ```
 //!
-//! Indexing is **exact or nothing**. A key that occurs twice with differing
-//! content is [`DocEntry::Ambiguous`] rather than first-wins or last-wins, and a
-//! file that does not parse, or is not shaped like a doc file, is an error for
-//! the whole file — never a partial index, which a lookup could not tell apart
-//! from a complete one and would read a missing entry as "documented as nothing".
-//!
-//! The index is built in one pass but stores only each entry's **byte range**
-//! in the retained text; [`DocFile::entry`] re-parses that range on demand. The
-//! largest shipped files (`System.Runtime.xml`, ~7.5 MB) hold tens of thousands
-//! of entries of which a session reads a handful, and an owned tree for every one
-//! of them costs several times the text. Re-parsing a range is equivalent to
-//! reading the element out of the whole-document parse because the index refuses
-//! a document carrying a DTD (`roxmltree`'s default), so no entity can be defined
-//! outside the range; and namespaces cannot change a local name. The
-//! `xml_doc_shipped_sweep` test checks the equivalence on every entry of every
-//! shipped file.
+//! Use [`DocFile::load`] for bytes from disk. Invalid XML fails the entire load. If
+//! two entries share a key but disagree on the contents, [`DocEntry::Ambiguous`]
+//! marks just that key. Other entries are still available.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -59,7 +46,7 @@ pub struct DocFile {
     roslyn_divergent_everywhere: bool,
 }
 
-/// What the index knows about one documentation-comment ID.
+/// What the index found for one documentation ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocEntry {
     /// Exactly one `<member>` element carries this ID (or several carry it with
@@ -391,14 +378,13 @@ fn name_char_reads_alike(c: char) -> bool {
 }
 
 impl DocFile {
-    /// Decode a documentation file's bytes: UTF-8 (with or without a BOM), or
-    /// UTF-16 with a BOM. Nothing else is guessed at.
+    /// Read UTF-8 with or without a byte-order mark, or UTF-16 with one. Other
+    /// encodings are unsupported.
     pub fn decode(bytes: &[u8]) -> Result<String, DocFileError> {
         Self::decode_with_encoding(bytes).map(|(text, _)| text)
     }
 
-    /// Decode and parse a documentation file's bytes ([`Self::decode`],
-    /// [`Self::parse`]), knowing which encoding the text came from.
+    /// Decode the bytes, parse the XML and index its members.
     pub fn load(bytes: &[u8]) -> Result<DocFile, DocFileError> {
         let (text, encoding) = Self::decode_with_encoding(bytes)?;
         Self::parse_from(text.into(), encoding)
@@ -548,23 +534,14 @@ impl DocFile {
         })
     }
 
-    /// Whether Roslyn's `XmlDocumentationProvider` reads the entry for `key`
-    /// exactly as [`Self::entry`] does — including, for a key this index has
-    /// no entry for, whether Roslyn also has none. It indexes every element
-    /// named `member` (last one wins) and reads each outer one whole, so the
-    /// two agree unless the key also sits on a nested `<member>` or one
-    /// outside the indexed `<doc>`'s `<members>`, or the file has a
-    /// namespaced `member` (or one with a namespaced attribute) anywhere.
-    /// `<inheritdoc>` expansion reproduces Roslyn, so it reads — and reads the
-    /// absence of — only entries for which this holds. (A namespaced element *inside* an entry is the expansion's
-    /// own concern: it declines on one.)
+    /// Would Roslyn and this index agree on the entry for `key`, including whether
+    /// it's missing? Check this before expanding inherited documentation.
     pub fn read_as_roslyn_reads(&self, key: &str) -> bool {
         !self.roslyn_divergent_everywhere && !self.roslyn_divergent.contains(key)
     }
 
-    /// Whether nothing about the file as a whole makes Roslyn read any key
-    /// differently: [`Self::read_as_roslyn_reads`] then turns on the key's
-    /// own `<member>`s alone.
+    /// Does the file pass the checks that apply to every entry? To rule out
+    /// differences in a particular entry, also call [`Self::read_as_roslyn_reads`].
     pub fn read_whole_as_roslyn_reads(&self) -> bool {
         !self.roslyn_divergent_everywhere
     }

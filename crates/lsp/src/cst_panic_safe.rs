@@ -1,14 +1,5 @@
-//! Panic-safe wrappers over the CST parser.
-//!
-//! The parser is hand-written recursive descent; on a (rare) malformed input
-//! one of its internal invariant guards may fire. The diagnostic-publish path
-//! ([`crate::diagnostics`]) has wrapped the parser call in [`catch_unwind`]
-//! since it was first wired up; every other LSP-side caller (request handlers,
-//! the per-project fold) needs the same guard or a parser panic on a stray
-//! buffer will unwind through the request loop and terminate the server.
-//!
-//! This module centralises the policy so the wrapper is one named place rather
-//! than a copy/paste at every call site.
+//! Keep the request loop running if the parser panics on a source file. Normally
+//! callers use [`crate::parses::ParseMemo`], which also lets requests share parses.
 
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -16,14 +7,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
 
-/// [`borzoi_cst::parser::parse_with_options`] under `file_kind`'s grammar,
-/// wrapped in [`catch_unwind`]. Returns `None` if the parser panicked so callers
-/// can degrade to a no-result answer — never an LSP error envelope, never a
-/// server crash. `lang` drives the language-version feature gate (e.g. `#elif`);
-/// resolve it with [`crate::workspace::Workspace::lang_version_for`].
+/// Parse `text` using the given grammar, symbols and language version. If the parser
+/// panics, return `None` so the handler can decline the request.
 ///
-/// A source is parsed through [`crate::parses::ParseMemo`], so a call of this
-/// says why it is not (the crate's `clippy.toml`).
+/// Use [`crate::workspace::Workspace::lang_version_for`] to get the language version.
+/// Explain at the call site why the parse can't go through
+/// [`crate::parses::ParseMemo`].
 pub fn parse_kind_with_symbols(
     text: &str,
     symbols: &HashSet<String>,

@@ -1,38 +1,13 @@
-//! `textDocument/hover` — a one-line description of the symbol under the
-//! cursor.
+//! Describe the symbol at the cursor. For a local name, show the declaration kind and
+//! any inferred type. For an imported symbol, show the F# declaration or signature
+//! and any documentation we can find.
 //!
-//! Surfaces what the resolver, inference, and the referenced-assembly model know
-//! today: the name and `DefKind` for a project-local binder — plus its inferred
-//! type when we have one (`` `x : int` — value ``, from [`infer_file`]) — or, for
-//! a symbol from a referenced DLL, read out of the project's [`AssemblyEnv`], its
-//! declared shape. An **entity** shows its F# declaration (`type List<'T>`,
-//! `[<Struct>] type Vector2`, `module Operators`) via
-//! [`borzoi_assembly::format_entity_header`], with the namespace as context
-//! (and the kind the `type` keyword collapses); a **member** shows its F#
-//! signature (`static member WriteLine: value: string -> unit`,
-//! `val mutable x: int`) via [`borzoi_assembly::format_member`], with the
-//! declaring type as context (prefixed `extension member,` / `required member,`
-//! for the C#-isms the F# signature has no keyword for). That signature is the
-//! member's IL, which erases units of measure, so it is shown only where the
-//! declaring entity's F# signature proves no measure was erased; otherwise the
-//! head names the member without its types
-//! ([`borzoi_assembly::format_member_untyped`]) and says why — as it does for an
-//! F# method whose curried argument groups were not read. Both then show the
-//! declaring assembly's identity and any `[<Obsolete>]` / `[<Experimental>]`
-//! marker — all declared metadata, needing no inference — and, when the
-//! assembly's PDB records a source position, a `Defined in <file>, line N` line
-//! (`append_defined_in`, via the DLL's embedded or sidecar PDB) so a symbol
-//! whose source the LSP can't open still reports where it lives. A
-//! referenced-assembly symbol then carries its **XML documentation** — the
-//! whole entry, not only the summary — read from the `.xml` beside the DLL the
-//! env read, its `<inheritdoc>` elements expanded as Roslyn's IDE expands them
-//! where that can be done exactly, and rendered to Markdown by
-//! [`crate::xml_doc`], after a thematic break. A project-local symbol carries
-//! its `///` documentation the same way, where FCS provably attaches one
-//! ([`crate::xml_doc::source`]). A project-local *value* binder additionally
-//! shows its inferred type where inference has one (3.2b-1: literal-bound
-//! values and the chains they feed). Remaining richer hover is tracked in
-//! `docs/hover-signature-plan.md`.
+//! Some details disappear when F# code is compiled. For example, a method may use a
+//! unit of measure that the DLL's method signature omits. If Borzoi can't recover the
+//! types reliably, the hover explains why it leaves them out.
+//!
+//! If a name has no navigable definition, the hover can explain why. See
+//! [`super::definition_availability`].
 
 use crate::uri::UriExt as _;
 use std::borrow::Cow;
@@ -74,13 +49,8 @@ use crate::xml_doc::markdown::to_markdown;
 use crate::xml_doc::render::render_member;
 use crate::xml_doc::source::{self, ProjectDocs, SourceDoc};
 
-/// Run the hover handler. Returns `None` only when there's no buffer or the
-/// cursor is on nothing name-like. A symbol we *can* describe yields its
-/// signature/type; a name whose definition we *can't* resolve
-/// ([`Resolution::Deferred`] / [`Resolution::Unresolved`], or an identifier the
-/// resolver never recorded) now yields an *explanation* of why go-to-definition
-/// finds nothing there (via [`definition_availability`](crate::handlers::definition_availability)),
-/// rather than the previous silent `None`.
+/// Return a description of the symbol or explain why the server couldn't identify it.
+/// A missing buffer or a cursor away from a name can yield `None`.
 pub fn handle(state: &mut State, params: HoverParams) -> Option<Hover> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }
@@ -725,24 +695,12 @@ fn code_span(content: &str) -> Fenced {
     Fenced(format!("{fence}{pad}{content}{pad}{fence}"))
 }
 
-/// Hover body for a referenced-assembly entity: the F# **declaration** as the
-/// head (`type List<'T>`, `[<Struct>] type Vector2`, `module Operators`, …),
-/// then the namespace as context and the assembly + any obsolete/experimental
-/// marker — e.g.
+/// Format the declaration, containing namespace and assembly for a referenced type or
+/// module. For example, the label for `List<'T>` includes the class name and the
+/// namespace `System.Collections.Generic`.
 ///
-/// ```text
-/// `type List<'T>`
-///
-/// class, in System.Collections.Generic
-///
-/// from System.Collections v9.0.0.0
-/// ```
-///
-/// The declaration keyword (`type` / `module` / `exception`) and attribute
-/// prefixes carry most of the kind; the part `type` collapses (class / record /
-/// union / enum / delegate / abbreviation) is preserved on the context line by
-/// `entity_context`. Public so the integration tests can drive it against a
-/// real [`AssemblyEnv`] without reconstructing a whole project.
+/// This label doesn't include the XML documentation. The hover handler looks that up
+/// separately.
 pub fn entity_hover_label(env: &AssemblyEnv, handle: EntityHandle) -> String {
     if env.entity_class(handle) == Some(SemanticClass::UnionCase) {
         return union_case_hover_label(env, handle);
@@ -818,14 +776,7 @@ fn union_case_hover_label(env: &AssemblyEnv, handle: EntityHandle) -> String {
     )
 }
 
-/// Hover body for a [`Resolution::UnionCase`] — a case named by its union and
-/// its position in the published case list, which every case has whether or
-/// not fsc gave it a carrier class (a nullary case, and every case of a union
-/// fsc compiles to one class, `Option`'s among them, have none). The same
-/// rendering as `union_case_hover_label`, for the same reasons: no payload,
-/// and no case-level `[<Obsolete>]`, which fsc puts on a maker method the
-/// projection does not carry. The union's own markers do not describe the
-/// case, so none are shown.
+/// Describe one case of an imported union by its index in the published case list.
 pub fn assembly_union_case_hover_label(
     env: &AssemblyEnv,
     union: EntityHandle,
@@ -882,36 +833,10 @@ fn entity_qualifier(entity: &Entity) -> Option<&'static str> {
     }
 }
 
-/// Hover body for a referenced-assembly member: the F# **signature** as the
-/// head (`static member WriteLine: value: string -> unit`,
-/// `member Count: int with get`, `val mutable x: int`, …), then the declaring
-/// type as context and the assembly + any obsolete/experimental marker — e.g.
-///
-/// ```text
-/// `member Add: item: 'T -> unit`
-///
-/// in System.Collections.Generic.List<'T>
-///
-/// from System.Collections v9.0.0.0
-/// ```
-///
-/// The signature keyword (`member` / `static member` / `val` / `new`, plus
-/// `with get, set`) carries the kind, so there is no separate `— method` label;
-/// the member name is its F# *source* name (`printfn`, not the compiled
-/// `PrintFormatLine`). The context line is prefixed `extension member,` /
-/// `required member,` (`member_qualifier`) for facts the F# signature has no
-/// keyword for. Provenance comes from the *parent* entity — members carry no
-/// assembly identity of their own.
-///
-/// Where [`AssemblyEnv::member_types_keep_their_measures`] does not hold for the
-/// parent, the head withholds every type (`member Distance with get`) and a
-/// paragraph after the context line says why: the IL types may have lost a unit
-/// of measure the F# types carry. Likewise where the member is an F# method
-/// whose curried argument groups were not read
-/// ([`SignatureUnknown::ArgGroupsUnknown`]): its IL parameter list could be
-/// one tupled group or several curried ones; or an F# augmentation whose
-/// type parameters cannot be told from its target type's
-/// ([`SignatureUnknown::TargetTyparsUnknown`]).
+/// Format the signature and declaring type for a referenced member, for example
+/// `member Add: item: 'T -> unit` on `System.Collections.Generic.List<'T>`. If we
+/// can't recover the types reliably, show the member's name and an explanation from
+/// [`TypesWithheld`].
 pub fn member_hover_label(env: &AssemblyEnv, parent: EntityHandle, idx: MemberIndex) -> String {
     let entity = env.entity(parent);
     let member = env.member_at(parent, idx);
@@ -955,9 +880,7 @@ pub const TYPES_WITHHELD_MARKER: &str = "Types not shown: ";
 /// lack a paragraph.
 macro_rules! types_withheld {
     ($($(#[$doc:meta])* $reason:ident => $why:literal,)*) => {
-        /// Why a member hover withholds its types. The hover writes the
-        /// reason's [`paragraph`](Self::paragraph) directly after the context
-        /// line.
+        /// Why a hover shows the member name without its types.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum TypesWithheld {
             $($(#[$doc])* $reason,)*
@@ -968,7 +891,7 @@ macro_rules! types_withheld {
             pub const ALL: [TypesWithheld; [$(stringify!($reason)),*].len()] =
                 [$(TypesWithheld::$reason),*];
 
-            /// The paragraph the hover writes for this reason, beginning with
+            /// The explanation to show after the member name, starting with
             /// [`TYPES_WITHHELD_MARKER`].
             pub fn paragraph(self) -> &'static str {
                 match self {

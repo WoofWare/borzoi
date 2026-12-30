@@ -1,29 +1,7 @@
-//! One Compile item of a project, and the folds a handler reads for it.
+//! Look up a file in a project, resolve its names and infer types.
 //!
-//! A request about one file reads that file's parse, the Compile prefix up to
-//! it resolved and (for some requests) inferred, and the env each fold ran
-//! against. The three stages here carry the file's Compile-order index
-//! themselves, so a handler never passes one: a [`LocatedFile`] is made only
-//! by locating a path in its owning project's parses, and each fold is made
-//! only from a [`LocatedFile`] and sized to its index.
-//!
-//! A fold is read only at an index found in the parses it ran over. The fold
-//! entry points confirm the project's cached parses again
-//! (`SemanticState::validate_cached_fold`) and rebuild them if they moved, so
-//! the parses a fold ran over ([`ResolvedPrefix::parses`]) can be a later
-//! build than the [`LocatedFile`]'s, with another Compile list or other
-//! texts. A stage is made only from a fold over the very parses the item was
-//! located in ([`ProjectParses::is_same_build`]), and otherwise the entry
-//! point answers `None`, as for a project it cannot fold.
-//!
-//! Each fold keeps the env it ran against beside it. The handles a fold
-//! records (`EntityHandle`, `MemberIndex`) index into that env and no other,
-//! and the resolver fold's env and the inference fold's env can be different
-//! `Arc`s, so [`FileResolution::env`] and [`FileInference::env`] are named
-//! apart rather than read by position.
-//!
-//! The fields are private to this module, so nothing else in
-//! [`crate::semantic`] can make a stage with an index of its own choosing.
+//! A [`LocatedFile`] belongs to one set of project parses. If those parses change
+//! between requests, locate the file again before looking up a result by index.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,9 +19,7 @@ use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
 use crate::workspace::Workspace;
 
-/// A Compile item of an evaluated project: the project's parses, the item's
-/// Compile-order index in them, and the project that owns it. Made only by
-/// [`SemanticState::locate_file_watched`].
+/// A source file's position in a particular set of project parses.
 #[derive(Debug, Clone)]
 pub struct LocatedFile {
     project: PathBuf,
@@ -86,10 +62,7 @@ impl LocatedFile {
     }
 }
 
-/// The Compile prefix up to a [`LocatedFile`], resolved, with the env the
-/// resolver fold ran against. Made only by
-/// [`SemanticState::file_resolution_watched`] (or as part of a
-/// [`FileInference`]).
+/// The names visible to a file and the assembly index used to resolve them.
 #[derive(Debug, Clone)]
 pub struct FileResolution {
     resolved: Arc<ResolvedProject>,
@@ -113,8 +86,7 @@ impl FileResolution {
         &self.resolved
     }
 
-    /// The env this fold ran against: the only one the handles it recorded
-    /// index into.
+    /// The assembly index to use when looking up resolved names.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
     }
@@ -132,9 +104,8 @@ impl FileResolution {
     }
 }
 
-/// The Compile prefix up to a [`LocatedFile`], resolved and inferred, with
-/// the env both ran against. Made only by
-/// [`SemanticState::file_inference_watched`].
+/// The types inferred through this file, together with the name resolution they came
+/// from.
 #[derive(Debug, Clone)]
 pub struct FileInference {
     resolution: FileResolution,
@@ -148,8 +119,7 @@ impl FileInference {
         &self.resolution
     }
 
-    /// The env this fold ran against ([`FileResolution::env`] of
-    /// [`Self::resolution`]).
+    /// The assembly index shared by name resolution and type inference.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         self.resolution.env()
     }
@@ -190,12 +160,9 @@ impl SemanticState {
         Ok(LocatedFile::locate(project, parses, path))
     }
 
-    /// The Compile prefix up to `located`, resolved, with its env
-    /// ([`Self::resolved_prefix_and_env_watched`]). F# is order-sensitive, so
-    /// the item's resolution, and any earlier item's binder it resolves to,
-    /// lie in that prefix; the suffix is not folded. `None` when the project
-    /// cannot be folded, or when the fold ran over parses rebuilt since
-    /// `located` was found in them ([`ProjectParses::is_same_build`]).
+    /// Resolve names through `located` in compilation order. Return `None` if
+    /// resolution fails or the project has been parsed again since the file was
+    /// located. A newer notification can interrupt this request.
     pub fn file_resolution_watched(
         &mut self,
         located: &LocatedFile,
@@ -208,9 +175,8 @@ impl SemanticState {
             .and_then(|prefix| FileResolution::of(located, prefix)))
     }
 
-    /// The Compile prefix up to `located`, resolved and inferred, with the env
-    /// both ran against ([`Self::inferred_prefix_watched`]). `None` as for
-    /// [`Self::file_resolution_watched`].
+    /// Resolve names and infer types through `located`. This can stop for the same
+    /// reasons as [`Self::file_resolution_watched`].
     pub fn file_inference_watched(
         &mut self,
         located: &LocatedFile,
