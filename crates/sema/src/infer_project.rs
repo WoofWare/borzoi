@@ -1,27 +1,6 @@
-//! Inference folded over Compile order: what each file publishes for its
-//! top-level values, and the fold that threads it to later files.
-//!
-//! F# checks a project file by file, and a later file sees an earlier file's
-//! value at the type the earlier file's check fixed for it — after
-//! generalisation, and after FCS has applied its defaults at the end of that
-//! file, so nothing a later file does can change it. Inference therefore types
-//! a use of an earlier file's top-level value from the type that file's own
-//! inference *published* for the binder ([`InferredFile::def_type`]): a ground
-//! type, or a generalised scheme, which a use instantiates afresh exactly as it
-//! instantiates an in-file scheme. Which binder a name means is the resolver's
-//! answer ([`Resolution::Item`]), never re-derived here.
-//!
-//! What a file publishes is exactly what its own binder hover already claims,
-//! so every published type is graded where it is defined by the `binder-types`
-//! oracle; the cross-file differential
-//! (`crates/sema/tests/all/infer_cross_file_diff.rs`) grades its uses.
-//!
-//! Everything else is a decline with its reason ([`PrecedingGap`]), and the
-//! reasons keep "we looked and there is no certain type" apart from "we did
-//! not look": an absent entry in [`PrecedingTypes`] is
-//! [`PrecedingGap::NotInferred`], never a licence.
-//!
-//! [`Resolution::Item`]: crate::Resolution::Item
+//! Infer types in F# compilation order. A later file can use a type established
+//! in an earlier file, but that use can't change what was inferred in the
+//! earlier file. [`PrecedingGap`] explains why a type might be unavailable.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -38,45 +17,31 @@ use crate::resolve::{
 };
 use crate::ty::{Ty, TyPath};
 
-/// Why a use of an earlier file's top-level value is not typed: the census's
-/// split of [`Incomplete::PrecedingValue`](crate::Incomplete::PrecedingValue).
-///
-/// The variants fall into two kinds, and they must not be merged: the first
-/// three say inference never looked at the binding, the rest that it looked
-/// and declines for a reason it can name.
+/// Why inference couldn't use the type of a value declared in an earlier file.
+/// See [`crate::Incomplete::PrecedingValue`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PrecedingGap {
-    /// The declaring file was not inferred: a signature slot, an
-    /// implementation FCS rejects whole as a repeated identity, or a file this
-    /// fold did not reach. Nothing is known about the binding.
+    /// The declaring file provided no inference result. It may be a signature,
+    /// a duplicate implementation, or a file inference hasn't reached yet.
     NotInferred,
-    /// The declaring file was inferred, but the binding was not walked: a
-    /// `let rec` group, a binding that may be `[<EntryPoint>]`, a
-    /// `let mutable` function, a declaration at or after a syntax error. FCS
-    /// may type it; inference did not look.
+    /// Inference skipped the binding, for example in a `let rec` group.
     NotWalked,
-    /// The binding was walked, and its type is not certain: an incomplete or
-    /// open binding, which publishes neither a ground type nor a scheme.
+    /// Inference examined the binding but couldn't establish a type or a
+    /// generalised type scheme.
     Untyped,
-    /// The declaring file's inference reached the type budget, so the file
-    /// publishes no inferred type
-    /// ([`InferredFile::type_budget_exceeded`]).
+    /// The declaring file reached a type size limit. See
+    /// [`InferredFile::type_budget_exceeded`].
     TypeBudget,
-    /// The declaring file has a signature, which is what a later file sees:
-    /// an abstract type there can stand for the implementation's
-    /// abbreviation (`type T` over `type T = int`), so the implementation's
-    /// type is not the one a use gets.
+    /// A signature controls what later files see. For example, a signature can
+    /// expose an abstract `type T` even though the implementation says `type T
+    /// = int`.
     Signature,
-    /// An `inline` binding.
+    /// The binding is `inline`.
     Inline,
-    /// A binding whose attributes may make F# reject a use of it (an
-    /// `[<Obsolete>]`, a `[<CompilerMessage>]`, a
-    /// `[<RequiresExplicitTypeArguments>]`, on it or a module around it, the
-    /// file's own top-level module included): FCS types such a use as its
-    /// error type when the level is an error.
+    /// An attribute on the binding or an enclosing module could make F# reject
+    /// this use.
     RejectedUse,
-    /// An export that is not a `let`-bound value: a union, enum or exception
-    /// case, an active pattern.
+    /// The declaration is a case or active pattern rather than a `let` binding.
     NotAValue,
 }
 
@@ -91,15 +56,9 @@ pub(crate) enum ModuleValue {
     Declined(PrecedingGap),
 }
 
-/// The types the files before a file in Compile order published for their
-/// top-level values, keyed by the resolver's project-global [`ItemId`] — the
-/// handle a cross-file [`Resolution::Item`](crate::Resolution::Item) carries.
-///
-/// Built only by `PrecedingTypes::merge`, one file's `FileContribution` at
-/// a time in Compile order ([`infer_project`] is the fold). [`Default`] is the
-/// empty table: a file with nothing before it, or a single file inferred on
-/// its own, where every cross-file use declines as
-/// [`PrecedingGap::NotInferred`].
+/// Types available from earlier files, indexed by [`ItemId`]. Use
+/// [`PrecedingTypes::default`] for a single file and [`infer_project`] to
+/// handle cross-file uses.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PrecedingTypes {
     items: HashMap<ItemId, ModuleValue>,
@@ -162,10 +121,8 @@ impl PrecedingTypes {
         }
     }
 
-    /// The type a use of the earlier file's item `id` instantiates, or why
-    /// there is none. An item no file published is
-    /// [`PrecedingGap::NotInferred`]: absence is "not looked at", never
-    /// "nothing to find".
+    /// Look up the type that a later file can use for `id`. An unknown item
+    /// returns [`PrecedingGap::NotInferred`].
     pub fn get(&self, id: ItemId) -> Result<&Ty, PrecedingGap> {
         match self.items.get(&id) {
             Some(ModuleValue::Typed(ty)) => Ok(ty),
@@ -413,10 +370,9 @@ impl FileInputs {
     }
 }
 
-/// The result of inferring a whole project, or a Compile-order prefix of it:
-/// each file's [`InferredFile`] (`None` for a signature slot, and for an
-/// implementation FCS rejects whole as a repeated identity), and what every
-/// file published for its top-level values.
+/// Inferred types for a whole project or its first few files, in compilation
+/// order. Use [`Self::file`] to inspect one file and [`Self::item_type`] to
+/// follow references across files.
 #[derive(Debug, Default)]
 pub struct InferredProject {
     files: Vec<Option<Arc<InferredFile>>>,
@@ -455,18 +411,17 @@ impl InferredProject {
         }
     }
 
-    /// The inferred file at Compile index `idx`, or `None` for a signature
-    /// slot or an implementation that repeats an earlier one's identity.
+    /// Return the inference result for file `idx`. Returns `None` for a
+    /// signature, a duplicate implementation or an index beyond the files
+    /// covered so far.
     pub fn file(&self, idx: usize) -> Option<&InferredFile> {
         self.files.get(idx).and_then(Option::as_deref)
     }
 
-    /// How many leading files of `resolved` this fold inferred from the very
-    /// same [`ResolvedFile`]s — the same allocations, which the resolver's
-    /// incremental fold shares for a file it did not re-resolve. Those files'
-    /// results stand for `resolved` too, provided the env is the one this fold
-    /// ran against: a file's inference reads only its tree and resolution, the
-    /// env, and what the files before it published.
+    /// Count the consecutive files from the beginning of `resolved` whose
+    /// resolution objects are identical to those used for this inference. You
+    /// can reuse their inferred types if the assembly environment is also
+    /// unchanged.
     pub fn shared_prefix(&self, resolved: &ResolvedProject) -> usize {
         self.inputs
             .iter()
@@ -475,34 +430,33 @@ impl InferredProject {
             .count()
     }
 
+    /// Number of files covered, including signatures.
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
+    /// Whether there are no files in this result.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
-    /// What the files inferred so far published: the certain type of a
-    /// top-level value `id`, as a later file's use instantiates it — for a
-    /// hover on such a use, which shows the value's own type.
+    /// Look up the type of a top-level value as seen by later files, or the
+    /// reason it isn't available.
     pub fn item_type(&self, id: ItemId) -> Result<&Ty, PrecedingGap> {
         self.published.get(id)
     }
 }
 
-/// Infer every file of `resolved` (the whole project, or a prefix of it) in
-/// Compile order, threading what each publishes to the files after it.
+/// Infer types for the files in `resolved`, using the same assembly environment
+/// and compilation order as name resolution.
 ///
-/// `files` is the **whole** Compile list `resolved` was folded from, even
-/// when `resolved` is a prefix: whether a file is screened by a signature is
-/// decided by pairing over the whole list, as the resolver decides it
-/// ([`crate::resolve_project_files_prefix`]), so a file's answer does not
-/// depend on how deep the prefix went.
+/// Pass the full list in `files`, even if `resolved` covers only a prefix. A
+/// signature in the prefix can be paired with an implementation later in the
+/// project.
 ///
 /// # Panics
 ///
-/// Panics when `resolved` holds more files than `files`.
+/// Panics if `resolved` covers more files than `files` contains.
 pub fn infer_project(
     files: &[ProjectFile],
     resolved: &ResolvedProject,
@@ -511,28 +465,17 @@ pub fn infer_project(
     infer_project_reusing(files, resolved, env, &InferredProject::default())
 }
 
-/// [`infer_project`], reusing `prev`'s inference of each file that nothing it
-/// reads has changed for: the incremental form an editor's fold takes after an
-/// edit.
+/// Run [`infer_project`] after an edit, reusing results from `prev` where
+/// possible. An edit to a function body that leaves exported names and types
+/// unchanged can let you reuse the results for every later file.
 ///
-/// A file's inference reads its tree, its resolution, its pairing, the env,
-/// and what the files before it published. So the fold carries a flag that
-/// holds while the table entering the file equals the one `prev` had entering
-/// it, as the resolver's incremental fold carries `in_sync`. While the flag
-/// holds, a file whose resolution is the same allocation as the one `prev`
-/// inferred it from, with the same tree and pairing, is reused. A file
-/// inferred afresh while the flag holds keeps it set only if its
-/// `FileContribution` equals the one `prev`'s inference of it made,
-/// recomputed from `prev`'s own resolution and inference rather than stored.
-/// So after a body edit that changes no export's name or type, only the
-/// edited file is inferred afresh.
-///
-/// `prev` must have been inferred against `env`: the env is the one input a
-/// file's result depends on that this cannot check by pointer.
+/// Use the same `env` as before. If references changed, call [`infer_project`]
+/// again. As with [`infer_project`], pass the full list in `files` even for a
+/// prefix.
 ///
 /// # Panics
 ///
-/// Panics when `resolved` holds more files than `files`.
+/// Panics if `resolved` covers more files than `files` contains.
 pub fn infer_project_reusing(
     files: &[ProjectFile],
     resolved: &ResolvedProject,
@@ -542,16 +485,13 @@ pub fn infer_project_reusing(
     infer_project_reusing_with_reuse(files, resolved, env, prev).0
 }
 
-/// [`infer_project_reusing`], also returning, per file, whether `prev`'s
-/// inference of it was reused (`true`) or the file was inferred afresh.
-///
-/// The reuse vector is what the cutoff exists to produce, and a result that
-/// equals a cold fold's holds even when nothing is reused, so tests read it
-/// to assert the reuse happens.
+/// Run [`infer_project_reusing`] and report which results were reused. Each
+/// entry in the second result corresponds to one file in `resolved`. Use the
+/// same `env` as before and supply the full project in `files`.
 ///
 /// # Panics
 ///
-/// Panics when `resolved` holds more files than `files`.
+/// Panics if `resolved` covers more files than `files` contains.
 pub fn infer_project_reusing_with_reuse(
     files: &[ProjectFile],
     resolved: &ResolvedProject,

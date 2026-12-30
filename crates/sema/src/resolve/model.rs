@@ -1,11 +1,7 @@
-//! Public output model of name resolution. These are the inert result types
-//! [`resolve_file`](super::resolve_file) and
-//! [`resolve_project`](super::resolve_project) return — [`ResolvedFile`],
-//! [`ResolvedProject`], the per-name [`Resolution`], and the cross-file
-//! [`ProjectItems`] index threaded through the Compile-order fold — together
-//! with the [`ExportedItem`] handles ([`ItemId`]) they index. They carry no
-//! resolver state; the walk that produces them lives in the parent
-//! [`resolve`](super) module.
+//! Results from [`resolve_file`](super::resolve_file) and
+//! [`resolve_project`](super::resolve_project). A [`ResolvedFile`] maps source
+//! ranges to [`Resolution`]s. A [`ResolvedProject`] lets you follow a reference
+//! to the file that declares it.
 
 use crate::hash::{HashMap, HashSet};
 use crate::names::{NameKey, NameTable, PathId, PathKey, PathMap};
@@ -408,19 +404,11 @@ pub(super) struct EarlierArity {
     pub(super) screened: bool,
 }
 
-/// Exported project items visible to a file from *earlier* in Compile order.
+/// Declarations visible from earlier files in F# compilation order.
 ///
-/// F# resolution is order-sensitive across files: a file may reference
-/// definitions from itself and earlier files only. The Compile-order fold
-/// ([`resolve_project`](super::resolve_project)) threads this accumulator through each file —
-/// [`resolve_file`](super::resolve_file) consults it for cross-file references and the fold grows it
-/// with each file's exports afterwards (`docs/type-checker-plan.md` D2).
-///
-/// Only *module-qualified* exports are indexed for cross-file lookup: a
-/// bare-name cross-file reference is illegal in F# without an `open` (each
-/// header-less file is its own implicit module), and `open` resolution is a
-/// later slice. So a later file resolves an earlier file's `let` only through a
-/// qualified path (`Shared.foo`), keyed here by that dotted name.
+/// Use [`ProjectItems::default`] when [resolving one file](crate::resolve_file)
+/// in isolation. To make earlier files available, pass the files in order to
+/// [`crate::resolve_project_files`] or [`crate::resolve_target`].
 #[derive(Debug, Default, Clone)]
 pub struct ProjectItems {
     /// Module-qualified export *path* (`["Shared", "foo"]`) → its **full export
@@ -2696,16 +2684,12 @@ pub(super) fn accessible_from(
     }
 }
 
-/// A **project-global** handle for a top-level binding (a value/function a
-/// module exports). A [`Resolution::Item`] points here, whether the binding is
-/// in this file or an earlier Compile-order file.
+/// An ID for a top-level binding in one resolved project. References in
+/// different files can share it.
 ///
-/// Ids are assigned in Compile order: each file's items occupy a contiguous
-/// range starting at the running [`ProjectItems`] count, so a handle is unique
-/// across the whole project. Reach the underlying [`Def`] through
-/// [`ResolvedProject::item_def`] (cross-file aware) or, for a file's own items,
-/// [`ResolvedFile::resolved_def`] — never by indexing, so the contiguous-range
-/// scheme stays an implementation detail. A single-file caller numbers from 0.
+/// Use [`ResolvedProject::item_def`] to find the definition, including when a
+/// signature supplies it. [`ResolvedFile::resolved_def`] handles definitions in
+/// the current file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(u32);
 
@@ -3069,100 +3053,71 @@ pub(super) enum ExportDeclKind {
     },
 }
 
-/// Why a use was left unresolved-but-not-an-error. Every variant is honest
-/// "say nothing" territory (D5): the LSP shows no go-to-definition and no
-/// diagnostic. More reasons (member access needing inference, etc.) arrive
-/// with their producers in later phases.
+/// Why a name couldn't be resolved with confidence. None of these reasons by
+/// itself warrants reporting an error in the source. See [`DeclineCause`] for a
+/// more detailed explanation when available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeferredReason {
-    /// A single-segment name not bound by any in-file scope. It may resolve to
-    /// an opened namespace or a referenced assembly once those environments
-    /// exist (Phase 2); until then we decline to guess.
+    /// The resolver couldn't find a binding for a name without a qualifier. A
+    /// declaration it can't see might still provide the name.
     UnboundName,
-    /// The qualified / member tail of a dotted path (`a.B`, `M.N.x`): resolving
-    /// the segments after the first needs the receiver's type (Phase 3) or the
-    /// module / assembly environment (Phase 2).
+    /// The resolver couldn't follow a dotted path. For example, resolving
+    /// `Length` in `s.Length` may require the type of `s`.
     QualifiedAccess,
-    /// A **type-position** name we decline to resolve because a shadow is
-    /// *possible* but we cannot pin it: an opaque / unmodelled `open` could
-    /// supply a type of this name, the path is project-shadowed, or several
-    /// distinct opens match ambiguously. Recorded so a consumer can distinguish
-    /// "maybe shadowed — defer" from a name that genuinely resolves to nothing
-    /// (left unrecorded), which means no shadow is possible. Inference reads this
-    /// to type a primitive-alias annotation soundly (only at the unrecorded
-    /// signal); see `docs/sema-phase3-impl-plan.md` (R1).
+    /// Another declaration could hide the expected type. For example, an `open`
+    /// may bring a different `int` into scope. Don't assume a familiar spelling
+    /// refers to a built-in type.
     ShadowableType,
-    /// A name that **did** resolve into a referenced assembly, or to a
-    /// declaration of the use's own file that an `open` in scope follows,
-    /// demoted because the env's projection is incomplete: some DLL is present
-    /// that it could not read at all ([`AssemblyEnv::identities_incomplete`]).
-    /// The missing DLL may declare a namesake that the `open` brings in over
-    /// the file's own declaration.
+    /// At least one assembly couldn't be read. It might define a competing name
+    /// or implicitly open a module that changes which declaration F# chooses.
     ///
-    /// Nothing read out of the assemblies is provably unshadowed in that state.
-    /// The missing DLL could declare a type that collides with the one we
-    /// reached, could carry an assembly-level `[<AutoOpen>]` bringing names into
-    /// the namespace we resolved through, and could itself be the CCU a pickled
-    /// reference names. None of that is visible to a resolver that never saw it,
-    /// so no per-name test can rule it out — the uncertainty is wholesale, and
-    /// so is the decline.
-    ///
-    /// The contract in that state, so a consumer can rely on it: **sema commits
-    /// to no assembly-rooted resolution**, on any of the three surfaces that
-    /// record one, and to no declaration of the use's own file that an `open`
-    /// in scope follows. Inference's *types* are a stated gap, not part of the
-    /// guarantee — see `Gen::finish` for what still leaks and what closing it
-    /// would take.
-    ///
-    /// Distinct from the other reasons because its cause is *environmental*: the
-    /// user's code is fine and a name that would otherwise resolve is being
-    /// declined, which is worth saying out loud rather than reporting as an
-    /// ordinary unresolved qualified access.
+    /// When [`AssemblyEnv::identities_incomplete`] is true, resolution
+    /// withholds all references into assemblies. It also withholds references
+    /// to declarations in the current file when a subsequent `open` in scope
+    /// could hide them. This guarantee covers name resolution, including
+    /// members, and doesn't extend to inferred types.
     IncompleteAssemblies,
 }
 
-/// How a name use resolves. A closed, inspectable value (not a callback), per
-/// "data descriptions over behavioural abstractions".
-///
-/// [`Resolution::Unresolved`] is the single error-eligible variant (D5),
-/// reserved for Phase 4 diagnostics — never produced here, but the property
-/// tests assert we never do, which is why it earns its place now.
+/// What an occurrence of a name refers to. Use [`ResolvedFile::resolved_def`]
+/// for a definition in this file and [`ResolvedProject::item_def`] to follow an
+/// item across files. For an assembly reference, use the same [`AssemblyEnv`]
+/// you passed to the resolver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Resolution {
-    /// A binding in this file's scope tree that is *not* a top-level export — a
-    /// function/lambda parameter or a `match`-clause local.
+    /// A declaration in this file, such as a parameter, a pattern binding or a
+    /// type.
     Local(DefId),
-    /// A top-level module binding (this file, or an earlier Compile-order one).
+    /// A module binding exported by this file or an earlier one.
     Item(ItemId),
-    /// A type an **earlier** Compile-order file declares, by that file's
-    /// Compile index and the type's position among the types the file
-    /// declares (`FileSurface::placed_types`), which an edit elsewhere in
-    /// the file does not move. A use of the file's own type is
-    /// [`Self::Local`]; [`ResolvedProject::item_def`] maps this one to its
-    /// definition.
+    /// A type declared in an earlier file. The fields identify the file in
+    /// compilation order and the type within it. Use
+    /// [`ResolvedProject::item_def`] to find the definition.
     EarlierFileType { file: u32, index: u32 },
-    /// A type/module in a referenced assembly (the type a qualified path roots
-    /// at, e.g. `Console` in `System.Console.WriteLine`).
+    /// A type or module in a referenced assembly, such as `Console` in
+    /// `System.Console.WriteLine`.
     Entity(EntityHandle),
-    /// A member of a referenced-assembly type (`WriteLine` in
-    /// `System.Console.WriteLine`).
+    /// A member of a type in a referenced assembly, such as `WriteLine` in
+    /// `System.Console.WriteLine`.
     Member {
+        /// The declaring type.
         parent: EntityHandle,
+        /// The member's index within that type.
         idx: MemberIndex,
     },
-    /// A case of a referenced-assembly F# union (`Some` in `Some 1`, `Ok` in
-    /// `| Ok x ->`), named by the union and the case's position in its
-    /// published case list. FCS reports such a use as the union case itself —
-    /// an `FSharpUnionCase`, not the union type and not a carrier class — so
-    /// this is its own variant rather than an [`Self::Entity`] of either.
+    /// A case of an F# union in a referenced assembly, such as `Some` in `Some
+    /// 1`.
     UnionCase {
+        /// The union type.
         union: EntityHandle,
+        /// The case's position in the union's published list of cases.
         case: UnionCaseIndex,
     },
-    /// In scope-shape but not resolvable yet; never an error (D5).
+    /// The resolver couldn't choose a declaration. The source may still be
+    /// valid.
     Deferred(DeferredReason),
-    /// Genuinely absent from every scope and import we model. The only
-    /// error-eligible variant; not produced until Phase 4.
+    /// No declaration exists in scope. Reserved for a proven missing name. The
+    /// resolver currently leaves uncertain names deferred or unrecorded.
     Unresolved,
 }
 
@@ -3190,327 +3145,219 @@ impl Resolution {
     }
 }
 
-/// **Which guard** declined a name use — one variant per branch that already
-/// exists in the two assembly precedence walks, named after the predicate that
-/// guards it.
+/// The specific rule that prevented the resolver from choosing a declaration.
 ///
-/// [`DeferredReason`] says what *kind* of decline a consumer is looking at, for
-/// a consumer deciding what to tell a user. This says which of the resolver's
-/// many guards produced it, for a consumer deciding whether a change moved the
-/// right ones. `decide_type_path` alone has a dozen distinct `Deferred`
-/// branches; without this they are one indistinguishable outcome, and the only
-/// way to price a change to the precedence ladder is to disable one guard at a
-/// time and re-run a whole-project differential.
-///
-/// The enumeration is kept **total by the compiler**, not by discipline:
-/// `TypePathResolution::Deferred` carries one, so a decline site added later
-/// cannot compile without naming its cause. That is what makes the census
-/// trustworthy as the resolver grows.
-///
-/// Purely diagnostic — see [`ResolvedFile::decline_site`]. Nothing in the
-/// resolver reads a cause back to make a decision, and a `Resolution` is
-/// identical whether or not a cause was recorded beside it.
+/// Use [`DeferredReason`] to describe the problem to a user. To investigate a
+/// change in resolver behaviour, [`ResolvedFile::decline_site`] can tell you
+/// both the rule and where in the search it applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeclineCause {
-    /// A same-file `[<AutoOpen>]` module opened a type of this name into scope,
-    /// with no later same-container `type` outranking it.
+    /// An automatically opened module in this file supplied a type of this
+    /// name. No later declaration in the same scope superseded it.
     SameFileAutoOpenType,
-    /// A single-segment name whose in-file type definition is not the only
-    /// one in scope at its arity, so FCS may bind another: the enclosing
-    /// containers declare the name twice at that arity (FCS binds the first
-    /// of a same-scope pair), or a `rec` block or an exception may hold
-    /// another.
+    /// Another type in scope may have the same name and number of type
+    /// parameters as the one in this file.
     InFileTypeNameReused,
-    /// A single-segment name whose in-file type definition lives in an
-    /// ancestor namespace, which a namespace does not see unopened.
+    /// The type is in an enclosing namespace. A nested namespace doesn't
+    /// automatically open its ancestors.
     InFileTypeOutsideNamespace,
-    /// A single-segment name whose in-file type definition is followed by an
-    /// `open` still in scope, which may bring a same-named type FCS binds
-    /// instead.
+    /// An `open` after the type declaration could introduce another type with
+    /// the same name.
     InFileTypeOpenedOver,
-    /// A single-segment type name the innermost container declaring it
-    /// declares only at other arities, where FCS binds one of the written
-    /// arity further out: `List<int>` beside an in-file `List` names an
-    /// opened generic, and a bare `Action` beside an in-file `Action<'T>`
-    /// names an assembly `Action` in scope.
+    /// The nearest declaration takes a different number of type arguments. For
+    /// example, `List<int>` could refer to an imported generic type even if the
+    /// file declares a non-generic `List`.
     InFileArityMismatch,
-    /// A single-segment name inside an active `rec` block, where a
-    /// forward-declared project type may not be in `type_defs` yet.
+    /// A later declaration in the enclosing `rec` block could supply this type.
     RecursiveModuleActive,
-    /// A dotted path whose head names a module declared anywhere in the
-    /// enclosing `rec` block — it may descend into a forward-declared nested
-    /// module.
+    /// The first name in a dotted path refers to a module in a `rec` block. Its
+    /// nested modules may be declared later.
     RecursiveModuleHead,
-    /// An opaque / unmodelled `open` is in scope and could supply a shadowing
-    /// type we do not model.
+    /// An `open` could introduce a conflicting type because the resolver can't
+    /// list everything it brings into scope.
     OpaqueOpen,
-    /// The path descends into a project **nested** module, whose own type of
-    /// that name would win and which we do not enumerate.
+    /// A nested module in this project may declare a type that takes precedence
+    /// over the assembly type.
     DescendsIntoNestedModule,
-    /// A **dropped TypeDef** somewhere the walk would look could be the type
-    /// FCS binds (a path-scoped, pre-walk gate rather than a per-tier veto).
+    /// An assembly type omitted from the index could match this path.
     DroppedTypeCouldRoot,
-    /// A manifest auto-open surface is uncertain *name-blind*: the projection is
-    /// incomplete across a whole namespace, so no tier is safe to prefer.
+    /// An assembly automatically opens a namespace whose contents the resolver
+    /// can't determine reliably.
     ManifestSurfaceUncertain,
-    /// A manifest auto-open surface declares the head at the written position,
-    /// and no reading out-ranking that surface resolved the path.
+    /// An assembly automatically opens a scope that supplies the first name in
+    /// the path. No higher-priority match resolved the path.
     ManifestSurfaceContest,
-    /// A manifest auto-open surface holds the head only at a *different* arity.
-    /// FCS's arity preference is a fallback rather than a filter, so with no
-    /// trustworthy exact-arity leaf the surface's generic may be what it binds.
+    /// An automatically opened declaration takes a different number of type
+    /// arguments. F# may still select it when there's no reliable exact match.
     ManifestSurfaceArityFallback,
-    /// The winning reading's leaf is an **authoritative** module, which can
-    /// never be a type — FCS errors on the annotation and reports no use.
+    /// The path names a module where F# requires a type, so the annotation is
+    /// invalid.
     AuthoritativeModuleLeaf,
-    /// No reading matched at the written arity, but the name has an occupant at
-    /// another one, which FCS binds (with an arity error) rather than treating
-    /// the name as absent.
+    /// The name exists only with a different number of type parameters. F# can
+    /// select that declaration and report an error about the number of
+    /// arguments.
     WrongArityOccupant,
-    /// An in-scope assembly `[<AutoOpen>]` module declares a nested type or
-    /// module of exactly the head's name.
+    /// An automatically opened assembly module declares a nested type or module
+    /// with the first name in this path.
     AssemblyAutoOpenShadow,
-    /// A project `[<AutoOpen>]` module in the reading could own the written
-    /// path, and sema does not enumerate its types.
+    /// An automatically opened project module could supply the path. The
+    /// resolver doesn't know all the types it declares.
     ProjectAutoOpenShadow,
-    /// The reading's namespace belongs to an assembly whose type abbreviations
-    /// could not be decoded, so what it declares there is unknowable.
+    /// The resolver couldn't read type abbreviations from an assembly that
+    /// contributes to this namespace.
     UnknowableAbbreviationShadow,
-    /// A project entity — a value with member access on it, an exact project
-    /// module path, or a lexically-in-scope nested module — binds this
-    /// **value** path, so F# resolves it in-project and the assembly index must
-    /// not be consulted.
-    ///
-    /// The bucket that sizes the value walk's missing *per-member merge* model:
-    /// a project module and an assembly namespace of one name merge member by
-    /// member in FCS, and until that is modelled the whole path declines here.
+    /// A project value or module can account for the value path. For example,
+    /// `A.x` could access a member of a local `A`. The resolver can't always
+    /// combine a project module and an assembly namespace member by member.
     ProjectPathShadow,
-    /// A project **type or module** of this name binds a *type* path. The
-    /// type-namespace sibling of [`Self::ProjectPathShadow`], and a strictly
-    /// narrower question: a project *value* of the name does not shadow a type
-    /// in type position, so the two walks ask different predicates and a census
-    /// that merged them could not tell which model to fix.
+    /// A project type or module can account for this type path. A value alone
+    /// wouldn't hide a type here.
     ProjectTypePathShadow,
-    /// The reading lands on a type abbreviation whose target cannot be chased —
-    /// structural, generic, unloaded, or ambiguous — so the path can neither
-    /// resolve through it nor confidently fall past it. One cause for both
-    /// walks: chasing an alias is the same question in either, with the same
-    /// fix.
+    /// The resolver couldn't follow a type abbreviation. Its target could be
+    /// structural, generic, unavailable or ambiguous.
     AliasTargetUnchaseable,
-    /// The reading roots at an alias with a `ModuleSuffix` **companion module**,
-    /// whose members FCS routes `Alias.Member` to rather than the target's — a
-    /// module-over-target precedence sema does not model.
+    /// A type abbreviation has a companion module. F# can find `Alias.Member`
+    /// in that module before considering members of the aliased type.
     AliasCompanionModule,
-    /// The path roots (or descends) through a *chased* alias and a later
-    /// segment is absent from the target's modelled surface. FCS owns such a
-    /// reading, and the tail may live on a surface the walk does not enumerate
-    /// (a union case, an augmentation, a dropped member), so absence does not
-    /// prove absence: the reading keeps the path rather than ceding it.
+    /// The resolver followed a type abbreviation but couldn't find a later part
+    /// of the path. The target might still provide it through a union case or
+    /// an extension.
     AliasOwnedTail,
-    /// A `Type.Case` **pattern head** is bound by something that is not a union
-    /// declaring the case — a class, an abbreviation, a caseless union, or two
-    /// unions owning it at different arities. F# would keep searching outward
-    /// past some of these; telling "provably cannot supply this name" from
-    /// "occupies it" needs a whole member surface we do not always have.
+    /// In a pattern like `Type.Case`, the resolver found a declaration for
+    /// `Type` but couldn't establish which union, if any, supplies `Case`.
     CasePatternHeadOccupied,
-    /// The current module's own name qualifies the path, which FCS does not
-    /// bind as a self-qualifier.
+    /// The path starts with the current module's own name. F# doesn't use that
+    /// name to qualify references within the module.
     SelfModuleShadowed,
-    /// The reading lands on a type-abbreviation marker, which we never resolve
-    /// through.
+    /// The path reaches a type abbreviation the resolver can't look through.
     AbbreviationOpaque,
-    /// Several references contest the rooting of this path and none is
-    /// authoritative.
+    /// Several assemblies could supply the start of this path, with no clear
+    /// winner.
     ContestedRooting,
-    /// A type binding evicted the value of this name from scope, so the
-    /// assembly tiers are unsafe for it.
+    /// A type declaration hid a value of the same name. The resolver can't
+    /// safely fall back to an assembly declaration.
     ValueEvicted,
-    /// An `unmodelled_open_active` open is in scope and a higher-priority
-    /// reading differs from — or shadows — the as-written root, so the root
-    /// binding is unsafe.
+    /// An `open` the resolver can't fully interpret could give another meaning
+    /// priority over the path as written.
     UnmodelledOpenRoot,
-    /// A **qualified** (or `global.`-rooted) attribute path, which the
-    /// attribute resolver declines wholesale rather than making every
-    /// qualifier segment participate in every shadow guard.
+    /// The attribute name includes a qualifier or starts with `global.`. The
+    /// resolver only handles unqualified attribute names.
     QualifiedAttribute,
-    /// An attribute candidate resolving to an in-file type the resolver cannot
-    /// trust here: the name is also a generic/exception/auto-open type, sits in
-    /// a `rec` block, or an `open` later than the definition could redirect it.
+    /// The attribute could refer to a type in this file, but another
+    /// declaration, a recursive block or a later `open` could change that
+    /// result.
     AttributeInFileUnreliable,
-    /// A project type of this name — declared later in the file, in a sibling
-    /// block, or in a preceding Compile-order file — could satisfy the path
-    /// invisibly, so neither its match nor its no-match is trustworthy.
+    /// A type from another project file, a sibling block or a later declaration
+    /// could satisfy the path.
     ProjectTypeShadow,
-    /// An attribute candidate whose `…Attribute`-suffix contest the resolver
-    /// cannot rule on.
+    /// The resolver can't tell whether F# chooses the written attribute name or
+    /// the form with `Attribute` appended.
     AttributeUnrulable,
-    /// An attribute candidate whose leaf is a module or an abbreviation marker:
-    /// FCS chases neither in attribute position the way the walk would, and the
-    /// interaction is unprobed.
+    /// An attribute lookup reached a module or a type abbreviation whose
+    /// meaning in this position is uncertain.
     AttributeOpaqueLeaf,
-    /// A dotted **value** path whose head is opaque before the assembly walk is
-    /// reached: an opaque value/dotted open could supply it, the head was
-    /// staled by a later `open`'s generation barrier, or its unqualified slot
-    /// is in an unorderable contest with a type. Distinct from
-    /// [`Self::OpaqueOpen`], which is the type path's pre-walk twin.
+    /// The first name in a dotted expression is uncertain. An `open` may have
+    /// hidden an earlier binding, or a type may compete with a value.
     OpaqueValueHead,
-    /// A definite-value head whose FCS unqualified slot is in an *unorderable*
-    /// contest with a type of the same name, so the path may be read as
-    /// module/type-qualified rather than as member access.
+    /// The first name refers to a value, but a type with the same name may take
+    /// precedence. What looks like member access could be a qualified name.
     HeadSlotUnordered,
-    /// A qualifier naming a type an earlier `namespace global` block of the
-    /// file declared: FCS adds it when that block ends, in an order against
-    /// the current block's implicit open that the walk does not record.
+    /// An earlier `namespace global` block declares this type. Its priority
+    /// relative to imports in the current block is unknown.
     EarlierBlockRootType,
-    /// A type qualifying a member or case with no type arguments written
-    /// (`T.M`, `T.Case`), where a namesake of lower generic arity may be in
-    /// scope: FCS tries same-named types fewest-generic-parameters first, so
-    /// the latest declaration of the name need not be the one it binds (#323).
+    /// In `T.M` or `T.Case`, F# tries types with fewer type parameters first.
+    /// An earlier declaration of `T` may therefore win.
     QualifierArityNamesake,
-    /// A type-qualified case (`U.Case`) whose union type may carry an
-    /// error-level attribute (`CaseAttributes::on_type`): FCS checks each
-    /// type on a qualified path while resolving it, and such an attribute
-    /// leaves the path unresolved.
+    /// In `U.Case` an attribute on `U` may make use of that type an error.
     CaseTypeAttributed,
-    /// A name declared under a module that may carry an error-level
-    /// attribute, used from outside it, or a referenced-assembly entity that
-    /// carries one or sits in one that does
-    /// (`Resolver::behind_attributed_entity`):
-    /// FCS checks every entity a qualified path names on its way to the item
-    /// (`SendEntityPathToSink`), and the module an `open` names, and such an
-    /// attribute leaves the path unresolved or abandons the `open`.
+    /// An attribute on a declaration or its enclosing module or type may make
+    /// the reference or the `open` invalid.
     EntityAttributed,
-    /// A dotted path whose head is a constructor **case**: a nullary case has
-    /// no dottable members, so FCS reads it as a qualifier into a same-named
-    /// module or type we could not resolve.
+    /// The path begins with the name of a case. F# may treat it as the name of
+    /// a module or type instead.
     CaseQualifierHead,
-    /// A dotted path headed by the raw `global` namespace-root marker, which is
-    /// not a name use.
+    /// The path starts with `global.`, which tells F# to start at the root and
+    /// doesn't itself refer to a declaration.
     GlobalMarkerHead,
-    /// A reading of this path may be **signature-exposed**, and FCS binds the
-    /// signature — so no lower-priority candidate may be committed.
+    /// A signature may supply this name and take priority over other
+    /// candidates.
     SignatureScreened,
-    /// A **same-file** type owns this exact case, rooting the reference in this
-    /// file, so an earlier file's same-written-path case is never the target.
+    /// A type in this file declares the case. A case with the same path in an
+    /// earlier file can't be assumed to apply.
     SameFileCaseShadow,
-    /// An explicit `open` puts a referenced-assembly entity of a `Type.Case`
-    /// pattern head's name in scope, above the project case reading that would
-    /// otherwise bind — so the project reading may not be committed and the
-    /// assembly one is an entity we decline to resolve through.
+    /// An explicit `open` introduces an assembly declaration that competes for
+    /// the `Type` in a `Type.Case` pattern.
     AssemblyCaseHeadContends,
-    /// The env's projection is incomplete — some DLL is present that could not
-    /// be read at all — so every assembly-rooted reading in the file was
-    /// withdrawn (`Resolution::sealed_under_incomplete_projection`), and so was
-    /// every use of a declaration of the file that an `open` in scope follows
-    /// (`Resolver::withheld`): the missing DLL may declare a namesake the
-    /// `open` brings in.
+    /// At least one referenced assembly couldn't be read. See
+    /// [`DeferredReason::IncompleteAssemblies`].
     IncompleteAssemblies,
-    /// A **bare** name's latest in-scope entry was staled by a later `open`'s
-    /// generation barrier: that open brings names we cannot list, any of which
-    /// may shadow this one, so the name defers. The bare-name twin of the
-    /// staled head [`Self::OpaqueValueHead`] names for a dotted path.
+    /// A later `open` may have hidden the most recent known binding of this
+    /// unqualified name.
     OpenBarrierStaled,
-    /// An `open` brought the name in as an **assembly union case or
-    /// active-pattern tag**, for which the fold names no target: no member
-    /// exists to point at, so the entry is in scope, shadows by position, and
-    /// commits nothing.
+    /// An `open` introduced a union case or active pattern case from an
+    /// assembly, but the resolver has no corresponding declaration to return.
     AssemblyCaseUntargeted,
-    /// An `open` brought the name in as a **type name** taking FCS's
-    /// unqualified constructor slot. The slot's shadowing is modelled; the
-    /// construction it names is not.
+    /// An `open` introduced a type name that can hide an earlier binding. The
+    /// resolver can't identify the constructor to use.
     OpenedTypeName,
-    /// An `open` brought the name in as an **overload set** or a
-    /// metadata-ambiguous static — choosing among them is the type checker's
-    /// job, not name resolution's.
+    /// An `open` introduced overloaded members or static members that the
+    /// assembly metadata doesn't distinguish. Choosing a member may require
+    /// type checking.
     OpenedOverloadSet,
-    /// An opened **exception constructor** whose bare slot a same-surface value
-    /// or type may take — an eviction the bare-name lookup does not model.
+    /// An imported exception constructor could be hidden by a value or type
+    /// from the same source.
     OpenedExceptionShadowed,
-    /// The `open`'s fold group carries names it **cannot list** (a dropped
-    /// type, an unenumerable surface, a nested module behind a project
-    /// `[<AutoOpen>]`), so the fold order — and with it which entry FCS binds —
-    /// is not decidable, and every name the group brings in defers.
+    /// The resolver couldn't list all the declarations imported by an `open`,
+    /// so it couldn't establish their order of precedence.
     OpenFoldResidue,
-    /// **More than one surface** an `open` folds supplies the name, and which
-    /// one FCS binds depends on an order sema does not model (assembly
-    /// reference order, or a straddle across auto-open fragments).
+    /// Several sources imported by one `open` supply this name. Which
+    /// declaration F# chooses depends on an order the resolver doesn't know.
     OpenFoldCollision,
-    /// An assembly surface F# opens with **no source `open`** — an implicitly
-    /// opened namespace (`Some` and `None` in `Microsoft.FSharp.Core`), a
-    /// retained manifest `[<AutoOpen>]` module, the root namespace — supplies a
-    /// value of this bare name, and sema folds no scope entry for it, so the
-    /// name finds nothing to commit.
+    /// F# makes this assembly name available without a written `open`, but the
+    /// resolver has no binding for it.
     ImplicitSurfaceUnfolded,
-    /// A contributor the walk does not model — an `[<AutoOpen>]` module or type
-    /// folding back into its enclosing scope, an earlier file's root-level
-    /// one, a `rec` block's later binder, a constructible type, an `extern`, a
-    /// static the projection drops — may have put this name in the
-    /// environment after the entry the walk would commit
-    /// (`docs/unmodelled-contributors.md`).
+    /// Another declaration could have introduced this name more recently, for
+    /// example an `extern` or a later binding in a `rec` block.
     UnmodelledContributor,
-    /// A bare name inside a computation expression that a custom operation
-    /// of its builder (`[<CustomOperation("name")>]`) may take: its type is
-    /// known, and the operations it and every extension in scope may offer
-    /// include the name.
+    /// In a computation expression, the builder or an extension in scope may
+    /// supply a custom operation with this name.
     CustomOperationMayTake,
-    /// A bare name inside a computation expression whose builder's custom
-    /// operations the walk cannot list: its type is unknown, or some route
-    /// that could add an operation is unread.
+    /// The resolver can't list the builder's custom operations. For example, it
+    /// may not know the builder's type.
     CustomOperationsUnknown,
-    /// A bare expression name found an **assembly union case** in scope, but a
-    /// constructible type of the same name may hold FCS's unqualified
-    /// constructor slot here and evict it
-    /// (`Resolver::assembly_case_slot_contested`).
+    /// A type with an accessible constructor may hide an assembly union case of
+    /// the same name.
     AssemblyCaseSlotContested,
-    /// An assembly union case shares its name with another entry of its own
-    /// fold surface — a second case, a sibling type — or with a later literal
-    /// there, in an order the fold cannot vouch for. Or the case and a value of
-    /// its name are both visible with no `open`, in an order the implicit seed
-    /// does not hold.
+    /// An assembly union case and another declaration share a name, and the
+    /// resolver can't establish which takes precedence.
     AssemblyCaseUnordered,
-    /// A binder the walk knows is in scope but does not intern may capture
-    /// the name: a custom operation's variable (`join x in …`, `… into g`).
-    /// See [`ResolvedFile::opaque_binders`].
+    /// A binding the resolver skipped could capture the name, such as `x` in
+    /// `join x in …`. See [`ResolvedFile::opaque_binders`].
     OpaqueBinder,
-    /// A single-segment name an earlier file declares a type of, where the
-    /// project declares another type of the name (any path, any arity, this
-    /// file included) or one it could not place, so an `[<AutoOpen>]` module
-    /// or another arity may be what FCS binds.
+    /// An earlier file declares this type, but another declaration with the
+    /// same name or an unplaced type makes the match uncertain.
     EarlierTypeNameReused,
-    /// A single-segment name an earlier file declares a type of, where an
-    /// explicit `open` may supply the name through a shadow the walk cannot
-    /// rule out.
+    /// An explicit `open` may hide a type declared in an earlier file.
     EarlierTypeOpenedOver,
-    /// A single-segment name an earlier file's type declares in the enclosing
-    /// namespace, where a referenced assembly may contribute to that
-    /// namespace (a same-named type, an `[<AutoOpen>]` module), or the
-    /// assemblies' identities are incomplete.
+    /// Both an earlier file and an assembly contribute to the enclosing
+    /// namespace. The assembly might also provide this type.
     EarlierTypeNamespaceShared,
-    /// A single-segment name an earlier file declares a type of, but not
-    /// directly in the enclosing namespace (or there is none): an
-    /// `[<AutoOpen>]` module may bring it into scope ahead of every implicit
-    /// open and the root, and which one FCS binds is not modelled.
+    /// An earlier file declares this type outside the current namespace. An
+    /// automatically opened module could bring it into scope.
     EarlierTypeOutsideNamespace,
-    /// The name reached a union case whose representation is `private`
-    /// (`type U = private X | Y`) from outside the union's container. The type
-    /// is accessible, so an `open` still brings the case in and `U.X` still
-    /// finds it, and FCS rejects the use (FS1093); a module-qualified `M.X`
-    /// skips the case and looks on. Either way there is no case to commit
-    /// (`Resolver::case_usable_here`).
+    /// A union case is used outside the scope of its private representation.
+    /// For example, `type U = private X | Y` can expose `U` without allowing
+    /// callers to construct `U.X`.
     CaseRepresentationInaccessible,
-    /// A module- or namespace-qualified member the container declares more
-    /// than once — two unions sharing a case name, a value beside a case, an
-    /// exception beside a case — where FCS's order for the route (expression,
-    /// pattern, namespace fragments) picks a declaration the walk does not
-    /// model.
+    /// The same module or namespace supplies several declarations of this name.
+    /// For example, two unions can share a case name. Which case F# chooses may
+    /// depend on whether the use is in a pattern or an expression.
     QualifiedNameDeclaredTwice,
 }
 
 impl DeclineCause {
-    /// Every variant, for a census that must emit a count per cause **including
-    /// the zeros**. A consumer that collected only the causes it observed would
-    /// mint a different metric set each run, which is the sparse-map failure
-    /// `docs/continuous-measurements.md` names; iterating this cannot.
+    /// Every reason the resolver can record. Iterate over this list to include
+    /// zero counts when comparing runs.
     pub const ALL: &'static [DeclineCause] = &[
         DeclineCause::SameFileAutoOpenType,
         DeclineCause::InFileTypeNameReused,
@@ -3580,8 +3427,7 @@ impl DeclineCause {
         DeclineCause::QualifiedNameDeclaredTwice,
     ];
 
-    /// A stable snake-case label, for a census key that must mean the same
-    /// thing in every run of a series.
+    /// A stable snake_case name for comparing counts across runs.
     pub fn label(self) -> &'static str {
         match self {
             DeclineCause::SameFileAutoOpenType => "same_file_auto_open_type",
@@ -3654,39 +3500,29 @@ impl DeclineCause {
     }
 }
 
-/// **Which kind of name contributor** a decline spoke from — the kind of the
-/// reading being considered when the guard spoke, in the order the walk over
-/// the resolver's list of name contributors meets them — or, for the two
-/// ends, that no single contributor was in play.
-///
-/// A cause without its contributor cannot say what a change to the order
-/// would do to it, which is the whole question a reorder asks. The ordering
-/// is the walk's own: [`Self::PreWalk`] guards run before any reading is
-/// tried, then explicit source `open`s, the implicit ones (`FSharp.Core`'s
-/// seed and namespace-shaped manifest auto-opens), the enclosing namespace,
-/// and finally the root / as-written reading.
+/// Where the resolver was looking for a declaration when it stopped. For
+/// example, it might stop while considering a namespace from an explicit
+/// `open`, before trying the enclosing namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ContributorKind {
-    /// The guard runs before the precedence walk starts, so no reading is in
-    /// play and no reordering of the ladder can move it.
+    /// The resolver stopped before considering any of the sources below.
     PreWalk,
-    /// A reading through an **explicit source `open`**.
+    /// A namespace or module opened explicitly in the source.
     ExplicitOpen,
-    /// A reading through an **implicit** open — `FSharp.Core`'s seed, or a
-    /// namespace-shaped `[<assembly: AutoOpen>]`.
+    /// An implicit import, such as `FSharp.Core` or a namespace opened by an
+    /// assembly attribute.
     ImplicitOpen,
-    /// A reading through the **current enclosing namespace**.
+    /// The namespace enclosing the reference.
     EnclosingNamespace,
-    /// The **root / as-written** reading (the empty prefix).
+    /// The path as written, with no prefix added.
     Root,
-    /// The walk ran to completion and every tier declined, so no single tier
-    /// owns the decline.
+    /// The resolver exhausted the search without choosing a declaration.
     WholeWalk,
 }
 
 impl ContributorKind {
-    /// Every variant — see [`DeclineCause::ALL`] for why a census needs this
-    /// rather than the tiers it happened to observe.
+    /// All stages of the search, including ones that may have zero counts in a
+    /// given run.
     pub const ALL: &'static [ContributorKind] = &[
         ContributorKind::PreWalk,
         ContributorKind::ExplicitOpen,
@@ -3696,8 +3532,7 @@ impl ContributorKind {
         ContributorKind::WholeWalk,
     ];
 
-    /// A stable snake-case label, for a census key that must mean the same
-    /// thing in every run of a series.
+    /// A stable snake_case name for comparing counts across runs.
     pub fn label(self) -> &'static str {
         match self {
             ContributorKind::PreWalk => "pre_walk",
@@ -3710,13 +3545,13 @@ impl ContributorKind {
     }
 }
 
-/// One recorded decline: the guard that declined, and the ladder position it
-/// spoke from. See [`ResolvedFile::decline_site`].
+/// Why the resolver stopped and where it was looking at the time. See
+/// [`ResolvedFile::decline_site`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclineSite {
-    /// Which guard declined.
+    /// The reason the resolver couldn't choose a declaration.
     pub cause: DeclineCause,
-    /// Where in the precedence ladder it spoke from.
+    /// The stage of the lookup at which this happened.
     pub tier: ContributorKind,
 }
 
@@ -3731,103 +3566,43 @@ impl DeclineSite {
     }
 }
 
-/// The ways an `open` declaration **perturbs later name resolution** — the "why
-/// a later name deferred" fact the [`ResolutionTrace`] exposes. Named for its
-/// main constituents, the opacity flags, but it also carries the generation
-/// barrier (see [`staled_earlier`](Self::staled_earlier)).
+/// How one `open` changed name lookup. For example, `open System` lets the
+/// resolver try `System.Console` when it sees `Console`.
 ///
-/// Each of the first three is a walk-state boolean the use-site resolvers
-/// consult (see the field docs on the private `Resolver`); the fourth is the
-/// `open_generation` bump. An open that triggers none is fully modelled — it
-/// perturbs nothing. One that triggers any defers a category of later names
-/// while it is in scope:
+/// The first three flags record when the resolver first loses information in a
+/// block. If two declarations both introduce unknown names, only the first may
+/// set a flag. Removing it needn't restore the missing answers.
 ///
-/// - [`opaque_value`](Self::opaque_value) — bare-name lookup skips every
-///   *opened* entry (the open could shadow a modelled name with an
-///   unenumerable value);
-/// - [`opaque_dotted`](Self::opaque_dotted) — dotted-path *heads* defer (the
-///   open's submodules / nested types are unmodelled, so a head through it
-///   could be project- or assembly-rooted);
-/// - [`unmodelled`](Self::unmodelled) — *qualified* paths defer (an `open
-///   type`, or a plain `open` of an assembly module / class, whose nested
-///   types we cannot enumerate);
-/// - [`staled_earlier`](Self::staled_earlier) — the open raised the
-///   generation barrier, staling every earlier opened name *and local binding*,
-///   so a later dotted head through a staled entry defers even when none of the
-///   three flags is set;
-/// - [`imported_deferred`](Self::imported_deferred) — the open imported a name
-///   that is *itself* `Deferred` (a cross-assembly duplicate, say), so a use of
-///   that name defers with the open as its source — even though the open
-///   modeled its import fully (no flag, no barrier).
-/// - [`added_reading`](Self::added_reading) — the open contributed a namespace
-///   **reading** / shortening prefix, a new qualified-path precedence entry.
-///   Unlike the five above this is not a deferral mechanism in itself — a
-///   reading usually *resolves* a name — but it re-orders qualified-path
-///   precedence: a later dotted head can root at *this* reading in preference to
-///   a lower open's, and if this reading owns the path with an *uncertain*
-///   member (`open Low; open High; M.Mangled`, where `High.M.Mangled` is
-///   undecidable) the head defers where deleting this open would let the lower
-///   reading resolve. It fires far more broadly than the deferral flags (nearly
-///   every meaningful namespace/module open adds a reading), so it marks the open
-///   a *candidate* whose precedence a reader must correlate against the token —
-///   never a proven cause. This is the reason `perturbs_resolution` means
-///   "candidate", not "culprit".
-///
-/// **Attribution is by transition.** The three flags are monotone within a
-/// top-level block (set true, never cleared until the block ends), so this
-/// records the ones this open *flipped false→true* — a later open that would
-/// independently set an already-set flag records `false` for it (the category
-/// was already poisoned), so unblocking a name can need more than one deletion.
-/// The generation is *not* monotone-saturating (it bumps on every barrier), so
-/// `staled_earlier` fires for each open that raises one.
-///
-/// **Scope of the claim.** These are the *per-open* deferral mechanisms the
-/// trace models — each is a property of the open itself. It does *not* enumerate
-/// every deferral cause, and in particular cannot model the **per-token** ones,
-/// which depend on the *use site*, not on any one open: an attribute whose
-/// in-file type precedes a later open (every open advances the open frontier —
-/// `latest_open_pos`), a member/qualified tail pending inference, or
-/// pattern-position case suppression (`pattern_suppressed_case_ids`). So an open
-/// with every field `false` is not *proof* it perturbs nothing — only that it
-/// triggered none of the modeled per-open mechanisms; a caller must not label it
-/// harmless.
+/// These flags describe the declaration. They can't tell you why a particular
+/// reference was deferred. Some decisions also depend on the position or type
+/// of the reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct OpenOpacity {
-    /// Set `opaque_value_open` — bare-name resolution skips opened entries.
+    /// The resolver can no longer rely on imported values when looking up a
+    /// name without a qualifier.
     pub opaque_value: bool,
-    /// Set `dotted_opacity` — dotted-path heads defer.
+    /// The resolver must now defer the first name in a dotted path when it
+    /// could have been shadowed.
     pub opaque_dotted: bool,
-    /// Set `unmodelled_open_active` — qualified paths defer.
+    /// This `open` may change how a qualified path is interpreted in a way the
+    /// resolver can't predict.
     pub unmodelled: bool,
-    /// Raised the `open_generation` barrier — stales earlier opened names and
-    /// local bindings, so a later dotted head through one defers. Fires even
-    /// when the three flags stay `false` (a childless assembly module that also
-    /// names a namespace with a constructible type is one such open).
+    /// Some earlier imports or bindings can no longer be trusted because this
+    /// `open` could hide them. Each `open` with this effect sets the flag.
     pub staled_earlier: bool,
-    /// Imported a name whose resolution is itself `Deferred` — a scope entry the
-    /// open pushed that resolves to nothing definite (a cross-assembly duplicate
-    /// resolved ambiguously). The open is the *source* of that deferred name,
-    /// though it set no flag and raised no barrier.
+    /// At least one imported name already has a deferred resolution, for
+    /// example because two assemblies define it.
     pub imported_deferred: bool,
-    /// Contributed a namespace **reading** / shortening prefix — a new
-    /// qualified-path precedence entry (`self.imports` and/or
-    /// `self.open_shortening_prefixes` grew). Not a deferral mechanism itself:
-    /// a reading usually *resolves* names. But it re-orders qualified-path
-    /// precedence, so a later dotted head can root at this reading over a lower
-    /// open's, deferring when this reading owns the path with an uncertain
-    /// member. Fires for nearly every meaningful namespace/module open — a
-    /// *candidate* marker, not a proven cause.
+    /// The resolver can try an additional prefix for a qualified name. This
+    /// often helps resolve the name. It can also give an uncertain match
+    /// precedence over a known one.
     pub added_reading: bool,
 }
 
 impl OpenOpacity {
-    /// Whether this open perturbs later resolution through any modeled per-open
-    /// mechanism — an opacity flag, the generation barrier, importing a deferred
-    /// name, or adding a namespace-reading precedence entry. The candidate-culprit
-    /// predicate; `false` means "triggered none of the modeled mechanisms", not
-    /// "provably harmless" (see the type docs' scope note). Because
-    /// `added_reading` fires for nearly every meaningful namespace/module open,
-    /// `true` is decisively a *candidate*, not a culprit.
+    /// Did this `open` cause any of the changes recorded by [`OpenOpacity`]?
+    /// Use this to identify declarations worth investigating. Either result
+    /// leaves open whether this `open` affected a particular reference.
     pub fn perturbs_resolution(self) -> bool {
         self.opaque_value
             || self.opaque_dotted
@@ -3838,91 +3613,57 @@ impl OpenOpacity {
     }
 }
 
-/// One `open` declaration's contribution to a file's resolution-perturbing
-/// state — the unit of the resolution-explain [`ResolutionTrace`]. Purely
-/// diagnostic: it carries no resolution the walk consumes, only enough to point
-/// a human at an `open` that could defer a name and say how it perturbs.
+/// One explicit or implicit `open` and its effect on name lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTrace {
-    /// Source range of the whole `open …` declaration.
+    /// The range of the `open` declaration, or the namespace path in the header
+    /// for an implicit `open`.
     pub range: TextRange,
-    /// The opened path, `idText`-normalised (`["TypeEquality"]`; the type's
-    /// path for an `open type`), past a leading `global` marker, which is not
-    /// a segment (an escaped ``` ``global`` ``` is). Empty for a bare
-    /// `global`, an `open type` target that is not a plain long identifier,
-    /// or an unparsed target.
+    /// The opened path as a list of names, with identifier quotes removed. For
+    /// example, `open global.System.IO` gives `["System", "IO"]`. A quoted
+    /// `global` counts as a name.
+    ///
+    /// Empty for a bare `global`, a target that couldn't be parsed, or an `open
+    /// type` whose target isn't a simple path.
     pub path: Vec<String>,
-    /// Whether this is an `open type …` (vs a plain `open <path>`).
+    /// Whether the declaration uses `open type`.
     pub is_type: bool,
-    /// Whether this is the **implicit** open of a block's own enclosing
-    /// namespace, which every `namespace N` block performs before its first
-    /// declaration (FCS's `ImplicitlyOpenOwnNamespace`). Its
-    /// [`range`](Self::range) is then the header's namespace path. It folds
-    /// every earlier fragment of `N` — the project's own files included — so
-    /// a fragment the fold cannot enumerate perturbs every name in the block
-    /// with no `open` written anywhere.
+    /// Did a namespace block open its own namespace implicitly? For example, a
+    /// second `namespace N` block can use declarations from the first without
+    /// writing `open N`.
     pub implicit: bool,
-    /// How this open perturbs later resolution (see [`OpenOpacity`]).
+    /// Changes this declaration made to subsequent lookups.
     pub opacity: OpenOpacity,
 }
 
-/// The **resolution-explain trace** for one file: every `open` declaration in
-/// source order, each with how it perturbs later resolution ([`OpenTrace`]).
+/// The `open` declarations encountered while resolving a file.
 ///
-/// It answers "why did this name defer?" — the investigation `open
-/// TypeEquality` poisoning a bare `List.replicate` motivated. Correlate a
-/// token's [`Resolution`](ResolvedFile::resolution_at) (a
-/// `Deferred(QualifiedAccess)`, say) with the perturbing opens
-/// ([`OpenOpacity::perturbs_resolution`]); which one — if any — actually gated
-/// this token is left to the reader, since the trace carries neither the head/
-/// tail distinction nor per-token block scope.
-///
-/// Always computed (opens per file are few); read through
-/// [`ResolvedFile::resolution_trace`]. Deterministic from source — two parses
-/// of the same text trace identically — so it does not perturb the
-/// `incremental ≡ batch` fold differential.
+/// For example, if `List.replicate` was deferred, inspect the earlier
+/// declarations for one that could have introduced another `List`. Check which
+/// declarations are in scope at the reference. The trace includes nested
+/// modules and doesn't link individual references to the opens that affected
+/// them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolutionTrace {
-    /// Every `open` in the file, in source order (all top-level blocks and
-    /// nested modules; correlate to a token by comparing [`OpenTrace::range`]).
+    /// Explicit and implicit opens in source order, across all blocks and
+    /// nested modules.
     pub opens: Vec<OpenTrace>,
 }
 
-/// The **constructor-case kind** of an [`ExportedItem`] — which flavour of
-/// constructor case it is (all of them also live in the constructor/pattern
-/// namespace). `None` on an item's `case` field is an ordinary `let` value.
-/// Each variant is set by exactly one producer call site, which already knows
-/// the kind (`docs/export-decl-model-plan.md` Stage 1):
-///
-/// - [`Union`](Self::Union) — a union case; `require_qualified` is `true` for a
-///   `[<RequireQualifiedAccess>]` union (reachable only as `Type.Case`), `false`
-///   for a plain union case (also bare-/`Mod.Case`-reachable);
-/// - [`Enum`](Self::Enum) — an `enum` case (always require-qualified);
-/// - [`Exception`](Self::Exception) — an `exception E of …` constructor.
-///
-/// Stage 1 stores the kind but does not yet read it (the boolean
-/// `ExportedItem::is_case` still drives every cross-file index); the
-/// kind-sensitive commits it unlocks land in Stage 3.
+/// What kind of constructor [`ExportedItem::case_kind`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseKind {
-    /// A union case. `require_qualified` mirrors the union's
-    /// `[<RequireQualifiedAccess>]` attribute — `true` when the case is reachable
-    /// only as `Type.Case`, `false` for a plain (also bare-reachable) union case.
+    /// A union case. When `require_qualified` is true, use `Type.Case` because
+    /// the union has `[<RequireQualifiedAccess>]`.
     Union { require_qualified: bool },
-    /// An `enum` case (`type Color = Red = 0 | …`), always require-qualified.
+    /// An enum case, such as `Color.Red`. Always requires a qualifier.
     Enum,
-    /// An `exception E of …` constructor.
+    /// An exception constructor, such as `E` in `exception E of string`.
     Exception,
 }
 
-/// Where an [`ExportedItem`]'s defining binder lives. Almost always the
-/// declaring file's own arena ([`Self::Own`]); the one exception is a
-/// signature-derived export (`docs/fsi-signature-restriction-plan.md`
-/// Stage 2), whose [`ItemId`] range, provenance, and Compile slot belong to
-/// the paired **implementation** while its def — the go-to-definition target
-/// — is an ident in the **`.fsi`** ([`Self::Sig`]). [`ResolvedProject::item_def`]
-/// follows the redirect; the same-file readers ([`ResolvedFile::resolved_def`]
-/// et al.) treat a redirected def as cross-file and decline.
+/// Where to find an export's definition. An implementation owns its [`ItemId`]
+/// even when the definition used for navigation is in its signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportDef {
     /// A binder in the declaring file's own arena.
@@ -3932,7 +3673,7 @@ pub enum ExportDef {
     Sig { file: usize, def: DefId },
 }
 
-/// A top-level binding a file contributes to files later in Compile order.
+/// A top-level binding this file makes available to later files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedItem {
     /// The exported name, with backticks stripped (`idText` semantics).
@@ -4055,27 +3796,28 @@ impl CaseAttributes {
 }
 
 impl ExportedItem {
-    /// The exported name (`idText`-normalised: surrounding double-backticks
-    /// removed). `env` must be the env the export was resolved against.
+    /// The name without surrounding double backticks. Use the same `env` you
+    /// passed to name resolution.
     pub fn name<'e>(&self, env: &'e AssemblyEnv) -> &'e str {
         self.name.text(env.names())
     }
 
-    /// The module-qualified cross-file path, if any (see the field docs).
-    /// `env` must be the env the export was resolved against.
+    /// The path to this export from another file, such as `["Shared",
+    /// "price"]`. Returns `None` if the resolver doesn't know a qualified path,
+    /// for example in an anonymous module. Use the environment you passed to
+    /// name resolution.
     pub fn qualified_path(&self, env: &AssemblyEnv) -> Option<Vec<String>> {
         self.qualified.as_ref().map(|path| path.spell(env.names()))
     }
 
-    /// This binding's project-global [`ItemId`].
+    /// The ID of this binding within the project.
     pub fn id(&self) -> ItemId {
         self.id
     }
 
-    /// The defining binder in the declaring file's **own** arena, or `None`
-    /// for a signature-derived export whose def lives in the paired `.fsi`
-    /// (reach it through [`ResolvedProject::item_def`], which follows the
-    /// cross-file redirect).
+    /// The definition in the exporting file, or `None` if the definition lives
+    /// in a paired signature. Use [`ResolvedProject::item_def`] to follow the
+    /// item into the signature.
     pub fn def(&self) -> Option<DefId> {
         match self.def {
             ExportDef::Own(d) => Some(d),
@@ -4091,10 +3833,8 @@ impl ExportedItem {
         self.case.is_some()
     }
 
-    /// The [`CaseKind`] this export carries, or `None` for an ordinary value
-    /// (see the `case` field). Exposes the stored kind so it can be observed;
-    /// there is no runtime consumer in Stage 1 of `docs/export-decl-model-plan.md`
-    /// (the kind-sensitive commits land in Stage 3).
+    /// The kind of constructor this item exports, or `None` for an ordinary
+    /// value.
     pub fn case_kind(&self) -> Option<CaseKind> {
         self.case
     }
@@ -4112,35 +3852,33 @@ impl ExportedItems {
         self.items.iter()
     }
 
+    /// Number of top-level bindings the file exports.
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    /// Whether the file exports no top-level bindings.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 }
 
-/// A part of a file whose binders the walk knows of without walking: it resolves
-/// no use there that such a binder could capture.
+/// A region where the resolver skips bindings. It leaves references that could
+/// refer to these bindings unresolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpaqueRegion {
-    /// The whole file: a signature file, where the walk resolves nothing.
+    /// The entire file, as for a signature file.
     WholeFile,
-    /// A range in which the walk resolves no name a binder there could
-    /// capture: a member of a type augmentation or an exception, which it does
-    /// not enter, or an attribute's argument. (An attribute's own name, a type
-    /// use, is resolved wherever it is, except in a declaration FCS drops
-    /// directly in a namespace, which the walk does not enter at all.)
+    /// A span the resolver skipped, such as an attribute argument. The resolver
+    /// can still look up the attribute's own name.
     Range(TextRange),
 }
 
-/// A field of an in-file record that FCS's record-label table names for a
-/// label on a receiver of unknown type
-/// ([`ResolvedFile::field_label_on_unknown_receiver`]).
+/// A record field declared in this file that F# can select before it knows the
+/// receiver's type. See [`ResolvedFile::field_label_on_unknown_receiver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldLabel {
-    /// The record's `type` binder.
+    /// The definition of the record type.
     pub record: DefId,
     /// The record's number of type parameters.
     pub arity: usize,
@@ -4156,11 +3894,9 @@ pub(super) struct FieldLabelEntry {
     pub(super) label: FieldLabel,
 }
 
-/// What later files may read of one file: everything the Compile-order
-/// fold's per-file transition and the cross-file reads
-/// ([`ResolvedProject::item_def`]) take, and nothing else (`docs/resolve-what-a-request-reads-plan.md`, D1). Its contents are
-/// whatever those compile against: a field a later file reads belongs here,
-/// and one only the file's own requests read belongs on [`ResolvedFile`].
+/// The information from one file that later files may need, such as the
+/// definitions behind its exports. See [`ResolvedFile`] for uses and local
+/// bindings within the file itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSurface {
     /// The file's declaration defs
@@ -4242,10 +3978,8 @@ impl FileSurface {
         self.defs.get(id)
     }
 
-    /// The extension-member names this file may declare: what its tree
-    /// declares (read off its syntax by `resolve::extension_names`), and, if
-    /// the parser recovered from it, every name its damaged text spells
-    /// (`resolve::extension_names::damage`).
+    /// Names of extension members this file may declare. Includes names in
+    /// damaged syntax that the parser may have skipped.
     pub fn extension_names(&self) -> ExtensionNames {
         let mut names = self.extension_names.clone();
         if let Some(damage) = &self.damage {
@@ -4683,16 +4417,10 @@ impl FoldField {
     }
 }
 
-/// The result of resolving a single file: the definition arena, a map from each
-/// name-use range to its [`Resolution`], and the items the file exports.
-///
-/// [`PartialEq`] is by *value* — two `ResolvedFile`s are equal when their whole
-/// modelled content matches (the resolutions map, binder arena, exports, every
-/// threaded field, and diagnostics), independent of the source-tree instance
-/// they were resolved from. This is what lets the incremental fold be
-/// differentially tested against the cold fold (`incremental ≡ batch`): two
-/// independent parses of the same text resolve to *equal* files even though
-/// their syntax nodes differ by identity.
+/// Name resolution results for one F# file. Use [`Self::resolution_at`] to look
+/// up an occurrence, or [`Self::committed_resolution_at`] to include
+/// attributes. For a reference to another file, follow the result with
+/// [`ResolvedProject::item_def`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedFile {
     /// The file's local defs ([`DefSpace::Local`]):
@@ -4916,7 +4644,8 @@ impl ResolvedFile {
         }
     }
 
-    /// What this file contributes to later files.
+    /// What later files can see of this file, without its local bindings or
+    /// uses.
     pub fn surface(&self) -> &FileSurface {
         &self.surface
     }
@@ -4985,66 +4714,33 @@ impl ResolvedFile {
         }
     }
 
-    /// The resolution recorded at `range`, if any occurrence was resolved
-    /// there. A binder's own defining range resolves to itself, so this answers
-    /// go-to-definition for both references and definitions.
+    /// Look up an ordinary name at its exact source range. A definition points
+    /// to itself. A reference may return [`Resolution::Deferred`], and `None`
+    /// means there's no entry at this range.
+    ///
+    /// Use [`Self::committed_resolution_at`] to include attribute names.
     pub fn resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.resolutions.get(&range).copied()
     }
 
-    /// The file's resolution-explain trace — every `open` with how it perturbs
-    /// later resolution (see [`ResolutionTrace`]). Pair it with
-    /// [`Self::resolution_at`] to investigate *why* a name deferred: a
-    /// `Deferred(QualifiedAccess)` head and an [`OpenTrace`] whose
-    /// [`opacity`](OpenTrace::opacity)
-    /// [`perturbs_resolution()`](OpenOpacity::perturbs_resolution) are the
-    /// candidate correlation (which open — if any — gated it is for the caller
-    /// to judge; see [`ResolutionTrace`]).
+    /// Show which `open` declarations the resolver encountered and where it
+    /// couldn't list the names they add. To find out why a particular reference
+    /// was deferred, try [`Self::decline_site`].
     pub fn resolution_trace(&self) -> &ResolutionTrace {
         &self.resolution_trace
     }
 
-    /// Which guard declined the occurrence at `range`, and the ladder tier it
-    /// spoke from — the per-token complement of [`Self::resolution_trace`]'s
-    /// per-open view, which can say only that *some* open in the file perturbs
-    /// resolution and leaves the correlation to the caller.
+    /// Which rule prevented the resolver from choosing a declaration at
+    /// `range`?
     ///
-    /// **A site is a claim; its absence is not.** When one is present it names
-    /// the guard that declined, and that is what a consumer may rely on.
-    /// Absence means only that the census did not attribute this occurrence —
-    /// which covers three quite different things: it resolved, nothing in the
-    /// model resolves *or shadows* it, or it declined for a reason no guard on
-    /// the attributed paths accounts for.
+    /// For `A.B.x`, pass the range of the whole path. The resolver records a
+    /// reason once for the path, even if it defers each segment separately.
     ///
-    /// The scope is deliberate rather than provisional. The census exists to
-    /// price changes to the referenced-assembly precedence ladder, so it
-    /// attributes what that ladder and its pre-walk gates do — every branch of
-    /// `decide_type_path`, the value/member walk, the attribute candidates, the
-    /// `Type.Case` pattern walk, and the incomplete-projection seal — and the
-    /// guards a **bare** name meets in scope: an opened entry an opaque `open`
-    /// withdrew, one a later open's generation barrier staled, one an `open`
-    /// put in scope already declining (an assembly union case, an overload
-    /// set, an undecidable fold), and a name an implicitly opened assembly
-    /// surface supplies that sema folds no entry for. It does **not**
-    /// attribute a bare name nothing binds at all: an opaque `open` being live
-    /// is not evidence that it is why *this* name found nothing, and
-    /// attributing it would inflate every count with declines no ladder change
-    /// can move.
-    ///
-    /// A decline of a dotted path answers at **one** range: the whole written
-    /// path, which is what FCS's `rangeOfLid` names it by. No individual
-    /// segment does, not even the head — every segment of a dotted path defers
-    /// on its own account whatever the guard did, so answering there would
-    /// price a guard by the path's length.
-    ///
-    /// A consumer counting declines should therefore carry an explicit
-    /// *unattributed* bucket rather than treating absence as zero. What the
-    /// type system does enforce is the other direction: [`DeclineCause`] is
-    /// total over the decline sites that do report, so a new branch on an
-    /// attributed path cannot compile without naming its cause.
-    ///
-    /// Purely diagnostic: nothing in the resolver reads a site back, and the
-    /// [`Resolution`] at `range` is what it would be were no census kept.
+    /// `None` means there's no recorded reason. A name may have resolved, have
+    /// no candidate, or have been deferred by a rule that doesn't report a
+    /// reason. For example, an `open` whose contents are unknown doesn't by
+    /// itself explain a missing name. Count deferred occurrences without a
+    /// reason separately.
     pub fn decline_site(&self, range: TextRange) -> Option<DeclineSite> {
         self.decline_sites.get(&range).copied()
     }
@@ -5054,56 +4750,40 @@ impl ResolvedFile {
         &self.recovery
     }
 
-    /// Every recorded decline, in arbitrary order — for a census that counts
-    /// causes over a whole file or corpus rather than asking about one range.
+    /// Visit each recorded reason and the range it applies to, in arbitrary
+    /// order. See [`Self::decline_site`] for which occurrences have a reason.
     pub fn decline_sites(&self) -> impl Iterator<Item = (TextRange, DeclineSite)> + '_ {
         self.decline_sites.iter().map(|(&r, &s)| (r, s))
     }
 
-    /// Every answer this file **commits** at `range`, whichever map holds it.
+    /// Look up an ordinary name or an attribute name at `range`. For example,
+    /// this includes the type chosen for `Obsolete` in `[<Obsolete>]`.
     ///
-    /// Name resolution records into two range-keyed maps — ordinary occurrences
-    /// and attribute types, which answer FCS's suffix-first candidate walk and
-    /// so are kept apart. Both are served to users: the LSP navigates an
-    /// attribute name through the second one exactly as it navigates any other
-    /// name. A differential asking what this file claims must therefore read
-    /// **this**, not [`Self::resolution_at`]: reading one map alone reports a
-    /// committed answer as silence, which is how a wrong answer goes
-    /// uncompared. The maps answer at disjoint ranges (asserted in `finish`), so
-    /// the union is unambiguous.
-    ///
-    /// Not exhaustive over the *crate*: member resolutions are produced by
-    /// inference over a separate value (`Inferred::member_resolutions`) and are
-    /// not reachable from a `ResolvedFile`.
+    /// The result can still be [`Resolution::Deferred`]. For a member that
+    /// needs the type of its receiver, also check
+    /// [`crate::InferredFile::member_resolution_at`] after inference.
     pub fn committed_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.resolution_at(range)
             .or_else(|| self.attribute_resolution_at(range))
     }
 
-    /// The type the attribute written at `range` resolved to, if the resolver
-    /// made any claim there (see [`Self::attribute_resolutions`]).
-    ///
-    /// Answers only the attribute map; a caller asking what the file commits
-    /// anywhere wants [`Self::committed_resolution_at`].
+    /// Look up just the attribute name at `range`. Use the range of the written
+    /// name, excluding the brackets and arguments.
     pub fn attribute_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.attribute_resolutions.get(&range).copied()
     }
 
-    /// The record field FCS resolves the label written at `label` to **when
-    /// the receiver's type is not known at the access**: a type variable, so
-    /// FCS's member lookup on it finds nothing and it looks the label up in
-    /// its record-label table, the latest declaration of the label winning
-    /// (`ResolveExprDotLongIdent`, NameResolution.fs). `None` declines: the
-    /// table's winner is not one the walk can name, something FCS consults
-    /// before the table — an extension member of the label's name — may be in
-    /// scope, or the file's recovery reading does not show it parsed cleanly
-    /// up to the label (a recovered declaration's labels are FCS's to keep or
-    /// drop).
+    /// Which record field would F# choose if the receiver's type were still
+    /// unknown at this access?
     ///
-    /// The answer is conditional: on a receiver whose type FCS knows, FCS
-    /// looks the label up in that type instead, and this says nothing. Only
-    /// a caller that knows the receiver is still a variable at the access may
-    /// read it, as inference does.
+    /// For example, in `fun x -> x.Height`, pass the range of `Height` if `x`
+    /// is still a type variable. F# looks for the most recently declared record
+    /// label of that name. Once the type of `x` is known, F# looks in that type
+    /// instead and this answer doesn't apply.
+    ///
+    /// Returns `None` if the field is uncertain. An extension member could take
+    /// precedence, for example, or a syntax error may have changed which fields
+    /// are in scope.
     pub fn field_label_on_unknown_receiver(
         &self,
         label: TextRange,
@@ -5133,21 +4813,21 @@ impl ResolvedFile {
         .then_some(entry.label)
     }
 
-    /// The full written-attribute-range→[`Resolution`] map (EX-3 §2(d)).
+    /// Attribute names by their written ranges. F# can bind `[<Foo>]` to
+    /// `FooAttribute`, so these lookups are separate from
+    /// [`Self::resolutions`].
     pub fn attribute_resolutions(&self) -> &HashMap<TextRange, Resolution> {
         &self.attribute_resolutions
     }
 
-    /// The extension-member names this file may declare: what its tree
-    /// declares (read off its syntax by `resolve::extension_names`), and, if
-    /// the parser recovered from it, every name its damaged text spells
-    /// (`resolve::extension_names::damage`).
+    /// Names of extension members this file might declare. Includes names in
+    /// damaged syntax that the parser may have skipped.
     pub fn extension_names(&self) -> ExtensionNames {
         self.surface.extension_names()
     }
 
-    /// The union of [`Self::extension_names`] over every preceding
-    /// Compile-order file (empty for a single-file caller).
+    /// Names of extension members that earlier files might declare. Empty when
+    /// analysing a single file in isolation.
     pub fn preceding_extension_names(&self) -> &ExtensionNames {
         &self.preceding_extension_names
     }
@@ -5171,21 +4851,13 @@ impl ResolvedFile {
         })
     }
 
-    /// Whether the attribute written at `range` (its name's range, the
-    /// [`Self::attribute_resolutions`] key) may denote a type `is_target`
-    /// picks out:
+    /// Could the attribute at this name's range refer to an assembly type
+    /// matching `is_target`?
     ///
-    /// - a [`Resolution::Deferred`] verdict may be anything;
-    /// - a committed [`Resolution::Entity`] is the target exactly when
-    ///   `is_target` says so, while an **abbreviation** may alias it (FCS
-    ///   strips it before matching);
-    /// - a committed [`Resolution::Local`] is its own tycon when the in-file
-    ///   declaration is a concrete type, and may be anything when it is an
-    ///   **abbreviation** (the resolver does not chase in-file targets);
-    /// - no record at all means both candidates missed everywhere with no
-    ///   shadow possible: FCS errors and binds nothing.
-    ///
-    /// `is_target` is only ever asked about a concrete type.
+    /// A deferred lookup or a possible type abbreviation counts as a match.
+    /// Only concrete assembly types are passed to `is_target`. A concrete type
+    /// declared in this file or a missing entry in
+    /// [`Self::attribute_resolutions`] gives `false`.
     pub fn attribute_may_be(
         &self,
         range: TextRange,
@@ -5205,29 +4877,24 @@ impl ResolvedFile {
         }
     }
 
-    /// The full range→[`Resolution`] map.
+    /// Ordinary name occurrences by range, including definitions and deferred
+    /// references. Attribute names have their own
+    /// [map](Self::attribute_resolutions).
     pub fn resolutions(&self) -> &HashMap<TextRange, Resolution> {
         &self.resolutions
     }
 
-    /// Whether the occurrence at `range` is an **or-pattern alias**: a later
-    /// alternative's spelling of a name the first alternative binds (the second
-    /// `v` in `A v | B v`).
+    /// Is this a later alternative binding the same name as the first one in an
+    /// or-pattern?
     ///
-    /// F# gives an or-pattern one binding per name, so such an occurrence
-    /// resolves to the first alternative's binder — [`Self::resolution_at`]
-    /// returns exactly what it would for any other use of it. What this answers
-    /// is the thing the resolution alone cannot: the occurrence is in *binding*
-    /// position, so an oracle need not report it as a use. FCS does for an
-    /// ordinary name and does not for one starting with `_`, so a differential
-    /// must read the two the same way — as our claim about a binder, which the
-    /// oracle is free to stay silent about.
+    /// In `A v | B v`, the second `v` resolves to the first. It's still a
+    /// binding occurrence, so the F# compiler can omit it from the list of
+    /// uses, particularly for names starting with `_`.
     pub fn is_or_pattern_alias(&self, range: TextRange) -> bool {
         self.or_pattern_aliases.contains(&range)
     }
 
-    /// The binder a [`DefId`] names: a declaration def from the surface, a
-    /// local def from the file's own.
+    /// Look up a definition by its ID. Use only IDs from this file.
     pub fn def(&self, id: DefId) -> &Def {
         match id.space() {
             DefSpace::Declaration => &self.surface.defs[id],
@@ -5235,13 +4902,11 @@ impl ResolvedFile {
         }
     }
 
-    /// Whether the walk declines every use spelled `name`, wherever it is: the
-    /// spelling of a binding FCS synthesizes (`_arg1` for a parameter that is
-    /// not a plain name, `doval@24`), which no walk models, so a binder of that
-    /// name needs no def or scope entry of its own to be declined.
+    /// Does the resolver skip every use of `name` because the compiler can
+    /// generate a binding with this spelling, such as `_arg1`?
     ///
-    /// `name` is FCS's display name, which quotes an identifier that needs it
-    /// (``` ``doval@24`` ```); the quotes are not part of the name.
+    /// Accepts the F# compiler's display name, including double backticks
+    /// around identifiers that require them.
     pub fn declines_everywhere(name: &str) -> bool {
         let name = name
             .strip_prefix("``")
@@ -5250,19 +4915,19 @@ impl ResolvedFile {
         super::lookup::is_synthesized_name(name)
     }
 
-    /// The binders the walk knows are there but declines rather than interns —
-    /// see the field's documentation.
+    /// Ranges where the resolver recognised a binding but couldn't give it a
+    /// definition.
     pub fn opaque_binders(&self) -> &HashSet<TextRange> {
         &self.opaque_binders
     }
 
-    /// The parts of the file the walk does not walk, so knows every binder in
-    /// them declines.
+    /// Parts of the file that the resolver skipped. It reports no bindings in
+    /// these regions.
     pub fn opaque_regions(&self) -> &[OpaqueRegion] {
         &self.opaque_regions
     }
 
-    /// Whether `range` is in a part of the file the walk does not walk.
+    /// Does a region the resolver skipped contain all of `range`?
     pub fn in_opaque_region(&self, range: TextRange) -> bool {
         self.opaque_regions.iter().any(|region| match region {
             OpaqueRegion::WholeFile => true,
@@ -5270,8 +4935,8 @@ impl ResolvedFile {
         })
     }
 
-    /// Every binder the walk interned: the declarations, then the locals, each
-    /// in interning order.
+    /// Visit definitions in the order the resolver recorded them, declarations
+    /// first and local bindings second.
     pub fn defs(&self) -> impl Iterator<Item = &Def> + '_ {
         self.surface.defs.iter().chain(self.local_defs.iter())
     }
@@ -5288,23 +4953,20 @@ impl ResolvedFile {
         &self.surface.exports
     }
 
-    /// The always-sound semantic diagnostics found in this file (today only
-    /// `use rec`; see [`SemaDiagnostic`]), in source order.
+    /// Semantic errors this resolver can establish, in source order. An empty
+    /// slice doesn't mean that F# accepts the file.
     pub fn diagnostics(&self) -> &[SemaDiagnostic] {
         &self.diagnostics
     }
 
-    /// The **assembly** namespace paths this file's explicit `open <namespace>`
-    /// clauses bring into scope (EX-2 — see the field
-    /// [`Self::open_extension_namespaces`]). The overload engine's
-    /// extension-absence gate folds these into its in-scope namespace set.
+    /// Namespaces in referenced assemblies that explicit `open` declarations
+    /// bring into scope for extension lookup.
     pub fn open_extension_namespaces(&self) -> &[Vec<String>] {
         &self.open_extension_namespaces
     }
 
-    /// Whether some `open` in this file brings an extension surface the
-    /// resolver does not enumerate, or may (an `open` in text the parser
-    /// recovered from); the gate then declines every call.
+    /// Could an `open` introduce extension members the resolver can't list?
+    /// This includes an `open` in text the parser couldn't parse cleanly.
     pub fn opens_unenumerated(&self) -> bool {
         self.unknowables.contains(Unknowable::UnenumeratedSurface) || self.damaged_open()
     }
@@ -5316,25 +4978,22 @@ impl ResolvedFile {
         self.surface.damage.as_ref().is_some_and(|d| d.opens)
     }
 
-    /// The file's declared project **namespace** paths, each with its ancestor
-    /// prefixes (`namespace A.B` ⇒ `["A"]`, `["A", "B"]`). The OV-6 extension gate
-    /// folds these: F# treats a file's enclosing namespace as an extension-method
-    /// scope with no explicit `open`, so a referenced assembly's extension in that
-    /// namespace is in scope here.
+    /// Namespaces declared in this file, including their prefixes. For example,
+    /// `namespace A.B` contributes both `A` and `A.B`. Extension methods in
+    /// these namespaces can be in scope without an explicit `open`.
     pub fn namespace_paths(&self) -> &[Vec<String>] {
         &self.namespace_paths
     }
 
-    /// The project-global base of this file's items — the [`ItemId`] of its
-    /// first export. See [`Self::item_base`].
+    /// The starting number reserved for this file's [item IDs](ItemId) in
+    /// compilation order.
     pub fn item_base(&self) -> u32 {
         self.surface.item_base
     }
 
-    /// The in-file [`Def`] a resolution points at, if it points at a local or
-    /// an item **of this file**. A cross-file [`Resolution::Item`] (handle
-    /// outside this file's range), `Deferred`, and `Unresolved` return `None`;
-    /// reach a cross-file item through [`ResolvedProject::item_def`].
+    /// Find the definition in this file for `res`. Returns `None` for
+    /// definitions elsewhere, including exports declared in a paired signature.
+    /// Use [`ResolvedProject::item_def`] for those project references.
     pub fn resolved_def(&self, res: Resolution) -> Option<&Def> {
         match res {
             Resolution::Local(id) => Some(self.def(id)),
@@ -5363,14 +5022,9 @@ impl ResolvedFile {
         }
     }
 
-    /// The [`ActivePatternShape`] of the same-file active-pattern recognizer a
-    /// resolution names, if `res` is a case *use* of one. A module-level case use
-    /// resolves to [`Resolution::Item`] (Stage 3a — one identity shared with
-    /// cross-file uses), an anonymous-root / local one to [`Resolution::Local`];
-    /// both key the stored shape by the case's use-def, so an `Item` is mapped to
-    /// that def through this file's exports. `None` for any other resolution — a
-    /// non-active-pattern binder, a **cross-file** item, a referenced-assembly
-    /// entity, `Deferred`, `Unresolved`.
+    /// If `res` refers to an active pattern case declared in this file,
+    /// describe the recogniser that defines it. Returns `None` for cases
+    /// defined elsewhere.
     pub fn active_pattern_shape(&self, res: Resolution) -> Option<ActivePatternShape> {
         match res {
             Resolution::Local(id) => self.active_pattern_shape.get(&id).copied(),
@@ -5389,19 +5043,9 @@ impl ResolvedFile {
         }
     }
 
-    /// The [`SemanticClass`] of the name occurrence at `range`, or `None` when
-    /// we decline to classify it.
-    ///
-    /// We commit only where name resolution reaches a binder **of this file** (a
-    /// [`Resolution::Local`] or a same-file [`Resolution::Item`]); a cross-file
-    /// item, a referenced-assembly [`Resolution::Entity`] / [`Resolution::Member`],
-    /// a [`Resolution::Deferred`], a [`Resolution::Unresolved`], and any range
-    /// that resolved to nothing all decline. This is the same
-    /// say-nothing-when-unsure contract [`Resolution`] itself keeps: a decline
-    /// makes no claim, so the classification differential can hold every `Some`
-    /// against FCS without a decline ever counting against us. Cross-file and
-    /// cross-assembly commitments arrive with
-    /// [`ResolvedProject`]-level classification in a later stage.
+    /// Classify an occurrence by its exact range if it resolves to a definition
+    /// in this file. Use [`ResolvedProject::token_classifier`] to include
+    /// earlier files and referenced assemblies.
     pub fn classification_at(&self, range: TextRange) -> Option<SemanticClass> {
         self.class_of(self.resolution_at(range)?)
     }
@@ -5415,52 +5059,32 @@ impl ResolvedFile {
         Some(self.resolved_def(res)?.kind.semantic_class())
     }
 
-    /// A token-oriented classifier: given an **identifier token** range, the
-    /// [`SemanticClass`] of the (possibly qualified) name occurrence it belongs
-    /// to. This is the entry point a semantic-token highlighter wants, and it
-    /// differs from [`Self::classification_at`] in one way that matters: a
-    /// *qualified* reference (`Color.Red`, `C.P`) records its resolution under
-    /// the **whole dotted span** — which ends at the tail segment — while the
-    /// lexer hands one token per segment. So the tail token (`Red`, `P`) has no
-    /// exact key of its own (enum cases are require-qualified and member
-    /// definitions are not self-recorded), and an exact lookup would decline it.
+    /// Build a lookup for highlighting individual tokens. In `Color.Red` the
+    /// token `Red` can inherit the classification of the whole path. `Color`
+    /// keeps its own classification.
     ///
-    /// The classifier keys each committed occurrence by its **end** offset,
-    /// taking the widest (smallest-start) occurrence ending there — the full
-    /// path a tail token closes. A qualifier head (`Color` in `Color.Red`) keeps
-    /// its own occurrence, which ends at that segment. The index is built once
-    /// (O(n) in the occurrence count); each query is O(1), so classifying a whole
-    /// file's tokens stays linear rather than rescanning the map per token. Only
-    /// occurrences we classify — an in-file binder, the same commit gate as
-    /// [`Self::classification_at`] — enter it; a cross-file / referenced-assembly
-    /// tail still declines, exactly as an exact lookup would.
+    /// Build this once per file, then pass it each token's [F#
+    /// range](crate::FcsRange::fcs_range). Like [`Self::classification_at`], it
+    /// only classifies references to definitions in this file.
     pub fn token_classifier(&self) -> impl Fn(TextRange) -> Option<SemanticClass> + use<> {
+        // A dotted path and its final token have the same end offset.
+        // Index the widest classified occurrence ending there once so
+        // each token lookup can reuse it.
         end_index_classifier(build_end_index(self.resolutions(), |res| {
             self.class_of(res)
         }))
     }
 
-    /// The [`DefId`] a resolution points at, if it names a local or an item
-    /// **of this file** — the [`ResolvedFile::resolved_def`] companion that returns the
-    /// identity rather than the [`Def`]. Used by inference to key a binder's
-    /// inference variable by a stable handle so a value *use* can be unified
-    /// with its binding. Same in-file restriction: a cross-file
-    /// [`Resolution::Item`], `Entity`, `Member`, `Deferred`, and `Unresolved`
-    /// return `None`.
-    /// Whether the item handle `id` is one of **this file's** exports — its
-    /// own top-level binding, whatever arena its def lives in (a
-    /// signature-derived export's def is in the paired `.fsi`, but the handle
-    /// is still this file's).
+    /// Does this file export `id`? An implementation owns the item even when
+    /// its paired signature supplies the definition.
     pub fn owns_item(&self, id: ItemId) -> bool {
         id.index()
             .checked_sub(self.surface.item_base as usize)
             .is_some_and(|local| local < self.surface.exports.items.len())
     }
 
-    /// The position of the type definition `def` among the types this file
-    /// declares for later files — the `index` a later file's
-    /// [`Resolution::EarlierFileType`] names it by — or `None` when `def` is
-    /// not a type the walk placed.
+    /// If `def` identifies a type recorded for later files, return its `index`
+    /// in [`Resolution::EarlierFileType`].
     pub fn placed_type_index(&self, def: DefId) -> Option<u32> {
         let index = *self
             .placed_type_of_def
@@ -5477,6 +5101,8 @@ impl ResolvedFile {
         self.surface.placed_types.iter().map(|t| t.def)
     }
 
+    /// Return the ID of the definition [`Self::resolved_def`] would find in
+    /// this file.
     pub fn resolved_def_id(&self, res: Resolution) -> Option<DefId> {
         match res {
             Resolution::Local(id) => Some(id),
@@ -5496,17 +5122,8 @@ impl ResolvedFile {
     }
 }
 
-/// The result of resolving a whole project: the per-file [`ResolvedFile`]s in
-/// Compile order. Routes a project-global [`Resolution::Item`] to its declaring
-/// file, which a single [`ResolvedFile`] cannot do for cross-file handles.
-///
-/// Each file is held behind an [`Arc`] so the incremental fold
-/// ([`resolve_project_incremental`](super::resolve_project_incremental)) can
-/// reuse an unchanged file's whole result with a refcount bump instead of a deep
-/// clone of its resolution map, binder arena, and exports — the reuse must be
-/// O(1) per file, or a keystroke would still pay O(project) to *copy* what it
-/// avoided re-resolving. Equality is still by value ([`Arc`] delegates to the
-/// pointee), so the `incremental ≡ batch` differential compares content.
+/// Name resolution results in F# compilation order. Use [`Self::file`] to look
+/// up a reference, then [`Self::item_def`] to follow it into another file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProject {
     pub(super) files: Vec<Arc<ResolvedFile>>,
@@ -5565,50 +5182,52 @@ impl ResolvedProject {
         }
     }
 
-    /// The resolved files, in Compile order. Each is [`Arc`]-shared so a reused
-    /// file (an incremental fold's unchanged file) is the *same* allocation as in
-    /// the previous fold — [`Arc::ptr_eq`] against a prior result detects reuse.
+    /// Files in compilation order. Use [`Arc::ptr_eq`] with a previous result
+    /// to check which files incremental resolution reused.
     pub fn files(&self) -> &[Arc<ResolvedFile>] {
         &self.files
     }
 
-    /// The resolved file at Compile-order index `idx`.
+    /// Get the file at zero-based position `idx` in compilation order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `idx` is outside this project.
     pub fn file(&self, idx: usize) -> &ResolvedFile {
         &self.files[idx]
     }
 
+    /// Number of files in this result.
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
+    /// Whether this result contains no files.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
-    /// The declaring file's Compile-order index and the [`Def`] an item handle
-    /// names. Each file owns a contiguous [`ItemId`] range, so the owner is the
-    /// file whose range contains the handle; a signature-derived export
-    /// (`docs/fsi-signature-restriction-plan.md` Stage 2) redirects from the
-    /// range-owning implementation to the paired `.fsi`'s def — provenance =
-    /// impl, def = sig. An [`Resolution::EarlierFileType`] names its file and
-    /// def directly. Returns `None` for any other resolution or an
-    /// out-of-range handle.
+    /// Find the file index and definition for [`Resolution::Item`] or
+    /// [`Resolution::EarlierFileType`]. For an item declared by a paired `.fsi`
+    /// file, both the index and definition point to the signature.
+    ///
+    /// Returns `None` for other resolutions or an out-of-range handle. For
+    /// local bindings, use [`ResolvedFile::resolved_def`] on the file
+    /// containing the reference.
     pub fn item_def(&self, res: Resolution) -> Option<(usize, &Def)> {
         item_def_in(&self.files, res)
     }
 
-    /// project and its referenced assemblies**:
+    /// Build a lookup for highlighting tokens in the file at `file_idx`. This
+    /// includes references to earlier files and to declarations in assemblies.
+    /// Use the same `env` that you passed to name resolution.
     ///
-    /// - a *cross-file* reference — a name this file uses that an earlier
-    ///   Compile-order file defines (a [`Resolution::Item`] whose binder lives
-    ///   elsewhere) — is classified via its declaring file's binder;
-    /// - a *referenced-assembly* reference — the type a qualified path roots at
-    ///   ([`Resolution::Entity`]) or a member of it ([`Resolution::Member`]) —
-    ///   is classified against `env` ([`AssemblyEnv::entity_class`] /
-    ///   [`AssemblyEnv::member_class`]).
+    /// As with [`ResolvedFile::token_classifier`], build the lookup once and
+    /// pass it each token's [F# range](crate::FcsRange::fcs_range).
     ///
-    /// `env` must be the [`AssemblyEnv`] the project was resolved against, so the
-    /// handles its resolutions carry index into it.
+    /// # Panics
+    ///
+    /// Panics if `file_idx` is outside this project.
     pub fn token_classifier(
         &self,
         file_idx: usize,

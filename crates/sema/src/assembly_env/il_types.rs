@@ -34,32 +34,28 @@ use borzoi_assembly::{AssemblyIdentity, TypeRef};
 
 use super::{AssemblyEnv, AssemblyKey, EntityHandle};
 
-/// Where [`AssemblyEnv::il_type_definition`] lands.
+/// What [`AssemblyEnv::il_type_definition`] established about a type reference
+/// in compiled metadata. Only [`Self::Resolved`] identifies a declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IlTypeDefinition {
-    /// The definition.
+    /// The declaration named by the reference.
     Resolved(EntityHandle),
-    /// Not a named type (a primitive, an array, a type variable, …).
+    /// The reference is a primitive, array, type variable or other type without
+    /// a named definition.
     NotNamed,
-    /// No loaded DLL carries the referenced assembly's simple name, the
-    /// assembly carries no type of that name, or the reference's per-segment
-    /// arities do not line up with its name.
+    /// The assembly or type wasn't found, or the number of type parameters
+    /// recorded for each part of the name didn't match.
     NotFound,
-    /// Two loaded DLLs carry the referenced assembly's simple name (or one
-    /// carries it in another case, which a binder may match, or some
-    /// manifest qualifies the name by culture or flags, which a binder also
-    /// matches), or two types match, or a type with no suffix recorded may be
-    /// the one named: which one a consumer binds is not knowable here.
+    /// The available names don't identify a unique type. For example, two DLLs
+    /// may have the same simple name, or a manifest may also require a matching
+    /// culture.
     Ambiguous,
-    /// A DLL dropped an undecodable type in the reference's namespace, so the
-    /// type we would bind may not be the only candidate.
+    /// A type in this namespace couldn't be decoded. It could be another match.
     DroppedNearby,
-    /// A forwarder chain longer than any real facade layering.
+    /// Following type forwarders exceeded the lookup limit.
     ForwarderChainTooLong,
-    /// The one loaded DLL with the referenced assembly's simple name carries
-    /// another public-key token, or its identity was not read. Roslyn leaves
-    /// a reference across tokens unresolved — unless retargeting maps it
-    /// elsewhere, which is not modelled — so this binds nowhere certain.
+    /// The only matching DLL has a different public key token, or its identity
+    /// couldn't be read.
     IdentityMismatch,
 }
 
@@ -73,8 +69,9 @@ const FORWARDER_FUEL: usize = 8;
 type Segment<'a> = (&'a str, usize);
 
 impl AssemblyEnv {
-    /// The definition the IL type reference `ty`, written in the metadata of
-    /// the assembly `from` belongs to, binds to — see the module docs.
+    /// Find the definition of a compiled type reference `ty`. Pass a handle
+    /// `from` in the assembly containing the reference. This matters when the
+    /// reference omits the assembly name.
     pub fn il_type_definition(&self, from: EntityHandle, ty: &TypeRef) -> IlTypeDefinition {
         let TypeRef::Named {
             assembly,

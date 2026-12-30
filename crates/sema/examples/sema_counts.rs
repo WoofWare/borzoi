@@ -1,34 +1,30 @@
-//! Deterministic counts for `resolve_file` and `infer_file` over a corpus, each
-//! file analysed on its own against the BCL: retired instructions, heap
-//! allocations, reallocations and bytes allocated, all per source byte, beside
-//! the wall time. `docs/sema-interning-plan.md` states each of its stages'
-//! gains in these units.
+//! Measure the work done by name resolution and inference. The example analyses
+//! each file separately against the .NET base class library.
 //!
-//! Instruction and allocation counts, unlike wall time, barely move with
-//! machine load, so they are what a claimed gain is measured in; the wall time
-//! is printed for orientation only. Instructions come from the kernel's
-//! per-process counter (`proc_pid_rusage`, macOS only; elsewhere the column
-//! reads `n/a`). Allocations come from a counting wrapper around the system
-//! allocator. Each phase reports the minimum of each count over
-//! `SEMA_COUNTS_REPS` runs (default 3).
-//!
-//! After the phases it prints a census of what the plan's representations
-//! would hold, outside any measured region: identifier tokens and their
-//! distinct spellings, the definitions and whether each one's `name` is its
-//! defining token's text, and the published inferred types with their named
-//! nodes and distinct paths.
+//! Build `tools/fcs-dump` first to put `FSharp.Core.dll` beside the executable,
+//! or set `SEMA_COUNTS_FSHARP_CORE` to another copy. The example reads
+//! `System.Runtime.dll` and `netstandard.dll` from the reference pack under
+//! `DOTNET_ROOT`.
 //!
 //! ```sh
 //! nix develop -c sh -c 'SEMA_COUNTS_FSHARP_CORE=$PWD/tools/fcs-dump/bin/Release/net10.0/FSharp.Core.dll \
 //!   cargo run --release -p borzoi-sema --example sema_counts'
 //! ```
 //!
-//! * `BORZOI_CORPUS` (set by `nix develop`): the corpus root.
-//! * `SEMA_COUNTS_SUBDIR` (default `src`): the subtree of it to measure; `.`
-//!   measures the whole corpus.
-//! * `SEMA_COUNTS_FSHARP_CORE`: an `FSharp.Core.dll` (building
-//!   `tools/fcs-dump` puts one beside it). `System.Runtime.dll` and
-//!   `netstandard.dll` come from the reference pack under `DOTNET_ROOT`.
+//! `nix develop` sets `BORZOI_CORPUS` to the corpus root. The example reads its
+//! `src` directory by default. Set `SEMA_COUNTS_SUBDIR=.` to include the whole
+//! corpus, or give it a directory relative to the root. Each measurement shows
+//! the minimum over three runs. Set `SEMA_COUNTS_REPS` to change the number of
+//! runs.
+//!
+//! Each row shows heap allocations, reallocations, bytes allocated and retired
+//! instructions per source byte. Only macOS reports instructions. Other systems
+//! show `n/a`. For comparisons, use the counts because elapsed time varies with
+//! machine load.
+//!
+//! After the measurements the example lists identifiers, distinct spellings and
+//! how often a definition uses the spelling of its token. For inferred types it
+//! also counts named nodes and distinct paths.
 
 use borzoi_sema::FcsRange as _;
 use std::alloc::{GlobalAlloc, Layout, System};

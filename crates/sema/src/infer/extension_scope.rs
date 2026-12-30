@@ -60,20 +60,17 @@ pub(crate) struct ExtensionScope {
     in_scope_namespaces: Vec<Vec<String>>,
 }
 
-/// Which of the extension-scope gate's inputs declined a call (what
-/// `ExtensionScope::decline` answers).
+/// Why an extension member could affect overload resolution for this call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateInput {
-    /// A project file declares something whose extension names cannot be
-    /// read, so no name is known absent.
+    /// A project file may declare extensions whose names we couldn't determine.
     ProjectUnknowable(NamesUnknowable),
-    /// A project file declares an extension member, or a member that may be
-    /// one, of the call's name.
+    /// A possible extension in the project has the requested name.
     ProjectName,
-    /// An `open` the resolver does not enumerate.
+    /// An `open` could introduce extensions we can't list.
     OpenNotEnumerated,
-    /// A referenced assembly's extension of the call's name is in scope, or
-    /// its in-scope surface cannot be enumerated.
+    /// A referenced assembly may supply an extension with this name in the
+    /// current scope.
     AssemblyInScope,
 }
 

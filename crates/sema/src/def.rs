@@ -11,34 +11,23 @@ use borzoi_cst::syntax::TextRange;
 use crate::AssemblyEnv;
 use crate::names::{Name, NameTable};
 
-/// A name introduced by F# source — a `let`-bound value or function, a
-/// parameter, a type, a case, a member, a type parameter.
-///
-/// It holds its name twice over, against its env's name table: the
-/// *logical* name the walk keys it by (backticks stripped, a bare operator
-/// compiled, as FCS's `idText`), and how the source spelled that name, which
-/// is what a consumer shows ([`Def::spelling`]). Like every id, both mean
-/// something only beside the env the file was resolved against.
+/// A name introduced by a source declaration or pattern. Use [`Self::spelling`]
+/// with the original assembly environment to display the name exactly as
+/// written, including backticks or operator symbols.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Def {
     /// The logical name: [`id_text`] of the spelling.
     name: Name,
     /// How the source spelled [`Self::name`].
     spelling: Spelling,
-    /// Source range of the defining identifier token, as a byte range into
-    /// the file (a [`TextRange`]).
+    /// Byte range of the defining name.
     pub range: TextRange,
+    /// What this declaration introduces.
     pub kind: DefKind,
-    /// `true` for a *provisional* maybe-var binder: a nullary single-segment
-    /// `LongIdent` head reached below a `let` head or in a parameter / match
-    /// pattern (FCS's `mkSynPatMaybeVar`). The parser routes lowercase idents
-    /// to `Named` and upper-case ones to `LongIdent`, so these are exactly the
-    /// constructor-shaped names (`None`, `Empty`) that bind *only if* they do
-    /// not resolve to a nullary constructor / literal. Binder extraction cannot
-    /// decide that — it has no resolution environment — so it flags them and
-    /// the resolution stage drops the ones that are really constructor
-    /// references. Definite binders (`Named` leaves, the direct `let` head)
-    /// are never provisional.
+    /// Whether a pattern name could refer to an existing constructor or
+    /// literal. For example, `None` in a match pattern usually refers to a
+    /// union case, but `X` in `let f X = X` can introduce a parameter. Name
+    /// resolution checks these provisional definitions.
     pub provisional: bool,
 }
 
@@ -75,171 +64,87 @@ impl Spelling {
     }
 }
 
-/// What sort of binder a [`Def`] is.
-///
-/// `Module` (from the module/namespace walker) arrives with its producer in a
-/// later stage, alongside value mutability (a binding-level property the
-/// headPat alone does not carry).
+/// What kind of name a definition introduces. For editor highlighting, see
+/// [`Self::semantic_class`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DefKind {
-    /// A value or function bound by a `let` head: `is_function` is `true` for
-    /// the curried function form (`let f x = …`) and `false` for a plain
-    /// value (`let x = …`).
+    /// A `let` binding. The function form `let f x = …` sets `is_function`. A
+    /// plain binding such as `let x = …` leaves it clear.
     Value { is_function: bool },
-    /// A parameter bound by a lambda or function-binding argument pattern.
+    /// A parameter of a lambda or named function.
     Parameter,
-    /// A local bound by a refutable pattern that is not a parameter — the
-    /// binders of a `match` clause pattern (`match e with x -> …`). Distinct
-    /// from [`DefKind::Parameter`] because a future consumer (completion,
-    /// hover) will want to label the two differently, mirroring FCS treating
-    /// both as locals but a `match` binder not being a formal parameter.
+    /// A name bound by a pattern such as `n` in `match value with Some n -> …`.
     PatternLocal,
-    /// A type introduced by a `type` definition — an abbreviation, record,
-    /// union, enum, or class (`type T = …`). The bound name occupies F#'s
-    /// *type* namespace, disjoint from the value namespace the other kinds
-    /// live in, so a type [`Def`] is referenced only from type-syntactic
-    /// positions (annotations, abbreviation right-hand sides, field types,
-    /// cast/`new`/type-application targets), never from an expression-level
-    /// value name use.
+    /// A name declared by `type`. This is distinct from a value with the same
+    /// name.
     Type,
-    /// A union case introduced by `type T = A | B of …`. Interned when the type
-    /// is walked, like [`DefKind::Type`], but it lives in the *value* namespace:
-    /// a case is used as a constructor (`B 3`) and as a pattern head
-    /// (`match x with B n -> …`), so it is added to the value scope and found by
-    /// the ordinary value lookup. Resolving a constructor-shaped name (an
-    /// upper-case single segment) to a case is what lets a nullary pattern head
-    /// like `None` / `Red` be told apart from a fresh binder (the provisional
-    /// maybe-var, [`Def::provisional`]).
+    /// A union case, such as `B` in `type T = A | B of int`. It can appear in a
+    /// constructor expression (`B 3`) or a pattern (`B n`).
     UnionCase,
-    /// A constructor introduced by an `exception E of …` definition (or its
-    /// abbreviation `exception Alias = E`). Like [`DefKind::UnionCase`] it lives
-    /// in the *value* namespace — used as a constructor (`raise (E x)`, `E "x"`)
-    /// and as a pattern head (`try … with E m -> …`) — so it is added to the
-    /// value scope, found by the ordinary value lookup, and recognised in
-    /// pattern position by the case-reference lookup, exactly as a union case is.
-    /// An exception is never `[<RequireQualifiedAccess>]`, so the constructor is
-    /// always in unqualified scope. (An `exception` also introduces an exception
-    /// *type* in the disjoint type namespace; modelling that facet is a later
-    /// slice — this binder is the value-namespace constructor.)
+    /// An exception constructor or its abbreviation. For example, `E` in
+    /// `exception E of string` can be used in `raise (E msg)` and in a handler
+    /// pattern.
     ExceptionCase,
-    /// The *recognizer* value of an active-pattern definition
-    /// (`let (|Even|Odd|) … = …`) — the top-level function the cases dispatch to.
-    /// Its [`range`](Def::range) is the `|Even|Odd|` name span (parens excluded),
-    /// matching FCS, which resolves both the recognizer's own occurrence and
-    /// every case *use* (`match x with Even`, or `then Even` constructing a case
-    /// in the recognizer body) to this span. So each case name is a value-frame
-    /// entry pointing at *this* def, and it is recognised in pattern position by
-    /// the case-reference lookup, exactly as a union / exception case is.
+    /// The function that recognises an active pattern. For `let (|Even|Odd|) …`
+    /// the range covers `|Even|Odd|`. Uses of `Even` and `Odd` both point to
+    /// this definition.
     ActivePattern,
-    /// A case *token* inside an active-pattern name (`Even`, `Odd` of
-    /// `(|Even|Odd|)`). Interned only so the case's *defining occurrence* (the
-    /// token in the `(|…|)` name) resolves to itself, as FCS reports it — a
-    /// distinct symbol from the [`DefKind::ActivePattern`] recognizer. Case
-    /// *uses* resolve to the recognizer, not here (the trailing `_` of a partial
-    /// pattern is not a case and is never interned).
+    /// The individual case name at its declaration, for example `Even` in
+    /// `(|Even|Odd|)`. Uses point to [`Self::ActivePattern`]. The trailing `_`
+    /// in a partial active pattern isn't a case.
     ActivePatternCase,
-    /// A case of an `enum` definition (`type Color = Red = 0 | Green = 1`). Enum
-    /// cases are **require-qualified**: reachable only as `Color.Red`, never bare
-    /// `Red` (FCS reports bare `Red` as `FS0039`), so — unlike a union case — an
-    /// enum case is *not* added to the unqualified value frame. Its defining
-    /// occurrence self-resolves, and a qualified use `Color.Red` resolves to it
-    /// (via the enum-case index), with the head `Color` resolving to the enum
-    /// [`DefKind::Type`].
+    /// An enum case such as `Color.Red`. F# requires the type qualifier.
     EnumCase,
-    /// A **static member** of a type definition or same-file augmentation
-    /// (`type Color() = static member Red = 1`, `member val`, a get/set
-    /// property, or a single un-overloaded static method). Interned only for
-    /// the emit-eligible subset of the type-member index (see
-    /// `docs/project-type-member-plan.md`): a qualified `Color.Red` /
-    /// `Pal.Color.Red` use in expression position resolves to it (FCS-pinned,
-    /// probes M1/M2a/M2d/M4b), with the type segment resolving to the
-    /// [`DefKind::Type`]. Its defining occurrence is *not* self-recorded (FCS
-    /// reports synthetic symbols — a `member val`'s backing field — at the name
-    /// token, so recording there would disagree with the oracle). Like an enum
-    /// case it is reachable only through its type's name, never bare — it is
-    /// *not* added to any value frame.
+    /// A static member declared on a type or in a same-file augmentation. A
+    /// qualified use like `Color.Red` can resolve to this definition even when
+    /// the declaration token itself has no recorded resolution.
     Member,
-    /// A **type parameter** declared by a `type` / `let` / `member` header
-    /// (`type Foo<'T>`, `let f<'T>`, `member _.M<'T>`). Lives in F#'s *type*
-    /// namespace, disjoint from values, and is **definition-scoped** — visible
-    /// only inside the declaring definition, so it is held in a stack of typar
-    /// frames rather than the value scope or the container-keyed type index. Its
-    /// [`range`](Def::range) is the whole `'T` / `^T` occurrence *including the
-    /// sigil* (the `TYPAR_DECL` node range), matching FCS, which reports the
-    /// declaring occurrence and every `'T` use at the apostrophe-inclusive span.
+    /// A type parameter scoped to the definition that declares it. Its range
+    /// includes the initial `'` or `^` in `'T` or `^T`.
     TypeParam,
 }
 
-/// What *sort of thing* a resolved name refers to, at the granularity a
-/// consumer highlighting or labelling the name needs — the semantic-classification
-/// currency (an LSP semantic-tokens pass maps each variant to a token type).
-///
-/// This is a **presentation-neutral semantic fact**, deliberately coarser than
-/// [`DefKind`] in places (it does not distinguish a parameter from a `match`
-/// local — both are locals a highlighter colours alike) and finer in others
-/// (later stages classify referenced-assembly members into
-/// property/method/field/event, distinctions [`DefKind::Member`] does not draw).
-/// It is the say-something half of resolution's say-nothing-when-unsure
-/// contract: it is only ever produced where name resolution has *committed* to a
-/// binder, so — like [`Resolution`](crate::Resolution) — every value here is a
-/// claim the FCS differential can hold us to.
-///
-/// The in-file ([`DefKind`]-derived) variants come from a file's own binders;
-/// the referenced-assembly variants (`Module`, `Method`, `Property`, `Event`)
-/// come from classifying a [`Resolution::Entity`](crate::Resolution) /
-/// [`Resolution::Member`](crate::Resolution) against the
-/// [`AssemblyEnv`] (see
-/// [`AssemblyEnv::entity_class`](crate::AssemblyEnv::entity_class) /
-/// [`AssemblyEnv::member_class`](crate::AssemblyEnv::member_class)).
+/// A classification for semantic highlighting. For example, an editor can give
+/// function names and parameter names different colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SemanticClass {
-    /// A curried function value (`let f x = …`).
+    /// A function binding with parameters, as in `let f x = …`.
     Function,
-    /// A non-function value binding (`let x = …`) — a module value or a local
-    /// `let`. Function-ness here is *syntactic* (whether the binding has
-    /// parameter patterns), so a value of function type bound without parameters
-    /// (`let g = fun x -> x`) is a `Value`; the differential never asserts
-    /// value-vs-function on this variant for exactly that reason.
+    /// A value binding written without parameters. For example, `let g = fun x
+    /// -> x` counts as a value even though its type is a function.
     Value,
-    /// A function / lambda formal parameter.
+    /// A parameter of a named function or lambda.
     Parameter,
-    /// A `match`-clause (or other refutable-pattern) local. Kept distinct from
-    /// [`Self::Parameter`] because [`DefKind`] does; a highlighter may collapse
-    /// the two.
+    /// A pattern binding, such as `n` in `Some n` in a match arm.
     PatternLocal,
-    /// A type name (`type T = …` — abbreviation, record, union, enum, or class).
-    /// Coarse: the record-vs-union-vs-class flavour is a later refinement.
+    /// A type name, including a record, union, enum, class or abbreviation.
     Type,
-    /// A union case (`type T = A | B of …`), used as a constructor or a pattern
-    /// head.
+    /// A union case in a constructor expression or pattern.
     UnionCase,
-    /// An `exception` constructor (`exception E of …`).
+    /// An exception constructor, such as `E` in `exception E of string`.
     ExceptionCase,
-    /// An active-pattern recognizer (`(|Even|Odd|)`) or one of its case tokens.
+    /// An active pattern recogniser or an individual case in its name.
     ActivePattern,
-    /// An `enum` case (`type Color = Red = 0`), reachable only qualified.
+    /// An enum case, such as `Red` in `Color.Red`.
     EnumCase,
-    /// A static member of an in-file type definition or augmentation, of a
-    /// flavour [`DefKind::Member`] does not pin down (method vs property).
+    /// A static member defined in this file. The resolver doesn't distinguish
+    /// methods and properties here.
     Member,
-    /// A type parameter (`'T` / `^T`) declared by a `type` / `let` / `member`
-    /// header — see [`DefKind::TypeParam`].
+    /// A type parameter, such as `'T` or `^T`.
     TypeParameter,
-    /// A module or namespace-like entity in a referenced assembly (an F#
-    /// `module`), the head a qualified assembly path roots at.
+    /// An F# module from a referenced assembly.
     Module,
-    /// A method of a referenced-assembly type.
+    /// A method from a referenced assembly.
     Method,
-    /// A property or field of a referenced-assembly type (the standard token
-    /// legend has no distinct `field`, so both read as a property).
+    /// A property or field from a referenced assembly. Both use the same
+    /// highlighting category.
     Property,
-    /// An event of a referenced-assembly type.
+    /// An event from a referenced assembly.
     Event,
 }
 
 impl DefKind {
-    /// The presentation-neutral [`SemanticClass`] of a name bound by this kind.
-    /// Total and pure: every [`DefKind`] maps to exactly one class.
+    /// Return the highlighting category for this kind of definition.
     pub fn semantic_class(self) -> SemanticClass {
         match self {
             DefKind::Value { is_function: true } => SemanticClass::Function,
@@ -257,8 +162,7 @@ impl DefKind {
     }
 }
 
-/// Which of a file's two def arenas a [`Def`] lives in
-/// (`docs/resolve-what-a-request-reads-plan.md`, D2).
+/// Whether a definition comes from a file's declarations or a local scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DefSpace {
     /// A def interned while the walk is outside every expression: a type, a
@@ -271,11 +175,9 @@ pub enum DefSpace {
     Local,
 }
 
-/// A stable identifier for a [`Def`] within a single resolved file: its space
-/// and its index in that space's arena (see [`crate::ResolvedFile`]). A newtype
-/// rather than a bare index per "no primitive obsession": a `DefId` from one
-/// file is meaningless against another's arena, and the type makes that
-/// mismatch a compile error rather than a silently-wrong lookup.
+/// A definition's identity within one file. Look it up with
+/// [`crate::ResolvedFile::def`] on the file that supplied it. Use
+/// [`crate::ItemId`] for references across files.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DefId {
     space: DefSpace,
@@ -290,7 +192,7 @@ impl DefId {
         }
     }
 
-    /// The arena this def lives in.
+    /// Where the definition belongs in this file.
     pub fn space(self) -> DefSpace {
         self.space
     }
@@ -477,10 +379,8 @@ impl Def {
         self.name
     }
 
-    /// The name as the source spelled it, which is what a consumer shows:
-    /// backticks kept, an operator binder uncompiled (`+`, not
-    /// `op_Addition`). `env` must be the env the definition was resolved
-    /// against.
+    /// Return the name as written in source, including any backticks or
+    /// operator symbols. Pass the environment used to resolve the file.
     pub fn spelling<'s>(&'s self, env: &'s AssemblyEnv) -> Cow<'s, str> {
         self.spelling_in(env.names())
     }

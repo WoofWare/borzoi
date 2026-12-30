@@ -1,54 +1,22 @@
-//! Intra-file name resolution: build a position-ordered scope tree from a
-//! parsed file and resolve every name *use* the current parser subset can
-//! express to the binder it refers to.
+//! Match names in an F# file to their declarations. [`resolve_file`] uses
+//! earlier project declarations and the project's referenced assemblies.
+//! [`resolve_project_files`] works through a project in compilation order.
 //!
-//! The entry point is [`resolve_file`]. It is pure (values in, values out — no
-//! IO, no mutable context threaded through every function), per
-//! `docs/type-checker-plan.md` D2: the caller decides where the `preceding`
-//! project items and `assemblies` environment come from. `preceding` resolves
-//! qualified references to earlier Compile-order files; `assemblies` resolves
-//! fully-qualified paths into referenced assemblies. Both are empty for a
-//! lone single file with no references.
+//! A missing answer doesn't establish a compiler error. For example, a name
+//! absent from the file could come from a referenced assembly the resolver
+//! couldn't read. The resolver can leave the name unrecorded or return
+//! [`Resolution::Deferred`].
 //!
-//! ## Soundness (D5)
+//! # Names in patterns
 //!
-//! A use we cannot resolve in any scope we *do* model becomes
-//! [`Resolution::Deferred`], never [`Resolution::Unresolved`]: we lack the
-//! import / assembly environment, so a name we don't bind locally may still be
-//! a perfectly valid reference into FSharp.Core or a referenced `.dll`. Saying
-//! nothing (`Deferred`) keeps the layer honest — a wrong "undefined name" is
-//! worse than no answer. [`Resolution::Unresolved`] is reserved for the
-//! diagnostics phase (Phase 4) and is never produced here.
+//! An upper-case pattern can introduce a new variable or refer to an existing
+//! case. In `let f X = X`, the first `X` can bind a parameter. In `match x with
+//! None -> None`, treating the pattern as a new binding would send
+//! go-to-definition on the second `None` to the wrong place.
 //!
-//! ## Provisional pattern heads
-//!
-//! A nullary single-segment `LongIdent` pattern head — `None` in `match x with
-//! None -> …`, `let (x, None) = …`, `fun None -> …` — is constructor-shaped (the
-//! parser routes lower-case idents to `Named`, so these are always upper-case)
-//! and [`pattern_names`](crate::pattern_names) flags it
-//! [`provisional`](crate::Def::provisional).
-//! Whether it is a real binder or a constructor reference depends on whether the
-//! name resolves to a nullary constructor / literal: FCS binds an upper-case
-//! *variable* like `X` in `let f X = X` (with warning FS0049) but treats `None`
-//! as the `FSharp.Core` constructor.
-//!
-//! An in-file **union case** in scope *is* now resolved: a provisional head is
-//! looked up via [`Resolver::case_reference`], and if it names a
-//! [`DefKind`]`::UnionCase` the head records that resolution (a
-//! case reference, not a binder) — so `Red` in `match c with Red -> …`, given an
-//! in-file `type Color = Red | Green`, points at the case. Anything else still
-//! declines to bind and records nothing, so the name falls through to
-//! `Deferred`: a constructor from a referenced assembly / `FSharp.Core` (`None`,
-//! `Some` — telling those apart needs the import / assembly environment a later
-//! slice will consult), or a genuine upper-case *variable* pattern (rare,
-//! FS0049). Binding those unconditionally would point the result `None` in
-//! `match x with None -> None` at a fabricated binder (a wrong go-to-definition);
-//! per correctness-over-availability we decline. A head no case reference
-//! takes, and no unfolded implicit surface could supply as a case, is a
-//! variable to FCS, so it is entered as a declining scope entry that hides
-//! whatever the enclosing scope gives its name (`let X = 1` then `fun X -> X`)
-//! rather than letting the body bind that. The dropped non-case heads are a coverage
-//! gap, never a wrong answer.
+//! [`crate::pattern_names`] marks these names as provisional. When the resolver
+//! can't decide, it must avoid both inventing a binding and letting the body
+//! refer to an outer name that the pattern could have hidden.
 
 use crate::FcsRange as _;
 use crate::hash::{HashMap, HashSet};
@@ -137,15 +105,13 @@ macro_rules! fold_phase {
     }};
 }
 
-/// Resolve every name use in `file` to its defining binder — within this file,
-/// through `preceding` to module-qualified bindings of earlier Compile-order
-/// files, and through `assemblies` to fully-qualified types/members of
-/// referenced assemblies.
+/// Resolve names in one implementation file. Pass the recovery information from
+/// the same parse. For a file on its own, use [`ProjectItems::default`]. Use
+/// [`AssemblyEnv::default`] if the file has no references.
 ///
-/// Pure. `preceding` carries the exports of earlier files (empty for a
-/// single-file caller; see [`resolve_project`] for the fold). `assemblies` is
-/// the name index over referenced assemblies (empty `AssemblyEnv::default()`
-/// when there are none).
+/// Use [`resolve_project_files`] to include declarations from earlier files or
+/// to apply signatures. If the resolver can't choose a definition, it can
+/// return [`Resolution::Deferred`] even for a valid name.
 pub fn resolve_file(
     file: &ImplFile,
     preceding: &ProjectItems,
@@ -158,12 +124,9 @@ pub fn resolve_file(
     resolved
 }
 
-/// What `file` contributes to later files, as [`resolve_file`] would publish
-/// it, from a walk that skips every expression.
-///
-/// The surface is the same as the full walk's, field for field, for every file
-/// and entering state: nothing a later file reads may depend on an expression.
-/// Under the `surface-reference` feature every [`resolve_file`] checks that.
+/// Collect the declarations and other information that later files can use.
+/// This gives the same [`FileSurface`] as [`resolve_file`] without resolving
+/// names inside expressions.
 pub fn surface_file(
     file: &ImplFile,
     preceding: &ProjectItems,
@@ -487,19 +450,19 @@ fn walk_file(
     rf
 }
 
-/// One Compile item as the project fold consumes it: an implementation file
-/// (`.fs`) or a **signature file** (`.fsi`), in Compile order
-/// (`docs/fsi-signature-restriction-plan.md`). msbuild and FCS both keep a
-/// signature in the Compile list immediately before (not necessarily
-/// adjacent to) the implementation it constrains; the fold pairs them by
-/// [`QualifiedNameOfFile`].
+/// One file in F# compilation order. A signature (`.fsi`) precedes the
+/// implementation (`.fs`) it constrains, but other files can come between them.
+/// See [`signature_partners`].
 #[derive(Debug, Clone)]
 pub enum SourceFile {
+    /// An implementation file (`.fs`).
     Impl(ImplFile),
+    /// A signature file (`.fsi`).
     Sig(SigFile),
 }
 
 impl SourceFile {
+    /// Borrow the implementation tree, or return `None` for a signature.
     pub fn as_impl(&self) -> Option<&ImplFile> {
         match self {
             SourceFile::Impl(f) => Some(f),
@@ -507,6 +470,7 @@ impl SourceFile {
         }
     }
 
+    /// Borrow the signature tree, or return `None` for an implementation.
     pub fn as_sig(&self) -> Option<&SigFile> {
         match self {
             SourceFile::Sig(f) => Some(f),
@@ -514,8 +478,8 @@ impl SourceFile {
         }
     }
 
-    /// The file's root syntax node (handle equality is *identity*, so this
-    /// is the incremental fold's reuse currency).
+    /// The root syntax node. Keeping the original tree for unchanged files lets
+    /// incremental resolution reuse the result.
     pub fn syntax(&self) -> &SyntaxNode {
         match self {
             SourceFile::Impl(f) => f.syntax(),
@@ -593,23 +557,24 @@ fn header_long_id_path(fragment: &ModuleOrNamespace) -> Option<Vec<String>> {
     (!segments.is_empty()).then_some(segments)
 }
 
-/// One Compile item plus its [`QualifiedNameOfFile`] — the input row of
-/// [`resolve_project_files`]. The QNOF participates only in sig ↔ impl
-/// pairing; compute it with [`crate::qnof::qualified_names`] (the fold cannot
-/// derive it itself — the filename-derived case needs the file's path, which
-/// only the caller holds).
+/// A parsed file, its name for pairing signatures with implementations, and the
+/// recovery information from its parse. Supply one entry per file in
+/// compilation order, including signatures.
 #[derive(Debug, Clone)]
 pub struct ProjectFile {
+    /// The implementation or signature tree.
     pub file: SourceFile,
+    /// This file's entry in [`crate::qualified_names`].
     pub qnof: QualifiedNameOfFile,
-    /// What the parser had to recover from in this file — see
-    /// [`SyntaxRecovery`]. Threaded to the file's [`ResolvedFile`] and read by
-    /// [`crate::infer_file`], so a caller that supplies
-    /// [`SyntaxRecovery::Unretained`] gets a quieter answer for this file.
+    /// Use [`SyntaxRecovery::of`] while you still have the parse result. With
+    /// [`SyntaxRecovery::Unretained`], inference can't trust the file's
+    /// annotations.
     pub recovery: SyntaxRecovery,
 }
 
 impl ProjectFile {
+    /// Combine a tree, its entry from [`crate::qualified_names`] and recovery
+    /// information from the same parse.
     pub fn new(file: SourceFile, qnof: QualifiedNameOfFile, recovery: SyntaxRecovery) -> Self {
         ProjectFile {
             file,
@@ -641,18 +606,17 @@ fn impl_only_files(files: &[ImplFile]) -> Vec<ProjectFile> {
     files.iter().cloned().map(ProjectFile::impl_only).collect()
 }
 
-/// For each Compile index, the index of its pairing **partner**: for an
-/// implementation, the signature that constrains it; for a signature, the
-/// implementation that consumes it. A signature pairs with the first
-/// following implementation of equal [`QualifiedNameOfFile`] (probe X3;
-/// FCS's `tcsRootSigs` consumed by the next same-QNOF impl). A later
-/// same-QNOF signature replaces an unconsumed earlier one, and a second
-/// same-QNOF implementation pairs with nothing — both are FCS *errors*
-/// (duplicate signature / implementation); sema is lenient and keeps the
-/// deterministic reading. An **unpaired** signature constrains nothing: its
-/// screen is not published (FCS-probed: an unpaired `module M` sig leaves a
-/// same-QNOF-deduplicated impl's members resolving to the impl), and its
-/// partner stays `None`.
+/// Pair signatures with implementations. The result has one entry per file. A
+/// pair points to each other by index, and an unpaired file gets `None`.
+///
+/// A signature applies to the first following implementation with the same
+/// [`QualifiedNameOfFile`]. For example, given `A.fsi`, `B.fs` and `A.fs` with
+/// matching names for the two `A` files, the result is `[Some(2), None,
+/// Some(0)]`.
+///
+/// If another signature with the same name appears before the implementation,
+/// the later one wins. Duplicate signatures or implementations can be compiler
+/// errors. This function only reports how the resolver pairs them.
 pub fn signature_partners(files: &[ProjectFile]) -> Vec<Option<usize>> {
     let mut pending: HashMap<&str, usize> = HashMap::default();
     let mut partner = vec![None; files.len()];
@@ -1482,42 +1446,73 @@ fn sig_token_names(sig: &SigFile) -> HashSet<String> {
     names
 }
 
-/// Resolve a whole project: fold [`resolve_file`] over the files in Compile
-/// order (F# is order-sensitive across files — a file references only itself
-/// and earlier files), threading each file's exports into the next file's
-/// [`ProjectItems`]. Pure: the caller (the LSP shell) supplies the
-/// Compile-ordered parsed files and the assembly environment.
+/// Resolve a list of implementation files in compilation order. A file can use
+/// declarations from earlier files.
 ///
-/// The impl-only convenience form; a project whose Compile list carries
-/// `.fsi` signature files goes through [`resolve_project_files`].
+/// For signatures or type inference use [`resolve_project_files`] instead. This
+/// convenience function has no parser diagnostics, so it marks recovery
+/// information as [`SyntaxRecovery::Unretained`] for every file.
 pub fn resolve_project(files: &[ImplFile], assemblies: &AssemblyEnv) -> ResolvedProject {
     resolve_project_files_impl(&impl_only_files(files), files.len(), assemblies, None)
 }
 
-/// Resolve a whole project whose Compile list may interleave `.fsi`
-/// **signature files** (`docs/fsi-signature-restriction-plan.md` Stage 1).
-/// A signature occupies its Compile slot with an inert [`ResolvedFile`]
-/// (empty resolutions and exports — Stage 2 gives it a real surface) and
-/// contributes its screen; the paired implementation (first following equal
-/// QNOF) resolves exactly as an unsigned file but its value/case identity
-/// exports are dropped at the boundary. Unsigned files are untouched.
+/// Resolve names throughout a project. Supply the complete file list in
+/// compilation order, including signatures. Use [`crate::qualified_names`] to
+/// give each file its name.
+///
+/// For example, if `Totals.fsi` declares `sum` and `Totals.fs` also defines a
+/// private helper, a later file can refer to `Totals.sum`. The resolver can
+/// point that reference at the signature declaration. The helper stays hidden.
+///
+/// # Example
+///
+/// Suppose `Orders.fs` uses `Products.price` from `Products.fs`. Look up the
+/// reference in the second file and follow it to its definition in the first.
+///
+/// ```
+/// use borzoi_cst::parser::parse;
+/// use borzoi_cst::syntax::{AstNode, ImplFile};
+/// use borzoi_sema::{
+///     AssemblyEnv, ProjectFile, SourceFile, SyntaxRecovery, qualified_names,
+///     resolve_project_files,
+/// };
+///
+/// let products = parse("module Products\nlet price = 12\n");
+/// let orders = parse("module Orders\nlet total = Products.price\n");
+/// let sources = [
+///     SourceFile::Impl(ImplFile::cast(products.root.clone()).unwrap()),
+///     SourceFile::Impl(ImplFile::cast(orders.root.clone()).unwrap()),
+/// ];
+/// let paths = ["/shop/Products.fs".into(), "/shop/Orders.fs".into()];
+/// let names = qualified_names(&sources, &paths);
+/// let files: Vec<_> = sources.into_iter()
+///     .zip(names)
+///     .zip([&products, &orders])
+///     .map(|((file, name), parsed)| ProjectFile::new(file, name, SyntaxRecovery::of(parsed)))
+///     .collect();
+///
+/// let env = AssemblyEnv::default();
+/// let project = resolve_project_files(&files, &env);
+/// let (index, def) = project.file(1).resolutions().values()
+///     .filter_map(|&reference| project.item_def(reference))
+///     .find(|(index, _)| *index == 0)
+///     .unwrap();
+/// assert_eq!(index, 0);
+/// assert_eq!(def.spelling(&env), "price");
+/// ```
 pub fn resolve_project_files(files: &[ProjectFile], assemblies: &AssemblyEnv) -> ResolvedProject {
     resolve_project_files_impl(files, files.len(), assemblies, None)
 }
 
-/// Fold only the first `len` Compile items of `files` — the cost-bounded
-/// form a per-file query uses (file `i` can reference only files `0..i`) —
-/// while the sig ↔ impl **pairing still derives from the whole list**. A
-/// signature whose implementation lies past the prefix is still *paired*
-/// (its screen publishes), so the prefix fold is prefix-monotone: `file(i)`
-/// equals the full fold's for every `i < len`. Pairing from the sliced list
-/// instead would flip such a signature to unpaired and let the answer for
-/// one file depend on the query depth that populated a cache (codex round
-/// 2).
+/// Resolve the first `len` files in compilation order. Pass the entire file
+/// list, even if you only want to inspect the first file. A signature in the
+/// prefix can belong to an implementation beyond it. Supplying the full list
+/// gives the same answers as [`resolve_project_files`] for every file in the
+/// prefix.
 ///
 /// # Panics
 ///
-/// Panics when `len > files.len()`.
+/// Panics if `len > files.len()`.
 pub fn resolve_project_files_prefix(
     files: &[ProjectFile],
     len: usize,
@@ -1526,12 +1521,13 @@ pub fn resolve_project_files_prefix(
     resolve_project_files_impl(files, len, assemblies, None)
 }
 
-/// Like [`resolve_project_files_prefix`], but tags each folded file's
-/// `resolve_file` span with its path (`labels[i]`, parallel to `files`) so a
-/// profiling build can attribute the fold's cost per Compile item in the
-/// trace. The resolution result is identical — `labels` affects only the
-/// emitted span. Present only under the `otel` feature (the sole build that
-/// installs a subscriber).
+/// Run [`resolve_project_files_prefix`] with tracing enabled. Supply one path
+/// per file in `labels` to identify the files in the trace. Labels don't affect
+/// name resolution.
+///
+/// # Panics
+///
+/// Panics if `len > files.len()`.
 #[cfg(feature = "otel")]
 pub fn resolve_project_files_prefix_labeled(
     files: &[ProjectFile],
@@ -2084,36 +2080,15 @@ pub(crate) fn same_tree(prev: &ProjectFile, new: &ProjectFile) -> bool {
         }
 }
 
-/// Incrementally re-fold a project after an edit: like [`resolve_project`], but
-/// reuses per-file [`ResolvedFile`]s from a previous fold (`prev`, over
-/// `prev_files`) wherever an edit cannot have changed them, so a single-file
-/// edit re-resolves only the changed file (and any file whose *inputs* the
-/// change shifted) instead of the whole Compile order.
+/// Resolve an edited list of implementations. The result is the same as
+/// [`resolve_project`] on `new_files`, but the resolver can reuse earlier
+/// results. For example, changing the body of a function can leave everything
+/// later files see unchanged.
 ///
-/// Returns exactly what a cold [`resolve_project`] of `new_files` would — the
-/// `resolve_incremental_diff.rs` differential asserts `incremental ≡ batch` over
-/// generated edit sequences. Reuse is sound because `resolve_file`'s output is a
-/// pure function of `(file, preceding, assemblies, recovery)`:
-///
-/// - **`prev_files`/`prev` must pair up:** `prev` must be the result of folding
-///   `prev_files` (in that order) against `assemblies`. The LSP stores them
-///   together.
-/// - **`assemblies` must be the environment `prev` was folded against.** A file
-///   reused verbatim keeps resolutions computed against the *old* env, so a
-///   changed env would make them stale. The LSP enforces this by only calling
-///   here when the current env is the *same `Arc`* it folded `prev` against (a
-///   rebuilt env — invalidation or a referenced-DLL change — is a fresh `Arc`,
-///   forcing a cold fold). This function cannot check it, so it is a
-///   precondition, not a guard.
-///
-/// The reuse logic threads a single `in_sync` flag: while the state entering
-/// file `i` still matches `prev`'s (a monotone prefix property — once a file's
-/// contribution diverges, every later file sees a different `preceding`), a file
-/// whose tree is byte-identical (`same_tree`) is reused verbatim, and a
-/// recomputed file that leaves the threaded state unchanged
-/// (`FileSurface::same_contribution`, its extension-member names included,
-/// and what the fold reads of its Compile slot, `SlotInputs`) keeps the tail
-/// reusable too.
+/// Pass the original input `prev_files` and its result `prev` together. You
+/// must use the same `assemblies` as before. If references changed, call
+/// [`resolve_project`] again. This function can't detect a change of
+/// environment.
 pub fn resolve_project_incremental(
     prev_files: &[ImplFile],
     prev: &ResolvedProject,
@@ -2132,15 +2107,14 @@ pub fn resolve_project_incremental(
     .0
 }
 
-/// The signature-aware incremental fold: like [`resolve_project_incremental`]
-/// over [`ProjectFile`]s, returning the reuse vector of
-/// [`resolve_project_incremental_with_reuse`]. `prev` must be the result of
-/// folding `prev_files` (with their QNOFs) against `assemblies` — the
-/// [`resolve_project_files`] counterpart of the impl-only preconditions. A
-/// `.fsi` edit re-derives the paired implementation's boundary contribution
-/// (the screen is part of the signature's own threaded contribution, and the
-/// pairing-partner index is part of the reuse condition), so it invalidates
-/// exactly the suffix a cold fold would change.
+/// Resolve a project after an edit, including any changes to signatures. Each
+/// entry in the second result is `true` if the resolver reused that file's
+/// previous result and `false` if it resolved the file again.
+///
+/// Supply the complete file lists before and after the edit, each with its own
+/// [qualified names](crate::qualified_names). Use the result `prev` for
+/// `prev_files` and the same `assemblies`. If references changed, start again
+/// with [`resolve_project_files`].
 pub fn resolve_project_files_incremental(
     prev_files: &[ProjectFile],
     prev: &ResolvedProject,
@@ -2158,15 +2132,14 @@ pub fn resolve_project_files_incremental(
     )
 }
 
-/// The prefix form of [`resolve_project_files_incremental`]: fold only
-/// `new_files[..len]`, with pairing derived from the **whole** `prev_files`
-/// / `new_files` lists (see [`resolve_project_files_prefix`] — `prev` may
-/// itself cover a shorter or deeper prefix of `prev_files`; reuse is bounded
-/// by what it holds).
+/// Run [`resolve_project_files_incremental`] for the first `len` files. Supply
+/// both full file lists so [`signature_partners`] can still find
+/// implementations beyond the prefix. The previous result may cover fewer or
+/// more files, but it must come from `prev_files` and the same `assemblies`.
 ///
 /// # Panics
 ///
-/// Panics when `len > new_files.len()`.
+/// Panics if `len > new_files.len()`.
 pub fn resolve_project_files_prefix_incremental(
     prev_files: &[ProjectFile],
     prev: &ResolvedProject,
@@ -2185,15 +2158,12 @@ pub fn resolve_project_files_prefix_incremental(
     )
 }
 
-/// Like [`resolve_project_incremental`], but also returns, per Compile-order
-/// index, whether that file's previous [`ResolvedFile`] was **reused verbatim**
-/// (`true`) or re-resolved (`false`). `reused.len() == new_files.len()`.
+/// Run [`resolve_project_incremental`] and report which files it reused. The
+/// second result has one entry per new file, in compilation order. A `true`
+/// entry means the resolver returned the previous [`ResolvedFile`] for that
+/// file.
 ///
-/// The reuse vector is the observable the incremental fold exists to produce — a
-/// keystroke should reuse every file the edit didn't touch — so tests can assert
-/// reuse *actually happens* (not merely that the result matches a cold fold,
-/// which holds even when nothing is reused) and a profiling caller can report
-/// how much a fold saved. The preconditions are [`resolve_project_incremental`]'s.
+/// Use `prev` with the original `prev_files` and the same `assemblies`.
 pub fn resolve_project_incremental_with_reuse(
     prev_files: &[ImplFile],
     prev: &ResolvedProject,
@@ -2211,16 +2181,13 @@ pub fn resolve_project_incremental_with_reuse(
     )
 }
 
-/// Like [`resolve_project_files_incremental`], but also tags each
-/// *recomputed* file's `resolve_file` span with its path (`labels[i]`, parallel
-/// to `new_files`) for per-Compile-item trace attribution — the incremental
-/// counterpart of [`resolve_project_files_prefix_labeled`]. A *reused* file does no
-/// `resolve_file` work and emits no span, so under a profiling build the spans
-/// that appear are exactly the files the edit forced to re-resolve (and the
-/// reused ones' absence is the signal that the edit didn't touch them). The
-/// resolution result and reuse vector are identical to the unlabelled variants —
-/// `labels` affects only the emitted spans. Present only under the `otel`
-/// feature (the sole build that installs a subscriber).
+/// Run [`resolve_project_files_prefix_incremental`] with a path in `labels` for
+/// each new file. Only files that need resolving again produce a trace span.
+/// Use the same `assemblies` as before.
+///
+/// # Panics
+///
+/// Panics if `len > new_files.len()`.
 #[cfg(feature = "otel")]
 pub fn resolve_project_files_prefix_incremental_labeled(
     prev_files: &[ProjectFile],
@@ -2241,14 +2208,13 @@ pub fn resolve_project_files_prefix_incremental_labeled(
     )
 }
 
-/// [`resolve_project_files_prefix_incremental`], but a rebuilt file's
-/// contribution is compared with `prev`'s on every [`FoldField`] except
-/// `skipped` ([`crate::test_support::fold_field`]). Its preconditions are
-/// that function's.
+/// Test whether omitting one [`FoldField`] from the comparison causes incorrect
+/// reuse. The inputs follow [`resolve_project_files_prefix_incremental`]. The
+/// resulting answers may be wrong by design.
 ///
 /// # Panics
 ///
-/// Panics when `len > new_files.len()`.
+/// Panics if `len > new_files.len()`.
 #[cfg(feature = "test-support")]
 pub fn resolve_project_files_prefix_incremental_all_but(
     prev_files: &[ProjectFile],

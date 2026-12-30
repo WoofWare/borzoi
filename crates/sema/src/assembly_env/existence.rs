@@ -24,16 +24,17 @@ use crate::hash::{HashMap, HashSet};
 
 use borzoi_assembly::{Entity, EntityKind, ExistenceIndex, PickleLayer, PickledEntityKind};
 
-/// What one referenced assembly contributes to the extension gate's existence
-/// questions: everything it declares, at every accessibility.
+/// How much the assembly reader knows about declarations at every access level.
+/// Public declarations alone can't rule out extensions that a friend assembly
+/// can see.
 #[derive(Debug, Clone)]
 pub enum ExistenceInput {
-    /// The assembly's existence index, read from its metadata.
+    /// The index of declarations read from the assembly's metadata.
     Read(ExistenceIndex),
-    /// The index could not be read: the assembly may declare anything.
+    /// No index was available. The assembly could declare additional names.
     Unread,
-    /// The assembly is synthetic (a test's hand-built entities), and its
-    /// entities are everything it declares.
+    /// Use the supplied declarations as the complete list. Only for hand-built
+    /// test assemblies.
     Synthetic,
 }
 
