@@ -142,6 +142,22 @@ fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
 
     let mut ws = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
+    // The names that the SDK or the compiler's task may add are left open, and
+    // no other.
+    let decided = ws.file_symbols(&file).decided;
+    let names = [
+        "COMPILED",
+        "DEBUG",
+        "RELEASE",
+        "MINE",
+        "TRACE",
+        "NULLABLE",
+        "NET10_0",
+        "NET10_0_OR_GREATER",
+    ];
+    assert_eq!(names.map(|name| decided.names(name)), {
+        [true, true, true, true, false, false, false, false]
+    });
     for (source, reads_the_broken_branch) in &sources {
         let diags = diagnostics_for(source, &symbols);
         assert_eq!(

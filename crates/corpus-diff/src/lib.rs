@@ -383,16 +383,15 @@ pub fn load_lsp_project_with_options(
         .cloned();
     let Some(parses) = parses else {
         let id = ProjectId::new(project);
-        let asked =
-            match semantic.fold_outcome(&id, workspace.evaluation_id(&id)) {
-                FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { file, names }) => Some(
-                    format!("{} asks about `{}`", file.display(), names.join("`, `")),
-                ),
-                // The Compile items are certain, so what the evaluation leaves
-                // unknown, if anything, is the defines.
-                FoldOutcome::Refused(FoldRefusal::ProjectEvaluation) if !defines_decided => None,
-                _ => return Err(LoadSkip::SemanticUnavailable),
-            };
+        let asked = match semantic.fold_outcome(&id, workspace.evaluation_id(&id)) {
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { file, names, .. }) => Some(
+                format!("{} asks about `{}`", file.display(), names.join("`, `")),
+            ),
+            // The Compile items are certain, so what the evaluation leaves
+            // unknown, if anything, is the defines.
+            FoldOutcome::Refused(FoldRefusal::ProjectEvaluation) if !defines_decided => None,
+            _ => return Err(LoadSkip::SemanticUnavailable),
+        };
         return Err(LoadSkip::DefineConstantsUncertain {
             details: define_constants_uncertainty_details(&parsed, asked),
         });
