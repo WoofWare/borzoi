@@ -1,16 +1,13 @@
-//! FCS's own parser, as FsYacc generates it from pars.fsy: its LALR tables,
-//! checked in from the FSharp.Compiler.Service package the differentials run
-//! against. Test-only (the `fsyacc-reference` feature): the tables are a
-//! reference to grade our recursive-descent parser's recovery by, not part of
-//! the parser.
+//! Compare parser recovery against the F# compiler's grammar in tests.
 //!
-//! `tests/all/fsyacc_tables.rs` holds [`tables`] to the package's own
-//! (`fcs-dump parser-tables`) and to pars.fsy's productions, and regenerates
-//! it. `engine` (the `fsyacc-engine` feature) runs FsYacc's engine over the
-//! terminals FCS's own lex filter returns, with no grammar action run, and
-//! `tests/all/fsyacc_engine.rs` grades where it reports syntax errors and how
-//! it ends against F#.
+//! The `fsyacc-reference` feature exposes [`tables`] from the version of
+//! FSharp.Compiler.Service used in the comparisons. Enable `fsyacc-engine`
+//! to replay a sequence of terminals and inspect syntax errors. The
+//! engine runs the parser tables without executing F# grammar actions,
+//! so it cannot tell you whether the compiler accepts a source file.
 
+// tests/all/fsyacc_tables.rs checks and regenerates these tables with
+// fcs-dump parser-tables. tests/all/fsyacc_engine.rs checks the replay.
 #[cfg(feature = "fsyacc-engine")]
 pub mod engine;
 #[rustfmt::skip]

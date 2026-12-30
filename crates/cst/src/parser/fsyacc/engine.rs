@@ -1,13 +1,10 @@
-//! FsYacc's LALR engine (prim-parsing.fs's `interpret`, at the corpus pin)
-//! over [`super::tables`]: the same shifts, reductions, pops and discards,
-//! the end-of-file countdown included, that `interpret` makes when every
-//! grammar action returns a value. It runs no action, so it does not say
-//! whether F# rejects a source: an action can report an error, raise
-//! `RecoverableParseError` (which `interpret` catches to pop to an error
-//! state) or throw anything else (which stops F#'s parse), and the engine
-//! does none of these. What it does say is where `interpret` reports a
-//! syntax error ([`Event::Error`]), which is where F# reports FS0010, and
-//! how the run ends ([`End`]).
+//! Replay the F# compiler's parser tables for a sequence of terminals.
+//! Use [`Run::syntax_errors`] to locate syntax errors (FS0010), and
+//! [`Run::end`] to see how the replay stopped.
+//!
+//! The engine assumes every grammar action succeeds. The real actions
+//! can report errors, start recovery or abort the parse, so a successful
+//! replay alone cannot establish that a file is valid F#.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -29,13 +26,11 @@ const ACTION_MASK: u16 = 0xc000;
 /// error recovery (prim-parsing.fs's `eofCountDown`). No grading sees it:
 /// with 19, they pass all the same (`tests/all/fsyacc_engine.rs`).
 const EOF_COUNT_DOWN: u32 = 20;
-/// A bound on the engine's steps, which FsYacc's loop does not have: a run
-/// that reaches it says nothing ([`StepLimitReached`]).
+/// Default maximum number of steps to allow when calling [`run`].
 pub const STEP_LIMIT: usize = 50_000_000;
 
-/// The engine took more steps than it was allowed. FsYacc's loop has no
-/// bound, so this says nothing about the source: the run has no end and no
-/// places.
+/// The replay exhausted its step budget. This gives no information
+/// about syntax errors or how the compiler would finish parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepLimitReached;
 
@@ -74,11 +69,9 @@ pub enum Event {
         first: Option<usize>,
         last: Option<usize>,
     },
-    /// FsYacc's `parseError`: a syntax error reported at the lookahead,
-    /// which F# reports as FS0010 at the range of the last terminal its
-    /// lexer handed the parser. `input` is that terminal's index: the
-    /// lookahead's, or, for a countdown copy of the end of the file, the
-    /// last terminal of the input, which the copy repeats.
+    /// The parser reported a syntax error (FS0010). `input` is the
+    /// index of the terminal to underline. Repeated end-of-file tokens
+    /// all refer to the final terminal in the input.
     Error { input: usize },
     /// The `error` terminal shifted into `state`.
     ShiftError { state: u16 },
@@ -95,15 +88,12 @@ pub enum Event {
 pub enum End {
     /// The start production reduced, or the table said accept.
     Accepted,
-    /// FsYacc's engine throws, with this message (`failwith` in
-    /// prim-parsing.fs: popping for `error` emptied the stack, a reduction
-    /// found too few values, the end of the file came during error
-    /// suppression, or a shift came on no lookahead). F# reports this as
-    /// FS0192 and its parse stops.
+    /// The engine stopped with this exception message. F# reports FS0192
+    /// and stops parsing.
     Threw(&'static str),
 }
 
-/// The engine's run over one input.
+/// The events and final outcome of a replay.
 #[derive(Debug, Clone)]
 pub struct Run {
     pub events: Vec<Event>,
@@ -111,8 +101,7 @@ pub struct Run {
 }
 
 impl Run {
-    /// The input index of each syntax error, in the order `interpret`
-    /// reports them.
+    /// Input indices of syntax errors, in the order reported.
     pub fn syntax_errors(&self) -> Vec<usize> {
         self.events
             .iter()
@@ -337,9 +326,9 @@ impl Engine<'_> {
     }
 }
 
-/// Run the engine over `input` (terminal tags, ending with `EOF`) from
-/// `start_state`, for at most `step_limit` steps ([`STEP_LIMIT`] unless a
-/// test asks for fewer).
+/// Replay terminal tags from `start_state` for at most `step_limit`
+/// steps. End `input` with the `EOF` tag. Use [`tag`] to look up terminal
+/// names and [`STEP_LIMIT`] for the usual step budget.
 pub fn run(input: &[u16], start_state: usize, step_limit: usize) -> Result<Run, StepLimitReached> {
     let mut engine = Engine {
         input,

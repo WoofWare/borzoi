@@ -1,54 +1,34 @@
-//! Capture of `#line` directives seen in active branches.
-//!
-//! Mirrors the *storage* half of FCS's `LineDirectiveStore`
-//! (`src/Compiler/SyntaxTree/LexerStore.fs`): a source-ordered record of the
-//! `#line` directives the preprocessor actually saw. A later stage uses this
-//! to remap diagnostic spans onto the virtual coordinates the directives
-//! assert (see `docs/completed/line-directive-remap-plan.md`); this module only
-//! *captures* them — the remap query is not implemented yet.
-//!
-//! Only directives in *active* branches are recorded. A `#line` inside a
-//! dead `#if` arm is never seen by the F# compiler and must not take effect,
-//! so the [`crate::directives::Driver`] captures at the point where it
-//! swallows the trivia directive, gated on the current branch being active.
+//! Translate positions in generated F# code back to the file and line
+//! named by `#line`. The preprocessor records directives in active code
+//! only. A `#line` inside a skipped branch has no effect.
 
 /// One `#line` directive that took effect in an active branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineDirective {
-    /// 0-based line in the generated source on which the directive sits.
-    /// Counted with the F# lexer's newline rule (`\r\n | \n | \r`, each a
-    /// single break) so it agrees with the LSP's `offset_to_position` — a
-    /// `generated_line` recorded here lines up with the line a diagnostic
-    /// byte offset converts to downstream.
+    /// Zero-based line containing the directive in the generated file.
+    /// Each `\r\n`, `\n` or `\r` counts as one line break.
     pub generated_line: u32,
-    /// The virtual line number `N` the directive asserts for the *next*
-    /// source line (`generated_line + 1`). Carried verbatim from
-    /// [`crate::directives::Directive::Line`] (so `0` if the digit run
-    /// overflowed at parse time, mirroring FCS).
+    /// The number written after `#line`. It names the next line, counting
+    /// from one. An overflowing number is recorded as zero.
     pub virtual_line: u32,
     /// The virtual file the directive named, or `None` for a bare
     /// `#line N` (a same-file line shift).
     pub file: Option<String>,
 }
 
-/// Source-ordered record of active `#line` directives. Entries are appended
-/// as the [`crate::directives::Driver`] scans, so the internal vector stays
-/// sorted by `generated_line` ascending — the invariant [`remap`] relies on.
-///
-/// [`remap`]: LineDirectiveStore::remap
+/// The active `#line` directives in source order. Use [`Self::remap`] to
+/// look up the position to report for a diagnostic.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LineDirectiveStore {
     directives: Vec<LineDirective>,
 }
 
-/// The virtual coordinates a [`LineDirectiveStore::remap`] query resolves
-/// to: the file the governing directive named (`None` for a same-file
-/// shift) and the 0-based virtual line.
+/// The file and line to report after applying a `#line` directive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remapped {
     /// The directive's named file, or `None` for a bare `#line N`.
     pub file: Option<String>,
-    /// 0-based virtual line, ready to drop into an LSP `Position.line`.
+    /// Zero-based line, suitable for an LSP `Position`.
     pub line: u32,
 }
 
@@ -68,28 +48,39 @@ impl LineDirectiveStore {
         &self.directives
     }
 
-    /// Whether any directive was captured.
+    /// Whether the file has no active `#line` directives.
     pub fn is_empty(&self) -> bool {
         self.directives.is_empty()
     }
 
-    /// Map a 0-based generated line to the virtual coordinates asserted by
-    /// the most recent preceding `#line` directive, or `None` when no
-    /// directive precedes `generated_line` (the caller keeps the generated
-    /// coordinates).
+    /// Apply the last `#line` directive strictly before `generated_line`.
+    /// If there is none, keep the generated position. Both the input and
+    /// the result count lines from zero, and the result is clamped to
+    /// the range of `u32`.
     ///
-    /// Mirrors FCS's `range.ApplyLineDirectives`: the boundary is strict
-    /// (`directive.generated_line < generated_line`) and the *last*
-    /// qualifying directive wins. The shifted line is `generated_line +
-    /// virtual_line − directive.generated_line − 2` (0-based in, 0-based
-    /// out), clamped at 0. The `− 2` reconciles our 0-based `generated_line`
-    /// with the 1-based literal `virtual_line`; see
-    /// `docs/completed/line-directive-remap-plan.md` for the derivation.
+    /// For example, suppose a generated file starts with `#line 40 "a.fs"`.
+    /// The first line of code after the directive is line 40 of `a.fs`,
+    /// so its zero-based line number is 39.
+    ///
+    /// ```
+    /// use borzoi_cst::directives::{LineDirective, LineDirectiveStore, Remapped};
+    ///
+    /// let mut lines = LineDirectiveStore::new();
+    /// lines.push(LineDirective {
+    ///     generated_line: 0,
+    ///     virtual_line: 40,
+    ///     file: Some("a.fs".into()),
+    /// });
+    /// assert_eq!(lines.remap(0), None);
+    /// assert_eq!(lines.remap(1), Some(Remapped { file: Some("a.fs".into()), line: 39 }));
+    /// ```
     pub fn remap(&self, generated_line: u32) -> Option<Remapped> {
         let count = self
             .directives
             .partition_point(|d| d.generated_line < generated_line);
         let directive = &self.directives[count.checked_sub(1)?];
+        // Subtract one because the directive names the next line and one
+        // more because its literal is one-based. See FCS's ApplyLineDirectives.
         let line = i64::from(generated_line) + i64::from(directive.virtual_line)
             - i64::from(directive.generated_line)
             - 2;
@@ -100,13 +91,8 @@ impl LineDirectiveStore {
     }
 }
 
-/// 0-based line index of `offset` within `source`, counting line breaks with
-/// the F# lexer's rule (`\r\n | \n | \r`, each a single break).
-///
-/// Kept byte-for-byte consistent with the LSP's `offset_to_position` line
-/// counting: the two must agree so that a `generated_line` recorded at
-/// capture time matches the line a diagnostic offset converts to when the
-/// remap consumer (a later stage) looks the directive up.
+/// Zero-based line containing byte `offset`. Count line breaks the same
+/// way as the LSP so diagnostics and directives use the same positions.
 pub(crate) fn line_index(source: &str, offset: usize) -> u32 {
     let offset = offset.min(source.len());
     let mut line: u32 = 0;

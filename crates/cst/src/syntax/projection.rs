@@ -1,71 +1,47 @@
-//! Versioned typed-AST **gate** — the language-version surface check
-//! ([`docs/ast-versioning-plan.md`] D3/P2), the runtime-grounded companion to the
-//! generated per-version facades (`syntax::v4_6` … `syntax::preview`).
+//! Find syntax that a typed view for an earlier F# version would miss.
 //!
-//! The `vN` *facades* (each owning every node type and enum of its version's
-//! surface, e.g. `v8::Type`, the union [`Type`](super::Type) less the F# 9.0
-//! `WithNull`) are **generated** by `tools/astgen` from the feature table
-//! (`crates/cst/language-features.tsv`) and live in `super::generated`. What
-//! stays here is the *gate*: given a parsed tree and a pinned
-//! [`LanguageVersion`], find a node outside that surface. This is the
-//! executable statement of "the `vN` projection is not total here" — the same
-//! fact a caller turns into a diagnostic or a `.syntax()` drop (the D7
-//! "incomplete, never wrong" floor). It reads [`kind_in_surface`], which reads
-//! the same table rows, so gate and facade agree by construction.
+//! For example, F# 9 introduced `string | null`. The F# 8 API has no
+//! variant for this type, even though the parser can keep it in the
+//! untyped tree.
 //!
-//! The kinds with an interval are the live `Kind` rows of the table:
-//! `INTERP_STRING_EXPR` (F# 5.0), `DOT_LAMBDA_EXPR`, `WHILE_BANG_EXPR` and
-//! `INTERSECTION_TYPE` (F# 8.0), [`WITH_NULL_TYPE`] (F# 9.0, FCS
-//! `LanguageFeature.NullnessChecking`) and `INDEX_FROM_END_EXPR` (preview); see
-//! [`docs/completed/ast-versioning-nullness-proof.md`] for the mechanism proof
-//! this productionises.
+//! ```
+//! use borzoi_cst::language_version::LanguageVersion;
+//! use borzoi_cst::parser::parse;
+//! use borzoi_cst::syntax::{SyntaxKind, projection::first_out_of_surface_type};
 //!
-//! [`docs/ast-versioning-plan.md`]: ../../../../docs/ast-versioning-plan.md
-//! [`docs/completed/ast-versioning-nullness-proof.md`]: ../../../../docs/completed/ast-versioning-nullness-proof.md
-//! [`WITH_NULL_TYPE`]: super::SyntaxKind::WITH_NULL_TYPE
+//! let parsed = parse("type Name = string | null");
+//! let missing = first_out_of_surface_type(&parsed.root, LanguageVersion::V8_0).unwrap();
+//! assert_eq!(missing.kind(), SyntaxKind::WITH_NULL_TYPE);
+//! assert!(first_out_of_surface_type(&parsed.root, LanguageVersion::V9_0).is_none());
+//! ```
+//!
+//! These checks compare node kinds. To check whether the code parses
+//! under different language rules, use
+//! [`parse_with_options`](crate::parser::parse_with_options).
 
 use crate::language_version::LanguageVersion;
 #[cfg(doc)]
 use crate::syntax::DEFERRED_KIND_FEATURES;
 use crate::syntax::{AstNode, SyntaxKind, SyntaxNode, Type as UnionType, kind_in_surface};
 
-/// Whether a `Type` node of `kind` is legal at `lang`. A thin, `Type`-scoped
-/// alias over the shared interval table ([`kind_in_surface`]) — kept because the
-/// projection and its property suite phrase things in terms of the `Type`
-/// surface. For non-`Type` kinds the answer is whatever the table says (vacuously
-/// `true` for everything not yet gated).
+/// Does the typed view for `lang` include this kind of type?
+/// This calls [`kind_in_surface`] and accepts other node kinds too.
 pub fn type_kind_in_surface(kind: SyntaxKind, lang: LanguageVersion) -> bool {
     kind_in_surface(kind, lang)
 }
 
-/// The first node in `root`'s subtree (preorder) whose kind is outside `lang`'s
-/// language surface, or `None` if the whole tree is viewable at `lang`.
+/// Return the first node in preorder whose kind is unavailable in `lang`.
+/// The search includes `root`. If every kind is available, return `None`.
 ///
-/// The **general** language-version gate, over every modelled kind via the
-/// shared [`kind_in_surface`] table — the generalisation of
-/// [`first_out_of_surface_type`] from the `Type` enum to all of them. A `Some`
-/// is simultaneously the node to **diagnose** (out of surface under the pin) and
-/// the executable statement that the **`vN` projection is not total here**
-/// (`docs/ast-versioning-plan.md` P2); a caller turns it into a diagnostic
-/// and/or drops to [`SyntaxNode`] for that node (the D7 "incomplete, never
-/// wrong" floor).
-///
-/// It gates against [`kind_in_surface`], which knows the feature table's live
-/// `Kind` rows; a deferred one ([`DEFERRED_KIND_FEATURES`]) is in surface at
-/// every version until it goes live (`docs/ast-versioning-plan.md`, "The
-/// feature table"). Below 8.0 it also finds `WHILE_BANG_EXPR`, which is not a
-/// `Type`, so there it can find a node [`first_out_of_surface_type`] does not.
-///
-/// Every node it finds lies under the parse's gate diagnostic for its feature.
+/// Only features with an entry in the version table restrict a kind.
+/// [`DEFERRED_KIND_FEATURES`] lists features that don't yet restrict it.
 pub fn first_out_of_surface(root: &SyntaxNode, lang: LanguageVersion) -> Option<SyntaxNode> {
     root.descendants()
         .find(|n| !kind_in_surface(n.kind(), lang))
 }
 
-/// The first `Type` node in `root`'s subtree (preorder) that is outside `lang`'s
-/// type surface, or `None` if every `Type` node is viewable at `lang`. The
-/// `Type`-restricted form of [`first_out_of_surface`]; see it for the
-/// gate-≡-totality framing.
+/// Like [`first_out_of_surface`], but only check type nodes. For example,
+/// this skips `while!` expressions, even for versions before F# 8.
 pub fn first_out_of_surface_type(root: &SyntaxNode, lang: LanguageVersion) -> Option<SyntaxNode> {
     root.descendants()
         .find(|n| UnionType::can_cast(n.kind()) && !type_kind_in_surface(n.kind(), lang))

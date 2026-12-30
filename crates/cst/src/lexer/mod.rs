@@ -1,25 +1,12 @@
-//! Tokeniser for F# source. First slice of a port of `lex.fsl`.
+//! Split F# source into tokens and byte ranges with [`lex`]. The stream
+//! includes whitespace, line breaks and comments. Interpolated strings
+//! alternate between [`Token::InterpString`] fragments and the tokens
+//! of the expressions between braces.
 //!
-//! Scope:
-//! - Keywords, identifiers (incl. ``backtick-quoted``), integer/float/decimal/bignum literals,
-//!   strings (single, verbatim, triple) and char literals — both top-level and as
-//!   embedded forms inside `(* ... *)` block comments, so closer detection isn't fooled
-//!   by `*)` inside a string.
-//! - Single- and (nestable) multi-line comments.
-//! - The punctuation/operator table, explicit whitespace + newline tokens.
-//!
-//! Out of scope for now (callers should expect parser-level handling once added):
-//! - Interpolated strings (`$"..."`, `$$"""..."""`)
-//! - Preprocessor and `#line` directives — `#` lexes as `Hash`, and recognising
-//!   `#if`/`#else`/`#endif`/`#nowarn`/`#line` is a higher-layer concern (the
-//!   sequence `#` + ident or `#` + int reaches the parser intact).
-//! - `<@ @>` / `<@@ @@>` code-quotation markers
-//! - XML doc comments as a distinct token (`///` is currently emitted as `LineComment`)
-//! - The full operator-classification taxonomy from `lex.fsl`
-//!   (`INFIX_STAR_STAR_OP`, `INFIX_AT_HAT_OP`, etc.) — emitted as `Op(&str)` for now.
-//!
-//! The token stream is offside-aware-ready: whitespace and newlines are first-class tokens
-//! so that a future `LexFilter` port can drive indentation handling without re-tokenising.
+//! This lexer reads every branch of `#if`. To choose active branches
+//! first, use [`crate::directives::lex_with_symbols`]. For the tokens
+//! the parser sees after interpreting indentation, use
+//! [`crate::lexfilter::filter`].
 
 mod callbacks;
 pub(crate) mod ident;
@@ -39,20 +26,12 @@ use std::ops::Range;
 
 pub use kind::TokenKind;
 
+/// Byte range in the original source, excluding the end offset.
 pub type Span = Range<usize>;
 
-/// F#'s ML-compatibility *reserved words*: identifiers the language keeps
-/// reserved for possible future use. FCS's keyword table maps each to a
-/// `RESERVED` token, but `KeywordOrIdentifierToken` immediately turns that back
-/// into an ordinary `IDENT` after emitting an FS0046 *warning* ("The identifier
-/// '…' is reserved for future use by F#"); the parser therefore only ever sees
-/// an identifier and `ParseHadErrors` stays `false`
-/// (`dotnet/fsharp/src/Compiler/SyntaxTree/LexHelpers.fs`).
-///
-/// We mirror that by lexing these as plain [`Token::Ident`]; the FS0046 warning
-/// is recovered by a lexeme scan over the token stream (`reserved_ident_diagnostics`
-/// in the parser layer). Kept in source-sorted order for readability — callers
-/// use [`is_reserved_ident`] rather than assuming an order.
+/// Words reserved for possible future use in F#. The lexer returns
+/// [`Token::Ident`] for each one. Using a bare reserved name, such as
+/// `break`, produces warning FS0046 when parsed.
 pub const RESERVED_IDENTS: &[&str] = &[
     "break",
     "checked",
@@ -73,12 +52,13 @@ pub const RESERVED_IDENTS: &[&str] = &[
     "virtual",
 ];
 
-/// Is `word` one of F#'s ML-compatibility [`RESERVED_IDENTS`] — a bare
-/// identifier that FCS accepts with an FS0046 warning?
+/// Whether the bare identifier `word` is one of the [`RESERVED_IDENTS`].
 pub fn is_reserved_ident(word: &str) -> bool {
     RESERVED_IDENTS.contains(&word)
 }
 
+/// Why the lexer could not read a token. The accompanying byte range
+/// identifies the affected text.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LexError {
     UnterminatedString,
@@ -87,142 +67,71 @@ pub enum LexError {
     Unknown,
 }
 
-/// Which fragment of an interpolated string a [`Token::InterpString`] represents.
+/// Which part of an interpolated string a [`Token::InterpString`] covers.
 ///
-/// FCS has four distinct tokens for these (`INTERP_STRING_BEGIN_END`,
-/// `INTERP_STRING_BEGIN`, `INTERP_STRING_PART`, `INTERP_STRING_END`,
-/// `pars.fsy:7055-7092`); the public `FSharpLexer` API collapses all four to
-/// `FSharpTokenKind.String` (`ServiceLexing.fs:1573-1577`). We use a single
-/// `Token::InterpString` variant carrying this discriminator because Logos
-/// can't dispatch one `#[token("$\"")]` regex to multiple variants — but the
-/// driver layer also synthesises `Part`/`End` after a fill closes, so the
-/// 4-way enum is the natural shape.
+/// For example, `$"x={x}, y={y}"` starts with a [`Self::Begin`] fragment,
+/// then the identifier `x`, a [`Self::Part`] fragment, the identifier `y`
+/// and a [`Self::End`] fragment. The braces belong to the fragments.
+/// Only the first fragment tells you how the string is quoted.
+///
+/// Where present, `is_byte` records a trailing `B` in the token's range.
+/// F# rejects interpolated byte strings with FS3377.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InterpKind {
-    /// `$"hello"` — bare single-quoted interpolated string with no `{` fills.
-    /// Lexer-emitted. FCS: `INTERP_STRING_BEGIN_END` with
-    /// `SynStringKind.Regular`. Span covers `$"..."` inclusive of quotes.
-    ///
-    /// `is_byte` records a trailing `B` suffix (`$"hello"B`). FCS rejects
-    /// interpolated byte strings (FS3377) and downgrades the token to a
-    /// `BYTEARRAY`; we keep the byte fact here and let the parser recover
-    /// to `SynConst.Bytes` with the diagnostic (detected in
-    /// `callbacks::lex_interp_opener`).
+    /// A complete string such as `$"hello"`, with no embedded expressions.
     BeginEnd { is_byte: bool },
-    /// `$"hello {` — opener of a single-quoted interpolated string with at
-    /// least one fill. Lexer-emitted. Span includes the opening `$"` *and*
-    /// the trailing `{`. FCS: `INTERP_STRING_BEGIN` with
-    /// `SynStringKind.Regular`. No byte suffix is possible at an opener.
+    /// The opening text through the first `{`, as in `$"hello {`.
     Begin,
-    /// `} world {` — closer of one fill, opener of the next, in a multi-fill
-    /// chain. Driver-emitted only (Logos never sees this in isolation). Span
-    /// includes the bracketing `}` *and* `{`. FCS: `INTERP_STRING_PART`.
-    /// Style-agnostic: the same variant is synthesised for single- and
-    /// triple-quoted parents; the driver carries the style on its frame
-    /// stack rather than encoding it on every continuation token. A `Part`
-    /// reopens a fill rather than closing the string, so it never carries a
-    /// byte suffix.
+    /// Text between two expressions, including both braces, as in `} and {`.
     Part,
-    /// `} world"` — closer of the final fill. Driver-emitted only. Span
-    /// includes the bracketing `}` and the closing `"` (single-quoted) or
-    /// `"""` (triple-quoted), plus a trailing `B` when `is_byte`. Same
-    /// style-agnostic note as `Part`. FCS: `INTERP_STRING_END`. `is_byte`
-    /// records a `}…"B` / `}…"""B` closer; FCS has no recovery for a byte
-    /// suffix on a fill-bearing interp string, so the parser emits FS3377
-    /// but keeps the ordinary interp shape.
+    /// Text after the last expression, including its closing brace and
+    /// the closing quotes, as in `} world"`.
     End { is_byte: bool },
-    /// `$"""hello"""` — bare triple-quoted interpolated string with no
-    /// `{` fills. Lexer-emitted. Distinct from `BeginEnd` so the parser
-    /// can attach `SynStringKind.TripleQuote` and the fragment decoder
-    /// can strip the 4-byte / 3-byte delimiters. `is_byte` records a
-    /// trailing `B` (`$"""hello"""B`); see `BeginEnd`.
+    /// A complete triple-quoted string such as `$"""hello"""`.
     TripleBeginEnd { is_byte: bool },
-    /// `$"""hello {` — opener of a triple-quoted interp with at least one
-    /// fill. Lexer-emitted. Span includes the opening `$"""` *and* the
-    /// trailing `{`. Continuation tokens (`Part`/`End`) carry no style
-    /// flag — the driver knows from the matching frame. No byte suffix at
-    /// an opener.
+    /// The opening text of a triple-quoted string, as in `$"""hello {`.
     TripleBegin,
-    /// `$@"hello"` / `@$"hello"` — bare verbatim interpolated string with
-    /// no `{` fills. Lexer-emitted. FCS lexes the `$@"` / `@$"` opener
-    /// (`lex.fsl:687`) to `LexerStringStyle.Verbatim`; the resulting
-    /// `SynExpr.InterpolatedString` carries `SynStringKind.Verbatim`.
-    /// Verbatim bodies use the `""`→`"` quote escape and have no backslash
-    /// escapes. Span covers `$@"..."` inclusive of the opener and closer.
-    ///
-    /// `is_byte` records a trailing `B` (`$@"hello"B`); FCS rejects it
-    /// (FS3377) and recovers `SynConst.Bytes(_, SynByteStringKind.Verbatim,
-    /// _)` — see `BeginEnd`.
+    /// A complete verbatim string such as `$@"hello"` or `@$"hello"`.
+    /// Double quotes escape a quote. Backslashes are literal.
     VerbatimBeginEnd { is_byte: bool },
-    /// `$@"hello {` / `@$"hello {` — opener of a verbatim interpolated
-    /// string with at least one fill. Lexer-emitted. Span includes the
-    /// opening `$@"` / `@$"` *and* the trailing `{`. Continuation tokens
-    /// (`Part`/`End`) carry no style flag — the driver knows from the
-    /// matching frame. No byte suffix at an opener. There is no
-    /// triple-quoted verbatim interp (the `@` makes it single-`"`-delimited
-    /// with the `""` escape).
+    /// The opening text of a verbatim string, as in `$@"hello {`.
     VerbatimBegin,
-    /// `$$"""hello"""` (and `$$$"""…"""`, …) — bare extended (bracket-count)
-    /// interpolated string with no fills. Lexer-emitted. FCS's
-    /// `('$'+) '"' '"' '"'` rule (`lex.fsl:620`) fires for **N≥2** leading
-    /// `$`; `n` records that count (the *interpolation delimiter length* —
-    /// the number of `{` that open a fill and `}` that close it). The body
-    /// is triple-like (closer `"""`, newlines content, no backslash escape)
-    /// but with **no** `{{`/`}}` digraph: a `{`/`}` run shorter than `n` is
-    /// literal content. The AST kind is `SynStringKind.TripleQuote`
-    /// (`lex.fsl:1645`) — extended is not distinguished from `$"""…"""` in
-    /// the tree. Unlike single/triple/verbatim interp, a trailing `B` is
-    /// **not** a byte suffix (the `extendedInterpolatedString` closer at
-    /// `lex.fsl:1641` has no byte arm), so there is no `is_byte` here — the
-    /// `B` lexes as a separate identifier.
+    /// A complete string such as `$$"""hello"""`. The number of leading
+    /// dollar signs, `n`, sets the number of braces required to start
+    /// an expression. Shorter runs are literal text. In this form a
+    /// trailing `B` is a separate identifier.
     ExtendedBeginEnd { n: usize },
-    /// `$$"""hello{{` (and `$$$"""…{{{`, …) — opener of an extended interp
-    /// string with at least one fill. Lexer-emitted. `n` is the delimiter
-    /// length (count of leading `$`). Span includes the opening `$$"""` *and*
-    /// the whole opening `{`-run (run ≥ `n`; the leading `run-n` braces are
-    /// literal content, the last `n` open the fill — or, for a run ≥ `2n`,
-    /// all are consumed and the parser emits FS1248). Continuation tokens
-    /// (`Part`/`End`) carry no style flag — the driver knows `n` from the
-    /// matching frame.
+    /// The opening text of a string such as `$$"""hello{{name}}"""`.
+    /// The token includes the entire run of opening braces. The last
+    /// `n` braces start the expression, where `n` counts the leading
+    /// dollar signs. A run of at least `2 * n` braces causes FS1248.
     ExtendedBegin { n: usize },
 }
 
+/// A token from F# source. Where a variant carries a string, it borrows
+/// the original spelling, including any quotes or suffixes.
 #[derive(Logos, Debug, Clone, PartialEq)]
 #[logos(error = LexError)]
 pub enum Token<'a> {
     // ---- trivia -------------------------------------------------------------
-    /// Spaces and tabs. A byte-order mark as the file's first character is
-    /// whitespace too, with the spaces and tabs after it: the driver
-    /// ([`interp::InterpDriver`]) emits it, since Logos has no file-start
-    /// anchor. Anywhere else a mark is FCS's `\Cf`: part of an identifier it
-    /// follows, and otherwise an unexpected character.
-    ///
-    /// A `#:` line (`#:package …`, RFC FS-1337) is whitespace too, as FCS's
-    /// lexer reads `"#:" anystring` at every language version, so nothing that
-    /// reads comments (the XML-doc collector, say) sees it. FCS reports FS3909
-    /// when one does not start its line (the parser's
-    /// `colon_directive_diagnostics`).
+    /// Spaces and tabs. The lexer also treats a byte-order mark at the
+    /// start of a file and a `#:` line such as `#:package` as whitespace.
+    /// A `#:` directive after other code still triggers FS3909.
     #[regex(r"[ \t]+")]
     #[regex(r"#:[^\n\r]*", allow_greedy = true)]
     Whitespace,
 
+    /// One line ending (`\r\n`, `\n` or `\r`).
     #[regex(r"\r\n|\n|\r")]
     Newline,
 
-    /// `// ...` and `/// ...` to end-of-line. We don't distinguish XML doc
-    /// comments yet; both forms lex to the same token. Using a regex that
-    /// covers the whole line (rather than a `//` literal + callback) ensures
-    /// we beat the generic `Op` regex on lines that start with `//<` etc.
-    ///
-    /// `#! ...` shebang lines on `.fsx` scripts are also folded in here. See
-    /// `lex.fsl` (`"#!" op_char*` → routes to `singleLineComment`). The F#
-    /// compiler restricts shebangs to the first line of a file; we don't —
-    /// out-of-position `#!` isn't valid F# code anyway, so accepting it as a
-    /// comment is harmless and avoids a positional anchor Logos can't express.
+    /// The rest of a line starting at `//`, `///` or `#!`. Check the text
+    /// to tell XML documentation and script headers apart.
     #[regex(r"//[^\n\r]*", allow_greedy = true)]
     #[regex(r"#![^\n\r]*", allow_greedy = true)]
     LineComment,
 
+    /// A `(* ... *)` comment, including any nested comments.
     #[token("(*", lex_block_comment)]
     BlockComment,
 
@@ -383,35 +292,19 @@ pub enum Token<'a> {
     WhileBang,
 
     // ---- keyword strings ---------------------------------------------------
-    /// `__SOURCE_DIRECTORY__`, `__SOURCE_FILE__`, `__LINE__` — three magic
-    /// identifiers that FCS surfaces as `KEYWORD_STRING` rather than `IDENT`
-    /// (`LexHelpers.fs:434-436`). At parse time they expand to the literal
-    /// source directory / file / line; FCS substitutes the value via
-    /// `getSourceIdentifierValue` while lexing. We only emit the source
-    /// spelling — substitution is the consumer's job, since byte spans alone
-    /// don't carry the file path or 1-based line.
-    ///
-    /// The literals are length 20 / 16 / 8, all longer than the explicit
-    /// `priority = 2` on `Ident`, so logos picks the keyword-string variant
-    /// without further hinting.
+    /// One of `__SOURCE_DIRECTORY__`, `__SOURCE_FILE__` or `__LINE__`.
+    /// The token holds the original name. To expand it you need the
+    /// file path or the one-based line number.
     #[token("__SOURCE_DIRECTORY__")]
     #[token("__SOURCE_FILE__")]
     #[token("__LINE__")]
     KeywordString(&'a str),
 
     // ---- identifiers --------------------------------------------------------
-    /// Unicode-aware identifier matching `ident_start_char ident_char*` from
-    /// `lex.fsl`: a start of `letter | '_'`, then any of `letter`, `digit`,
-    /// `\Pc`, `\Mn`, `\Mc`, `\Cf` and `'`, where `letter` is `\Lu \Ll \Lt \Lm
-    /// \Lo \Nl` and `digit` is `\Nd` (not `\No`: `x²` is the identifier `x`
-    /// and an unexpected character). Both classes are BMP-only: fslex classes
-    /// UTF-16 code units, so a supplementary-plane character is a surrogate
-    /// pair, two `\Cs` units, which `lex.fsl` reads as one unexpected
-    /// character (`surrogateChar surrogateChar`) and which here is a lex error
-    /// over the whole character. `lexer_ident_class_grid`'s sweeps hold both
-    /// classes to FCS over every non-ASCII BMP character. We use
-    /// `priority = 2` so keyword tokens (literal `#[token("...")]`) win on
-    /// length ties.
+    /// An unquoted F# identifier. A name starts with a letter or `_`
+    /// and can include decimal digits and apostrophes. Characters
+    /// outside the Basic Multilingual Plane cannot occur in a bare
+    /// identifier. For example, `x²` yields the name `x` and an error.
     #[regex(
         r"[[\p{L}\p{Nl}_]&&\x{0}-\x{FFFF}][[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]*",
         priority = 2
@@ -454,32 +347,21 @@ pub enum Token<'a> {
     /// `1.0`, `1.`, `1e10`, `1.5e-3` — IEEE64.
     Float64(&'a str),
 
-    /// `int '..'` — decimal int immediately followed by the range operator,
-    /// `lex.fsl`'s `INT32_DOT_DOT`: `1..10` is `IntDotDot("1..")`, `Int("10")`.
+    /// A decimal integer and the range operator. For example, `1..10`
+    /// starts with `IntDotDot("1..")`, followed by `Int("10")`.
     IntDotDot(&'a str),
 
-    /// Bare decimal integer (`int`). Logos's match is where every numeric
-    /// literal starts (see above); the driver replaces it with the lexeme.
+    /// A decimal integer with no suffix.
     #[regex(r"[0-9]+")]
     Int(&'a str),
 
-    /// FCS's malformed numeric literal: a numeric literal glued to identifier
-    /// characters, `(int | xint | float) ident_char+`, where that is longer
-    /// than every well-formed reading (`1foo`, `1.0ffoo`, `0x1Lfoo`, `1_`,
-    /// `1.ToString`). FCS lexes it as an `INT32` of value `0` and reports
-    /// FS1156 over it, so the parser reads it wherever it reads an `Int32`
-    /// literal, and the FS1156 is a lexical diagnostic of the parse.
+    /// A malformed number such as `1foo`, `0x1Lfoo` or `1_`. The parser
+    /// reports FS1156 and reads the whole token as the integer zero.
     MalformedNumeric(&'a str),
 
     // ---- char & string literals --------------------------------------------
-    /// `'a'`, `'\n'`, `'\\'`, `'''` (apostrophe), `'\000'` (trigraph),
-    /// `'\x7F'`, `'ꯍ'`, `'\U0001F600'`, plus the byte forms `'a'B`.
-    ///
-    /// The unescaped body class mirrors FCS's `lex.fsl:305` `char` rule
-    /// (`[^'\\''\n''\r''\t''\b']`): it excludes backslash, the layout chars
-    /// (newline, CR, tab), and backspace (U+0008) — but *not* the apostrophe,
-    /// so `'''` is the char literal for `'` (the middle `'` is an ordinary
-    /// body char). An escaped apostrophe (`'\''`) matches the first alternative.
+    /// A character or byte literal, including the quotes and any `B`
+    /// suffix. An apostrophe can appear as `'\''` or `'''`.
     #[regex(r#"'(\\[\\"'afvntbr]|[^\\\n\r\t\u{8}])'B?"#)]
     #[regex(r#"'\\[0-9][0-9][0-9]'B?"#)]
     #[regex(r#"'\\x[0-9A-Fa-f][0-9A-Fa-f]'B?"#)]
@@ -487,10 +369,8 @@ pub enum Token<'a> {
     #[regex(r#"'\\U[0-9A-Fa-f]{8}'B?"#)]
     Char(&'a str),
 
-    /// `"""..."""`. The triple-quoted *interpolated* form `$"""..."""`
-    /// is routed separately to [`Token::InterpString`] via
-    /// `lex_interp_triple_opener` (Logos's longest-literal-wins
-    /// resolves the ambiguity between `$"""` and `$"`).
+    /// A triple-quoted string. See [`Token::InterpString`] for
+    /// the interpolated form.
     #[token(r#"""""#, lex_triple_string)]
     TripleString,
 
@@ -502,33 +382,8 @@ pub enum Token<'a> {
     #[token("\"", lex_single_string)]
     String,
 
-    /// Interpolated-string fragment. The [`InterpKind`] payload
-    /// distinguishes the FCS shapes recognised by the lexer + driver
-    /// (`BeginEnd`, `Begin`, `Part`, `End`, `TripleBeginEnd`,
-    /// `TripleBegin`, `VerbatimBeginEnd`, `VerbatimBegin`,
-    /// `ExtendedBeginEnd`, `ExtendedBegin`); see the `InterpKind` doc. The
-    /// Logos arms below emit openers only — single-quoted (`$"`) →
-    /// `BeginEnd` or `Begin`; triple-quoted (`$"""`) → `TripleBeginEnd` or
-    /// `TripleBegin`; verbatim (`$@"` / `@$"`) → `VerbatimBeginEnd` or
-    /// `VerbatimBegin`; extended (`$$"""`, ≥2 `$`) → `ExtendedBeginEnd` or
-    /// `ExtendedBegin`. `Part` and `End` are constructed by the `interp`
-    /// state-machine wrapper
-    /// around the raw Logos stream — they fire when a fill's matching `}`
-    /// is observed in the parent expression stream, at which point the
-    /// wrapper byte-walks the next string fragment without re-engaging
-    /// Logos. The continuation variants are style-agnostic; the driver's
-    /// frame stack carries the style so the byte-walker can pick the
-    /// right closer and escape rules.
-    ///
-    /// Logos's longest-literal-wins rule routes `$"""` to
-    /// `lex_interp_triple_opener` in preference to the `$"` arm, and the
-    /// 3-char `$@"` / `@$"` verbatim literals beat the 1-char `$`
-    /// (`Dollar`) and the `@`/`@$` `Op` regex run. Longer dollar runs
-    /// (`$$"""…`, `$$$"""…`, …) take the bracket-count "extended
-    /// interpolation" arm: the `\$\$+"""` regex (≥2 `$` then `"""`) beats
-    /// both the 1-`$` `$"""` literal (it requires exactly one `$`) and the
-    /// `Op("$$")` run (anchored on `"""`, so `$$x` / `$$ ` keep their
-    /// `Op`/`Dollar` lexing) → `ExtendedBeginEnd` or `ExtendedBegin`.
+    /// Part or all of an interpolated string. See [`InterpKind`] for
+    /// the boundaries between text and embedded expressions.
     #[token("$\"\"\"", lex_interp_triple_opener)]
     #[token("$\"", lex_interp_opener)]
     #[token("$@\"", lex_interp_verbatim_opener)]
@@ -555,33 +410,28 @@ pub enum Token<'a> {
     LBrackLess,
     #[token(">]")]
     GreaterRBrack,
-    /// `<@` — typed code-quotation opener. Wins over `Op` (priority 2 > 1).
-    /// Shorter than `LQuoteRaw`, so logos maximal-munch selects `LQuoteRaw`
-    /// when the next char is `@` (i.e. `<@@`).
+    /// The opening `<@` of a typed code quotation.
     #[token("<@")]
     LQuote,
     /// `<@@` — untyped (raw) code-quotation opener.
     #[token("<@@")]
     LQuoteRaw,
-    /// `@>` — typed code-quotation closer (emitted in the filtered stream).
-    /// Loses to `Op` when followed immediately by another op character (e.g.
-    /// `@>.`), so compound forms `@>.` / `@>|}` are separate tokens below.
+    /// The closing `@>` of a typed code quotation.
     #[token("@>")]
     RQuote,
     /// `@@>` — untyped (raw) code-quotation closer.
     #[token("@@>")]
     RQuoteRaw,
-    /// `@>.` — typed closer immediately followed by `.`. FCS's `lex.fsl` emits
-    /// this as `RQUOTE_DOT`; `LexFilter` splits it back into `RQUOTE` + `DOT`.
-    /// We match the full 3-char string so logos doesn't prefer `Op("@>.")`.
+    /// A typed quotation followed by a dot. The filter splits `@>.`
+    /// into [`Token::RQuote`] and [`Token::Dot`].
     #[token("@>.")]
     RQuoteDot,
     /// `@@>.` — untyped variant of `RQuoteDot`.
     #[token("@@>.")]
     RQuoteRawDot,
-    /// `@>|}` — typed closer inside an anonymous-record expression
-    /// (`{| F = <@ 1 @>|}`). FCS emits `RQUOTE_BAR_RBRACE`; we split it into
-    /// `RQUOTE` + `BAR_RBRACE` in the lexfilter.
+    /// A typed quotation at the end of an anonymous record, as in
+    /// `{| F = <@ 1 @>|}`. The filter splits `@>|}` into [`Token::RQuote`]
+    /// and [`Token::BarRBrace`].
     #[token("@>|}")]
     RQuoteBarRBrace,
     /// `@@>|}` — untyped variant of `RQuoteBarRBrace`.
@@ -668,65 +518,41 @@ pub enum Token<'a> {
     #[token("~")]
     Tilde,
 
-    /// Standalone `'`. Used in F# type parameter names like `'T`, `'a`. The
-    /// `Char` regex consumes proper character literals (`'a'`) before this
-    /// fires, so `'` only matches here when it doesn't start a char literal.
+    /// A standalone apostrophe, as in the type parameter `'T`.
     #[token("'")]
     Quote,
 
-    /// Bare `<`. The bool payload mirrors FCS's `LESS of bool`: `false` at lex
-    /// time (the lexer doesn't know the context), promoted to `true` by the
-    /// lexfilter's `peek_adjacent_typars` when the `<` opens a generic type
-    /// application (`f<int>`, `list<string>`). The parser dispatches on the
-    /// bool. Explicit `priority = 2` because a single-char `#[token]` would
-    /// otherwise tie the `Op` regex's `priority = 1` and logos would refuse
-    /// to choose. Multi-char compounds (`<=`, `<-`, `<@`, `[<`) win by length.
+    /// The lexer emits `Less(false)` for `<`. The filter sets the flag
+    /// to `true` when `<` opens a type argument list, as in `f<int>`.
     #[token("<", |_| false, priority = 2)]
     Less(bool),
 
-    /// Bare `>`. See [`Token::Less`] for the bool payload semantics. Same priority
-    /// reasoning. Multi-char compounds (`>=`, `>>`, `>]`, `->`) win by length.
+    /// The matching `>` for [`Token::Less`] follows the same convention.
     #[token(">", |_| false, priority = 2)]
     Greater(bool),
 
-    /// Any other run of operator characters. Loses to specific tokens above
-    /// when the lengths tie, otherwise wins by being longer. Classification
-    /// into the `INFIX_*` precedence buckets is the parser layer's job.
-    ///
-    /// Mirrors lex.fsl's general-operator grammar `ignored_op_char* SIG op_char*`
-    /// (lines 970-986): an optional `ignored_op_char` (`. $ ?`), then one
-    /// *significant* char (the SIG class — every op_char except `:`/`.`/`?`),
-    /// then any op_chars (`:` included as a *trailing* char). It deliberately
-    /// does NOT match a run starting with `:` (those form the fixed
-    /// `Colon`/`ColonColon`/… tokens) nor a run of pure `ignored_op_char`s
-    /// (those are `Dot`/`DotDot`/`QMark`/…), so `::!`, `:^`, `...`, `?.` split
-    /// exactly as FCS splits them instead of over-munching into one `Op`.
-    /// `$` is in both classes — in lex.fsl it is both an `ignored_op_char` and
-    /// an `INFIX_COMPARE_OP` head.
-    ///
-    /// The leading `ignored_op_char` is bounded to *one* (lex.fsl allows `*`):
-    /// an unbounded run lets logos greedily consume a pure-dot prefix (`...`)
-    /// into a dead, non-accepting path and then fail to fall back to the
-    /// shorter `DotDot` accept (it errors instead of splitting). Capping at one
-    /// keeps the dead path ≤1 char — never longer than the `DotDot`/`QMarkQMark`
-    /// (length-2) accept — so logos always falls back. Unbounded, `*` lex-errors
-    /// on `...`, and a 2-char bound re-introduces errors on mixed runs like `.?`
-    /// (dead path of 2 with no length-2 token to fall back to). One is the safe
-    /// maximum. An operator with two or more leading ignored chars (`..-`, `..|`, `.?+`) is read
-    /// whole by the driver instead ([`interp::InterpDriver`]), which extends the
-    /// shorter token Logos finds at its start to the operator FCS reads.
+    // Limit the optional prefix to one character here. With two or
+    // more, Logos can consume the start of `...` or `.?` and fail to
+    // fall back to the shorter token. InterpDriver extends a match
+    // when the operator actually has a longer prefix, as in `..-`.
+    /// An operator without a more specific token kind. The parser
+    /// determines its precedence. A run starting with `:` or made only
+    /// of dots and question marks splits into punctuation tokens.
     #[regex(r"[.$?]?[!%&*+\-/<=>@^|~$][!$%&*+\-./<=>?@^|~:]*", priority = 1)]
     Op(&'a str),
 }
 
-/// Iterate `(Result<Token, LexError>, Span)` over `src`.
+/// Read one source file as preview F#, pairing each token or error with
+/// its byte range. You can continue reading after an error.
 ///
-/// The stream is interp-aware: when the Logos lexer emits
-/// `Token::InterpString(InterpKind::Begin)`, a small state-machine wrapper
-/// tracks `{`/`}` nesting through the following fill, then takes over
-/// byte-walking the next string fragment and emits `InterpString(Part)` or
-/// `InterpString(End)` as appropriate. The wrapper is otherwise a transparent
-/// pass-through over the raw Logos stream.
+/// ```
+/// use borzoi_cst::lexer::{Token, lex};
+///
+/// let mut tokens = lex("let x = 1");
+/// assert_eq!(tokens.next(), Some((Ok(Token::Let), 0..3)));
+/// assert_eq!(tokens.next(), Some((Ok(Token::Whitespace), 3..4)));
+/// assert_eq!(tokens.next(), Some((Ok(Token::Ident("x")), 4..5)));
+/// ```
 pub fn lex(src: &str) -> impl Iterator<Item = (Result<Token<'_>, LexError>, Span)> + '_ {
     interp::InterpDriver::new(src)
 }

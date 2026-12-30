@@ -74,11 +74,10 @@ pub(super) fn numeric_lexeme(text: &str) -> (Token<'_>, usize) {
     (token, len)
 }
 
-/// Whether `text`, a numeric literal's text with any sign the parser folded
-/// into it, is the malformed literal, whole: FCS reads it as the `INT32` 0
-/// with FS1156, whatever its spelling would decode to were it well formed
-/// (`0x_1` is not `0x1`, and `-1foo` is not -1). Every decoder of an
-/// `INT32_LIT`'s text asks this first.
+/// Whether the entire text represents one malformed numeric literal.
+/// Pass the original spelling, including any leading sign. For
+/// example, F# reports FS1156 and reads both `0x_1` and `-1foo` as
+/// zero. Check this before decoding an integer from its text.
 pub fn is_malformed_numeric(text: &str) -> bool {
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     unsigned.as_bytes().first().is_some_and(u8::is_ascii_digit)

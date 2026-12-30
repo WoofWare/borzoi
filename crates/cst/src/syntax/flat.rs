@@ -33,15 +33,15 @@ use super::{AstNode, SyntaxKind};
 
 pub use text_size::{TextRange, TextSize};
 
-/// Which way a sibling walk goes.
+/// Walk towards later siblings (`Next`) or earlier ones (`Prev`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     Next,
     Prev,
 }
 
-/// One step of a preorder walk: entering an element, before its subtree, or
-/// leaving it, after.
+/// A preorder walk yields `Enter` before visiting an element's children
+/// and `Leave` afterwards.
 #[derive(Debug, Copy, Clone)]
 pub enum WalkEvent<T> {
     Enter(T),
@@ -57,8 +57,10 @@ impl<T> WalkEvent<T> {
     }
 }
 
-/// The tokens at an offset: none (only in an empty tree), one, or the two
-/// either side of a boundary between them.
+/// The tokens touching a byte offset. At a boundary, `Between` holds the
+/// token on the left and then the token on the right. Iterate over this
+/// value to see both or choose one with [`Self::left_biased`] or
+/// [`Self::right_biased`].
 #[derive(Clone, Debug)]
 pub enum TokenAtOffset<T> {
     None,
@@ -75,7 +77,7 @@ impl<T> TokenAtOffset<T> {
         }
     }
 
-    /// The token, the right one at a boundary.
+    /// Choose the right token if two tokens touch the offset.
     pub fn right_biased(self) -> Option<T> {
         match self {
             TokenAtOffset::None => None,
@@ -83,7 +85,7 @@ impl<T> TokenAtOffset<T> {
         }
     }
 
-    /// The token, the left one at a boundary.
+    /// Choose the left token if two tokens touch the offset.
     pub fn left_biased(self) -> Option<T> {
         match self {
             TokenAtOffset::None => None,
@@ -652,7 +654,8 @@ impl Tree {
     }
 }
 
-/// A subtree's shape, kinds and text: see [`SyntaxNode::structure`].
+/// An owned copy of a subtree's shape, kinds and text. Use this as a
+/// key to compare subtrees across files or parses.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Structure {
     /// Per element in preorder: kind, whether a token, subtree size, text
@@ -663,30 +666,42 @@ pub struct Structure {
 
 // ---- handles ---------------------------------------------------------------
 
-/// A node: a handle on one element of its file's tree. Cloning shares the
-/// tree.
+/// A node in one parsed file. Cloning the node shares the tree.
+///
+/// Two handles compare equal with `==` only if they refer to the same
+/// node in the same parse. To compare separate parses, use
+/// [`Self::structurally_eq`].
+///
+/// ```
+/// use borzoi_cst::parser::parse;
+///
+/// let first = parse("let x = 1").root;
+/// let second = parse("let x = 1").root;
+/// assert_ne!(first, second);
+/// assert!(first.structurally_eq(&second));
+/// ```
 #[derive(Clone)]
 pub struct SyntaxNode {
     tree: Shared<Tree>,
     id: u32,
 }
 
-/// A token: a handle on one leaf of its file's tree. Its text is a slice of the
-/// file's.
+/// A leaf of a syntax tree. Its text borrows from the file, so you can
+/// read the spelling of a name or the contents of a comment without copying it.
 #[derive(Clone)]
 pub struct SyntaxToken {
     tree: Shared<Tree>,
     id: u32,
 }
 
-/// A node or a token: what child and preorder walks that include tokens yield.
+/// A step in a walk that visits both nodes and tokens.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum NodeOrToken<N, T> {
     Node(N),
     Token(T),
 }
 
-/// A node or token of the tree.
+/// Either a [`SyntaxNode`] or a [`SyntaxToken`].
 pub type SyntaxElement = NodeOrToken<SyntaxNode, SyntaxToken>;
 
 impl<N, T> NodeOrToken<N, T> {
@@ -783,15 +798,18 @@ impl SyntaxNode {
         self.tree.e(self.id).kind
     }
 
+    /// Half-open range of UTF-8 bytes from the start of the file.
     #[inline]
     pub fn text_range(&self) -> TextRange {
         self.tree.range(self.id)
     }
 
+    /// Zero-based position among the parent's children, counting nodes and tokens.
     pub fn index(&self) -> usize {
         self.tree.e(self.id).index as usize
     }
 
+    /// All source text covered by this node, including whitespace and comments.
     pub fn text(&self) -> SyntaxText {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -824,9 +842,8 @@ impl SyntaxNode {
             + t.text.capacity()
     }
 
-    /// Whether the two subtrees have the same shape, kinds and token text,
-    /// wherever they sit: the equivalence rowan's green-node equality
-    /// computed. Handle equality (`==`) is identity instead.
+    /// Do these subtrees have the same shape, kinds and token text?
+    /// They can come from different positions or files.
     pub fn structurally_eq(&self, other: &SyntaxNode) -> bool {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -847,9 +864,8 @@ impl SyntaxNode {
         })
     }
 
-    /// An owned snapshot of the subtree under [`SyntaxNode::structurally_eq`]'s
-    /// equivalence: two snapshots are equal exactly when their subtrees are
-    /// structurally equal.
+    /// Copy this subtree into a [`Structure`]. Two copies compare equal exactly
+    /// when [`Self::structurally_eq`] returns true for the original nodes.
     pub fn structure(&self) -> Structure {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -872,10 +888,12 @@ impl SyntaxNode {
         opt_node(&self.tree, self.tree.e(self.id).parent)
     }
 
+    /// Visit this node, then its parent and so on up to the file root.
     pub fn ancestors(&self) -> impl Iterator<Item = SyntaxNode> + use<> {
         std::iter::successors(Some(self.clone()), SyntaxNode::parent)
     }
 
+    /// Root of the file containing this element.
     pub fn tree_top(&self) -> SyntaxNode {
         SyntaxNode {
             tree: self.tree.clone(),
@@ -883,6 +901,7 @@ impl SyntaxNode {
         }
     }
 
+    /// Visit the direct child nodes in source order. Tokens are skipped.
     #[inline]
     pub fn children(&self) -> SyntaxNodeChildren {
         #[cfg(feature = "accessor-trace")]
@@ -895,6 +914,7 @@ impl SyntaxNode {
         }
     }
 
+    /// Visit all direct children in source order, including tokens.
     #[inline]
     pub fn children_with_tokens(&self) -> SyntaxElementChildren {
         #[cfg(feature = "accessor-trace")]
@@ -907,6 +927,7 @@ impl SyntaxNode {
         }
     }
 
+    /// The first direct child node, skipping tokens.
     pub fn first_child(&self) -> Option<SyntaxNode> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::children_read(self);
@@ -914,6 +935,7 @@ impl SyntaxNode {
         opt_node(&self.tree, self.tree.next_node_from(c))
     }
 
+    /// The last direct child node, skipping tokens.
     pub fn last_child(&self) -> Option<SyntaxNode> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::children_read(self);
@@ -921,12 +943,14 @@ impl SyntaxNode {
         opt_node(&self.tree, self.tree.prev_node_from(c))
     }
 
+    /// The first direct child, whether a node or token.
     pub fn first_child_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::children_read(self);
         opt_element(&self.tree, self.tree.first_child_or_token(self.id))
     }
 
+    /// The last direct child, whether a node or token.
     pub fn last_child_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::children_read(self);
@@ -951,6 +975,7 @@ impl SyntaxNode {
         opt_node(&self.tree, self.tree.prev_node_from(c))
     }
 
+    /// The following child of the same parent, including tokens.
     pub fn next_sibling_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         if let Some(parent) = self.parent() {
@@ -959,6 +984,7 @@ impl SyntaxNode {
         opt_element(&self.tree, self.tree.next_sib(self.id))
     }
 
+    /// The preceding child of the same parent, including tokens.
     pub fn prev_sibling_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         if let Some(parent) = self.parent() {
@@ -967,18 +993,27 @@ impl SyntaxNode {
         opt_element(&self.tree, self.tree.prev_sib(self.id))
     }
 
+    /// Follow the first child at each level to find a token, including
+    /// whitespace or a comment. An empty node on the way gives `None`,
+    /// even if a later child has tokens. To skip empty nodes, use
+    /// `first_token_where(|_| true)`.
     pub fn first_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
         opt_token(&self.tree, self.tree.first_token(self.id))
     }
 
+    /// Follow the last child at each level to find a token, including
+    /// whitespace or a comment. An empty node on the way gives `None`,
+    /// even if an earlier child has tokens. To skip empty nodes, use
+    /// `last_token_where(|_| true)`.
     pub fn last_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
         opt_token(&self.tree, self.tree.last_token(self.id))
     }
 
+    /// Visit this node and its siblings in the chosen direction, skipping tokens.
     pub fn siblings(&self, direction: Direction) -> impl Iterator<Item = SyntaxNode> + use<> {
         #[cfg(feature = "accessor-trace")]
         if let Some(parent) = self.parent() {
@@ -990,6 +1025,7 @@ impl SyntaxNode {
         })
     }
 
+    /// Visit this element and its siblings in the chosen direction, including tokens.
     pub fn siblings_with_tokens(
         &self,
         direction: Direction,
@@ -1005,6 +1041,7 @@ impl SyntaxNode {
         })
     }
 
+    /// Visit this node and every node below it, parents before children.
     #[inline]
     pub fn descendants(&self) -> Descendants {
         #[cfg(feature = "accessor-trace")]
@@ -1016,10 +1053,8 @@ impl SyntaxNode {
         }
     }
 
-    /// `descendants().filter(|n| keep(n.kind()))`, but building a handle only
-    /// for a node `keep` accepts. A whole-file scan for one kind of node
-    /// otherwise pays a reference-count round trip for every node in the
-    /// file.
+    /// Visit nodes whose kind passes `keep`, including this node if it matches.
+    /// The search still visits children of nodes that don't match.
     #[inline]
     pub fn descendants_where<F: FnMut(SyntaxKind) -> bool>(&self, keep: F) -> DescendantsWhere<F> {
         #[cfg(feature = "accessor-trace")]
@@ -1032,8 +1067,9 @@ impl SyntaxNode {
         }
     }
 
-    /// `descendants().filter_map(T::cast)`, building a handle only for a node
-    /// whose kind `T` accepts (see [`SyntaxNode::descendants_where`]).
+    /// Visit this node and its descendants that can be read as `T`.
+    /// For example, `root.descendants_of::<v8::ModuleOrNamespace>()`
+    /// finds the module and namespace headers in an F# 8 parse.
     #[inline]
     pub fn descendants_of<T: AstNode>(&self) -> impl Iterator<Item = T> + use<T> {
         #[cfg(feature = "accessor-trace")]
@@ -1041,9 +1077,9 @@ impl SyntaxNode {
         self.descendants_where(T::can_cast).filter_map(T::cast)
     }
 
-    /// The subtree's tokens whose kind `keep` accepts, in order:
-    /// `descendants_with_tokens().filter_map(into_token)` filtered by kind,
-    /// building a handle only for a token `keep` accepts.
+    /// Visit tokens in source order throughout this subtree, keeping only
+    /// the kinds that pass `keep`. For example, use
+    /// `root.tokens_where(|k| k == SyntaxKind::IDENT_TOK)` to find names.
     #[inline]
     pub fn tokens_where<F: FnMut(SyntaxKind) -> bool>(&self, keep: F) -> TokensWhere<F> {
         #[cfg(feature = "accessor-trace")]
@@ -1056,9 +1092,7 @@ impl SyntaxNode {
         }
     }
 
-    /// The subtree's first token whose kind `keep` accepts:
-    /// `descendants_with_tokens().filter_map(into_token).find(..)`, without a
-    /// handle per element.
+    /// Find the first token in this subtree whose kind passes `keep`.
     pub fn first_token_where(
         &self,
         mut keep: impl FnMut(SyntaxKind) -> bool,
@@ -1073,8 +1107,7 @@ impl SyntaxNode {
         opt_token(&self.tree, id)
     }
 
-    /// The subtree's last token whose kind `keep` accepts (see
-    /// [`SyntaxNode::first_token_where`]).
+    /// Find the last token in this subtree whose kind passes `keep`.
     pub fn last_token_where(
         &self,
         mut keep: impl FnMut(SyntaxKind) -> bool,
@@ -1089,6 +1122,7 @@ impl SyntaxNode {
         opt_token(&self.tree, id)
     }
 
+    /// Visit this node and every node and token below it, parents before children.
     #[inline]
     pub fn descendants_with_tokens(&self) -> DescendantsWithTokens {
         #[cfg(feature = "accessor-trace")]
@@ -1100,6 +1134,8 @@ impl SyntaxNode {
         }
     }
 
+    /// Visit each node twice, once on entry and once on exit.
+    /// Use `skip_subtree()` after entering a node to skip its children.
     pub fn preorder(&self) -> Preorder {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -1108,6 +1144,7 @@ impl SyntaxNode {
         }
     }
 
+    /// Like [`Self::preorder`], also entering and leaving every token.
     pub fn preorder_with_tokens(&self) -> PreorderWithTokens {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -1116,6 +1153,22 @@ impl SyntaxNode {
         }
     }
 
+    /// Find the nonempty tokens touching a byte offset in the file.
+    /// An empty node has no such tokens. At the beginning or end of a
+    /// nonempty node only the token inside the node is returned.
+    ///
+    /// ```
+    /// use borzoi_cst::parser::parse;
+    ///
+    /// let root = parse("let x = 1").root;
+    /// let boundary = root.token_at_offset(4.into());
+    /// assert_eq!(boundary.clone().left_biased().unwrap().text(), " ");
+    /// assert_eq!(boundary.right_biased().unwrap().text(), "x");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if `offset` falls before the start or after the end of this node.
     pub fn token_at_offset(&self, offset: TextSize) -> TokenAtOffset<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -1172,6 +1225,12 @@ impl SyntaxNode {
         }
     }
 
+    /// Find the innermost node or token covering `range`. The range uses
+    /// byte offsets from the start of the file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `range` extends outside this node.
     pub fn covering_element(&self, range: TextRange) -> SyntaxElement {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a subtree walk or search");
@@ -1193,13 +1252,15 @@ impl SyntaxNode {
         }
     }
 
-    /// rowan's `child_at_range`, binary search included, so empty children
-    /// pick the same way.
+    /// Find a direct child covering `range`. If the range spans several
+    /// children, return `None`. Use [`Self::token_at_offset`] for a cursor
+    /// on the boundary between tokens.
     pub fn child_or_token_at_range(&self, range: TextRange) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::children_read(self);
         let t = &self.tree;
         let ids = t.children_of(self.id);
+        // Match rowan's binary search, including which empty child wins.
         let idx = ids
             .binary_search_by(|&c| TextRange::ordering(t.range(c), range))
             .unwrap_or_else(|it| it.saturating_sub(1));
@@ -1214,15 +1275,18 @@ impl SyntaxToken {
         self.tree.e(self.id).kind
     }
 
+    /// Half-open range of UTF-8 bytes from the start of the file.
     #[inline]
     pub fn text_range(&self) -> TextRange {
         self.tree.range(self.id)
     }
 
+    /// Zero-based position among the parent's children, counting nodes and tokens.
     pub fn index(&self) -> usize {
         self.tree.e(self.id).index as usize
     }
 
+    /// The exact source text for this token. Inserted tokens can be empty.
     #[inline]
     pub fn text(&self) -> &str {
         let e = self.tree.e(self.id);
@@ -1234,14 +1298,17 @@ impl SyntaxToken {
         opt_node(&self.tree, self.tree.e(self.id).parent)
     }
 
+    /// Visit the containing nodes, starting with the immediate parent.
     pub fn parent_ancestors(&self) -> impl Iterator<Item = SyntaxNode> + use<> {
         std::iter::successors(self.parent(), SyntaxNode::parent)
     }
 
+    /// Visit the containing nodes from the immediate parent up to the file root.
     pub fn ancestors(&self) -> impl Iterator<Item = SyntaxNode> + use<> {
         self.parent_ancestors()
     }
 
+    /// Root of the file containing this element.
     pub fn tree_top(&self) -> SyntaxNode {
         SyntaxNode {
             tree: self.tree.clone(),
@@ -1249,6 +1316,7 @@ impl SyntaxToken {
         }
     }
 
+    /// The following child of the same parent, including tokens.
     pub fn next_sibling_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         if let Some(parent) = self.parent() {
@@ -1257,6 +1325,7 @@ impl SyntaxToken {
         opt_element(&self.tree, self.tree.next_sib(self.id))
     }
 
+    /// The preceding child of the same parent, including tokens.
     pub fn prev_sibling_or_token(&self) -> Option<SyntaxElement> {
         #[cfg(feature = "accessor-trace")]
         if let Some(parent) = self.parent() {
@@ -1265,6 +1334,7 @@ impl SyntaxToken {
         opt_element(&self.tree, self.tree.prev_sib(self.id))
     }
 
+    /// Visit this element and its siblings in the chosen direction, including tokens.
     pub fn siblings_with_tokens(
         &self,
         direction: Direction,
@@ -1280,6 +1350,12 @@ impl SyntaxToken {
         })
     }
 
+    /// Find the next token, crossing node boundaries if necessary.
+    ///
+    /// An empty node can stop the search. For example, in `let x = (1 + )`
+    /// the parser leaves an empty node for the missing operand. Calling
+    /// `next_token()` on `+` returns `None` even though the closing parenthesis
+    /// follows. Use `root.tokens_where(|_| true)` to visit every token.
     pub fn next_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a step across the tree to a neighbouring token");
@@ -1292,6 +1368,9 @@ impl SyntaxToken {
         }
     }
 
+    /// Find the previous token, crossing node boundaries if necessary.
+    /// Like [`Self::next_token`], this can return `None` at an empty node.
+    /// Use [`SyntaxNode::tokens_where`] to visit every token in source order.
     pub fn prev_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
         super::accessor_trace::subtree_read("a step across the tree to a neighbouring token");
@@ -1313,6 +1392,7 @@ impl SyntaxElement {
             NodeOrToken::Token(t) => t.kind(),
         }
     }
+    /// Half-open range of UTF-8 bytes from the start of the file.
     #[inline]
     pub fn text_range(&self) -> TextRange {
         match self {
@@ -1320,6 +1400,7 @@ impl SyntaxElement {
             NodeOrToken::Token(t) => t.text_range(),
         }
     }
+    /// Zero-based position among the parent's children, counting nodes and tokens.
     pub fn index(&self) -> usize {
         match self {
             NodeOrToken::Node(n) => n.index(),
@@ -1332,6 +1413,8 @@ impl SyntaxElement {
             NodeOrToken::Token(t) => t.parent(),
         }
     }
+    /// Walk up to the file root. Start at this element if it's a node,
+    /// or at its parent if it's a token.
     pub fn ancestors(&self) -> impl Iterator<Item = SyntaxNode> + use<> {
         let first = match self {
             NodeOrToken::Node(n) => Some(n.clone()),
@@ -1339,24 +1422,30 @@ impl SyntaxElement {
         };
         std::iter::successors(first, SyntaxNode::parent)
     }
+    /// The token itself or the result of [`SyntaxNode::first_token`],
+    /// which can be `None` at an empty node.
     pub fn first_token(&self) -> Option<SyntaxToken> {
         match self {
             NodeOrToken::Node(n) => n.first_token(),
             NodeOrToken::Token(t) => Some(t.clone()),
         }
     }
+    /// The token itself or the result of [`SyntaxNode::last_token`],
+    /// which can be `None` at an empty node.
     pub fn last_token(&self) -> Option<SyntaxToken> {
         match self {
             NodeOrToken::Node(n) => n.last_token(),
             NodeOrToken::Token(t) => Some(t.clone()),
         }
     }
+    /// The following child of the same parent, including tokens.
     pub fn next_sibling_or_token(&self) -> Option<SyntaxElement> {
         match self {
             NodeOrToken::Node(n) => n.next_sibling_or_token(),
             NodeOrToken::Token(t) => t.next_sibling_or_token(),
         }
     }
+    /// The preceding child of the same parent, including tokens.
     pub fn prev_sibling_or_token(&self) -> Option<SyntaxElement> {
         match self {
             NodeOrToken::Node(n) => n.prev_sibling_or_token(),
@@ -1661,6 +1750,7 @@ pub struct Preorder {
 }
 
 impl Preorder {
+    /// Call after `Enter` to skip the children. The next event is the matching `Leave`.
     pub fn skip_subtree(&mut self) {
         self.inner.skip_subtree();
     }
@@ -1686,6 +1776,7 @@ pub struct PreorderWithTokens {
 }
 
 impl PreorderWithTokens {
+    /// Call after `Enter` to skip the children. The next event is the matching `Leave`.
     pub fn skip_subtree(&mut self) {
         self.inner.skip_subtree();
     }
@@ -1703,7 +1794,8 @@ impl Iterator for PreorderWithTokens {
 
 // ---- text -------------------------------------------------------------------
 
-/// A node's text: a slice of its file's.
+/// A slice of the source. Offsets into this value count UTF-8 bytes
+/// from the start of the slice. Use `to_string()` for an owned copy.
 #[derive(Clone)]
 pub struct SyntaxText {
     tree: Shared<Tree>,
@@ -1716,6 +1808,7 @@ impl SyntaxText {
         super::accessor_trace::subtree_read("a read of a subtree's text");
         &self.tree.text[self.range]
     }
+    /// Length in UTF-8 bytes.
     pub fn len(&self) -> TextSize {
         self.range.len()
     }
@@ -1725,12 +1818,21 @@ impl SyntaxText {
     pub fn contains_char(&self, c: char) -> bool {
         self.as_str().contains(c)
     }
+    /// Byte offset of the first occurrence of `c`, relative to this slice.
     pub fn find_char(&self, c: char) -> Option<TextSize> {
         self.as_str().find(c).map(|i| TextSize::from(i as u32))
     }
+    /// The character starting at this byte offset. Returns `None` past
+    /// the last character or inside a multibyte character.
     pub fn char_at(&self, offset: TextSize) -> Option<char> {
         self.as_str().get(usize::from(offset)..)?.chars().next()
     }
+    /// Select a subrange of this text. Both ends must lie on UTF-8
+    /// character boundaries for the result to be readable.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `range` extends outside the slice.
     pub fn slice(&self, range: TextRange) -> SyntaxText {
         let start = self.range.start() + range.start();
         let r = TextRange::at(start, range.len());
@@ -1740,9 +1842,11 @@ impl SyntaxText {
             range: r,
         }
     }
+    /// Pass the text to `f` in source order.
     pub fn for_each_chunk<F: FnMut(&str)>(&self, mut f: F) {
         f(self.as_str())
     }
+    /// Pass the text to `f` in source order and return the first error it reports.
     pub fn try_for_each_chunk<F: FnMut(&str) -> Result<(), E>, E>(
         &self,
         mut f: F,

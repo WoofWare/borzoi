@@ -1,43 +1,13 @@
-//! Stateful preprocessor driver: `#if` / `#elif` / `#else` / `#endif`.
+//! Read a file under a set of conditional compilation symbols.
 //!
-//! Wraps the Logos lexer with a small state machine that tracks the
-//! `#if`-stack and only drives the lexer in active branches. Inactive
-//! bodies are byte-walked without being tokenised, which is what lets us
-//! handle fixtures like `ConditionalCompilation/InComment01.fs` whose
-//! inactive arm contains an unterminated `(*` — the raw lexer would
-//! choke, but the directive layer never feeds those bytes to it.
+//! [`lex_with_symbols`] and [`lex_with_symbols_full_trivia`] return
+//! iterators. Each item pairs a token or error with a byte range in the
+//! source. The tokens borrow only the source, so you can keep them after
+//! dropping the set of symbols.
 //!
-//! Public API:
-//!
-//! ```ignore
-//! pub fn lex_with_symbols<'a, 'b>(
-//!     source: &'a str,
-//!     symbols: &'b HashSet<String>,
-//! ) -> Driver<'a, 'b>
-//! ```
-//!
-//! The two lifetimes are deliberately separate: emitted tokens borrow
-//! only from `source` (their `Item` is `(Result<Token<'a>, _>, _)`), so a
-//! caller may build a short-lived `HashSet` of symbols just for
-//! preprocessing and still hold on to the collected tokens for as long
-//! as `source` lives.
-//!
-//! The returned [`Driver`] is `Iterator<Item = (Result<Token<'a>,
-//! PreprocError>, Range<usize>)>`. Directive errors and preprocessor
-//! semantic errors (unmatched `#endif`, double `#else`, unclosed `#if`
-//! at EOF, …) appear inline in the stream as `Err(_)` items, the same
-//! way Logos surfaces lexer errors. The directive layer is recoverable:
-//! a malformed directive still drives the state machine (a bad `#if`
-//! body is treated as `false`, an unmatched `#endif` is reported and
-//! then ignored), so a single error doesn't desynchronise the rest of
-//! the file.
-//!
-//! Correctness oracle: `reference_lex` (test-only) builds an
-//! "active-byte mask" by walking the source line by line, lexes the
-//! original source, and drops tokens whose span is fully inside an
-//! inactive byte range. The fast driver and the reference implementation
-//! must agree on every input that contains no multi-line tokens (strings
-//! or block comments), per the property test below.
+//! Only active branches need to be valid F#. For example, an unterminated
+//! comment in a skipped branch does not hide the matching `#endif`.
+//! After a malformed directive you can keep iterating to find more errors.
 
 use std::collections::VecDeque;
 use std::collections::{BTreeSet, HashSet};
@@ -97,15 +67,13 @@ mod queried {
     }
 }
 
-/// Errors reported by the preprocessor layer.
+/// A lexer error in active code or a problem with a directive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreprocError {
-    /// Underlying Logos lexer error from an active branch.
+    /// An error in the text of an active branch.
     Lex(LexError),
-    /// A directive line was malformed (`#if !`, `#endif foo`, …). The
-    /// driver still updates state: `#if`/`#elif` with a bad body are
-    /// treated as `false`; `#else`/`#endif` with trailing garbage still
-    /// pop / flip the stack.
+    /// A malformed directive. For example, `#endif extra` still closes
+    /// the conditional even though the extra word is an error.
     Directive(DirectiveError),
     /// `#endif` with no matching `#if`.
     UnmatchedEndIf { range: Range<usize> },
@@ -131,17 +99,10 @@ pub enum PreprocError {
 }
 
 impl PreprocError {
-    /// The byte span this error should be squiggled at, given the span the
-    /// driver paired with it in its token stream. For every variant this is
-    /// the paired span, except [`UnclosedIfAtEof`](PreprocError::UnclosedIfAtEof),
-    /// whose paired span is a zero-width point at EOF — there we use the opening
-    /// `#if`'s span so the diagnostic lands on visible source.
-    ///
-    /// This is the single source of truth for "which bytes does a preproc error
-    /// cover", shared by the parser (which surfaces these in its error list) and
-    /// the LSP's lexer-diagnostics producer. Sharing it keeps the two in lockstep
-    /// so the LSP's overlap-dedup reliably drops the parser's duplicate of an
-    /// error the lexer producer already reports.
+    /// Which bytes to underline for this error. Pass the range that
+    /// came with the error. For an unclosed `#if` the iterator reports
+    /// the error at the end of the file, but this method points to
+    /// the opening directive. All other ranges pass through unchanged.
     pub fn reporting_span(&self, paired_span: Range<usize>) -> Range<usize> {
         match self {
             PreprocError::UnclosedIfAtEof { if_span, .. } => if_span.clone(),
@@ -149,9 +110,7 @@ impl PreprocError {
         }
     }
 
-    /// A human-readable, one-line diagnostic message for this error. Used by
-    /// the parser when it surfaces a preprocessor error in its error list and
-    /// by the LSP's lexer-diagnostics producer, so the two never drift.
+    /// A one-line explanation of the error for a diagnostic.
     pub fn diagnostic_message(&self) -> String {
         match self {
             PreprocError::Lex(e) => lex_error_message(e).to_string(),
@@ -199,22 +158,8 @@ fn directive_error_message(err: &DirectiveError) -> String {
     }
 }
 
-/// A token in the shared preprocessor stream: either a real lexer [`Token`]
-/// from an active branch, or a trivia marker for a directive line or a dead
-/// (`#if`-eliminated) region that swallow-mode (FCS `skip=true`) drops.
-/// Mirrors FCS's `skip=false` behaviour, where these surface as the
-/// `HASH_LINE` / `WARN_DIRECTIVE` / `HASH_IF` / … / `INACTIVECODE` hidden
-/// tokens.
-///
-/// The public [`Driver`] only ever yields [`TriviaToken::Lexed`] (it runs
-/// the core in swallow mode); the marker variants are produced only by the
-/// full-trivia mode. The `#line` / `#nowarn` / `#warnon` markers
-/// ([`HashLine`](TriviaToken::HashLine) /
-/// [`WarnDirective`](TriviaToken::WarnDirective)) are emitted by the trivia
-/// driver; the conditional-compilation markers
-/// ([`HashIf`](TriviaToken::HashIf) …
-/// [`InactiveCode`](TriviaToken::InactiveCode)) by a later stage — see
-/// `docs/completed/parser-ifdef-plan.md`.
+/// An item from [`FullTriviaDriver`]. For a directive or an inactive
+/// branch, use the accompanying byte range to read the original text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TriviaToken<'a> {
     /// A real lexer token from an active branch.
@@ -233,16 +178,13 @@ pub enum TriviaToken<'a> {
     HashElif,
     /// `#endif` — maps to [`crate::syntax::SyntaxKind::HASH_ENDIF`].
     HashEndif,
-    /// A dead (`#if`-eliminated) region — maps to
-    /// [`crate::syntax::SyntaxKind::INACTIVECODE`].
+    /// Text skipped because a conditional branch was inactive.
     InactiveCode,
 }
 
 impl<'a> TriviaToken<'a> {
-    /// The trivia [`SyntaxKind`] this marker maps to, or `None` for
-    /// [`TriviaToken::Lexed`] (whose tree kind is the parser's concern).
-    /// This is the single edge connecting the full-trivia stream to the
-    /// directive / inactive-code tree vocabulary.
+    /// The tree kind for a directive or an inactive branch. Returns
+    /// `None` for [`TriviaToken::Lexed`].
     pub fn trivia_syntax_kind(&self) -> Option<SyntaxKind> {
         match self {
             TriviaToken::HashLine => Some(SyntaxKind::HASH_LINE),
@@ -297,12 +239,8 @@ struct Frame {
     else_span: Option<Range<usize>>,
 }
 
-/// Public swallow-mode preprocessor iterator (FCS `skip=true`): yields the
-/// active-branch [`Token`] stream with `#line` / `#nowarn` / `#warnon`
-/// directives swallowed, exactly as before this refactor. A thin wrapper
-/// over the private `DriverCore`; in swallow mode the core never yields a
-/// directive marker, so unwrapping [`TriviaToken::Lexed`] in `next` is
-/// total.
+/// Iterate over active tokens and errors with [`lex_with_symbols`].
+/// Use [`FullTriviaDriver`] to keep directives and inactive text too.
 pub struct Driver<'a, 'b>(Queued<'a, 'b>);
 
 impl<'a, 'b> Iterator for Driver<'a, 'b> {
@@ -321,8 +259,7 @@ impl<'a, 'b> Iterator for Driver<'a, 'b> {
 }
 
 impl<'a, 'b> Driver<'a, 'b> {
-    /// The active-branch `#line` directives seen so far, in source order.
-    /// Delegates to the inner core's `line_directives`.
+    /// The active `#line` directives read so far, in source order.
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
     }
@@ -470,20 +407,20 @@ struct LexerState<'a> {
     iter: InterpDriver<'a>,
 }
 
-/// Construct a swallow-mode driver iterator over `source` with the given
-/// symbol set (FCS `skip=true`). `#line` / `#nowarn` / `#warnon` directives
-/// are recognised and dropped without emitting a token.
+/// Tokenise active code using preview F# syntax. Each name in `symbols`
+/// counts as defined. The iterator reports errors alongside tokens.
+///
+/// It skips inactive code, conditional compilation directives, line
+/// directives, `#nowarn` and `#warnon`. Other directives, such as
+/// `#load "a.fs"` and `#r "a.dll"`, produce ordinary tokens.
 pub fn lex_with_symbols<'a, 'b>(source: &'a str, symbols: &'b HashSet<String>) -> Driver<'a, 'b> {
     Driver(Queued::new(DriverCore::new(source, symbols, false, true)))
 }
 
-/// Construct a *full-trivia* driver iterator over `source` (FCS
-/// `skip=false`): like [`lex_with_symbols`], but `#line` / `#nowarn` /
-/// `#warnon` directives in **active** branches surface as
-/// [`TriviaToken::HashLine`] / [`TriviaToken::WarnDirective`] tokens over
-/// their recognised line range instead of being swallowed. Directives in
-/// inactive (`#if`-eliminated) branches are still dropped — the compiler
-/// never sees them. See `docs/completed/hashline-warndirective-trivia-plan.md`.
+/// Like [`lex_with_symbols`], but keep the text that the parser skips.
+/// For example, you can find a `#line` directive in an active branch as
+/// [`TriviaToken::HashLine`]. The same text in an inactive branch is
+/// part of [`TriviaToken::InactiveCode`].
 pub fn lex_with_symbols_full_trivia<'a, 'b>(
     source: &'a str,
     symbols: &'b HashSet<String>,
@@ -491,9 +428,9 @@ pub fn lex_with_symbols_full_trivia<'a, 'b>(
     lex_with_symbols_full_trivia_at(source, symbols, LanguageVersion::Preview)
 }
 
-/// [`lex_with_symbols_full_trivia`], lexing as FCS's lexer does at `lang`:
-/// below F# 8.0 a `$$"""` opener is read as a `$"""` one
-/// ([`LanguageFeature::ExtendedStringInterpolation`]).
+/// Use the rules for `lang` in [`lex_with_symbols_full_trivia`].
+/// Before F# 8 added [`LanguageFeature::ExtendedStringInterpolation`],
+/// a `$$"""` opener has the same effect as `$"""`.
 pub fn lex_with_symbols_full_trivia_at<'a, 'b>(
     source: &'a str,
     symbols: &'b HashSet<String>,
@@ -533,41 +470,42 @@ pub(crate) fn lex_full_trivia_into<'a>(
     )
 }
 
-/// What the preprocessor reports about a source under a symbol set, beside
-/// its tokens: every error, and the `#line` directives that relocate
-/// diagnostics.
-///
-/// A parse records it ([`crate::parser::Parse::preprocessor`]) from the one
-/// lex it makes, so a consumer of both the tree and these needs no second
-/// lex; [`preprocess`] computes it alone.
+/// The errors, line mappings and symbol queries for one file. If you
+/// already parsed the file, read [`crate::parser::Parse::preprocessor`]
+/// to avoid scanning it again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Preprocessed {
-    /// Every error the preprocessor reported, lexer errors in active code
-    /// included, in stream order, each with the span the driver paired it
-    /// with: the `Err` items [`lex_with_symbols`] yields.
+    /// All errors in source order, including lexer errors in active code.
+    /// Pass each byte range to [`PreprocError::reporting_span`] to find
+    /// the text to underline.
     pub errors: Vec<(PreprocError, Range<usize>)>,
-    /// The active-branch `#line` directives, in source order: what
-    /// [`Driver::line_directives`] holds once the driver is drained.
+    /// Active `#line` directives in source order.
     pub line_directives: LineDirectiveStore,
-    /// Every symbol the preprocessor asked about: what
-    /// [`Driver::queried_symbols`] holds once the driver is drained. The
-    /// preprocessing reads its symbol set through these names alone, so any
-    /// set that agrees with this one on them preprocesses the source the
-    /// same way: the same tokens, errors and `#line` directives.
+    /// The names the preprocessor looked up, including undefined names.
+    /// Changing whether any other symbol is defined leaves the tokens,
+    /// errors and line mappings unchanged.
     pub queried_symbols: BTreeSet<String>,
 }
 
-/// [`Preprocessed`] for `source` under `symbols`, by draining the
-/// swallow-mode driver ([`lex_with_symbols`]). The full-trivia lex a parse
-/// makes reports the same (checked under the `token-reference` feature on
-/// every lex, and by `preprocessed_reference` over generated sources).
+/// Collect errors, line mappings and symbol queries for `source`
+/// using preview F# syntax.
+///
+/// ```
+/// use borzoi_cst::directives::preprocess;
+///
+/// let source = "#if DEBUG\nlet verbose = true\n";
+/// let result = preprocess(source, &Default::default());
+/// assert!(result.queried_symbols.contains("DEBUG"));
+/// let (error, range) = &result.errors[0];
+/// assert_eq!(&source[error.reporting_span(range.clone())], "#if DEBUG");
+/// ```
 pub fn preprocess(source: &str, symbols: &HashSet<String>) -> Preprocessed {
     preprocess_at(source, symbols, LanguageVersion::Preview)
 }
 
-/// [`preprocess`], lexing as FCS's lexer does at `lang`
-/// ([`lex_with_symbols_full_trivia_at`]): the lexer errors in active code can
-/// differ below F# 8.0, where a `$$"""` opener is read as a `$"""` one.
+/// Like [`preprocess`], with the rules for `lang`. For example, an
+/// interpolated string may produce different lexer errors before F# 8.
+/// See [`lex_with_symbols_full_trivia_at`].
 pub fn preprocess_at(
     source: &str,
     symbols: &HashSet<String>,
@@ -591,9 +529,8 @@ pub fn preprocess_at(
     }
 }
 
-/// Full-trivia preprocessor iterator (FCS `skip=false`). Unlike [`Driver`],
-/// its item is a [`TriviaToken`], so active-branch directive trivia is
-/// preserved. Built by [`lex_with_symbols_full_trivia`].
+/// Iterate over tokens, directives, inactive text and errors with
+/// [`lex_with_symbols_full_trivia`].
 pub struct FullTriviaDriver<'a, 'b>(Queued<'a, 'b>);
 
 impl<'a, 'b> Iterator for FullTriviaDriver<'a, 'b> {
@@ -605,8 +542,7 @@ impl<'a, 'b> Iterator for FullTriviaDriver<'a, 'b> {
 }
 
 impl<'a, 'b> FullTriviaDriver<'a, 'b> {
-    /// The active-branch `#line` directives seen so far, in source order.
-    /// Delegates to the inner core's `line_directives`.
+    /// The active `#line` directives read so far, in source order.
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
     }
@@ -617,11 +553,10 @@ impl<'a, 'b> FullTriviaDriver<'a, 'b> {
         self.0.core.symbols.queried()
     }
 
-    /// Spans of the `#elif` directives FCS feature-checks for
-    /// `LanguageFeature.PreprocessorElif`, in source order — every `#elif` with
-    /// a separating whitespace body, in any branch and at any nesting depth;
-    /// bare `#elif` excluded. The parser maps each to an FS3350 diagnostic under
-    /// a pre-11.0 language version. Valid once the driver has been drained.
+    /// Byte ranges of `#elif` directives subject to the F# 11 version
+    /// check. This includes nested and inactive branches. A bare `#elif`
+    /// without a separator does not count. Finish iterating to get the
+    /// complete list in source order.
     pub fn elif_directives(&self) -> &[Range<usize>] {
         &self.0.core.elif_directives
     }
