@@ -276,6 +276,29 @@
                 exit 1
               fi
             '';
+            # A program has to run on systems that only have what we say it
+            # needs. On Linux, that is nothing. On macOS, it is libSystem, and at
+            # least the version of macOS in `crates/generator/package/README.md`.
+            postFixup =
+              if lib.hasSuffix "-musl" target then ''
+                headers=$(${lib.getBin pkgs.binutils-unwrapped}/bin/readelf --wide --program-headers --dynamic $out/bin/doggerel)
+                if echo "$headers" | grep -E 'INTERP|NEEDED'; then
+                  echo "doggerel isn't statically linked"
+                  exit 1
+                fi
+              '' else ''
+                libraries=$(otool -L $out/bin/doggerel | awk 'NR > 1 { print $1 }')
+                if [ "$libraries" != /usr/lib/libSystem.B.dylib ]; then
+                  echo "doggerel is linked with other libraries than libSystem:"
+                  echo "$libraries"
+                  exit 1
+                fi
+                minimum=$(otool -l $out/bin/doggerel | awk '$1 == "minos" { print $2 }')
+                if [ "$minimum" != 14.0 ]; then
+                  echo "doggerel needs macOS $minimum, but the package's README says 14"
+                  exit 1
+                fi
+              '';
           });
 
         # The .NET SDK every dotnet-driven test shells out to. Pinned once

@@ -1,0 +1,239 @@
+name: Doggerel
+
+# Builds the NuGet package `WoofWare.Doggerel`, and tests it on every platform
+# that it supports.
+#
+# Nothing is published automatically. To release the package, run this workflow
+# by hand on `main` and give it a version number. "Releasing" in
+# `crates/generator/AGENTS.md` has the details.
+on:
+  # A pull request only runs this if it changes how the package is built. The
+  # tests of what `doggerel` does are in `ci.yml`.
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .github/workflows/doggerel.yml
+      - crates/cst/tests/all/generator/package.rs
+      - crates/generator/command/msbuild/**
+      - crates/generator/package/**
+      - tools/ci/doggerel-*
+      - flake.nix
+      - flake.lock
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, such as 0.1.0 or 0.1.0-beta.1
+        required: true
+        type: string
+
+# Runs that were started by hand happen one at a time. Otherwise two of them could
+# both find that a version is new, and then both release it.
+concurrency:
+  group: doggerel-${{ github.event.pull_request.number || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # A pull request uses a version that is never released.
+  VERSION: ${{ inputs.version || '0.0.1-test' }}
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Check that this version can be released
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: bash tools/ci/doggerel-version.sh "$VERSION"
+
+  program:
+    name: Build for ${{ matrix.platform }}
+    needs: [version]
+    # Each program is built on the platform that it is for.
+    strategy:
+      matrix:
+        include: &platforms
+          - platform: linux-x64
+            runner: ubuntu-latest
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: osx-arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Build
+        run: nix build --print-build-logs ".#doggerel-${{ matrix.platform }}"
+      - name: Upload the program
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: program-${{ matrix.platform }}
+          path: result/bin/doggerel
+          if-no-files-found: error
+
+  pack:
+    name: Pack
+    needs: [program]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Download the programs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: program-*
+          path: ${{ runner.temp }}/downloaded
+      - name: Pack
+        run: |
+          release="$RUNNER_TEMP/release"
+          for platform in linux-x64 linux-arm64 osx-arm64; do
+            install -D -m 755 "$RUNNER_TEMP/downloaded/program-$platform/doggerel" \
+              "$release/programs/$platform/doggerel"
+          done
+          nix develop --command dotnet pack crates/generator/package/WoofWare.Doggerel.csproj \
+            "-p:Version=$VERSION" \
+            "-p:DoggerelPrograms=$release/programs" \
+            "-p:PackageOutputPath=$release/packages"
+      # The tests need the programs as well as the package, to check that the
+      # package contains the right one for each platform.
+      - name: Upload the package and the programs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  test:
+    name: Test on ${{ matrix.platform }}
+    needs: [pack]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Download the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Use the package in real projects
+        env:
+          DOGGEREL_RELEASE: ${{ runner.temp }}/release
+        run: |
+          nix develop --command cargo test --locked -p borzoi-cst --test all generator::package::
+
+  # The jobs below publish the package. They only run when somebody starts this
+  # workflow by hand on `main`.
+  attest:
+    name: Attest
+    needs: [test]
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - name: Download the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: packages/*.nupkg
+
+  # NuGet lets this job publish because of a trusted publishing policy on
+  # nuget.org. The policy names this repository, `doggerel.yml` and
+  # `main-deploy`, so changing the name of any of them means changing the policy.
+  # NUGET_USER is the nuget.org profile that owns the policy.
+  nuget-publish:
+    name: Publish to NuGet
+    needs: [attest]
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    environment: main-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Download the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Obtain a NuGet key
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      # If this job failed after publishing the package, running it again has to
+      # get past this step. So this succeeds if the version already exists, and
+      # the next step checks that it is the same package.
+      - name: Publish
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "$RUNNER_TEMP/release/packages/WoofWare.Doggerel.$VERSION.nupkg" \
+            --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Check the published package
+        run: |
+          mkdir "$RUNNER_TEMP/published"
+          python3 -I tools/ci/doggerel-published.py \
+            "$RUNNER_TEMP/release/packages/WoofWare.Doggerel.$VERSION.nupkg" \
+            "$RUNNER_TEMP/published/WoofWare.Doggerel.$VERSION.nupkg"
+      # nuget.org adds a signature to the package, so the file that people
+      # download isn't the one that the `attest` job attested.
+      - name: Attest the published package
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: ${{ runner.temp }}/published/*.nupkg
+
+  github-release:
+    name: Create the GitHub release
+    needs: [nuget-publish]
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    environment: main-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="WoofWare.Doggerel.$VERSION"
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then prerelease=true; fi
+          gh release create "$tag" "packages/$tag.nupkg" --target "$GITHUB_SHA" --title "$tag" \
+            --notes "https://www.nuget.org/packages/WoofWare.Doggerel/$VERSION" \
+            --prerelease="$prerelease"
