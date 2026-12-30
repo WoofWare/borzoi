@@ -246,6 +246,12 @@
           in
           doggerelLib.buildPackage (args // {
             cargoArtifacts = doggerelLib.buildDepsOnly args;
+            # The notices of the standard library that is linked in it, which
+            # the package has beside it.
+            postInstall = ''
+              install -Dm644 ${toolchain}/share/doc/rust/COPYRIGHT-library.html \
+                $out/share/doc/doggerel/COPYRIGHT-library.html
+            '';
           });
 
         # The .NET SDK every dotnet-driven test shells out to. Pinned once

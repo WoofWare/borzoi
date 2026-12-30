@@ -4,18 +4,30 @@
 //! What is packed for the system that the tests run on is the program itself, and for each
 //! other system a file that says that it is not for this one.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, Weak};
+use std::time::SystemTime;
 
+use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::manifest::{UPDATE_ENV, update_requested};
+use serde_json::Value;
 use tempfile::TempDir;
 
 use super::step::{COMMAND, GENERATOR, INPUT, ONE, THREE, USE, dotnet, succeeds, text_of};
 
 const VERSION: &str = "0.0.1-test";
 const SYSTEMS: [&str; 3] = ["linux-x64", "linux-arm64", "osx-arm64"];
+/// What `flake.nix` builds the program of each for.
+const TARGETS: [&str; 3] = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+];
 
 /// The system that the tests run on, as the package names it.
 fn here() -> &'static str {
@@ -25,6 +37,24 @@ fn here() -> &'static str {
         ("macos", "aarch64") => "osx-arm64",
         other => panic!("the package is not for {other:?}"),
     }
+}
+
+/// Where the package is made from.
+fn source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../generator/package")
+}
+
+/// What a command that succeeds writes.
+fn said_by(program: &str, arguments: &[&str]) -> String {
+    let mut command = Command::new(program);
+    command.args(arguments).current_dir(source());
+    let output = BoundedCommand::new(command).run().unwrap();
+    assert!(
+        output.status.success(),
+        "{arguments:?}: {}",
+        text_of(&output)
+    );
+    String::from_utf8(output.stdout).unwrap()
 }
 
 /// The package, packed, and what is restored with it.
@@ -52,18 +82,7 @@ fn packed() -> Arc<Packed> {
 fn pack() -> Packed {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
-    for system in SYSTEMS {
-        let programs = root.join("programs").join(system);
-        fs::create_dir_all(&programs).unwrap();
-        let program = programs.join("doggerel");
-        if system == here() {
-            fs::copy(&*COMMAND, program).unwrap();
-        } else {
-            fs::write(program, format!("this is for {system}")).unwrap();
-        }
-    }
-    let project =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../generator/package/WoofWare.Doggerel.csproj");
+    let project = source().join("WoofWare.Doggerel.csproj");
     let set = |name: &str, path: &str| format!("-p:{name}={}", root.join(path).display());
     let arguments = [
         set("DoggerelPrograms", "programs"),
@@ -74,7 +93,32 @@ fn pack() -> Packed {
         format!("-p:Version={VERSION}"),
     ];
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    succeeds("pack", &project, &arguments);
+    fs::create_dir(root.join("programs")).unwrap();
+    let toolchain = PathBuf::from(said_by("rustc", &["--print", "sysroot"]).trim());
+    fs::copy(
+        toolchain.join("share/doc/rust/COPYRIGHT-library.html"),
+        root.join("programs/COPYRIGHT-library.html"),
+    )
+    .unwrap();
+    // The package is made where it was made before, of other programs that are as old: Nix dates
+    // whatever it builds to 1970.
+    for is_first in [true, false] {
+        for system in SYSTEMS {
+            let programs = root.join("programs").join(system);
+            fs::create_dir_all(&programs).unwrap();
+            let program = programs.join("doggerel");
+            if is_first {
+                fs::write(&program, "this is of an earlier package").unwrap();
+            } else if system == here() {
+                fs::copy(&*COMMAND, &program).unwrap();
+            } else {
+                fs::write(&program, format!("this is for {system}")).unwrap();
+            }
+            let program = File::options().append(true).open(program).unwrap();
+            program.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        }
+        succeeds("pack", &project, &arguments);
+    }
     let there = std::env::var_os("NUGET_PACKAGES").expect("run under `nix develop`");
     for package in fs::read_dir(there).unwrap() {
         let package = package.unwrap();
@@ -260,10 +304,13 @@ fn the_package_is_what_it_should_be() {
     let own = |file: &String| file.starts_with("woofware.doggerel.") || file == ".nupkg.metadata";
     files.retain(|file| !own(file));
     let expected = [
+        "COPYRIGHT-library.html",
+        "COPYRIGHT-musl",
         "LICENCE_fsharp.md",
         "LICENSE-APACHE",
         "LICENSE-MIT",
         "README.md",
+        "THIRD-PARTY-NOTICES.txt",
         "build/WoofWare.Doggerel.targets",
         "buildMultiTargeting/WoofWare.Doggerel.targets",
         "tools/linux-arm64/doggerel",
@@ -285,4 +332,137 @@ fn the_package_is_what_it_should_be() {
     let nuspec = fs::read_to_string(nuspec).unwrap();
     assert!(nuspec.contains("FSharp.Core"), "{nuspec}");
     assert!(!nuspec.contains("Doggerel"), "{nuspec}");
+}
+
+/// A crate that is not ours.
+struct Linked {
+    name: String,
+    version: String,
+    licence: String,
+    /// The files of it that say who holds its copyright, or how it may be copied.
+    notices: BTreeMap<String, String>,
+}
+
+/// The crates that are linked in the program for any of the systems, and not those that only
+/// ran to build it.
+fn linked() -> Vec<Linked> {
+    let mut linked = BTreeSet::new();
+    for target in TARGETS {
+        let tree = said_by(
+            "cargo",
+            &[
+                "tree",
+                "--locked",
+                "--package=borzoi-generate",
+                "--edges=normal,no-proc-macro",
+                "--prefix=none",
+                "--no-dedupe",
+                "--format={p}",
+                "--target",
+                target,
+            ],
+        );
+        for package in tree.lines() {
+            let mut words = package.split(' ');
+            let name = words.next().unwrap().to_owned();
+            let version = words.next().unwrap().strip_prefix('v').unwrap().to_owned();
+            linked.insert((name, version));
+        }
+    }
+    let metadata = said_by("cargo", &["metadata", "--locked", "--format-version=1"]);
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    let mut found = Vec::new();
+    for package in metadata["packages"].as_array().unwrap() {
+        let text = |key: &str| package[key].as_str().unwrap_or_default().to_owned();
+        let (name, version) = (text("name"), text("version"));
+        if !linked.remove(&(name.clone(), version.clone())) || package["source"].is_null() {
+            continue;
+        }
+        let manifest = PathBuf::from(text("manifest_path"));
+        let mut notices = BTreeMap::new();
+        for file in fs::read_dir(manifest.parent().unwrap()).unwrap() {
+            let file = file.unwrap();
+            let called = file.file_name().into_string().unwrap();
+            let upper = called.to_uppercase();
+            if ["LICEN", "COPYING", "COPYRIGHT", "NOTICE"]
+                .iter()
+                .any(|start| upper.starts_with(start))
+            {
+                notices.insert(called, fs::read_to_string(file.path()).unwrap());
+            }
+        }
+        found.push(Linked {
+            name,
+            version,
+            licence: text("license"),
+            notices,
+        });
+    }
+    assert!(linked.is_empty(), "cargo has no metadata of {linked:?}");
+    found.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+    found
+}
+
+/// The notices that the programs' libraries ask for: each that may be had under the Apache
+/// License is, which asks a copy that is compiled for its own text and for a `NOTICE`, if the
+/// library has one; and what any other says of itself is there whole.
+fn notices_of(linked: &[Linked]) -> String {
+    let (apache, other): (Vec<&Linked>, Vec<&Linked>) = linked.iter().partition(|library| {
+        let mut choices = library
+            .licence
+            .split(" OR ")
+            .flat_map(|some| some.split('/'));
+        choices.any(|choice| choice.trim() == "Apache-2.0")
+    });
+    let mut text = String::from(
+        "The programs in this package are linked with the libraries below, with Rust's standard\n\
+         library (COPYRIGHT-library.html) and, on Linux, with musl (COPYRIGHT-musl).\n\n\
+         Under the Apache License, Version 2.0 (LICENSE-APACHE):\n\n",
+    );
+    for library in &apache {
+        writeln!(text, "- {} {}", library.name, library.version).unwrap();
+    }
+    text += "\nEach under the terms that follow its name:\n\n";
+    for library in &other {
+        writeln!(text, "- {} {}", library.name, library.version).unwrap();
+    }
+    for library in linked {
+        let is_apache = apache.iter().any(|other| std::ptr::eq(*other, library));
+        let mut is_told = is_apache;
+        for (file, notice) in &library.notices {
+            if !is_apache || file.to_uppercase().starts_with("NOTICE") {
+                let rule = "=".repeat(80);
+                let (name, version) = (&library.name, &library.version);
+                write!(text, "\n{rule}\n{name} {version}: {file}\n{rule}\n\n").unwrap();
+                text += notice.trim_end();
+                text.push('\n');
+                is_told = true;
+            }
+        }
+        let (name, licence) = (&library.name, &library.licence);
+        assert!(
+            is_told,
+            "{name} is under {licence}, and has no file of its terms"
+        );
+    }
+    text
+}
+
+/// The package has the notices of what its programs are linked with now.
+#[test]
+fn the_notices_are_of_what_is_linked() {
+    let linked = linked();
+    assert!(linked.iter().any(|library| library.name == "wasmi"));
+    let notices = notices_of(&linked);
+    let path = source().join("THIRD-PARTY-NOTICES.txt");
+    if update_requested() {
+        fs::write(&path, &notices).unwrap();
+    }
+    assert!(
+        fs::read_to_string(&path).unwrap_or_default() == notices,
+        "{} is not of the libraries that `doggerel` is linked with. Write it again with:\n  \
+         {UPDATE_ENV}=1 cargo test -p borzoi-cst --test all \
+         generator::package::the_notices_are_of_what_is_linked",
+        path.display(),
+    );
 }

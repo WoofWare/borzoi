@@ -120,6 +120,12 @@ crates keep its name, which no project sees.
 - **A build adds nothing.** `msbuild/WoofWare.Doggerel.targets` is a step that a project has
   by the package `WoofWare.Doggerel` (`package/`), or imports, and runs the command with the manifest alone. What it says of a project is what the
   command says.
+- **The package has the notices of what its programs are linked with.** `package.rs` writes
+  `package/THIRD-PARTY-NOTICES.txt` from the crates that `cargo tree` gives, and fails when a
+  change to `Cargo.lock` makes it another. The standard library's are the toolchain's own file,
+  which `flake.nix` puts beside each program. musl's, `package/COPYRIGHT-musl`, is that of the
+  version Rust builds (`src/ci/docker/scripts/musl.sh` there; 1.2.5 in Rust 1.99.1), and
+  nothing checks it.
 
 ## Changing the format
 

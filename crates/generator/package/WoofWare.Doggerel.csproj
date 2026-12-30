@@ -1,7 +1,8 @@
 <!-- The package `WoofWare.Doggerel`: `doggerel` for each platform, and the MSBuild step that
      runs it. It has no assembly.
 
-     $(DoggerelPrograms) is a directory that has each program as `<platform>/doggerel`. -->
+     $(DoggerelPrograms) is a directory that has each program as `<platform>/doggerel`, and the
+     notices of the standard library of the Rust that built them, `COPYRIGHT-library.html`. -->
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
@@ -27,6 +28,10 @@
     <None Include="README.md" Pack="true" PackagePath="/" />
     <!-- The programs hold a port of a part of F#'s compiler, whose licence asks for its notice. -->
     <None Include="../../../LICENCE_fsharp.md" Pack="true" PackagePath="/" />
+    <!-- And they are linked with these, whose licences ask the same. -->
+    <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
+    <None Include="COPYRIGHT-musl" Pack="true" PackagePath="/" />
+    <None Include="$(DoggerelPrograms)/COPYRIGHT-library.html" Pack="true" PackagePath="/" />
     <None Include="../../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../command/msbuild/WoofWare.Doggerel.targets" Pack="true" PackagePath="build/" />
@@ -35,5 +40,11 @@
     <None Include="$(DoggerelPrograms)/linux-arm64/doggerel" Pack="true" PackagePath="tools/linux-arm64/" />
     <None Include="$(DoggerelPrograms)/osx-arm64/doggerel" Pack="true" PackagePath="tools/osx-arm64/" />
   </ItemGroup>
+
+  <!-- NuGet makes a package again only if something in it is newer than the last, and Nix dates
+       whatever it builds to 1970. -->
+  <Target Name="_DoggerelPackAgain" BeforeTargets="GenerateNuspec">
+    <Delete Files="@(NuGetPackOutput)" />
+  </Target>
 
 </Project>
