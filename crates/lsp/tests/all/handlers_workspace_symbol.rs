@@ -384,6 +384,185 @@ fn open_linked_file_is_not_reparsed_under_wrong_defines() {
     );
 }
 
+/// Create the given projects and a file `shared/Lib.fs`. Open one file beside each
+/// project as well as `Lib.fs`, and return the symbols found in `Lib.fs`.
+///
+/// `projects` gives each project's path and the XML inside its `<Project>` element.
+/// Every project also lists a file that doesn't exist, so borzoi can't analyse any of
+/// them as a whole and searches each open file separately.
+fn symbols_in_linked_file(projects: &[(&str, &str)], lib_src: &str) -> Vec<String> {
+    let tmp = TempDir::new().unwrap();
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    for (path, xml) in projects {
+        let project = tmp.path().join(path);
+        write(
+            &project,
+            &format!(
+                r#"<Project>{xml}<ItemGroup><Compile Include="Missing.fs" /></ItemGroup></Project>"#
+            ),
+        );
+        assert_eq!(
+            state.workspace.project(&project).unwrap().items_uncertain,
+            xml.contains("<Compile") && xml.contains("Condition=\"$("),
+            "do we know which files {path} compiles?"
+        );
+        let own = project.with_extension("fs");
+        write(&own, "let own = 1\n");
+        state
+            .docs
+            .insert(Uri::from_file_path(&own).unwrap(), "let own = 1\n".into());
+    }
+    let lib = tmp.path().join("shared").join("Lib.fs");
+    write(&lib, lib_src);
+    let lib_uri = Uri::from_file_path(&lib).unwrap();
+    state.docs.insert(lib_uri.clone(), lib_src.to_string());
+
+    let mut found: Vec<String> = run(&mut state, "")
+        .into_iter()
+        .filter(|symbol| symbol.location.uri == lib_uri)
+        .map(|symbol| symbol.name)
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// If borzoi can't analyse a project as a whole, an open file that the project links
+/// from another directory must still be read with that project's `DefineConstants`.
+/// Reading it as a standalone file would list a symbol from the wrong `#if` branch.
+#[test]
+fn open_linked_file_of_an_unanalysable_project_uses_that_projects_defines() {
+    /// Each project's path and the XML inside its `<Project>` element.
+    type Projects = Vec<(String, String)>;
+
+    const LINK: &str = r#"<ItemGroup><Compile Include="../shared/Lib.fs" /></ItemGroup>"#;
+    const FOO: &str = "<PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>";
+    // We can't evaluate this condition, so we don't know whether `FOO` is defined.
+    const MAYBE_FOO: &str = r#"<PropertyGroup><Unread>$([System.String]::Copy('x'))</Unread><DefineConstants Condition="'$(Unread)' == 'x'">FOO</DefineConstants></PropertyGroup>"#;
+    // Likewise, we don't know whether the project compiles the file.
+    const MAYBE_REMOVED: &str = r#"<ItemGroup><Compile Remove="../shared/Lib.fs" Condition="$([System.String]::Copy('x')) == 'x'" /></ItemGroup>"#;
+
+    let foo_link = format!("{FOO}{LINK}");
+    let maybe_foo_link = format!("{MAYBE_FOO}{LINK}");
+    let maybe_removed = format!("{FOO}{LINK}{MAYBE_REMOVED}");
+    let maybe_added = format!(
+        r#"{FOO}<ItemGroup><Compile Include="../shared/Lib.fs" Condition="$([System.String]::Copy('x')) == 'x'" /></ItemGroup>"#
+    );
+    let app = |xml: &str| vec![("app/App.fsproj".to_string(), xml.to_string())];
+    let with = |mut projects: Projects, path: &str, xml: &str| {
+        projects.push((path.to_string(), xml.to_string()));
+        projects
+    };
+
+    // For each case: the projects, then the symbols expected from a file that reads
+    // `FOO`. A file with no `#if` must always give its symbol, and so must a file that
+    // reads only `COMPILED`, which is always defined in an `.fs` file.
+    let cases: Vec<(&str, Projects, &[&str])> = vec![
+        ("defines FOO", app(&foo_link), &["always", "withFoo"]),
+        ("doesn't define FOO", app(LINK), &["always", "withoutFoo"]),
+        ("may define FOO", app(&maybe_foo_link), &[]),
+        ("lists the file but may remove it", app(&maybe_removed), &[]),
+        ("may add the file", app(&maybe_added), &[]),
+        (
+            "one project links to the file and another may link to it",
+            with(app(&foo_link), "other/Other.fsproj", &maybe_added),
+            &["always", "withFoo"],
+        ),
+        (
+            "a project beside the file doesn't compile it and another may link to it",
+            with(app(&maybe_added), "shared/Shared.fsproj", ""),
+            &[],
+        ),
+        ("doesn't link the file", app(FOO), &["always", "withoutFoo"]),
+        (
+            "two projects that disagree about FOO",
+            with(app(&foo_link), "other/Other.fsproj", LINK),
+            // Use the first project.
+            &["always", "withFoo"],
+        ),
+        (
+            "one project defines FOO and another may define it",
+            with(app(&foo_link), "other/Other.fsproj", &maybe_foo_link),
+            &["always", "withFoo"],
+        ),
+        (
+            "the file is also compiled by a project beside it",
+            with(
+                app(&foo_link),
+                "shared/Shared.fsproj",
+                r#"<ItemGroup><Compile Include="Lib.fs" /></ItemGroup>"#,
+            ),
+            &["always", "withoutFoo"],
+        ),
+    ];
+    let reads_foo = "let always = 1\n#if FOO\nlet withFoo = 1\n#else\nlet withoutFoo = 1\n#endif\n";
+    for (case, projects, expected) in &cases {
+        let projects: Vec<(&str, &str)> = projects
+            .iter()
+            .map(|(path, xml)| (path.as_str(), xml.as_str()))
+            .collect();
+        assert_eq!(
+            symbols_in_linked_file(&projects, reads_foo),
+            *expected,
+            "{case}"
+        );
+        assert_eq!(
+            symbols_in_linked_file(&projects, "let always = 1\n"),
+            ["always"],
+            "{case}: a file with no `#if`"
+        );
+        assert_eq!(
+            symbols_in_linked_file(
+                &projects,
+                "let always = 1\n#if COMPILED\nlet compiled = 1\n#endif\n"
+            ),
+            ["always", "compiled"],
+            "{case}: a file that reads only `COMPILED`"
+        );
+    }
+}
+
+#[test]
+fn a_project_that_may_link_a_file_does_not_choose_its_language_version() {
+    // The string `$$""" { """` needs F# 8, but `App.fsproj` selects F# 7. We can't
+    // tell whether the project compiles `Lib.fs`, so parse the file as a standalone
+    // file, with the newest language version.
+    let xml = r#"<PropertyGroup><LangVersion>7.0</LangVersion></PropertyGroup>
+      <ItemGroup>
+        <Compile Include="../shared/Lib.fs" />
+        <Compile Remove="../shared/Lib.fs" Condition="$([System.String]::Copy('x')) == 'x'" />
+      </ItemGroup>"#;
+    let lib_src = "let msg = $$\"\"\" { \"\"\"\nlet foo = 1\n";
+    assert_eq!(
+        symbols_in_linked_file(&[("app/App.fsproj", xml)], lib_src),
+        ["foo", "msg"]
+    );
+}
+
+#[test]
+fn an_open_script_keeps_its_symbols_beside_a_project_with_unknown_files() {
+    // A script is standalone unless we know that a project compiles it, so not knowing
+    // which files `App.fsproj` compiles doesn't affect it.
+    let tmp = TempDir::new().unwrap();
+    let project = tmp.path().join("app").join("App.fsproj");
+    let app = tmp.path().join("app").join("App.fs");
+    let script = tmp.path().join("scripts").join("Run.fsx");
+    write(
+        &project,
+        r#"<Project><ItemGroup><Compile Include="App.fs" Condition="$([System.String]::Copy('x')) == 'x'" /></ItemGroup></Project>"#,
+    );
+    write(&app, "let own = 1\n");
+    let script_src = "#if INTERACTIVE\nlet interactive = 1\n#else\nlet compiled = 1\n#endif\n";
+    write(&script, script_src);
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    assert!(state.workspace.project(&project).unwrap().items_uncertain);
+    for (path, text) in [(&app, "let own = 1\n"), (&script, script_src)] {
+        state
+            .docs
+            .insert(Uri::from_file_path(path).unwrap(), text.to_string());
+    }
+    assert_eq!(names(&run(&mut state, "")), ["interactive", "own"]);
+}
+
 #[test]
 fn no_open_documents_returns_an_empty_list() {
     // Nothing open → nothing to search. Always `Some(empty)`, never `None`, so

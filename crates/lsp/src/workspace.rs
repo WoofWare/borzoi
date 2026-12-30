@@ -493,6 +493,9 @@ pub struct EvaluationId(u64);
 #[derive(Debug)]
 struct Owner {
     project: Option<PathBuf>,
+    /// Do we know that `project` compiles the file? If not, it may only be the
+    /// nearest project.
+    compiles_file: bool,
     /// The directories the walk listed, each with the listing it read.
     listings: Vec<(PathBuf, ListingId)>,
     consulted: Vec<(ProjectId, EvaluationId)>,
@@ -2228,6 +2231,56 @@ impl Workspace {
         }
     }
 
+    /// Which settings should we use to parse `file` when we search the symbols of
+    /// `projects`? A project may link to a file from another directory. If the file
+    /// has no project of its own, use the first of `projects` that definitely compiles
+    /// it. If there is none, use the file's ordinary settings ([`Self::file_symbols`]
+    /// and [`Self::lang_version_for`]).
+    ///
+    /// Suppose we don't know the full list of files that one of `projects` compiles.
+    /// It might link to the file, so the only `#if` symbol we can rely on is
+    /// `COMPILED`. This doesn't apply to a script, which is standalone unless we know
+    /// that a project compiles it.
+    ///
+    /// If several projects compile the file with different symbols, the search only
+    /// lists the declarations that the first one compiles.
+    pub fn symbol_search_settings(
+        &mut self,
+        file: &Path,
+        projects: &[PathBuf],
+        watch: &Watch,
+    ) -> Result<(FileSymbols, LanguageVersion), Superseded> {
+        let (owner, owner_compiles_file) = self.owner_watched(file, watch)?;
+        let mut symbols = self.file_symbols(file);
+        let lang = self.lang_version_for(file);
+        // Don't search the projects' lists of files in this case, which is by far the
+        // most common. The lists can be long.
+        if owner_compiles_file {
+            return Ok((symbols, lang));
+        }
+        let mut might_be_linked = false;
+        for project in projects {
+            match self.membership(project, file) {
+                Membership::Member => {
+                    return Ok((
+                        self.file_symbols_for_project(project),
+                        self.lang_version_for_project(project),
+                    ));
+                }
+                Membership::Unknown => might_be_linked = true,
+                Membership::NotMember => {}
+            }
+        }
+        // If the file is in the directory of a project that might compile it,
+        // assume that it belongs to that project.
+        let might_be_owned =
+            owner.is_some_and(|owner| matches!(self.membership(&owner, file), Membership::Unknown));
+        if might_be_linked && !might_be_owned && !is_script_path(file) {
+            symbols.decided = DecidedSymbols::Only(implicit_symbols(false));
+        }
+        Ok((symbols, lang))
+    }
+
     /// The project whose settings govern `file` given that `linking_project`
     /// enumerates it: `Some(linking_project)` exactly when no ancestor project
     /// conclusively owns `file` **and** `linking_project`'s membership verdict
@@ -2357,15 +2410,27 @@ impl Workspace {
         file: &Path,
         watch: &Watch,
     ) -> Result<Option<PathBuf>, Superseded> {
+        Ok(self.owner_watched(file, watch)?.0)
+    }
+
+    /// Find the owning project of `file`, as [`Self::owning_project_watched`] does.
+    /// Also report whether we know that the project compiles the file.
+    fn owner_watched(
+        &mut self,
+        file: &Path,
+        watch: &Watch,
+    ) -> Result<(Option<PathBuf>, bool), Superseded> {
         let Some(generation) = self.dir_listings.checks.generation() else {
             // Outside a generation nothing confirms an answer, so nothing
             // is remembered.
-            return Ok(self.walk_for_owner(file, 0, watch)?.project);
+            let walked = self.walk_for_owner(file, 0, watch)?;
+            return Ok((walked.project, walked.compiles_file));
         };
         // The answer the last walk found, when it no longer stands.
         let moved_from = if self.owners.contains_key(file) {
             if self.owner_holds(file, generation, watch)? {
-                return Ok(self.owners[file].project.clone());
+                let owner = &self.owners[file];
+                return Ok((owner.project.clone(), owner.compiles_file));
             }
             self.owners.remove(file)
         } else {
@@ -2382,6 +2447,7 @@ impl Workspace {
         };
         let moved_from = moved_from.map(|owner| owner.project);
         let project = walked.project.clone();
+        let compiles_file = walked.compiles_file;
         if moved_from.is_some_and(|before| before != project) {
             // What the client was shown for this file came from another
             // project: everything derived from the old answer is stale.
@@ -2392,7 +2458,7 @@ impl Workspace {
             self.projects_generation.0 += 1;
         }
         self.owners.insert(file.to_path_buf(), walked);
-        Ok(project)
+        Ok((project, compiles_file))
     }
 
     /// Whether the remembered owner of `file` still stands in `generation`:
@@ -2475,6 +2541,7 @@ impl Workspace {
                 break;
             }
         }
+        let compiles_file = owner.is_some();
         let project = match owner {
             Some(member) => member,
             None => find_owning_project(
@@ -2486,6 +2553,7 @@ impl Workspace {
         };
         Ok(Owner {
             project,
+            compiles_file,
             listings,
             consulted,
             validated_in: generation,
@@ -9398,7 +9466,8 @@ mod tests {
                         for &f in files {
                             let file = root.join(FILES[f]);
                             let before = ws.owners.get(&file).map(|o| o.listings.as_ptr());
-                            let remembered = ws.owning_project(&file);
+                            let (remembered, compiles_file) =
+                                never_superseded(ws.owner_watched(&file, &Watch::unwatched()));
                             match (before, ws.owners.get(&file).map(|o| o.listings.as_ptr())) {
                                 (Some(before), Some(after)) if before == after => {
                                     seen.confirmed += 1
@@ -9406,8 +9475,18 @@ mod tests {
                                 (Some(_), _) => seen.rewalked += 1,
                                 (None, _) => {}
                             }
-                            let fresh = walled(Workspace::default(), &tmp).owning_project(&file);
+                            let mut fresh_ws = walled(Workspace::default(), &tmp);
+                            let fresh = fresh_ws.owning_project(&file);
                             prop_assert_eq!(&remembered, &fresh, "the owner of {}", FILES[f]);
+                            let membership = fresh
+                                .as_ref()
+                                .map(|owner| fresh_ws.membership(owner, &file));
+                            prop_assert_eq!(
+                                compiles_file,
+                                matches!(membership, Some(Membership::Member)),
+                                "does the owner compile {}?",
+                                FILES[f]
+                            );
                             if last[f].as_ref().is_some_and(|before| *before != fresh) {
                                 seen.moved += 1;
                             }
