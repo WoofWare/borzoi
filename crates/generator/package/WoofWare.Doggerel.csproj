@@ -27,8 +27,11 @@
     <None Include="README.md" Pack="true" PackagePath="/" />
     <!-- `doggerel` contains code ported from the F# compiler, so we must include its licence. -->
     <None Include="../../../LICENCE_fsharp.md" Pack="true" PackagePath="/" />
-    <!-- The licence notices of the crates that are linked into `doggerel`. -->
+    <!-- The licence notices of the libraries that are linked into `doggerel`. -->
     <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
+    <None Include="LICENSE-compiler-rt" Pack="true" PackagePath="/" />
+    <None Include="LICENSE-libunwind" Pack="true" PackagePath="/" />
+    <None Include="LICENSE-musl" Pack="true" PackagePath="/" />
     <None Include="../../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../command/msbuild/WoofWare.Doggerel.targets" Pack="true" PackagePath="build/" />
@@ -37,14 +40,6 @@
     <None Include="$(DoggerelPrograms)/linux-arm64/doggerel" Pack="true" PackagePath="tools/linux-arm64/" />
     <None Include="$(DoggerelPrograms)/osx-arm64/doggerel" Pack="true" PackagePath="tools/osx-arm64/" />
   </ItemGroup>
-
-  <!-- The package doesn't yet include licence notices for the libraries that come with the Rust
-       toolchain, so it isn't ready to publish. Until it is, we only allow the version that the
-       tests use. -->
-  <Target Name="_DoggerelRefuseToRelease" BeforeTargets="GenerateNuspec">
-    <Error Condition="'$(PackageVersion)' != '0.0.1-test'"
-           Text="WoofWare.Doggerel can't be released yet, because it doesn't include licence notices for the libraries that come with the Rust toolchain. See https://github.com/WoofWare/borzoi/issues/2432" />
-  </Target>
 
   <!-- NuGet skips packing if the existing package is newer than all of the files that go into it.
        Nix sets the modification time of everything it builds to 1970, so NuGet would never notice
