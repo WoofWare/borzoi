@@ -117,9 +117,18 @@ crates keep its name, which no project sees.
   anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
   later one would have found (#2299).
-- **A build adds nothing.** `msbuild/WoofWare.Doggerel.targets` is a step that a project may
-  import, and runs the command with the manifest alone. What it says of a project is what the
-  command says.
+- **The MSBuild step only runs `doggerel`.** The step is `msbuild/WoofWare.Doggerel.targets`. A
+  project gets it from the NuGet package `WoofWare.Doggerel` (`package/`), or by importing the
+  file directly. It passes `doggerel` the path of the manifest and nothing else about the
+  project, so building a project generates the same files as running `doggerel` by hand.
+- **The package includes the licence notices of the crates in `Cargo.lock` that are linked into
+  `doggerel`, of the F# compiler, and of this repository.** The crates' notices are in
+  `package/THIRD-PARTY-NOTICES.txt`. The test `third_party_notices_are_up_to_date` generates the
+  expected text from `cargo tree`, and fails if a change to `Cargo.lock` means the file needs
+  updating.
+- **The package isn't ready to publish.** It doesn't include notices for the libraries that come
+  with the Rust toolchain, such as the standard library and musl (#2432). Until it does, the
+  project refuses to pack any version except the one that the tests use.
 
 ## Changing the format
 
@@ -147,7 +156,9 @@ library's reading of every short text. `generate.rs` holds every output of drawn
 whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
 runs the command on a disk that has each file and directory it looks at in every state of
 `hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
-builds projects that have the MSBuild step with `dotnet`, from a clean checkout.
+uses `dotnet` to build projects that import the MSBuild step directly, starting from a clean
+checkout. `package.rs` does the same for projects that reference the NuGet package, which it
+packs and restores first.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
