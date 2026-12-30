@@ -1,15 +1,12 @@
-//! Per-project parsing and (later stages) name resolution against
-//! `borzoi-sema`. The `docs`-aware companion of
-//! [`crate::workspace::Workspace`]: the workspace owns the `.fsproj` cache,
-//! [`SemanticState`] owns whatever needs to see editor-buffer overlays on top.
+//! Resolve F# names and infer types using open buffers and project settings.
 //!
-//! Stage 2 surfaces only [`SemanticState::parses_for_project`] — the
-//! Compile-ordered `Vec<ImplFile>` for a project, preferring the in-memory
-//! buffer of each member file over its on-disk text. Stage 3 adds an
-//! `AssemblyEnv` cache; Stage 4 the orchestrator that runs
-//! [`borzoi_sema::resolve_project`] and caches the result. Every cache is
-//! confirmed against its inputs when read (`docs/incremental-lsp-plan.md`,
-//! Stage 7), so nothing here is told when an input changes.
+//! For a request about one file, [`SemanticState::resolved_prefix_and_env_for`]
+//! checks that file and those that precede it in compilation order. A later file
+//! can't introduce a name visible in an earlier one. To find all uses of a name, ask
+//! for the [whole project](SemanticState::resolved_project_and_env_for) instead.
+//!
+//! Keep the assembly index returned alongside a result. For example, assembly number
+//! 3 can refer to a different DLL after a restore.
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
@@ -188,32 +185,11 @@ impl ReferencedAssemblyProjection {
     }
 }
 
-/// The per-project parses sema folds over. One entry per `<Compile>` file the
-/// project lists, in source order; `paths[i]` is the file's absolute path
-/// (matching `ParsedProject.items[i].include`) and `texts[i]` is whatever
-/// text the parser saw — buffer if open, disk otherwise. A `.fs` item parses
-/// under the implementation grammar, a `.fsi` under the signature grammar
-/// ([`SourceFile`]), and each entry carries its
-/// [`QualifiedNameOfFile`](borzoi_sema::QualifiedNameOfFile) (the sig ↔ impl
-/// pairing key, computed over the whole Compile order). No item is omitted:
-/// `build_parses` pushes one entry per item or refuses the whole project
-/// with a [`FoldRefusal`] (an unreadable item, a parser panic, a parse whose
-/// root is not its grammar's, a tree a doubted language version may change),
-/// so an item's index in `files`/`paths`/`texts` is its index in
-/// `ParsedProject.items`.
+/// The project's parsed source files in compilation order. The same index into
+/// [`Self::files`], [`Self::texts`], [`Self::sources`] and [`Self::paths`] always
+/// describes the same file. Use [`Self::index_of`] to look up a file by path.
 ///
-/// `texts` is also what makes a cached `ProjectParses` checkable: each is the
-/// [`Vfs`]'s own allocation for its item, so
-/// `SemanticState::validate_cached_fold` can ask the `Vfs` for every item
-/// again and compare by pointer, falling back to the bytes.
-///
-/// The four are private and built together, one [`ParsedItem`] per entry
-/// ([`Self::new`]), so `files()[i]`, `paths()[i]`, `texts()[i]` and
-/// `sources()[i]` are always the same Compile item. [`Self::index_of`] is the
-/// one answer to which entry a path names.
-///
-/// One build's entries are shared behind one [`Arc`], so a clone is a handle
-/// onto the same parses, not a copy of them.
+/// Cloning this value shares the parses.
 #[derive(Debug, Clone)]
 pub struct ProjectParses(Arc<ParsedEntries>);
 
@@ -226,8 +202,8 @@ struct ParsedEntries {
     sources: Vec<Arc<SourceParse>>,
 }
 
-/// One Compile item's entry in a [`ProjectParses`]: its parse, its absolute
-/// path, and the text the parser saw.
+/// One file in a project's compilation order, including its absolute path and the
+/// exact text the parser saw.
 #[derive(Debug, Clone)]
 pub struct ParsedItem {
     pub file: ProjectFile,
@@ -258,7 +234,7 @@ struct CachedParses {
 }
 
 impl ProjectParses {
-    /// The parses of `items`, in Compile order.
+    /// Group parsed files in the compilation order supplied by the caller.
     pub fn new(items: Vec<ParsedItem>) -> Self {
         let mut files = Vec::with_capacity(items.len());
         let mut paths = Vec::with_capacity(items.len());
@@ -284,10 +260,12 @@ impl ProjectParses {
         }))
     }
 
+    /// Is the list of parsed files empty?
     pub fn is_empty(&self) -> bool {
         self.0.files.is_empty()
     }
 
+    /// The number of parsed files.
     pub fn len(&self) -> usize {
         self.0.files.len()
     }
@@ -307,24 +285,19 @@ impl ProjectParses {
         &self.0.texts
     }
 
-    /// Each entry's parse, which `files()[i]` is a handle onto, in Compile
-    /// order.
+    /// The underlying source parses in the same order as [`Self::files`].
     pub fn sources(&self) -> &[Arc<SourceParse>] {
         &self.0.sources
     }
 
-    /// Whether `self` and `other` are handles onto one build of the parses
-    /// ([`Self::new`]), not merely equal ones: parses rebuilt from the same
-    /// inputs are another build.
+    /// Do both handles share the same set of parses? Building twice from identical
+    /// inputs gives two distinct sets.
     pub fn is_same_build(&self, other: &ProjectParses) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// The first entry whose path names `path`: both sides normalised
-    /// lexically and compared under the platform's filesystem case
-    /// sensitivity ([`paths_equal`], the rule
-    /// [`crate::workspace::Workspace::owning_project`] uses), so a `lib.fs`
-    /// request finds a project's `Lib.fs` entry on macOS and Windows.
+    /// Find the first occurrence of `path`, normalizing path components and following
+    /// the platform's case rules.
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         let target = lexically_normalize(path);
         self.paths()
@@ -414,10 +387,8 @@ struct PrevFold {
     env: Arc<AssemblyEnv>,
 }
 
-/// The semantic-layer caches that depend on editor-buffer overlays. Held on
-/// [`crate::server::State`] alongside the [`Workspace`] so handlers can
-/// thread the docs map through. Mutation is single-threaded — same
-/// assumption the request loop already makes.
+/// Caches parses, name resolution, inferred types and assembly references for a
+/// server. Keep one instance across requests to reuse work after an edit.
 #[derive(Debug, Default)]
 pub struct SemanticState {
     /// Per-project compile-ordered parses, keyed by [`ProjectId`].
@@ -705,8 +676,8 @@ pub struct SemanticState {
     reported_shortfalls: HashMap<(ProjectId, Option<PathBuf>, ServedTfm), ReportedShortfall>,
 }
 
-/// What the semantic layer did in one generation
-/// ([`SemanticState::end_generation`]).
+/// Work done between [`SemanticState::begin_generation`] and
+/// [`SemanticState::end_generation`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SemanticCounts {
     /// What the parse memo did.
@@ -753,37 +724,28 @@ impl Default for NameTableCap {
 }
 
 impl SemanticState {
+    /// Create empty caches with automatic restore and C# project references disabled.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// How many folds have taken the incremental path so far (the
-    /// `incremental_folds` tally). A telemetry / test hook: after an edit and
-    /// a re-fold this rises, confirming the reuse machinery is engaged rather
-    /// than silently falling back to a cold fold.
+    /// How many times has name resolution started from a previous result?
     pub fn incremental_fold_count(&self) -> usize {
         self.incremental_folds
     }
 
-    /// How many files the most recent fold reused verbatim (see
-    /// [`Self::last_fold_reused_files`]). Zero for a cold fold; for an
-    /// incremental fold after a localized edit it should be nearly the whole
-    /// project. Not tracked under the `otel` feature.
+    /// How many files did the last name resolution reuse unchanged?
     pub fn last_fold_reused_files(&self) -> usize {
         self.last_fold_reused_files
     }
 
-    /// How many files the most recent inference fold reused (see
-    /// [`Self::last_inference_reused_files`]).
+    /// How many files did the last type inference reuse unchanged?
     pub fn last_inference_reused_files(&self) -> usize {
         self.last_inference_reused_files
     }
 
-    /// Take (and clear) the pending `workspace/semanticTokens/refresh` flag — a
-    /// fold since the last check found an edit that changed cross-file state, so
-    /// the client should re-request tokens for its open buffers. Called by the
-    /// dispatch loop after each request; the caller still gates on the client
-    /// advertising `refreshSupport`.
+    /// Return whether the client needs to refresh its semantic tokens and clear the
+    /// pending request.
     pub fn take_wants_refresh(&mut self) -> bool {
         std::mem::take(&mut self.wants_refresh)
     }
@@ -795,14 +757,11 @@ impl SemanticState {
         self.assembly_cache = cache;
     }
 
-    /// Opt into on-demand `dotnet restore` for assets-absent projects (the
-    /// `enableOnDemandRestore` initialization option). Off by [`Self::new`], so
-    /// tests, library embeddings, and un-opted hosts never execute a project's
-    /// restore targets; the assets-absent path then declines to an empty,
-    /// incomplete env ([`ReferencesDeclined::NotRestored`]).
+    /// Allow `dotnet restore` when a project has no assets file. Enable this only for
+    /// trusted workspaces. A restore can execute code from the project.
     ///
-    /// The assembly envs are not keyed on this flag, so changing it drops
-    /// them, as [`Self::set_csharp_project_references_enabled`] does.
+    /// By default a missing assets file leaves assembly references incomplete.
+    /// Changing this setting clears cached references and results that used them.
     pub fn set_on_demand_restore_enabled(&mut self, enabled: bool) {
         if self.on_demand_restore_enabled != enabled {
             self.on_demand_restore_enabled = enabled;
@@ -810,8 +769,7 @@ impl SemanticState {
         }
     }
 
-    /// Start a dispatch-loop generation: the parse memo's counts, the envs
-    /// built and the folds computed start again from zero.
+    /// Start counting the work done in one dispatch step.
     pub fn begin_generation(&mut self) {
         self.parses.begin_generation();
         self.envs_built = 0;
@@ -822,8 +780,7 @@ impl SemanticState {
         self.folds = 0;
     }
 
-    /// End the generation, returning what the parse memo did, and how many
-    /// envs were built and folds computed in it.
+    /// Return the counts for this dispatch step.
     pub fn end_generation(&mut self) -> SemanticCounts {
         SemanticCounts {
             parses: self.parses.end_generation(),
@@ -836,17 +793,14 @@ impl SemanticState {
         }
     }
 
-    /// Opt into reading C# `<ProjectReference>`s through the C# sidecar. The
-    /// sidecar executes each referenced C# project's MSBuild targets and loads
-    /// its analyzers and source generators. The server never calls this: the
-    /// builds the sidecar is asked for are not yet sure to be the builds
-    /// MSBuild chooses (WoofWare/borzoi#2279), so it is for tests and library
-    /// embeddings. Off by [`Self::new`]; each C# edge then grades as unread
-    /// and leaves the env incomplete.
+    /// Let the C# sidecar read referenced C# projects. This executes their MSBuild
+    /// targets and loads analyzers and source generators. Enable it only for trusted
+    /// projects.
     ///
-    /// The assembly envs are not keyed on this flag, so changing it drops them
-    /// (and everything resolved against them): an env cached under one setting
-    /// must not be served under the other.
+    /// This option is for tests and library users. The server leaves it off because
+    /// the sidecar may build a different target from MSBuild (#2279). With it off, a
+    /// C# reference leaves the set of assemblies incomplete. Changing the setting
+    /// clears cached references and results that used them.
     pub fn set_csharp_project_references_enabled(&mut self, enabled: bool) {
         if self.csharp_project_references_enabled != enabled {
             self.csharp_project_references_enabled = enabled;
@@ -875,25 +829,14 @@ impl SemanticState {
         self.resolved_projects.remove(&key);
     }
 
-    /// The parse memo every reader of a source parses through.
+    /// The shared cache of source parses.
     pub fn parses_mut(&mut self) -> &mut ParseMemo {
         &mut self.parses
     }
 
-    /// Drop every assembly env whose resolution consulted a reader that
-    /// records nothing ([`EnvReads::unrecorded`]: an on-demand restore, the
-    /// C# sidecar), with every fold against it. Nothing records what those
-    /// readers read, so an event is what covers it: this is called for a
-    /// referenced-assembly watch event (a `.dll` rewritten by a sibling
-    /// rebuild or a restore, a `.cs`/`.csproj` edit that changes what the C#
-    /// sidecar would emit), a structural one, and a moved
-    /// [`Workspace::projects_generation`] ([`Self::sync_with_evaluations`]),
-    /// each of which once dropped every env. An env whose reads are all
-    /// recorded is not touched: what it read is confirmed before it is
-    /// served again, and an event naming a DLL whose stamp it read drops it
-    /// already ([`Self::hint_assembly_paths`]). The on-disk [`AssemblyCache`]
-    /// needs no invalidation: each entry serves only a DLL with the whole
-    /// stamp it was read under, and none that is doubted ([`DoubtedDlls`]).
+    /// Discard assembly references and dependent results when we can't check all
+    /// their inputs. For example, changes to C# source files could affect the DLL
+    /// produced by the sidecar, which doesn't report which files it read.
     pub fn invalidate_assembly_state(&mut self) {
         let unrecorded: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
@@ -910,24 +853,8 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// Watch events named `paths`: drop every assembly env that read the
-    /// stamp of one of them as spelt ([`EnvChecks::named_by`]: a DLL), with
-    /// every fold against it.
-    /// Every other env stands, and its next confirmation inside a generation
-    /// covers the installed contents it trusts too, whatever the events
-    /// named, as the workspace's epoch has moved past the one it was last
-    /// confirmed at ([`Workspace::watch_event`]): an event is what covers an
-    /// in-place change to an installed version (D3); and that confirmation
-    /// reads every DLL outside them, an event being what covers a rewrite
-    /// its stamp does not show.
-    ///
-    /// An event is also what covers a change that a DLL's stamp does not show,
-    /// and an entry of the assembly cache stands on that stamp. So two kinds of
-    /// DLL are served from it no more ([`DoubtedDlls`]): one the event names,
-    /// whether or not any env has read it; and one that some env confirms by its
-    /// bytes, whatever the event names, as that env has them read again now. The
-    /// second is asked here, and not once that env is confirmed or goes: another
-    /// env can be built first, trust the DLL, and never ask after its bytes.
+    /// Invalidate references affected by a file watcher notification. Recheck DLLs
+    /// named in `paths` even if their timestamps are unchanged.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
         for path in paths {
             self.doubted.doubt(path);
@@ -951,8 +878,8 @@ impl SemanticState {
         }
     }
 
-    /// A watch event named paths that could not be read: any DLL may be among
-    /// them, so none is served from the assembly cache again.
+    /// Stop trusting cached DLLs after a watcher notification whose paths we couldn't
+    /// read.
     pub fn doubt_every_dll(&mut self) {
         self.doubted.doubt_every();
     }
@@ -974,8 +901,8 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// Drop every assembly env and every fold against one: for a change of
-    /// a setting the envs are not keyed on.
+    /// Discard all assembly references and results that used them after a change to
+    /// project settings.
     pub fn drop_every_env(&mut self) {
         self.resolved_projects.clear();
         self.inferred_projects.clear();
@@ -984,20 +911,9 @@ impl SemanticState {
         self.wants_refresh = true;
     }
 
-    /// The portable-PDB image for the referenced DLL at `dll`, cached for the
-    /// server lifetime (the `pdb_images` map) under what finding it read. On a
-    /// miss (no entry, or a read whose answer moved) it reads the DLL, stamped
-    /// before the read, and runs `compute` on its bytes (the
-    /// embedded-or-sidecar selection the definition handler owns), which reads
-    /// through the observer it is handed: the sidecar `.pdb`'s stamp, its
-    /// absence included. The result is cached, a `None` too, so a DLL with no
-    /// usable PDB isn't re-read on every go-to-definition, and is served again
-    /// only while every read holds, confirmed through `workspace`'s checker
-    /// ([`Workspace::confirm_cache`]): a whole-file read's stamp speaks for
-    /// its bytes until a watch event, and the file is read again after one,
-    /// so a sidecar that appears, changes or disappears beside an unchanged
-    /// DLL is seen, and a change the DLL's stamp cannot see is seen after its
-    /// event. A DLL that cannot be read is not cached.
+    /// Read the portable PDB for `dll`. On a cache miss, `compute` receives the DLL
+    /// bytes and an observer to record any other reads. That way a new or changed PDB
+    /// beside an unchanged DLL can invalidate the cached result.
     pub fn pdb_image(
         &mut self,
         dll: &Path,
@@ -1023,12 +939,9 @@ impl SemanticState {
         image
     }
 
-    /// The XML documentation of a referenced-assembly symbol, read from the
-    /// `.xml` beside the DLL `env` read it from (cached per file; see
-    /// [`crate::xml_doc::lookup`]), with its `<inheritdoc>` elements expanded
-    /// as Roslyn's IDE expands them where that can be done exactly
-    /// ([`crate::xml_doc::inherit`]). `Err` is the lookup's reason for having
-    /// no entry at all.
+    /// Look up a symbol in the XML documentation beside its DLL. Expand
+    /// `<inheritdoc>` where we can reproduce Roslyn's answer. An error explains why
+    /// we couldn't find an entry.
     pub fn xml_doc(
         &mut self,
         env: &Arc<AssemblyEnv>,
@@ -1038,60 +951,13 @@ impl SemanticState {
         Ok(expand(&mut self.xml_doc, env, target, entry))
     }
 
-    /// The flattened `AssemblyEnv` for the project at `project` — a name
-    /// index over every type defined by the project's resolved reference
-    /// DLLs, each parsed through [`Ecma335Assembly::parse`].
+    /// Index the types the project can use from referenced assemblies. Pass the [SDK
+    /// installation](Workspace::dotnet_root_for_project) and [target
+    /// framework](Workspace::served_tfm_for_project).
     ///
-    /// Two disk sources compose (project-graph plan E1/E2), each answering a
-    /// different question:
-    /// - **Edges** (which projects this one references): the parsed
-    ///   `<ProjectReference>` graph, [`Workspace::project_graph`] — the
-    ///   editor-current intent, authoritative even when it disagrees with a
-    ///   stale restore.
-    /// - **Artifacts** (the DLLs and producer TFMs backing those edges plus
-    ///   the package/framework set): `obj/project.assets.json` via the LSP's
-    ///   existing [`crate::project_assets::resolve_assemblies_root_only`].
-    ///   The root-only resolver is deliberate: assets contribute only
-    ///   artifacts here, and the transitive walker would error on a sibling
-    ///   whose own `obj/project.assets.json` is missing — discarding the root
-    ///   project's package and framework DLLs along the way. Reading just the
-    ///   root keeps cross-assembly resolution alive under partial restores.
-    ///
-    /// **Degradation rules** (D5: under-resolve, never wrong, never panic):
-    /// - No `project.assets.json` (un-restored project) → empty env, marked
-    ///   incomplete ([`ReferencesDeclined::NotRestored`]), cached.
-    /// - `resolve_assemblies_root_only` fails (malformed assets, no target
-    ///   for the framework) → empty env, marked incomplete
-    ///   ([`ReferencesDeclined::AssetsUnresolvable`]), cached.
-    /// - A specific DLL fails to read, parse, or enumerate — or panics the
-    ///   reader mid-parse — → skipped with a logged warning; the env still
-    ///   contains every *other* DLL's types. One bad reference (an unsupported
-    ///   signature, an incompatible F# pickle version, a corrupt package-cache
-    ///   file) never discards the rest. Host-pickle decode gaps inside an
-    ///   otherwise readable F# DLL are a narrower degradation: the assembly
-    ///   view records skipped F# overlays and still returns the ECMA-derived
-    ///   types.
-    /// - **F# graph edges**: each referenced `.fsproj`'s built output DLL
-    ///   (`bin/<config>/<tfm>/<TargetName>.dll`) is folded in when present,
-    ///   so cross-project resolution works once the sibling is built — even
-    ///   before a restore records the edge. A missing/unbuilt output is
-    ///   skipped, and marks the env incomplete
-    ///   (`ReferenceOutcome::NotBuilt`). An edge present only in stale assets (the
-    ///   `<ProjectReference>` was removed) is **not** folded: that would be
-    ///   fabrication, not degradation.
-    /// - **C# graph edges (`.csproj`)** are consulted via the sidecar, only
-    ///   when the host opted in
-    ///   ([`Self::set_csharp_project_references_enabled`]): it emits a Roslyn
-    ///   metadata DLL per referenced project (and its transitive C# closure),
-    ///   which are folded in. When the host has not opted in, the sidecar is
-    ///   never spawned and each C# edge is unread, which marks the env
-    ///   incomplete. Degrades to under-resolution when the sidecar is
-    ///   unavailable, a build fails (see [`SidecarManager`]), or the edge is
-    ///   too new for any restore to have recorded a producer TFM.
-    ///
-    /// Cached for the server lifetime (no `didChangeWatchedFiles` yet);
-    /// returns an [`Arc`] so callers can hold the env beyond the borrow on
-    /// `self`. `workspace` is only read on a cache miss (to build the graph).
+    /// If an assembly is missing or unreadable, the index can be incomplete. For a
+    /// project with no assets file, this may run `dotnet restore` if
+    /// [enabled](Self::set_on_demand_restore_enabled).
     pub fn assembly_env_for_project(
         &mut self,
         project: &Path,
@@ -1127,19 +993,9 @@ impl SemanticState {
         self.on_demand_restore_enabled.then(|| workspace.env())
     }
 
-    /// The reference-DLL set [`Self::assembly_env_for_project`] would build its
-    /// env from: package + framework DLLs from the assets file, F#
-    /// `<ProjectReference>` output DLLs, and C# `<ProjectReference>` sidecar
-    /// metadata DLLs, in that order. Same degradation rules as the env build
-    /// (D5: anything unresolvable is absent, never fabricated).
-    ///
-    /// This is the *observability* surface for the composed set: the
-    /// `dotnet build` reference-set differential oracle
-    /// (`reference_set_msbuild_diff.rs`) diffs it against MSBuild's
-    /// `ReferencePath`, and it is the natural "dump my references" debugging
-    /// hook. Uncached — each call re-resolves (rebuilding the project graph,
-    /// and possibly driving the sidecar), so it observes what a fresh env
-    /// build would see rather than a cached one.
+    /// Find the DLLs we would use to build the project's assembly index. To see which
+    /// DLLs actually went into an index, use
+    /// [`Self::env_reference_dlls_for_project`].
     pub fn reference_dlls_for_project(
         &mut self,
         project: &Path,
@@ -1229,10 +1085,7 @@ impl SemanticState {
         )
     }
 
-    /// [`Self::reference_dlls_for_project`], and what resolving them read:
-    /// the read set the env built from them would carry, less the DLLs'
-    /// own stamps, which the env build records as it reads each one. The
-    /// read-set soundness tests hold it to the file system.
+    /// Find the project's reference DLLs and record what we read to select them.
     pub fn reference_resolution_for_project(
         &mut self,
         project: &Path,
@@ -1257,21 +1110,10 @@ impl SemanticState {
         (set.dlls, reads)
     }
 
-    /// The reference DLLs the env this state *serves* for `project` was built
-    /// from, and a *retryable* flag: `true` when a transient C# sidecar failure
-    /// left the env incomplete, so nothing was cached and the next call may
-    /// resolve differently.
-    ///
-    /// Distinct from [`Self::reference_dlls_for_project`], which re-resolves from
-    /// scratch every call: this one comes out of the cache entry **alongside the
-    /// env**, so a consumer that needs both — an oracle fed the reference set
-    /// while its subject resolves against the env, as `borzoi-corpus-diff` does —
-    /// cannot get them from two resolutions that disagree. Two resolutions can
-    /// genuinely differ: a transient C# sidecar failure degrades one and a retry
-    /// recovers the other, and that is exactly what `retryable` reports. Nothing
-    /// is cached in that case, so a caller demanding one reference set must
-    /// **refuse** the project rather than pair a set with an env built from
-    /// another.
+    /// Return the DLLs used to build the project's assembly index and whether a retry
+    /// could change the result. For instance, a second attempt to build a C#
+    /// dependency might succeed. If the flag is set, you can't safely pair this list
+    /// with a separately requested index.
     pub fn env_reference_dlls_for_project(
         &mut self,
         project: &Path,
@@ -1292,11 +1134,8 @@ impl SemanticState {
         (cached.dlls.to_vec(), retryable)
     }
 
-    /// The reference DLLs the resolution behind `env` handed it, in fold
-    /// order, including any the env then could not read and dropped; `None`
-    /// for an env this state holds no cache entry for. For tests that tell a
-    /// reference served from one lost: [`Self::env_reference_dlls_for_project`]
-    /// lists only the DLLs the env kept.
+    /// List the DLLs supplied to the index in order, including those the assembly
+    /// reader skipped.
     #[cfg(any(test, feature = "test-support"))]
     pub fn env_input_dlls(&self, env: &Arc<AssemblyEnv>) -> Option<Vec<PathBuf>> {
         self.assembly_envs
@@ -1305,10 +1144,8 @@ impl SemanticState {
             .map(|entry| entry.inputs.dlls().to_vec())
     }
 
-    /// Why the identity set of the env this state serves for `project` is
-    /// incomplete, where it is: its cache entry's [`ReferenceShortfall`],
-    /// which a fold against the env carries
-    /// ([`ResolvedPrefix::reference_shortfall`]).
+    /// Why is the assembly index missing assembly identities? Return `None` if the
+    /// set is complete.
     pub fn env_reference_shortfall_for_project(
         &mut self,
         project: &Path,
@@ -1329,9 +1166,7 @@ impl SemanticState {
         cached.shortfall
     }
 
-    /// What the resolution of the env this state serves for `project` read
-    /// (its cache entry's [`EnvReads`]), and the *retryable* flag of
-    /// [`Self::env_reference_dlls_for_project`].
+    /// What did we read to choose the assemblies in the project's current index?
     pub fn env_reads_for_project(
         &mut self,
         project: &Path,
@@ -1352,11 +1187,7 @@ impl SemanticState {
         (cached.reads, retryable)
     }
 
-    /// What the env this state serves for `project` confirms before it is
-    /// served again (its resolution's reads, less the contents of the
-    /// installed versions it trusts: `Workspace::env_checks`), or `None`
-    /// when it is not cached (a transient C# sidecar failure). The read-set
-    /// soundness tests hold it to the file system.
+    /// Which inputs do we check before reusing the project's assembly index?
     pub fn env_confirmed_reads_for_project(
         &mut self,
         project: &Path,
@@ -1864,34 +1695,13 @@ impl SemanticState {
         })
     }
 
-    /// The [`ResolvedProject`] for `project` **paired with the exact
-    /// [`AssemblyEnv`] the fold resolved against**: sema's Compile-order fold
-    /// over the project's [`ProjectParses`] against that env. This is the top of
-    /// the semantic stack — go-to-definition, find-references, hover, and the
-    /// semantic-token classifier all read from a `ResolvedProject`.
+    /// Resolve names in the whole project. Use the returned assembly index to look up
+    /// assembly IDs in the result. Pass the SDK installation from
+    /// [`Workspace::dotnet_root_for_project`].
     ///
-    /// A consumer that inspects a `Resolution::Entity` / `Resolution::Member`
-    /// — whose handles index into an `AssemblyEnv` — **must** use the env
-    /// returned here, not one re-fetched from [`Self::assembly_env_for_project`]:
-    /// on a transient C# sidecar failure the fold runs against an un-cached env
-    /// *and* the resolved project is left un-cached (the next request retries),
-    /// so a rebuilt env can order its DLLs differently and shift the handles the
-    /// resolution already recorded — a wrong class, or an out-of-range panic.
-    ///
-    /// Returns `None` only when [`Self::parses_for_project`] does, i.e. when
-    /// the project failed to evaluate or evaluated partially. Callers that
-    /// want a useful answer for orphan / partial-project files should fall
-    /// back to running [`borzoi_sema::resolve_file`] on the single
-    /// buffer at hand — see the handler-level discipline in Stage 5+.
-    ///
-    /// `dotnet_root` is taken from [`Workspace::dotnet_root_for_project`] and
-    /// passed through to [`Self::assembly_env_for_project`]; it's `None` when
-    /// SDK discovery turns nothing up (most commonly in tests).
-    ///
-    /// Cached (project + env) keyed by [`ProjectId`], and served while its
-    /// parses and env are confirmed (`Self::validate_cached_fold`). Folds the
-    /// whole project; for a single-file request that only needs a prefix, prefer
-    /// [`Self::resolved_prefix_and_env_for`].
+    /// If we can't obtain the [project's parses](Self::parses_for_project), return
+    /// `None`. A handler can still try [`borzoi_sema::resolve_file`] on an individual
+    /// buffer.
     pub fn resolved_project_and_env_for(
         &mut self,
         project: &Path,
@@ -1902,22 +1712,10 @@ impl SemanticState {
         self.resolved_prefix_and_env_for(project, usize::MAX, workspace, docs)
     }
 
-    /// Like [`Self::resolved_project_and_env_for`], but folds only the Compile
-    /// **prefix** up to and including `up_to_index` — the returned
-    /// [`ResolvedProject`] covers `.file(up_to_index)` (`len() > up_to_index`)
-    /// but may be shorter than the whole project.
-    ///
-    /// Sound because F# is order-sensitive: `.file(k)`'s resolution depends only
-    /// on files `0..=k`, so a single-file request (semantic tokens, hover,
-    /// definition of a *use*) never needs the suffix. This spares the suffix fold
-    /// — most of the project when the edited file is early in the Compile order.
-    /// A request that genuinely needs every file (find-references) passes
-    /// `usize::MAX` via [`Self::resolved_project_and_env_for`].
-    ///
-    /// `resolved_projects[key]` holds the **deepest prefix folded since the last
-    /// edit**; it is shared with the full method and grows to the deepest
-    /// requester. A request within the cached prefix is a hit; a deeper one
-    /// extends it (incrementally, reusing what's there).
+    /// Resolve names through file `up_to_index`, inclusive, and return the matching
+    /// assembly index. For instance, hover in the third file needs only the first
+    /// three files. The result may cover more files if a previous request needed them
+    /// too.
     pub fn resolved_prefix_and_env_for(
         &mut self,
         project: &Path,
@@ -1935,15 +1733,8 @@ impl SemanticState {
         .map(|prefix| (prefix.resolved, prefix.env))
     }
 
-    /// [`Self::resolved_prefix_and_env_for`], stopping at a checkpoint once
-    /// `watch` sees a notification ([`crate::inbox`]). No unit of work begins
-    /// without one just before it: before returning a cached prefix (its
-    /// caller may begin one), before the parses (whose rebuild may evaluate
-    /// the project again) and each Compile item's parse
-    /// ([`Self::parses_for_project_watched`]), before the env, and before the
-    /// fold. Each unit is cached before the next checkpoint, so a run that
-    /// stops keeps what it computed; what follows the last unit is the
-    /// caller's, up to the loop's checkpoint after the handler.
+    /// Like [`Self::resolved_prefix_and_env_for`], but check for notifications while
+    /// working so a newer edit can interrupt the request.
     pub fn resolved_prefix_and_env_watched(
         &mut self,
         project: &Path,
@@ -2233,20 +2024,12 @@ impl SemanticState {
         self.prev_resolved.remove(key);
     }
 
-    /// The Compile **prefix** up to and including `up_to_index`, resolved and
-    /// **inferred** in Compile order ([`borzoi_sema::infer_project`]), with the
-    /// env both ran against ([`Self::resolved_prefix_and_env_for`]). A file's
-    /// inference reads what every earlier file published for its top-level
-    /// values, so a single-file request infers the whole prefix — once: the
-    /// fold is cached, and a later fold against the same env reuses each file
-    /// whose resolved file is the very one it was inferred from and whose
-    /// earlier files contributed what they did before
-    /// ([`borzoi_sema::infer_project_reusing`]).
+    /// Resolve names and infer types through file `up_to_index`, inclusive. Return
+    /// `None` if we can't resolve the project.
     ///
-    /// `None` when the project cannot be resolved. The inference covers at
-    /// least the files up to `up_to_index` (clamped to the project), and is
-    /// read only where it is the inference of the resolved prefix returned
-    /// beside it ([`PrefixInference`]).
+    /// If the requested index falls beyond the end, infer the whole project. Cached
+    /// results may cover more files than requested. Use [`PrefixInference::covered`]
+    /// to see how many files have matching resolution and inference results.
     pub fn inferred_prefix_for(
         &mut self,
         project: &Path,
@@ -2337,10 +2120,9 @@ impl SemanticState {
         Ok(Some(inferred))
     }
 
-    /// The [`ResolvedProject`] for `project` — the env-less view of
-    /// [`Self::resolved_project_and_env_for`]. Prefer the paired method whenever
-    /// you will classify or render a `Resolution::Entity` / `Resolution::Member`
-    /// (their handles are only meaningful against the env the fold used).
+    /// Resolve names for the whole project. If you need to look up an assembly ID in
+    /// the result, ask for the [matching assembly
+    /// index](Self::resolved_project_and_env_for) too.
     pub fn resolved_project_for(
         &mut self,
         project: &Path,
@@ -2351,14 +2133,8 @@ impl SemanticState {
             .map(|(resolved, _env)| resolved)
     }
 
-    /// Like [`Self::resolved_project_for`], but folds only the Compile **prefix**
-    /// up to and including `up_to_index` — the env-less view of
-    /// [`Self::resolved_prefix_and_env_for`], whose soundness argument it shares.
-    /// The returned [`ResolvedProject`] covers `.file(up_to_index)`. Prefer this
-    /// for a single-file request whose answer depends only on `0..=up_to_index`
-    /// (definition / completion of a *use*): the referenced def, or any in-scope
-    /// completion candidate, is declared at an index `<= up_to_index`, so the
-    /// suffix fold is pure waste.
+    /// Resolve names through file `up_to_index`, inclusive. The result may include
+    /// later files if a previous request needed them.
     pub fn resolved_prefix_for(
         &mut self,
         project: &Path,
@@ -2370,40 +2146,23 @@ impl SemanticState {
             .map(|(resolved, _env)| resolved)
     }
 
-    /// The number of Compile-order files in the cached resolved fold for
-    /// `project`, if one is cached — the *depth* of the retained prefix. A sliced
-    /// single-file request for file `k` caches only `k + 1`; a full request
-    /// (find-references) caches the whole project. Lets a test pin that a handler
-    /// folded only the prefix, not the whole project — the point of the slice.
+    /// How many files does the cached name resolution cover, if any?
     pub fn cached_resolved_len(&self, project: &Path) -> Option<usize> {
         self.resolved_projects
             .get(&ProjectId::new(project))
             .map(|prefix| prefix.resolved.len())
     }
 
-    /// The number of Compile-order files in the cached inference fold for
-    /// `project`, if one is cached: the inference counterpart of
-    /// [`Self::cached_resolved_len`], which lets a test pin whether, and how
-    /// far, a handler inferred.
+    /// How many files does the cached type inference cover, if any?
     pub fn cached_inferred_len(&self, project: &Path) -> Option<usize> {
         self.inferred_projects
             .get(&ProjectId::new(project))
             .map(|cached| cached.inferred.len())
     }
 
-    /// The Compile-ordered parses for the project at `project`, preferring
-    /// the in-memory buffer of each member file over its on-disk text.
-    /// Returns `None` when the project failed to evaluate or evaluated only
-    /// partially — sema can't fold over a Compile list we don't fully trust
-    /// (matches [`Workspace::owning_project`]'s `Membership::Unknown`
-    /// discipline).
-    ///
-    /// `docs` is the server's [`Vfs`] ([`crate::server::State::docs`]): each
-    /// item's open buffer, else its disk text ([`Vfs::text_of`]). A cached
-    /// answer is validated against it first (`Self::validate_cached_fold`).
-    /// A file we
-    /// can read neither from the buffer nor from disk is skipped — never an
-    /// error, never a panic.
+    /// Parse the project's files in compilation order. Use open buffers in preference
+    /// to disk and skip a file if neither source is readable. Return `None` if the
+    /// project failed to evaluate or we can't trust the inputs to parsing.
     pub fn parses_for_project<'a>(
         &'a mut self,
         project: &Path,
@@ -3170,11 +2929,8 @@ fn build_parses(
     Ok(Ok(ProjectParses::new(items)))
 }
 
-/// A Compile prefix resolved, with the env it was resolved against and the
-/// parses it was folded over ([`SemanticState::resolved_prefix_and_env_watched`]):
-/// `resolved().file(i)` is the resolution of `parses().files()[i]`. The
-/// fields are private to [`crate::semantic`], which makes one only from a
-/// fold and the parses that fold ran over.
+/// Name resolution for the first files in a project, together with the parses and
+/// assembly index used to resolve them.
 #[derive(Debug, Clone)]
 pub struct ResolvedPrefix {
     resolved: Arc<ResolvedProject>,
@@ -3190,8 +2946,7 @@ impl ResolvedPrefix {
         &self.resolved
     }
 
-    /// The env the fold resolved against: the only one its handles index
-    /// into.
+    /// The assembly index that the resolved names refer to.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
     }
@@ -3202,15 +2957,15 @@ impl ResolvedPrefix {
         self.shortfall
     }
 
-    /// The parses the fold ran over: the whole Compile list, of which
-    /// [`Self::resolved`] covers a prefix.
+    /// The parses for the entire project. Resolution may cover only the first few
+    /// files.
     pub fn parses(&self) -> &ProjectParses {
         &self.parses
     }
 }
 
-/// A Compile prefix resolved and inferred, with the env both ran against and
-/// the parses both read ([`SemanticState::inferred_prefix_watched`]).
+/// The results of resolving names and inferring types for the first files in a
+/// project.
 #[derive(Debug, Clone)]
 pub struct InferredPrefix {
     prefix: ResolvedPrefix,
@@ -3237,12 +2992,8 @@ impl InferredPrefix {
     }
 }
 
-/// An inference fold, read only where it is the inference of a resolved
-/// prefix: item `i` below [`Self::covered`] was inferred from that prefix's
-/// own resolution of item `i`, as was every item before it, against the env
-/// it was resolved in ([`InferredProject::shared_prefix`]). Nothing past
-/// that is read: a cached fold may run deeper than the prefix, over another
-/// build of the items past it, or stop short of it.
+/// Inferred types for the files where inference and name resolution agree on the
+/// inputs. Use [`Self::covered`] to find out how many files you can query.
 #[derive(Debug, Clone)]
 pub struct PrefixInference {
     inferred: Arc<InferredProject>,
@@ -3263,8 +3014,7 @@ impl PrefixInference {
         }
     }
 
-    /// How many leading items of the resolved prefix this reads the
-    /// inference of.
+    /// How many files at the start of the project can we query for types?
     pub fn covered(&self) -> usize {
         self.covered
     }
@@ -3285,9 +3035,8 @@ impl PrefixInference {
         self.inferred.file(idx)
     }
 
-    /// The type a covered item published for its top-level value `id`
-    /// ([`InferredProject::item_type`]), and [`PrecedingGap::NotInferred`]
-    /// for a value no covered item declares.
+    /// Look up the inferred type of a top-level value. If none of the covered files
+    /// declares `id`, return [`PrecedingGap::NotInferred`].
     pub fn item_type(&self, id: ItemId) -> Result<&Ty, PrecedingGap> {
         if self.resolved.files()[..self.covered]
             .iter()
@@ -3400,10 +3149,7 @@ enum EnvLookup {
 /// not.
 pub const ENV_RESOLVED_AGAIN_SPAN: &str = "semantic.env_resolved_again";
 
-/// What one resolution of an assembly env read
-/// (`docs/incremental-lsp-plan.md`, D3, Stage 6a): every query it recorded,
-/// with its answer, and the readers that answered part of it without
-/// recording what they read.
+/// The inputs used to choose a project's assembly references.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EnvReads {
     /// The recorded queries: the project-graph walk's probes and the read
@@ -5143,37 +4889,20 @@ fn with_root_reads(resolution: DatedReads, root: Option<DatedReads>) -> DatedRea
     }
 }
 
-/// Fold the resolved reference DLLs into an [`AssemblyEnv`] **per DLL**: each
-/// is read, parsed, and enumerated independently, and a DLL that fails (or
-/// panics the reader) is skipped while the rest are retained. This is the D5
-/// "under-resolve, never wrong, never crash" discipline at the granularity the
-/// env needs — enumerating the whole slice in one fallible call would let a
-/// single unsupported DLL discard the types of every other valid reference.
+/// Build an index of types in the supplied DLLs and return the paths we kept, in
+/// input order. If the assembly reader fails or panics on one DLL, skip it and keep
+/// the others.
 ///
-/// The per-DLL read+parse+enumerate is CPU-bound and independent, and a project
-/// references the whole BCL (~150–170 DLLs) — measured ~85–150 ms serially, the
-/// bulk of a cold project resolve. So it is fanned out across the available
-/// cores with a work-stealing cursor (the big DLLs, e.g. `System.Private.CoreLib`,
-/// don't stall one fixed chunk). **Order is preserved**: results carry their
-/// original index and are re-sorted before [`AssemblyEnv::from_assemblies`],
-/// which assigns each assembly an id by position — so the env (and thus every
-/// go-to-definition `AssemblyId → path` mapping) is byte-identical to the serial
-/// build, just faster.
-///
-/// Builds via [`AssemblyEnv::from_assemblies`] so each entity keeps the path of
-/// the DLL it came from: go-to-definition into a referenced member reads that
-/// DLL's portable PDB for the source location (see `handlers::definition`).
-///
-/// Public so the `resolve_real_project_diff` integration test builds its
-/// `AssemblyEnv` through the *exact* runtime path — forwarders, manifest
-/// identities and the version-unification drop included — rather than a
-/// hand-rolled copy that silently drifts (the drift that hid every BCL
-/// abbreviation-target chase from that gate until this was shared).
+/// Each type retains the path of its DLL so go-to-definition can find the matching
+/// debug information.
 pub fn build_env_from_dll_paths<'a>(
     dlls: impl Iterator<Item = &'a Path>,
     cache: DllCache<'_>,
     observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
+    // Assembly IDs refer to positions in the ordered input. Restore that order after
+    // parallel reads so a definition's assembly ID still selects the right DLL and
+    // portable PDB.
     let (env, kept, _, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
     (env, kept)
 }
@@ -5782,36 +5511,12 @@ fn canonicalise_directory(path: &Path, observer: &Observer) -> PathBuf {
     }
 }
 
-/// A project, identified by the spelling it is evaluated under: the caller's
-/// path, made absolute and lexically normalised, with no symlink resolved.
+/// Identifies a project by the path MSBuild uses to evaluate it.
 ///
-/// MSBuild evaluates a project as it is spelt, not as the file it names.
-/// `$(MSBuildProjectDirectory)` is the spelling's directory, every relative
-/// `<Compile>` and `<ProjectReference>` is joined to it, and the search for
-/// `Directory.Build.props`, `Directory.Packages.props` and the like walks *its*
-/// ancestors. So a directory reached through a symlink has different ancestors
-/// from its real path, and a project file that is itself a symlink compiles the
-/// sources beside the link, not beside its target: two spellings of one file
-/// can be two projects, and `dotnet` treats them so. Identifying a project by
-/// its real path merges them, and whichever spelling is evaluated first is then
-/// served for both.
-///
-/// Every per-project cache is keyed by this, and the project is evaluated by
-/// [`Self::as_path`], so a key always names exactly the evaluation it holds.
-/// Normalisation loses nothing where MSBuild takes the spelling
-/// ([`borzoi_msbuild::full_path`]: `..` is textual, as in
-/// [`lexically_normalize`]). A spelling it refuses (on Unix: a backslash, a
-/// NUL, a name that is not UTF-8, a trailing separator, the root) is kept
-/// byte for byte, under a key no spelling it takes can share
-/// ([`crate::paths::PathKey::spelt`]), so its evaluation reaches
-/// [`borzoi_msbuild::ProjectFile::read`], which refuses it, rather than
-/// another project's.
-///
-/// Equality folds case where the platform does
-/// ([`crate::paths::path_dedup_key`]), matching
-/// [`crate::paths::paths_equal`], which the rest of the LSP uses for the same
-/// question. Two spellings differing only in case search the same directories,
-/// and a restore keeps a project's references under either (probed on macOS).
+/// For example, a project file reached through a symlink can compile sources beside
+/// the link and import settings from the link's parent directories. Opening the
+/// target directly can produce a different project. Use [`Self::as_path`]
+/// consistently for evaluation, restore and reporting.
 #[derive(Debug, Clone)]
 pub struct ProjectId {
     path: PathBuf,
@@ -5850,7 +5555,7 @@ impl ProjectId {
         }
     }
 
-    /// The platform-folded identity.
+    /// The cache key, accounting for the platform's path comparison rules.
     pub fn identity(&self) -> &crate::paths::PathKey {
         &self.identity
     }

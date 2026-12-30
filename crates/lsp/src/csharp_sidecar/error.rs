@@ -7,51 +7,45 @@ use std::time::Duration;
 
 use super::protocol::SidecarErrorKind;
 
+/// Why the client could not start a C# sidecar, complete a request or shut down
+/// cleanly.
 #[derive(Debug)]
 pub enum SidecarError {
-    /// Failed to spawn the sidecar process (e.g. `dotnet` not on PATH).
-    /// Carries the path the spawn attempted.
+    /// Couldn't start the given program. For example, `dotnet` might be missing from
+    /// `PATH`.
     Spawn { program: PathBuf, source: io::Error },
-    /// The supplied sidecar DLL path does not exist. We check this before
-    /// invoking `dotnet`, because otherwise the muxer would print its own
-    /// error banner to stdout and exit, and the failure would surface as a
-    /// framing/I/O error that discards the path.
+    /// No sidecar DLL exists at `path`. The client checks this before starting
+    /// `dotnet`.
     SidecarDllMissing { path: PathBuf },
-    /// `build.rs` did not publish a bundled sidecar DLL (e.g. `dotnet` was
-    /// missing at crate-build time). The discovery shim refuses to spawn
-    /// rather than silently mis-resolving to the empty path.
+    /// Borzoi was built without the bundled sidecar. Install the .NET 10 SDK and
+    /// rebuild to include it.
     BundledSidecarUnavailable,
-    /// Generic I/O failure on stdin/stdout of the sidecar process.
+    /// Reading from or writing to the sidecar failed.
     Io(io::Error),
-    /// The sidecar did not complete a request within its deadline. The whole
-    /// round trip is covered, including writing the request to stdin.
+    /// The request exceeded its deadline. This includes time spent sending the
+    /// request and waiting for a reply.
     RequestTimedOut { method: String, after: Duration },
-    /// The sidecar emitted bytes that do not conform to the LSP-style
-    /// length-prefixed framing.
+    /// The response didn't use the expected length-prefixed message format.
     Framing(String),
-    /// Failed to (de)serialise a JSON-RPC message.
+    /// The client couldn't encode a request or decode a reply as JSON.
     Json(serde_json::Error),
-    /// The sidecar returned a generic JSON-RPC error (parse error, invalid
-    /// params, method not found): a JSON-RPC framing fault on our part.
+    /// The sidecar rejected a JSON-RPC request, for example because it didn't
+    /// recognise the method.
     Rpc { code: i64, message: String },
-    /// The sidecar returned a typed application error. The `kind` carries
-    /// structured detail (load diagnostics, missing-path info, etc.).
+    /// The sidecar reported an application error. Inspect `kind` for details such as
+    /// the missing project path or build diagnostics.
     Sidecar {
         kind: SidecarErrorKind,
         message: String,
     },
-    /// The sidecar's response carried a different (or missing) `id` than the
-    /// matching request. The protocol is synchronous, so any mismatch is a
-    /// hard error.
+    /// The response ID was missing or didn't match the outstanding request.
     UnexpectedResponseId { expected: u64, got: Option<u64> },
-    /// The sidecar's `initialize` response advertised a protocol version the
-    /// client does not understand.
+    /// The sidecar and client reported incompatible protocol versions during startup.
     ProtocolVersionMismatch {
         client: &'static str,
         sidecar: String,
     },
-    /// The sidecar process exited before we received the expected response,
-    /// or exited non-zero after `shutdown`.
+    /// The process exited before replying or reported failure after shutdown.
     ProcessExited { code: Option<i32> },
 }
 
@@ -70,8 +64,8 @@ impl fmt::Display for SidecarError {
             }
             SidecarError::BundledSidecarUnavailable => write!(
                 f,
-                "bundled csharp-sidecar DLL was not published at crate-build time; \
-                 install a .NET 10 SDK and rebuild this crate to enable it"
+                "This build of Borzoi has no bundled C# sidecar. \
+                 Install the .NET 10 SDK and rebuild Borzoi to include it."
             ),
             SidecarError::Io(e) => write!(f, "sidecar I/O error: {e}"),
             SidecarError::RequestTimedOut { method, after } => write!(

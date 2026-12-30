@@ -1,16 +1,6 @@
-//! Serialised, bounded child-process launching.
-//!
-//! The implementation lives in [`borzoi_spawn`], because the exclusion it
-//! provides is only sound if **every** launch in the process shares one critical
-//! section — and this process is not the only one that spawns. The LSP library
-//! spawns its C# sidecar; the differential-test harnesses that link it spawn
-//! `fcs-dump` and the MSBuild/NuGet oracles. A lock per crate would be no lock at
-//! all, so the lock is defined once, in that crate, and everything goes through
-//! it. See its module docs for the descriptor-leak hazard this closes.
-//!
-//! This module is the LSP-facing name for it: re-exported rather than reimplemented
-//! so existing call sites (and `clippy.toml`'s ban on direct
-//! `Command::{spawn,status,output}`) keep working unchanged.
+//! Start child processes with shared limits. Use [`BoundedCommand`] for commands that
+//! need a deadline. The server and its test harnesses use [`borzoi_spawn`] so that
+//! launches in different crates can't accidentally share open descriptors.
 
 pub use borzoi_spawn::{
     BoundedCommand, ChildFailure, default_timeout, frame, in_thread, output_serialised,

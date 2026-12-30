@@ -1,26 +1,18 @@
-//! Deterministic per-message counts for the server's edit loop: the work one
-//! keystroke costs, from `didChange` through the requests a client sends after
-//! it, on a real restored project. `docs/incremental-lsp-plan.md` states each of
-//! its stages' gains in these units.
+//! Measure how much work the server does after one keystroke in a restored project.
+//! Use the same Nix environment for each run so the server sees the same SDK and
+//! reference packs.
 //!
-//! The real dispatch loop ([`borzoi::server::run_inbox`]) runs on its own
-//! thread, as `main` runs it, answering over an in-memory connection. This
-//! thread is the client, and it hands each message straight to the loop's
-//! inbox ([`borzoi::inbox::InboxSender`]), as the server's input thread does
-//! with what it decodes: so a message is in the inbox, and a notification
-//! counted, by the time the client's send returns. This thread is the
-//! client: it opens an early Compile item `E` and the last one `L`, makes one
-//! cold pass of requests, then types into a trailing line comment of `E`, one
-//! character per keystroke, and after each keystroke sends what a pull client
-//! sends: diagnostics for both open documents, each echoing the `resultId` of
-//! the last report so an unchanged document is answered `unchanged`, semantic
-//! tokens for both (the
-//! server asks for a `workspace/semanticTokens/refresh` after every edit, so a
-//! client re-requests every visible buffer), and a hover in `L`. Every message
-//! is followed by an ordering barrier, so the server has finished with it, and
-//! with its replies to any refresh request the client answered, before the
-//! counters are read. A comment edit changes no file's exports, so it is the
-//! edit an incremental server should answer most cheaply.
+//! The client opens a file near the start of the project's compilation order (`E`)
+//! and the last one (`L`). After an initial round of requests, it adds one character
+//! at a time to a comment in `E`. The edit leaves every exported name unchanged, so
+//! the server should be able to reuse most of its previous work.
+//!
+//! After each keystroke, the client asks for diagnostics and semantic tokens for both
+//! files and a hover in `L`. It includes the last diagnostic result ID so the server
+//! can reply `unchanged`. We wait for the server to finish handling each message and
+//! any follow-up requests before reading the counters.
+//!
+//! See `docs/incremental-lsp-plan.md` for how the project uses these measurements.
 //!
 //! Each row counts **every thread but this client thread**: the server thread,
 //! and the workers it starts to read DLLs in parallel when it builds an env.

@@ -1,20 +1,9 @@
-//! A pre-parse bound on XML element nesting.
+//! Reject deeply nested XML before building a documentation tree. Even a file in a
+//! NuGet package can contain enough nested elements to exhaust the stack during a
+//! recursive walk.
 //!
-//! `roxmltree` parses iteratively, but the doc-file reader walks what it
-//! parses recursively — the member scan over a whole file, and the
-//! [`super::tree::DocElement`] conversion, and everything downstream of it, over
-//! each entry — so a file nesting a few hundred thousand elements would
-//! overflow the stack and abort the process: the LSP, here, over a `.xml` that
-//! any NuGet package can ship. [`parse_bounded`] scans the text for its nesting
-//! depth first and only parses it when that depth is within a bound, which
-//! bounds every one of those walks at once.
-//!
-//! The scan must never *under*-estimate the depth of the tree `roxmltree` builds;
-//! over-estimating merely refuses a file. It follows the same lexical grammar
-//! for the constructs that decide nesting — start/end/empty-element tags,
-//! comments, CDATA, processing instructions, quoted attribute values — and
-//! counts every `<` that `roxmltree` would treat as an element start, whether or
-//! not the document later turns out malformed.
+//! Use [`parse_bounded`] for both whole files and individual entries. The initial
+//! depth check can reject a malformed document early.
 
 /// The deepest element nesting [`parse_bounded`] accepts.
 ///
@@ -44,8 +33,7 @@ impl std::fmt::Display for BoundedParseError {
     }
 }
 
-/// Parse `text` with `roxmltree`, refusing it up front if its element nesting
-/// exceeds [`MAX_FILE_DEPTH`].
+/// Check the nesting limit, then parse the XML. Return an error if either step fails.
 pub fn parse_bounded(text: &str) -> Result<roxmltree::Document<'_>, BoundedParseError> {
     if max_nesting(text) > MAX_FILE_DEPTH {
         return Err(BoundedParseError::TooDeep);

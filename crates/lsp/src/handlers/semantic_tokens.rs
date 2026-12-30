@@ -1,44 +1,10 @@
-//! `textDocument/semanticTokens/full` — syntax highlighting.
+//! Highlight the full document. The lexer recognises keywords, strings, comments,
+//! numbers and operators such as `|>` or `+`. Leave fixed punctuation such as `->`
+//! and `=` to the editor's grammar.
 //!
-//! Two layers feed one token stream. The **lexical** layer lexes the buffer
-//! with the F# lexer and maps each token to a lexically-unambiguous category
-//! (keyword, comment, string, number, operator) — the categories where
-//! overriding the editor's own grammar is always an improvement. The
-//! **semantic** layer classifies the one thing the lexer cannot tell apart,
-//! *identifiers*: it asks name resolution
-//! ([`classification_at`](borzoi_sema::ResolvedFile::classification_at)) what
-//! each identifier occurrence refers to — a function, a type, a parameter, a
-//! union case, … — and maps that [`SemanticClass`] to a token type. An
-//! identifier resolution declines to classify (a cross-file / referenced-assembly
-//! name we don't place here yet, or a name resolution can't settle) is left
-//! uncoloured, falling through to the editor's grammar: under-colour, never
-//! mis-colour.
-//!
-//! The semantic layer is best-effort and degrades cleanly. A file in an
-//! evaluated project is classified against the whole project's resolution; an
-//! orphan / unevaluated buffer falls back to single-file resolution (locals,
-//! parameters, and same-file bindings); and if neither is available the stream
-//! is the lexical layer alone.
-//!
-//! Three protocol details drive the shape of the code:
-//!
-//! - **Tokens may not cross a line break.** The delta encoding has no way to
-//!   express it, so a multi-line token — a `(* … *)` block comment, a
-//!   `"""…"""` / `@"…"` string, a multi-line interpolation fragment — is
-//!   split into one highlight per line (`Cursor::walk`).
-//! - **The wire format is delta-encoded** relative to the previous token, in
-//!   UTF-16 code units, and the tokens must be sorted and non-overlapping
-//!   (`encode`). Lexing yields tokens in source order and the per-line split
-//!   preserves it, so the stream is already sorted by construction.
-//! - **The legend is a contract.** Each token's `token_type` is an index into
-//!   the `token_types` array we advertise at `initialize`; `Hl` is the single
-//!   source of truth for both (see [`legend`]).
-//!
-//! Lexing is *not* preprocessor-aware here (unlike the diagnostic path): we
-//! run the raw [`lex`] so tokens inside inactive `#if` branches are still
-//! highlighted. An editor wants keywords coloured everywhere, dead branch or
-//! not. One cosmetic consequence is that the `if` in a `#if` directive line
-//! lexes as the `if` keyword and is coloured as such; harmless for eyeballing.
+//! Name resolution can identify functions, types, parameters and other names. If the
+//! project is unavailable, try resolving the buffer on its own. Leave uncertain
+//! identifiers to the client's own syntax highlighting.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::lexer::{Token, lex};
@@ -158,10 +124,8 @@ impl Hl {
     }
 }
 
-/// The legend advertised at `initialize` and referenced by every token's
-/// `token_type`. No modifiers — this lexical pass has nothing to attach them
-/// to. Shared with [`crate::server::server_capabilities`] so the advertised
-/// legend and the emitted indices can't drift.
+/// Token types in the order advertised at initialisation. No token modifiers are
+/// used.
 pub fn legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
         token_types: Hl::ALL.iter().map(|h| h.token_type()).collect(),
@@ -395,9 +359,7 @@ fn encode(tokens: &[AbsToken]) -> Vec<SemanticToken> {
     data
 }
 
-/// The lexical-only token stream for `text`, ready for the LSP wire. Pure:
-/// lex → classify → per-line split → delta-encode. The semantic layer's
-/// identifier colours are added by the semantic layer (`sema_tokens`).
+/// Return the delta-encoded lexical tokens for `text` without resolving identifiers.
 pub fn semantic_tokens(text: &str) -> Vec<SemanticToken> {
     encode(&highlights(text))
 }
@@ -481,15 +443,8 @@ fn single_file_tokens(state: &mut State, uri: &Uri, text: &Arc<str>) -> Option<V
     Some(sema_tokens(text, classify))
 }
 
-/// Run the `textDocument/semanticTokens/full` handler. Returns `None` — a
-/// `null` result, which clients accept — for a buffer we don't have or a
-/// non-F# file. Only `.fs` / `.fsi` / `.fsx` are lexed; gating mirrors the
-/// diagnostic dispatch so we never hand the F# lexer, say, a `.fsproj`.
-///
-/// The identifier colours come from name resolution, preferring the file's
-/// evaluated project (`project_tokens`) and falling back to single-file
-/// resolution (`single_file_tokens`); if neither is available the stream is
-/// the lexical layer alone ([`semantic_tokens`]).
+/// Return highlighting for the whole buffer. Return `None` if the buffer is
+/// unavailable.
 pub fn handle(state: &mut State, params: SemanticTokensParams) -> Option<SemanticTokensResult> {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }

@@ -1,12 +1,6 @@
-//! The owned XML element tree a documentation entry is rendered from.
-//!
-//! Deliberately a *generic* element tree rather than a model of the doc-comment
-//! vocabulary: the vocabulary in the wild is open-ended (the NuGet cache carries
-//! typos, HTML, and MSBuild snippets inside doc comments), so the renderer is a
-//! total function over arbitrary trees and the tag knowledge lives there, in one
-//! match, instead of in a parser that would have to reject or drop what it does
-//! not know. It is also source-agnostic: an assembly's sidecar `.xml` builds it
-//! here, and a project-local `///` comment can build the same tree.
+//! Keep the XML elements and text of a documentation entry independently of the
+//! parser. Callers can copy inherited content into a [`DocElement`] before rendering
+//! it.
 
 /// One node of a documentation tree: an element or a run of character data.
 ///

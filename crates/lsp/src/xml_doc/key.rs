@@ -1,36 +1,13 @@
-//! The documentation-comment ID of a referenced-assembly symbol, from the
-//! project's [`AssemblyEnv`].
+//! Find a referenced symbol's documentation ID, the key used in a DLL's XML file.
 //!
-//! The ID *format* is [`borzoi_assembly::doc_id`]'s, pinned against Roslyn's and
-//! fsc's own `.xml` output. What this adds is the env side — walking a handle's
-//! enclosing chain — and the refusals that keep a lookup exact:
+//! For example, `T:System.String` names a type. Member IDs can also encode
+//! parameters. F# can erase information from a member's signature when generating IL,
+//! so reconstructing an ID from that IL could lead to another member's documentation.
+//! [`doc_key`] reports an error when the available metadata doesn't identify a safe
+//! key.
 //!
-//! - a *member* of an assembly the F# compiler may have written
-//!   ([`DocIdDialect::FSharp`]) has no knowable ID: fsc keys a member from its
-//!   F# signature, which IL does not record (a measure type parameter counts
-//!   towards the generic arity, then is erased), so the ID computed from IL can
-//!   be the ID fsc wrote for a *different* member — and no census of computed
-//!   IDs sees that, since the colliding ID is never computed for its owner. A
-//!   *type*'s ID is its compiled name in both dialects except where the name's
-//!   arity suffix does not count its parameters, where Roslyn appends the
-//!   count ([`borzoi_assembly::doc_id::type_segment`]); so a type is keyed in
-//!   its assembly's dialect, and any target of an assembly whose dialect the
-//!   env does not record is refused;
-//! - an entity with no name in that dialect (an abbreviation marker has no
-//!   row, so no Roslyn ID) has no ID;
-//! - a handle the env cannot place under a top-level type has no knowable
-//!   enclosing chain, so no knowable ID (a guessed `T:Name` could be another
-//!   type's key);
-//! - a target whose ID some *other* target of the same assembly also
-//!   generates cannot be told apart from it by key, so whichever entry the
-//!   file has is not provably this one's. The format is not injective:
-//!   `T:A.B` names both `namespace A { type B }` and a type `B` nested in a
-//!   type `A` (and `M:A.B.F` a member of either); two members can differ only
-//!   in what the format does not encode (static vs instance). Rather than one
-//!   guard per shape, [`KeyCensus`] counts every key every target of the
-//!   assembly generates, and any key generated twice is refused for all its
-//!   targets — which makes the map from target to committed key injective by
-//!   construction.
+//! Use [`KeyCensus`] to check for duplicate keys in one assembly and [`DocIdIndex`]
+//! to resolve references across assemblies.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -41,7 +18,7 @@ use borzoi_assembly::doc_id::{
 };
 use borzoi_sema::{AssemblyEnv, EntityHandle, MemberIndex};
 
-/// A referenced-assembly symbol whose documentation hover wants.
+/// A referenced symbol whose documentation we want to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocTarget {
     Entity(EntityHandle),
@@ -79,10 +56,7 @@ pub enum KeyError {
     Unnamed,
 }
 
-/// The documentation-comment IDs that more than one target of one assembly
-/// generates — every type and every member under the assembly's top-level
-/// types, keyed exactly as [`doc_key`] keys them, in the assembly's dialect.
-/// Built in one pass; the lookup layer caches one per assembly per env.
+/// Documentation IDs shared by multiple symbols in the same assembly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyCensus {
     shared: HashSet<String>,
@@ -139,20 +113,8 @@ impl KeyCensus {
     }
 }
 
-/// Every target of an env by documentation-comment ID, across all its
-/// assemblies, for following an `<inheritdoc cref="…">`, which names its
-/// target by ID alone. A cref is resolved by Roslyn, so each type is named as
-/// Roslyn names it ([`roslyn_type_name`]) whatever its assembly's dialect —
-/// the dialects differ only where a row's arity suffix does not count its
-/// parameters — and an abbreviation marker, which has no row, is not indexed.
-/// Members are keyed as [`member_doc_id`] keys them. A key with several
-/// targets (in one assembly or across several) keeps them all, so a caller
-/// sees the ambiguity.
-///
-/// A property's or event's accessors are methods with IDs of their own
-/// (`M:N.T.get_P`), which the model folds into their owner and so has no
-/// target for; the index keeps their ID heads apart, so that an ID one could
-/// carry is never taken as naming only the other targets it matches.
+/// Look up symbols by documentation ID. Several symbols can have the same ID,
+/// especially across assemblies.
 #[derive(Debug, Clone, Default)]
 pub struct DocIdIndex {
     by_key: HashMap<String, Vec<DocTarget>>,

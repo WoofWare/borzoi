@@ -1,3 +1,6 @@
+//! List compile-time references from one parsed assets file without reading any files
+//! from disk.
+
 use crate::project_assets::framework::NETSTANDARD_LIBRARY;
 use std::path::{Path, PathBuf};
 
@@ -77,13 +80,8 @@ pub fn enumerate_one(
     enumerate_target(assets, project_dir, tfm, target)
 }
 
-/// [`enumerate_one`] for a caller-chosen TFM (fsproj 3.3c, plan E3): selects
-/// `targets[tfm]` via `lookup_target_for_tfm` (netstandard-alias fallback
-/// included) instead of requiring the restore to be single-target — the
-/// multi-TFM (`<TargetFrameworks>`) entry case. A target missing for `tfm`
-/// (stale restore) is an error: the caller degrades to an empty env rather
-/// than serving a *different* TFM's assemblies (plan E6 — under-resolve,
-/// never cross-resolve).
+/// List references for `tfm` in a restore that may contain several target frameworks.
+/// If the restore has no matching target, report an error.
 pub fn enumerate_one_for_tfm(
     assets: &RawAssets,
     project_dir: &Path,

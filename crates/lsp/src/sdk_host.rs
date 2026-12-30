@@ -1,73 +1,18 @@
-//! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
-//! calls it in a helper process and reads its answer off the wire. The same
-//! helper binary also serves the question resident ([`SERVE_SUBCOMMAND`]),
-//! over the wire `serve` describes, and [`ResidentHostfxr`] asks such a
-//! server, falling back to a fresh helper wherever it does not answer, all
-//! within the ask's one budget (`resident`'s module docs). SDK discovery's
-//! cross-check (#1455) asks through a [`HostfxrAsker`], which holds the
-//! helper and its accelerator, of the library [`choose_hostfxr`] names.
+//! Ask the .NET host which SDK it would use for a project.
 //!
-//! ## Asking
+//! [`ask_hostfxr`] calls `hostfxr_resolve_sdk2` in a helper process.
+//! [`HostfxrAnswer`] contains the return code and the callbacks for the SDK directory
+//! and `global.json` state, in order. [`ResidentHostfxr`] can reuse a running helper
+//! across requests.
 //!
-//! [`ask_hostfxr`]`(helper, library, exe_dir, working_dir)` returns exactly
-//! the values of `resolved_sdk_dir` (key 0) and `global_json_state` (key 3),
-//! in order, and the return code that `library`'s
-//! `hostfxr_resolve_sdk2(exe_dir, working_dir, flags = 0)` handed back. Its
-//! domain is an absolute `helper`, on Unix; everything else is an `Err`. The
-//! other three paths are [`HostfxrPath`]s, so they are absolute, at most
-//! [`MOST_PATH`] bytes long and hold no NUL byte; the helper reads its
-//! arguments through the same [`HostfxrPath::parse`]. It rests on two
-//! preconditions, which it does not check:
-//! - `helper` is a binary of this build whose `main` hands
-//!   [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`'s `run_if_asked`: the
-//!   `borzoi` binary (`current_exe()`), `borzoi-corpus-diff`, or one of the
-//!   crate's examples, which include that file.
-//! - `library` is a genuine hostfxr, which does nothing to the helper's
-//!   process but call the callback and return. A library that does anything
-//!   else (writes to the helper's descriptors, exits, forges an answer) is
-//!   outside the domain.
+//! Use a trusted installation and a helper from this build. The helper loads native
+//! code and assumes a genuine host library that reports its answer and returns. It
+//! runs with an empty environment from `/`. A user's own `dotnet` can see different
+//! environment settings. Files that depend on which process reads them, such as
+//! `/dev/fd/3`, are outside the comparison.
 //!
-//! The helper runs from `/`, with an empty environment, its standard output
-//! and error pointed at `/dev/null` and its answer on a private descriptor.
-//! It calls the function only where `dladdr` places the `dlsym`'d symbol in
-//! `library` itself (the same device and inode), not in a library it
-//! depends on.
-//!
-//! Whether a user's `dotnet` makes the same call is not claimed: the user's
-//! environment is trusted as the `dotnet` they run (#1304), and the known
-//! ways it can differ are #1436.
-//!
-//! Nor is any answer claimed where a file hostfxr reads (a workspace's
-//! `global.json`, or another under the working directory or the install)
-//! resolves into the reading process's own namespace: `/dev/fd/N`,
-//! `/dev/std*`, `/proc/self/*` or `/proc/<its pid>/*`. There the answer
-//! depends on which process asks (a helper and the resident server's fork
-//! hold different descriptors, as would the user's `dotnet`), so no answer
-//! is the right one (#1499, under #1304).
-//!
-//! ## The answer on the wire
-//!
-//! [`Recorder::record`]`(key, value)`, once for each value
-//! `hostfxr_resolve_sdk2`'s callback is handed, and then
-//! [`Recorder::finish`]`(returned)` encode the answer: the values of
-//! `resolved_sdk_dir` (key 0) and `global_json_state` (key 3), in order,
-//! and the return code. `global_json_path` and `requested_version` (keys 1
-//! and 2), which carry a workspace's bytes, are passed over, never copied.
-//! `finish` refuses ([`Refusal`]) where a key outside 0 to 3 came, where a
-//! value of key 0 or 3 was null, or where the answer would be longer than
-//! [`VALUE_BUFFER`].
-//!
-//! [`parse_answer`] is total, and is the exact inverse of `finish` on
-//! everything `finish` produces: it reads back the values and the return
-//! code recorded. Every other byte string is an `Err`.
-//!
-//! ## The framing
-//!
-//! Each value is a record: [`VALUE_TAG`], its key as an `i32` and its
-//! length as a `u32`, both little-endian, then its bytes. The last record
-//! is [`RETURNED_TAG`] and the return code as an `i32`, little-endian, and
-//! nothing follows it. Values cannot break the framing, whatever bytes they
-//! hold.
+//! To exchange answers between processes, use [`Recorder`] in the helper and
+//! [`parse_answer`] in its caller.
 
 use std::ffi::OsStr;
 use std::ffi::{CStr, CString};
@@ -111,15 +56,12 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
     "libhostfxr.so"
 };
 
-/// Call `library`'s `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` in the
-/// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
-/// or why not.
+/// Ask `library` to resolve an SDK for `working_dir` as if launched from `exe_dir`,
+/// with flags set to zero.
 ///
-/// Its preconditions are the module's: `helper` is a binary of this build
-/// that dispatches [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`, and
-/// `library` a genuine hostfxr that only calls back and
-/// returns. The one place the LSP runs an install's native code to answer a
-/// question about it (#1300 tracks removing it).
+/// Pass an absolute path to a binary of this build that handles
+/// [`HELPER_SUBCOMMAND`], such as `borzoi`. Only use a trusted hostfxr library. The
+/// call is supported on Unix.
 pub fn ask_hostfxr(
     helper: &Path,
     library: &HostfxrPath,
@@ -272,14 +214,12 @@ fn canonical_version(text: &str) -> Option<Version> {
 /// 4096 and 1024.
 pub const MOST_PATH: usize = 4096;
 
-/// A path a hostfxr is asked to load, or asked about: absolute (its first
-/// byte is `/`), at most [`MOST_PATH`] bytes, and holding no NUL byte. Its
-/// one constructor is [`HostfxrPath::parse`].
+/// An absolute path to pass to hostfxr, limited to [`MOST_PATH`] bytes and free of
+/// embedded NUL bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostfxrPath(CString);
 
-/// Why bytes are not a [`HostfxrPath`]: the first of the three checks, in
-/// this order, that they fail.
+/// Why a path can't be passed to hostfxr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathRefusal {
     /// The first byte is not `/`, or there is none.
@@ -301,7 +241,7 @@ impl std::fmt::Display for PathRefusal {
 }
 
 impl HostfxrPath {
-    /// `bytes` as a [`HostfxrPath`], unchanged; or why they are not one.
+    /// Check the path and preserve its bytes exactly.
     pub fn parse(bytes: &[u8]) -> Result<HostfxrPath, PathRefusal> {
         if !bytes.starts_with(b"/") {
             return Err(PathRefusal::Relative);
@@ -400,9 +340,8 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-/// An answer as the callback builds it: the framed values of keys 0 and 3
-/// in a buffer of fixed size, so recording allocates nothing and copies
-/// nothing else, and what refuses it, if anything has.
+/// Collect the .NET host's callbacks in order. Call [`Self::finish`] with the host's
+/// return code when the call ends.
 pub struct Recorder {
     buffer: [u8; VALUE_BUFFER],
     length: usize,
@@ -418,7 +357,7 @@ impl Default for Recorder {
 }
 
 impl Recorder {
-    /// A recorder that has been handed nothing.
+    /// Start recording an answer with no callbacks yet.
     pub const fn new() -> Self {
         Recorder {
             buffer: [0; VALUE_BUFFER],
@@ -460,8 +399,7 @@ impl Recorder {
         self.length = end;
     }
 
-    /// The answer, with `returned` as its return code; or what refuses it:
-    /// a key outside 0 to 3, else a null value, else an overrun.
+    /// Encode the recorded callbacks and return code, or report why recording failed.
     pub fn finish(&self, returned: i32) -> Result<Vec<u8>, Refusal> {
         if let Some(key) = self.unknown_key {
             return Err(Refusal::UnknownKey(key));

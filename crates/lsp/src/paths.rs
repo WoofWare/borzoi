@@ -1,27 +1,23 @@
-//! Lexical path helpers shared across the LSP. No filesystem access — these
-//! operate purely on the path's text, so they stay usable in pure planners
-//! ([`crate::publish`]) and in code that must compare paths to files that may
-//! not exist on disk ([`crate::workspace`]).
+//! Compare file names without reading the filesystem. A project can name a source
+//! file before the build creates it.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-/// Collapse `.` and `..` path segments lexically, without touching the
-/// filesystem. Unlike [`std::fs::canonicalize`] this does no IO and does not
-/// resolve symlinks (the target file need not even exist). A `..` pops a
-/// preceding normal segment; at the root it is dropped (`/.. == /`); a `..`
-/// with no normal segment to pop in a relative remainder is kept so it still
-/// climbs.
+/// Remove `.` and cancel a name followed by `..`. Keep leading `..` in a relative
+/// path and stop at the root in an absolute path. This operation ignores symbolic
+/// links.
 ///
-/// Two uses rely on this:
-/// - [`crate::publish`] keeps a `#line "../Lexer.fsl"` from a generated file in
-///   `obj/` resolving to the same `file:///proj/Lexer.fsl` URI the editor
-///   opened, rather than a distinct `…/obj/../Lexer.fsl` resource that would
-///   never union or clear with it.
-/// - [`crate::workspace`] compares an open file's path against a project's
-///   resolved `<Compile>` includes, which the msbuild parser passes through
-///   literally (so they may not exist on disk and `canonicalize` is
-///   unavailable).
+/// For example, a generated file in `obj` might contain `#line 1 "../Lexer.fsl"`.
+/// Normalise `obj/../Lexer.fsl` so its diagnostics appear on `Lexer.fsl`.
+///
+/// ```
+/// use borzoi::paths::lexically_normalize;
+/// use std::path::Path;
+///
+/// let path = Path::new("obj/../Lexer.fsl");
+/// assert_eq!(lexically_normalize(path), Path::new("Lexer.fsl"));
+/// ```
 pub fn lexically_normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -42,17 +38,9 @@ pub fn lexically_normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// Path equality honouring the platform's *default* filesystem case
-/// sensitivity: case-insensitive (ASCII) on Windows and macOS,
-/// case-sensitive elsewhere (Linux). This matches MSBuild/F# file identity
-/// on the common configurations. Inputs are expected pre-normalised (see
-/// [`lexically_normalize`]); equality then differs from `==` only in case.
-///
-/// It's a platform-*default* heuristic, not a per-volume probe: a
-/// case-sensitive volume on macOS, or a case-insensitive mount on Linux, is
-/// mishandled. Closing that needs a filesystem probe and is not worth the
-/// complexity here. Folding is ASCII-only — full Unicode case folding is out
-/// of scope and beyond what F# project filenames need in practice.
+/// Compare two [normalised paths](lexically_normalize). Ignore ASCII case on macOS
+/// and Windows. Use ordinary path equality elsewhere. The filesystem's actual case
+/// sensitivity may differ from this convention.
 pub fn paths_equal(a: &Path, b: &Path) -> bool {
     if cfg!(any(windows, target_os = "macos")) {
         a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
@@ -61,39 +49,29 @@ pub fn paths_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// A path's identity under [`paths_equal`], to key a `HashSet`/`HashMap` by
-/// ([`path_dedup_key`]). It holds the platform's own encoding of the path,
-/// folded as `paths_equal` folds, so two names that are not UTF-8 key apart
-/// exactly when `paths_equal` tells them apart.
+/// A key for storing paths in a set or map. Choose [`path_dedup_key`] for
+/// [`paths_equal`] or [`PathKey::spelt`] to keep distinct spellings separate. Both
+/// accept non-UTF-8 paths.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PathKey(OsString);
 
 impl PathKey {
-    /// The folded spelling as a path: for a lexical walk over it (its
-    /// ancestors), never to open, since its case may not be the file's.
+    /// Use this spelling to inspect path components, such as the parent directory.
+    /// Keep the original path for opening the file because the key can change the
+    /// case.
     pub fn as_path(&self) -> &Path {
         Path::new(&self.0)
     }
 
-    /// A key holding `path`'s bytes unfolded, for a spelling that must not
-    /// share a key with any other: a trailing separator, a `//` or a `.`
-    /// survive, where [`path_dedup_key`]'s component fold drops them.
+    /// Keep the exact spelling, including case, doubled separators, `.` and any
+    /// trailing separator.
     pub fn spelt(path: &Path) -> Self {
         PathKey(path.as_os_str().to_owned())
     }
 }
 
-/// A hashable key that agrees with [`paths_equal`]: for every two paths, they
-/// share a key **iff** `paths_equal` holds. Use it to drive a
-/// `HashSet`/`HashMap` dedup where an O(n²) pairwise `paths_equal` scan would be
-/// too slow — e.g. de-duplicating the workspace-wide file set
-/// ([`crate::handlers::workspace_diagnostic`]).
-///
-/// The key applies `paths_equal`'s own fold to the path's bytes, never to a
-/// text: on case-insensitive platforms (Windows/macOS) the bytes,
-/// ASCII-lowercased, as `eq_ignore_ascii_case` compares them; elsewhere
-/// (Linux) the path rebuilt from its components, which `Path`'s `==`
-/// compares (so `a//b`, `a/./b` and `a/b/` key as `a/b`).
+/// Return the same key for two paths exactly when [`paths_equal`] considers them
+/// equal. Use this to avoid visiting a file twice in a workspace search.
 pub fn path_dedup_key(path: &Path) -> PathKey {
     if cfg!(any(windows, target_os = "macos")) {
         PathKey(ascii_case_fold(path))

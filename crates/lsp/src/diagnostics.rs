@@ -1,38 +1,10 @@
-//! Syntactic diagnostics for `textDocument/publishDiagnostics` and the pull
-//! model: what the lexer, the preprocessor and the parser report about one
-//! parse of a buffer ([`syntactic_diagnostics`]).
+//! Report syntax problems in F# source. The lexer and parser use the same
+//! preprocessor symbols. For example, a syntax error inside `#if DEBUG` only appears
+//! when `DEBUG` is active. An unmatched directive can be an error even when its
+//! branch is inactive.
 //!
-//! The parse is the memoised one ([`crate::parses::ParseMemo`]), and it
-//! records the preprocessor's report from the lex it made
-//! ([`borzoi_cst::parser::Parse::preprocessor`]), so the diagnostics need no
-//! lex of their own. Positions are reported in UTF-16 code units, the default
-//! LSP position encoding (we don't yet read `general.positionEncodings` from
-//! the client during initialise).
-//!
-//! The first producer is the preprocessor's: every error the symbol-aware
-//! driver ([`borzoi_cst::directives::lex_with_symbols`]) reports, translated
-//! into an LSP `Range` via its `diagnostic_message` / `reporting_span`.
-//! `#if`/`#elif` branches that the symbol set rules out are not lexed, so they
-//! cannot produce diagnostics. Both lex errors and structural preprocessor
-//! errors are surfaced: malformed directive lines (`#if (`), unbalanced
-//! directives (`UnmatchedEndIf`, `OrphanElse`, `OrphanElif`), bad chains
-//! (`DoubleElse`, `ElifAfterElse`), and `#if` left unclosed at EOF. The
-//! driver already gates these on branch activity — directive-body and chain
-//! errors only reach us from active contexts, while orphan / unmatched /
-//! unclosed errors are structural and always reported — so the symbol-aware
-//! suppression that holds for lex errors holds here too.
-//!
-//! The second producer is the recursive-descent parser's structural errors,
-//! run panic-safely and published next to the preprocessor's. The parser is
-//! conditional-compilation aware — it consumes the directive driver with the
-//! *same* symbol set, so dead `#if` branches and the directive lines are
-//! trivia (not squiggles) while a syntax error in the **active** branch is
-//! still reported. It does *not* re-report what the first producer owns:
-//! structural directive errors the parser also lists are dropped where they
-//! overlap the preprocessor's, and so is the spurious structural *cascade*
-//! the productions emit around an active-branch lex error — a token that
-//! fails to lex can't be parsed as an expression — so a lexically-broken
-//! token squiggles once, not thrice.
+//! Use [`syntactic_diagnostics`] to get the combined diagnostics for a parse. The
+//! ranges use UTF-16 columns and account for `#line` directives.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range as Span;
@@ -49,13 +21,8 @@ use borzoi_cst::parser::{FileKind, Parse};
 use crate::parses::SourceParse;
 use crate::position::LineIndex;
 
-/// Which top-level F# grammar a buffer is parsed under. A `.fsi` signature file
-/// exposes *specifications* (type / `val` / member signatures, no bodies); every
-/// other F# extension (`.fs` / `.fsx`) is an implementation file. Selected from
-/// the buffer's extension at the dispatch boundary (`server::grouped_for_uri`)
-/// and threaded into the parser producer so a `.fsi` is never parsed as an
-/// implementation (where a body-less member signature is a spurious
-/// "expected `=`" error).
+/// Select the grammar for a signature file (`.fsi`) or an implementation file (`.fs`
+/// or `.fsx`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SourceKind {
     /// `.fs` / `.fsx` — the `IMPL_FILE` grammar.
@@ -74,12 +41,7 @@ impl SourceKind {
     }
 }
 
-/// Diagnostics destined for a single file. `file == None` is the document's
-/// own URI (a same-file `#line` shift, or no governing directive); `Some(s)`
-/// is the *verbatim* file string from the governing `#line N "s"` directive,
-/// left for the imperative shell to resolve to a URI (Stage 4b of
-/// `docs/completed/line-directive-remap-plan.md`). Mirrors FCS regrouping a range onto
-/// the directive's file index.
+/// A group of diagnostics for one file, with positions already adjusted for `#line`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDiagnostics {
     /// The virtual file the governing directive named, or `None` for the
@@ -90,19 +52,9 @@ pub struct FileDiagnostics {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The full diagnostic set for one parse of an F# buffer, **partitioned by
-/// the virtual file** each diagnostic's start line maps to under the
-/// active-branch `#line` directives. Element 0 is always the same-file group
-/// (`file: None`); cross-file groups follow in first-appearance order of
-/// their verbatim file string, one group per distinct string.
-///
-/// The preprocessor's diagnostics and the parser's are combined, then each
-/// diagnostic governed by a `#line N "f"` is routed into `f`'s group
-/// (remapped onto `f`'s virtual coordinates), while same-file and undirected
-/// diagnostics stay in the `None` group. The server's F# branch calls this on
-/// the memoised parse and hands the partition to
-/// [`crate::publish::PublishState`], which publishes each group under its own
-/// URI.
+/// Group diagnostics by the file named in the `#line` directive at each diagnostic's
+/// start. The first group always belongs to the current document. Other groups follow
+/// in order of first appearance, one per distinct file name.
 pub fn syntactic_diagnostics(source: &SourceParse) -> Vec<FileDiagnostics> {
     let lines = LineIndex::new(source.text());
     let preprocessed = source.preprocessed();
@@ -123,8 +75,7 @@ pub fn syntactic_diagnostics(source: &SourceParse) -> Vec<FileDiagnostics> {
     group_by_line_directives(diags, &preprocessed.line_directives)
 }
 
-/// [`syntactic_diagnostics`] of a fresh parse of `text`, for the tests: the
-/// server's own come from the memoised parse.
+/// Parse `text` afresh and return [`syntactic_diagnostics`] for that parse.
 #[cfg(any(test, feature = "test-support"))]
 pub fn grouped_diagnostics(
     text: &str,
@@ -137,16 +88,13 @@ pub fn grouped_diagnostics(
     syntactic_diagnostics(&source)
 }
 
-/// The preprocessor's diagnostics for `text` under `symbols` alone, from a
-/// lex of its own: the first of the two producers [`syntactic_diagnostics`]
-/// combines.
+/// Run the preprocessor with `symbols` and return its lexer and directive errors.
 pub fn diagnostics_for(text: &str, symbols: &HashSet<String>) -> Vec<Diagnostic> {
     preprocessor_diagnostics(&preprocess(text, symbols).errors, &LineIndex::new(text))
 }
 
-/// The parser's diagnostics for a fresh parse of `text`, for the tests: the
-/// second of the two producers [`syntactic_diagnostics`] combines. A parser
-/// panic yields none.
+/// Parse `text` afresh and return only parser diagnostics. Return an empty list if
+/// the parser panics.
 #[cfg(any(test, feature = "test-support"))]
 pub fn parse_diagnostics(
     text: &str,

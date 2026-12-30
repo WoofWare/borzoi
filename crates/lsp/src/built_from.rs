@@ -1,91 +1,13 @@
-//! Whether a referenced F# library's saved sources have changed since the
-//! build whose DLL is served (part of #1473).
+//! Check whether the saved source of a referenced F# library has changed since its
+//! DLL was built.
 //!
-//! The F# compiler records, in the build's debug file, each source's path and
-//! the checksum of its raw bytes (`checkSum` in `ilwritepdb.fs`;
-//! `borzoi-assembly`'s `pdb_build_documents` holds the reader to real
-//! builds). A source `F` of the library has changed since its build when all
-//! of these hold:
+//! For example, a user might save an edit to `Answers.fs` without rebuilding
+//! `Lib.dll`. If the compiler's debug information and the timestamps confirm the
+//! edit, [`changed_source`] can tell the server to stop using the outdated DLL.
 //!
-//! 1. `F` is a `Compile` item of the library's evaluation that found the
-//!    output (the graph's own node for it), whose list the evaluation is sure
-//!    of;
-//! 2. a path the DLL's own debug file records names `F` (the two compared as
-//!    [`crate::paths::paths_equal`] compares paths, so by the platform's
-//!    default case sensitivity);
-//! 3. `F`'s bytes match none of the checksums the build recorded, under any
-//!    path (and so not the one recorded under `F`'s);
-//! 4. `F` was modified after the DLL was.
-//!
-//! Anything else is no evidence, and the library is served: a time that
-//! cannot be read (no regular file there, say) included, for the DLL or for
-//! any one source, and so is a source that is not UTF-8 text; a source's
-//! neighbours are still asked. By 3, a build
-//! that recorded one source under another's path (a path map, from wherever
-//! it came) cannot make an unchanged file look changed: its bytes are
-//! recorded somewhere. By 4, neither can a build that compiled other bytes
-//! than the file holds (a target that substitutes a source and maps its path
-//! back), while the file is older than the build. The one assumption: a
-//! source saved after the build held, at the build, the bytes that were
-//! compiled. A substituted source saved again after the build breaks it, even
-//! with the bytes it held: nothing read here tells a substitution from an
-//! edit, so the library is left out (a decline, not a wrong answer) until a
-//! build writes the DLL again, and an incremental build that leaves the DLL
-//! as it was (`WriteOnlyWhenDifferent`) does not.
-//!
-//! What this does not see: an unsaved edit, until it is saved; an edit to a
-//! source that is not UTF-8 (UTF-16 or Latin-1, say) once edited; a source
-//! deleted, renamed or added since the build; a file rewritten with its old
-//! modification time, or edited back to bytes the build recorded; a changed
-//! `#if` symbol, or any other project, package or compiler change; and a
-//! source edited while the compiler ran.
-//!
-//! [`changed_source`] reads, through the caller's observer, the DLL (a
-//! whole-file read) and its modification time ([`observed::modified_at`]),
-//! its debug file
-//! (embedded, or the sidecar beside it whose id is the DLL's), and for each
-//! listed source the debug file records, up to the first that has changed,
-//! whether it was modified after that time ([`observed::modified_after`]).
-//! Every value the judgment uses is one of these reads' answers, or a pure
-//! function of them: the build's time is the one the time read answered, not
-//! the time in the DLL read's stamp. Both time reads are confirmed by asking
-//! again, so a DLL or a source
-//! written again with its own bytes moves them. Only a source modified after
-//! the DLL has its contents read, as text, and hashed once for each
-//! algorithm the debug file uses. So a library none of whose sources is
-//! newer than its build has no content read of any source, and a source's
-//! own read is no input of the env that a watch event on it drops: the next
-//! confirmation asks each again. A source past the first that
-//! has changed is not read: whatever it holds, the library stays left out
-//! until that one moves.
-//!
-//! What it costs: the DLL is read whole twice whenever an env is built, once
-//! here, in the resolution, and once by the env's build, so each referenced
-//! F# library costs one more whole read of its DLL for each env built
-//! (`stale_reference_sessions`' `a_cold_env_reads_its_librarys_dll_whole_twice`).
-//! The two reads are held by the resolution's read set and by the env's
-//! contents, and each set is confirmed by itself, so in a generation in
-//! which nothing changed each referenced F# library costs one `stat` more
-//! than its reads above, and within the racy window after its build (two
-//! seconds) one more whole read of its DLL. Pinned: `workspace`'s
-//! `a_dll_read_both_an_envs_sets_hold_is_confirmed_by_each` (settled and
-//! racy), and `stale_reference_sessions`'
-//! `a_racy_library_build_is_read_once_for_each_set_to_confirm_an_env`.
-//!
-//! What it promises: in any generation that begins after the library's
-//! files (its DLL, its debug file and its sources) stop changing, the answer
-//! is a fresh server's. A request during which they are written may miss
-//! the change, and may serve the build before it; the next one does not. A
-//! build writes the DLL, the debug file and the sources with no snapshot
-//! common to them, so nothing stronger can hold by construction, and a write
-//! during a request is out of scope, as it is for an installed package
-//! (`docs/incremental-lsp-plan.md`, D3's limits). Within that: an env kept
-//! by resolving its references again is kept only while its DLLs still hold
-//! once the resolution is done (`SemanticState::keep_if_resolved_alike`), so
-//! a build that lands between confirming the env and judging it is not
-//! served as the build before. The crate's `build_points` matrix
-//! (`semantic::stale_build_tests`) holds this at every point a write can
-//! land.
+//! The check can't detect unsaved edits or prove that a DLL is current. If a build
+//! replaces files while a request is running, that request may see the previous
+//! build. A request that starts after the files have settled can check them again.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -109,15 +31,20 @@ pub(crate) enum Judging {
     Source,
 }
 
-/// The source of the library whose DLL is `dll` that has changed since that
-/// build, as its `Compile` list (`compiled`; `None` where the evaluation is
-/// unsure of it) spells it, or `None` where none has, or the build says
-/// nothing of them.
+/// Find a source file that changed after `dll` was built. Return the path as listed
+/// by the project. Pass `None` for `compiled` when the file list is uncertain.
+///
+/// A `None` result means either that we found no change or that we couldn't check.
 pub fn changed_source(
     observer: &Observer,
     dll: &Path,
     compiled: Option<&[PathBuf]>,
 ) -> Option<PathBuf> {
+    // Check both the paths and the checksums in the build's debug information. A path
+    // mapping can make one file appear under another's name, so an unchanged file can
+    // match a checksum elsewhere in the build. Requiring a later modification time
+    // also protects a build that deliberately substituted other bytes for an older
+    // source file.
     let compiled = compiled?;
     let built = observed::read_stamped_whole(observer, dll);
     judged(Judging::Dll);

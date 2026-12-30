@@ -1,134 +1,18 @@
-//! Imperative shell that gathers the inputs `parse_fsproj_with_imports`
-//! needs to resolve `Sdk="…"` references.
+//! Find the .NET SDK a project will build with.
 //!
-//! The msbuild crate's [`locate_dotnet_sdk`] is deliberately policy-free:
-//! it takes a `$DOTNET_ROOT`, an optional NuGet package folder, an optional
-//! [`VersionSpec`] (typically built from `global.json`), and an optional
-//! `msbuild-sdks` pin map. Choosing those values is the host's job.
-//! This module is that host — it sniffs the process environment, walks
-//! upward from a project file looking for `global.json`, and packages
-//! the discovered context into a [`SdkDiscovery`] whose
-//! [`SdkDiscovery::resolve`] method can be wrapped as the
-//! [`SdkResolver`] closure.
+//! Start with [`SdkDiscoveryEnv::from_process_env`], then call
+//! [`SdkDiscovery::for_project`] once for each project. [`SdkDiscovery::resolve`]
+//! uses that project's `global.json` and any NuGet SDK version pins.
 //!
-//! ## `$DOTNET_ROOT` discovery
+//! If `dotnet` on `PATH` is a wrapper, set `DOTNET_ROOT` to the directory containing
+//! the real executable and its `sdk/` directory. Discovery follows symlinks but never
+//! runs `dotnet` to find out where a wrapper leads. A project could otherwise select
+//! its own executable code before the user trusted it.
 //!
-//! Most users don't set `$DOTNET_ROOT` explicitly — the installer drops
-//! `dotnet` somewhere on `$PATH` and calls it a day. We follow the same
-//! breadcrumb the .NET host uses: if `$DOTNET_ROOT` is unset, walk
-//! `$PATH` for a `dotnet` binary, canonicalise it (the installer often
-//! lays down `/usr/local/bin/dotnet` as a symlink into the real install
-//! ), and take the parent of the resolved path.
-//!
-//! Discovery is filesystem-only: it never executes `dotnet`. Running
-//! `dotnet` runs the managed code of whichever SDK the muxer selects, and
-//! a repository's `global.json` `sdk.paths` can point that selection at a
-//! directory the repository ships, so executing it would run
-//! repository-chosen code before the user has opted in to trusting the
-//! repository. Wrapper layouts (Nix's `makeWrapper`, asdf/mise shims, …)
-//! therefore name no host : the canonicalised wrapper sits in a
-//! directory with no `sdk/` sibling, and nothing on disk says where it
-//! forwards to. Users of such layouts must set `$DOTNET_ROOT`. A
-//! `global.json` whose `sdk.paths` lists only relative entries needs no
-//! host root at all.
-//!
-//! ## The host cross-check
-//!
-//! Discovery commits the SDK it picks in a root only where the library L
-//! resolves exactly that directory (#1455). For the host root R and the
-//! project directory's real path W, L is `R/host/fxr/<v>/` and the hostfxr
-//! library name, `<v>` the highest canonical version name among
-//! `R/host/fxr`'s entries ([`crate::sdk_host::choose_hostfxr`]). Asked
-//! `hostfxr_resolve_sdk2(R, W, 0)` in the environment's helper
-//! ([`HostfxrHelper`]), L must return success naming
-//! `realpath(<root>/sdk)/<picked entry>`, once. Anything else declines
-//! (`UnsupportedLayout`, logged with the reason): another directory, a
-//! failure, no answer (L no regular file among them), no host root named,
-//! or no canonical version in `R/host/fxr`.
-//!
-//! hostfxr is asked as the launcher `R/dotnet` asks it, and that is the
-//! launcher a build is started with. So it is asked about R's real path, from
-//! which the launcher starts, however the environment names R: a link in that
-//! name can hide an SDK from hostfxr, which the kernel's limit on the links one
-//! path goes through then keeps it from reading (#1447). Discovery reads R by
-//! the name it was given, so what it picks because a link hides a newer SDK
-//! from it is not what hostfxr resolves, and declines.
-//!
-//! The muxer finds its install from its own real path, not from R: a `R/dotnet`
-//! that links to another install's launcher runs that install's hostfxr and
-//! SDKs (#1620). So before asking, the cross-check declines unless `R/dotnet`'s
-//! real path is a regular file named `dotnet` whose directory is R's real path
-//! (a copy or a hard link placed in R runs from R, and so does R itself reached
-//! through a link); a launcher whose real path cannot be read declines too.
-//! These are reads like any other, so a launcher replaced by a link moves an
-//! evaluation as a changed file does. Where the launcher runs from another
-//! install, discovery does not ask that install: it declines.
-//!
-//! The LSP starts every build it runs (the on-demand restore, the C# sidecar)
-//! with that launcher, under the same condition ([`HostLauncher`]), and with
-//! no other: not with the `dotnet` of the root a project's reference packs are
-//! read from, nor with one on `PATH`, either of which may run another
-//! install's SDKs (#1622). So hostfxr's answer is those builds' too.
-//!
-//! The pick may lie in another root than R, one a `global.json`'s `sdk.paths`
-//! lists, and R's launcher runs it all the same (#1664), but on that root's own
-//! .NET runtime: the host takes the runtime from the directory two levels above
-//! the SDK it resolves (#1295). A root without one runs no build. So such a pick is
-//! committed only where the host is seen to start it there
-//! (`starts_on_a_runtime_of`): its root holds the runtime version the SDK names,
-//! which is the one it ships with, and nothing there that the host might choose
-//! instead and not run, the SDK and each runtime a directory of that root and no
-//! link; and the build environment sets no variable that steers that choice. What is claimed is that R's launcher, run in the project's
-//! directory, selects the pick and starts it. The processes the SDK starts in turn
-//! are not in the claim, so a restore under such a pick can still fail, and its
-//! project then goes without references. R's own runtime is not asked about: R is
-//! the install the user's own `dotnet` runs from.
-//!
-//! The answer is a read like any other: an evaluation that commits, or
-//! declines, through it records the question and the answer
-//! ([`borzoi_msbuild::observed::hostfxr`]), and every generation that
-//! validates the evaluation asks hostfxr again, once per question
-//! (`crate::read_checks::ReadChecks`), so a changed answer invalidates it as
-//! a changed file does. Nothing is kept across generations, and what hostfxr
-//! reads to answer is not modelled.
-//!
-//! The cross-check loads native code: the hostfxr of the root discovery
-//! found. That root can be a `PATH` entry the user's shell would not run (a
-//! `dotnet` that is not executable, or one past a shim discovery skips); the
-//! environment is trusted as the `dotnet` the user runs (#1304), and the
-//! cross-check can only confirm or decline the pick discovery makes there.
-//!
-//! ## The NuGet package folder
-//!
-//! A versioned SDK reference (`Sdk="Name/Version"`, or a name with a
-//! `global.json` `msbuild-sdks` entry) is NuGet's to resolve: its MSBuild
-//! SDK resolver (`NuGetSdkResolver`) reads the package from the global
-//! packages folder of `Settings.LoadDefaultSettings(<project file>)`, the
-//! same settings model restore uses. So the folder is
-//! [`borzoi_nuget::settings::global_packages_folder`]'s answer for the
-//! project's directory (NuGet's
-//! walk starts at the project *file*, whose `nuget.config` child cannot
-//! exist, so its first folder is the project's directory) under
-//! [`crate::restore::restore_environment`]: `$NUGET_PACKAGES`, else the
-//! `globalPackagesFolder` of the config files NuGet loads, else
-//! `<home>/.nuget/packages`. Where that model declines, a versioned
-//! reference declines too ([`SdkDiscovery::resolve`]); an unversioned one
-//! reads no NuGet folder ([`nuget_package_version`]), so it resolves as
-//! ever.
-//!
-//! Where the folder lacks the package, NuGet looks in its fallback folders
-//! and then downloads the package into the folder. Neither is modelled, so a
-//! versioned reference that neither the folder nor a dotnet root resolves
-//! declines rather than reporting the SDK absent.
-//!
-//! Residual: the settings model reads only the `config` section of each
-//! file, and its answer holds only if NuGet loads the files at all. A config
-//! file NuGet fails to load (say, an `add` without a `value` in
-//! `packageSources`) fails the real resolver outright, while discovery still
-//! resolves the package from the folder the `config` sections choose.
-//!
-//! [`locate_dotnet_sdk`]: borzoi_msbuild::locate_dotnet_sdk
-//! [`SdkResolver`]: borzoi_msbuild::SdkResolver
+//! Discovery checks its choice against the host's native `hostfxr` library in a
+//! helper process. A mismatch or failure to confirm the choice leaves the SDK
+//! unresolved. Use a trusted .NET installation. See [`crate::sdk_host`] for the
+//! assumptions this check makes.
 
 use borzoi_msbuild::observed::Observer;
 use std::collections::{BTreeMap, HashMap};
@@ -225,17 +109,11 @@ fn io_error(failure: borzoi_msbuild::observed::Failure) -> std::io::Error {
     std::io::Error::new(failure.kind(), failure)
 }
 
-/// Errors that can occur while gathering SDK-resolution context for a
-/// project. A missing `global.json` is *not* an error (it means "no
-/// pin, use latest"); IO and parse failures of an *existing* one are.
+/// Why we couldn't determine the SDK search settings for a project.
 #[derive(Debug)]
 pub enum DiscoveryError {
-    /// `project_path` was relative. The upward `global.json` walk
-    /// only follows lexical parents, so a relative path like
-    /// `App.fsproj` would stop at the project's own directory and
-    /// miss any `global.json` in a real ancestor. Mirrors
-    /// `parse_fsproj_with_imports`'s rejection of relative project
-    /// paths — callers must absolutise before either call.
+    /// Pass an absolute project path so we can check every parent directory for
+    /// `global.json`.
     RelativeProjectPath(PathBuf),
     /// `$DOTNET_ROOT` was unset and no `dotnet` on `$PATH` sits in an
     /// install (a directory with an `sdk/` beside the binary's real
@@ -253,22 +131,16 @@ pub enum DiscoveryError {
         path: PathBuf,
         source: GlobalJsonError,
     },
-    /// The nearest entry named `global.json` is no regular file, which the
-    /// .NET host and SDK read differently, so which SDK a build uses cannot
-    /// be said.
+    /// The nearest `global.json` isn't a regular file. The .NET host and SDK can
+    /// interpret it differently.
     GlobalJsonUndecided(UndecidedGlobalJson),
-    /// The project's path holds a `..`. The host starts a build in that
-    /// directory and walks up for `global.json` from where the kernel
-    /// resolves it, symbolic links and all, while a `..` would be collapsed
-    /// here by spelling, so the two may walk different directories.
-    /// Discovery declines rather than tell them apart. A client's URI never
-    /// reaches here with one: [`crate::uri::UriExt::to_file_path`] returns a
-    /// path without dot segments.
+    /// The path contains `..`. If the previous component is a symlink, removing it
+    /// could change where the host looks for `global.json`.
     ParentDirInProjectPath(PathBuf),
 }
 
 impl DiscoveryError {
-    /// The `global.json` this failure lies in, if it lies in one.
+    /// The `global.json` that caused the failure, if any.
     pub fn global_json_path(&self) -> Option<&Path> {
         match self {
             Self::GlobalJsonRead { path, .. } | Self::GlobalJsonParse { path, .. } => Some(path),
@@ -332,28 +204,19 @@ impl std::error::Error for DiscoveryError {
     }
 }
 
-/// Inputs sniffed from the process environment. Held as a value so
-/// tests can construct one without mutating the global environment;
-/// production code calls [`Self::from_process_env`].
-///
-/// The [`Default`] impl matches [`Self::from_process_env`]'s prerelease
-/// policy (CLI host, `true`). The auto-derived default would set it
-/// to `false`, silently filtering prereleases for callers using
-/// `SdkDiscoveryEnv { dotnet_root: Some(_), ..Default::default() }`.
+/// The environment used to look up SDKs. Supply it explicitly for a test or read it
+/// once with [`Self::from_process_env`].
 #[derive(Debug, Clone)]
 pub struct SdkDiscoveryEnv {
     /// `$DOTNET_ROOT`, if set. When `None`, [`SdkDiscovery::for_project`]
     /// falls back to a `$PATH` search.
     pub dotnet_root: Option<PathBuf>,
-    /// `$NUGET_PACKAGES`, if set. It outranks every NuGet config file in
-    /// choosing the global packages folder (see the module docs).
+    /// `NUGET_PACKAGES` overrides the global packages folder in NuGet configuration
+    /// files.
     pub nuget_packages_dir: Option<PathBuf>,
-    /// `$HOME` on Unix, `%USERPROFILE%` on Windows, if set to a
-    /// non-empty value (empty counts as unset, as everywhere .NET
-    /// consults these). Where NuGet reads its user settings and finds its
-    /// default packages folder, and, after [`Self::dotnet_cli_home`], the
-    /// parent of the user-local dotnet root; `None` here means NuGet's
-    /// settings cannot be said, and the user-local root is unknown.
+    /// The user's home directory from `HOME` on Unix or `USERPROFILE` on Windows.
+    /// Without it we may be unable to locate NuGet settings or a user-local .NET
+    /// installation.
     pub home_dir: Option<PathBuf>,
     /// `$PATH`. Only consulted as a fallback for `$DOTNET_ROOT`.
     pub search_path: Option<OsString>,
@@ -399,26 +262,8 @@ pub struct SdkDiscoveryEnv {
     pub hostfxr_helper: HostfxrHelper,
 }
 
-/// The binary SDK discovery's host cross-check asks hostfxr in (see the
-/// module docs): a binary of this build whose `main` dispatches the helper's
-/// subcommand to `hostfxr_helper.rs` (`borzoi` itself, `borzoi-corpus-diff`,
-/// the crate's examples), held with the resident accelerator that asks in it
-/// ([`HostfxrAsker`]). There is no default helper: an environment that names
-/// none is [`HostfxrHelper::Unset`], and a discovery under it panics where it
-/// would commit a pick, naming the fix, rather than decline.
-///
-/// Every helper named runs this build's helper code, by one of three routes:
-/// - a binary that names itself (`std::env::current_exe`): the `borzoi`
-///   server (`main.rs`), the corpus runner, and the `edit_counts` and
-///   `eval_counts` examples;
-/// - the LSP's integration tests, which name `CARGO_BIN_EXE_borzoi`;
-/// - `borzoi-corpus-diff`'s integration tests, which name
-///   `CARGO_BIN_EXE_borzoi-corpus-diff`.
-///
-/// Cargo builds a `CARGO_BIN_EXE_` binary from the same sources before the
-/// tests that name it. `borzoi-corpus-diff` and the examples compile
-/// `hostfxr_helper.rs` itself, through `#[path]`. So which helper is named,
-/// and when, changes no answer.
+/// The executable that asks the .NET host which SDK it would select. Use a binary of
+/// this build that implements the helper commands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HostfxrHelper {
     /// No helper named.
@@ -431,7 +276,7 @@ pub enum HostfxrHelper {
 }
 
 impl HostfxrHelper {
-    /// The helper binary at `helper`, its accelerator not yet started.
+    /// Use the helper binary at `helper`. This doesn't start a process yet.
     pub fn at(helper: PathBuf) -> Self {
         HostfxrHelper::At(HostfxrAsker::new(helper))
     }
@@ -540,21 +385,7 @@ impl SdkDiscoveryEnv {
     }
 }
 
-/// SDK-resolution context discovered for a single project. Built by
-/// [`Self::for_project`]; consumed via [`Self::resolve`], which the
-/// caller wraps as a closure to hand to
-/// `parse_fsproj_with_imports`.
-///
-/// The accessors ([`Self::roots`], [`Self::global_json_path`], …) exist
-/// so the LSP can surface the resolved context to the user (in
-/// diagnostics, in logs, in "show resolved project" requests).
-///
-/// `roots` is an *ordered* list of SDK install directories. .NET 10's
-/// `global.json` `sdk.paths` field lets a workspace pin multiple roots
-/// (e.g. a repo-local `./dotnet` plus the host install via `$host$`);
-/// [`Self::resolve`] iterates them in order, first match wins. When no
-/// `paths` field is present (the common case) the list carries a
-/// single element — the host root.
+/// The SDK search settings for one project. Reuse these for all its SDK references.
 #[derive(Debug, Clone)]
 pub struct SdkDiscovery {
     roots: Vec<PathBuf>,
@@ -565,7 +396,7 @@ pub struct SdkDiscovery {
     /// that muxer.
     host_root: Option<PathBuf>,
     /// The global packages folder NuGet's SDK resolver reads versioned SDK
-    /// references from, or why it cannot be said (see the module docs).
+    /// references from, or why we couldn't identify the folder.
     nuget_packages: Result<PathBuf, GlobalPackagesFolderDecline>,
     /// Always populated. Without an `sdk` block (or without a
     /// `global.json` at all) this carries an unpinned spec built from
@@ -629,19 +460,12 @@ pub struct SdkDiscovery {
 }
 
 impl SdkDiscovery {
-    /// Gather SDK-resolution context for the project at `project_path`.
+    /// Read the SDK settings for a project. Supply an absolute path with no `..`
+    /// components. The project file needn't exist yet. We search for `global.json`
+    /// starting in its parent directory.
     ///
-    /// `project_path` must be rooted (matching
-    /// `parse_fsproj_with_imports`'s contract). The upward
-    /// `global.json` walk is rooted at the project's parent directory;
-    /// a relative path's lexical parents do not include the real CWD's
-    /// ancestors, so a `global.json` higher up would be silently
-    /// missed. `project_path` itself is not required to exist on
-    /// disk — only its ancestor directories are probed.
-    ///
-    /// Every file-system query it makes goes through `observer`: an
-    /// evaluation that resolves its SDKs through this discovery depends on
-    /// them as on its own reads.
+    /// Include the reads recorded in `observer` when checking whether a cached
+    /// evaluation is still current.
     pub fn for_project(
         project_path: &Path,
         env: &SdkDiscoveryEnv,
@@ -675,7 +499,7 @@ impl SdkDiscovery {
             .unwrap_or_else(|| PathBuf::from("."));
         // NuGet's SDK resolver loads its settings with the project file as
         // the root; the walk's first folder holding a config file can only
-        // be the project's directory (see the module docs). Every query
+        // be the project's directory. Every query
         // loading them makes is `observer`'s, so an evaluation that resolves
         // through this discovery depends on the config files, their folders
         // and their absences as on its own reads.
@@ -774,33 +598,18 @@ impl SdkDiscovery {
         })
     }
 
-    /// Resolve a single SDK reference. Wrap as a closure to pass to
-    /// `parse_fsproj_with_imports`:
+    /// Resolve one SDK reference, such as `Microsoft.NET.Sdk`. Use the same
+    /// `observer` as the project evaluation to record file reads and the answer from
+    /// hostfxr.
     ///
-    /// ```ignore
-    /// let disc = SdkDiscovery::for_project(&path, &env)?;
-    /// let r: &SdkResolver = &|name| disc.resolve(name);
-    /// let parsed = parse_fsproj_with_imports(src, &path, &extra, Some(r), None)?;
-    /// ```
+    /// Only the first installation where the host can run an SDK is eligible. If that
+    /// SDK doesn't provide the requested name, we can't take it from another
+    /// installation.
     ///
-    /// Walks [`Self::roots`] in order as hostfxr does, and calls
-    /// [`resolve_sdk`] (which routes the workload locator SDK names through
-    /// their layout-envelope resolution and everything else through
-    /// `locate_dotnet_sdk`) in the first root hostfxr runs an SDK from, and
-    /// no other: MSBuild serves the name from that SDK or fails (#912;
-    /// `resolve_across_roots`). With no such root, hostfxr runs no SDK, and
-    /// the result is `NotFound` unless a passed-over root held SDKs the spec
-    /// admits none of, in which case it is `VersionNotSatisfied` with the
-    /// dedup-sorted union of their versions.
+    /// # Panics
     ///
-    /// The root's pick is committed only where the host's launcher runs from
-    /// the host root, the host's hostfxr resolves the pick, and a pick in
-    /// another root has a runtime there to run on (`Self::confirm`, the
-    /// module's host cross-check); otherwise the name declines. Under
-    /// [`HostfxrHelper::Unset`] a pick panics there.
-    ///
-    /// Every file-system query goes through `observer`, the evaluation's
-    /// (see [`borzoi_msbuild::SdkResolver`]), and so does hostfxr's answer.
+    /// Configure a [`HostfxrHelper`] before resolving references. Trying to confirm
+    /// an SDK with [`HostfxrHelper::Unset`] panics.
     pub fn resolve(
         &self,
         sdk_name: &str,
@@ -861,10 +670,7 @@ impl SdkDiscovery {
                 ),
             });
         }
-        // A name NuGet has a version for is resolved from the global packages
-        // folder, so where that folder cannot be said, so cannot the
-        // resolution. Any other name reads no NuGet folder, and resolves the
-        // same with none.
+        // Only versioned SDK references need NuGet's global packages folder.
         let nuget_version = nuget_package_version(sdk_name, Some(&self.msbuild_sdks));
         let nuget_packages = match &self.nuget_packages {
             Ok(folder) => Some(folder.as_path()),
@@ -872,8 +678,8 @@ impl SdkDiscovery {
                 if nuget_version.is_some() {
                     return Err(SdkResolveError::UnsupportedLayout {
                         reason: format!(
-                            "NuGet resolves this versioned SDK from its global packages \
-                             folder, which cannot be said: {decline}"
+                            "cannot locate NuGet's global packages folder to resolve \
+                             the versioned SDK {sdk_name}: {decline}"
                         ),
                     });
                 }
@@ -1155,8 +961,8 @@ impl SdkDiscovery {
         self.user_dotnet_root.as_deref()
     }
 
-    /// The global packages folder NuGet's SDK resolver reads versioned SDK
-    /// references from, when it could be said.
+    /// Where does NuGet look for versioned SDK packages? An error explains why we
+    /// couldn't identify the global packages folder.
     pub fn nuget_packages(&self) -> Option<&Path> {
         self.nuget_packages.as_deref().ok()
     }
@@ -1301,29 +1107,15 @@ fn resolve_dotnet_root(env: &SdkDiscoveryEnv, observer: &Observer) -> Option<Pat
     })
 }
 
-/// The launcher every build the LSP runs is started with (the on-demand
-/// restore, the C# sidecar): the host root's own `dotnet`, where it runs from
-/// that root.
-///
-/// It is the launcher the host cross-check asks hostfxr about (the module
-/// documentation), so a build started with it runs the SDK hostfxr names. It
-/// says nothing of where that SDK, or the reference packs a build reads, lie,
-/// and neither of those chooses it: another root's `dotnet`, or one found on
-/// `PATH`, may run another install's SDKs (#1622).
-///
-/// It is named by the real path of the install it runs from, so two are equal
-/// only where they run from the same one: a link that names the host root can
-/// come to lead to another.
+/// The `dotnet` executable to use when running builds, and its installation
+/// directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostLauncher {
     install: PathBuf,
 }
 
 impl HostLauncher {
-    /// The launcher under `env`, or why there is none to start a build with:
-    /// `env` names no host root (`resolve_dotnet_root`), or the root's `dotnet`
-    /// does not run from it (`launcher_runs_from`). Every query goes through
-    /// `observer`.
+    /// Find the launcher in `env` or explain why we couldn't locate one.
     pub fn find(env: &SdkDiscoveryEnv, observer: &Observer) -> Result<Self, String> {
         let root = resolve_dotnet_root(env, observer).ok_or(
             "no .NET install is named: `DOTNET_ROOT` is unset, and no `dotnet` on `PATH` lies \
@@ -1333,12 +1125,12 @@ impl HostLauncher {
         Ok(Self { install })
     }
 
-    /// The install root it runs from, by its real path.
+    /// The real path of the directory containing the launcher.
     pub fn install(&self) -> &Path {
         &self.install
     }
 
-    /// The program to start.
+    /// The `dotnet` executable to launch.
     pub fn dotnet(&self) -> PathBuf {
         self.install.join(DOTNET_BIN)
     }
@@ -1464,13 +1256,13 @@ fn starts_on_a_runtime_of(
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
         format!(
-            "which version it needs cannot be said: {} cannot be read: {failure}",
+            "cannot read the SDK's runtime requirement from {}: {failure}",
             config.display()
         )
     })?;
     let needed = named_runtime(&text).ok_or_else(|| {
         format!(
-            "which version it needs cannot be said: {} does not name one of {NETCORE_APP}",
+            "{} does not specify a version of {NETCORE_APP}",
             config.display()
         )
     })?;
@@ -1488,7 +1280,7 @@ fn starts_on_a_runtime_of(
         let runtime = runtimes.join(&entry.name);
         if !is_canonical_version(&entry.name) {
             return Err(format!(
-                "which one it runs on cannot be said: {} is not named as a version",
+                "cannot identify the runtime because {} is not a version directory",
                 runtime.display()
             ));
         }

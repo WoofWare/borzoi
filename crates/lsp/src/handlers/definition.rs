@@ -1,34 +1,15 @@
-//! `textDocument/definition` — jump from a use to its defining binder.
+//! Find the declaration of the symbol at the cursor. For a project definition, return
+//! the file and range that declare it. If we can't analyse the project, try the
+//! current buffer alone.
 //!
-//! Resolves the cursor's [`Resolution`] against the project's
-//! `ResolvedProject` (or a single-file fallback for orphan / partial-project
-//! buffers) and emits a [`Location`] pointing at the defining range:
+//! For a method in a referenced assembly, look for debug information in the DLL or
+//! its matching `.pdb`. For a type or module, try its first method with source
+//! information. An F# declaration range can supply a location when there is no
+//! sequence point.
 //!
-//! - [`Resolution::Local`] → the binder in this file.
-//! - [`Resolution::Item`] → the binder in the file that exported it, looked
-//!   up through `ResolvedProject::item_def`.
-//! - [`Resolution::Member`] (a referenced-assembly *method*) →
-//!   `assembly_member_location`: the method's source via its DLL's portable
-//!   PDB — *embedded* in the DLL, or a *sidecar* `.pdb` beside it (`pdb_image_for`)
-//!   — yielding a `file://` for embedded (or, behind `sourcelink-fetch`, fetched)
-//!   source, or the SourceLink URL when fetching is off. A method with no
-//!   sequence point (an F# module *value*'s property getter) falls back to
-//!   the binding's pickled `definition_range` through the same machinery.
-//!   A non-method member still → `Ok(None)` (no source mapping yet).
-//! - [`Resolution::Entity`] (a referenced-assembly *type* or *module*) →
-//!   `assembly_entity_location`: navigates to the entity's first source-mapped
-//!   method through the same PDB machinery, so go-to-definition on `Gen` or
-//!   `NonNull` lands at the declaration. An entity with no source-mapped method
-//!   — a value-only module, a measure, an enum, an interface, an
-//!   exception-abbreviation marker — falls back to its pickled
-//!   `definition_range`, exactly as the member path does. `Ok(None)` only when
-//!   neither yields a location.
-//! - [`Resolution::Deferred`] / [`Resolution::Unresolved`] → `Ok(None)`.
-//!   D5 says we say nothing rather than guess.
-//!
-//! The handler is conservatively *silent* on every failure mode: no cursor
-//! resolution, no owning project, no resolvable URL — all map to `None`,
-//! never an LSP error envelope.
+//! The source can be embedded, already cached or available through SourceLink. The
+//! caller handles any download. If no location is available,
+//! [`super::definition_availability`] can explain why.
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::uri::UriExt as _;
@@ -61,11 +42,7 @@ use crate::semantic::{FileResolution, LocatedFile, SemanticState};
 use crate::server::State;
 use crate::workspace::Workspace;
 
-/// A go-to-definition either resolved to a response now, or deferred because it
-/// needs a SourceLink fetch the dispatch shell must perform off the request
-/// thread (see [`PendingFetch`]). Keeping the fetch a *value* the handler emits
-/// — rather than an effect it performs inline — is what lets the ~1 s network
-/// fetch run on a worker while the request loop stays responsive.
+/// A go-to-definition response or a download needed before the server can reply.
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -75,10 +52,8 @@ pub enum DefinitionOutcome {
     Deferred(PendingFetch),
 }
 
-/// A cold SourceLink fetch the dispatch shell must perform: fetch `url`, write it
-/// to `dest` (the cache path [`crate::goto_source::plan_source`] already
-/// computed), and reply with a file location at `line`/`column`. All-owned, so
-/// it crosses to a worker thread (`State` is not `Send`).
+/// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
+/// the reply. If downloads are unavailable, try [`url_location`].
 #[derive(Debug, Clone)]
 pub struct PendingFetch {
     pub url: String,
@@ -94,11 +69,8 @@ enum Located {
     Deferred(PendingFetch),
 }
 
-/// Run the goto-definition handler. Resolves synchronously except for a cold
-/// referenced-assembly SourceLink source, which is returned as
-/// [`DefinitionOutcome::Deferred`] for the shell to fetch off the request loop.
-/// Any failure to find a useful location is `Ready(None)` — `Ok(null)` to the
-/// client, never an error envelope.
+/// Find the definition at the cursor. Return [`DefinitionOutcome::Deferred`] when the
+/// source needs downloading.
 pub fn handle(state: &mut State, params: GotoDefinitionParams) -> DefinitionOutcome {
     never_superseded(handle_watched(state, params, &Watch::unwatched()))
 }
@@ -153,9 +125,8 @@ enum ProjectDefinition {
     Served(Option<Located>),
 }
 
-/// Build the go-to-definition response for a fetched source file: the worker
-/// thread calls this after writing `dest`, reusing the exact 1-based→0-based
-/// position conversion the synchronous path uses (`location_for_target`).
+/// Build a reply after saving the source to `dest`. Use the line and column from
+/// [`PendingFetch`].
 pub fn location_for_pending(dest: &Path, line: u32, column: u32) -> Option<GotoDefinitionResponse> {
     let loc = location_for_target(SourceTarget::File {
         path: dest.to_path_buf(),
@@ -165,31 +136,21 @@ pub fn location_for_pending(dest: &Path, line: u32, column: u32) -> Option<GotoD
     Some(GotoDefinitionResponse::Scalar(loc))
 }
 
-/// The default SourceLink fetcher for the dispatch pool: the real network
-/// fetcher under `sourcelink-fetch`, else `None`. The handler always emits a
-/// `Deferred` description for a cold `Remote` source; with no fetcher the shell
-/// builds no pool and surfaces the URL instead of fetching (see
-/// [`crate::server::run_with_fetcher`]).
+/// The built-in SourceLink downloader. It is available with the `sourcelink-fetch`
+/// feature.
 #[cfg(feature = "sourcelink-fetch")]
 pub fn default_source_fetcher() -> Option<Arc<dyn SourceFetcher>> {
     Some(Arc::new(MinreqFetcher))
 }
 
-/// See the feature-gated variant above; this is the `--no-default-features`
-/// (no network) variant.
+/// Returns `None` because this build has no built-in SourceLink downloader.
 #[cfg(not(feature = "sourcelink-fetch"))]
 pub fn default_source_fetcher() -> Option<Arc<dyn SourceFetcher>> {
     None
 }
 
-/// Build a go-to-definition response pointing at a SourceLink **URL** — the
-/// fallback the dispatch shell surfaces when no fetcher is configured, the queue
-/// is full, or the fetch failed — for the client to open the source directly.
-///
-/// Only **HTTPS** URLs are surfaced: the URL comes from the untrusted PDB, so we
-/// apply the same scheme policy the fetcher does (`is_https`) rather than ask the
-/// client to open an arbitrary-scheme URI. A rejected scheme yields `None` (→
-/// `null`), matching the pre-async behaviour where the fetcher refused it.
+/// Build a reply the client can open directly if the server can't download the
+/// source. Only HTTPS URLs are eligible.
 pub fn url_location(url: &str, line: u32, column: u32) -> Option<GotoDefinitionResponse> {
     if !is_https(url) {
         return None;
@@ -374,21 +335,7 @@ fn assembly_member_location(
     locate_source(source)
 }
 
-/// The portable-PDB *metadata image* for a referenced DLL: its **embedded** PDB
-/// when the build embeds one (FSharp.Core), else a **sidecar** `.pdb` next to
-/// the DLL — the common NuGet shape (FsUnit, most packages ship a separate
-/// `.pdb`). The sidecar is accepted only when its
-/// [`PortablePdb::id`](borzoi_assembly::pdb::PortablePdb::id) matches the
-/// DLL's CodeView id, so a stale `.pdb` left beside a rebuilt assembly is
-/// rejected (D5: say nothing rather than send the cursor to a wrong line).
-///
-/// `None` when there is neither an embedded PDB nor a matching sidecar (or any
-/// read/parse failure) — the IO shell around the pure
-/// [`crate::goto_source::sidecar_pdb_name`] /
-/// [`crate::goto_source::sidecar_pdb_matches`] cores. The sidecar is read
-/// through `observer`, which records its stamp, or its absence, so that a
-/// cached image can be confirmed ([`SemanticState::pdb_image`]). `pub` so the
-/// embedded-vs-sidecar selection can be exercised on a real DLL on disk.
+/// Read the DLL's embedded portable PDB, or try the matching `.pdb` beside it.
 pub fn pdb_image_for(
     dll_path: &Path,
     dll_bytes: &[u8],
@@ -418,16 +365,8 @@ fn cached_pdb_image(
     })
 }
 
-/// *Where* a referenced-assembly **method** is defined — its document + 1-based
-/// line — read from the owning DLL's PDB (embedded or sidecar), even when the
-/// source text itself can't be obtained (no embedded source, no SourceLink, as
-/// with FsUnit). This is the "say where it is rather than show nothing" path:
-/// hover renders it, so a symbol whose source the LSP can't open still reports
-/// its origin. `None` for a non-method member or any read/PDB failure.
-///
-/// Goes through `semantic`'s PDB-image cache (keyed by DLL path) — hover fires on
-/// every mouse-over, so reading and re-extracting the whole owning DLL each time
-/// would be wasteful; the cache is shared with the go-to-definition path.
+/// Locate the method's source document and one-based line using the assembly's debug
+/// information.
 pub fn member_definition_document(
     semantic: &mut SemanticState,
     workspace: &Workspace,
@@ -451,10 +390,8 @@ pub fn member_definition_document(
     from_pdb().or_else(|| range.as_deref().map(definition_document_for_range))
 }
 
-/// *Where* a referenced-assembly **entity** (type/module) is defined — the
-/// document + line of its first source-mapped method — the entity counterpart of
-/// [`member_definition_document`]. `None` for an entity with no source-mapped
-/// method or any read/PDB failure. Shares the PDB-image cache via `semantic`.
+/// Find a type or module's source by looking up its first method with a source
+/// location.
 pub fn entity_definition_document(
     semantic: &mut SemanticState,
     workspace: &Workspace,
