@@ -1,0 +1,53 @@
+<!-- Builds the NuGet package WoofWare.Doggerel. The package contains a `doggerel` program for
+     each supported platform and an MSBuild step that runs it. It doesn't contain an assembly.
+
+     Set $(DoggerelPrograms) to a directory which contains:
+     - each program, as `<platform>/doggerel` (for example, `linux-x64/doggerel`);
+     - `COPYRIGHT-library.html`, the licence notices of the Rust standard library, taken from the
+       toolchain that built the programs. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <PackageId>WoofWare.Doggerel</PackageId>
+    <Authors>Patrick Stevens</Authors>
+    <Description>Generates F# source files from other F# files in your project, using generators written as WebAssembly modules. Runs as part of the build, or on request.</Description>
+    <PackageTags>fsharp;source-generation;codegen</PackageTags>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/WoofWare/borzoi</RepositoryUrl>
+    <!-- A project needs this package only while it is being built. This tells NuGet not to make
+         the package a dependency of anything that the project publishes. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- `doggerel` contains code ported from the F# compiler, so we must include its licence. -->
+    <None Include="../../../LICENCE_fsharp.md" Pack="true" PackagePath="/" />
+    <!-- The licence notices of the libraries that `doggerel` is linked with: the crates it depends
+         on, musl (on Linux), and the Rust standard library. -->
+    <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
+    <None Include="COPYRIGHT-musl" Pack="true" PackagePath="/" />
+    <None Include="$(DoggerelPrograms)/COPYRIGHT-library.html" Pack="true" PackagePath="/" />
+    <None Include="../../../LICENSE-MIT" Pack="true" PackagePath="/" />
+    <None Include="../../../LICENSE-APACHE" Pack="true" PackagePath="/" />
+    <None Include="../command/msbuild/WoofWare.Doggerel.targets" Pack="true" PackagePath="build/" />
+    <None Include="buildMultiTargeting/WoofWare.Doggerel.targets" Pack="true" PackagePath="buildMultiTargeting/" />
+    <None Include="$(DoggerelPrograms)/linux-x64/doggerel" Pack="true" PackagePath="tools/linux-x64/" />
+    <None Include="$(DoggerelPrograms)/linux-arm64/doggerel" Pack="true" PackagePath="tools/linux-arm64/" />
+    <None Include="$(DoggerelPrograms)/osx-arm64/doggerel" Pack="true" PackagePath="tools/osx-arm64/" />
+  </ItemGroup>
+
+  <!-- NuGet skips packing if the existing package is newer than all of the files that go into it.
+       Nix sets the modification time of everything it builds to 1970, so NuGet would never notice
+       that the programs had changed. We delete the existing package to make NuGet pack again. -->
+  <Target Name="_DoggerelDeleteExistingPackage" BeforeTargets="GenerateNuspec">
+    <Delete Files="@(NuGetPackOutput)" />
+  </Target>
+
+</Project>
