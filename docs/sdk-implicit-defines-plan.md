@@ -19,13 +19,17 @@ before the stages below:
 
 So `#if DEBUG` and `#if NET8_0_OR_GREATER` were read as false in every SDK
 project, and the list was published as certain. The wrong branch was parsed,
-diagnosed and resolved. Stage 2 corrected `DEBUG`. `TRACE` and the framework
-names are still missing. In the project corpus the only symbol any source file
-reads is `DEBUG`, in 10 files.
+diagnosed and resolved. Stage 2 fixed `DEBUG`. Since stage 3 we no longer guess about
+`TRACE` or the framework symbols: we say that we don't know. In the project corpus the
+only symbol any source file reads is `DEBUG`, in 10 files.
 
-The answer is to model the symbols. Withholding answers from the files that
-read them was considered as an interim step, and the maintainer declined it
-(2026-12-23).
+We considered working out exactly which framework symbols the SDK adds, and wrote a
+model of its targets (#2285). The framework symbols alone took 3,300 lines, and three
+more stages would have followed. The benefit is small. We looked at 324 restored
+projects. Only 34 of them have an `#if` that reads anything except `COMPILED`, and
+nearly all of those read `DEBUG`. Two read a framework symbol. On 2026-12-30 the
+maintainer chose to recognise the symbols we can't be sure about, and to give no answer
+for files that read them.
 
 ## Where the symbols come from
 
@@ -74,29 +78,47 @@ Behind them lie two traps, and a defect of its own:
 
 ## Design
 
-**`define_constants()` is what fsc is handed, or it declines.** It is the
-evaluated list, then what the targets and the `Fsc` task do to it. Every
-reader already takes the one verdict formed in `workspace::served_evaluation`:
-the single-file path (`Workspace::file_symbols_for_project`) and the project
-fold (`semantic::ParseInputs::of`).
+Two functions describe a project's symbols. `define_constants()` gives the evaluated
+list, or says why we don't know it. `build_added_symbols()` says which other symbols the
+build may define. Two callers use the answer that `workspace::served_evaluation` forms
+from them: `Workspace::file_symbols_for_project`, which handles one file, and
+`semantic::ParseInputs::of`, which handles a whole project.
 
-**The targets are modelled as a pure function** over evaluated inputs, in a
-closed domain:
+**We recognise the symbols that a build may add by their names.** The SDK's targets can
+add:
 
-- It answers only where the text of the SDK's define targets is one it has been
-  graded on. That is keyed by the text, not the SDK's version, so an SDK that
-  ships the same targets needs no change.
-- It declines a target platform (`net8.0-windows`), an input the walk does not
-  trust, and a list that `_DisableDiagnosticTracing` would expand as a wildcard.
-- It declines where a target outside the SDK may change the result: one that
-  writes an input or an output of the define targets or the task, or replaces
-  one of those targets. `ParsedProject::foreign_definitions` records what is
-  needed.
+- the target framework, with or without its version, such as `NET`, `NET8_0`,
+  `NETCOREAPP` and `NETSTANDARD2_0`;
+- the target platform, with or without its version, such as `WINDOWS10_0_19041_0`;
+- any name that ends in `_OR_GREATER`;
+- `CSWINRT3_0`.
 
-**A decline costs only the files that ask.** Where the model declines, a file
-whose `#if`s read none of the undecided names is still answered for. Otherwise
-every `net8.0-windows` project would go from a partly wrong list to no
-cross-file answers at all.
+The `Fsc` task can add `NULLABLE`. We also include `TRACE` here, because the evaluator
+doesn't work out whether the SDK defines it.
+
+**Sometimes the build may define a symbol with any name.** Then we are only sure about
+the symbols in the evaluated list. This happens if:
+
+- we can't tell what the target framework or platform is called, or its name contains
+  anything except ASCII letters, digits and dots;
+- a file outside the SDK sets `BackwardsCompatFrameworkDefine` or
+  `_ImplicitDefineConstant`, which the SDK's targets add to the list;
+- `OtherFlags` contains a switch that defines a symbol, or names a response file.
+
+**Sometimes we can't even trust the evaluated list.** A target outside the SDK may set
+`DefineConstants`, as the Polyfill package does, or turn on `DisableDiagnosticTracing`.
+A project may also replace the SDK's `CoreCompile` target. In these cases
+`define_constants()` says that it doesn't know the list. `ForeignDefinitions` records
+what files outside the SDK set. "Builds we don't handle", below, lists what we miss.
+
+**If a file reads an undecided symbol, we give no answer that depends on parsing it.** A
+message names the symbol and says why. We also give no cross-file answers for its
+project, because we can't tell what the file defines. This affects two of the 324
+projects, and we used to guess which branch they compile. Files that don't read such a
+symbol keep their answers, unless another file in the project does.
+
+If we ever want the exact symbols, we should ask MSBuild for them
+(`FscCommandLineArgs`), as #2279 does for C# projects.
 
 ## Oracles
 
@@ -134,28 +156,40 @@ review found another way it differed from a real one.
      writes undoubted. `DisableDiagnosticTracing` declines, since the symbol it
      takes out may be the configuration's. This is the first change after
      which `#if DEBUG` is read correctly in an ordinary project.
-3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
-   fact where any other name's absence is, so 2a's rule goes, functions of the
-   list are exact, and the generated sweep asserts equality.
-   A symbol's escaped whitespace is kept
-   as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
-   stops accepting `DEBUG` and `TRACE`.
-4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
-   could define a symbol declines.
-5. **What the targets add.** The model above. No line of the grid is `wrong`
-   any more, and the test asserts that from then on. A generated sweep of
-   combinations joins the table under the same assertion. The cost of the
-   declines is measured on the project corpus.
-6. **End to end.** A restored project's `#if DEBUG` and `#if NET8_0_OR_GREATER`
-   are read from the branch fsc compiles, by the single-file path and by the
-   fold, and for each served framework of a multi-targeted project. The
-   corpus projects' served defines are compared with a real build's.
-   #1250 closes.
+3. **Say which symbols the build may add** (done). `ParsedProject::build_added_symbols`
+   does this. An `exact` line in the grid means that we gave no wrong answer, and lists
+   the symbols we left undecided.
+4. **Escaped spaces.** One line of the grid is still `wrong`. If a symbol starts with an
+   escaped space, fsc receives the space as part of it, but we remove it. Once this is
+   fixed, the test will fail on any `wrong` line, and #1250 can close.
+
+## Builds we don't handle
+
+Any target and any compiler switch can affect which symbols fsc receives, so we can't
+cover every possible build. The maintainer decided on 2026-12-27 that if a build goes out
+of its way to interfere with itself, we document the case and don't try to handle it. In
+the builds below, we may say that a symbol is undefined when the build defines it:
+
+- A switch is disguised as something else. For example, a `Compile` item is called
+  `--define:X` or `@flags.rsp`. Or a property such as `DocumentationFile` contains a line
+  break followed by `--define:X`. A quoted compiler flag can hide a line break too.
+- A global property or environment variable sets one of the SDK's private properties,
+  such as `BackwardsCompatFrameworkDefine`.
+- A target changes one of the SDK's private properties after the SDK sets it and before
+  the SDK reads it.
+- A target computes the name of the property or item that it sets, as in
+  `PropertyName="%(X.Identity)"`. Nerdbank.GitVersioning does this, but only for its
+  version properties.
+- `Directory.Build.rsp` or `MSBuild.rsp` contains `-p:DefineConstants=…`. This changes the
+  evaluated list itself.
+- A target in a workload's manifest sets `DefineConstants`. We don't know of a workload
+  that does.
+- A target other than `CoreCompile` runs the compiler, through the `Fsc` or `Exec` task.
+
+A review finding is out of scope if it needs one of these builds. It is in scope if an
+ordinary project or a published package could cause it.
 
 ## Out of scope
 
 - **`Configuration=Debug`.** The LSP evaluates under that global, as a guess at
   the build a user means. It outranks a `Configuration` the project writes.
-- **Target platforms**, which decline. Modelling them is a later decision, for
-  which stage 5's measurement is the input.
-- **SDKs whose define targets have not been graded**, which decline.

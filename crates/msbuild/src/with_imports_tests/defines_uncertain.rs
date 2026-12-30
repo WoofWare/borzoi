@@ -497,6 +497,73 @@ fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
     }
 }
 
+/// A target runs after evaluation. If the project has one that sets
+/// `DefineConstants`, or that turns on `DisableDiagnosticTracing`, the compiler
+/// may receive different symbols from the ones we evaluated.
+#[test]
+fn a_target_that_sets_the_symbols_makes_them_uncertain() {
+    let target = |property: &str| {
+        format!(
+            "<Target Name=\"Mine\"><PropertyGroup><{property}>true</{property}>\
+             </PropertyGroup></Target>"
+        )
+    };
+    for (property, counts) in [
+        ("DefineConstants", true),
+        ("DisableDiagnosticTracing", true),
+        ("Optimize", false),
+    ] {
+        let parsed = parse_project("<Project/>", "<Project/>", &[], &[], &target(property));
+        let causes: Vec<_> = parsed
+            .define_constants_uncertainties
+            .iter()
+            .filter_map(|cause| match &cause.kind {
+                crate::DefineConstantsUncertaintyCauseKind::WrittenByTarget {
+                    property, ..
+                } => Some(*property),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = counts.then_some(property).into_iter().collect();
+        assert_eq!(causes, expected);
+        assert_eq!(parsed.define_constants_uncertain, counts, "{property}");
+    }
+    // A task can also set the property. MSBuild decodes escapes in its name.
+    let parsed = parse_project(
+        "<Project/>",
+        "<Project/>",
+        &[],
+        &[],
+        "<Target Name=\"Mine\"><CreateProperty Value=\"X\">\
+         <Output TaskParameter=\"Value\" PropertyName=\"Define%43onstants\" />\
+         </CreateProperty></Target>",
+    );
+    assert!(parsed.define_constants_uncertain);
+}
+
+/// A project can replace the SDK's `CoreCompile` target, and then pass any
+/// symbols it likes to the compiler. Other targets don't make a difference.
+#[test]
+fn replacing_core_compile_makes_the_symbols_uncertain() {
+    for (name, counts) in [
+        ("CoreCompile", true),
+        ("corecompile", true),
+        ("%43oreCompile", true),
+        ("BeforeCompile", false),
+    ] {
+        let target = format!("<Target Name=\"{name}\" />");
+        let parsed = parse_project("<Project/>", "<Project/>", &[], &[], &target);
+        let replaced = parsed.define_constants_uncertainties.iter().any(|cause| {
+            matches!(
+                cause.kind,
+                crate::DefineConstantsUncertaintyCauseKind::CompileReplaced { .. }
+            )
+        });
+        assert_eq!(replaced, counts, "{name}");
+        assert_eq!(parsed.define_constants_uncertain, counts, "{name}");
+    }
+}
+
 /// A project MSBuild rejects has every read withdrawn, the tracing switch's
 /// with them, and is doubted for that alone.
 #[test]

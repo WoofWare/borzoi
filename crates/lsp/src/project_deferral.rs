@@ -9,8 +9,8 @@
 //! remember for the next update.
 
 use borzoi_msbuild::{
-    CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
-    CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
+    AnyNameAdded, BuildAddedSymbols, CompileConditionReason, CompileConditionUncertainty,
+    CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
     ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
@@ -30,6 +30,31 @@ use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 /// this module exists to remove. The full list goes to `tracing` at the call
 /// site.
 const MAX_RENDERED_CAUSES: usize = 3;
+
+/// Explain why we can't tell whether the build defines a symbol, even though we
+/// know which symbols the project itself defines. The text completes a sentence
+/// that ends in "because".
+pub(crate) fn build_added_phrase(added: &BuildAddedSymbols) -> String {
+    match added.any_name() {
+        None => "borzoi doesn't work out which symbols the .NET SDK and the F# compiler task add \
+                 to the project's own"
+            .to_string(),
+        Some(AnyNameAdded::Identifier { property }) => format!(
+            "the .NET SDK names symbols after the project's {property}, and borzoi can't tell \
+             what those names will be"
+        ),
+        Some(AnyNameAdded::Written { name, file }) => {
+            format!(
+                "{} sets {name}, which can define any symbol",
+                file.display()
+            )
+        }
+        Some(AnyNameAdded::Flags) => {
+            "the project's OtherFlags may define symbols, or borzoi can't work out their value"
+                .to_string()
+        }
+    }
+}
 
 /// What we know from evaluating the project file, including uncertainties that affect
 /// name resolution.
@@ -432,10 +457,18 @@ pub enum FoldRefusal {
         file: PathBuf,
         cause: LangVersionDoubt,
     },
-    /// A Compile item's `#if` directives ask about `names`, which the project's
-    /// served defines leave undecided, so which branch the build compiles is
-    /// not known. [`deferrals`] adds why the defines are not.
-    UndecidedSymbols { file: PathBuf, names: Vec<String> },
+    /// The `#if` directives in `file` ask about `names`, and we can't tell
+    /// whether the build defines those symbols. So we don't know which branches
+    /// the compiler reads.
+    ///
+    /// `added` is present if we do know which symbols the project itself defines.
+    /// It explains why the build may still define the ones in `names`. If it is
+    /// absent, [`deferrals`] explains why we don't know the project's symbols.
+    UndecidedSymbols {
+        file: PathBuf,
+        names: Vec<String>,
+        added: Option<BuildAddedSymbols>,
+    },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
     UnexpectedParseRoot { file: PathBuf },
@@ -467,11 +500,17 @@ impl FoldRefusal {
                 file.display(),
                 lang_version_doubt_phrase(cause)
             )),
-            FoldRefusal::UndecidedSymbols { file, names } => Some(format!(
-                "{}'s `#if` directives read {}, which the build may define or not",
-                file.display(),
-                names.join(", ")
-            )),
+            FoldRefusal::UndecidedSymbols { file, names, added } => {
+                let why = added
+                    .as_ref()
+                    .map(|added| format!(", because {}", build_added_phrase(added)));
+                Some(format!(
+                    "{}'s `#if` directives read {}, which the build may define or not{}",
+                    file.display(),
+                    names.join(", "),
+                    why.unwrap_or_default(),
+                ))
+            }
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
                 "the Compile item {} parsed to something borzoi didn't expect (a bug)",
                 file.display()
@@ -1227,6 +1266,15 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
              `DefineConstants` in a build step I don't run"
                 .to_string()
         }
+        DefineConstantsUncertaintyCauseKind::WrittenByTarget { property, file } => format!(
+            "a target in {} sets `{property}` during the build, and I don't run targets",
+            file.display()
+        ),
+        DefineConstantsUncertaintyCauseKind::CompileReplaced { file } => format!(
+            "{} replaces the SDK's `CoreCompile` target, so I can't tell which symbols the \
+             compiler receives",
+            file.display()
+        ),
     };
     with_origin(
         format!("the `#if` symbols may be wrong: {why}"),
