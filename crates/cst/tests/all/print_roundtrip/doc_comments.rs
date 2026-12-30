@@ -805,15 +805,19 @@ fn checked(source: &str) -> Checked {
         source_file("Prelude", &prelude),
         source_file("Documented", source),
     ];
-    checked_project(&files.each_ref().map(|file| file.path()))
+    let answer = answer(&files.each_ref().map(|file| file.path()));
+    assert_eq!(answer.batch_error, None);
+    whole_answer(answer, files.len())
 }
 
-/// Checks a project. Returns the uses in its last file, and the diagnostics of the whole project.
-fn checked_project(files: &[&Path]) -> Checked {
+fn answer(files: &[&Path]) -> Response {
     let response = fcs_xml_docs(files, &DefaultVersion::LANGUAGE.to_string());
-    let mut response: Response = serde_json::from_str(&response).expect("a response");
-    assert_eq!(response.batch_error, None);
-    assert_eq!(response.files.len(), files.len());
+    serde_json::from_str(&response).expect("a response")
+}
+
+/// The uses in the last of `count` files, and the diagnostics of the whole project.
+fn whole_answer(mut response: Response, count: usize) -> Checked {
+    assert_eq!(response.files.len(), count);
     let mut file = response.files.pop().expect("a file");
     for other in response.files {
         file.diagnostics.extend(other.diagnostics);
@@ -893,21 +897,28 @@ fn documents_its_symbols<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Res
     Ok(declarations.len())
 }
 
-/// The symbols that `source` defines, in the order of the text, with the documentation that F# gives
-/// to each. The documentation is empty if F# gives none. Returns `None` if `source` doesn't type-check on its own.
-pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
+/// The names of the symbols that a text defines, in the order of the text, with the documentation
+/// that F# gives to each. The documentation is empty if F# gives none.
+pub type Documentation = Vec<(String, Vec<String>)>;
+
+/// The documentation of `source`, or why F# can't say.
+pub fn documentation(source: &str) -> Result<Documentation, &'static str> {
     // A file with no `module` of its own defines one named after the file.
     let directory = tempfile::tempdir().expect("a temporary directory");
     let path = directory.path().join("Documented.fs");
     std::fs::write(&path, source).expect("write source");
-    let answer = checked_project(&[&path]);
-    if answer.diagnostics.iter().any(|d| d.severity == "Error") {
-        return None;
+    let answer = answer(&[&path]);
+    if let Some(why) = &answer.batch_error {
+        // The oracle refuses any text such as `#123` at the end of a line, even in a comment.
+        assert!(why.contains("may hold a line directive"), "{why}");
+        return Err("it may have a line directive");
     }
-    let mut found: Vec<_> = answer
-        .uses
-        .into_iter()
-        .filter(|u| u.is_from_definition)
+    let answer = whole_answer(answer, 1);
+    if answer.diagnostics.iter().any(|d| d.severity == "Error") {
+        return Err("it doesn't type-check on its own");
+    }
+    let definitions = answer.uses.into_iter().filter(|u| u.is_from_definition);
+    let mut found: Vec<_> = definitions
         .map(|u| {
             // The two layouts have it on different lines, so F# names it differently.
             let name = match u.is_generated() {
@@ -918,24 +929,8 @@ pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
         })
         .collect();
     found.sort();
-    Some(
-        found
-            .into_iter()
-            .map(|(_, name, lines)| (name, lines))
-            .collect(),
-    )
-}
-
-/// Whether F# gives the same documentation to the symbols that two texts define. Returns `None` if
-/// `source` doesn't type-check on its own.
-pub fn documents_alike(source: &str, printed: &str) -> Option<Result<(), String>> {
-    let wanted = documentation(source)?;
-    Some(match documentation(printed) {
-        Some(found) if found == wanted => Ok(()),
-        found => Err(format!(
-            "F# gives the documentation {found:?}, not {wanted:?}"
-        )),
-    })
+    let found = found.into_iter().map(|(_, name, lines)| (name, lines));
+    Ok(found.collect())
 }
 
 fn choices() -> impl Strategy<Value = Vec<u16>> {
@@ -1072,13 +1067,14 @@ fn comments_document_every_kind_of_declaration() {
     }
 }
 
-/// The comparison notices a comment that moves to another symbol of the same name.
+/// [`documentation`] shows which of two symbols of the same name has a comment.
 #[test]
 fn a_comment_that_moves_is_noticed() {
     let text = |a, b| format!("module M\nmodule A =\n{a}  let x = 1\nmodule B =\n{b}  let x = 1\n");
     let (first, second) = (text("  /// on x\n", ""), text("", "  /// on x\n"));
-    assert_eq!(documents_alike(&first, &first), Some(Ok(())));
-    assert!(matches!(documents_alike(&first, &second), Some(Err(_))));
+    let (first, second) = (documentation(&first), documentation(&second));
+    assert!(first.is_ok() && second.is_ok());
+    assert_ne!(first, second);
 }
 
 /// F# reports some errors without saying where they are. [`checked`] has to include those.

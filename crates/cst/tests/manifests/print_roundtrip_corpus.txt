@@ -37,7 +37,7 @@ docs/fcs-samples/FsiExe/fsimain.fs	kept=10 dropped=4 docs=1
 docs/fcs-samples/FsiExe/fsiserver.fs	kept=6 dropped=2
 docs/fcs-samples/InteractiveService/Program.fs	kept=7 dropped=0
 docs/fcs-samples/Tokenizer/Program.fs	kept=5 dropped=0
-docs/fcs-samples/UntypedTree/Program.fs	kept=9 dropped=0 docs=4
+docs/fcs-samples/UntypedTree/Program.fs	kept=9 dropped=0 docs=4 docs not compared: it doesn't type-check on its own
 docs/fcs/caches.fsx	kept=0 dropped=1
 docs/fcs/compiler.fsx	kept=10 dropped=2
 docs/fcs/corelib.fsx	kept=0 dropped=1
@@ -61,21 +61,21 @@ eng/tests/TestSplit.fsx	kept=12 dropped=6 docs=1
 setup/resources/NewFileDialog/General/File.fs	kept=0 dropped=0
 setup/resources/NewFileDialog/General/Script.fsx	kept=0 dropped=0
 setup/resources/NewFileDialog/Script/Script.fsx	kept=0 dropped=0
-src/Compiler/AbstractIL/DeltaIndexSizing.fs	kept=11 dropped=0 docs=4
-src/Compiler/AbstractIL/DeltaMetadataEncoding.fs	kept=64 dropped=0 docs=15
+src/Compiler/AbstractIL/DeltaIndexSizing.fs	kept=11 dropped=0 docs=4 docs not compared: it doesn't type-check on its own
+src/Compiler/AbstractIL/DeltaMetadataEncoding.fs	kept=64 dropped=0 docs=15 docs not compared: it doesn't type-check on its own
 src/Compiler/AbstractIL/DeltaMetadataSerializer.fs	kept=27 dropped=5 docs=3
 src/Compiler/AbstractIL/DeltaMetadataTables.fs	kept=15 dropped=6 docs=1
-src/Compiler/AbstractIL/DeltaMetadataTypes.fs	kept=34 dropped=0 docs=26
-src/Compiler/AbstractIL/DeltaTableLayout.fs	kept=11 dropped=0 docs=4
+src/Compiler/AbstractIL/DeltaMetadataTypes.fs	kept=34 dropped=0 docs=26 docs not compared: it doesn't type-check on its own
+src/Compiler/AbstractIL/DeltaTableLayout.fs	kept=11 dropped=0 docs=4 docs not compared: it doesn't type-check on its own
 src/Compiler/AbstractIL/EncMethodDebugInformation.fs	kept=36 dropped=11 docs=37
 src/Compiler/AbstractIL/EncMethodDebugInformation.fsi	signature file
 src/Compiler/AbstractIL/FSharpDeltaMetadataWriter.fs	kept=36 dropped=3 docs=7
 src/Compiler/AbstractIL/ILDeltaHandles.fs	kept=75 dropped=2 docs=37
-src/Compiler/AbstractIL/ILMetadataHeaps.fs	kept=3 dropped=0 docs=9
+src/Compiler/AbstractIL/ILMetadataHeaps.fs	kept=3 dropped=0 docs=9 docs compared
 src/Compiler/AbstractIL/IlxDeltaStreams.fs	kept=10 dropped=4 docs=3
 src/Compiler/AbstractIL/il.fs	kept=450 dropped=65 docs=14
 src/Compiler/AbstractIL/il.fsi	signature file
-src/Compiler/AbstractIL/ilascii.fs	kept=30 dropped=0 docs=11
+src/Compiler/AbstractIL/ilascii.fs	kept=30 dropped=0 docs=11 docs not compared: it doesn't type-check on its own
 src/Compiler/AbstractIL/ilascii.fsi	signature file
 src/Compiler/AbstractIL/ilbinary.fs	kept=492 dropped=14 docs=1
 src/Compiler/AbstractIL/ilbinary.fsi	signature file
@@ -119,7 +119,7 @@ src/Compiler/Checking/CheckRecordSyntaxHelpers.fs	kept=13 dropped=4 docs=2
 src/Compiler/Checking/CheckRecordSyntaxHelpers.fsi	signature file
 src/Compiler/Checking/ConstraintSolver.fs	kept=163 dropped=4 docs=55
 src/Compiler/Checking/ConstraintSolver.fsi	signature file
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs	kept=11 dropped=0 docs=1
+src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs	kept=11 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 src/Compiler/Checking/Expressions/CheckComputationExpressions.fs	kept=72 dropped=22 docs=8
 src/Compiler/Checking/Expressions/CheckComputationExpressions.fsi	signature file
 src/Compiler/Checking/Expressions/CheckComputationExpressionsCustomOps.fs	kept=10 dropped=2 docs=1
@@ -139,7 +139,7 @@ src/Compiler/Checking/NameResolution.fs	kept=252 dropped=47 docs=150 docs lost: 
 src/Compiler/Checking/NameResolution.fsi	signature file
 src/Compiler/Checking/NicePrint.fs	kept=207 dropped=10 docs=29
 src/Compiler/Checking/NicePrint.fsi	signature file
-src/Compiler/Checking/OverloadResolutionCache.fs	kept=22 dropped=0 docs=15
+src/Compiler/Checking/OverloadResolutionCache.fs	kept=22 dropped=0 docs=15 docs not compared: it doesn't type-check on its own
 src/Compiler/Checking/OverloadResolutionCache.fsi	signature file
 src/Compiler/Checking/OverloadResolutionRules.fs	kept=28 dropped=25 docs=15
 src/Compiler/Checking/OverloadResolutionRules.fsi	signature file
@@ -159,7 +159,7 @@ src/Compiler/Checking/TailCallChecks.fs	kept=21 dropped=6 docs=10
 src/Compiler/Checking/TailCallChecks.fsi	signature file
 src/Compiler/Checking/TraitConstraintScope.fs	kept=8 dropped=0
 src/Compiler/Checking/TraitConstraintScope.fsi	signature file
-src/Compiler/Checking/TypeHierarchy.fs	kept=38 dropped=0 docs=24
+src/Compiler/Checking/TypeHierarchy.fs	kept=38 dropped=0 docs=24 docs not compared: it doesn't type-check on its own
 src/Compiler/Checking/TypeHierarchy.fsi	signature file
 src/Compiler/Checking/TypeRelations.fs	kept=30 dropped=0 docs=10 docs lost: 1 on a `let` in an expression
 src/Compiler/Checking/TypeRelations.fsi	signature file
@@ -263,14 +263,14 @@ src/Compiler/Interactive/fsi.fsi	signature file
 src/Compiler/Interactive/fsihelp.fs	kept=18 dropped=5
 src/Compiler/Interactive/fsihelp.fsi	signature file
 src/Compiler/Legacy/LegacyHostedCompilerForTesting.fs	kept=18 dropped=3 docs=5
-src/Compiler/Optimize/DelegateForwarding.fs	kept=24 dropped=0 docs=8
+src/Compiler/Optimize/DelegateForwarding.fs	kept=24 dropped=0 docs=8 docs not compared: it doesn't type-check on its own
 src/Compiler/Optimize/DetupleArgs.fs	kept=71 dropped=3 docs=17
 src/Compiler/Optimize/DetupleArgs.fsi	signature file
 src/Compiler/Optimize/InnerLambdasToTopLevelFuncs.fs	kept=80 dropped=6 docs=30
 src/Compiler/Optimize/InnerLambdasToTopLevelFuncs.fsi	signature file
 src/Compiler/Optimize/LowerAsyncSeq.fs	kept=23 dropped=0
 src/Compiler/Optimize/LowerAsyncSeq.fsi	signature file
-src/Compiler/Optimize/LowerCalls.fs	kept=5 dropped=0 docs=1
+src/Compiler/Optimize/LowerCalls.fs	kept=5 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 src/Compiler/Optimize/LowerCalls.fsi	signature file
 src/Compiler/Optimize/LowerComputedCollections.fs	kept=28 dropped=13 docs=7 docs lost: 1 on a `let` in an expression
 src/Compiler/Optimize/LowerComputedCollections.fsi	signature file
@@ -352,7 +352,7 @@ src/Compiler/Symbols/FSharpDiagnostic.fs	kept=22 dropped=13
 src/Compiler/Symbols/FSharpDiagnostic.fsi	signature file
 src/Compiler/Symbols/SymbolHelpers.fs	kept=49 dropped=14 docs=5
 src/Compiler/Symbols/SymbolHelpers.fsi	signature file
-src/Compiler/Symbols/SymbolPatterns.fs	kept=39 dropped=0 docs=4
+src/Compiler/Symbols/SymbolPatterns.fs	kept=39 dropped=0 docs=4 docs not compared: it doesn't type-check on its own
 src/Compiler/Symbols/SymbolPatterns.fsi	signature file
 src/Compiler/Symbols/Symbols.fs	kept=59 dropped=27 docs=17
 src/Compiler/Symbols/Symbols.fsi	signature file
@@ -364,7 +364,7 @@ src/Compiler/SyntaxTree/LexFilter.fs	kept=34 dropped=12 docs=5
 src/Compiler/SyntaxTree/LexFilter.fsi	signature file
 src/Compiler/SyntaxTree/LexHelpers.fs	kept=45 dropped=9 docs=4
 src/Compiler/SyntaxTree/LexHelpers.fsi	signature file
-src/Compiler/SyntaxTree/LexerStore.fs	kept=36 dropped=0 docs=3
+src/Compiler/SyntaxTree/LexerStore.fs	kept=36 dropped=0 docs=3 docs not compared: it doesn't type-check on its own
 src/Compiler/SyntaxTree/LexerStore.fsi	signature file
 src/Compiler/SyntaxTree/ParseHelpers.fs	kept=66 dropped=8 docs=11
 src/Compiler/SyntaxTree/ParseHelpers.fsi	signature file
@@ -390,7 +390,7 @@ src/Compiler/TypedTree/CompilerGlobalState.fsi	signature file
 src/Compiler/TypedTree/GeneratedNames.fs	kept=21 dropped=1 docs=3
 src/Compiler/TypedTree/QuotationPickler.fs	kept=130 dropped=1 docs=2
 src/Compiler/TypedTree/QuotationPickler.fsi	signature file
-src/Compiler/TypedTree/RuntimeAsync.fs	kept=17 dropped=0 docs=1
+src/Compiler/TypedTree/RuntimeAsync.fs	kept=17 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 src/Compiler/TypedTree/RuntimeAsync.fsi	signature file
 src/Compiler/TypedTree/SynthesizedTypeMaps.fs	kept=6 dropped=1 docs=1
 src/Compiler/TypedTree/TcGlobals.fs	kept=79 dropped=3 docs=1
@@ -417,7 +417,7 @@ src/Compiler/TypedTree/TypedTreeOps.Transforms.fs	kept=105 dropped=50 docs=12 do
 src/Compiler/TypedTree/TypedTreeOps.Transforms.fsi	signature file
 src/Compiler/TypedTree/TypedTreePickle.fs	kept=394 dropped=16 docs=17
 src/Compiler/TypedTree/TypedTreePickle.fsi	signature file
-src/Compiler/TypedTree/UpdatePrettyTyparNames.fs	kept=5 dropped=0 docs=1
+src/Compiler/TypedTree/UpdatePrettyTyparNames.fs	kept=5 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 src/Compiler/TypedTree/UpdatePrettyTyparNames.fsi	signature file
 src/Compiler/TypedTree/WellKnownAttribs.fs	kept=0 dropped=12
 src/Compiler/TypedTree/WellKnownAttribs.fsi	signature file
@@ -457,7 +457,7 @@ src/Compiler/Utilities/TaggedCollections.fsi	signature file
 src/Compiler/Utilities/TypeHashing.fs	kept=56 dropped=8 docs=11
 src/Compiler/Utilities/XmlAdapters.fs	kept=3 dropped=0
 src/Compiler/Utilities/XmlAdapters.fsi	signature file
-src/Compiler/Utilities/ildiag.fs	kept=7 dropped=0 docs=1
+src/Compiler/Utilities/ildiag.fs	kept=7 dropped=0 docs=1 docs compared
 src/Compiler/Utilities/ildiag.fsi	signature file
 src/Compiler/Utilities/illib.fs	kept=142 dropped=62 docs=21
 src/Compiler/Utilities/illib.fsi	signature file
@@ -465,7 +465,7 @@ src/Compiler/Utilities/lib.fs	kept=103 dropped=15 docs=12
 src/Compiler/Utilities/lib.fsi	signature file
 src/Compiler/Utilities/range.fs	kept=89 dropped=5 docs=1
 src/Compiler/Utilities/range.fsi	signature file
-src/Compiler/Utilities/rational.fs	kept=18 dropped=0 docs=1
+src/Compiler/Utilities/rational.fs	kept=18 dropped=0 docs=1 docs compared
 src/Compiler/Utilities/rational.fsi	signature file
 src/Compiler/Utilities/sformat.fs	kept=119 dropped=11 docs=4 docs lost: 3 on a field of a union case
 src/Compiler/Utilities/sformat.fsi	signature file
@@ -473,7 +473,7 @@ src/Compiler/Utilities/sr.fs	kept=14 dropped=5
 src/Compiler/Utilities/sr.fsi	signature file
 src/Compiler/Utilities/zmap.fs	kept=25 dropped=1 docs=1
 src/Compiler/Utilities/zmap.fsi	signature file
-src/Compiler/Utilities/zset.fs	kept=23 dropped=0 docs=1
+src/Compiler/Utilities/zset.fs	kept=23 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 src/Compiler/Utilities/zset.fsi	signature file
 src/FSharp.Build/CreateFSharpManifestResourceName.fs	kept=4 dropped=1
 src/FSharp.Build/FSharpCommandLineBuilder.fs	kept=6 dropped=2
@@ -612,9 +612,9 @@ tests/FSharp.Compiler.ComponentTests/CompilerDirectives/IgnoreColon.fs	kept=4 dr
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Line.fs	kept=31 dropped=1
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/NonStringArgs.fs	kept=11 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs	kept=22 dropped=5
-tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/FscCliTests.fs	kept=8 dropped=0 docs=5
-tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/Optimize.fs	kept=6 dropped=0 docs=1
-tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/ParserErrors.fs	kept=8 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/FscCliTests.fs	kept=8 dropped=0 docs=5 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/Optimize.fs	kept=6 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/ParserErrors.fs	kept=8 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/Removed.fs	kept=19 dropped=2 docs=1
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/UncoveredOptions.fs	kept=7 dropped=1 docs=1
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/Fsc/lib/lib.fs	kept=8 dropped=1
@@ -704,7 +704,7 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize.fs	ke
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize01.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize02.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn.fs	kept=1 dropped=1
-tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_for_cmdline_warnings.fs	kept=10 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_for_cmdline_warnings.fs	kept=10 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_readonlystruct.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_with_warnaserror01.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/nowarn_with_warnaserror02.fs	kept=1 dropped=0
@@ -721,7 +721,7 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level6.fs	kep
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon.fs	kept=18 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon01.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsi/FsiCliTests.fs	kept=29 dropped=10 docs=20
-tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsi/FsiCommandLineArgsTests.fs	kept=11 dropped=0 docs=2
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsi/FsiCommandLineArgsTests.fs	kept=11 dropped=0 docs=2 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsi/Langversion.fs	kept=6 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsi/Nologo.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/CompilerService/AsyncMemoize.fs	kept=21 dropped=9
@@ -1385,8 +1385,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in04.fsx	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in05.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in05.fsx	kept=1 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ComputationExpressions/CEExtensionMethodCapture.fs	kept=13 dropped=0 docs=3
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ComputationExpressions/ComputationExpressions.fs	kept=23 dropped=0 docs=4
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ComputationExpressions/CEExtensionMethodCapture.fs	kept=13 dropped=0 docs=3 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ComputationExpressions/ComputationExpressions.fs	kept=23 dropped=0 docs=4 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/ConstantExpressions.fs	kept=27 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/bigint.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/bigint02.fs	kept=3 dropped=1
@@ -1611,7 +1611,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/PropertyGetterWithReflectedDefinition.fs	kept=11 dropped=4
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/PropertySetterWithReflectedDefinition.fs	kept=11 dropped=4
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs	kept=7 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/QuoteUtils.fs	kept=9 dropped=0 docs=3
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/QuoteUtils.fs	kept=9 dropped=0 docs=3 docs compared
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/ReferenceToImplicitField.fs	kept=5 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/SByte.fs	kept=7 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Sequential.fs	kept=9 dropped=1
@@ -2020,8 +2020,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/WellFormedn
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/WellFormednessChecking/E_NonAbstractClassNotImplAllInheritedAbstractSlots01.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/WellFormednessChecking/E_Override_with_Incorrect_Type01.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/WellFormednessChecking/WellFormednessChecking.fs	kept=10 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/ByteStrings.fs	kept=13 dropped=0 docs=3
-tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/CharByteLiterals.fs	kept=9 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/ByteStrings.fs	kept=13 dropped=0 docs=3 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/CharByteLiterals.fs	kept=9 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/Comments.fs	kept=3 dropped=23
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/ConditionalCompilation.fs	kept=3 dropped=13
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/Directives.fs	kept=9 dropped=3
@@ -2033,7 +2033,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/LineDirectives.
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/NumericLiterals.fs	kept=3 dropped=21
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/PreprocessorElif.fs	kept=12 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/ShiftGenerics.fs	kept=3 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/Strings.fs	kept=9 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/Strings.fs	kept=9 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/StringsAndCharacters.fs	kept=5 dropped=24
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/SymbolicKeywords.fs	kept=3 dropped=6
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalAnalysis/SymbolicOperators.fs	kept=4 dropped=6
@@ -2050,7 +2050,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExcepti
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/RelaxWhitespace2.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/Members/CheckEntityDefnEdgeCases.fs	kept=7 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/MultiTargeting.fs	kept=6 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/AbstractMembers/AbstractMembers.fs	kept=27 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/AbstractMembers/AbstractMembers.fs	kept=27 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/AbstractMembers/CallToVirtualMember01.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/AbstractMembers/CallToVirtualMember02.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/AbstractMembers/CallToVirtualMember03.fs	kept=0 dropped=1
@@ -2294,7 +2294,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/T
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/intrinsic/typeext_int003.fs	kept=8 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/intrinsic/typeext_int004.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/intrinsic/typeext_int005.fs	kept=5 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/optional/Optional.fs	kept=20 dropped=0 docs=18
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/optional/Optional.fs	kept=20 dropped=0 docs=18 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeKindInference/TypeKindInference.fs	kept=21 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeKindInference/infer_class001.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeKindInference/infer_class001e.fs	kept=0 dropped=2
@@ -2552,9 +2552,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Spreads/SpreadInlineLib.fs	kept
 tests/FSharp.Compiler.ComponentTests/Conformance/Stress/StressTests.fs	kept=11 dropped=5 docs=7
 tests/FSharp.Compiler.ComponentTests/Conformance/Tiebreakers/TiebreakerTests.fs	kept=102 dropped=14 docs=4
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/ClassTests.fs	kept=39 dropped=5 docs=36
-tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/CycleTests.fs	kept=28 dropped=0 docs=25
+tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/CycleTests.fs	kept=28 dropped=0 docs=25 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/DelegateTests.fs	kept=25 dropped=1 docs=22
-tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/InterfaceTests.fs	kept=28 dropped=0 docs=25
+tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/InterfaceTests.fs	kept=28 dropped=0 docs=25 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases.fs	kept=28 dropped=2 docs=2
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Class_NG_MethodParam.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Class_NG_NormalClass.fs	kept=3 dropped=0
@@ -2576,10 +2576,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/St
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Struct_NG_NormalStruct.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Struct_NG_TurnToClass.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Struct_NG_WidenAccess.fs	kept=4 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NestedTests.fs	kept=28 dropped=0 docs=25
+tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NestedTests.fs	kept=28 dropped=0 docs=25 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/StructTests.fs	kept=35 dropped=6 docs=32
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingHelpers.fs	kept=9 dropped=1 docs=1
-tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingHelpersTests.fs	kept=8 dropped=0 docs=5
+tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingHelpersTests.fs	kept=8 dropped=0 docs=5 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingTests.fs	kept=18 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/AnonymousRecords.fs	kept=55 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/BigRecord01.fs	kept=4 dropped=0
@@ -2840,13 +2840,13 @@ tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/WithOOP/StaticsO
 tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/WithOOP/WithOOP.fs	kept=12 dropped=0
 tests/FSharp.Compiler.ComponentTests/ConstraintSolver/MemberConstraints.fs	kept=19 dropped=0
 tests/FSharp.Compiler.ComponentTests/ConstraintSolver/ObjInference.fs	kept=10 dropped=7
-tests/FSharp.Compiler.ComponentTests/ConstraintSolver/PrimitiveConstraints.fs	kept=7 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/ConstraintSolver/PrimitiveConstraints.fs	kept=7 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/ConstraintSolver/TaskCETypeInference.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/ConstraintSolver/neg_invalid_constructor.fs	kept=0 dropped=1
-tests/FSharp.Compiler.ComponentTests/Debugger/CEDebugPoints.fs	kept=12 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/Debugger/CEDebugPoints.fs	kept=12 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Debugger/DebuggerTestHelpers.fs	kept=4 dropped=0
-tests/FSharp.Compiler.ComponentTests/Debugger/ForArrowDebugPoints.fs	kept=12 dropped=0 docs=1
-tests/FSharp.Compiler.ComponentTests/Debugger/MatchEndSequencePoint.fs	kept=10 dropped=0 docs=2
+tests/FSharp.Compiler.ComponentTests/Debugger/ForArrowDebugPoints.fs	kept=12 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/Debugger/MatchEndSequencePoint.fs	kept=10 dropped=0 docs=2 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Debugger/PortablePdbs.fs	kept=8 dropped=0
 tests/FSharp.Compiler.ComponentTests/Diagnostics/General.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Diagnostics/NONTERM.fs	kept=3 dropped=37 docs=1
@@ -3075,19 +3075,19 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/InlineIfLambdaEtaFloat.fs	kept=9 
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/AugmentationClosureNesting.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/EmptyStringPattern.fs	kept=8 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/FSharpDelegateBetaReduction.fs	kept=4 dropped=4
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/InlineIfLambdaClosureForms.fs	kept=20 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/InlineIfLambdaClosureForms.fs	kept=20 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Inlining.fs	kept=20 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Match01.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Match02.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_RealsigAugmentationClosure.fs	kept=6 dropped=1 docs=4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_RecursiveInlineMemberDependencies.fs	kept=13 dropped=1
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_Specialize_ConstraintVerification.fs	kept=13 dropped=0 docs=3
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_Specialize_ConstraintVerification.fs	kept=13 dropped=0 docs=3 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_CapturedEnv.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_Generic.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_Point2D.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_StructuralAssertions.fs	kept=21 dropped=1 docs=1
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_RealsigPrivate.fs	kept=11 dropped=0 docs=7
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_RealsigPrivate.fs	kept=11 dropped=0 docs=7 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/StackGuardInlineIfLambda.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/StructUnion01.fs	kept=9 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping.fs	kept=10 dropped=0
@@ -3208,7 +3208,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/SerializableAttribute/Serializabl
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SerializableAttribute/ToplevelModule.fs	kept=8 dropped=2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SerializableAttribute/ToplevelNamespace.fs	kept=10 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SkipLocalsInit.fs	kept=8 dropped=0
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/AnonymousRecordExpressionSpreads.fs	kept=15 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/AnonymousRecordExpressionSpreads.fs	kept=15 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_CoercionsApplied.fs	kept=1 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_ExplicitShadowsSpread.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_ExtraFieldsAreIgnored.fs	kept=0 dropped=2
@@ -3230,8 +3230,8 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_NoOver
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsSpread.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_Structness.fs	kept=4 dropped=10
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/NominalRecordExpressionSpreads.fs	kept=16 dropped=0 docs=1
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/RecordTypeSpreads.fs	kept=14 dropped=0 docs=1
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/NominalRecordExpressionSpreads.fs	kept=16 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/RecordTypeSpreads.fs	kept=14 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_AttributesAreShadowed.fs	kept=1 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_ExplicitShadowsSpread.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_NoOverlap_Explicit_Spread.fs	kept=1 dropped=1
@@ -3275,7 +3275,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/AttributesOnPropertyGet
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/AttributesOnPropertySetter.fs	kept=2 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/BaseType.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/ClassArity01.fs	kept=3 dropped=2
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/CodeGenHelper.fs	kept=24 dropped=0 docs=22
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/CodeGenHelper.fs	kept=24 dropped=0 docs=22 docs compared
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Delegates01.fs	kept=3 dropped=5
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/DerivedType.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/DiscUnionCodeGen1.fs	kept=5 dropped=1
@@ -3368,7 +3368,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/operators/Operators.fs	kept=4 dro
 tests/FSharp.Compiler.ComponentTests/EmittedIL/operators/decimal_comparison.fs	kept=0 dropped=8
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/AbbreviationTests.fs	kept=13 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/AccessOfTypeAbbreviationTests.fs	kept=10 dropped=0
-tests/FSharp.Compiler.ComponentTests/ErrorMessages/ActivePatternArgCountMismatchTest.fs	kept=103 dropped=0 docs=2
+tests/FSharp.Compiler.ComponentTests/ErrorMessages/ActivePatternArgCountMismatchTest.fs	kept=103 dropped=0 docs=2 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/AssignmentErrorTests.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/AssignmentToParameterErrorTests.fs	kept=10 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/ClassesTests.fs	kept=41 dropped=0
@@ -3426,7 +3426,7 @@ tests/FSharp.Compiler.ComponentTests/Globalization/HexCharEncode.fs	kept=7 dropp
 tests/FSharp.Compiler.ComponentTests/Globalization/Hindi.fs	kept=8 dropped=5
 tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/Globalization/RightToLeft.fs	kept=3 dropped=0
-tests/FSharp.Compiler.ComponentTests/Globalization/Surrogates.fs	kept=6 dropped=0 docs=2
+tests/FSharp.Compiler.ComponentTests/Globalization/Surrogates.fs	kept=6 dropped=0 docs=2 docs compared
 tests/FSharp.Compiler.ComponentTests/Globalization/Tamil.fs	kept=4 dropped=0
 tests/FSharp.Compiler.ComponentTests/Globalization/Tibetan.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/Globalization/TurkishI.fs	kept=7 dropped=0
@@ -3537,7 +3537,7 @@ tests/FSharp.Compiler.ComponentTests/Language/Nullness/signatures.fsi	signature 
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/using-nullness-syntax-positive.fs	kept=65 dropped=40
 tests/FSharp.Compiler.ComponentTests/Language/ObsoleteAttributeCheckingTests.fs	kept=81 dropped=0
 tests/FSharp.Compiler.ComponentTests/Language/PrintfFormatTests.fs	kept=6 dropped=0
-tests/FSharp.Compiler.ComponentTests/Language/RecordSpreadsTests.fs	kept=131 dropped=0 docs=28
+tests/FSharp.Compiler.ComponentTests/Language/RecordSpreadsTests.fs	kept=131 dropped=0 docs=28 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.ComponentTests/Language/RegressionTests.fs	kept=22 dropped=1
 tests/FSharp.Compiler.ComponentTests/Language/RequireNamedArgumentsTests.fs	kept=40 dropped=1 docs=1
 tests/FSharp.Compiler.ComponentTests/Language/ReraiseInComputationExpressionsTests.fs	kept=38 dropped=1 docs=9
@@ -4341,7 +4341,7 @@ tests/FSharp.Compiler.Service.Tests/Completion/CompletionTests.UnitsOfMeasure.fs
 tests/FSharp.Compiler.Service.Tests/CompletionTests.fs	kept=103 dropped=10
 tests/FSharp.Compiler.Service.Tests/ConsoleOnlyOptionsTests.fs	kept=8 dropped=1
 tests/FSharp.Compiler.Service.Tests/ConstraintSolverTests.fs	kept=19 dropped=1
-tests/FSharp.Compiler.Service.Tests/DeltaMetadata/CodedIndexTests.fs	kept=29 dropped=0 docs=6
+tests/FSharp.Compiler.Service.Tests/DeltaMetadata/CodedIndexTests.fs	kept=29 dropped=0 docs=6 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.Service.Tests/DeltaMetadata/FSharpDeltaMetadataWriterTests.fs	kept=139 dropped=38 docs=5
 tests/FSharp.Compiler.Service.Tests/DeltaMetadata/MetadataDeltaTestHelpers.fs	kept=60 dropped=24 docs=3
 tests/FSharp.Compiler.Service.Tests/DeltaMetadata/SrmReaderParityTests.fs	kept=17 dropped=7 docs=4
@@ -4379,7 +4379,7 @@ tests/FSharp.Compiler.Service.Tests/ManglingNameOfProvidedTypes.fs	kept=12 dropp
 tests/FSharp.Compiler.Service.Tests/ModuleReaderCancellationTests.fs	kept=46 dropped=5 docs=2
 tests/FSharp.Compiler.Service.Tests/ModuleReaderNamespaceTests.fs	kept=43 dropped=11 docs=7
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs	kept=105 dropped=8 docs=1
-tests/FSharp.Compiler.Service.Tests/OpenDeclarationInsertionTests.fs	kept=21 dropped=0 docs=1
+tests/FSharp.Compiler.Service.Tests/OpenDeclarationInsertionTests.fs	kept=21 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.Service.Tests/OverloadCacheTests.fs	kept=15 dropped=3
 tests/FSharp.Compiler.Service.Tests/ParameterInfo/ParameterInfoTests.Attributes.fs	kept=5 dropped=0
 tests/FSharp.Compiler.Service.Tests/ParameterInfo/ParameterInfoTests.ByrefSpans.fs	kept=4 dropped=1
@@ -4422,7 +4422,7 @@ tests/FSharp.Compiler.Service.Tests/ProjectAnalysisTests.fs	kept=624 dropped=19
 tests/FSharp.Compiler.Service.Tests/QuickParseTests.fs	kept=5 dropped=6
 tests/FSharp.Compiler.Service.Tests/RangeTests.fs	kept=9 dropped=0
 tests/FSharp.Compiler.Service.Tests/RecordConstructorTests.fs	kept=8 dropped=1
-tests/FSharp.Compiler.Service.Tests/ScriptOptionsTests.fs	kept=11 dropped=0 docs=2
+tests/FSharp.Compiler.Service.Tests/ScriptOptionsTests.fs	kept=11 dropped=0 docs=2 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.Service.Tests/ServiceUntypedParseTests.fs	kept=114 dropped=9
 tests/FSharp.Compiler.Service.Tests/SourceTextTests.fs	kept=9 dropped=0
 tests/FSharp.Compiler.Service.Tests/StructureTests.fs	kept=48 dropped=2
@@ -4453,11 +4453,11 @@ tests/FSharp.Compiler.Service.Tests/TooltipTests.fs	kept=80 dropped=8
 tests/FSharp.Compiler.Service.Tests/TreeVisitorTests.fs	kept=4 dropped=13
 tests/FSharp.Compiler.Service.Tests/TypeChecker/Obsolete.fs	kept=13 dropped=0
 tests/FSharp.Compiler.Service.Tests/TypeChecker/TypeCheckerRecoveryTests.fs	kept=27 dropped=1
-tests/FSharp.Compiler.Service.Tests/UnlinkedEntityTests.fs	kept=4 dropped=0 docs=1
+tests/FSharp.Compiler.Service.Tests/UnlinkedEntityTests.fs	kept=4 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.Service.Tests/VisualStudioVersusConsoleContextTests.fs	kept=5 dropped=0
 tests/FSharp.Compiler.Service.Tests/WarnScopeTests.fs	kept=17 dropped=10
 tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs	kept=53 dropped=4 docs=1
-tests/FSharp.Compiler.Service.Tests/XmlDocTests - Units of Measure.fs	kept=8 dropped=0 docs=1
+tests/FSharp.Compiler.Service.Tests/XmlDocTests - Units of Measure.fs	kept=8 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/FSharp.Compiler.Service.Tests/XmlDocTests.fs	kept=61 dropped=57
 tests/FSharp.Core.UnitTests/FSharp.Core/ComparersRegression.fs	kept=317 dropped=48
 tests/FSharp.Core.UnitTests/FSharp.Core/CreateComparersRegression.fsx	kept=1 dropped=1
@@ -4539,7 +4539,7 @@ tests/FSharp.Test.Utilities/ILChecker.fs	kept=16 dropped=5 docs=1
 tests/FSharp.Test.Utilities/ILVerifierModule.fs	kept=9 dropped=4
 tests/FSharp.Test.Utilities/ProjectGeneration.fs	kept=70 dropped=28 docs=6
 tests/FSharp.Test.Utilities/ReflectionHelper.fs	kept=4 dropped=7 docs=2
-tests/FSharp.Test.Utilities/RichTextHelpers.fs	kept=5 dropped=0 docs=3
+tests/FSharp.Test.Utilities/RichTextHelpers.fs	kept=5 dropped=0 docs=3 docs not compared: it doesn't type-check on its own
 tests/FSharp.Test.Utilities/ScriptHelpers.fs	kept=12 dropped=1
 tests/FSharp.Test.Utilities/SurfaceArea.fs	kept=7 dropped=2
 tests/FSharp.Test.Utilities/TestConsole.fs	kept=9 dropped=5 docs=1
@@ -4617,7 +4617,7 @@ tests/fsharp/Compiler/Conformance/BasicGrammarElements/IntegerConstants.fs	kept=
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs	kept=45 dropped=0
 tests/fsharp/Compiler/Conformance/ExtensionConstraints/ReturnTypeOverloadExecutionTests.fs	kept=3 dropped=0
 tests/fsharp/Compiler/Language/AnonRecordTests.fs	kept=7 dropped=0
-tests/fsharp/Compiler/Language/ComparisonOptimizationTest.fs	kept=25 dropped=0 docs=1
+tests/fsharp/Compiler/Language/ComparisonOptimizationTest.fs	kept=25 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/fsharp/Compiler/Language/CompilerDirectiveTests.fs	kept=5 dropped=0
 tests/fsharp/Compiler/Language/ComputationExpressionTests.fs	kept=6 dropped=0
 tests/fsharp/Compiler/Language/CustomCollectionTests.fs	kept=11 dropped=0
@@ -4659,7 +4659,7 @@ tests/fsharp/Compiler/Libraries/Core/Operators/StringTests.fs	kept=11 dropped=8
 tests/fsharp/Compiler/Libraries/Core/Reflection/PreComputedTupleConstructorTests.fs	kept=3 dropped=0
 tests/fsharp/Compiler/Libraries/Core/Reflection/SprintfTests.fs	kept=6 dropped=0
 tests/fsharp/Compiler/Libraries/Core/Unchecked/DefaultOfTests.fs	kept=10 dropped=5
-tests/fsharp/Compiler/Regressions/ForInDoMutableRegressionTest.fs	kept=4 dropped=0 docs=1
+tests/fsharp/Compiler/Regressions/ForInDoMutableRegressionTest.fs	kept=4 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/fsharp/Compiler/Regressions/IndexerRegressionTests.fs	kept=4 dropped=0
 tests/fsharp/Compiler/Regressions/NullableOptionalRegressionTests.fs	kept=6 dropped=0
 tests/fsharp/Compiler/Service/MultiProjectTests.fs	kept=19 dropped=2
@@ -4707,7 +4707,7 @@ tests/fsharp/core/control/test.fsx	kept=129 dropped=9
 tests/fsharp/core/controlChamenos/test.fsx	kept=22 dropped=0
 tests/fsharp/core/controlMailbox/test.fsx	kept=32 dropped=1
 tests/fsharp/core/controlStackOverflow/test.fsx	kept=18 dropped=1
-tests/fsharp/core/controlWebExt/test.fsx	kept=26 dropped=0 docs=1
+tests/fsharp/core/controlWebExt/test.fsx	kept=26 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/fsharp/core/controlWpf/test.fsx	kept=11 dropped=4
 tests/fsharp/core/csext/test.fsx	kept=42 dropped=10
 tests/fsharp/core/enum/test.fsx	kept=9 dropped=2
@@ -5178,7 +5178,7 @@ tests/fsharp/typecheck/sigs/neg100.fs	kept=5 dropped=1
 tests/fsharp/typecheck/sigs/neg100.fsi	signature file
 tests/fsharp/typecheck/sigs/neg101.fs	kept=11 dropped=3
 tests/fsharp/typecheck/sigs/neg102.fs	kept=11 dropped=1
-tests/fsharp/typecheck/sigs/neg103.fs	kept=5 dropped=0 docs=1
+tests/fsharp/typecheck/sigs/neg103.fs	kept=5 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/fsharp/typecheck/sigs/neg104.fs	parse errors
 tests/fsharp/typecheck/sigs/neg106.fs	kept=8 dropped=36
 tests/fsharp/typecheck/sigs/neg107-pre.fsx	kept=4 dropped=0
@@ -5428,7 +5428,7 @@ tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInSynModule
 tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInSynModuleDeclLetBindingTyped.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Binding/RangeOfLetKeywordShouldBePresentInSynExprLetOrUseBinding.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Binding/RangeOfLetKeywordShouldBePresentInSynModuleDeclLetBinding.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/Binding/RangeOfLetKeywordShouldBePresentInSynModuleDeclLetBindingWithAttributes.fs	kept=1 dropped=0 docs=1
+tests/service/data/SyntaxTree/Binding/RangeOfLetKeywordShouldBePresentInSynModuleDeclLetBindingWithAttributes.fs	kept=1 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/service/data/SyntaxTree/Binding/TupleReturnTypeOfBindingShouldContainStars.fs	kept=2 dropped=0
 tests/service/data/SyntaxTree/CodeComment/BlockCommentInSourceCode.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/CodeComment/BlockCommentInSourceCodeSignatureFile.fsi	signature file
@@ -5437,8 +5437,8 @@ tests/service/data/SyntaxTree/CodeComment/CommentAfterSourceCodeSignatureFile.fs
 tests/service/data/SyntaxTree/CodeComment/CommentAtEndOfFile.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/CodeComment/CommentOnSingleLine.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/CodeComment/CommentOnSingleLineSignatureFile.fsi	signature file
-tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldBeCapturedIfUsedInAnInvalidLocation.fs	kept=1 dropped=0 docs=1
-tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldNotBeCaptured.fs	kept=1 dropped=0 docs=1
+tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldBeCapturedIfUsedInAnInvalidLocation.fs	kept=1 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
+tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldNotBeCaptured.fs	kept=1 dropped=0 docs=1 docs compared
 tests/service/data/SyntaxTree/ComputationExpression/MultipleSynExprAndBangHaveRangeThatStartsAtAndAndEndsAfterExpression.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/ComputationExpression/SynExprAndBangRangeStartsAtAndAndEndsAfterExpression.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/ConditionalDirective/DirectivesInMultilineCommentAreNotReportedAsTrivia.fs	kept=1 dropped=0
@@ -5961,7 +5961,7 @@ tests/service/data/SyntaxTree/ModuleOrNamespace/Module 04.fs	parse errors
 tests/service/data/SyntaxTree/ModuleOrNamespace/Module 05.fs	parse errors
 tests/service/data/SyntaxTree/ModuleOrNamespace/Module 06.fs	parse errors
 tests/service/data/SyntaxTree/ModuleOrNamespace/Module 07.fs	parse errors
-tests/service/data/SyntaxTree/ModuleOrNamespace/ModuleShouldContainModuleKeyword.fs	kept=5 dropped=0 docs=1
+tests/service/data/SyntaxTree/ModuleOrNamespace/ModuleShouldContainModuleKeyword.fs	kept=5 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 tests/service/data/SyntaxTree/ModuleOrNamespace/MultipleDeclaredNamespacesShouldHaveARangeThatStartsAtTheNamespaceKeyword.fs	kept=0 dropped=2
 tests/service/data/SyntaxTree/ModuleOrNamespace/Namespace 01.fs	kept=2 dropped=0
 tests/service/data/SyntaxTree/ModuleOrNamespace/Namespace 02.fs	parse errors
@@ -6032,7 +6032,7 @@ tests/service/data/SyntaxTree/Nullness/RegressionListType.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Nullness/RegressionOneLinerOptionType.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Nullness/RegressionOptionType.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Nullness/RegressionOrPattern.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/Nullness/RegressionResultType.fs	kept=1 dropped=0 docs=2
+tests/service/data/SyntaxTree/Nullness/RegressionResultType.fs	kept=1 dropped=0 docs=2 docs compared
 tests/service/data/SyntaxTree/Nullness/SignatureInAbstractMember.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Nullness/StringOrNull.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Nullness/StringOrNullInFunctionArg.fs	kept=0 dropped=1
@@ -6422,7 +6422,7 @@ tests/service/data/SyntaxTree/Type/SynTypeDefnWithEnumContainsTheRangeOfTheEqual
 tests/service/data/SyntaxTree/Type/SynTypeDefnWithObjectModelDelegateContainsTheRangeOfTheEqualsSign.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Type/SynTypeDefnWithRecordContainsTheRangeOfTheWithKeyword.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Type/SynTypeDefnWithUnionContainsTheRangeOfTheEqualsSign.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/Type/SynTypeDefnWithXmlDocContainsTheRangeOfTheTypeKeyword.fs	kept=1 dropped=0 docs=1
+tests/service/data/SyntaxTree/Type/SynTypeDefnWithXmlDocContainsTheRangeOfTheTypeKeyword.fs	kept=1 dropped=0 docs=1 docs compared
 tests/service/data/SyntaxTree/Type/SynTypeFunHasRangeOfArrow.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Type/SynTypeTupleWithStruct.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Type/SynTypeTupleWithStructRecovery.fs	parse errors
@@ -6527,7 +6527,7 @@ vsintegration/src/FSharp.Editor/CodeFixes/ConvertToSingleEqualsEqualityExpressio
 vsintegration/src/FSharp.Editor/CodeFixes/DiscardUnusedValue.fs	kept=8 dropped=1
 vsintegration/src/FSharp.Editor/CodeFixes/FixIndexerAccess.fs	kept=6 dropped=1
 vsintegration/src/FSharp.Editor/CodeFixes/FixIndexerAccessLegacy.fs	kept=6 dropped=1
-vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs	kept=6 dropped=0 docs=2
+vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs	kept=6 dropped=0 docs=2 docs not compared: it doesn't type-check on its own
 vsintegration/src/FSharp.Editor/CodeFixes/ImplementInterface.fs	kept=16 dropped=1
 vsintegration/src/FSharp.Editor/CodeFixes/MakeDeclarationMutable.fs	kept=6 dropped=1
 vsintegration/src/FSharp.Editor/CodeFixes/MakeOuterBindingRecursive.fs	kept=6 dropped=1
@@ -6552,7 +6552,7 @@ vsintegration/src/FSharp.Editor/Commands/XmlDocCommandService.fs	kept=15 dropped
 vsintegration/src/FSharp.Editor/Common/AssemblyInfo.fs	kept=1 dropped=1
 vsintegration/src/FSharp.Editor/Common/CancellableTasks.fs	kept=21 dropped=35 docs=16
 vsintegration/src/FSharp.Editor/Common/CodeAnalysisExtensions.fs	kept=4 dropped=1 docs=4
-vsintegration/src/FSharp.Editor/Common/Constants.fs	kept=61 dropped=0 docs=1
+vsintegration/src/FSharp.Editor/Common/Constants.fs	kept=61 dropped=0 docs=1 docs compared
 vsintegration/src/FSharp.Editor/Common/DebugHelpers.fs	kept=27 dropped=3
 vsintegration/src/FSharp.Editor/Common/DocumentCache.fs	kept=6 dropped=1
 vsintegration/src/FSharp.Editor/Common/Error.fs	kept=1 dropped=1
@@ -6600,11 +6600,11 @@ vsintegration/src/FSharp.Editor/LanguageService/IProjectSite.fs	kept=1 dropped=2
 vsintegration/src/FSharp.Editor/LanguageService/LanguageService.fs	kept=25 dropped=7
 vsintegration/src/FSharp.Editor/LanguageService/LegacyProjectWorkspaceMap.fs	kept=14 dropped=1
 vsintegration/src/FSharp.Editor/LanguageService/MetadataAsSource.fs	kept=25 dropped=2
-vsintegration/src/FSharp.Editor/LanguageService/ProjectFiltering.fs	kept=4 dropped=0 docs=1
+vsintegration/src/FSharp.Editor/LanguageService/ProjectFiltering.fs	kept=4 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 vsintegration/src/FSharp.Editor/LanguageService/ProvideBraceCompletionAttribute.fs	kept=2 dropped=1
 vsintegration/src/FSharp.Editor/LanguageService/ProvideFSharpVersionRegistrationAttribute.fs	kept=3 dropped=1
 vsintegration/src/FSharp.Editor/LanguageService/SingleFileWorkspaceMap.fs	kept=8 dropped=2
-vsintegration/src/FSharp.Editor/LanguageService/SymbolHelpers.fs	kept=18 dropped=0 docs=1
+vsintegration/src/FSharp.Editor/LanguageService/SymbolHelpers.fs	kept=18 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 vsintegration/src/FSharp.Editor/LanguageService/Symbols.fs	kept=10 dropped=0
 vsintegration/src/FSharp.Editor/LanguageService/TextViewCreationListener.fs	kept=12 dropped=1
 vsintegration/src/FSharp.Editor/LanguageService/Tokenizer.fs	kept=46 dropped=7 docs=11
@@ -6636,9 +6636,9 @@ vsintegration/src/FSharp.LanguageService/FSharpSource.fs	kept=21 dropped=5 docs=
 vsintegration/src/FSharp.LanguageService/GotoDefinition.fs	kept=9 dropped=0
 vsintegration/src/FSharp.LanguageService/IProjectSite.fs	kept=2 dropped=2
 vsintegration/src/FSharp.LanguageService/Intellisense.fs	kept=16 dropped=4
-vsintegration/src/FSharp.LanguageService/LanguageServiceConstants.fs	kept=2 dropped=0 docs=1
+vsintegration/src/FSharp.LanguageService/LanguageServiceConstants.fs	kept=2 dropped=0 docs=1 docs compared
 vsintegration/src/FSharp.LanguageService/ProjectSitesAndFiles.fs	kept=16 dropped=3 docs=2
-vsintegration/src/FSharp.LanguageService/SourceFile.fs	kept=7 dropped=0 docs=5
+vsintegration/src/FSharp.LanguageService/SourceFile.fs	kept=7 dropped=0 docs=5 docs not compared: it doesn't type-check on its own
 vsintegration/src/FSharp.LanguageService/Vs.fs	kept=41 dropped=3 docs=27
 vsintegration/src/FSharp.LanguageService/XmlDocumentation.fs	kept=20 dropped=1 docs=7
 vsintegration/src/FSharp.ProjectSystem.FSharp/AppConfigHelper.fs	kept=31 dropped=2
@@ -6705,8 +6705,8 @@ vsintegration/tests/FSharp.Editor.Tests/FindReferencesTests.fs	kept=15 dropped=6
 vsintegration/tests/FSharp.Editor.Tests/FsxCompletionProviderTests.fs	kept=10 dropped=1
 vsintegration/tests/FSharp.Editor.Tests/GoToDefinitionServiceTests.fs	kept=15 dropped=0
 vsintegration/tests/FSharp.Editor.Tests/HelpContextServiceTests.fs	kept=9 dropped=1
-vsintegration/tests/FSharp.Editor.Tests/Helpers/AssemblyResolver.fs	kept=2 dropped=0 docs=1
-vsintegration/tests/FSharp.Editor.Tests/Helpers/ProjectOptionsBuilder.fs	kept=15 dropped=0 docs=1
+vsintegration/tests/FSharp.Editor.Tests/Helpers/AssemblyResolver.fs	kept=2 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
+vsintegration/tests/FSharp.Editor.Tests/Helpers/ProjectOptionsBuilder.fs	kept=15 dropped=0 docs=1 docs not compared: it doesn't type-check on its own
 vsintegration/tests/FSharp.Editor.Tests/Helpers/RoslynHelpers.fs	kept=17 dropped=6
 vsintegration/tests/FSharp.Editor.Tests/Hints/HintTestFramework.fs	kept=15 dropped=0
 vsintegration/tests/FSharp.Editor.Tests/Hints/InlayParameterNameHintTests.fs	kept=29 dropped=0
@@ -6731,7 +6731,7 @@ vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/Pro
 vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fsi	signature file
 vsintegration/tests/MockTypeProviders/EmptyAssembly/EmptyAssembly.fs	kept=2 dropped=1
 vsintegration/tests/Salsa/FSharpLanguageServiceTestable.fs	kept=18 dropped=1
-vsintegration/tests/Salsa/SalsaUtils.fs	kept=96 dropped=0 docs=16
+vsintegration/tests/Salsa/SalsaUtils.fs	kept=96 dropped=0 docs=16 docs not compared: it doesn't type-check on its own
 vsintegration/tests/Salsa/SalsaUtils.fsi	signature file
 vsintegration/tests/Salsa/VsMocks.fs	kept=75 dropped=22
 vsintegration/tests/Salsa/salsa.fs	kept=58 dropped=16 docs=15
@@ -6760,7 +6760,7 @@ vsintegration/tests/UnitTests/Resources/TestTypeProvider.Negative1.fsx	kept=3 dr
 vsintegration/tests/UnitTests/Resources/TestTypeProvider.Positive1.fsx	kept=9 dropped=4
 vsintegration/tests/UnitTests/TestLib.LanguageService.fs	kept=18 dropped=3
 vsintegration/tests/UnitTests/TestLib.ProjectSystem.fs	kept=26 dropped=5
-vsintegration/tests/UnitTests/TestLib.Salsa.fs	kept=35 dropped=0 docs=9
+vsintegration/tests/UnitTests/TestLib.Salsa.fs	kept=35 dropped=0 docs=9 docs not compared: it doesn't type-check on its own
 vsintegration/tests/UnitTests/TestLib.Utils.fs	kept=47 dropped=5 docs=11
 vsintegration/tests/UnitTests/Tests.Build.fs	kept=10 dropped=3
 vsintegration/tests/UnitTests/Tests.InternalCollections.fs	kept=4 dropped=3

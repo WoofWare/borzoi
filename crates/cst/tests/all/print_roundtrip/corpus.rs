@@ -40,8 +40,10 @@
 //! comments kept, and ` docs lost: N REASON` for those that weren't. A comment
 //! on a dropped declaration goes with it and isn't counted. Nor is one that F#
 //! doesn't put on anything, such as a `///` before an expression. If a file is kept
-//! whole, comments and all, and type-checks on its own, then F# must also give
-//! the same documentation to the symbols that the file and its printing define.
+//! whole, comments and all, then F# must also give the same documentation to the
+//! symbols that the file and its printing define. The line of such a file ends
+//! ` docs compared`, or ` docs not compared: REASON`: most of them don't
+//! type-check on their own.
 //!
 //! The decline census the round trip prints ranks what to model next.
 //!
@@ -65,7 +67,7 @@ use borzoi_print::version::{DefaultVersion, Version};
 use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
-use super::doc_comments::{Read, documentation, documents_alike, read};
+use super::doc_comments::{Read, documentation, read};
 use super::lower::{Decline, Tally, lower_file_lossy};
 use super::symbols::{hold_branches, read_as_checked};
 use super::{CheckFailure, FcsErrorRecord, check_printed, fcs_record_at, panic_message};
@@ -97,9 +99,10 @@ struct Docs {
     kept: usize,
     /// How many were lost, for each reason.
     lost: BTreeMap<&'static str, usize>,
-    /// Whether F# gives the symbols of the file and of its printing the same
-    /// documentation, if the file was one to compare.
-    is_checked: bool,
+    /// For a file that was kept whole, comments and all: that F# gives the same
+    /// documentation to the symbols of the file and of its printing, or why it
+    /// can't be asked.
+    compared: Option<Result<(), &'static str>>,
 }
 
 impl std::fmt::Display for Docs {
@@ -113,7 +116,11 @@ impl std::fmt::Display for Docs {
             let before = if i == 0 { " docs lost:" } else { "," };
             write!(f, "{before} {n} {why}")?;
         }
-        Ok(())
+        match self.compared {
+            None => Ok(()),
+            Some(Ok(())) => f.write_str(" docs compared"),
+            Some(Err(why)) => write!(f, " docs not compared: {why}"),
+        }
     }
 }
 
@@ -250,6 +257,7 @@ fn sweep_source(src: &str) -> Outcome {
         Err(outcome) => return outcome,
     };
     let is_whole = tally.dropped.is_empty() && docs.kept > 0 && docs.lost.is_empty();
+    let documented = is_whole.then(|| documentation(src));
     for printed in [
         print_impl_file(&tree),
         print_impl_file_with_every_break(&tree),
@@ -269,18 +277,17 @@ fn sweep_source(src: &str) -> Outcome {
                 ));
             }
         }
-        if is_whole {
-            match documents_alike(src, &printed) {
-                None => {}
-                Some(Ok(())) => docs.is_checked = true,
-                Some(Err(why)) => {
-                    return Outcome::Failed(format!(
-                        "{why}\n--- printed ---\n{printed}--- end ---"
-                    ));
-                }
+        if let Some(Ok(wanted)) = &documented {
+            let found = documentation(&printed);
+            if found.as_ref() != Ok(wanted) {
+                return Outcome::Failed(format!(
+                    "F# gives the documentation {found:?}, not {wanted:?}\n\
+                     --- printed ---\n{printed}--- end ---"
+                ));
             }
         }
     }
+    docs.compared = documented.map(|documented| documented.map(|_| ()));
     Outcome::RoundTripped {
         kept: tally.kept,
         dropped: tally.dropped,
@@ -329,7 +336,7 @@ fn round_trips(root: &Path, mut files: Vec<PathBuf>) -> RoundTrips {
                     *census.entry(why).or_default() += 1;
                 }
                 docs_total += docs.kept;
-                docs_checked += usize::from(docs.is_checked);
+                docs_checked += usize::from(docs.compared == Some(Ok(())));
                 for (why, n) in &docs.lost {
                     *docs_census.entry(why).or_default() += n;
                 }
@@ -442,12 +449,12 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         ("let x = 1 // plain\n", "", &[]),
         (
             "/// on M\nmodule M\n/// on x\n///\n///   more\nlet x = 1\n",
-            " docs=2",
+            " docs=2 docs compared",
             &[("M", &[" on M"]), ("x", &[" on x", "", "   more"])],
         ),
         (
             "module M\n/// <summary>on x</summary>\nlet x = 1\n",
-            " docs=1",
+            " docs=1 docs compared",
             &[("x", &[" <summary>on x</summary>"])],
         ),
         // Dropped declarations, with comments and without.
@@ -475,17 +482,17 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         // Every way of asking F# about a file has to define the same symbols.
         (
             "module M\n#if COMPILED\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
-            " docs=1",
+            " docs=1 docs compared",
             &[("x", &[" yes"])],
         ),
         (
             "module M\n#if EDITING\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
-            " docs=1",
+            " docs=1 docs compared",
             &[("x", &[" yes"])],
         ),
         (
             "module M\n#if INTERACTIVE\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
-            " docs=1",
+            " docs=1 docs compared",
             &[("x", &[" no"])],
         ),
         (
@@ -501,7 +508,7 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         // F#'s name for this says which line it is on, which the printing changes.
         (
             "module M\n\n\n/// on _\nlet rec _ = 1\n",
-            " docs=1",
+            " docs=1 docs compared",
             &[("_", &[" on _"])],
         ),
         (
@@ -544,14 +551,11 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         let Ok(source) = read_source(text) else {
             panic!("no tree: {text}");
         };
-        if source.docs.to_string() != *manifest {
-            wrong.push(format!(
-                "{text}  wanted {manifest:?}, found {}",
-                source.docs
-            ));
-        }
         match sweep_source(text) {
-            Outcome::RoundTripped { .. } => {}
+            Outcome::RoundTripped { docs, .. } if docs.to_string() == *manifest => {}
+            Outcome::RoundTripped { docs, .. } => {
+                wrong.push(format!("{text}  wanted {manifest:?}, found {docs}"));
+            }
             Outcome::Skipped(why) => wrong.push(format!("{text}  skipped: {why}")),
             Outcome::Failed(why) => wrong.push(format!("{text}  {why}")),
         }
@@ -567,6 +571,27 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The manifest says why F# wasn't asked to document a file.
+#[test]
+fn a_file_that_f_sharp_cannot_document_is_not_compared() {
+    for (text, manifest) in [
+        (
+            "/// See issue #123\nlet x = 1\n",
+            " docs=1 docs not compared: it may have a line directive",
+        ),
+        (
+            "/// on x\nlet x = missing\n",
+            " docs=1 docs not compared: it doesn't type-check on its own",
+        ),
+    ] {
+        match sweep_source(text) {
+            Outcome::RoundTripped { docs, .. } => assert_eq!(docs.to_string(), manifest),
+            Outcome::Skipped(why) => panic!("{text}  skipped: {why}"),
+            Outcome::Failed(why) => panic!("{text}  {why}"),
+        }
+    }
 }
 
 /// A comment inside an attribute counts too. F# parses these attributes, though

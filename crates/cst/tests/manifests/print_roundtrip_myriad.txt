@@ -1,22 +1,22 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
-ConsumePlugin/Generated.fs	kept=2 dropped=0 docs=6
+ConsumePlugin/Generated.fs	kept=2 dropped=0 docs=6 docs not compared: it doesn't type-check on its own
 ConsumePlugin/Generated2SwaggerGitea.fs	kept=497 dropped=0 docs=662 docs lost: 330 on a type extension (F# ignores it)
 ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=12 dropped=0 docs=12 docs lost: 8 on a `let` in an expression, 4 on a type extension (F# ignores it)
 ConsumePlugin/GeneratedArgs.fs	kept=117 dropped=0 docs=66 docs lost: 44 on a `let` in an expression, 15 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedCapturingMock.fs	kept=50 dropped=0 docs=55
-ConsumePlugin/GeneratedCapturingMockNoAttributes.fs	kept=30 dropped=0 docs=39
-ConsumePlugin/GeneratedCatamorphism.fs	kept=8 dropped=0 docs=14
-ConsumePlugin/GeneratedCatamorphismNoAttribute.fs	kept=7 dropped=0 docs=14
-ConsumePlugin/GeneratedFileSystem.fs	kept=12 dropped=0 docs=17
+ConsumePlugin/GeneratedCapturingMock.fs	kept=50 dropped=0 docs=55 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedCapturingMockNoAttributes.fs	kept=30 dropped=0 docs=39 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedCatamorphism.fs	kept=8 dropped=0 docs=14 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedCatamorphismNoAttribute.fs	kept=7 dropped=0 docs=14 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedFileSystem.fs	kept=12 dropped=0 docs=17 docs not compared: it doesn't type-check on its own
 ConsumePlugin/GeneratedJson.fs	kept=9 dropped=0 docs=14 docs lost: 3 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedMock.fs	kept=33 dropped=0 docs=27
-ConsumePlugin/GeneratedMockNoAttributes.fs	kept=16 dropped=0 docs=17
+ConsumePlugin/GeneratedMock.fs	kept=33 dropped=0 docs=27 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedMockNoAttributes.fs	kept=16 dropped=0 docs=17 docs not compared: it doesn't type-check on its own
 ConsumePlugin/GeneratedPureGymDto.fs	kept=17 dropped=0 docs=30 docs lost: 2 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0 docs=6
-ConsumePlugin/GeneratedRestClient.fs	kept=120 dropped=0 docs=30
+ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0 docs=6 docs not compared: it doesn't type-check on its own
+ConsumePlugin/GeneratedRestClient.fs	kept=120 dropped=0 docs=30 docs not compared: it doesn't type-check on its own
 ConsumePlugin/GeneratedSerde.fs	kept=40 dropped=0 docs=32 docs lost: 16 on a type extension (F# ignores it)
-ConsumePlugin/GeneratedSwaggerGitea.fs	kept=167 dropped=0 docs=467
+ConsumePlugin/GeneratedSwaggerGitea.fs	kept=167 dropped=0 docs=467 docs not compared: it doesn't type-check on its own
 ConsumePlugin/GeneratedVault.fs	kept=24 dropped=0 docs=12 docs lost: 1 on a type extension (F# ignores it)
-ConsumePlugin/ListCata.fs	kept=12 dropped=0 docs=14
+ConsumePlugin/ListCata.fs	kept=12 dropped=0 docs=14 docs not compared: it doesn't type-check on its own
