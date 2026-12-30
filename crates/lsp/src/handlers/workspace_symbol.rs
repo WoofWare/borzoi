@@ -2,6 +2,13 @@
 //! file can make the whole project's symbols searchable. If we can't analyse a
 //! project, we can still search the individual open buffers.
 //!
+//! In that case, an open file from another directory may belong to the project, and we
+//! don't know which `#if` branches the project compiles. For example, the project
+//! might define `FOO` and link to `../shared/Lib.fs`. We leave out such a file if it
+//! reads any `#if` symbol except `COMPILED`. This also leaves out some files that have
+//! nothing to do with the project. We still search every open script, and read it as a
+//! standalone script.
+//!
 //! Match a substring of the name without regard to case. An empty query matches every
 //! name.
 
@@ -26,6 +33,8 @@ struct OpenSource {
     uri: Uri,
     path: Option<PathBuf>,
     text: Arc<str>,
+    /// Do we know that the file's own project compiles it?
+    in_own_project: bool,
 }
 
 /// Return a flat list of matching symbols. An empty list clears the previous results.
@@ -57,6 +66,7 @@ pub fn handle_watched(
             uri: uri.clone(),
             path: uri.to_file_path().ok(),
             text: Arc::clone(text),
+            in_own_project: false,
         })
         .collect();
     open_sources.sort_by(|a, b| a.uri.as_str().cmp(b.uri.as_str()));
@@ -67,11 +77,15 @@ pub fn handle_watched(
     // This is a cost optimisation; the symbol-identity dedup below is what keeps
     // the *results* correct.
     let mut projects: Vec<PathBuf> = Vec::new();
-    for src in &open_sources {
+    for src in &mut open_sources {
         // Each ownership walk may evaluate a project: a unit of its own.
         watch.check()?;
-        if let Some(path) = &src.path
-            && let Some(project) = state.workspace.owning_project_watched(path, watch)?
+        let Some(path) = &src.path else {
+            continue;
+        };
+        let (project, compiles_file) = state.workspace.owner_watched(path, watch)?;
+        src.in_own_project = compiles_file;
+        if let Some(project) = project
             && !projects
                 .iter()
                 .any(|p| paths_equal(&lexically_normalize(p), &lexically_normalize(&project)))
@@ -95,6 +109,8 @@ pub fn handle_watched(
     // defines, which can activate an `#if` branch no project compiles and emit a
     // phantom symbol `seen` won't catch (different range).
     let mut covered: Vec<PathBuf> = Vec::new();
+    // Is there a project with files that we didn't read as part of the project?
+    let mut project_has_unread_files = false;
 
     // 1. Whole-project symbols for every project we can fold.
     for project in &projects {
@@ -113,7 +129,10 @@ pub fn handle_watched(
             } = &mut *state;
             match semantic.parses_for_project_watched(project, workspace, docs, watch)? {
                 Some(p) => p.clone(),
-                None => continue,
+                None => {
+                    project_has_unread_files = true;
+                    continue;
+                }
             }
         };
         for i in 0..parses.len() {
@@ -128,6 +147,7 @@ pub fn handle_watched(
             // (Stage 1 keeps signature slots inert). Leave it *uncovered* so
             // the single-file fallback below serves an open `.fsi` buffer.
             let Some(outline) = parses.sources()[i].outline(&parses.files()[i].recovery) else {
+                project_has_unread_files = true;
                 continue;
             };
             if let Some(uri) = crate::handlers::preferred_uri(&path, &state.docs) {
@@ -152,6 +172,19 @@ pub fn handle_watched(
         let Some(source) = state.parse_buffer(&src.uri, &src.text, FileKind::Impl) else {
             continue;
         };
+        // The file may belong to a project that we couldn't read as a whole. See the
+        // module documentation.
+        let may_be_linked = project_has_unread_files
+            && src.path.is_some()
+            && !src.in_own_project
+            && path_extension(&src.uri).as_deref() != Some("fsx");
+        let reads_only_compiled = source.parse().is_some_and(|parse| {
+            let mut queried = parse.preprocessor.queried_symbols.iter();
+            queried.all(|name| name == "COMPILED")
+        });
+        if may_be_linked && !reads_only_compiled {
+            continue;
+        }
         let Some(outline) = source.outline(&SyntaxRecovery::without_inference()) else {
             continue;
         };
