@@ -123,33 +123,56 @@ shown as it is.
 
 ## In a build
 
-A project that commits its generated files needs nothing more: they are `Compile` items as any
-other file is. One that does not commit them, or would have them brought up to date as it is
-built, may import `WoofWare.Doggerel.targets`, which is in `crates/generator/command/msbuild`,
-and set the property `DoggerelCommand` to the path of `doggerel`. Each generated file is a
-`Compile` item still, which the project lists.
+Every generated file must be listed in the project as a `Compile` item, like any other source
+file. If you commit the generated files, that is all a build needs.
 
-- **It runs the command before the compiler, and does nothing else.** The command is given the
-  project's manifest, and no property, item or symbol of the project; so a file is the same
-  whether the build made it or a person did.
-- **What the command says is wrong is an error of the build**, and the compiler is not run. It
-  is an error by its first line, where it has several: the others are in the log. A command
-  that cannot be run is an error that names it. Where the project's path has a `:` in it,
-  MSBuild may not take what the command says for an error: the build fails all the same, by an
-  error that says only that the command did, and the rest is in the log.
-- **It runs for each framework that is built**, perhaps at once, and in each build. A run that
-  finds all as it is to be touches nothing, and so nothing is compiled again. (Where two first
-  write a file at once, the next build may compile some frameworks again.)
-- **`DoggerelCommand` is a path**, relative to the project's directory. A name alone is a
-  file there, and is not looked for on `PATH`. What is there is taken to be
-  `doggerel`: an empty file is refused, and nothing is claimed of one that is damaged in
-  another way.
-- **An editor's build runs it too**, that asks what the compiler would be told and does not run
-  it. So a clean checkout has its files once an editor has opened the project. If the command
-  refuses, the editor is not told what the compiler would be, until that is mended.
-- `dotnet build -t:DoggerelCheck` runs the command of a project once, with `--check`. A project
-  of several frameworks has none there, unless one is given with `-f`.
-- MSBuild runs no command, and so not this one, where `TMPDIR` has a space or another character
-  of a shell's in it.
-- Two builds started together both generate. The SDK's own targets may fail when two builds of
-  one framework of one project are, with this step and without.
+The NuGet package `WoofWare.Doggerel` (built from `crates/generator/package`) runs `doggerel` as
+part of the build. If a project references the package, then `dotnet build` brings the generated
+files up to date before it compiles, so you don't have to commit them. The package includes
+programs for Linux (x64 and arm64) and macOS (arm64). Doggerel doesn't support Windows or 32-bit
+systems.
+
+### Settings and targets
+
+- **`DoggerelCommand`** is the path of the `doggerel` program to run. By default, it is the
+  package's program for the platform that is running the build. If the package has no program for
+  that platform, the build fails until you set this property. A relative path starts from the
+  project's directory. Doggerel does not search `PATH`, so `doggerel` on its own means a file of
+  that name in the project's directory.
+- **`DoggerelGenerateOnBuild`**: set this to `false` to stop builds from generating files.
+- **`dotnet build -t:DoggerelGenerate`** generates the files without compiling the project.
+- **`dotnet build -t:DoggerelCheck`** runs `doggerel --check`, which reports problems without
+  changing any files. It runs once, even if the project has several target frameworks.
+
+A project can also use the MSBuild step without the package: import
+`crates/generator/command/msbuild/WoofWare.Doggerel.targets` and set `DoggerelCommand`.
+
+### What to expect
+
+- **A build generates the same files as running `doggerel` by hand.** The build passes
+  `doggerel` the path of the manifest, and doesn't pass it any of the project's properties, items
+  or conditional compilation symbols.
+- **If `doggerel` reports an error, the build fails before compiling.** If the error message has
+  several lines, the build error contains only the first one; the rest are in the build log. If
+  the project's path contains a `:`, MSBuild may not recognise the message at all. The build still
+  fails, but its error says only that `doggerel` failed, and the message itself is in the log.
+- **If `doggerel` can't be run, the build fails with an error that contains its path.** This also
+  applies if the file is empty. We don't detect a program that is damaged in some other way.
+- **Only the user who restored the package can run its program**, because of the file permissions
+  that NuGet sets. If a different user runs the build using the same packages folder, the build
+  fails.
+- **`doggerel` runs once for each target framework being built**, possibly at the same time. If
+  every file is already up to date, it doesn't write anything, so the project isn't compiled
+  again. The exception is when a file is first generated by two frameworks at the same time: the
+  next build may then compile some of the frameworks again.
+- **Opening the project in an editor also generates the files.** This is because editors run a
+  *design-time build*, which works out the compiler's arguments without compiling. If `doggerel`
+  reports an error, the editor doesn't receive those arguments until you fix the problem.
+
+### Known problems
+
+- MSBuild can't run any external command, including `doggerel`, if the value of `TMPDIR` contains
+  a space or another character that is special to the shell.
+- If you start two builds of the same project and target framework at once, the .NET SDK's own
+  targets may fail. This can happen without Doggerel too. Doggerel itself supports two builds
+  running at once.
