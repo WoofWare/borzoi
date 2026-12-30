@@ -98,7 +98,7 @@ This much is built, and `docs/generator-manifest.md` is the format.
 | `directory` | Where every output is. Nothing else may be in it |
 | `symbols` | What each conditional compilation symbol is taken to be |
 | `file` | An output, by its name in `directory` |
-| `generator` | The module, by path |
+| `generator` | The module, by path or as part of a NuGet package (#2307) |
 | `inputs` | Every file the generator may ask for, each by the name the generator has for it |
 | `parameters` | Optional text, handed to the generator as it is |
 

@@ -34,7 +34,9 @@ source = "RecordFile.fs"
 
 This manifest runs the generator `generators/remove-options.wasm` on `RecordFile.fs`, and
 writes the result to `Generated/Record.fs`. This package doesn't include any generators, so
-you need to supply the `.wasm` file yourself.
+you need to supply the `.wasm` file yourself, or use a generator from another NuGet package. For
+example, if your project references a package called `Some.Plugin` that contains a generator,
+write `generator = { package = "Some.Plugin" }`.
 
 Finally, add each generated file to the project, just as you would any other source file:
 
