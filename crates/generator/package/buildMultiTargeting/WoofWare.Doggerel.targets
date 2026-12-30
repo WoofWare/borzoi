@@ -1,0 +1,6 @@
+<!-- When a project has several target frameworks, MSBuild runs one build for each framework, and
+     an outer build which starts them. NuGet imports this file into the outer build, so that
+     `dotnet build -t:DoggerelCheck` and `-t:DoggerelGenerate` work without choosing a framework. -->
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)../build/WoofWare.Doggerel.targets" />
+</Project>

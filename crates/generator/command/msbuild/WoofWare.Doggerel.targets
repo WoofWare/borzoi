@@ -1,32 +1,61 @@
-<!-- Generates a project's files before it is compiled (docs/generator-manifest.md, "In a
-     build"). A project imports this if it wants it, with $(DoggerelCommand) the path of
-     `doggerel`. The command is given the project's manifest, and nothing else of the project.
+<!-- Generates a project's source files before the project is compiled. The section "In a build"
+     of docs/generator-manifest.md describes how to use it.
 
-     The command's path is made whole, from the project's directory: a shell takes a name alone
-     for a command of its own, if it has one. A `..` in it is left to the system, since one
-     after a link does not lead back.
+     The NuGet package WoofWare.Doggerel contains this file, and a `doggerel` program for each
+     supported platform. A project can also import this file without using the package, by
+     setting $(DoggerelCommand) to the path of a `doggerel` program. We pass `doggerel` the path
+     of the project's manifest, and tell it nothing else about the project.
 
-     Both paths go by the environment, since a shell would read them again in the command. A `;`
-     that a project writes in a property would end it there, and so is escaped; MSBuild has the
-     project's own path escaped. MSBuild takes a space from the end of a variable, so the
-     command's is given a `:` after it, which the shell takes away. A shell says of a locale
-     that is not installed that it is not, which MSBuild takes for a warning of the build; so it
-     is told of none. A shell runs an empty file as a script that has nothing to do, and so it is
-     seen that the command's is not empty: 126 is what a shell says of one that it cannot run.
+     The Exec tasks below work around several problems:
 
-     What the command says is wrong it says as a compiler does, so that MSBuild takes it for an
-     error of the build. Its exit code is an error too, which names the command, as nothing else
-     may: what a shell says of one that it cannot run is no error to MSBuild. -->
+     - If the program's path were a bare name, the shell might run one of its own commands
+       instead. So we turn the path into an absolute one, starting from the project's directory.
+       We leave any `..` for the operating system to resolve: if the part before it is a
+       symbolic link, then deleting both parts would give a different path.
+     - If the paths were part of the command's text, the shell would interpret any special
+       characters in them. So we pass both paths in environment variables.
+     - MSBuild splits its list of environment variables at each `;`. So we escape the program's
+       path. (MSBuild has already escaped the path of the project.)
+     - MSBuild removes spaces from the end of an environment variable. So we add a `:` to the end
+       of the program's path, and the shell removes it again.
+     - If the user's locale isn't installed, the shell prints a warning, which MSBuild would
+       report as a warning from the build. So we set LC_ALL to C.
+     - The shell treats an empty file as a script that succeeds without doing anything. So we
+       check for an empty file first, and exit with 126. That is the code that a shell gives for
+       a file that it can't execute.
+
+     `doggerel` prints errors in the format that compilers use, so MSBuild reports them as errors
+     from the build. We also report an error naming the program if its exit code isn't 0. Without
+     that, there would be no explanation when the shell can't run the program, because MSBuild
+     doesn't recognise the shell's own message as an error. -->
 <Project>
 
-  <!-- Before the compiler, and before MSBuild looks whether there is anything to compile. A
-       build that only asks what the compiler would be told comes here too, as an editor's does.
+  <!-- Unless the project has chosen a program, use the one in the package. We choose it by the
+       platform that is running the build, even if the project targets a different platform. -->
+  <PropertyGroup Condition="'$(DoggerelCommand)' == '' and Exists('$(MSBuildThisFileDirectory)../tools')">
+    <_DoggerelSystem Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_DoggerelSystem>
+    <_DoggerelSystem Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_DoggerelSystem>
+    <_DoggerelSystem>$(_DoggerelSystem)-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_DoggerelSystem>
+    <DoggerelCommand Condition="Exists('$(MSBuildThisFileDirectory)../tools/$(_DoggerelSystem)/doggerel')">$(MSBuildThisFileDirectory)../tools/$(_DoggerelSystem)/doggerel</DoggerelCommand>
+  </PropertyGroup>
 
-       A build of several frameworks comes here for each of them, which may be at once: the
-       command allows that, and does not touch what is right already. -->
-  <Target Name="DoggerelGenerate" BeforeTargets="CoreCompile">
+  <!-- Runs before MSBuild decides whether the project needs compiling. It also runs in a
+       design-time build, where an editor asks for the compiler's arguments without compiling.
+
+       If the project has several target frameworks, this runs once for each of them, possibly at
+       the same time. That is safe: `doggerel` supports concurrent runs, and doesn't write to
+       files that are already up to date. -->
+  <Target Name="_DoggerelBeforeCompile"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="DoggerelGenerate"
+          Condition="'$(DoggerelGenerateOnBuild)' != 'false'" />
+
+  <!-- `dotnet build -t:DoggerelGenerate` runs this target alone, so it doesn't compile anything. -->
+  <Target Name="DoggerelGenerate">
+    <Error Condition="'$(DoggerelCommand)' == '' and '$(_DoggerelSystem)' != ''"
+           Text="WoofWare.Doggerel does not include a program for $(_DoggerelSystem). Set DoggerelCommand to the path of a doggerel program that runs on this platform." />
     <Error Condition="'$(DoggerelCommand)' == ''"
-           Text="DoggerelCommand is not set: it is the path of doggerel" />
+           Text="DoggerelCommand is not set. Set it to the path of the doggerel program." />
     <PropertyGroup>
       <_DoggerelPath>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(DoggerelCommand)))))</_DoggerelPath>
     </PropertyGroup>
@@ -37,14 +66,17 @@
       <Output TaskParameter="ExitCode" PropertyName="_DoggerelExitCode" />
     </Exec>
     <Error Condition="'$(_DoggerelExitCode)' != '0'"
-           Text="the project's files are not generated: $(_DoggerelPath) ended with exit code $(_DoggerelExitCode)" />
+           Text="failed to generate the project's files: $(_DoggerelPath) ended with exit code $(_DoggerelExitCode)" />
   </Target>
 
-  <!-- For `dotnet build -t:DoggerelCheck`: writes nothing, and fails if a generated file is
-       missing or out of date, or something else is among them. -->
+  <!-- For `dotnet build -t:DoggerelCheck`. This fails if a generated file is missing or out of
+       date, or if the directory of generated files contains anything else. It doesn't change any
+       files. -->
   <Target Name="DoggerelCheck">
+    <Error Condition="'$(DoggerelCommand)' == '' and '$(_DoggerelSystem)' != ''"
+           Text="WoofWare.Doggerel does not include a program for $(_DoggerelSystem). Set DoggerelCommand to the path of a doggerel program that runs on this platform." />
     <Error Condition="'$(DoggerelCommand)' == ''"
-           Text="DoggerelCommand is not set: it is the path of doggerel" />
+           Text="DoggerelCommand is not set. Set it to the path of the doggerel program." />
     <PropertyGroup>
       <_DoggerelPath>$([MSBuild]::Escape($([System.IO.Path]::Combine($(MSBuildProjectDirectory), $(DoggerelCommand)))))</_DoggerelPath>
     </PropertyGroup>
@@ -54,7 +86,7 @@
       <Output TaskParameter="ExitCode" PropertyName="_DoggerelExitCode" />
     </Exec>
     <Error Condition="'$(_DoggerelExitCode)' != '0'"
-           Text="the check has failed: $(_DoggerelPath) ended with exit code $(_DoggerelExitCode)" />
+           Text="the check of the generated files failed: $(_DoggerelPath) ended with exit code $(_DoggerelExitCode)" />
   </Target>
 
 </Project>

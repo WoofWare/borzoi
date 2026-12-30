@@ -220,6 +220,42 @@
           cargoExtraArgs = "--locked --features otel";
         } (sidecarWrap csharp-sidecar);
 
+        # Builds `doggerel`, the program that runs source generators, for one of
+        # the platforms supported by the NuGet package `WoofWare.Doggerel`.
+        #
+        # The Linux programs are statically linked, using the linker and the copy
+        # of musl that come with the Rust toolchain. This means that they can be
+        # built on any platform. The macOS program can only be built on macOS. The
+        # only library it links dynamically is libSystem.
+        mkDoggerel = target:
+          let
+            toolchain = pkgs.rust-bin.stable.latest.minimal.override { targets = [ target ]; };
+            doggerelLib = (crane.mkLib pkgs).overrideToolchain (_: toolchain);
+            variable = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target);
+            args = {
+              src = mkRustSource pkgs doggerelLib;
+              pname = "doggerel-${target}";
+              version = "0.1.0";
+              strictDeps = true;
+              doCheck = false;
+              cargoExtraArgs = "--locked -p borzoi-generate --bin doggerel";
+              CARGO_BUILD_TARGET = target;
+              CARGO_PROFILE_RELEASE_STRIP = "true";
+            } // lib.optionalAttrs (lib.hasSuffix "-musl" target) {
+              "CARGO_TARGET_${variable}_LINKER" = "rust-lld";
+              "CARGO_TARGET_${variable}_RUSTFLAGS" = "-C link-self-contained=yes";
+            };
+          in
+          doggerelLib.buildPackage (args // {
+            cargoArtifacts = doggerelLib.buildDepsOnly args;
+            # The licence notices of the Rust standard library, which is linked
+            # into the program. The NuGet package has to include them.
+            postInstall = ''
+              install -Dm644 ${toolchain}/share/doc/rust/COPYRIGHT-library.html \
+                $out/share/doc/doggerel/COPYRIGHT-library.html
+            '';
+          });
+
         # The .NET SDK every dotnet-driven test shells out to. Pinned once
         # here and reused for the devShell, the fetch-deps app, and any future
         # build-sandbox use. `nix/deps.json` must cover every package a restore
@@ -413,13 +449,20 @@
         };
       in
       {
-        packages.default = borzoi;
-        packages.otel = borzoi-otel;
-        packages.nugetDeps = nugetDeps;
-        # Exposed for isolated verification (`nix build .#csharp-sidecar`) — a
-        # faster, narrower check than the full wrapped LSP when iterating on the
-        # sidecar's .NET build.
-        packages.csharp-sidecar = csharp-sidecar;
+        packages = {
+          default = borzoi;
+          otel = borzoi-otel;
+          nugetDeps = nugetDeps;
+          # Exposed for isolated verification (`nix build .#csharp-sidecar`) — a
+          # faster, narrower check than the full wrapped LSP when iterating on the
+          # sidecar's .NET build.
+          csharp-sidecar = csharp-sidecar;
+          doggerel-linux-x64 = mkDoggerel "x86_64-unknown-linux-musl";
+          doggerel-linux-arm64 = mkDoggerel "aarch64-unknown-linux-musl";
+        } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          # This needs Apple's linker and SDK, which are only available on macOS.
+          doggerel-osx-arm64 = mkDoggerel "aarch64-apple-darwin";
+        };
 
         apps.fetch-deps = {
           type = "app";
