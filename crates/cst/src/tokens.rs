@@ -1,21 +1,11 @@
-//! The token tables: the lossless full-trivia token stream of a source as a
-//! struct of arrays, one [`RawKind`] and one `u32` start offset per token
-//! ([`RawTokens`]), the filtered stream the productions read
-//! ([`FilteredTokens`]), and where each line starts ([`LineStarts`]).
+//! Use [`lex_full_trivia`] to keep every byte of the source, including
+//! comments, directives and code excluded by `#if`. Joining the text
+//! of every entry in [`RawTokens`] recovers the original source.
 //!
-//! The full-trivia stream tiles the source (every byte belongs to exactly one
-//! token, trivia, directive line or inactive region, in order), so a token's
-//! end is the next token's start and the table stores starts alone, with the
-//! source length after the last. That is 6 bytes per token, against the 56 of
-//! the driver's `(Result<TriviaToken, PreprocError>, Range<usize>)` item. Each
-//! item is rebuilt on demand from its kind and its text ([`RawTokens::get`],
-//! [`RawTokens::items`]); see `docs/token-pipeline-soa-plan.md` (D1, D2).
-//!
-//! The preprocessor's state machine writes the table directly
-//! ([`lex_full_trivia`]). The full-trivia driver iterator, which runs the same
-//! state machine through a queue, stays the reference implementation of the
-//! stream: under the `token-reference` feature, [`lex_full_trivia`] asserts on
-//! every call that the table rebuilds exactly the stream the iterator yields.
+//! Use [`crate::lexfilter::filter_collect`] to see what the parser reads.
+//! [`FilteredTokens`] omits comments and inactive code and includes tokens
+//! that mark the start and end of indented blocks. Use [`LineStarts`] to
+//! look up source positions in either stream.
 
 use std::collections::HashSet;
 use std::ops::{Bound, Range, RangeBounds};
@@ -35,16 +25,14 @@ mod lines;
 
 pub use lines::{LineCursor, LinePos, LineStarts};
 
-/// One item of the full-trivia stream, as the driver iterator yields it and as
-/// [`RawTokens`] rebuilds it.
+/// A token or error paired with its byte range in the source.
 pub type RawItem<'a> = (Result<TriviaToken<'a>, PreprocError>, Range<usize>);
 
-/// The kind of one entry of the full-trivia stream: a lexed token, a directive
-/// or inactive-code trivia token, or a lexer error from active code.
+/// How [`RawTokens`] classifies a piece of source text.
 ///
-/// The preprocessor's other errors are not entries: their spans do not tile
-/// the source (a malformed directive's bytes are its trivia token's too), so
-/// [`lex_full_trivia`] keeps them beside the table.
+/// A lexer error has its own entry. A malformed directive already has a
+/// token for its text, so look in [`LexedSource::preproc_errors`] for errors
+/// in directives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RawKind {
     /// A token from active code ([`TriviaToken::Lexed`]).
@@ -90,9 +78,9 @@ impl RawKind {
         RawKind::UnknownToken,
     ];
 
-    /// The trivia [`SyntaxKind`] an entry of this kind is emitted as: active
-    /// whitespace, a line break or a comment, or a directive or inactive-code
-    /// marker. `None` for a significant token and for a lexer error.
+    /// How the tree records whitespace, line breaks, comments,
+    /// directives and inactive code. Returns `None` for a token the
+    /// parser reads or for a lexer error.
     pub fn trivia_syntax_kind(self) -> Option<SyntaxKind> {
         match self {
             RawKind::Lexed(TokenKind::Whitespace) => Some(SyntaxKind::WHITESPACE),
@@ -156,7 +144,8 @@ impl RawKind {
     }
 }
 
-/// The full-trivia token stream of one source. See the [module docs](self).
+/// The tokens of one source file, in order. Each byte belongs to exactly
+/// one entry. [`Self::span`] gives the byte range of a token by index.
 #[derive(Debug, Clone)]
 pub struct RawTokens<'src> {
     source: &'src str,
@@ -167,18 +156,18 @@ pub struct RawTokens<'src> {
 }
 
 impl<'src> RawTokens<'src> {
-    /// The table of an active-code token stream over `source`, for a caller
-    /// holding the stream rather than the full-trivia table: the swallow-mode
-    /// driver's, or the bare lexer's. Each gap the stream leaves (a directive
-    /// line or inactive region the preprocessor removed) becomes one
-    /// [`RawKind::InactiveCode`] entry, so the table tiles the source; the
-    /// lex-filter, which skips both alike, reads it as it reads the
-    /// full-trivia table.
+    /// Build a table from tokens and errors in active code.
+    ///
+    /// Each gap becomes a single [`RawKind::InactiveCode`] entry. For
+    /// example, if the preprocessor skipped a directive and the code
+    /// that followed it, you cannot tell the two apart in this table.
+    /// Use [`lex_full_trivia`] to keep the directives.
     ///
     /// # Panics
     ///
-    /// If `source` is 4 GiB or longer, or if the stream's spans are out of
-    /// order, overlap, or lie outside the source.
+    /// Panics if `source` is 4 GiB or longer, or if the ranges are
+    /// out of order, overlap or lie outside the source. In debug builds
+    /// each token must also match the source text at its range.
     pub fn from_active(
         source: &'src str,
         items: impl IntoIterator<Item = (Result<Token<'src>, LexError>, Range<usize>)>,
@@ -225,7 +214,7 @@ impl<'src> RawTokens<'src> {
         }
     }
 
-    /// The source the table tiles.
+    /// The entire source, including inactive code.
     pub fn source(&self) -> &'src str {
         self.source
     }
@@ -264,7 +253,8 @@ impl<'src> RawTokens<'src> {
         }
     }
 
-    /// Token `i` as the driver iterator yielded it, or `None` past the end.
+    /// The token or error at index `i` and its byte range, or `None`
+    /// past the end of the table.
     pub fn get(&self, i: usize) -> Option<RawItem<'src>> {
         (i < self.len()).then(|| self.item(i))
     }
@@ -274,7 +264,12 @@ impl<'src> RawTokens<'src> {
         (self.kinds[i].rebuild(&self.source[span.clone()]), span)
     }
 
-    /// The tokens with indices in `range`, as the driver iterator yielded them.
+    /// Read a range of token indices. For example, `items(..2)`
+    /// returns the first two entries.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the range is reversed or extends past the end.
     pub fn items(
         &self,
         range: impl RangeBounds<usize>,
@@ -309,9 +304,8 @@ impl<'src> RawTokens<'src> {
         self.starts[1..].partition_point(|&end| (end as usize) <= byte)
     }
 
-    /// The active-code tokens and lexer errors: the stream the lex-filter and
-    /// the productions consume. Directive and inactive-code trivia are not
-    /// active code.
+    /// Iterate over tokens and lexer errors in active code. This
+    /// skips directives and inactive branches of `#if`.
     pub fn active(
         &self,
     ) -> impl Iterator<Item = (Result<Token<'src>, LexError>, Range<usize>)> + '_ {
@@ -338,51 +332,53 @@ impl<'src> RawTokens<'src> {
     }
 }
 
-/// A source lexed in full-trivia mode: the token table, and what the parse
-/// needs from the preprocessor beside it.
+/// The tokens, directives and errors for one source file.
 #[derive(Debug, Clone)]
 pub struct LexedSource<'src> {
+    /// Every byte of the source, including inactive code and comments.
     pub tokens: RawTokens<'src>,
-    /// The preprocessor errors that are not stream entries (malformed or
-    /// unbalanced directives, an `#if` unclosed at end of file), each with the
-    /// span the driver paired it with, in stream order. See [`RawKind`].
+    /// Directive errors in source order, each paired with its byte
+    /// range. Use [`PreprocError::reporting_span`] to choose the range
+    /// to underline.
     pub preproc_errors: Vec<(PreprocError, Range<usize>)>,
-    /// The `#elif` directives FCS feature-checks; see
-    /// [`crate::directives::FullTriviaDriver::elif_directives`].
+    /// Ranges where the compiler checks whether `#elif` is available.
+    /// See [`crate::directives::FullTriviaDriver::elif_directives`].
     pub elif_directives: Vec<Range<usize>>,
-    /// Every preprocessor error in stream order, the lexer errors that are
-    /// also entries among them, and the active-branch `#line` directives:
-    /// what the swallow-mode driver reports for the same source and symbols
-    /// ([`crate::directives::preprocess`]).
+    /// All errors in source order, including lexer errors, and the
+    /// `#line` directives in active code.
     pub preprocessed: Preprocessed,
 }
 
-/// Lex `source` in full-trivia mode under the conditional-compilation
-/// `symbols`: the preprocessor's state machine writes each entry into the
-/// table as it produces it, without queueing it as an iterator item.
+/// Tokenise `source` using preview F# syntax. The names in `symbols`
+/// determine which branches of `#if` are active.
 ///
-/// The full-trivia driver iterator is the reference implementation: under the
-/// `token-reference` feature, every call also runs the iterator and asserts
-/// that the table rebuilds exactly its stream, with the same preprocessor
-/// errors and `#elif` spans.
+/// ```
+/// use borzoi_cst::tokens::lex_full_trivia;
+///
+/// let source = "#if DEBUG\nlet debug = true\n#endif\n";
+/// let lexed = lex_full_trivia(source, &Default::default());
+/// let tokens = lexed.tokens;
+/// let text: String = (0..tokens.len()).map(|i| tokens.text(i)).collect();
+/// assert_eq!(text, source);
+/// ```
 ///
 /// # Panics
 ///
-/// If `source` is 4 GiB or longer (the token and syntax tables hold `u32`
-/// offsets), or if the driver's stream does not tile the source, which the
-/// lossless syntax tree depends on.
+/// Panics if `source` is 4 GiB or longer or the tokens fail to cover
+/// each byte exactly once. With `token-reference` enabled, also checks
+/// that the table agrees with the preprocessor's iterator.
 pub fn lex_full_trivia<'src>(source: &'src str, symbols: &HashSet<String>) -> LexedSource<'src> {
     lex_full_trivia_at(source, symbols, LanguageVersion::Preview)
 }
 
-/// [`lex_full_trivia`], lexing as FCS's lexer does at `lang`. The one lexer
-/// gate is [`LanguageFeature::ExtendedStringInterpolation`] (F# 8.0): below
-/// it a `$$"""` opener is lexed as a `$"""` one, so the tokens of such a
-/// string, and of its fills, differ.
+/// Like [`lex_full_trivia`], using the rules for `lang`. For example,
+/// before F# 8 added [`LanguageFeature::ExtendedStringInterpolation`],
+/// the lexer treats `$$"""` as a `$"""` opener. This changes which
+/// braces start and end an embedded expression.
 ///
 /// # Panics
 ///
-/// As [`lex_full_trivia`].
+/// The same conditions as [`lex_full_trivia`] apply.
 pub fn lex_full_trivia_at<'src>(
     source: &'src str,
     symbols: &HashSet<String>,
@@ -498,24 +494,17 @@ impl<'src> Sink<'src> for TableWriter<'src> {
     }
 }
 
-/// The kind of one entry of the filtered stream: what the productions read.
-///
-/// The filter emits no trivia, so a [`FilteredKind::Token`] is never a trivia
-/// kind ([`FilteredTokens::push`] asserts it). A `<` or `>` the filter promoted
-/// to delimit a type application is a kind of its own, since the lexer's
-/// [`Token::Less`] / [`Token::Greater`] carry `false` and the promotion is the
-/// filter's fact, not the lexer's.
-///
-/// Its two dataful variants do not share a niche, so a kind is 4 bytes, not 2.
+/// How the parser sees a token after the filter has interpreted indentation
+/// and type arguments. For example, the `<` in `list<int>` can become
+/// [`Self::TyparLess`] while the `<` in `x < y` stays a [`TokenKind::Less`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FilteredKind {
-    /// A lexed token, passed through or split off a fused one by the filter.
-    /// A [`TokenKind::Less`] / [`TokenKind::Greater`] is the unpromoted
-    /// `Less(false)` / `Greater(false)`.
+    /// A token from the lexer or one piece of a split token. Here
+    /// [`TokenKind::Less`] and [`TokenKind::Greater`] carry `false`.
     Token(TokenKind),
-    /// `Token::Less(true)`.
+    /// The `<` that opens a type argument list (`Token::Less(true)`).
     TyparLess,
-    /// `Token::Greater(true)`.
+    /// The `>` that closes a type argument list (`Token::Greater(true)`).
     TyparGreater,
     /// A token the filter synthesised.
     Virtual(Virtual),
@@ -576,10 +565,10 @@ impl FilteredKind {
         self.rebuild_with(|| text)
     }
 
-    /// [`FilteredKind::rebuild`], asking for the text only for a lexed token.
-    /// Only a lexed token's span is a slice of the source: a virtual token's
-    /// may start inside a multi-byte character (an `OBLOCKSEP` placed after a
-    /// line's last token takes its span from that token's end).
+    /// Rebuild a token or error, asking for source text only when the
+    /// token came from the lexer. Use this if you would otherwise slice
+    /// the source at the range of a virtual token. That range can start
+    /// inside a multibyte character.
     #[inline]
     pub fn rebuild_with<'a>(
         self,
@@ -597,16 +586,12 @@ impl FilteredKind {
     }
 }
 
-/// The filtered token stream of one source: the stream the productions read,
-/// as a struct of arrays, one [`FilteredKind`] and one span per token.
+/// The tokens and lexer errors the parser reads.
 ///
-/// Its spans do not tile the source (a virtual token is zero-width or borrows
-/// its neighbour's span, a split `@>|}` yields two overlapping tokens, and a
-/// sign fold merges two), so each token keeps both ends. As in [`RawTokens`],
-/// a token's payload is its text: every entry the filter emits has
-/// `source[span]` as its text, which [`FilteredTokens::push`] asserts in a
-/// debug build, so [`FilteredTokens::get`] rebuilds the entry from its kind and
-/// span. See `docs/token-pipeline-soa-plan.md` (D1, D2, D5).
+/// After filtering, two tokens may overlap, as when the filter splits
+/// `@>|}`. A virtual token can have an empty range, share its neighbour's
+/// range or start inside a multibyte character. Use [`Self::get`] to
+/// read an arbitrary entry safely.
 #[derive(Debug, Clone)]
 pub struct FilteredTokens<'src> {
     source: &'src str,
@@ -711,18 +696,19 @@ impl<'src> FilteredTokens<'src> {
         self.starts[i] as usize..self.ends[i] as usize
     }
 
-    /// Token `i`'s text, for a lexed token ([`FilteredKind::Token`]).
+    /// The source text of a token of kind [`FilteredKind::Token`].
+    /// Use [`Self::get`] when the kind is unknown.
     ///
     /// # Panics
     ///
-    /// On another kind whose span does not lie on character boundaries (see
-    /// [`FilteredKind::rebuild_with`]).
+    /// Panics for an invalid index or a range that cuts through a
+    /// multibyte character.
     pub fn text(&self, i: usize) -> &'src str {
         &self.source[self.span(i)]
     }
 
-    /// Token `i`'s kind, or `None` past the end. Cheaper than
-    /// [`FilteredTokens::get`] for a lookahead that tests the kind alone.
+    /// The kind of token `i`, or `None` past the end. Use this to look
+    /// ahead without rebuilding the token.
     pub fn kind_at(&self, i: usize) -> Option<FilteredKind> {
         self.kinds.get(i).copied()
     }

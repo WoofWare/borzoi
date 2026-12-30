@@ -1,43 +1,10 @@
-//! Interpolated-string state-machine wrapper around the raw Logos stream.
+//! Read strings that contain F# expressions.
 //!
-//! The two Logos arms for `$"` and `$"""` (see [`super::Token::InterpString`])
-//! recognise the four opener shapes that fit a regex: bare single-quoted
-//! `$"hello"`, single-quoted with a fill `$"hello {`, bare triple-quoted
-//! `$"""hello"""`, and triple-quoted with a fill `$"""hello {` (each opener
-//! span includes the trailing `{` when present). After a `Begin` /
-//! `TripleBegin`, the next bytes are an F# expression (the fill body) —
-//! Logos can tokenise those normally, but the matching `}` that closes the
-//! fill must be intercepted: instead of emitting `RBrace`, the wrapper
-//! byte-walks the next string fragment up to the next unescaped `{` or
-//! string closer (`"` for single-quoted, `"""` for triple-quoted), and
-//! synthesises [`InterpKind::Part`] (the fragment ends with `{`, more fills
-//! follow) or [`InterpKind::End`] (the fragment ends with the closer, fill
-//! chain over). The continuation tokens are style-agnostic — the driver's
-//! per-frame `InterpStyle` picks the closer and escape rules. Logos
-//! resumes from the byte after that.
-//!
-//! Nesting: a fill's expression may legitimately contain its own balanced
-//! `{ ... }`, e.g. `$"x={ {| f = 1 |} }"`. Plain `LBrace`/`RBrace` are
-//! depth-counted within a frame; only the `RBrace` at depth 0 terminates the
-//! fill. The compound tokens `LBraceBar` (`{|`) and `BarRBrace` (`|}`) do
-//! *not* affect the depth — they're single Logos tokens whose lexer-level
-//! split is irrelevant for interp balancing.
-//!
-//! State is a [`Vec`] of frames so nested interp strings — `$"outer {$"inner"}
-//! more"` — work naturally (one frame per active opener). The single-fill
-//! case touches the stack with exactly one frame; the bare `BeginEnd` case
-//! never pushes.
-//!
-//! # Cross-boundary callers
-//!
-//! The directive driver ([`crate::directives::driver`]) invalidates and
-//! re-creates the inner lexer at each `#if`/`#else`/`#endif` boundary. A
-//! naive recreation would start a fresh [`InterpDriver`] with an empty
-//! frame stack, mis-tokenising the closing `}` of a fill straddling the
-//! directive as a plain `RBrace`. The crate-private `snapshot_frames` +
-//! `new_with_frames` pair on [`InterpDriver`] hands the frame stack
-//! across the invalidation so directive lines inside a fill
-//! (`$"{\n#if FOO\n1\n#endif\n}"`) keep the fill alive.
+//! For example, in `$"name={person.Name}"` the lexer returns three
+//! tokens for `person.Name` between the string fragments `$"name={`
+//! and `}"`. Braces inside the expression can form a record or a
+//! nested interpolated string. Only the matching brace resumes the
+//! outer string.
 
 use std::ops::Range;
 
@@ -104,7 +71,8 @@ pub(crate) enum FileStart {
     Earlier,
 }
 
-/// State machine wrapping a [`SpannedIter`]. See module docs.
+/// The iterator behind [`super::lex`]. It reads a whole file,
+/// including expressions inside interpolated strings.
 pub struct InterpDriver<'a> {
     source: &'a str,
     /// Logos lexer over `source[base..]`. Recreated whenever the driver
@@ -137,7 +105,8 @@ pub struct InterpDriver<'a> {
 }
 
 impl<'a> InterpDriver<'a> {
-    /// The driver over a whole file, `source`.
+    /// Start lexing `source` at the beginning of the file. Extended
+    /// interpolation, such as `$$"""{{x}}"""`, is enabled.
     pub fn new(source: &'a str) -> Self {
         Self::new_with_frames(source, Vec::new(), true, FileStart::Here)
     }

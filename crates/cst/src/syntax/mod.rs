@@ -1,26 +1,54 @@
-//! Concrete-syntax tree.
+//! Navigate a file as written or work with typed F# declarations.
 //!
-//! The parser writes a lossless tree as one preorder table per file (`flat`,
-//! see `docs/flat-syntax-tree-plan.md`); [`SyntaxNode`] and [`SyntaxToken`]
-//! are handles into it. That *substrate* — the handles, [`SyntaxKind`],
-//! [`AstNode`] and the [`projection`] gate — is what this module always
-//! exports.
+//! # Walking the syntax tree
 //!
-//! The *typed* AST (`ImplFile`, `ModuleOrNamespace`, the `Expr` / `Pat` /
-//! `Type` / `ModuleDecl` dispatch enums, …) wraps those nodes with
-//! strongly-typed accessors so consumers can navigate the tree without matching
-//! on raw [`SyntaxKind`]s. It comes in two forms
-//! (`docs/ast-versioning-plan.md` D2, D4, D8):
+//! Start at [`Parse::root`](crate::parser::Parse::root). Use
+//! [`SyntaxNode::children`] for direct child nodes, or
+//! [`SyntaxNode::children_with_tokens`] to include the text between them.
+//! [`SyntaxNode::descendants`] visits the whole subtree. Inspect each
+//! [`SyntaxKind`] to distinguish constructs such as a module and a binding.
 //!
-//! - the **union**, over every language version, which gains a variant
-//!   whenever a construct is modelled, so it is exported at these paths only
-//!   under the `unstable-union` feature;
-//! - one **facade** per language version, `v4_6`, `v4_7`, `v5` … `v11` and
-//!   `preview`, each behind the cargo feature of its name (`unstable-preview`
-//!   for `preview`). A facade owns every node type and enum of its version's
-//!   surface; read a parse through one with
-//!   [`Parse::view`](crate::parser::Parse::view), which checks the parse's
-//!   version against [`Facade::VERSIONS`].
+//! # Reading a particular F# version
+//!
+//! Enable the Cargo feature for the version you want (`v4_6`, `v4_7`,
+//! `v5` through `v11`, or `unstable-preview` for `preview`). Each module
+//! provides a typed view of the constructs available in that version.
+//! For example, with the `v8` feature you can read the declarations in
+//! an F# 8 implementation file without matching raw syntax kinds.
+//!
+//! ```
+//! # #[cfg(feature = "v8")] {
+//! use borzoi_cst::language_version::LanguageVersion;
+//! use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
+//! use borzoi_cst::syntax::v8::ParsedInput;
+//!
+//! let options = ParseOptions {
+//!     file_kind: FileKind::Impl,
+//!     symbols: &Default::default(),
+//!     lang: LanguageVersion::V8_0,
+//! };
+//! let parsed = parse_with_options("module Orders\nlet total = 42", options);
+//! assert!(parsed.errors.is_empty());
+//! let ParsedInput::ImplFile(file) = parsed.view::<ParsedInput>().unwrap() else {
+//!     panic!("expected an implementation file");
+//! };
+//! let module = file.modules().next().unwrap();
+//! let name = module.long_id().unwrap();
+//! assert_eq!(name.idents().next().unwrap().text(), "Orders");
+//! assert_eq!(module.decls().count(), 1);
+//! # }
+//! ```
+//!
+//! [`Parse::view`](crate::parser::Parse::view) checks the language version.
+//! A typed accessor can skip children it doesn't recognise, including
+//! syntax that requires a newer version. Check the diagnostics and use
+//! [`AstNode::syntax`] to inspect all the children.
+//!
+//! # Reading several versions
+//!
+//! The `unstable-union` feature exports types such as `syntax::Expr` for
+//! all versions together. New syntax can add variants to these enums,
+//! so exhaustive matches may need updating.
 
 #[cfg(feature = "accessor-trace")]
 pub mod accessor_trace;
@@ -93,15 +121,15 @@ pub use flat::{
     TextRange, TextSize, TokenAtOffset, WalkEvent,
 };
 
-/// Common interface for the typed-AST facade. One implementor per node-kind
-/// (`ImplFile`, `ModuleOrNamespace`, …). Mirrors rust-analyzer's `AstNode`.
-///
-/// `cast` succeeds exactly when `can_cast` accepts the node's kind (astgen
-/// emits both from one kind list). [`SyntaxNode::descendants_of`] relies on
-/// it, testing only the kind before it builds a handle.
+/// A typed view of a syntax node. For example, an `ImplFile` wraps the
+/// root of an implementation file. [`Self::cast`] must succeed exactly
+/// when [`Self::can_cast`] accepts the node's kind.
 pub trait AstNode: Sized {
+    /// Can this type represent a node of the given kind?
     fn can_cast(kind: SyntaxKind) -> bool;
+    /// Wrap `node` if its kind matches, or return `None`.
     fn cast(node: SyntaxNode) -> Option<Self>;
+    /// Borrow the original node, including any children the typed view skips.
     fn syntax(&self) -> &SyntaxNode;
 }
 

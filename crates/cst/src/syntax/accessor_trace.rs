@@ -1,68 +1,18 @@
-//! Which typed-AST accessors a computation reads (the `accessor-trace`
-//! feature), and which nodes it read children of without accounting for them.
+//! Check which parts of the tree a test exercises. Enable `accessor-trace`
+//! to use this module.
 //!
-//! Every public accessor in [`crate::syntax`] opens with `accessor!("Type::name")`.
-//! Without the feature that expands to nothing. With it, the accessor enters a
-//! per-thread [`Guard`]; while a [`record`] call is running on the thread, each
-//! *outermost* accessor call is logged (an accessor that another accessor calls
-//! is part of the outer one's answer, not a separate read).
+//! * [`record`] lists the typed accessors a computation calls. For example,
+//!   use it to check that tests comparing trees with the F# compiler read
+//!   the same fields as the code under test.
+//! * [`audit`] checks a walk that must account for every child of a node.
+//!   Typed accessors can skip children of other kinds. For each node you
+//!   inspect, call its `view()` method to classify every non-trivia child
+//!   and handle any unexpected child. When the walk finishes, check that
+//!   [`Audit::unaccounted`] is empty.
 //!
-//! [`record`] exists for one test: the parser differential's normalised AST
-//! must read every accessor that `borzoi-sema` and the LSP read, or a field a
-//! consumer depends on is compared with FCS nowhere. The differential records
-//! what its projection reads; a separate scan finds what the consumers call
-//! (`crates/cst/tests/all/accessor_coverage.rs`).
-//!
-//! [`audit`] serves walks that must decline on a child they do not account for
-//! (#1161). An accessor filters its node's children by kind and skips the
-//! rest, so such a walk accounts for a node by reading it through its
-//! exhaustive child view (`view()`), which classifies every child. The rule
-//! the audit holds is bounded: **every node whose child list is read while it
-//! runs must be one whose view the walk called and that classified every
-//! child.** A read is any child-list or sibling read of the tree's handles,
-//! wherever it happens (in an accessor's body, as a children iterator
-//! advances, however long after it was made, or in the walk's own code),
-//! except the view's own; a sibling step reads its parent's list. Such reads
-//! are [`Audit::read`]; the nodes whose view classified every child are
-//! [`Audit::classified`], and those whose view refused a child
-//! [`Audit::refused`]. No accessor calls a view, so every view that runs is
-//! the walk's. Reading a whole subtree, searching it by position or for its
-//! first or last token, or stepping across the tree to a neighbouring token,
-//! passes over lists the audit cannot name one by one: it panics while an
-//! audit runs, so a walk under audit makes such scans outside it. The parser
-//! runs outside any audit. Every navigation method and iterator of the tree's
-//! handles has its role pinned, and exercised, by
-//! `crates/cst/tests/all/accessor_audit.rs`. A walk is held to
-//! [`Audit::unaccounted`] being empty.
-//!
-//! **Its domain** is in-repo tooling's: code written here, not code written
-//! to evade it. The audit holds a walk's child reads through the tree's
-//! handle API to the views. Out of its domain, each with its backstop where
-//! one exists:
-//! - a walk or accessor written to dodge it (an accessor that calls a view
-//!   and keeps some of its children; a navigation method that reads the
-//!   tree without its hook): backstopped by the syn scan that no accessor
-//!   names `view`, and by the closed role table, which every navigation
-//!   method and iterator of the handles must be in, its hook run;
-//! - the test-only reference tree (`reference_green`): refused, by the role
-//!   table, but its own API is not modelled;
-//! - reads made outside an audit's dynamic extent, before it starts or after
-//!   it ends: no backstop; a walk's test wraps the whole walk.
-//! - navigation methods and impls that do not exist yet: the role table is
-//!   held to those that exist today, and a new one needs a row before it
-//!   passes; but an impl the table's scan does not recognise as navigation
-//!   (on a reference to a handle, say) is a new impl's to classify, not the
-//!   table's to foresee;
-//! - a method the table calls pure that came to read the tree: the audit
-//!   would refuse it, loudly, rather than miss the read.
-//!
-//! Reading a subtree's text (`SyntaxText`) is a subtree read: refused while an
-//! audit runs, whenever the handle was made.
-//!
-//! **Walk audits live in `borzoi-corpus-diff`**
-//! (`tests/project_resolution/walk_audit_grid.rs`), not beside their walks: this
-//! feature reaches a crate's examples through its dev-dependencies, and
-//! `borzoi-sema`'s instruction-count examples must build as the server does.
+//! Both functions observe only calls on the current thread while the
+//! closure runs. Wrap the entire walk, including any lazy iteration.
+//! Parsing a new file inside the closure runs outside the audit.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
@@ -86,11 +36,11 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// An open accessor call. Dropping it (on return or unwind) closes it.
+/// Keeps the current accessor open until the guard is dropped.
 pub struct Guard(());
 
-/// Open the accessor `name` (`"Type::method"`), logging it when it is the
-/// outermost open call and a [`record`] is running.
+/// Start a call to the accessor named `Type::method`. Keep the guard
+/// for the duration of the call so nested accessors count as part of it.
 pub fn enter(name: &'static str) -> Guard {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -122,8 +72,9 @@ impl Drop for Recording {
     }
 }
 
-/// Run `f` and return, with its result, every accessor it read directly on
-/// this thread. Nested calls each see only their own reads.
+/// Return the result of `f` and the names of the accessors it called
+/// directly. An accessor called by another accessor is omitted. A
+/// nested call to `record` keeps its own list.
 pub fn record<R>(f: impl FnOnce() -> R) -> (R, BTreeSet<&'static str>) {
     let outer = STATE.with(|s| s.borrow_mut().log.replace(BTreeSet::new()));
     let guard = Recording { outer };
@@ -133,21 +84,21 @@ pub fn record<R>(f: impl FnOnce() -> R) -> (R, BTreeSet<&'static str>) {
     (result, read)
 }
 
-/// What an [`audit`] saw: the nodes whose child lists were read, and the
-/// nodes whose views the walk called.
+/// Which nodes a walk inspected and whether it checked all their children.
 #[derive(Default)]
 pub struct Audit {
-    /// Every node whose child list was read, other than by its view.
+    /// Nodes whose child lists the walk read outside a `view()` call.
+    /// Stepping to a sibling reads the parent's child list.
     pub read: HashSet<SyntaxNode>,
-    /// Every node whose view the walk called and that classified every child.
+    /// Nodes where `view()` recognised every non-trivia child.
     pub classified: HashSet<SyntaxNode>,
-    /// Every node whose view the walk called and that refused a child.
+    /// Nodes where `view()` found an unexpected child.
     pub refused: HashSet<SyntaxNode>,
 }
 
 impl Audit {
-    /// The nodes whose child lists were read and that no whole view
-    /// classified, each by kind and range, in source order.
+    /// List nodes whose children the walk read without a successful call
+    /// to `view()`. Each entry gives the node's kind and range, in source order.
     pub fn unaccounted(&self) -> Vec<(SyntaxKind, TextRange)> {
         let mut out: Vec<(SyntaxKind, TextRange)> = self
             .read
@@ -173,8 +124,15 @@ impl Drop for Auditing {
     }
 }
 
-/// Run `f` and return, with its result, what it read and classified on this
-/// thread ([`Audit`]). Nested calls each see only their own.
+/// Return the result of `f` and a record of its child and sibling
+/// lookups. Nested audits report their own lookups separately.
+///
+/// # Panics
+///
+/// While an audit runs, operations that can read many child lists at once
+/// panic. These include walking or reading the text of a whole subtree,
+/// searching by position, and finding the first, last or adjacent token
+/// across nodes. Do those scans outside the audit.
 pub fn audit<R>(f: impl FnOnce() -> R) -> (R, Audit) {
     let outer = STATE.with(|s| s.borrow_mut().audit.replace(Audit::default()));
     let guard = Auditing { outer };

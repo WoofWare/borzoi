@@ -25,8 +25,8 @@ macro_rules! token_kinds {
         unit: [$($unit:ident),* $(,)?],
         text: [$($text:ident),* $(,)?] $(,)?
     ) => {
-        /// The kind of a lexed [`Token`]: the token without its payload, which
-        /// [`Token::from_kind`] rebuilds from the token's text.
+        /// A token category. To recover the full [`Token`], combine this
+        /// kind with its source text using [`Token::from_kind`].
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         #[repr(u16)]
         pub enum TokenKind {
@@ -89,7 +89,7 @@ macro_rules! token_kinds {
         }
 
         impl<'a> Token<'a> {
-            /// This token's kind: the token without its payload.
+            /// The category of this token without its text.
             pub fn kind(&self) -> TokenKind {
                 match self {
                     $(Token::$unit => TokenKind::$unit,)*
@@ -100,10 +100,10 @@ macro_rules! token_kinds {
                 }
             }
 
-            /// The token of kind `kind` whose text is `text`: the inverse of
-            /// [`Token::kind`] on every token the lexer produces, given that
-            /// token's text. A [`Token::Less`] / [`Token::Greater`] comes back
-            /// with the lexer's `false`.
+            /// Rebuild a lexer token from its kind and exact source text.
+            /// Pass the whole token, including quotes, prefixes and suffixes.
+            /// The result uses `false` for [`Token::Less`] and [`Token::Greater`].
+            /// Only the filter can tell whether they delimit type arguments.
             #[inline]
             pub fn from_kind(kind: TokenKind, text: &'a str) -> Token<'a> {
                 match kind {
