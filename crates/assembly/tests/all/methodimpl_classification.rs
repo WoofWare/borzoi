@@ -1,29 +1,19 @@
-//! `MethodImpl` classification against fabricated *valid* IL that no C#/F#
-//! compiler emits (`tests/fixtures/assembly/MetadataEmitter`).
+//! Use `MethodImpl` rows to tell which interface members a method implements.
 //!
-//! The CLR classifies a `MethodImpl` row (ECMA-335 §II.22.27) by its
-//! `MethodDeclaration` target; the interface-qualified (`IFace.Member`) body
-//! name C#/F# emit is a *convention*, not a rule — VB, for one, freely emits
-//! plain-named bodies via `Implements`, and one body may satisfy several
-//! interface members. These tests pin that the reader keys off the declaration
-//! (and the row's `Class`), never the name:
+//! For example, a method named `M` can implement two interface members
+//! without including either interface's name. Conversely, a method can
+//! have a `MethodImpl` row because it overrides a base class method with
+//! a more specific return type. Check the declaration and its owner.
 //!
-//! - a plain-named body implementing an in-module interface is surfaced;
-//! - one body carrying two declarations surfaces both (the model is a list);
-//! - an *external* interface declaration is recognised through the
-//!   implementing type's `InterfaceImpl` rows;
-//! - an external *class* declaration (the covariant-return-override shape) is
-//!   not an explicit interface impl;
-//! - a malformed row whose `Class` disagrees with the body's owner is skipped
-//!   rather than attributed to a type the row does not name, while a `Class`
-//!   index past the end of the `TypeDef` table is a *structural* error;
-//! - the implemented member of a property/event impl comes from the
-//!   declaration's `MethodSemantics`, never from its name text — and a
-//!   declaration whose `MethodSemantics` is out of reach (a `MemberRef` into
-//!   another assembly) stays [`ImplementedMember::Unresolved`] with its raw
-//!   name, never a prefix-stripped guess.
+//! For properties and events, `MethodSemantics` tells us which member
+//! owns an accessor. If the declaration is in another assembly and we
+//! cannot check it, preserve the original name as
+//! [`ImplementedMember::Unresolved`].
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! `MetadataEmitter` supplies both unusual valid examples and malformed
+//! rows, including a type index outside the table.
+//!
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, ImplementedMember, Member, MethodLike, TypeRef,

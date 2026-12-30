@@ -1,17 +1,9 @@
-//! Assembly identity, external references, and manifest resources — the
-//! manifest-level projection.
+//! Reads the assembly manifest, including the assembly's identity,
+//! its references to other assemblies and its embedded resources.
 //!
-//! Four reads on top of the [`Tables`] layout:
-//! - [`read_assembly`] projects the single `Assembly` row (II.22.2);
-//! - [`read_assembly_refs`] projects every `AssemblyRef` row (II.22.5);
-//! - [`read_type_forwarders`] projects the forwarder `ExportedType` rows
-//!   (II.22.14) — the facade-assembly redirects;
-//! - [`read_resources`] projects every `ManifestResource` row (II.22.24),
-//!   extracting the bytes of file-embedded resources and refusing any resource
-//!   that lives in another file or assembly.
-//!
-//! All four are pure functions of the parsed metadata; later stages assemble
-//! their results onto the owned `Image`.
+//! [`read_type_forwarders`] also finds types that this assembly redirects
+//! to other assemblies. For example, a reference to a type in `netstandard`
+//! can lead to its definition in another DLL.
 
 use super::Error;
 use super::metadata::MetadataFile;
@@ -38,13 +30,11 @@ pub(crate) struct Version {
     pub revision: u16,
 }
 
-/// Identity of a managed assembly, as recorded by the `Assembly` or
-/// `AssemblyRef` row it came from.
+/// Identity of an assembly as recorded in an `Assembly` or `AssemblyRef` row.
 ///
-/// `public_key` is the raw blob verbatim — possibly empty (unsigned), the full
-/// public key, or an 8-byte `PublicKeyToken`. `has_full_key` is the row's
-/// `afPublicKey` flag, distinguishing the full-key case from a token (or none);
-/// deriving the token from a full key is left to a consumer.
+/// An unsigned assembly has an empty `public_key`. Otherwise, `has_full_key`
+/// tells you whether `public_key` contains the full public key (`true`) or
+/// the eight-byte public key token (`false`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssemblyIdentity {
     pub name: String,
@@ -68,9 +58,8 @@ pub(crate) struct ManifestResource {
     pub bytes: Vec<u8>,
 }
 
-/// Project the `Assembly` row (II.22.2), or `None` for a module with no
-/// `Assembly` record. ECMA-335 permits at most one row; any beyond the first is
-/// ignored.
+/// Read the first `Assembly` row (II.22.2). Return `None` if the file is a
+/// module without an assembly manifest. Ignore any extra rows.
 pub(crate) fn read_assembly(tables: &Tables) -> Result<Option<AssemblyIdentity>, Error> {
     if tables.row_count(table::ASSEMBLY) == 0 {
         return Ok(None);
@@ -129,11 +118,8 @@ fn read_assembly_ref(tables: &Tables, r: u32) -> Result<AssemblyIdentity, Error>
     })
 }
 
-/// One `ExportedType` row (II.22.14) carrying the `Forwarder` flag whose
-/// `Implementation` is an `AssemblyRef`: "this assembly's `namespace.name`
-/// lives in `assembly`". Facade assemblies (`netstandard`) consist almost
-/// entirely of these; a reference into a facade resolves only by following
-/// them.
+/// A type that this assembly forwards to another assembly. Look up
+/// `namespace.name` in `assembly` to find its definition (II.22.14).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawTypeForwarder {
     /// Dotted namespace, empty for the global namespace.
@@ -145,11 +131,8 @@ pub(crate) struct RawTypeForwarder {
     pub(crate) assembly: AssemblyIdentity,
 }
 
-/// Project every **forwarder** `ExportedType` row (II.22.14). Non-forwarder
-/// rows (types exported from other modules of a multi-module assembly) and
-/// forwarders of *nested* types (`Implementation` = `ExportedType`, the
-/// enclosing forwarder) are skipped: the consumers resolve top-level names,
-/// and a skipped row only costs a decline downstream, never a wrong target.
+/// Read the top-level types this assembly forwards to other assemblies.
+/// Skip nested types and types exported from other modules of this assembly.
 pub(crate) fn read_type_forwarders(tables: &Tables) -> Result<Vec<RawTypeForwarder>, Error> {
     /// `tdForwarder` (II.23.1.15).
     const TD_FORWARDER: u32 = 0x0020_0000;
@@ -185,13 +168,9 @@ pub(crate) fn read_type_forwarders(tables: &Tables) -> Result<Vec<RawTypeForward
     Ok(out)
 }
 
-/// Project every `ManifestResource` row (II.22.24).
-///
-/// A null `Implementation` coded index means the resource is embedded in this
-/// file; its bytes are extracted from the CLI `Resources` blob at the row's
-/// `Offset`. A non-null `Implementation` names another file or assembly, which
-/// this reader refuses with [`Error::UnsupportedResourceImplementation`] rather
-/// than fabricating bytes it does not have.
+/// Read the contents of every embedded resource (II.22.24). If any
+/// resource lives in another file or assembly, return
+/// [`Error::UnsupportedResourceImplementation`].
 pub(crate) fn read_resources(
     tables: &Tables,
     md: &MetadataFile,
@@ -204,6 +183,8 @@ pub(crate) fn read_resources(
         let offset = row.int(0);
         let name = row.string(2)?;
         let implementation = row.coded(3);
+        // A zero Implementation means Offset points into this file's CLI
+        // Resources section. Any other value refers to another file.
         if implementation != 0 {
             return Err(Error::UnsupportedResourceImplementation);
         }

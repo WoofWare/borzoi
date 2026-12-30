@@ -1,17 +1,8 @@
-//! Value pins for the two custom modifiers a real compiler emits, over the
-//! MiniLib fixture (`ModifierHost`, `IModifierSink`/`ModifierSink`,
-//! `ReadonlyRefFieldHost`, `ReadonlyRefAccessorHost`, `VolatileHost`).
+//! Check that `MiniLib` preserves read-only references and volatile fields.
 //!
-//! The differential diff (`assembly_diff::diff_assembly_minilib_one_class`)
-//! already pins that fcs-dump and the projector agree on these members; what it
-//! compares is the *normalised string*. These tests pin the **model** — that the
-//! bits land on `TypeRef::ByRef { readonly }`, `Parameter::is_readonly_ref` and
-//! `Field::is_volatile` rather than being flattened away — and, crucially, that
-//! read-only-ness reads the same whichever of its two metadata encodings Roslyn
-//! chose (a `modreq(InAttribute)` in the signature, or an `[IsReadOnly]` /
-//! `[RequiresLocation]` attribute on the position; see
-//! `has_readonly_ref_attribute`). A `readonly` that were true only for virtual
-//! members would be worse than none.
+//! For example, Roslyn can mark an `in` parameter with `modreq(InAttribute)`
+//! in its signature or with an attribute on the parameter. Callers should
+//! see the same `Parameter::is_readonly_ref` either way.
 
 use crate::common;
 

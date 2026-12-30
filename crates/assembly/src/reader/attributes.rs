@@ -1,22 +1,9 @@
-//! Stage 6: the custom-attribute blob decoder.
+//! Reads the arguments passed to a custom attribute (ECMA-335 II.23.3).
 //!
-//! A custom-attribute blob (ECMA-335 II.23.3) is *not* self-describing for its
-//! fixed arguments — their types come from the constructor's parameter
-//! signature, which this image already carries (a `MethodDef` defined here, or a
-//! `MemberRef`). Named arguments *are* self-describing. The only datum that
-//! lives outside this image is the underlying integral width of an enum-typed
-//! argument, supplied by the caller as [`EnumWidths`].
-//!
-//! [`Image::decode_attribute`] is therefore a pure function of the blob, the
-//! image (for the constructor signature and the owning type name), and the enum
-//! widths. The wire walk itself ([`decode_blob`]) is a free function of the
-//! blob plus the constructor's parameter types, so it is testable in isolation.
-//!
-//! **Correctness note.** `SerString` lengths are ECMA-335 II.23.2 compressed
-//! integers (1/2/4 bytes), read here through the shared
-//! [`Cursor::read_compressed_u32`] primitive. A reader that treats the prefix
-//! as a single byte mis-decodes any string of 128+ bytes (whose prefix is 2 or
-//! 4 bytes); this decoder is correct across all three length bands.
+//! To decode a positional argument, [`Image::decode_attribute`] looks up
+//! the corresponding parameter in the constructor's signature. A named
+//! argument includes its type in the blob itself. For enum arguments the
+//! caller supplies the size of the underlying integer in [`EnumWidths`].
 
 use std::collections::HashMap;
 
@@ -26,18 +13,13 @@ use super::image::Image;
 use super::model::{MemberHandle, MemberRefParent, RawAttribute, TypeName};
 use super::signature::{ModifiedType, NamedKind, Primitive, SigError, TypeScope, TypeSig};
 
-/// The underlying integral width of an enum used as an attribute argument. Only
-/// the two widths this reader's consumers need are representable; an enum backed
-/// by any other integer is outside the supported subset (the caller simply omits
-/// it, yielding [`AttrError::UnknownEnumWidth`]).
+/// The integer type used to encode an enum argument.
+/// Omit unsupported enums from [`EnumWidths`] so that the decoder
+/// reports [`AttrError::UnknownEnumWidth`] for those values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IntegralWidth {
     Int32,
-    /// Byte-backed. No production widths table registers one yet — every
-    /// consumed enum today (`SourceConstructFlags`,
-    /// `CompilationRepresentationFlags`) is `int32`-backed — but the CA-blob
-    /// round-trip property (`attributes_tests`) constructs it, keeping the
-    /// byte-enum decode path honest for the first real consumer.
+    /// A byte-backed enum, used in the round-trip tests.
     #[cfg_attr(not(test), allow(dead_code))]
     UInt8,
 }
@@ -129,9 +111,8 @@ pub(crate) enum AttrError {
     UnsupportedAttributeType,
 }
 
-/// The caller-supplied map from an enum's [`TypeName`] to its underlying
-/// integral width — the one piece of attribute-decode context that lives in
-/// another assembly.
+/// The integer width of each enum that the caller expects to find in an
+/// attribute. The assembly that defines the enum may be a different DLL.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EnumWidths {
     widths: HashMap<TypeName, IntegralWidth>,
@@ -180,9 +161,9 @@ const ELEM_CMOD_REQD: u8 = 0x1f;
 const ELEM_ENUM: u8 = 0x55;
 
 impl Image {
-    /// Decode a captured [`RawAttribute`] into its argument values. Resolves the
-    /// constructor's parameter signature and the attribute's owning type from
-    /// this image; only `widths` comes from outside.
+    /// Read an attribute's type and arguments. Supply an entry in `widths`
+    /// for each enum the attribute uses, or the decoder will return
+    /// [`AttrError::UnknownEnumWidth`].
     pub(crate) fn decode_attribute(
         &self,
         raw: &RawAttribute,
@@ -200,11 +181,10 @@ impl Image {
         )
     }
 
-    /// The attribute's own type — the type that declares the constructor. Cheap
-    /// (no blob decode), so a consumer can filter attributes by type before
-    /// decoding the payload.
+    /// Find the type that declares the attribute's constructor. Use this
+    /// to select attributes by name before decoding their arguments.
     pub(crate) fn attribute_owning_type(&self, raw: &RawAttribute) -> Result<TypeName, AttrError> {
-        // The handles were range-checked when minted (stage 4/5).
+        // We checked these indices when reading the corresponding rows.
         match raw.ctor {
             MemberHandle::MethodDef(TypeDefId(td), _) => {
                 Ok(self.type_defs[td as usize].name.clone())

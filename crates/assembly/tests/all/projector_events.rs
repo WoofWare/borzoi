@@ -1,16 +1,9 @@
-//! Event projection against the real `MiniLib.dll`, read through the public
-//! byte entry point `Ecma335Assembly::parse`. MiniLib's `Counter` carries the
-//! full Roslyn-producible event matrix — field-like, custom-accessor with a
-//! closed generic delegate, static, and the protected / protected-internal /
-//! private accessibility rungs — so these are absolute pins on the same
-//! shapes the `assembly_diff` differential test cross-checks (this file pins
-//! the values; the diff pins agreement with FCS).
+//! Check the events on `MiniLib.Counter`. We read their access levels,
+//! delegate types and whether each is static. The fixture includes both
+//! field-like events and an event with custom accessors whose delegate
+//! takes a concrete type argument.
 //!
-//! The non-producible event shapes (open-ended `OtherMethods`, accessors
-//! disagreeing on static-ness, a modreq or generic accessor, a `raise_`
-//! fire accessor) have no C#/F# fixture and so are not covered here.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Access, Ecma335Assembly, EcmaView, Entity, Event, Member, Nullability, NullableType, Primitive,

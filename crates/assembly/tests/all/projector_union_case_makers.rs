@@ -1,14 +1,9 @@
-//! Each F# union case's **maker**: the static method fsc emits to build the
-//! case (`NewOk(T)`, FSharp.Core's specially named `Some(T)` and
-//! `Cons(T, FSharpList<T>)`), or for a nullary case its getter (`get_None()`).
-//! fsc tags every one `[CompilationMapping(SourceConstructFlags.UnionCase, n)]`,
-//! where `n` is the case's position among *all* the union's cases in
-//! declaration order — the same position the signature pickle lists the case
-//! at. So the projector keeps the makers by that position
-//! ([`Entity::union_case_makers`]) and the pickle overlay records each listed
-//! case's position and what its pickled field types say
-//! ([`UnionCase::declaration_index`], [`UnionCase::fields`]); a consumer joins
-//! the two by position, never by the maker's name.
+//! Match each F# union case to the method that constructs it. For example,
+//! the compiler emits `Some(T)` for `Some` and `get_None()` for `None`.
+//!
+//! The method's `CompilationMapping` attribute gives the case's position
+//! in declaration order. Use that position to find the case and its fields
+//! in the F# signature. The method names follow several conventions.
 
 use std::path::Path;
 

@@ -1,18 +1,9 @@
-//! ECMA-335 II.7.1.1, checked as a metamorphic property against real
-//! assemblies rather than hand-written expectations.
+//! Check that the reader ignores unknown optional modifiers and rejects
+//! signatures with unknown required modifiers (ECMA-335 II.7.1.1).
 //!
-//! See `crate::modifier_metamorphic` for the statement of the two properties
-//! and why they are shaped this way. This file is only the corpus:
-//!
-//! * the C# and F# `MiniLib` fixtures — cheap, always built, and the place a
-//!   regression will first show up in a normal `cargo test`;
-//! * the SDK's `FSharp.Core` — the assembly the LSP reads on every project;
-//! * the whole `Microsoft.NETCore.App.Ref` pack — ~170 assemblies, every
-//!   signature shape a real .NET build can put in front of the projector.
-//!
-//! The pack sweep is the exhaustive one: it drives an unrecognised modifier in
-//! front of *every node* of *every signature* in the BCL, which is precisely the
-//! search a reviewer would otherwise have to do by hand, one guard at a time.
+//! Run the checks from `borzoi_assembly::modifier_metamorphic` on the C# and
+//! F# MiniLib fixtures, the SDK's FSharp.Core and the .NET reference pack.
+//! The pack lets us try each signature position across all its assemblies.
 
 use borzoi_assembly::modifier_metamorphic::{
     HostileShape, ProbeOutcome, decorate_constraints, modopt_saturation_is_inert,

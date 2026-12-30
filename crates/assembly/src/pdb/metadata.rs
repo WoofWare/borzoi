@@ -1,30 +1,9 @@
-//! The portable-PDB **metadata image**: a `BSJB`-rooted ECMA-335 container
-//! (the inflated embedded PDB from [`super::embedded_portable_pdb`]).
+//! Read the debug tables in an embedded or separate portable PDB.
 //!
-//! Structurally this is the same container as an assembly's metadata — the same
-//! root header, the same `#Strings`/`#Blob`/`#GUID` heaps, the same `#~`
-//! table-stream layout (II.24.2) — but it carries a different set of tables: the
-//! portable-PDB debug tables `0x30..=0x37` (`Document`, `MethodDebugInformation`,
-//! `LocalScope`, …) instead of the type-system tables. The PE-coupled
-//! PE-coupled `reader::metadata`/`reader::tables` can't be pointed at it
-//! directly (it has no PE, and a portable PDB sizes some of its indexes from
-//! *referenced* type-system tables that live in the partner assembly, not in the
-//! PDB — their row counts come from the `#Pdb` stream), so this is a small
-//! dedicated reader over the same `Cursor`.
-//!
-//! It reads:
-//! - the **`Document` table** (0x30) — source file names, in the portable-PDB
-//!   path-compression encoding, and the checksum each records of its file
-//!   ([`PortablePdb::document_checksum`]);
-//! - the **`MethodDebugInformation` table** (0x31) — parallel to the partner
-//!   assembly's `MethodDef` table, whose `SequencePoints` blob maps IL offsets to
-//!   source `(document, line, column)` via a delta codec
-//!   ([`PortablePdb::method_first_sequence_point`]);
-//! - the **`CustomDebugInformation` table** (0x37) — from which
-//!   [`PortablePdb::document_embedded_source`] recovers a document's *embedded
-//!   source text* when the build embeds it (offline go-to-definition). Not every
-//!   document embeds its source: FSharp.Core embeds only generated files and
-//!   SourceLinks the rest, so a `None` here means "fetch via SourceLink instead".
+//! A PDB shares the assembly metadata format (ECMA-335 II.24.2) but has its
+//! own tables. Some indices refer to tables in the associated assembly.
+//! The `#Pdb` stream supplies their row counts so we can read the indices
+//! without opening that assembly.
 
 use super::PdbError;
 use crate::fsharp_resource::decompress_deflate_exact;
@@ -83,13 +62,11 @@ const SHA256_GUID: [u8; 16] = [
     0x0f, 0xd0, 0x29, 0x88, 0xb8, 0x11, 0x13, 0x42, 0x87, 0x8b, 0x77, 0x0e, 0x85, 0x97, 0xac, 0x16,
 ];
 
-/// The checksum a `Document` row records for its source file: the hash, under
-/// the row's algorithm, of the file's raw bytes when the compiler wrote the
-/// debug file. The F# compiler hashes the file's raw bytes (`checkSum` in
-/// `ilwritepdb.fs` opens and hashes the file stream), so no decoding of the
-/// text comes between the two. It opens the file again to do so, after
-/// parsing it, so a file saved while the compiler ran is hashed as saved,
-/// which can differ from what it parsed.
+/// The checksum recorded for a source file when the compiler wrote the PDB.
+///
+/// Compare the original bytes, including any byte order mark and line
+/// endings. The F# compiler reopens the file to compute the checksum, so
+/// an edit during a build can change the checksum after parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceChecksum {
     /// A SHA-1 hash.
@@ -99,7 +76,7 @@ pub enum SourceChecksum {
 }
 
 impl SourceChecksum {
-    /// Whether `bytes` hash, under this checksum's algorithm, to its value.
+    /// Does this checksum match the file's raw bytes?
     pub fn is_checksum_of(&self, bytes: &[u8]) -> bool {
         use sha1::Digest as _;
         match self {
@@ -109,9 +86,19 @@ impl SourceChecksum {
     }
 }
 
-/// One file's bytes, to compare with many checksums: each algorithm's hash of
-/// them is computed once, when a checksum of that algorithm is first
-/// compared, and every comparison after it reads that hash.
+/// Compare one file with several checksums. The first comparison for a
+/// given algorithm computes the hash and later comparisons reuse it.
+///
+/// ```
+/// use borzoi_assembly::pdb::{ChecksumsOf, SourceChecksum};
+///
+/// let source = b"let x = 1";
+/// let checksums = ChecksumsOf::new(source);
+/// let recorded = SourceChecksum::Sha256(*checksums.sha256());
+/// assert!(checksums.is(&recorded));
+/// assert_eq!(checksums.hashed(), 1);
+/// assert!(!recorded.is_checksum_of(b"let x = 2"));
+/// ```
 pub struct ChecksumsOf<'a> {
     bytes: &'a [u8],
     sha1: std::cell::OnceCell<[u8; 20]>,
@@ -120,7 +107,7 @@ pub struct ChecksumsOf<'a> {
 }
 
 impl<'a> ChecksumsOf<'a> {
-    /// `bytes`, hashed under no algorithm yet.
+    /// Prepare to compare the contents of a file. Hashing starts on demand.
     pub fn new(bytes: &'a [u8]) -> Self {
         ChecksumsOf {
             bytes,
@@ -130,7 +117,7 @@ impl<'a> ChecksumsOf<'a> {
         }
     }
 
-    /// Whether the bytes hash, under `checksum`'s algorithm, to its value.
+    /// Does the file match this checksum?
     pub fn is(&self, checksum: &SourceChecksum) -> bool {
         match checksum {
             SourceChecksum::Sha1(hash) => self.sha1() == hash,
@@ -156,8 +143,7 @@ impl<'a> ChecksumsOf<'a> {
         })
     }
 
-    /// How many times the bytes have been hashed: at most one for each
-    /// algorithm.
+    /// How many times the file has been hashed, at most once per algorithm.
     pub fn hashed(&self) -> usize {
         self.hashed.get()
     }
@@ -223,7 +209,7 @@ fn col_width(col: Col, heap: &HeapWidths, rows: &[u32; 64]) -> usize {
         Col::Guid => heap.guid,
         Col::Blob => heap.blob,
         Col::Simple(t) => simple_index_width(rows[t]),
-        Col::HasCustomDebugInfo => hcdi_width(rows),
+        Col::HasCustomDebugInfo => custom_debug_information_index_width(rows),
     }
 }
 
@@ -235,7 +221,7 @@ fn simple_index_width(row_count: u32) -> usize {
 
 /// `HasCustomDebugInformation` coded-index width: 2 bytes when the largest
 /// member table's row count fits in `16 - tag_bits` bits, else 4.
-fn hcdi_width(rows: &[u32; 64]) -> usize {
+fn custom_debug_information_index_width(rows: &[u32; 64]) -> usize {
     let max = HCDI_TABLES.iter().map(|&t| rows[t]).max().unwrap_or(0);
     if u64::from(max) < (1u64 << (16 - HCDI_TAG_BITS)) {
         2
@@ -244,7 +230,8 @@ fn hcdi_width(rows: &[u32; 64]) -> usize {
     }
 }
 
-/// A parsed portable-PDB metadata image, borrowing the inflated bytes.
+/// Debug information borrowed from a portable PDB. Document and method
+/// row numbers start at 1.
 pub struct PortablePdb<'a> {
     /// `#Blob` heap.
     blobs: &'a [u8],
@@ -269,10 +256,7 @@ pub struct PortablePdb<'a> {
     id: [u8; 20],
 }
 
-/// The source location of one sequence point: a row id into the [`Document`
-/// table](PortablePdb::document_name) plus a 1-based line and column.
-///
-/// [`Document` table]: PortablePdb::document_name
+/// The source location associated with an instruction in a method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SequencePoint {
     /// `Document` table row id (1-based) the point maps into. Resolve to a file
@@ -285,11 +269,10 @@ pub struct SequencePoint {
 }
 
 impl<'a> PortablePdb<'a> {
-    /// Parse the portable-PDB metadata image (the inflated embedded PDB).
-    ///
-    /// Fails (`BadMetadataImage` / `MissingPdbStream` / `UnsupportedPdbTable` /
-    /// `TableIndexOutOfRange`) only on a structurally malformed image; it
-    /// interprets no row here beyond laying out the tables.
+    /// Read the headers and locate the tables in a `.pdb` file or the bytes
+    /// returned by [`super::embedded_portable_pdb`]. Invalid or unsupported
+    /// layouts give an error here. An invalid row can still cause an error
+    /// when you read that row.
     pub fn read(image: &'a [u8]) -> Result<PortablePdb<'a>, PdbError> {
         let bad = || PdbError::BadMetadataImage;
 
@@ -413,11 +396,8 @@ impl<'a> PortablePdb<'a> {
         })
     }
 
-    /// The 20-byte PDB id (16-byte GUID + 4-byte stamp) from the head of the
-    /// `#Pdb` stream. A sidecar `.pdb` belongs to a given DLL exactly when this
-    /// equals the DLL's CodeView debug-directory id
-    /// ([`super::PdbReference::id`]); comparing them rejects a stale sidecar
-    /// left next to a rebuilt assembly.
+    /// The ID of this PDB. If you're reading a separate `.pdb` file, check
+    /// that it matches the DLL's [`super::PdbReference::id`].
     pub fn id(&self) -> [u8; 20] {
         self.id
     }
@@ -449,14 +429,13 @@ impl<'a> PortablePdb<'a> {
         Ok(read_heap_index(bytes))
     }
 
-    /// Number of rows in the `Document` table (1-based RIDs run `1..=count`).
+    /// Number of source documents. Use `1..=pdb.document_count()` to visit them.
     pub fn document_count(&self) -> u32 {
         self.rows[TABLE_DOCUMENT]
     }
 
-    /// The source file name of `Document` row `rid` (1-based), decoded from its
-    /// path-compressed `Name` blob. The string is the document path as the
-    /// compiler recorded it (often an absolute or SourceLink-mapped path).
+    /// The path recorded for document `rid`, counting from 1. This may be
+    /// an absolute path on the build machine or a path mapped by SourceLink.
     pub fn document_name(&self, rid: u32) -> Result<String, PdbError> {
         if rid == 0 || rid > self.rows[TABLE_DOCUMENT] {
             return Err(PdbError::TableIndexOutOfRange);
@@ -467,12 +446,10 @@ impl<'a> PortablePdb<'a> {
         decode_document_name(self.blobs, name_blob)
     }
 
-    /// The checksum `Document` row `rid` (1-based) records for its source file.
-    /// `Ok(None)` when the row records no algorithm (a document the compiler
-    /// could not hash, such as the `unknown` file fsc names for code with no
-    /// source). Fails (`MalformedDocumentChecksum`) on an algorithm other than
-    /// SHA-1 and SHA-256, a hash whose length is not that algorithm's, or a
-    /// hash with no algorithm.
+    /// Read the checksum for document `rid`, counting from 1. Returns
+    /// `Ok(None)` if the compiler recorded no checksum and
+    /// [`PdbError::MalformedDocumentChecksum`] if the hash has the wrong
+    /// length or the algorithm is missing or unsupported.
     pub fn document_checksum(&self, rid: u32) -> Result<Option<SourceChecksum>, PdbError> {
         if rid == 0 || rid > self.rows[TABLE_DOCUMENT] {
             return Err(PdbError::TableIndexOutOfRange);
@@ -502,17 +479,16 @@ impl<'a> PortablePdb<'a> {
             .ok_or(PdbError::MalformedDocumentChecksum)
     }
 
-    /// Number of rows in the `MethodDebugInformation` table — equal to the
-    /// partner assembly's `MethodDef` count, since the tables are parallel.
-    /// A method's `MethodDef` row id is its row id here.
+    /// Number of method records. Each has the same row number as the
+    /// corresponding entry in the assembly's `MethodDef` table.
     pub fn method_debug_info_count(&self) -> u32 {
         self.rows[TABLE_METHOD_DEBUG_INFO]
     }
 
-    /// The first non-hidden sequence point of the method whose `MethodDef` row
-    /// id is `method_rid` (1-based) — the source location go-to-definition jumps
-    /// to. `Ok(None)` when the method carries no sequence points (no source
-    /// mapping: compiler-generated, abstract, or all-hidden).
+    /// Where to jump to in the source for a method. Pass the method's
+    /// `MethodDef` row number, counting from 1. Returns the first visible
+    /// sequence point, or `Ok(None)` if there are none. For example, an
+    /// abstract method has no body to map back to the source.
     pub fn method_first_sequence_point(
         &self,
         method_rid: u32,
@@ -530,13 +506,9 @@ impl<'a> PortablePdb<'a> {
         decode_first_sequence_point(blob, document_column, self.rows[TABLE_DOCUMENT])
     }
 
-    /// The *embedded source text* of `Document` row `rid` (1-based), if the PDB
-    /// embeds it (an `Embedded Source` `CustomDebugInformation` whose parent is
-    /// that document). `Ok(None)` when the document carries no embedded source —
-    /// then the source must come from SourceLink / the filesystem instead.
-    ///
-    /// This is what lets go-to-definition into a referenced assembly work fully
-    /// offline: the source bytes travel inside the PDB inside the DLL.
+    /// Read the source text stored for document `rid`, counting from 1.
+    /// Returns `Ok(None)` if the PDB lists the file without its contents.
+    /// In that case, try [`Self::sourcelink_json`] or a local copy.
     pub fn document_embedded_source(&self, rid: u32) -> Result<Option<String>, PdbError> {
         if rid == 0 || rid > self.rows[TABLE_DOCUMENT] {
             return Err(PdbError::TableIndexOutOfRange);
@@ -562,15 +534,9 @@ impl<'a> PortablePdb<'a> {
         Ok(None)
     }
 
-    /// The module's **SourceLink** JSON document, if present — a
-    /// `{ "documents": { "<path-prefix>*": "<url-prefix>*" } }` map from build
-    /// source paths to fetchable URLs. Returned verbatim (UTF-8); parsing the map
-    /// and resolving a document name to a URL is left to the caller (so this
-    /// crate stays free of a JSON dependency).
-    ///
-    /// This is how a SourceLink-only document (one with no embedded source —
-    /// most of FSharp.Core, including `printf.fs`) is turned into a fetchable
-    /// URL for go-to-definition.
+    /// Read the module's SourceLink JSON, if present. Parse the `documents`
+    /// map to translate a path from [`Self::document_name`] into a source URL.
+    /// The reader checks UTF-8 and leaves the JSON unchanged.
     pub fn sourcelink_json(&self) -> Result<Option<String>, PdbError> {
         for row in 0..self.rows[TABLE_CUSTOM_DEBUG_INFO] {
             let kind_idx = self.col_value(TABLE_CUSTOM_DEBUG_INFO, row, 1)?;

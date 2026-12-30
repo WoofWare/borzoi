@@ -1,29 +1,15 @@
-//! Generic-parameter reference nullability decoding against the real
-//! `MemberShapes.dll`, read through the public byte entry point
-//! `Ecma335Assembly::parse`. Covers the typar-nullability shapes a C# compiler
-//! emits as a direct `[NullableAttribute(byte)]` on the GenericParam row —
-//! `where T : notnull` (byte 1), `where T : class?` (byte 2),
-//! `where T : class` (byte 1), and the unconstrained typar that defaults to
-//! byte 2 under `#nullable enable` — plus the no-attribute (oblivious) shape
-//! under `#nullable disable`.
+//! Check how the reader interprets nullability for generic parameters in
+//! `MemberShapes.dll`.
 //!
-//! Each fixture method makes its typar the *minority* nullable byte (five
-//! opposite-polarity `string` siblings condense the method-level
-//! `NullableContextAttribute` to the other value), so Roslyn stamps the typar
-//! with a direct `NullableAttribute`. Each test pins that direct byte against a
-//! sibling parameter reading the *opposite* byte: the typar disagreeing with
-//! its siblings is only possible via the direct attribute — a context fallback
-//! would make it match them. That makes these end-to-end pins exercise the
-//! direct-attribute decode path, not just the context fallback.
+//! For example, a method can require `where T : notnull` yet take five
+//! nullable strings. Roslyn uses those strings to set a nullable default
+//! for the method and marks `T` separately. If we miss the attribute on
+//! `T`, we will mistakenly give it the same nullability as the strings.
 //!
-//! The mechanism-isolation cases are not covered here: a real-DLL *value* pin
-//! can't distinguish a direct `NullableAttribute`
-//! from an inherited `NullableContextAttribute` (both project to the same
-//! `Nullability`), so isolating the fallback / override / shadow decode paths —
-//! and the malformed byte[]/invalid-byte/duplicate-context forms — would need a
-//! fabricated single-attribute input.
+//! We also check unconstrained parameters with nullable annotations enabled
+//! and disabled, and type arguments in generic constraints.
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Member, MethodLike, Nullability, NullableType, Primitive,
@@ -61,7 +47,7 @@ fn pick<'a>(entities: &'a [Entity], type_name: &str) -> &'a MethodLike {
         .unwrap_or_else(|| panic!("method `Pick` not found on {type_name:?}"))
 }
 
-/// The unique type parameter of a single-typar generic method.
+/// Return the method's only type parameter.
 fn typar(m: &MethodLike) -> &TypeParameter {
     assert_eq!(
         m.generic_parameters.len(),
@@ -72,10 +58,8 @@ fn typar(m: &MethodLike) -> &TypeParameter {
     &m.generic_parameters[0]
 }
 
-/// The nullability the `string` siblings condensed the method context to. They
-/// all share one byte, so the first non-typar parameter reports it. Asserting
-/// the typar disagrees with this proves the typar's byte came from a direct
-/// `NullableAttribute`, not the context.
+/// Read the first `string` parameter's nullability. All the strings
+/// in a `Pick` signature have the same annotation.
 fn sibling_context(m: &MethodLike) -> Nullability {
     m.signature.parameters[1].nullability
 }

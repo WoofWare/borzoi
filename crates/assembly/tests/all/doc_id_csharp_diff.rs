@@ -1,68 +1,45 @@
-//! Differential for documentation-comment IDs on **C#-compiled** assemblies,
-//! against the keys shipped in the targeting packs a project compiles against.
+//! Compares [`walk_doc_ids`] with the XML documentation shipped in the
+//! `Microsoft.NETCore.App.Ref` and `Microsoft.AspNetCore.App.Ref` targeting
+//! packs. For each DLL, the test looks for every shipped XML key among the IDs
+//! we generate for that DLL.
 //!
-//! Hover finds a referenced member's documentation by computing its ID with
-//! [`walk_doc_ids`] and looking it up in the DLL's sidecar `.xml`. The packs are
-//! the docs a real F# project actually reads: `Microsoft.NETCore.App.Ref`, and
-//! `Microsoft.AspNetCore.App.Ref` for a web project. Each is graded the same
-//! way: **every shipped `<member name>` key must be among the IDs we generate
-//! for that DLL**, and every key that is not is pinned, with the cause of the
-//! miss, in an exact per-pack manifest under `tests/manifests/doc_id_csharp/`.
-//! Movement in either direction fails with a line diff; an intended movement is
-//! acknowledged by regenerating:
+//! Each manifest under `tests/manifests/doc_id_csharp/` lists the missing keys
+//! and the reason for each mismatch. A new match also changes the manifest and
+//! fails the test. After reviewing an intentional change, regenerate with
 //!
 //! ```sh
 //! BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-assembly --test all doc_id_csharp_diff::
 //! ```
 //!
-//! # Every miss carries a mechanically decided cause
+//! # Why a key can be missing
 //!
-//! The pack XMLs are not fresh Roslyn output. They come from the .NET docs
-//! pipeline, which keys some members in its own dialect, and they document
-//! members the reference assembly does not carry. A miss is therefore not by
-//! itself a generator bug, but nothing here labels one by hand. [`classify`]
-//! decides each miss's cause by predicate, and a miss no predicate explains is
-//! `unexplained`, which fails the run *before* the manifest is consulted, so
-//! regeneration cannot bless it. A cause is one of two kinds:
+//! The .NET documentation process sometimes spells a key differently from
+//! Roslyn or documents a member absent from the reference assembly.
+//! [`classify`] checks each missing key. If it can't explain a mismatch, the
+//! test fails before checking the manifest, even during regeneration.
 //!
-//! - **A spelling** ([`Rewrite`]): a set of named rewrites, applied to both the
-//!   shipped key and our IDs, makes the key equal to an ID we generate (and that
-//!   ID is not itself a shipped key, so it is no other entry's). The smallest
-//!   such set is the cause, so every rewrite named in it was needed. Most are
-//!   the explicit-interface spellings that issue #96's lookup retry targets: an
-//!   `@` between interface type arguments, `System#IntPtr` for `nint`, and
-//!   literal `<…>` for `{…}`.
-//! - **An absence**: the declaring type, the member name, or an overload of the
-//!   key's shape (generic arity, parameter count, each parameter's outer type)
-//!   is not in this DLL — implementation internals such as `System.SR`, or an
-//!   overload from another version. Absence is judged against our own
-//!   projection, so a member the reader dropped reads as absent; the reader's
-//!   own records of what it dropped (`skipped_members`, the dropped-type list)
-//!   are consulted first and get their own buckets, and `bcl_ref_pack_sweep`
-//!   pins the projection itself exactly.
+//! For a spelling difference, we find the smallest set of [`Rewrite`] rules
+//! that makes the shipped key match a generated ID. That ID must have no XML
+//! entry of its own. For example, an explicit interface implementation can
+//! spell `nint` as `System#IntPtr`. The rule describes a difference in text.
+//! The manifest still catches a regression in the code that generated the ID.
 //!
-//! A predicate states a textual relationship, not who is at fault: a generator
-//! regression that, say, started emitting a spurious `@` would land its keys in
-//! `receiver-byref-omitted`. The manifest is what catches that — the bucket's
-//! lines move — and the bucket on each line says where to look.
+//! For a missing declaration, we first check which types or members the reader
+//! skipped. Otherwise we look for a matching type, member name and overload in
+//! the projection. Overloads must agree on generic arity, parameter count and
+//! the outer type of each parameter. If they differ only in inner types, this
+//! check can leave a missing overload unexplained. The test then fails.
 //!
-//! The absence predicate is coarse in the safe direction: an absent overload
-//! whose every parameter has the outer type of a present overload's is not
-//! recognised, and fails the run as `unexplained` rather than being blessed.
+//! We check the classifier against real `System.Runtime` IDs. One test
+//! introduces each spelling difference and checks the reported cause. Another
+//! removes each method in turn and checks that its key doesn't get attributed
+//! to another overload.
 //!
-//! The classifier is checked against `System.Runtime`'s real IDs:
-//! [`classifier_names_a_planted_dialect_spelling`] plants each spelling into
-//! them and requires that cause back, and
-//! [`classifier_does_not_explain_an_absent_overload_as_a_spelling`] removes each
-//! method in turn and requires that its own ID is not then explained as a
-//! spelling of a sibling.
+//! # SDK version
 //!
-//! # What pins the input
-//!
-//! As in `bcl_ref_pack_sweep`: the packs are those of the SDK on `PATH`, which
-//! under `nix develop` (how CI and every documented command run this) is the
-//! flake's pinned SDK. The manifest's first line names the pack version, so on
-//! another SDK the run fails on that line first.
+//! The packs come from the SDK on `PATH`. Run under `nix develop` to use the
+//! same pinned SDK as CI. Each manifest starts with the pack version, so a
+//! different version fails on the first line.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

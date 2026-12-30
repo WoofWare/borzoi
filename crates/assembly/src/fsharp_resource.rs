@@ -1,9 +1,8 @@
-//! Reader-agnostic F#-resource helpers.
+//! Find and decompress the F# resources embedded in an assembly.
 //!
-//! Classifying a manifest resource name by its pickle prefix, inflating the
-//! compressed variants, and selecting the host CCU's signature resource for the
-//! measure overlay depend only on the resource name and bytes — not on how they
-//! were read — so they live here rather than in [`crate::Ecma335Assembly`].
+//! An assembly built with `fsc --standalone` can include signatures from
+//! several dependencies. Use the assembly name after the resource prefix
+//! to select the signature that describes the host itself.
 
 use crate::view::{FSharpResource, ResourceKind};
 
@@ -13,16 +12,10 @@ use crate::view::{FSharpResource, ResourceKind};
 /// headroom while preventing deflate bombs from allocating until process abort.
 pub(crate) const MAX_DEFLATE_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
-/// Classify a resource name by its `FSharp*.` prefix, returning the detected
-/// kind plus the trailing suffix (the assembly logical name — e.g.
-/// `FSharpSignatureData.MyLib` → `(SignatureData, "MyLib")`). The prefix list
-/// mirrors `PrettyNaming.fs` 1-for-1; longer-prefix variants come first so
-/// `FSharpSignatureCompressedDataB.` is not shadowed by
-/// `FSharpSignatureCompressedData.`.
+/// Split a recognised resource name into its kind and assembly name.
+/// For example, `FSharpSignatureData.My.Lib` gives `SignatureData`
+/// and `"My.Lib"`. Return `None` for an unrecognised prefix.
 pub(crate) fn classify_fsharp_resource(name: &str) -> Option<(ResourceKind, &str)> {
-    // Order matters: every prefix that is another's strict extension must come
-    // first. The `*B` and `*CompressedData*` names are all such extensions of
-    // `FSharp{Signature,Optimization}`.
     const TABLE: &[(&str, ResourceKind)] = &[
         // Compressed-secondary (longest)
         (
@@ -77,20 +70,15 @@ pub(crate) fn is_compressed_kind(kind: ResourceKind) -> bool {
     )
 }
 
-/// Inflate raw-deflate bytes — no gzip or zlib header. Mirrors F#'s
-/// `DeflateStream(raw, CompressionMode.Decompress)`: the resource payload is
-/// exactly the deflate stream with no framing. The inflated output is capped:
-/// compressed resources are untrusted DLL bytes, and raw `read_to_end` would
-/// let a tiny deflate bomb allocate until the process aborts.
+/// Decompress a raw deflate stream without a gzip or zlib header.
+/// Return an error if the output exceeds [`MAX_DEFLATE_OUTPUT_BYTES`].
 pub(crate) fn decompress_deflate(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     decompress_deflate_limited(bytes, MAX_DEFLATE_OUTPUT_BYTES)
 }
 
-/// Inflate a raw-deflate stream whose uncompressed length is declared by its
-/// outer format. The declared length is used as the immediate `Read::take`
-/// bound, but absurd declarations are rejected before decompression so a
-/// malicious header cannot simply move the allocation target from the stream to
-/// the size field.
+/// Decompress a raw deflate stream and check the result against the
+/// length declared by the enclosing format. Reject a length greater
+/// than [`MAX_DEFLATE_OUTPUT_BYTES`] before reading the stream.
 pub(crate) fn decompress_deflate_exact(
     bytes: &[u8],
     expected_output_bytes: usize,
@@ -112,6 +100,8 @@ pub(crate) fn decompress_deflate_exact(
     Ok(out)
 }
 
+/// Decompress a raw deflate stream, accepting at most `max_output_bytes`
+/// bytes of output.
 pub(crate) fn decompress_deflate_limited(
     bytes: &[u8],
     max_output_bytes: usize,
@@ -143,14 +133,9 @@ fn deflate_limit_error(limit: usize) -> std::io::Error {
     )
 }
 
-/// The host CCU's *primary* signature-data resource, if present. Mirrors FCS's
-/// `decodeSignatureData` selection: any of the three primary kinds
-/// (uncompressed, compressed, `FSharp.Core` self-pickle) counts, but the
-/// `B`-stream variants do not — those are the sibling nullness/extra-constraints
-/// payload from [`b_stream_signature_resource_for_host`]. The host-suffix filter
-/// is load-bearing: `fsc --standalone` copies dependent CCUs' pickle resources
-/// verbatim under their original suffix, and those foreign pickles must not
-/// drive the host's measure merge.
+/// Find the host assembly's primary F# signature, if present.
+/// This includes the special resource name used by `FSharp.Core`.
+/// Use [`b_stream_signature_resource_for_host`] for the extra annotations.
 pub(crate) fn primary_signature_resource_for_host<'a>(
     resources: &'a [FSharpResource],
     host_name: &str,
@@ -160,11 +145,8 @@ pub(crate) fn primary_signature_resource_for_host<'a>(
         .find(|r| is_primary_signature_kind(r.kind) && resource_suffix_equals(&r.name, host_name))
 }
 
-/// The host CCU's sibling *B-stream* signature payload, if present. F# ≥ 9 emits
-/// a second resource carrying nullness annotations and the extra typar-
-/// constraint tags (`NotSupportsNull` / `AllowsRefStruct`); the unpickler
-/// threads it through as `phase1bytesB`. Same host-suffix filter as
-/// [`primary_signature_resource_for_host`].
+/// Find the host's optional secondary signature. F# 9 and later use this
+/// resource for nullness annotations and extra type parameter constraints.
 pub(crate) fn b_stream_signature_resource_for_host<'a>(
     resources: &'a [FSharpResource],
     host_name: &str,
@@ -175,13 +157,9 @@ pub(crate) fn b_stream_signature_resource_for_host<'a>(
         .map(|r| r.payload.as_slice())
 }
 
-/// Whether any *foreign* CCU's primary signature pickle is embedded — a
-/// primary signature resource whose suffix is not `host_name`. `fsc
-/// --standalone` copies dependency CCUs' pickle resources in verbatim under
-/// their own suffix, so their presence means the host pickle does not describe
-/// every F# TypeDef in the image: the copied TypeDefs belong to those foreign
-/// CCUs. Callers that key host-pickle data on bare names (which can collide
-/// across CCUs) must restrict themselves to assemblies where this is `false`.
+/// Does this assembly contain a primary signature for another compilation
+/// unit? If so, the host signature alone cannot account for all the types
+/// in the assembly. Different units can even declare the same name.
 pub(crate) fn foreign_signature_data_present(
     resources: &[FSharpResource],
     host_name: &str,
@@ -207,11 +185,8 @@ fn is_secondary_signature_kind(kind: ResourceKind) -> bool {
     )
 }
 
-/// Whether the resource's pickle-prefix-stripped suffix equals `host_name`.
-/// Suffixes can contain dots (`FSharpSignatureData.FsLexYacc.Runtime` →
-/// `FsLexYacc.Runtime`), so a naive `rsplit_once('.')` is wrong; the only
-/// correct way to recover the suffix is to strip the known prefix family via
-/// [`classify_fsharp_resource`].
+/// Check the complete assembly name, including any dots. For example,
+/// `FSharpSignatureData.FsLexYacc.Runtime` belongs to `FsLexYacc.Runtime`.
 fn resource_suffix_equals(resource_name: &str, host_name: &str) -> bool {
     classify_fsharp_resource(resource_name).is_some_and(|(_, suffix)| suffix == host_name)
 }

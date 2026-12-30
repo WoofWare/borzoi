@@ -1,72 +1,41 @@
-//! Which metadata `TypeDef` row each entity of a host F# signature pickle
-//! compiled to — the one join every pickle overlay in
-//! [`crate::fsharp_pickle_merge`] reaches a row through.
+//! Match the declarations in an F# signature to the assembly's `TypeDef` rows.
+//! Each match tells us which CLR type can safely take its F# name, union cases
+//! and other information from the signature.
 //!
-//! ## The identity
+//! ## How names match
 //!
-//! FCS names a type's compiled row from the type itself
-//! (`Entity.CompiledRepresentation`, `TypedTree.fs`): the row's name is the
-//! entity's `CompiledName` — its `[<CompiledName>]` when it has one, else its
-//! logical name, which already carries the backtick arity suffix when the type
-//! has non-erased type parameters — and its position is the entity's
-//! compilation path, whose namespace fragments join into the outermost row's
-//! full name and whose modules become enclosing rows. Signature conformance
-//! requires a signature and its implementation to agree on `CompiledName`
-//! (`SignatureConformance.fs`), so the pickle, which records the signature,
-//! names the very row the implementation emitted.
+//! For a type `T` in `module N.M`, the compiler emits a row for `N.M` and
+//! a nested row for `T`. [`RowPath`] keeps these as two names, in that order.
+//! We reconstruct each name by joining the row's namespace and name columns
+//! with a dot. We keep the compiler's full spelling, including generic arity.
+//! For example, ``T`1`` and `T` can refer to different rows.
 //!
-//! So a row's identity here is a [`RowPath`]: the full name of each row from
-//! the outermost enclosing one in, where a row's full name is its namespace and
-//! name columns joined by `.` — the IL writer (`ilwrite.fs`
-//! `GetTypeNameAsElemPair`) splits every type name, nested ones included, into
-//! the two columns at its last `.`, so the join is what puts it back. Nothing
-//! is stripped or counted: a row named ``U`0`` and one named `U` are different
-//! rows, as are ``M`1`` and `M` containing a namesake, and a
-//! `[<CompiledName("A.B")>]` type's row is found in namespace `….A`.
+//! A dot inside a compiled name needs special care. Suppose a type `Source`
+//! in namespace `N` has `[<CompiledName("A.B")>]`. The IL writer splits
+//! `N.A.B` at the last dot, so the metadata places `B` in namespace `N.A`.
+//! Using `Source` as the name there would invent the F# name `N.A.Source`.
+//! We mark the declaration as [`JoinVerdict::Displaced`].
 //!
-//! That last row is the entity's own, but it is not where F# names the entity:
-//! F# writes `N.Source`, not `N.A.B`. An overlay that made the row read as an
-//! F# entity — a source name, union cases — would have a consumer resolve
-//! `N.A.Source` or `N.A.B.Case`, which fsc rejects. Such an entity is
-//! [`JoinVerdict::Displaced`] instead of joined.
+//! ## When a match is safe
 //!
-//! ## What the join certifies
+//! A declaration must have a CLR type of its own. For example, a type
+//! abbreviation can share a name with a metadata row without owning it.
+//! Only one declaration may claim the path. Exactly one row must match
+//! each step along that path, including the enclosing types.
 //!
-//! A pickled entity is [`JoinVerdict::Joined`] to a row only when the
-//! correspondence is one-to-one over the *whole* `TypeDef` table — every row
-//! the image declares, including the ones the projector dropped or skips — and
-//! over every pickled entity that could claim a row:
-//!
-//! - the entity is one fsc certainly emits a `TypeDef` for
-//!   ([`has_own_type_def`]); an abbreviation, say, has none, so the row at its
-//!   path is somebody else's;
-//! - neither its compiled name nor an enclosing module's carries a `.`, which
-//!   would put its row somewhere other than its F# path;
-//! - no other pickled entity claims the same path; and
-//! - exactly one row of the table has the path, and exactly one has each
-//!   enclosing path — a row under one of two rows named `M` is reached through
-//!   a name that does not say which `M`.
-//!
-//! Counting the dropped rows is what makes a dropped own row decline rather
-//! than hand its reading to a surviving squatter, and counting every claimant
-//! (abbreviations and other row-less entities included) is the conservative
-//! direction: an extra claimant can only cost a join, never misplace one.
-//!
-//! [`JoinedRows::entity_mut`] then walks the projected tree to the joined row
-//! by the same identity, reading each projected row's raw name off
-//! [`Entity::metadata_name`]. A row the projector dropped is simply not found:
-//! the overlay declines.
+//! We check the whole metadata table, even the rows the projector skips.
+//! For example, if two rows share a path and the projector drops one,
+//! we still cannot tell which one the signature describes. If a unique
+//! match points to a dropped row, [`JoinedRows::entity_mut`] finds nothing
+//! to update.
 //!
 //! ## Totality
 //!
-//! A declined join is only a decline if nothing reads the row it would have
-//! reached as complete. Several overlays write facts whose absence a consumer
-//! takes at face value — a module's extension-member names, an abbreviation's
-//! marker, a module's source name — so a row the pickle describes but the join
-//! cannot attribute would read as "no extensions, no abbreviation, this name".
-//! [`PickleJoin::is_total`] is therefore part of what makes a host pickle
-//! authoritative: an image with any such row is treated like one whose pickle
-//! does not describe it, which every consumer already handles.
+//! Consumers can interpret a missing entry as evidence of absence.
+//! For example, an empty list of extension members might let a caller
+//! rule out an extension method. [`PickleJoin::is_total`] tells callers
+//! whether every declaration that needs a row has a unique match.
+//! If any match fails, the signature cannot establish such absences.
 
 use std::collections::HashMap;
 
@@ -143,25 +112,25 @@ fn projected_full_name(entity: &Entity) -> Option<String> {
     ))
 }
 
-/// Why a pickled entity is or is not joined to a row. Every non-namespace
-/// entity of the pickle gets exactly one.
+/// The result of matching an F# type or module to a `TypeDef` row in
+/// the assembly's metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum JoinVerdict {
-    /// One row, one claimant: the row is this entity's own.
+    /// The declaration and the row match unambiguously.
     Joined,
-    /// fsc emits no `TypeDef` for this entity (an abbreviation, a measure
-    /// abbreviation, an inline-IL representation, an exception abbreviation),
-    /// so a row at its path is not its own.
+    /// The compiler emits no separate row for this declaration. For
+    /// example, a type abbreviation refers to an existing type.
     NoOwnTypeDef,
-    /// The entity's compiled name, or an enclosing module's, carries a `.`, so
-    /// the IL writer put its row in another namespace than its F# path: the
-    /// row is its own, but no reading of it is an F# name.
+    /// A dot in the compiled name of this declaration or an enclosing
+    /// module places the row outside its F# namespace.
     Displaced,
-    /// Another pickled entity claims the same path.
+    /// Another declaration in the signature has the same compiled path.
     SharedWithAnotherEntity,
-    /// No row of the table has this path.
+    /// No metadata row has this compiled path.
     NoRow,
-    /// More than one row of the table has this path.
+    /// The path does not identify a unique row at every level. For
+    /// example, two rows named `M` make the parent of `M.T` ambiguous
+    /// even if only one nested row is named `T`.
     SharedWithAnotherRow,
 }
 
@@ -264,8 +233,8 @@ impl PickleJoin {
             .map(|s| &s.path)
     }
 
-    /// Whether some pickled entity fsc emits a row for names `row` as that row,
-    /// whatever its verdict.
+    /// Does any declaration that needs a CLR type have this compiled
+    /// path? The match can still be ambiguous.
     pub(crate) fn claims_row(&self, row: &RowPath) -> bool {
         self.sites
             .values()
@@ -288,9 +257,8 @@ impl PickleJoin {
         }
     }
 
-    /// Whether every entity fsc emits a row for is joined to that row, so that
-    /// no row the pickle describes is left un-overlaid (see "Totality" in the
-    /// module docs).
+    /// Does every declaration that needs a metadata row have a unique
+    /// match? Declarations such as type abbreviations need no row.
     pub(crate) fn is_total(&self) -> bool {
         self.sites
             .values()
@@ -448,9 +416,11 @@ impl ContainerRows<'_> {
     }
 }
 
-/// How many pickled entities got each [`JoinVerdict`].
+/// Counts of F# types and modules by [`JoinVerdict`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinCensus {
+    /// Each count covers declarations in the signature. Namespaces and
+    /// the synthetic root are excluded.
     pub verdicts: std::collections::BTreeMap<JoinVerdict, usize>,
 }
 

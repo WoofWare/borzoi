@@ -1,35 +1,18 @@
-//! Exhaustive fact matrices for the assembly differential.
+//! Compare the declarations Borzoi and `fcs-dump entities` read from
+//! compiled fixtures. Each test builds one file covering all combinations
+//! of the options under test.
 //!
-//! `generative_source_diff` samples a random program per case, so a fact that
-//! only some shapes exercise is reached by chance, if at all. The facts here are
-//! the ones sema reads off the projection and whose every axis has a short,
-//! enumerable domain, so each matrix renders the **whole** cross product into
-//! one source file, compiles it once, and diffs the result against `fcs-dump
-//! entities` through the same normaliser:
-//!
-//! - **union cases** (`Entity::union_cases`, folded into an `open`'s bare-name
-//!   surface): representation access × struct × `[<RequireQualifiedAccess>]` ×
-//!   a `[<CompiledName>]`-renamed case × namespace- or module-nested;
-//! - **argument groups** (`MethodLike::arg_group_count`, read by the overload
-//!   engine and the active-pattern splitter): module functions, class members
-//!   and optional extension members, each over the group shapes a caller can
-//!   write — none, `()`, one, curried, tupled, and mixed;
-//! - **literals** (`Field::is_literal`, the constant-pattern test): every
-//!   literal-expressible type, plus `decimal` (which the CLI cannot encode as a
-//!   literal), an enum-typed literal and the accessibility filter;
-//! - **getter accessibility** (`Property::getter_access`, which gates a typed
-//!   read): every accessor-access combination on explicit and auto properties,
-//!   static and instance, in F# and in C# (the two take different paths through
-//!   `fcs-dump` — the F# one reads the pickle, the C# one the raw IL rows);
-//! - **assembly-level `[<AutoOpen>]`** (`EcmaView::assembly_auto_opens`, the
-//!   implicit opens a reference brings): the string form, the no-argument form,
-//!   and a same-named attribute this assembly declares in another namespace,
-//!   which must not count. fsc pickles that impostor's type, and its
-//!   constructor, as OSGN slots no declaration links (FCS's reader only warns
-//!   about them), so the matrix also holds the projection of a signature with
-//!   unlinked tycon and val slots.
-//!
-//! Each matrix is one `dotnet build` and one `fcs-dump` run.
+//! * For unions, vary accessibility, struct representation, qualified access,
+//!   compiled case names and whether the union is inside a module.
+//! * For functions, methods and extensions, vary how the caller supplies
+//!   arguments. Include curried, tupled and mixed groups.
+//! * For literals, check the possible constant types, including enums,
+//!   and what happens with `decimal`, which has no CLI literal encoding.
+//! * For properties, vary getter and setter accessibility independently.
+//!   Exercise static and instance properties in both C# and F#.
+//! * For assembly-level `AutoOpen`, check both constructors and an unrelated
+//!   attribute with the same name. The unrelated attribute also tests how
+//!   the reader handles missing definitions in an F# signature.
 
 use std::fmt::Write as _;
 

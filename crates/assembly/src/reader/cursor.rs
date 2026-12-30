@@ -1,10 +1,7 @@
-//! A bounds-checked little-endian byte cursor and the ECMA-335 compressed
-//! integer primitive (II.23.2).
+//! Reads little-endian values and ECMA-335 compressed integers (II.23.2).
 //!
-//! Every read is fallible: out-of-range returns `None` so callers can map the
-//! shortfall to a structural [`super::Error`] variant at the point it matters,
-//! rather than panicking. This keeps the whole container reader total over
-//! arbitrary input.
+//! A read past the end of the input returns `None`. The caller can then
+//! report which part of the file was incomplete.
 
 /// A forward-only reader over a borrowed byte slice.
 pub(crate) struct Cursor<'a> {

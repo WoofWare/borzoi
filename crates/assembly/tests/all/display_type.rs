@@ -1,8 +1,7 @@
-//! Tests for the F# type pretty-printer ([`borzoi_assembly::format_type`]).
-//!
-//! Two layers: a curated pin table asserting exact output for known shapes
-//! (the spec, by example), and structural property tests over arbitrary
-//! `TypeRef`s (no panic, balanced delimiters, no placeholder/arity leakage).
+//! Checks the exact F# text that [`borzoi_assembly::format_type`] prints for
+//! example types. Generated `TypeRef` values also exercise the formatter for
+//! panics, unbalanced delimiters, unexpected placeholders and stray arity
+//! suffixes.
 
 use borzoi_assembly::{
     FSharpConstraints, Nullability, NullableType, Primitive, TyparScope, TypeParameter, TypeRef,

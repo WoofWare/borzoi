@@ -1,13 +1,10 @@
-//! Stage 2 correctness oracles for the `TypeSig` signature decoder.
+//! Check that decoding a generated type recovers the original type.
+//! The test encoder writes the bytes independently of the decoder.
 //!
-//! - Reference round-trip: a naive encoder emits the spec's bytes for the
-//!   supported `TypeSig` subset; `decode_type(encode(t)) == Ok(t)` for every
-//!   generated `t`. This is the prime property.
-//! - Refusal: every unsupported element byte yields the matching `SigError`.
-//!   (A custom modifier is *not* refused here — both kinds decode; whether a
-//!   `modreq` is understood is the projector's call, per ECMA-335 II.7.1.1.)
-//! - Fuzz: arbitrary blob bytes are always `Ok` or `Err(SigError)`, never a
-//!   panic.
+//! Both optional and required modifiers should survive decoding. The
+//! projector decides how to handle them (ECMA-335 II.7.1.1). We also
+//! check the errors for unsupported types and look for panics on arbitrary
+//! bytes.
 
 use super::ids::{TypeDefId, TypeRefId};
 use super::signature::{

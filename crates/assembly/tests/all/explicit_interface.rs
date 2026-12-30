@@ -1,16 +1,11 @@
-//! Stage 1 oracle for the structured explicit-interface model
-//! (`MethodLike::implements`), populated from the ECMA-335 `MethodImpl`
-//! table. See `docs/xmldoc-explicit-interface-plan.md`.
+//! Check how `MethodLike::implements` records explicit implementations of
+//! generic interfaces in the `DocIds` fixture.
 //!
-//! Uses the shared `DocIds` C# fixture, which declares explicit interface
-//! implementations of both a single-argument generic interface
-//! (`IntStore : IStore<int>`), a two-argument one with concrete arguments
-//! (`IntStringLookup : ILookup<int, string>`), and a two-argument one whose
-//! arguments are the implementing type's own type parameters
-//! (`Wrapper<A, B> : ILookup<A, B>`). The last is the case that distinguishes a
-//! structured read (type arguments are `TypeRef::Var`) from a string parse.
+//! For example, `IntStringLookup` implements `ILookup<int, string>`, while
+//! `Wrapper<A, B>` implements `ILookup<A, B>`. The second implementation
+//! must refer back to the wrapper's type parameters via `TypeRef::Var`.
 //!
-//! Requires the .NET 10 SDK on PATH (the Nix devShell provides it).
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, ImplementedMember, InterfaceMemberImpl, Member, MethodLike,

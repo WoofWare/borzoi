@@ -1,6 +1,6 @@
-//! Entity-side decoders: `u_entity_spec_data`, `u_entity_spec`,
-//! `u_tcaug`, `u_modul_typ`, and the `walk_ccu_info` entry point that
-//! drives the depth-first phase-1 walk.
+//! Read the types, modules and namespaces in a compilation unit.
+//! Start at the root entity and follow each module's declarations.
+//! The result includes the tables needed to look up references by index.
 //!
 //! ### FCS source map
 //!

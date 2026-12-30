@@ -1,16 +1,9 @@
-//! Raw MethodDef/TypeDef flag-word projection (OV-2 of
-//! `docs/overload-resolution-plan.md`): `Entity::is_sealed` and
-//! `MethodLike::{is_final, is_newslot, is_hide_by_sig}`, asserted against the
-//! real `MemberShapes.dll` (source `OverloadFlags.cs`) read through the public
-//! byte entry point `Ecma335Assembly::parse`.
+//! Check the metadata flags that affect overload resolution. For example,
+//! a sealed override shares the base method's slot and prevents further
+//! overrides. `OverloadFlags.cs` in `MemberShapes` gives us examples
+//! whose exact flags we can predict from the C# declarations.
 //!
-//! These are *raw IL bits* — their ground truth is the emitted IL, which the C#
-//! modifiers in the fixture fix exactly, so the projection is pinned directly
-//! (a stronger oracle than the FCS `entities` differential, which has no IL
-//! MethodDef for F#-authored members and so cannot faithfully diff these bits
-//! for the F# fixtures — see the OV-2 note in the plan).
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member, MethodLike};
 

@@ -1,20 +1,11 @@
-//! Differential test for documentation comment IDs (`doc_id` module) against a
-//! real Roslyn-emitted `.xml`.
+//! Checks that [`walk_doc_ids`] generates every ID Roslyn writes to
+//! `DocIds.xml`. The C# fixture documents every public member. Hover needs a
+//! matching key to find each member's documentation.
 //!
-//! The `DocIds` C# fixture documents every public member, so its build emits a
-//! sidecar `DocIds.xml` whose `<member name="…">` keys *are* Roslyn's
-//! documentation comment IDs. We enumerate the same assembly through our own
-//! reader, generate an ID for every type/member with [`walk_doc_ids`], and
-//! assert that **every** Roslyn key is one we produce. That is the property the
-//! eventual hover lookup depends on: for any documented member, the ID we
-//! compute keys into the file.
+//! The reader can also produce IDs for undocumented declarations, such as
+//! implicit accessors or private backing fields. These extra IDs are allowed.
 //!
-//! The check is a subset (`roslyn ⊆ ours`), not equality: our reader also
-//! surfaces members Roslyn never documents — implicit accessor methods, the
-//! private auto-property backing field — which are harmless extras here.
-//!
-//! Requires the .NET 10 SDK on PATH (the Nix devShell provides it), like the
-//! other `projector_*` fixtures.
+//! Run with the .NET 10 SDK on `PATH`. The Nix development shell provides it.
 
 use std::collections::BTreeSet;
 

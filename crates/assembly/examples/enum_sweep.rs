@@ -1,24 +1,32 @@
-//! Diagnostic: sweep a directory of `.dll`s and, for each, run
-//! `enumerate_type_defs_with_skips` — reporting the kept-type count alongside
-//! the members and whole-types the projector had to drop. It is the hands-on
-//! counterpart to the per-member "bound uncertainty" tests: point it at a real
-//! shared-runtime or ref-pack directory to watch a modern BCL project nearly in
-//! full, with the residual coverage gaps (function pointers, `modreq`,
-//! `allows ref struct`, …) tallied rather than sinking whole assemblies.
+//! Find out which types and members Borzoi can read from a directory of DLLs.
 //!
-//! Not a test — a standalone harness. Usage:
-//! `cargo run -p borzoi-assembly --example enum_sweep -- <dir> [<dir> ...]`
+//! For example, to check the .NET 10 reference assemblies in the development
+//! shell, run the following command from the workspace root.
+//!
+//! ```sh
+//! cargo run -p borzoi-assembly --example enum_sweep -- \
+//!     "$DOTNET_ROOT"/packs/Microsoft.NETCore.App.Ref/*/ref/net10.0
+//! ```
+//!
+//! You can pass several directories. The example looks for `.dll` files
+//! directly in each directory and skips subdirectories.
+//!
+//! `PARSE-ERR` means the reader couldn't open the assembly. `ENUM-ERR` means
+//! it opened the assembly but couldn't list its types. An `OK` line counts
+//! the types it could read, including nested types. Check the counts in
+//! parentheses for skipped members and types. The report at the end groups
+//! these omissions by reason across all the directories.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity};
 use std::collections::BTreeMap;
 
-/// Collect each dropped member's reason, recursing into nested types.
-fn collect_reasons(entities: &[Entity], out: &mut Vec<String>) {
+/// Collect the reasons the reader skipped members, including those of nested types.
+fn collect_skipped_member_reasons(entities: &[Entity], out: &mut Vec<String>) {
     for e in entities {
         for s in &e.skipped_members {
             out.push(s.reason.clone());
         }
-        collect_reasons(&e.nested_types, out);
+        collect_skipped_member_reasons(&e.nested_types, out);
     }
 }
 
@@ -30,11 +38,11 @@ fn count_types(entities: &[Entity]) -> usize {
         .sum()
 }
 
-/// Count dropped members across the kept type tree.
-fn count_member_drops(entities: &[Entity]) -> usize {
+/// Count the members the reader skipped on the types it could read.
+fn count_skipped_members(entities: &[Entity]) -> usize {
     entities
         .iter()
-        .map(|e| e.skipped_members.len() + count_member_drops(&e.nested_types))
+        .map(|e| e.skipped_members.len() + count_skipped_members(&e.nested_types))
         .sum()
 }
 
@@ -65,9 +73,8 @@ fn main() {
                     println!("PARSE-ERR  {name}: {e}");
                 }
                 Ok(view) => match view.enumerate_type_defs_with_skips() {
-                    // A whole-image / structural failure (bad F# pickle, a
-                    // nesting cycle) is still fatal — everything else is now a
-                    // localized drop.
+                    // A cycle in the nesting of types can stop enumeration
+                    // for the whole assembly. Individual skips arrive with Ok.
                     Err(e) => {
                         enum_err += 1;
                         println!("ENUM-ERR   {name}: {e}");
@@ -75,13 +82,13 @@ fn main() {
                     Ok((entities, skips)) => {
                         ok += 1;
                         let n = count_types(&entities);
-                        let md = count_member_drops(&entities);
+                        let md = count_skipped_members(&entities);
                         let td = skips.dropped_types.len();
                         total_types += n;
                         total_member_drops += md;
                         total_type_drops += td;
                         let mut rs = Vec::new();
-                        collect_reasons(&entities, &mut rs);
+                        collect_skipped_member_reasons(&entities, &mut rs);
                         for r in rs {
                             *reasons.entry(r).or_default() += 1;
                         }

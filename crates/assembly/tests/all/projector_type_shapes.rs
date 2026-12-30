@@ -1,11 +1,8 @@
-//! Type-level projection (kind discrimination, namespace splitting, nesting,
-//! implemented interfaces, base types), asserted against the real
-//! `MemberShapes.dll` read through the public byte entry point
-//! `Ecma335Assembly::parse`. Driving the projector from real PE bytes validates
-//! the owned `Entity` output and keeps the reader behind `Ecma335Assembly::parse`
-//! swappable.
+//! Check how `Ecma335Assembly::parse` represents the types in
+//! `MemberShapes.dll`. We check the kind of each type, its namespace,
+//! its enclosing and nested types, its base type and its interfaces.
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{Access, Ecma335Assembly, EcmaView, Entity, EntityKind, TypeRef};
 

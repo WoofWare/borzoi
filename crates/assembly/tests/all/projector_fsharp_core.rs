@@ -1,20 +1,11 @@
-//! End-to-end projection of the real, shipped `FSharp.Core.dll` through
-//! `Ecma335Assembly::enumerate_type_defs`, and the pickle overlays it drives.
+//! Check that the reader recovers F# declarations from the `FSharp.Core.dll`
+//! that `tools/fcs-dump` uses. For example, an F# caller writes
+//! `printfn` even though the compiled method is named `PrintFormatLine`.
 //!
-//! Until the signature reader modelled bounded multi-dimensional arrays
-//! (`ELEMENT_TYPE_ARRAY` with a shape) and pointers (`ELEMENT_TYPE_PTR`,
-//! including `void*`), this walk died on FSharp.Core's member signatures with
-//! `UnsupportedElement(0x14)` / `(0x0f)` / `UnexpectedVoid` before any entity
-//! projected. With the reader complete, the whole tree projects and the pickle
-//! overlays (source names, measure) run against the *real* target rather than
-//! only the MiniLibFs fixture — these tests pin that they recover the right F#
-//! facts from the genuine assembly (e.g. `printfn` ⇐ the IL `PrintFormatLine`).
+//! We check exact source names for stable APIs. Counts can vary by version,
+//! so we use lower bounds for those.
 //!
-//! These are stable F# API facts (FSharp.Core's public surface), so the exact
-//! source names are pinned; the version-sensitive counts use lower bounds.
-//!
-//! Requires the .NET 10 SDK on PATH (to build `tools/fcs-dump` once, which
-//! drops the `FSharp.Core.dll` this reads); the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::pdb::{PortablePdb, embedded_portable_pdb};
 use borzoi_assembly::{
@@ -73,18 +64,10 @@ fn fsharp_core_enumerates_end_to_end() {
 
 #[test]
 fn an_fsharp_methods_arg_group_count_is_the_pickle_s_or_unknown() {
-    // OV-6.1: FSharp.Core is an F# assembly, so a curried `member x.M a b` is
-    // indistinguishable from a tupled `member x.M(a, b)` in its flattened
-    // MethodDef signatures — `enumerate_with_skips_impl` blanks *every* method to
-    // `None`, and the overload engine treats an unknown grouping as possibly
-    // curried. The F# signature pickle *can* tell them apart, so the module-member
-    // merge restores the count for every val it claims: that is the refinement
-    // `docs/completed/ov-6.1-curry-detection-plan.md` left as a follow-up, and it
-    // is what lets a consumer split a parameterized active pattern's arguments.
-    //
-    // So the rule is: a claimed val carries the pickle's count; everything else
-    // stays unknown. A *member* is never claimed (the merge skips
-    // `member_info`), so instance members remain `None`.
+    // A curried `member x.M a b` and a tupled `member x.M(a, b)` both
+    // compile to methods with two parameters. The F# signature tells us
+    // how to group the arguments for module functions. Leave the count
+    // unknown on instance members, where we have only the IL to go on.
     let entities = load();
 
     // Claimed module-level vals — the pickle's own argument groups.

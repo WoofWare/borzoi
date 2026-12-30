@@ -1,9 +1,6 @@
-//! `u_const` — constant values at attribute-argument and `Expr.Const`
-//! positions.
-//!
-//! Mirrors the complete FCS dispatcher at
-//! `TypedTreePickle.fs:3394-3416`. Every reader primitive matches the FCS
-//! definition at `:435-454`:
+//! Read constants in attribute arguments, expressions and literal
+//! declarations. The tags follow `u_const` in `TypedTreePickle.fs:3394-3416`
+//! and the primitive readers at lines 435–454.
 //!
 //! | Tag | Variant | Wire payload                                       |
 //! |-----|---------|----------------------------------------------------|

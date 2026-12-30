@@ -1,14 +1,10 @@
-//! Stage 5 correctness oracles for the member table walk.
+//! Check that every member row appears once, that accessors belong to
+//! the right type and that signatures and attributes refer to existing rows.
+//! We also compare literal flags with `Constant` rows and look for attributes
+//! on parameters, return values and generic parameters.
 //!
-//! - **Structural properties** (no external reference; durable): members are
-//!   materialised 1:1 with the table rows; every accessor `MethodId` indexes a
-//!   real method on the same type; every signature scope/attribute handle is in
-//!   range; `is_literal` agrees with `Constant`-row presence; the
-//!   parameter/return/generic-param attribute positions are actually populated.
-//! - **Fuzz**: the member walk runs inside `read_types`, whose
-//!   never-panic-on-arbitrary/-truncated/-mutated coverage lives in
-//!   [`super::typedefs_tests`]; the member-signature decoders' own fuzz lives in
-//!   [`super::signature_tests`].
+//! [`super::typedefs_tests`] exercises the member reader with arbitrary and
+//! damaged files. [`super::signature_tests`] does the same for signatures.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -439,11 +435,9 @@ fn check_scopes(mt: &ModifiedType, def_count: u32, ref_count: u32) {
     }
 }
 
-/// The parameter, return, and generic-parameter attribute positions are actually
-/// populated — i.e. stage 5 wired up more than the type-level attributes. The C#
-/// corpus carries `[ParamArray]` (a parameter attribute), `[Nullable]`/
-/// `[NullableContext]` (return/parameter attributes), and `[IsUnmanaged]`/
-/// `[Nullable]` (generic-parameter attributes).
+/// Check that we also find attributes on parameters, return values and
+/// generic parameters. For example, the C# fixtures use `[ParamArray]` on
+/// parameters and `[IsUnmanaged]` on generic parameters.
 #[test]
 fn per_position_attributes_are_captured() {
     let mut param_attrs = 0usize;

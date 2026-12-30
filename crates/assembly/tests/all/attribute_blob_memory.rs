@@ -1,26 +1,15 @@
-//! Parsing an assembly holds the custom-attribute blobs in memory bounded by
-//! the file, however many `CustomAttribute` rows name one blob.
+//! Check how much memory the reader uses when many rows share a value.
+//! For example, `shared_attribute_blob` contains 256 rows pointing to one
+//! large attribute blob. While parsing this fixture, the reader can allocate
+//! up to one and a half times the file size in addition to the input bytes.
+//! We measure in a child process so other tests cannot affect the count.
 //!
-//! ECMA-335 lets any number of rows point at one `#Blob` entry (II.22.10,
-//! II.24.2.4), and compilers intern identical blobs, so a reader that copies
-//! each row's blob holds row count × blob size: the `shared_attribute_blob`
-//! fixture is about one blob long and has 256 rows sharing it. The bound
-//! here is one and a half times the file's length.
+//! [`check_retained`] checks the contents as well. Every retained attribute
+//! must have its original bytes, and the shared buffer should contain each
+//! byte those attributes need exactly once. For example, discarding a method
+//! can also free the bytes used only by its parameters' attributes.
 //!
-//! The measurement is of bytes, counted by the test binary's allocator
-//! ([`alloc_limit`]), not of time. The case runs in a child copy of the
-//! binary ([`stack_probe::run_case_limited`]) so that no other test's
-//! allocations reach the count, and the child refuses to hold more than the
-//! bound, so a reader that copies per row fails as an allocation past it
-//! rather than by taking the memory.
-//!
-//! What each fixture's parse retains is held to [`check_retained`]: every
-//! kept row reads back as exactly its encoded blob, and the buffer the blobs
-//! share is exactly the kept blobs, so an attribute row whose parent never
-//! reaches the image keeps nothing of its blob alive, whether no builder takes
-//! it (the parameter of a method whose signature did not decode) or a builder
-//! takes it and the image then drops what holds it (the generic parameter of a
-//! method no type owns).
+//! Separate tests check the copy budget for other metadata and resources.
 
 use std::time::Duration;
 
@@ -40,10 +29,9 @@ const CHILD: &str = "attribute_blob_memory::probe_child";
 /// The variable that hands the child the fixture's path.
 const CASE_VAR: &str = "BORZOI_ASSEMBLY_ATTRIBUTE_BLOB_CASE";
 
-/// The bytes a parse of a `file_len`-byte fixture may hold past the file:
-/// one file's worth for the shared blob, which is most of the file, and half
-/// as much again for the rest of the model. A second copy of the blob, even
-/// one held only while the first is copied into it, is past it.
+/// Allow enough space for one copy of the blob and half the file size
+/// for other metadata. A second copy would exceed this limit even if
+/// the reader freed it before returning.
 fn allowance(file_len: usize) -> usize {
     file_len + file_len / 2
 }
@@ -75,17 +63,12 @@ fn string_attribute_blob(arg: &[u8]) -> Vec<u8> {
     blob
 }
 
-/// What a parse retained of its attribute blobs, against what it should:
-/// `kept` are the blobs of the rows the image holds, as the parse reads them
-/// back, and `expected` their encoded blobs, row for row; `buffer` is the
-/// buffer every blob is read through. It holds when
+/// Compare each retained row with the bytes we encoded for it. Check
+/// that the buffer contains exactly one copy of each distinct blob.
 ///
-/// - each kept row reads back as exactly its expected blob, and
-/// - the buffer is exactly the concatenation of the distinct expected blobs,
-///   each once, so it holds no byte of any other row's blob.
-///
-/// The second reading is exact for these fixtures, whose kept rows name one
-/// blob each and no two blobs overlap or sit out of row order in the heap.
+/// In these fixtures the blobs are in row order in the heap and do
+/// not overlap. That lets us compare the buffer with the distinct
+/// blobs concatenated in that order.
 fn check_retained(kept: &[&[u8]], expected: &[&[u8]], buffer: &[u8]) -> Result<(), String> {
     if kept.len() != expected.len() {
         return Err(format!(

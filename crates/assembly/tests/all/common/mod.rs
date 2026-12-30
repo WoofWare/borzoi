@@ -1,17 +1,6 @@
-//! Shared helpers for the assembly crate's integration tests.
-//!
-//! The crate has one test binary (`tests/all/main.rs`); this is a `mod`-declared
-//! submodule of it, so the case groups that need it
-//! (`tests/all/assembly_diff.rs`, `tests/all/well_known_attributes_sync.rs`)
-//! reach it as `crate::common`. (A `tests/foo.rs` *outside* `all/` would be
-//! compiled as a second test binary, which is the trap
-//! `all_case_groups_are_declared` guards.)
-//!
-//! The `workspace_root` / `corpus_root` / `invoke_fcs_dump` cluster here is
-//! duplicated in the CST and LSP crates' `tests/all/common/mod.rs`, and in
-//! msbuild's `tests/all/common/mod.rs`.
-//! Each surface is stable and small; a shared dev-only harness crate adds
-//! more moving parts than it removes.
+//! Helpers for building fixture assemblies and comparing Borzoi's results
+//! with the output of `fcs-dump`. Tests in `tests/all` import these helpers
+//! from `crate::common` so they can share the same builds.
 
 #![allow(dead_code)] // each importer uses a different subset.
 

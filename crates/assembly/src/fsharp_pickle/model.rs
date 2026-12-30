@@ -1,49 +1,52 @@
-//! Typed result values produced by the F# pickle unpickler.
+//! The declarations and types in an F# assembly's signature.
 //!
-//! Phase 6a populates only the phase-2 header tables; later sub-phases
-//! attach the phase-1 entity / typar / val bodies. The header types are
-//! kept narrow: indices into the interning tables are stored raw (`u32`)
-//! so that resolution stays explicit and so the wire format is preserved
-//! for diagnostic dumps.
+//! A [`PickledCcu`] describes one compilation unit. Follow references within
+//! the unit by looking up their indices in [`PickledCcu::tables`]. For
+//! example, `ccu.tables.tycons.get(ccu.root_entity)?` gives you the root
+//! entity. Its [`PickledEntity::module_type`] lists the indices of the
+//! declarations immediately inside it.
+//!
+//! We call an index into one of these tables a *stamp*. Stamps
+//! are local to one table in one signature. Other indices refer to shared
+//! data in [`PickledHeader`], such as file names and paths.
 
-/// Top-level result of `unpickle_signature`.
-///
-/// Phase 6b4 walks the phase-1 body inline; the result includes the
-/// dense OSGN tables (`tycons`, `typars`, `vals`, `anoninfos`), the root entity
-/// stamp, the CCU's mangled name, the `usesQuotations` flag, and the
-/// original phase-2 header (kept for caller-side string-table lookup).
+/// The F# signature of one compilation unit, as returned by
+/// [`unpickle_signature`](super::unpickle_signature).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledCcu {
+    /// Shared strings, paths and references to other compilation units.
     pub header: PickledHeader,
-    /// The root `ModuleOrNamespace` — an osgn-decl index into
-    /// `tables.tycons`. FCS calls this `mspec`.
+    /// Index of the root module or namespace in [`PickledOsgnTables::tycons`].
+    /// Its name identifies the compilation unit. Start with its children
+    /// when building a qualified source name.
     pub root_entity: u32,
-    /// FCS's `compileTimeWorkingDir`. Preserved for diagnostic
-    /// fidelity.
+    /// The compiler's working directory when it built this unit.
     pub compile_time_working_dir: String,
-    /// FCS's `usesQuotations`.
+    /// Whether the compiler recorded uses of F# quotations.
     pub uses_quotations: bool,
-    /// The finalised OSGN tables. Every typar and anon-info slot is populated
-    /// (the walker hard-errors on one left `NewUnlinked`); a tycon or val
-    /// slot may be unlinked ([`PickledTycons`], [`PickledVals`]).
+    /// Declarations that other parts of the signature refer to by index.
     pub tables: PickledOsgnTables,
 }
 
-/// The four OSGN stamp tables emitted by phase-1 decode. Produced by
-/// `PhaseOneState::finalize`: the typar and anon-info tables are dense, and
-/// the tycon and val tables may hold unlinked slots ([`PickledTycons`],
-/// [`PickledVals`]).
+/// The four tables shared by declarations in a single signature.
+///
+/// Every type parameter and anonymous record has a definition. The
+/// compiler can reserve an index for an entity or a value without
+/// including its definition. See [`PickledTycons`] and [`PickledVals`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledOsgnTables {
+    /// Types, modules and namespaces.
     pub tycons: PickledTycons,
+    /// Type parameters, including units of measure.
     pub typars: Vec<PickledTyparSpecData>,
+    /// Values, functions and members.
     pub vals: PickledVals,
-    /// The anonymous record types the signature mentions, indexed by
-    /// [`PickledType::Anon::info`]. Sized by [`PickledHeader::nanoninfos`].
+    /// Field names and other details shared by occurrences of the same
+    /// anonymous record. [`PickledType::Anon`] supplies the field types.
     pub anoninfos: Vec<PickledAnonInfo>,
 }
 
-/// The node an OSGN table holds, named as the table's errors name it.
+/// Identifies the table to name in a [`PickledSlots`] lookup error.
 pub trait OsgnNode {
     /// The table's name in [`ImportError::OsgnIndexOutOfRange`] and
     /// [`ImportError::OsgnSlotNotLinked`].
@@ -61,10 +64,11 @@ impl OsgnNode for PickledEntity {
     const KIND: &'static str = "tycons";
 }
 
-/// An OSGN table after the walk: one slot per stamp the header reserved, each
-/// holding the node a declaration linked into it, or nothing. Only
-/// [`Self::get`] reads a slot, so a dereference of an unlinked one is an error
-/// at the dereference, which each reader must handle.
+/// A table with one slot for each index reserved by the signature.
+/// A slot is *linked* if the signature includes its declaration.
+///
+/// Use [`Self::get`] to follow a reference or [`Self::linked`] to visit
+/// only the declarations that are present.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledSlots<T> {
     slots: Vec<Option<T>>,
@@ -81,19 +85,21 @@ impl<T: OsgnNode> PickledSlots<T> {
         Self::new(nodes.into_iter().map(Some).collect())
     }
 
-    /// The number of slots, linked or not: the header's count for the table.
+    /// Count all reserved slots, including those without a declaration.
     pub fn len(&self) -> usize {
         self.slots.len()
     }
 
-    /// Whether the table has no slots.
+    /// Return `true` if the header reserved no slots.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
-    /// The node linked into slot `index`.
-    /// [`ImportError::OsgnIndexOutOfRange`] past the table's end, and
-    /// [`ImportError::OsgnSlotNotLinked`] for a slot no declaration linked.
+    /// Look up the declaration at `index`.
+    ///
+    /// Returns [`ImportError::OsgnIndexOutOfRange`] if `index` is outside
+    /// the table, or [`ImportError::OsgnSlotNotLinked`] if the compiler
+    /// reserved the slot but omitted the declaration.
     ///
     /// [`ImportError::OsgnIndexOutOfRange`]: crate::ImportError::OsgnIndexOutOfRange
     /// [`ImportError::OsgnSlotNotLinked`]: crate::ImportError::OsgnSlotNotLinked
@@ -112,279 +118,202 @@ impl<T: OsgnNode> PickledSlots<T> {
         }
     }
 
-    /// Every linked node, in slot order.
+    /// Visit declarations in index order, skipping empty slots. The
+    /// position in this iterator can therefore differ from the original index.
     pub fn linked(&self) -> impl Iterator<Item = &T> {
         self.slots.iter().flatten()
     }
 }
 
-/// The val OSGN table: one slot per val stamp the header reserved
-/// ([`PickledHeader::nvals`]), each holding the val a `u_Val` declaration
-/// linked into it, or nothing.
+/// Values, functions and members indexed by their local stamps.
 ///
-/// FCS's writer allocates a slot for every val it *references*
-/// (`p_osgn_ref`), and can reference a val no pickled module type declares:
-/// in a `module rec` holding an `[<Extension>]` `let` beside a record, the
-/// record's `tcaug_equals` pair is two local references to vals no `u_Val`
-/// links (#1081), and an assembly-level attribute whose class the same
-/// assembly declares names its constructor by a local reference no `u_Val`
-/// links. FCS's reader accepts such a signature: its `check` only warns
-/// (`pickleMissingDefinition`) and leaves the node `NewUnlinked`, so a later
-/// dereference fails there.
+/// Each index in [`PickledModulType::vals`] has a declaration. References
+/// to the comparison, hash and equality functions in [`PickledTcAug`] or
+/// to an attribute constructor in [`PickledAttribKind::FSAttrib`] can point
+/// to empty slots. For example, the compiler can reference the equality
+/// functions for a record in a recursive module without including their
+/// declarations in the signature.
 ///
-/// A slot may stay unlinked only while every reference naming it is one no
-/// reader follows: a `u_tcaug` equality or comparison field
-/// ([`PickledTcAug::compare`], [`PickledTcAug::compare_withc`],
-/// [`PickledTcAug::hash_and_equals_withc`], [`PickledTcAug::equals`]), or an
-/// attribute's constructor ([`PickledAttribKind::FSAttrib`]). A reference
-/// anywhere else may be read as evidence without a dereference (`tcaug.adhoc`
-/// publishes a member by the name pickled beside its reference), so an
-/// unlinked slot it names refuses the signature.
-///
-/// Every val a module type lists ([`PickledModulType::vals`]) is linked: the
-/// walker records its index only after linking it.
+/// The decoder rejects a signature if any other kind of value reference
+/// points to an empty slot.
 pub type PickledVals = PickledSlots<PickledVal>;
 
-/// The tycon (entity) OSGN table: one slot per entity stamp the header
-/// reserved ([`PickledHeader::ntycons`]), each holding the entity a
-/// `u_entity_spec` declaration linked into it, or nothing.
+/// Types, modules and namespaces indexed by their local stamps.
 ///
-/// FCS's writer allocates a slot for every entity it *references*: an
-/// assembly-level attribute whose class the same assembly declares names that
-/// class by a local reference no `u_entity_spec` links. FCS's reader accepts
-/// such a signature (its `check` only warns).
+/// The root and every index in [`PickledModulType::entities`] have
+/// declarations. An attribute can refer to a class whose declaration the
+/// signature omits. For example, an assembly can define and use its own
+/// assembly-level attribute. A lookup of [`PickledAttribute::tcref`] can
+/// therefore fail even after decoding succeeds.
 ///
-/// A slot may stay unlinked only while every reference naming it is an
-/// attribute's class ([`PickledAttribute::tcref`]); an unlinked slot any other
-/// local [`PickledTcRef`] names (in a type, a member's apparent parent, a
-/// non-local val reference's enclosing entity) refuses the signature
-/// (`PhaseOneState::finalize`). A reader of an attribute takes an unlinked
-/// class for no class it recognises, as FCS does where it compares the class
-/// by identity (the unlinked node is not the class it compares against), and
-/// declines where FCS reads the class's path, which the node cannot give
-/// (`existence::pickled_rows`).
-///
-/// The root ([`PickledCcu::root_entity`]) and every entity a module type lists
-/// ([`PickledModulType::entities`]) are linked: the walker records an index
-/// only after linking it.
+/// The decoder rejects a signature if any other kind of local entity
+/// reference points to an empty slot.
 pub type PickledTycons = PickledSlots<PickledEntity>;
 
-/// One anonymous record type: FCS's `AnonRecdTypeInfo`, as
-/// `u_anonInfo_data` (`TypedTreePickle.fs:2170-2172`) reads it.
+/// The field names and representation of an anonymous record type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledAnonInfo {
-    /// The CCU whose assembly declares the generated
-    /// `<>f__AnonymousType…` class, as an index into
-    /// [`PickledHeader::ccu_refs`].
+    /// Index in [`PickledHeader::ccu_refs`] of the compilation unit that
+    /// defines the generated class.
     pub ccu: u32,
-    /// `struct {| … |}` rather than `{| … |}`.
+    /// Whether the source used `struct {| … |}`.
     pub is_struct: bool,
-    /// The field names, in the order `AnonRecdTypeInfo.Create` sorts them
-    /// (ordinal on the name). A [`PickledType::Anon`]'s `args` are the
-    /// field types in this order.
+    /// Field names in ordinal order. Pair each name with the field type
+    /// at the same position in [`PickledType::Anon`].
     pub sorted_ids: Vec<PickledIdent>,
 }
 
-/// The phase-2 metadata block.
-///
-/// Mirrors the tuple read by `unpickleObjWithDanglingCcus` at
-/// `dotnet/fsharp/src/Compiler/TypedTree/TypedTreePickle.fs:1037-1085`.
-/// The `phase1_bytes` blob is owned so the caller can drop the original
-/// payload buffer; phase 6b will re-wrap it in a new reader.
+/// Shared data and table sizes for one signature. The header also owns
+/// a copy of the encoded declarations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledHeader {
-    /// CCUs (compilation units) referenced by this signature.
+    /// Compilation units referenced by the signature.
     pub ccu_refs: Vec<CcuRef>,
-    /// Number of tycon (Entity) stamp slots reserved in phase 1.
+    /// Number of slots in [`PickledOsgnTables::tycons`].
     pub ntycons: u32,
-    /// Number of typar stamp slots reserved in phase 1.
+    /// Number of type parameters in [`PickledOsgnTables::typars`].
     pub ntypars: u32,
-    /// Number of val stamp slots reserved in phase 1.
+    /// Number of slots in [`PickledOsgnTables::vals`].
     pub nvals: u32,
-    /// Number of anon-record-info stamp slots reserved in phase 1; `0` for
-    /// signatures produced by pre-F# 3.0 compilers (see
-    /// `TypedTreePickle.fs:1072-1075`).
+    /// Number of anonymous records in [`PickledOsgnTables::anoninfos`].
     pub nanoninfos: u32,
-    /// Interned strings. All other tables reference these by index.
+    /// Strings shared by declarations and paths.
     pub strings: Vec<String>,
-    /// Public paths: each entry is a sequence of indices into `strings`.
+    /// Public paths. Each component is an index into [`Self::strings`].
     pub pubpaths: Vec<Vec<u32>>,
-    /// Non-local entity refs: a CCU index plus a path of string indices.
+    /// References that identify an entity by compilation unit and path.
     pub nlerefs: Vec<PickledNleRef>,
-    /// "Simple types" (frequent type apps like `int`, `string`): an index
-    /// into the `nlerefs` table per entry. See
-    /// `decode_simpletyp` at `TypedTreePickle.fs:911`.
+    /// Common types such as `int` and `string`. Each entry is an index
+    /// into [`Self::nlerefs`].
     pub simpletys: Vec<u32>,
-    /// The phase-1 bytes. Phase 6b decodes these against the header
-    /// tables; phase 6a stores them owned to keep the lifetime story
-    /// simple.
+    /// The encoded body of the primary signature. For the decoded
+    /// declarations, see [`PickledCcu::tables`].
     pub phase1_bytes: Vec<u8>,
 }
 
-/// A CCU reference as it sits in the phase-2 table.
-///
-/// `u_encoded_ccuref` at `TypedTreePickle.fs:842-845` reads a single
-/// length-prefixed UTF-8 string (after a leading tag byte that the
-/// encoder always emits as `0`). There is no public-key-token in the
-/// pickle stream; assembly identity is resolved via the host loader.
+/// A compilation unit referenced by name. The F# signature omits the
+/// public key token, so the name alone cannot establish assembly identity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CcuRef {
     pub name: String,
 }
 
-/// A non-local entity reference: a CCU plus a path of name indices.
-///
-/// Mirrors `u_encoded_nleref` at `TypedTreePickle.fs:877`. Indices are
-/// stored raw; resolution against `ccu_refs` and `strings` happens in
-/// phase 6b (or via helper methods added when 6c needs them).
+/// A reference to an entity by name in a particular compilation unit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickledNleRef {
+    /// Index into [`PickledHeader::ccu_refs`].
     pub ccu: u32,
+    /// One index into [`PickledHeader::strings`] per name in the path.
     pub path: Vec<u32>,
 }
 
-/// One node in the F# typed-tree's `TType` lattice as it appears in a
-/// pickled signature. Mirrors `u_ty` (`TypedTreePickle.fs:2497-2579`)
-/// with cross-references kept as raw header-table indices.
-///
-/// Every `u_ty` tag decodes:
-///
-/// - `Tuple` / `Forall` map to tag 0, 5, 8 (tag 8 is struct-tuple);
-///   `Forall` carries the osgn-decl indices populated by
-///   `u_tyar_specs` at the same wire position.
-/// - `AppSimple`, `App`, `Fun`, `Var` each carry a `Nullness` tag read
-///   from the B-stream; `Nullness::Ambivalent` is also the implicit
-///   value when the B stream is absent.
-/// - `Measure` wraps a `Measure` expression.
-/// - `UCase` references a union case constructor.
-/// - `Anon` is an anonymous record type (tag 9).
+/// An F# type as the compiler records it in a signature. A named type
+/// can appear as [`Self::AppSimple`] or [`Self::App`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledType {
-    /// `TType_tuple` — tag 0 (reference) or tag 8 (struct).
+    /// A tuple with its element types in order.
     Tuple {
         kind: TupleKind,
         elems: Vec<PickledType>,
     },
-    /// `TType_app` materialised from the `simpletys` table — tag 1.
-    /// `simpletyp_index` is an index into `PickledHeader.simpletys`.
+    /// A common type with no type arguments. Look up `simpletyp_index` in
+    /// [`PickledHeader::simpletys`] to get its [`PickledHeader::nlerefs`] index.
     AppSimple {
         simpletyp_index: u32,
         nullness: Nullness,
     },
-    /// `TType_app` with explicit tcref and type arguments — tag 2.
+    /// A named type with zero or more type arguments. For example,
+    /// `int list` applies `list` to `int`.
     App {
         tcref: PickledTcRef,
         args: Vec<PickledType>,
         nullness: Nullness,
     },
-    /// `TType_fun` — tag 3.
+    /// A function from `domain` to `range`. In `int -> string -> bool`,
+    /// the range is itself a function of type `string -> bool`.
     Fun {
         domain: Box<PickledType>,
         range: Box<PickledType>,
         nullness: Nullness,
     },
-    /// `TType_var` — tag 4. `typar_index` is an osgn index into the
-    /// (future) typar stamp table; 6b1 records the raw value and 6b2
-    /// links it.
+    /// A type variable. Look up `typar_index` in [`PickledOsgnTables::typars`].
     Var {
         typar_index: u32,
         nullness: Nullness,
     },
-    /// `TType_measure` — tag 6.
+    /// A unit of measure, such as the `m/s` in `float<m/s>`.
     Measure(Measure),
-    /// `TType_ucase` — tag 7.
+    /// A union case with its type arguments.
     UCase {
         ucref: PickledUCaseRef,
         args: Vec<PickledType>,
     },
-    /// `TType_forall(typars, body)` — tag 5. `typars` are osgn-decl
-    /// indices into the typar OSGN table populated by `u_tyar_specs`
-    /// at this point in the stream; `body` is the inner type that may
-    /// reference them via `TType_var`.
+    /// A type that binds type parameters. Each entry in `typars` indexes
+    /// [`PickledOsgnTables::typars`]. For example, in the type of
+    /// `let id x = x`, both occurrences of `'T` in `'T -> 'T` refer to
+    /// the same parameter.
     Forall {
         typars: Vec<u32>,
         body: Box<PickledType>,
     },
-    /// `TType_anon(anonInfo, tys)` — tag 9. `info` indexes
-    /// [`PickledOsgnTables::anoninfos`]; `args` are the field types, one per
-    /// [`PickledAnonInfo::sorted_ids`] entry and in that order.
+    /// An anonymous record. Look up `info` in [`PickledOsgnTables::anoninfos`].
+    /// The types in `args` follow the order of [`PickledAnonInfo::sorted_ids`].
     Anon { info: u32, args: Vec<PickledType> },
 }
 
-/// Whether a `TType_tuple` is a reference tuple (`a * b`) or a struct
-/// tuple (`struct (a * b)`). Pickle tags 0 vs 8 at
-/// `TypedTreePickle.fs:2501,2570`.
+/// Whether a tuple is a reference type (`int * string`) or a value type
+/// (`struct (int * string)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TupleKind {
     Reference,
     Struct,
 }
 
-/// Nullness annotation carried alongside `App`/`AppSimple`/`Fun`/`Var`
-/// types. FCS encodes three values across two streams: the canonical
-/// "ambivalent" tag in the B-stream (11, 14, 17, or 20 depending on
-/// variant) and the B-absent value (`u_byteB` returns 0 in that case)
-/// both project to `Ambivalent`, so consumers see the same logical
-/// nullness whether or not the producing F# compiler emitted a B stream.
+/// Whether the F# type annotation permits `null`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Nullness {
-    /// `KnownAmbivalentToNull` in FCS — either the F# compiler did not
-    /// emit a B-stream annotation, or it explicitly chose the
-    /// ambivalent canonical tag.
+    /// The compiler left nullness unspecified or marked it as ambivalent.
+    /// This is also the result when there is no secondary signature resource.
     Ambivalent,
-    /// `KnownWithNull` — the type permits null.
+    /// The type permits `null`.
     WithNull,
-    /// `KnownWithoutNull` — the type forbids null.
+    /// The type forbids `null`.
     WithoutNull,
 }
 
-/// A type-constructor reference. Mirrors `u_tcref` at
-/// `TypedTreePickle.fs:1942-1948`.
-///
-/// Phase 6b3 decodes both branches: the *decode* of `Local` is just a
-/// compressed-int stamp index. Resolution against the entity OSGN
-/// table (built by the entity walker in 6b4) is deferred — consumers
-/// of a `Local(stamp)` only get a typed wrapper around the raw stamp
-/// number until the walker brings the entity table online.
+/// A reference to a type, module or namespace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PickledTcRef {
-    /// Local tcref — `stamp` is an osgn index into the (future)
-    /// entity stamp table. Decoded eagerly in 6b3; resolution waits
-    /// for 6b4's walker.
+    /// An index into [`PickledOsgnTables::tycons`]. See [`PickledTycons`]
+    /// for when a lookup can fail.
     Local(u32),
-    /// Non-local tcref: `nleref_index` indexes into `PickledHeader.nlerefs`.
+    /// An index into [`PickledHeader::nlerefs`].
     NonLocal(u32),
 }
 
-/// A union-case reference: tcref plus the union case's logical name as
-/// an index into the strings table. Mirrors `u_ucref` at `:1950-1952`,
-/// noting that `u_string` itself indexes through the strings table
-/// (`:831`).
+/// A reference to a union case by its declaring type and F# name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickledUCaseRef {
     pub tcref: PickledTcRef,
+    /// Index of the logical name in [`PickledHeader::strings`].
     pub case_name_index: u32,
 }
 
-/// An F# measure expression. Mirrors `u_measure_expr` at
-/// `TypedTreePickle.fs:2257-2278`. `range0` arguments at each tag are
-/// dropped — F# source locations are not part of the cross-CCU view.
+/// An F# unit of measure. For example, `m/s` is a product of `m` and
+/// the inverse of `s`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Measure {
-    /// `Measure.Const tcref` — tag 0.
+    /// A named unit of measure.
     Const { tcref: PickledTcRef },
-    /// `Measure.Inv` — tag 1.
+    /// The reciprocal of a measure.
     Inv(Box<Measure>),
-    /// `Measure.Prod (a, b)` — tag 2.
+    /// The product of two measures.
     Prod(Box<Measure>, Box<Measure>),
-    /// `Measure.Var typar` — tag 3. `typar_index` is an osgn index,
-    /// resolved in 6b2.
+    /// A measure parameter. Look up `typar_index` in [`PickledOsgnTables::typars`].
     Var { typar_index: u32 },
-    /// `Measure.One` — tag 4.
+    /// The dimensionless unit `1`.
     One,
-    /// `Measure.RationalPower (m, n/d)` — tag 5. `n` and `d` are the
-    /// numerator and denominator of the rational exponent
-    /// (`u_rational` at `:2253-2255`).
+    /// The base raised to the power `num / den`.
     RationalPower {
         base: Box<Measure>,
         num: i32,
@@ -392,60 +321,48 @@ pub enum Measure {
     },
 }
 
-/// An F# typar constraint. Mirrors `u_tyar_constraint` at
-/// `TypedTreePickle.fs:2331-2350` (primary stream) and
-/// `u_tyar_constraintB` at `:2353-2359` (B-stream tail, F# 9+).
+/// A constraint on an F# type parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FSharpTyparConstraint {
-    /// `:> T` — tag 0.
+    /// `:> T`.
     CoercesTo(PickledType),
-    /// `(member …)` — tag 1. Statically resolved type-parameter
-    /// constraint; carries the member signature the typar must
-    /// support. The trait solution (`u_trait_sln`) is intentionally
-    /// not decoded — `read_trait` hard-errors if the wire `Some`s
-    /// one, since signature data (as opposed to optimisation data)
-    /// nearly always pickles `None` per FCS's own comment at
-    /// `TypedTreePickle.fs:2143`.
+    /// A statically resolved type parameter must support a member
+    /// with this signature.
     MayResolveMember(PickledTrait),
-    /// `default { priority } : T` — tag 2. The priority is the reverse
-    /// index produced by `u_list_revi` (last constraint in the source
-    /// list gets priority `0`; the first gets the highest priority).
+    /// The default type and its priority. Earlier constraints have higher
+    /// priority. The last constraint in the primary list has priority zero.
     DefaultsTo { priority: u32, ty: PickledType },
-    /// `null` — tag 3.
+    /// `null`.
     SupportsNull,
-    /// `struct` — tag 4.
+    /// `struct`.
     IsNonNullableStruct,
-    /// `not struct` — tag 5.
+    /// `not struct`.
     IsReferenceType,
-    /// `new()` — tag 6.
+    /// `new()`.
     RequiresDefaultConstructor,
-    /// `or` constraint over a finite set of types — tag 7.
+    /// An `or` constraint over a finite set of types.
     SimpleChoice(Vec<PickledType>),
-    /// `enum<T>` — tag 8.
+    /// `enum<T>`.
     IsEnum(PickledType),
-    /// `delegate<T, U>` — tag 9.
+    /// `delegate<T, U>`.
     IsDelegate(PickledType, PickledType),
-    /// `comparison` — tag 10.
+    /// `comparison`.
     SupportsComparison,
-    /// `equality` — tag 11.
+    /// `equality`.
     SupportsEquality,
-    /// `unmanaged` — tag 12.
+    /// `unmanaged`.
     IsUnmanaged,
-    /// `not null` — B-stream tag 1 (F# 9+).
+    /// `not null` (F# 9+).
     NotSupportsNull,
-    /// `allows ref struct` — B-stream tag 2 (F# 9+).
+    /// `allows ref struct` (F# 9+).
     AllowsRefStruct,
 }
 
-/// An SRTP (statically resolved type-parameter) constraint body.
-/// Mirrors `u_trait` at `TypedTreePickle.fs:2170-2174`: the six
-/// pickled fields are support tys, member name, member flags, arg
-/// tys, optional return ty, and an optional trait solution. The
-/// solution is not modelled — `read_trait` hard-errors on a
-/// wire `Some`-solution per the deferral note on
-/// [`FSharpTyparConstraint::MayResolveMember`].
+/// The member signature required by a statically resolved type parameter
+/// constraint. The decoder omits any implementation the compiler chose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledTrait {
+    /// Types on which the compiler can look for the required member.
     pub support_tys: Vec<PickledType>,
     pub member_name: String,
     pub member_flags: PickledMemberFlags,
@@ -453,74 +370,60 @@ pub struct PickledTrait {
     pub return_ty: Option<PickledType>,
 }
 
-/// Typar binder kind — `TyparKind.Type` for ordinary `'T`, `Measure` for
-/// unit-of-measure variables. Mirrors `u_kind` at
-/// `TypedTreePickle.fs:2060-2064`.
+/// Whether a parameter stands for an ordinary type or a unit of measure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TyparKind {
     Type,
     Measure,
 }
 
-/// `IsType` — the kind associated with each `(name, kind)` pair inside a
-/// `CompPath`. Mirrors `u_istype` at `TypedTreePickle.fs:2643-2650`.
-///
-/// `FSharpModuleWithSuffix` distinguishes modules whose CLR class has the
-/// `Module` suffix (F#'s default for modules that share their name with a
-/// type) from `ModuleOrType` (everything else). `Namespace true` is the
-/// only `Namespace` variant FCS emits — the boolean records whether the
-/// namespace was implicitly declared.
+/// What a name in a compilation path denotes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IsType {
+    /// A module whose CLR class name ends in an extra `Module` suffix.
+    /// For example, a module can share its F# name with a type.
     FSharpModuleWithSuffix,
+    /// A module without the extra suffix, or a type.
     ModuleOrType,
     Namespace,
 }
 
-/// 1-based source position. Mirrors `u_pos` at
-/// `TypedTreePickle.fs:1899-1902`; the two ints are line + column,
-/// both `u_int` (compressed). Source positions are kept for diagnostic
-/// fidelity even though most consumers will not use them.
+/// A source position in F# compiler coordinates. Lines start at one
+/// and columns start at zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PickledPos {
     pub line: u32,
     pub column: u32,
 }
 
-/// A range — file (as a string-table index) plus start/end positions.
-/// Mirrors `u_range` at `:1904-1908`.
+/// The start and end of a span in one source file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PickledRange {
+    /// Index of the file name in [`PickledHeader::strings`].
     pub file: u32,
     pub start: PickledPos,
     pub end: PickledPos,
 }
 
-/// XML documentation lines. Stored as string-table indices rather than
-/// resolved strings so the per-walk allocation cost stays minimal;
-/// callers that want the strings resolve via the pickled header's
-/// strings table. Mirrors `u_xmldoc` at `:1918`.
+/// XML documentation in source order. Look up each line in
+/// [`PickledHeader::strings`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledXmlDoc {
     pub lines: Vec<u32>,
 }
 
-/// An IL scope reference. Mirrors `u_ILScopeRef` at
-/// `TypedTreePickle.fs:1223-1231`.
+/// The module or assembly in which to resolve an IL reference.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PickledILScopeRef {
-    /// `ILScopeRef.Local` — tag 0. The scope is the assembly currently
-    /// being read.
+    /// The assembly that contains this signature.
     Local,
-    /// `ILScopeRef.Module` — tag 1.
+    /// A named module.
     Module(PickledILModuleRef),
-    /// `ILScopeRef.Assembly` — tag 2.
+    /// A named assembly.
     Assembly(PickledILAssemblyRef),
 }
 
-/// IL module reference. Mirrors `u_ILModuleRef` at
-/// `TypedTreePickle.fs:1205-1207`: `u_tup3 u_string u_bool (u_option u_bytes)`
-/// → `(name, hasMetadata, hash)`.
+/// A reference to a module in IL metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickledILModuleRef {
     pub name: String,
@@ -528,10 +431,8 @@ pub struct PickledILModuleRef {
     pub hash: Option<Vec<u8>>,
 }
 
-/// IL assembly reference. Mirrors `u_ILAssemblyRef` at
-/// `TypedTreePickle.fs:1209-1218`: tag byte (must be `0`), then `u_tup6`
-/// of name, optional hash, optional public key, retargetable bool,
-/// optional version, optional locale.
+/// An assembly reference in IL can include a public key or token and
+/// a version. A compilation unit reference ([`CcuRef`]) stores only a name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PickledILAssemblyRef {
     pub name: String,
@@ -542,18 +443,15 @@ pub struct PickledILAssemblyRef {
     pub locale: Option<String>,
 }
 
-/// IL public key. Mirrors `u_ILPublicKey` at
-/// `TypedTreePickle.fs:1193-1199`: tag byte (0 = full key, 1 = token)
-/// + length-prefixed bytes.
+/// The full public key or public key token from an assembly reference.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PickledILPublicKey {
     PublicKey(Vec<u8>),
     PublicKeyToken(Vec<u8>),
 }
 
-/// IL assembly version — `u_tup4 u_uint16 u_uint16 u_uint16 u_uint16`.
-/// `TypedTreePickle.fs:1201-1203`. (Note `u_uint16` is actually
-/// `u_int32` truncated, per `:438`.)
+/// The four parts of an assembly version, in `major.minor.build.revision`
+/// order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PickledILVersion {
     pub major: u16,
@@ -562,73 +460,24 @@ pub struct PickledILVersion {
     pub revision: u16,
 }
 
-/// A composition path — an `ILScopeRef` (where this module / type came
-/// from) plus a list of `(name, kind)` pairs that walk into nested
-/// modules and types. Mirrors `u_cpath` at `TypedTreePickle.fs:2652-2654`.
+/// The scope and sequence of names that identify a compilation path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledCPath {
     pub scope: PickledILScopeRef,
-    /// Each entry is a `(name, kind)` pair: the name is held as a
-    /// resolved `String` (matching FCS's `u_string` which already
-    /// looks it up) and the kind tags how to descend into it.
+    /// The name and kind of each enclosing namespace, module or type,
+    /// from outermost to innermost.
     pub path: Vec<(String, IsType)>,
 }
 
-/// Access scope of an F# declaration. Mirrors `u_access` at
-/// `TypedTreePickle.fs:3088-3091`. An empty list means `TAccess []` =
-/// `taccessPublic`; a non-empty list narrows access to the union of
-/// the listed paths.
+/// An empty list means public access. Otherwise, the declaration is
+/// accessible from the scopes listed here.
 pub type PickledAccess = Vec<PickledCPath>;
 
-/// A constant value used at attribute-argument positions and inside
-/// pickled `Expr.Const` nodes, and as the `[<Literal>]` value of a val or
-/// record field. Models the complete `u_const` dispatcher at
-/// `TypedTreePickle.fs:3394-3416` (tags 0–17); a tag outside that closed
-/// range raises `UnsupportedPickleTag`, matching FCS's `ufailwith`.
+/// A constant in an F# expression, attribute argument or literal declaration.
 ///
-/// The wire tag → variant mapping is FCS canonical (`TypedTreePickle.fs`
-/// reader primitives at `:435-454`):
-///
-/// | Tag | Variant   | Wire payload                                    |
-/// |-----|-----------|-------------------------------------------------|
-/// | 0   | `Bool`    | `u_bool` (1 byte)                               |
-/// | 1   | `SByte`   | `sbyte (u_int32)` (compressed)                  |
-/// | 2   | `Byte`    | `byte (u_byte)` — a *raw* byte, not compressed  |
-/// | 3   | `Int16`   | `int16 (u_int32)` (compressed)                  |
-/// | 4   | `UInt16`  | `uint16 (u_int32)` (compressed)                 |
-/// | 5   | `Int32`   | `u_int32` (compressed)                          |
-/// | 6   | `UInt32`  | `uint32 (u_int32)` (compressed)                 |
-/// | 7   | `Int64`   | `u_int64` (two compressed words, low then high) |
-/// | 8   | `UInt64`  | `uint64 (u_int64)`                              |
-/// | 9   | `IntPtr`  | `u_int64`                                       |
-/// | 10  | `UIntPtr` | `uint64 (u_int64)`                              |
-/// | 11  | `Single`  | `float32_of_bits (u_int32)` — the 32-bit pattern |
-/// | 12  | `Double`  | `float_of_bits (u_int64)` — the 64-bit pattern   |
-/// | 13  | `Char`    | `char (uint16 (u_int32))` — a UTF-16 code unit  |
-/// | 14  | `String`  | `u_string` (string-table index)                 |
-/// | 15  | `Unit`    | —                                               |
-/// | 16  | `Zero`    | —                                               |
-/// | 17  | `Decimal` | `u_array u_int32` — the four `Decimal.GetBits` words |
-///
-/// (`Zero` is FCS's "default value of any type" sentinel — used for the
-/// `Const.Zero` case in `Expr.Const`. Distinct from `Unit`.)
-///
-/// Representation notes, chosen so the whole enum stays `Eq`/`Hash`-able
-/// (it sits at the bottom of the `PickledExpr`/`PickledVal`/entity tree,
-/// every level of which derives `Eq`):
-///
-/// - `Single`/`Double` carry the raw IEEE-754 bit pattern (`u32`/`u64`),
-///   not `f32`/`f64`. This is exactly what the wire stores — FCS pickles
-///   `p_int32 (bits_of_float x)` — so it is a faithful decode, it sidesteps
-///   `f32: !Eq`, and it gives bit-exact constant identity (`-0.0` ≠ `+0.0`,
-///   distinct `NaN` payloads stay distinct). Use [`PickledConst::as_f32`] /
-///   [`PickledConst::as_f64`] for the floating-point value.
-/// - `Char` is a `u16` (a raw UTF-16 code unit), not a Rust `char`,
-///   because a lone surrogate is a legal `Const.Char` that `char` cannot
-///   represent.
-/// - `Decimal` keeps the raw `[lo, mid, hi, flags]` quadruple that
-///   `System.Decimal.GetBits` round-trips, rather than depending on a
-///   decimal crate.
+/// Floating-point constants compare by bit pattern. This distinguishes
+/// `-0.0` from `+0.0` and preserves distinct NaN payloads. Use
+/// [`Self::as_f32`] or [`Self::as_f64`] to recover a floating-point value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledConst {
     Bool(bool),
@@ -650,15 +499,16 @@ pub enum PickledConst {
     Char(u16),
     /// String value already resolved through the strings table.
     String(String),
+    /// The F# unit value `()`.
     Unit,
+    /// The default value of the enclosing expression's type.
     Zero,
     /// The four `System.Decimal.GetBits` words: `[lo, mid, hi, flags]`.
     Decimal([i32; 4]),
 }
 
 impl PickledConst {
-    /// The floating-point value of a [`PickledConst::Single`], decoding the
-    /// stored IEEE-754 bit pattern. Returns `None` for any other variant.
+    /// Return the value of a [`Self::Single`], or `None` for any other variant.
     #[must_use]
     pub fn as_f32(&self) -> Option<f32> {
         match self {
@@ -667,8 +517,7 @@ impl PickledConst {
         }
     }
 
-    /// The floating-point value of a [`PickledConst::Double`], decoding the
-    /// stored IEEE-754 bit pattern. Returns `None` for any other variant.
+    /// Return the value of a [`Self::Double`], or `None` for any other variant.
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
@@ -678,177 +527,108 @@ impl PickledConst {
     }
 }
 
-/// A pickled `Expr` value as reached from attribute-argument position
-/// (`u_attrib_expr`).
-///
-/// FCS pickles the *full* original attribute-argument expression
-/// (`TypedTreePickle.fs:2878`), so the decoder walks the whole `u_expr`
-/// tree (see [`read_expr`](crate::fsharp_pickle) — module `expr`). The
-/// shapes a *literal* argument takes keep a structured value
-/// (`Const`/`Val`/`App`, plus the two `Expr.Op`s `Array`/`Coerce`); every
-/// other arm is decoded for alignment (and for its sub-decoders' osgn side
-/// effects) and collapses to [`PickledExpr::Other`]. The genuinely-unported
-/// shapes (`Match`/`Obj`, payload-bearing ops, …) stay loud-on-unknown.
-///
-/// Source positions (`u_dummy_range`) and the `vrefFlags` /
-/// function-value type are decoded for stream alignment but dropped —
-/// none of them are part of the cross-CCU view, and nothing downstream
-/// (the measure overlay walks `tycon` kinds, never attribute-argument
-/// *values*) consumes them.
+/// An expression used as an attribute argument. Use [`PickledAttribExpr`]
+/// to choose between the original and evaluated forms. Some expressions
+/// retain only their tag in [`Self::Other`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledExpr {
-    /// `Expr.Const(c, _, ty)` — tag 0. Wire form `u_const + u_dummy_range
-    /// + u_ty` (`:3799-3803`).
+    /// A constant with its F# type.
     Const {
         value: PickledConst,
         ty: PickledType,
     },
-    /// `Expr.Val(vref, _flags, _)` — tag 1. The head of an intrinsic
-    /// application such as the `typeof` operator in `typeof<T>`.
+    /// A reference to a value, such as the `typeof` operator in
+    /// `typeof<int>`.
     Val(PickledVRef),
-    /// `Expr.App(func, _funcTy, tyArgs, args, _)` — tag 6. A
-    /// `typeof<int>` attribute argument pickles as
-    /// `App(Val(typeof), _, [int], [], _)`.
+    /// A function application. For example, `typeof<int>` has one type
+    /// argument (`int`) and no value arguments.
     App {
         func: Box<PickledExpr>,
         ty_args: Vec<PickledType>,
         args: Vec<PickledExpr>,
     },
-    /// `Expr.Op(TOp.Array, [elemTy], elems, _)` — tag 2 with `u_op`
-    /// tag 19. The single array-shaped `Expr.Op` that reaches
-    /// attribute-argument position: an array-literal argument
-    /// `[<Attr([| … |])>]`. The element *type* list (`u_tys`) is
-    /// decoded for stream alignment and dropped — nothing in the
-    /// cross-CCU view consumes it — while the elements are kept so the
-    /// decode stays inspectable/testable. Elements recurse through the
-    /// same attribute-argument subset (`Const`, `Val`, `App`), so a
-    /// `typeof<T>[]` argument nests `App` here.
+    /// The elements of an array literal, in order. The decoder omits
+    /// the element type.
     Array { elements: Vec<PickledExpr> },
-    /// `Expr.Op(TOp.Coerce, _, [arg], _)` — tag 2 with `u_op` tag 15.
-    /// A transparent up-cast wrapping a single sub-expression, which
-    /// arises when an attribute constructor parameter is typed as a
-    /// supertype: a literal argument to an `obj`-typed parameter
-    /// (`[<Attr("x")>]` where `Attr(o: obj)`) pickles its `orig` as
-    /// `Coerce(Const "x")`. FCS treats the coercion as pass-through in
-    /// attribute position (`CheckAttribArgExpr` recurses into the
-    /// operand), and the coercion target types (`u_tys`) are decoded for
-    /// alignment and dropped; we keep the wrapper for fidelity. The
-    /// operand recurses through the same attribute-argument subset.
+    /// A conversion applied to an argument. For example, when a
+    /// constructor expects `obj`, the compiler wraps a string literal
+    /// in `Coerce`. Only the operand is available here.
     Coerce { arg: Box<PickledExpr> },
-    /// Any other `u_expr` arm that reaches attribute-argument position but
-    /// whose *value* the cross-CCU view never inspects — `Lambda`,
-    /// `Sequential`, `Op` other than `Array`/`Coerce`, etc. The decoder
-    /// still consumes the arm's full wire structure (and runs every
-    /// osgn-publishing sub-decoder, e.g. `u_Val`/`u_tyar_specs`, for its
-    /// side effects) so the stream stays aligned; only the reconstructed
-    /// value is dropped. `tag` is the `u_expr` discriminator (`:3795`),
-    /// retained as a breadcrumb for diagnostics. These appear because
-    /// FCS's `p_attrib_expr` pickles the *full* original expression
-    /// (`TypedTreePickle.fs:2878`), so e.g. `[<AttributeUsage(A ||| B)>]`
-    /// carries the inline `(|||)` operator as `App(Lambda(…, ILAsm …))`.
+    /// An expression that the reader recognised but did not reconstruct,
+    /// such as a lambda. `tag` is its `u_expr` tag in the signature.
     Other { tag: u8 },
 }
 
-/// One element of `u_list u_attrib_expr` — a pair of `u_expr` values
-/// (the original and the constant-evaluated form). Mirrors `u_attrib_expr`
-/// at `TypedTreePickle.fs:3238-3240`.
-///
-/// FCS pickles both forms because pre-evaluation can lose information
-/// (e.g. an `Expr.Val` reference to a literal lets the consumer find
-/// the source `Val`, while `evaluated` flattens it to a `Const`). The
-/// signature pickle normalises `orig` to `Const` for literal-`Val`
-/// references at `p_attrib_expr:2878-2889`, so both halves usually
-/// decode to `PickledExpr::Const` — but the wire format is two
-/// independent `u_expr`s, not one.
+/// An attribute argument before and after the compiler evaluates it.
+/// The two forms can be identical. For example, the compiler can replace
+/// a reference to a literal with its constant value in both forms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledAttribExpr {
-    /// The original expression as it appeared in source.
+    /// The original expression as recorded in the signature.
     pub orig: PickledExpr,
-    /// The constant-folded form (FCS's `evaluatedExpr`).
+    /// The result of constant folding.
     pub evaluated: PickledExpr,
 }
 
-/// An F# attribute applied to a declaration. Mirrors `u_attrib` at
-/// `TypedTreePickle.fs:3232-3236`.
-///
-/// FCS reads six wire fields and stuffs `None` into a seventh slot
-/// (`AttributeTargets`, which is *not* preserved by the pickler at
-/// `:3236`). We drop that slot entirely since it's always `None` for
-/// signature-pickled attributes — there's nothing to model.
+/// An F# attribute applied to a declaration. The signature omits the
+/// compiler's `AttributeTargets` field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledAttribute {
-    /// The attribute *class*'s tcref (i.e. which type's constructor
-    /// is being invoked).
+    /// The attribute class. A local reference may point to an empty
+    /// slot in [`PickledTycons`].
     pub tcref: PickledTcRef,
-    /// Whether the attribute is a CLR-defined one (decoded via
-    /// `u_ILMethodRef`) or an F#-defined one (decoded via `u_vref`).
+    /// How the signature identifies the constructor.
     pub kind: PickledAttribKind,
     /// Positional (unnamed) constructor arguments.
     pub args_unnamed: Vec<PickledAttribExpr>,
-    /// Named arguments / property setters.
+    /// Named arguments that set fields or properties.
     pub args_named: Vec<PickledAttribNamedArg>,
-    /// FCS's `appliedToGetterOrSetter` — true if the attribute was
-    /// applied to a synthetic getter/setter rather than the source
-    /// property declaration. Mostly a diagnostic hint; preserved for
-    /// fidelity.
+    /// Whether the compiler applied the attribute to a property accessor.
     pub applied_to_getter_or_setter: bool,
 }
 
-/// The `AttribKind` discriminator at `u_attribkind:3224-3230`.
+/// The constructor invoked by an attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledAttribKind {
-    /// `ILAttrib (ILMethodRef)` — tag 0. The attribute's `.ctor` is
-    /// identified by an IL method ref (CLR-defined attribute classes
-    /// like `[<Obsolete>]`, `[<CompilationMapping>]`). Boxed because
-    /// `PickledILMethodRef` is ~400 bytes — four times the other
-    /// variant — and almost every `PickledAttribute` ends up holding
-    /// one, so paying the indirection is cheaper than carrying the
-    /// inline footprint everywhere.
+    /// An IL method reference, as in `[<Obsolete>]`.
     ILAttrib(Box<PickledILMethodRef>),
-    /// `FSAttrib (ValRef)` — tag 1. The attribute's `.ctor` is
-    /// identified by an F# `vref` (F#-defined attribute classes). No reader
-    /// follows it, so a local one may name an unlinked slot ([`PickledVals`]).
+    /// An F# value reference. A local reference may point to an empty
+    /// slot in [`PickledVals`].
     FSAttrib(PickledVRef),
 }
 
-/// A named (property-style) attribute argument. Mirrors
-/// `u_attrib_arg:3242-3244`.
+/// A named attribute argument that sets a field or property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledAttribNamedArg {
     /// The argument's name (property or field name).
     pub name: String,
-    /// The argument's declared type (used by FCS for overload
-    /// resolution; we preserve it for fidelity).
+    /// The declared type of the field or property.
     pub ty: PickledType,
     /// `true` for a field setter, `false` for a property setter.
     pub is_field: bool,
-    /// The argument value as an `AttribExpr` pair.
+    /// The supplied expression and its value after constant folding.
     pub value: PickledAttribExpr,
 }
 
-/// An IL type reference. Mirrors `u_ILTypeRef` at
-/// `TypedTreePickle.fs:1321-1323`: `u_tup3 u_ILScopeRef u_strings u_string`
-/// → `(scope, enclosing_namespace_segments, name)`.
+/// A reference to a type by its IL name and scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledILTypeRef {
     pub scope: PickledILScopeRef,
-    /// Enclosing namespace + nested-type path segments, outermost
-    /// first.
+    /// The enclosing names recorded in the signature, outermost first.
     pub enclosing: Vec<String>,
-    /// The (unmangled) type name.
+    /// The type name as recorded in IL.
     pub name: String,
 }
 
-/// IL calling convention: `(hasThis, basic)`. Mirrors `u_ILCallConv`
-/// at `:1317-1319`.
+/// The calling convention for an IL method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PickledILCallConv {
     pub has_this: PickledILHasThis,
     pub basic: PickledILBasicCallConv,
 }
 
-/// `ILThisConvention`. Mirrors `u_ILHasThis` at `:1310-1315`: a single
-/// byte tag.
+/// Whether a method takes an implicit or explicit `this` argument,
+/// or no receiver at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PickledILHasThis {
     /// Instance method (implicit `this`).
@@ -859,8 +639,7 @@ pub enum PickledILHasThis {
     Static,
 }
 
-/// `ILArgConvention`. Mirrors `u_ILBasicCallConv` at `:1300-1308`: a
-/// single byte tag, six valid values.
+/// The IL calling convention for passing arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PickledILBasicCallConv {
     Default,
@@ -871,23 +650,21 @@ pub enum PickledILBasicCallConv {
     VarArg,
 }
 
-/// IL array shape — list of `(lowerBound, size)` pairs per dimension.
-/// Mirrors `u_ILArrayShape` at `:1325-1326`.
+/// One `(lower bound, size)` pair for each array dimension. Either
+/// component may be unspecified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledILArrayShape {
     pub bounds: Vec<(Option<i32>, Option<i32>)>,
 }
 
-/// IL type spec: a type ref plus its generic arguments. Mirrors
-/// `u_ILTypeSpec` at `:1355-1357`.
+/// An IL type reference together with its generic arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledILTypeSpec {
     pub type_ref: PickledILTypeRef,
     pub generic_args: Vec<PickledILType>,
 }
 
-/// IL call signature (for function-pointer types). Mirrors
-/// `u_ILCallSig` at `:1345-1353`.
+/// The signature of an IL function pointer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledILCallSig {
     pub call_conv: PickledILCallConv,
@@ -895,35 +672,27 @@ pub struct PickledILCallSig {
     pub return_type: Box<PickledILType>,
 }
 
-/// An IL type. Mirrors `u_ILType` at `TypedTreePickle.fs:1328-1341`,
-/// 9 tags, all recursive.
-///
-/// Every tag is implemented eagerly — per D6.5 we do *not* stub
-/// unreachable variants. A corrupt resource that emits an
-/// unfamiliar tag should hard-error at the tag dispatch, not be
-/// silently consumed by a placeholder branch.
+/// A type in an IL signature. For the corresponding F# type syntax,
+/// see [`PickledType`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledILType {
-    /// `ILType.Void` — tag 0.
+    /// No return value.
     Void,
-    /// `ILType.Array(shape, elt)` — tag 1.
+    /// An array with its dimensions and element type.
     Array(PickledILArrayShape, Box<PickledILType>),
-    /// `ILType.Value(typespec)` — tag 2 (a CLR struct or enum).
+    /// A CLR value type, such as a struct or an enum.
     Value(PickledILTypeSpec),
-    /// `ILType.Boxed(typespec)` — tag 3 (a CLR reference type), via
-    /// `mkILBoxedType` at `:1335`.
+    /// A CLR reference type.
     Boxed(PickledILTypeSpec),
-    /// `ILType.Ptr(ty)` — tag 4.
+    /// An unmanaged pointer.
     Ptr(Box<PickledILType>),
-    /// `ILType.Byref(ty)` — tag 5.
+    /// A managed reference.
     Byref(Box<PickledILType>),
-    /// `ILType.FunctionPointer(callsig)` — tag 6.
+    /// A function pointer with its calling convention and signature.
     FunctionPointer(PickledILCallSig),
-    /// `ILType.TypeVar(i)` — tag 7 (an IL generic-parameter
-    /// reference), via `mkILTyvarTy` at `:1339`.
+    /// A generic parameter by position.
     Tyvar(u16),
-    /// `ILType.Modified { required, modifier, ty }` — tag 8 (a custom
-    /// modreq/modopt).
+    /// A type with a required (`modreq`) or optional (`modopt`) modifier.
     Modified {
         required: bool,
         modifier: PickledILTypeRef,
@@ -931,14 +700,7 @@ pub enum PickledILType {
     },
 }
 
-/// An IL method reference. Mirrors `u_ILMethodRef` at `:1412-1416`:
-/// `u_tup6 u_ILTypeRef u_ILCallConv u_int u_string u_ILTypes u_ILType`.
-///
-/// The wire field order is `(parent, callConv, genericArity, name,
-/// argTypes, returnType)`. Note that FCS's `ILMethodRef.Create` call
-/// swaps `genericArity` and `name` in *construction* order
-/// (`:1416`) — the field order on the *wire* matches what we record
-/// here.
+/// An IL method identified by its declaring type, name and signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledILMethodRef {
     pub parent: PickledILTypeRef,
@@ -949,84 +711,66 @@ pub struct PickledILMethodRef {
     pub return_type: PickledILType,
 }
 
-/// A pickled `ValRef`. Mirrors `u_vref` at `:2032-2038`.
-///
-/// Both branches are decoded:
-/// - `Local(stamp)` — tag 0 — is an `u_osgn_ref` index into the val
-///   stamp table. We store the raw stamp so callers project against
-///   `PickledOsgnTables::vals` post-walk; this matches FCS's lazy
-///   `ValRef` cell semantics.
-/// - `NonLocal` — tag 1 — embeds the full linkage key.
+/// A reference to an F# value, function or member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledVRef {
+    /// An index into [`PickledOsgnTables::vals`]. See [`PickledVals`]
+    /// for when a lookup can fail.
     Local(u32),
+    /// The declaring entity and the information needed to distinguish
+    /// members of that entity.
     NonLocal(PickledNonLocalValRef),
 }
 
-/// A non-local value reference: the enclosing entity tcref plus the
-/// `ValLinkageFullKey` body that uniquely identifies the val within
-/// that entity. Mirrors `u_nonlocal_val_ref` at `:2010-2030`.
+/// How the F# compiler identifies a value outside the local value table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledNonLocalValRef {
-    /// The entity (module / namespace / class) that owns the val.
+    /// The module, namespace or type that declares the value.
     pub enclosing_entity: PickledTcRef,
-    /// For member vals, the mangled name of the enclosing class.
-    /// `None` for module-level functions/values.
+    /// The enclosing class's mangled name for a member. Module bindings
+    /// have no enclosing class here.
     pub member_parent_mangled_name: Option<String>,
     /// `true` for `override` members.
     pub member_is_override: bool,
-    /// The val's logical (un-mangled) name.
+    /// The value's logical F# name.
     pub logical_name: String,
-    /// Total argument count — used by FCS's linkage key for overload
-    /// disambiguation. `0` for non-method vals.
+    /// Argument count used to distinguish overloads. Zero for values
+    /// that are not methods.
     pub total_arg_count: u32,
-    /// Optional disambiguating type for overload resolution. `Some`
-    /// only when the linkage key needs more than `(logical_name,
-    /// arg_count)` to identify the val uniquely (e.g. an overloaded
-    /// member).
+    /// Type information the compiler can use to distinguish overloads
+    /// with the same name and argument count.
     pub partial_type: Option<PickledType>,
 }
 
-/// A pickled identifier: a name and the source range where it
-/// appeared. Mirrors `u_ident` at `:1913-1916`.
+/// An identifier and its location in source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledIdent {
     pub name: String,
     pub range: PickledRange,
 }
 
-/// The body of one typar declaration. Mirrors `u_tyar_spec_data` at
-/// `:2389-2411`.
-///
-/// The osgn-decl wrapper that *publishes* this body to the typar
-/// stamp table (`u_tyar_spec` at `:2413-2414`) is **not** included
-/// here — it requires the typar OSGN table, which 6b4 brings online.
-/// 6b3 ships only the body decoder so that unit tests can pin the
-/// wire shape end-to-end.
+/// A type parameter declaration in [`PickledOsgnTables::typars`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledTyparSpecData {
     /// Source identifier (name + range).
     pub ident: PickledIdent,
     /// Attributes (e.g. `[<Measure>]`).
     pub attribs: Vec<PickledAttribute>,
-    /// `TyparFlags` packed into an i64 — see FCS `:2395` for the
-    /// `TyparFlags(int32 d)` cast. Stored raw so that future
-    /// projections can decompose the bitfield without re-walking the
-    /// wire.
+    /// The bit field that F# calls `TyparFlags`.
     pub flags: i64,
     /// F# constraints (e.g. `:> seq<_>`).
     pub constraints: Vec<FSharpTyparConstraint>,
     pub xmldoc: PickledXmlDoc,
 }
 
-/// `ParentRef`. Mirrors `u_parentref` at `:3216-3222`.
+/// The parent of a value, if the signature names one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledParentRef {
     None,
     Parent(PickledTcRef),
 }
 
-/// `SynMemberKind` tag. Mirrors `u_member_kind` at `:2066-2073`.
+/// The kind of member an F# declaration defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PickledMemberKind {
     Member,
@@ -1036,8 +780,7 @@ pub enum PickledMemberKind {
     ClassConstructor,
 }
 
-/// `SynMemberFlags`. Mirrors `u_MemberFlags` at `:2086-2097` — the
-/// second wire bool is `_x3UnusedBoolInFormat` and is dropped.
+/// How the compiler classifies a member for method dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PickledMemberFlags {
     pub is_instance: bool,
@@ -1047,8 +790,7 @@ pub struct PickledMemberFlags {
     pub kind: PickledMemberKind,
 }
 
-/// One parameter of a slot signature. Mirrors `u_slotparam` at
-/// `:3926-3930`: `u_tup6 (u_option u_string) u_ty u_bool u_bool u_bool u_attribs`.
+/// One parameter of an abstract or virtual member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledSlotParam {
     pub name: Option<String>,
@@ -1059,74 +801,78 @@ pub struct PickledSlotParam {
     pub attribs: Vec<PickledAttribute>,
 }
 
-/// A slot signature — an abstract or virtual member signature.
-/// Mirrors `u_slotsig` at `:3932-3936`: `u_tup6 u_string u_ty
-/// u_tyar_specs u_tyar_specs (u_list (u_list u_slotparam)) (u_option
-/// u_ty)`. The `u_tyar_specs` osgn-decl wrappers populate the typar
-/// stamp table; we store the resulting osgn-decl indices.
+/// The signature of an abstract or virtual member. Both `class_typars`
+/// and `method_typars` list indices into [`PickledOsgnTables::typars`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledSlotSig {
     pub name: String,
     pub implemented_ty: PickledType,
     pub class_typars: Vec<u32>,
     pub method_typars: Vec<u32>,
+    /// One list of parameters per curried argument group.
     pub params: Vec<Vec<PickledSlotParam>>,
     pub return_ty: Option<PickledType>,
 }
 
-/// One typar's repr info. Mirrors `u_TyparReprInfo` at `:2619-2622`:
-/// `u_ident, u_kind`.
+/// The name and kind of a value's type parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledTyparReprInfo {
     pub ident: PickledIdent,
     pub kind: TyparKind,
 }
 
-/// One argument's repr info. Mirrors `u_ArgReprInfo` at `:2606-2617`:
-/// `u_attribs, u_option u_ident`. (FCS exposes more fields in the
-/// in-memory type, but cross-assembly pickles emit only these two.)
+/// The attributes and optional name of an argument or return value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledArgReprInfo {
     pub attribs: Vec<PickledAttribute>,
     pub name: Option<PickledIdent>,
 }
 
-/// A val's representation info — what FCS uses to drive code-gen and
-/// printing. Mirrors `u_ValReprInfo` at `:2624-2628`: `u_list
-/// u_TyparReprInfo, u_list (u_list u_ArgReprInfo), u_ArgReprInfo`.
+/// How the compiler groups a value's parameters.
+///
+/// For example, `let add x y = x + y` has two argument groups, each
+/// with one argument. `let add (x, y) = x + y` has one group with two
+/// arguments. Both compile to a method with two parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledValReprInfo {
     pub typar_repr: Vec<PickledTyparReprInfo>,
+    /// One list per group, including the receiver group for an
+    /// instance member.
     pub arg_repr: Vec<Vec<PickledArgReprInfo>>,
     pub return_repr: PickledArgReprInfo,
 }
 
-/// Member-level metadata for a `Val`. Mirrors `u_member_info` at
-/// `:3246-3254`: `u_tup4 u_tcref u_MemberFlags (u_list u_slotsig)
-/// u_bool`.
+/// Details specific to a value declared as a member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledMemberInfo {
+    /// The type on which F# callers see this member. For an extension
+    /// member, this is the type being extended.
     pub apparent_parent: PickledTcRef,
     pub flags: PickledMemberFlags,
+    /// The abstract or virtual members that this member implements.
     pub implemented_slots: Vec<PickledSlotSig>,
     pub is_implemented: bool,
 }
 
-/// The body of one val declaration. Mirrors `u_ValData` at
-/// `:3278-3329`: a 13-tuple in wire order. `u_ranges` is `u_option
-/// (u_tup2 u_range u_range)` — we keep the optional `other_range`
-/// alongside `range`.
+/// A value, function or member declared in an F# signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledVal {
+    /// The logical F# name.
     pub logical_name: String,
+    /// An explicit compiled name, for example from `[<CompiledName>]`.
     pub compiled_name: Option<String>,
+    /// The location of the declaration, which can be in a `.fsi` file.
     pub range: Option<PickledRange>,
+    /// The location of the definition. For a declaration in a `.fsi`
+    /// file, this can point to the implementation in a `.fs` file.
     pub other_range: Option<PickledRange>,
     pub ty: PickledType,
     pub flags: i64,
     pub member_info: Option<PickledMemberInfo>,
     pub attribs: Vec<PickledAttribute>,
     pub repr_info: Option<PickledValReprInfo>,
+    /// The lookup key in the XML documentation file. An empty string
+    /// means the compiler supplied no key.
     pub xmldoc_sig: String,
     pub access: PickledAccess,
     pub parent: PickledParentRef,
@@ -1134,10 +880,8 @@ pub struct PickledVal {
     pub xmldoc: Option<PickledXmlDoc>,
 }
 
-/// One record field. Mirrors `u_recdfield_spec` at `:3093-3123` —
-/// eleven wire reads. Wire order: `is_mutable, is_volatile, ty,
-/// is_static, is_secret, literal_value, ident, (xmldoc + property
-/// attribs via u_attribs_ext), field_attribs, xmldoc_sig, access`.
+/// A field of a record, union case or other F# type. The signature
+/// records attributes on the field and on its property separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledRecdField {
     pub is_mutable: bool,
@@ -1154,9 +898,7 @@ pub struct PickledRecdField {
     pub access: PickledAccess,
 }
 
-/// One union case. Mirrors `u_unioncase_spec` at `:3054-3076` —
-/// seven wire reads. The middle `u_string` (deprecated compiled name)
-/// is discarded by FCS; we drop it too.
+/// An F# union case with its fields and result type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledUnionCase {
     pub fields: Vec<PickledRecdField>,
@@ -1168,32 +910,20 @@ pub struct PickledUnionCase {
     pub access: PickledAccess,
 }
 
-/// The "object model" face of a tycon — what kind of CLR type the
-/// tycon corresponds to. Mirrors `u_tycon_objmodel_kind` at
-/// `:3256-3267`.
+/// The kind of F# type represented by [`PickledTyconObjModelData`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledTyconObjModelKind {
-    /// `TFSharpClass` — tag 0.
     Class,
-    /// `TFSharpInterface` — tag 1.
     Interface,
-    /// `TFSharpStruct` — tag 2.
     Struct,
-    /// `TFSharpDelegate(slotsig)` — tag 3.
+    /// A delegate and the signature of its invocation method.
     Delegate(Box<PickledSlotSig>),
-    /// `TFSharpEnum` — tag 4.
     Enum,
-    /// `TFSharpUnion` — tag 5.
     Union,
-    /// `TFSharpRecord` — tag 6.
     Record,
 }
 
-/// Object-model body. Mirrors `u_tycon_objmodel_data` at
-/// `:3042-3050`: `u_tup3 u_tycon_objmodel_kind u_vrefs u_rfield_table`.
-/// `vslots` is a list of vrefs (one per virtual slot). `rfields` is
-/// the underlying record-field table (also used for union case
-/// fields).
+/// The kind, virtual members and fields of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledTyconObjModelData {
     pub kind: PickledTyconObjModelKind,
@@ -1201,115 +931,100 @@ pub struct PickledTyconObjModelData {
     pub rfields: Vec<PickledRecdField>,
 }
 
-/// Exception-representation. Mirrors `u_exnc_repr` at `:3078-3086`,
-/// 4 tags.
+/// How an F# exception declaration relates to its underlying type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledExnRepr {
+    /// An abbreviation for another exception.
     Abbrev(PickledTcRef),
+    /// A reference to an existing IL exception type.
     Asm(PickledILTypeRef),
+    /// A new exception with these fields.
     Fresh(Vec<PickledRecdField>),
+    /// The entity has no exception representation.
     None,
 }
 
-/// One tycon's compiled representation. Mirrors `u_tycon_repr` at
-/// `:2961-3040` — a closure-returning dispatcher flattened to an
-/// enum at decode time. The `flag_bit` (entity-flags bit
-/// `ReservedBitForPickleFormatTyconReprFlag` = `0x80` per
-/// `TypedTree.fs`) discriminates the inner-tag-2/outer-tag-1 branch
-/// between `ILType` (false) and provider-type (true); the provider
-/// branch is not supported here.
+/// How the signature describes a type's representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickledTyconRepr {
-    /// `TNoRepr` — outer tag 0.
+    /// The signature gives no representation. For example, a `.fsi` file
+    /// can hide the implementation of a public type.
     NoRepr,
-    /// Record. Outer tag 1, inner tag 0. Body = `u_rfield_table`.
+    /// A record with its fields in declaration order.
     Record(Vec<PickledRecdField>),
-    /// Plain union (no static fields). Outer tag 1, inner tag 1.
-    /// Body = `u_list u_unioncase_spec`.
+    /// A union without static fields.
     Union(Vec<PickledUnionCase>),
-    /// `TAsmRepr(il_type)` — outer tag 1, inner tag 2, `flag_bit =
-    /// false`. The wire body is one `u_ILType`.
+    /// A type represented directly by an IL type.
     AsmRepr(PickledILType),
-    /// F# object-model body (class / interface / struct / delegate /
-    /// enum / union / record). Outer tag 1, inner tag 3.
+    /// A type described by its kind, virtual members and fields.
     FSharpObjectModel(PickledTyconObjModelData),
-    /// `TMeasureableRepr(ty)` — outer tag 1, inner tag 4.
+    /// The underlying type of a measure-annotated abbreviation.
     Measureable(PickledType),
-    /// Union with static fields. Outer tag 2. Wire = `u_array
-    /// u_unioncase_spec` then `u_tycon_objmodel_data`.
+    /// A union with static fields. The cases describe the data carried
+    /// by each case and `objmodel` includes the static fields.
     UnionWithStaticFields {
         cases: Vec<PickledUnionCase>,
         objmodel: PickledTyconObjModelData,
     },
 }
 
-/// One module-or-namespace `ModuleOrNamespaceType` body. Mirrors
-/// `u_modul_typ` at `:3333-3335`: `u_tup3 u_istype (u_qlist u_Val)
-/// (u_qlist u_entity_spec)`. The `vals` and `entities` lists are
-/// stored as osgn-decl indices into the relevant tables; resolving
-/// them against `PickledOsgnTables::vals` / `::tycons` is a
-/// post-walk operation.
+/// The contents of a module or namespace, in declaration order.
+/// The value and entity indices here always refer to populated slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledModulType {
     pub is_type: IsType,
+    /// Indices into [`PickledOsgnTables::vals`]. These can include members
+    /// of types declared inside the module.
     pub vals: Vec<u32>,
+    /// Indices of the immediate children in [`PickledOsgnTables::tycons`].
     pub entities: Vec<u32>,
 }
 
-/// `TyconAugmentation`. Mirrors `u_tcaug` at `:3183-3211` — a 9-tuple
-/// terminated by `u_space 1`. Carries the user-defined compare /
-/// equality / hash bindings, the adhoc remap (extension members),
-/// implemented interfaces, an optional explicit super-type, and an
-/// `abstract` flag.
+/// The members, interfaces and base type associated with an F# type.
+/// Some comparison and equality functions can lack definitions in the
+/// signature. See [`PickledVals`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledTcAug {
     pub compare: Option<(PickledVRef, PickledVRef)>,
     pub compare_withc: Option<PickledVRef>,
     pub hash_and_equals_withc: Option<(PickledVRef, PickledVRef, PickledVRef)>,
     pub equals: Option<(PickledVRef, PickledVRef)>,
+    /// Member names paired with references to their declarations.
     pub adhoc: Vec<(String, PickledVRef)>,
     pub interfaces: Vec<(PickledType, bool)>,
     pub super_type: Option<PickledType>,
     pub is_abstract: bool,
 }
 
-/// The body of one entity (`u_entity_spec_data` at `:3128-3181`),
-/// flattened. Fields preserve FCS's 17-tuple order:
+/// A type, module or namespace in an F# signature.
 ///
-/// 1. `typars` — osgn-decl indices into the typar OSGN table.
-/// 2. `logical_name`.
-/// 3. `compiled_name`.
-/// 4. `range`.
-/// 5. `pub_path`.
-/// 6. `(access, repr_access)`.
-/// 7. `attribs`.
-/// 8. `repr` — the resolved tycon repr.
-/// 9. `type_abbrev`.
-/// 10. `tcaug`.
-/// 11. (deprecated string placeholder, dropped).
-/// 12. `typar_kind`.
-/// 13. `flags` — already masked so the format bit
-///     (`ReservedBitForPickleFormatTyconReprFlag`, `0x80`) is
-///     cleared. The bit was consumed when resolving the repr
-///     closure.
-/// 14. `cpath`.
-/// 15. `module_type` — the lazy body decoded inline.
-/// 16. `exn_repr`.
-/// 17. `xmldoc` — optional, from the extended-format marker.
+/// Use [`Self::module_type`] to find nested declarations and [`Self::repr`]
+/// to inspect the representation of a type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickledEntity {
+    /// Indices of the entity's type parameters in [`PickledOsgnTables::typars`].
     pub typars: Vec<u32>,
     pub logical_name: String,
     pub compiled_name: Option<String>,
     pub range: PickledRange,
+    /// The public path, with one index into [`PickledHeader::strings`]
+    /// per name.
     pub pub_path: Option<Vec<u32>>,
+    /// Who can use the entity itself.
     pub access: PickledAccess,
+    /// Who can use its representation. For example, a public record can
+    /// have private fields.
     pub repr_access: PickledAccess,
     pub attribs: Vec<PickledAttribute>,
     pub repr: PickledTyconRepr,
+    /// The immediate target of a type abbreviation. For `type Id = int`,
+    /// this names the F# alias `int` without expanding it to `System.Int32`.
     pub type_abbrev: Option<PickledType>,
     pub tcaug: PickledTcAug,
+    /// A unit of measure has kind [`TyparKind::Measure`].
     pub typar_kind: TyparKind,
+    /// The compiler's entity flags. The bit used to decode the
+    /// representation is always clear here.
     pub flags: i64,
     pub cpath: Option<PickledCPath>,
     pub module_type: PickledModulType,

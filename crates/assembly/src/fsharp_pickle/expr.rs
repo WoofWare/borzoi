@@ -1,47 +1,19 @@
-//! `u_expr` — FCS's expression-tree pickler, as reached from attribute
-//! arguments.
+//! Read expressions that appear in F# attribute arguments.
 //!
-//! The signature pickle carries `u_expr` payloads inside attribute-argument
-//! position (`u_attrib_expr` at `TypedTreePickle.fs:3232-3244`), and FCS's
-//! pickler writes the *full* original expression there (`p_attrib_expr` at
-//! `:2878-2889` only normalises a literal `Expr.Val` to `Expr.Const`). So
-//! e.g. `[<AttributeUsage(AttributeTargets.Method ||| AttributeTargets.Property)>]`
-//! pickles the inline `(|||)` operator as `App(Lambda(…, Op(ILAsm[or], …)))`,
-//! not a folded constant. These exprs are written inline with no byte-length
-//! framing, so the decoder must walk the whole tree to stay aligned —
-//! decoding attribute arguments cannot be skipped.
+//! The signature stores an argument's original expression as well as its
+//! constant value (`TypedTreePickle.fs`, `p_attrib_expr`). For example, an
+//! attribute such as `[<AttributeUsage(A ||| B)>]` can include the body of
+//! the inline `(|||)` operator.
 //!
-//! ## Alignment-only, with two structured shapes kept
+//! Expressions have no length prefix. We must read each expression in full
+//! to find the next argument and register any declarations it contains.
+//! We keep constants, value references, applications, arrays and coercions.
+//! For other expressions we can read, [`PickledExpr::Other`] records the tag.
 //!
-//! Nothing in the cross-CCU view consumes attribute-argument *values* (the
-//! measure / extension overlays read tycon kinds and `ValFlags`, never
-//! attribute-arg expressions). So most arms are decoded purely for their wire
-//! structure — and for the *side effects* of the osgn-publishing sub-decoders
-//! they reach (`u_Val` links a val stamp, `u_tyar_specs` links typars) — then
-//! collapsed to [`PickledExpr::Other`]. Two shapes a *literal* attribute
-//! argument actually takes are kept structured for inspectability:
-//! `Const`/`Val`/`App` (a `typeof<T>` argument pickles as
-//! `App(Val(typeof), [T], [])`, head `App` = tag 6, callee `Val` = tag 1),
-//! and the two `Expr.Op`s `CheckAttribArgExpr` admits literally —
-//! `TOp.Array` (`[<Attr([| … |])>]`) and `TOp.Coerce` (a literal passed to an
-//! `obj`-typed parameter). `read_op` decodes any operator (and its payload);
-//! only those two keep a value.
-//!
-//! ## Still loud-on-unknown (D6.5)
-//!
-//! Wire shapes no FSharp.Core (or fixture) pickle has reached are left as
-//! hard errors so the first occurrence pinpoints itself rather than
-//! corrupting the stream: `Expr.Match` (tag 9) and `Expr.Obj` (tag 10) — which
-//! pull in the decision-tree / object-expression sub-decoders
-//! (`u_dtree`/`u_target`, `u_method`/`u_intf`); the `u_op` operators that
-//! carry a record-field ref / `LValueOp` / `ILCall` / byte blob (tags
-//! 4/5/17/18/22/25/26); the payload-bearing `u_ILInstr` opcodes (only the
-//! no-argument arithmetic/bitwise set is ported); and the `u_trait_sln` arm
-//! needing `u_rfref` (arm 4). The
-//! `u_lazy`-framed `u_modul_typ` length check
-//! ([`MalformedPickleLazyFrame`](crate::ImportError::MalformedPickleLazyFrame))
-//! is the backstop catching any drift a new arm introduces inside a module
-//! body.
+//! If we cannot read a tag's payload, we return an error at that tag.
+//! The enclosing module also records its own length, so a mistake that
+//! changes the number of bytes read can lead to
+//! [`ImportError::MalformedPickleLazyFrame`].
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::access::read_dummy_range;
@@ -75,23 +47,14 @@ fn read_vref_flags(state: &mut PhaseOneState<'_>) -> Result<(), ImportError> {
     }
 }
 
-/// Decode one `u_expr` (`TypedTreePickle.fs:3795`). Keeps a structured value
-/// for the literal attribute-argument shapes and collapses the rest to
-/// [`PickledExpr::Other`] after consuming their wire structure; see the
-/// module docs for the coverage and the loud-on-unknown set.
-///
-/// Raises `UnsupportedPickleExpr` for an unported arm (`Match`/`Obj`). The
-/// `context` string is threaded through to the error — and through every
-/// recursive sub-expression — so the originating attribute position appears
-/// in the diagnostic (e.g. "u_attrib_expr orig").
-///
-/// Depth-guarded: several arms (`Sequential`, `App`, …) self-recurse
-/// after consuming very few bytes, so a malformed stream drives stack
-/// frames near-linearly in its byte length without the guard.
+/// Read one expression, keeping `context` in the diagnostic even when a
+/// nested expression fails. See `u_expr` in `TypedTreePickle.fs:3795`.
 pub(crate) fn read_expr(
     state: &mut PhaseOneState<'_>,
     context: &'static str,
 ) -> Result<PickledExpr, ImportError> {
+    // A single byte can introduce another expression. Check depth before
+    // descending even when there are plenty of bytes left.
     state.reader.enter_recursion("u_expr")?;
     let result = read_expr_body(state, context);
     state.reader.exit_recursion();
@@ -265,16 +228,9 @@ enum OpKind {
     Other,
 }
 
-/// `u_op` (`TypedTreePickle.fs:3630-3729`). Reads the operator tag and
-/// consumes any operator-specific payload so the enclosing `Expr.Op`'s
-/// `opTys`/`args`/range follow at the right offset. The decoded operator
-/// itself is dropped (nothing in the cross-CCU view inspects it) beyond the
-/// `Array`/`Coerce` discriminator.
-///
-/// The operators that carry a record-field ref (`ValFieldGet/Set/Addr` —
-/// tags 4/5/25), an `LValueOp` (17), an `ILCall` (18), or a byte/uint16 blob
-/// (22/26) are not yet ported: none has been observed in attribute-argument
-/// position, so they stay loud-on-unknown.
+/// Read an operator and any operands that precede its type and argument
+/// lists. Keep the distinction between an array, a coercion and the other
+/// supported operators. Return an error for an unsupported operator.
 fn read_op(state: &mut PhaseOneState<'_>) -> Result<OpKind, ImportError> {
     let tag = state.reader.read_byte("u_op tag")?;
     Ok(match tag {
@@ -356,17 +312,9 @@ fn read_op(state: &mut PhaseOneState<'_>) -> Result<OpKind, ImportError> {
     })
 }
 
-/// `u_ILInstr` (`TypedTreePickle.fs:1853`). FCS dispatches on the opcode byte
-/// through `decode_tab` (`:1804`): the no-argument arithmetic / bitwise /
-/// comparison instructions consume *only* the opcode byte, while the
-/// payload-bearing ones (`decoders`, `:1707`) read a method-spec / field-spec
-/// / IL-type / string / shape afterwards.
-///
-/// Inline FSharp.Core operators (`(|||)`, `(&&&)`, `(~~~)`, the arithmetic
-/// ops) expand to the no-argument set, which is what reaches attribute-
-/// argument position. We decode exactly that set; a payload-bearing opcode is
-/// loud-on-unknown so the first one to appear pinpoints itself (it would also
-/// require porting the IL-operand sub-decoders).
+/// Read one IL instruction from an inline operator. For example, F# uses
+/// a bitwise OR instruction in the body of `(|||)`. Only instructions
+/// without operands are supported.
 fn read_il_instr(state: &mut PhaseOneState<'_>) -> Result<(), ImportError> {
     let op = state.reader.read_byte("u_ILInstr opcode")?;
     match op {

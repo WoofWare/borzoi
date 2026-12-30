@@ -1,33 +1,14 @@
-//! Exact projection record of the SDK's `Microsoft.NETCore.App.Ref` reference
-//! pack — the ~170 reference assemblies every .NET build resolves against, and
-//! so the exact real-world surface the LSP's assembly reader must hold.
+//! Check what Borzoi can read from every DLL in `Microsoft.NETCore.App.Ref`.
 //!
-//! The projector's "bound uncertainty" posture drops-and-records what it
-//! cannot model (`Entity::skipped_members`, the assembly-level dropped-type
-//! list) instead of failing, which is right for the LSP — but it means coverage
-//! can regress *silently*: a change that suddenly drops a thousand members
-//! still enumerates `Ok`. The fixtures pin individual constructs; this sweep
-//! pins the aggregate. Every pack DLL must parse and enumerate, no *type* may
-//! be dropped (a hard assertion), and the rest — every kept type with its
-//! member count, and every dropped member with its reason — is checked
-//! **exactly** against a checked-in manifest, so a handful of members lost (or
-//! gained) anywhere in the pack fails the run with a line diff naming them.
+//! Type enumeration can succeed even when it skips declarations. Require
+//! every type to be present, then compare each type's member count and every
+//! skipped member's name and reason with the checked-in manifest. Gaining a
+//! member also changes the expected result.
 //!
-//! # What pins the input
-//!
-//! The pack is whichever one the SDK on `PATH` ships ([`sdk_ref_pack_dir`]).
-//! Under `nix develop` — the only way CI and the documented commands run this
-//! — that SDK comes from the flake's pinned nixpkgs, so the pack is the same
-//! on every machine and platform (reference assemblies are platform-neutral).
-//! Outside the devshell it is whatever SDK is installed, so the manifest's
-//! first entry names the pack version it describes: on another SDK the run
-//! fails on that line first, rather than on a wall of member counts.
-//!
-//! An intended movement — a reader improvement, or a flake bump that moves
-//! the SDK — is acknowledged by regenerating the manifest and committing the
-//! diff; the failure message prints the command.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! Use `nix develop` to get the same .NET 10 reference pack as CI. The first
+//! manifest entry records the pack version. If it differs, check the SDK on
+//! `PATH` before investigating individual changes. For an intended change,
+//! use the command in the failure message and review the manifest diff.
 
 use std::path::{Path, PathBuf};
 

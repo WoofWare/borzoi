@@ -1,17 +1,11 @@
-//! `[Obsolete]` / `[Experimental]` payload decoding against the real
-//! `MemberShapes.dll`, read through the public byte entry point
-//! `Ecma335Assembly::parse`. Covers the ctor/named-arg shapes a C# compiler
-//! actually emits: the three `ObsoleteAttribute` ctor overloads (bare,
-//! message, message+error) and the full `ExperimentalAttribute` payload
-//! matrix (diagnostic id, with `UrlFormat`, with `Message`, with both), in
-//! both type and method position.
+//! Read `[Obsolete]` and `[Experimental]` from types and methods in
+//! `MemberShapes.dll`. Check the message, error flag, diagnostic ID and
+//! URL format when present, as well as the defaults when omitted.
 //!
-//! The shapes Roslyn can't emit — named-arg precedence over a get-only
-//! property (`Obsolete.Message`/`IsError`, `Experimental.DiagnosticId`) — have
-//! no compiler-produced fixture and stay pinned by the reader's
-//! hand-built-blob unit tests in `src/reader/attributes_tests.rs`.
+//! The tests in `src/reader/attributes_tests.rs` supply hand-written
+//! metadata for named arguments that C# cannot set.
 //!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{
     Ecma335Assembly, EcmaView, Entity, Experimental, Member, MethodLike, Obsolete,

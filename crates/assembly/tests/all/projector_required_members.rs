@@ -1,29 +1,13 @@
-//! C# 11 `required`-member contract decoding against the real `MiniLib.dll`,
-//! read through the public byte entry point `Ecma335Assembly::parse`. MiniLib's
-//! `RequiredHolder` carries the full compiler-producible matrix:
+//! Read C# 11 required members from `MiniLib.RequiredHolder`. Its field
+//! `Tag` and property `Name` are both required. Only the parameterless
+//! constructor promises to initialise them.
 //!
-//!   - `[RequiredMemberAttribute]` on a field (`Tag`) and a property (`Name`)
-//!     → `is_required = true`;
-//!   - a `[SetsRequiredMembersAttribute]` parameterless constructor
-//!     → `sets_required_members = true`;
-//!   - a non-`[SetsRequiredMembers]` `(int)` constructor, on which Roslyn
-//!     emits the synthetic `[Obsolete(error)]` + `[CompilerFeatureRequired(
-//!     "RequiredMembers")]` fallback pair for pre-C#-11 compilers. The
-//!     projector must surface the gate but suppress the synthetic Obsolete.
+//! For the constructor that takes an integer, Roslyn emits both
+//! `CompilerFeatureRequired("RequiredMembers")` and `Obsolete` to protect
+//! callers using older compilers. Keep the feature requirement and
+//! suppress the compiler-generated deprecation warning.
 //!
-//! These are absolute value pins. The `assembly_diff` differential test
-//! enumerates the same fixture and proves both projectors *agree*, but it
-//! would stay green even if both sides dropped `is_required` or failed to
-//! suppress the synthetic Obsolete — so this file pins the concrete Rust-side
-//! values (the diff pins agreement with FCS).
-//!
-//! The shapes a net10.0 Roslyn build can't emit — `SetsRequiredMembers` under
-//! the polyfill `System.Runtime.CompilerServices` namespace, and the
-//! suppression narrowing guards (a non-`"RequiredMembers"` gate, a gate on a
-//! non-constructor, a standalone Obsolete with no gate) — have no
-//! compiler-produced fixture and so are not covered here.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Field, Member, MethodLike, Property};
 

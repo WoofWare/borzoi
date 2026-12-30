@@ -1,23 +1,12 @@
-//! `[System.Reflection.DefaultMemberAttribute]` decoding against the real
-//! `MiniLib.dll`, read through the public byte entry point
-//! `Ecma335Assembly::parse`. Covers the shapes a real compiler emits: the
-//! auto-emitted `"Item"` marker on an indexer-declaring type, an explicitly
-//! hand-applied non-`"Item"` name on a type whose first property is another,
-//! an explicit empty name, and the absence path on a plain type and on a type
-//! carrying a same-named attribute from another namespace.
+//! Check how `Ecma335Assembly::parse` reads default members from `MiniLib`.
+//! Roslyn typically names an indexer `Item`. A type can also specify
+//! another name or even an empty string. An attribute with the same name
+//! in a different namespace should have no effect.
 //!
-//! These are absolute value pins on `Entity::default_member`. The
-//! `assembly_diff` differential test cross-checks the same fixtures for
-//! agreement with FCS, and `minilib_indexer_projects_index_parameter`
-//! there also pins the `"Item"` value incidentally to indexer projection;
-//! this file is the focused home for the default-member decode matrix
-//! (this file pins the values; the diff pins agreement with FCS).
+//! See `src/reader/attributes_tests.rs` for hand-written metadata with
+//! named arguments or a null constructor argument.
 //!
-//! The shapes no C#/F# compiler emits — named args on the attribute and a
-//! null ctor arg — have no compiler-produced fixture and stay pinned by the
-//! reader's hand-built-blob unit tests in `src/reader/attributes_tests.rs`.
-//!
-//! Requires the .NET 10 SDK on PATH — the Nix devShell provides it.
+//! These tests use the .NET 10 SDK from the Nix development shell.
 
 use borzoi_assembly::{DefaultMember, Ecma335Assembly, EcmaView, Entity};
 

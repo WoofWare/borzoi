@@ -1,13 +1,10 @@
-//! OV-0.5: the F#-native instance extension-member **name index**
-//! (`Entity::extension_member_names`), read from the host signature pickle's
-//! `IsExtensionMember ∧ IsInstance` bit per val.
+//! Check which F# extensions callers can find by name. For example, the
+//! `Extensions` module defines a generic instance extension `GenericExt`,
+//! a static extension `StaticExt` and a plain value `notExtension`. Of
+//! these, only `GenericExt` belongs in `Entity::extension_member_names`.
 //!
-//! The point of the index is to be a *no-false-negative* signal for the overload
-//! extension-absence gate, unlike the per-method `is_extension_method` flag,
-//! which OV-0 found under-flags generic-method, optional-parameter, and
-//! same-arity-collision instance extensions (plan §6.1(b)). These fixtures pin
-//! that the index names every instance extension — including the shapes the flag
-//! misses — and excludes static extensions and plain `let`s.
+//! The overload resolver needs this list even when it cannot classify an
+//! individual method from its IL signature alone.
 
 use std::path::Path;
 
@@ -61,15 +58,9 @@ fn extension_index_names_the_shapes_the_per_method_flag_misses() {
 
 #[test]
 fn every_augmentation_carries_the_name_resolution_flag() {
-    // The per-member `is_fsharp_extension_member` flag: set for **every** F#-native
-    // augmentation (instance *and* static), and clear for a plain `let`. It is what
-    // sema's bare/qualified-name filter reads — a static augmentation is equally
-    // unreachable by name (FS0039), yet the *surface* `is_extension_method` flag
-    // deliberately excludes it (FCS's `IsInstanceMember` gate, which the overload
-    // engine reads as "instance-callable").
-    //
-    // Per member, not per name: F# permits a `let M` beside an augmentation `M`, and
-    // only the augmentation is hidden (codex review, PR #916).
+    // F# hides both static and instance extensions from ordinary name
+    // lookup. A module can have a `let M` alongside an extension called
+    // `M`, so check the flag on each declaration.
     let entities = load(ensure_fs_ext_index_built());
     let extensions = module_named(&entities, "Extensions");
     let flagged = |name: &str| -> bool {
@@ -90,11 +81,9 @@ fn every_augmentation_carries_the_name_resolution_flag() {
     );
 }
 
-/// An instance augmentation's pickled `ValReprInfo` counts the **receiver** as a
-/// group, while `arg_group_count` is what a *caller* writes. `type String with
-/// member x.GenericExt y` is two groups in the pickle and one at the call site;
-/// publishing the raw count would make a tupled extension look possibly-curried
-/// and the overload engine defer it.
+/// For `member x.GenericExt y` the F# signature counts `x` and `y` as two
+/// argument groups. A call such as `text.GenericExt 3` supplies just one
+/// group. The receiver `text` must be excluded from `arg_group_count`.
 #[test]
 fn an_instance_extensions_group_count_excludes_the_receiver() {
     let entities = load(ensure_fs_ext_index_built());

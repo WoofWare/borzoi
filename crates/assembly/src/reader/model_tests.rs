@@ -1,5 +1,5 @@
-//! [`BlobUnion`] against a naive reading of the heap, and its refusal of a
-//! range that does not lie within the heap.
+//! Compare the bytes returned by [`BlobUnion`] with direct reads from the
+//! heap. Also check what happens when a range lies outside the heap.
 
 use std::ops::Range;
 
@@ -49,9 +49,8 @@ fn heap_and_ranges_near() -> impl Strategy<Value = (Vec<u8>, Vec<Range<usize>>)>
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4096))]
 
-    /// `fill` refuses exactly the sets of ranges with one that does not lie
-    /// within the heap (reversed, or ending past the heap's end), wherever it
-    /// sorts among the others, and takes every other set.
+    /// Reject a set of ranges if any range is reversed or extends past
+    /// the end of the heap. Accept every other set.
     #[test]
     fn fill_refuses_exactly_a_range_outside_the_heap((heap, ranges) in heap_and_ranges_near()) {
         let outside = ranges.iter().any(|r| r.start > r.end || r.end > heap.len());
@@ -67,11 +66,9 @@ proptest! {
         );
     }
 
-    /// The union hands back each range's bytes of the heap; its buffer holds
-    /// each heap position some range covers exactly once, and nothing else,
-    /// with no spare capacity; and a non-empty range it was not given is held
-    /// exactly when every position of it is covered, and refused otherwise,
-    /// a range running past the heap included.
+    /// Store each covered byte exactly once, with no spare capacity.
+    /// A query for a non-empty range succeeds exactly when all of its
+    /// bytes are covered, even if the query spans several input ranges.
     #[test]
     fn union_holds_the_ranges_once((heap, ranges, query) in heap_ranges_and_query()) {
         let union = BlobUnion::fill(&heap, ranges.clone());

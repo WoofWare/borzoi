@@ -1,39 +1,17 @@
-//! What a real F# build's debug file records about the sources fsc was
-//! handed: for each source, whether the portable PDB's `Document` table has a
-//! row for it, under what path, with which checksum algorithm, whether the
-//! checksum is that of the raw bytes the source held when the build was made,
-//! and what the recorded path names when the debug file is read. A document
-//! is matched to its source by file name, which no two sources share, so a
-//! mapped or moved path is matched and its checksum checked all the same;
-//! the full recorded path is pinned beside it.
+//! Check which source files the F# compiler records in a portable PDB and
+//! whether their checksums match the bytes on disk at build time.
 //!
-//! The reference is the compiler: `EmitDebugDocument` (`ilwrite.fs`) writes one
-//! row per document, and `checkSum` (`ilwritepdb.fs`) hashes the file stream,
-//! so the checksum should be that of the raw bytes whatever the encoding. The
-//! grid crosses the source shapes in [`shapes`] with the debug options in
-//! [`CELLS`], each built for real by
-//! [`borzoi_oracle_harness::msbuild_oracle::fsc_args`], which also says which
-//! sources fsc was handed.
+//! Compile each combination of source files and debug options with the .NET
+//! SDK from the Nix development shell. Record the actual compiler arguments
+//! and each document's full path, checksum algorithm and checksum result.
+//! The manifest also records missing rows and missing checksums, since a
+//! caller can't detect edits by checksum in those cases.
 //!
-//! Each cell also pins the debug options fsc was handed, which shows its
-//! setting reached the compiler. The manifest pins every row exactly. A source
-//! with no row, or with no checksum, is pinned as such: a consumer that
-//! compares recorded checksums with the files on disk cannot see an edit to
-//! it.
-//!
-//! The cells include the settings under which a debug file read straight
-//! after a successful build records a path that names no file here: a path
-//! map over all of the project, part of it, or the directory above it; a
-//! repository's source root mapped by `DeterministicSourcePaths` or a CI
-//! build; and a build moved to another directory after it was made. One
-//! more cell edits a source after the build, where the recorded path names
-//! a file with other bytes. Under a path map over part of the
-//! project, the mapped sources are recorded under paths that name nothing
-//! while the rest, the generated files under `obj` among them, keep their
-//! real paths and checksums. So a recorded path that names no file is no
-//! evidence, by itself, that a source was deleted since the build.
-//!
-//! Needs the .NET SDK, which the Nix devshell provides.
+//! For example, a project can map its source directory to `/_/` while
+//! leaving generated files under `obj` at their real paths. A recorded path
+//! can then be missing on disk immediately after a successful build. Match
+//! files by their unique names so we can still check the contents. Other
+//! cases move the build or edit a file after compilation.
 
 use std::path::{Path, PathBuf};
 

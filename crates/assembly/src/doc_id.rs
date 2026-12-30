@@ -1,162 +1,98 @@
-//! XML documentation comment IDs — the keys that index a referenced
-//! assembly's sidecar `.xml` doc file.
+//! Build the IDs used to look up declarations in an assembly's XML
+//! documentation.
 //!
-//! A .NET XML doc file (`System.Console.xml`, `FSharp.Core.xml`, …) records one
-//! `<member name="…">` per documented type/member, keyed by a *documentation
-//! comment ID string* (ECMA-334 / the C# spec, §"Processing the documentation
-//! file"): `T:System.Console`, `M:System.Console.WriteLine(System.String)`,
-//! `P:`, `F:`, `E:`.
+//! For example, the XML file for `System.Console` uses `T:System.Console` for
+//! the type and `M:System.Console.WriteLine(System.String)` for one overload of
+//! `WriteLine`. The ID is the value of the `name` attribute on a `<member>`
+//! element. The caller finds and reads the XML file.
 //!
-//! Two compilers write the keys we must match, in two dialects. Roslyn keys
-//! every member from its IL metadata, so for a C#/BCL assembly the ID is a
-//! function of the [`Entity`]/[`Member`] model and this module computes it. The
-//! F# compiler keys a member from its *F#* signature (`XmlDocSigOfVal` and
-//! friends in `TypedTreeOps`): SRTP witness parameters prepended, a
-//! two-dimensional array as `[0:]`, measure types erased but measure type
-//! parameters counted, no `~` on a conversion operator, an extension member
-//! under its extension container with its dots kept, a record field and a
-//! settable property's setter keyed `P:`, a union case `T:`. Much of that is not
-//! recoverable from IL — but fsc pickles the key it wrote for every documented
-//! val, record field and union case into the assembly's signature data, and the
-//! projection carries it on the member ([`crate::MethodLike::xml_doc_sig`] and
-//! its siblings on [`crate::Property`] and [`crate::Event`]). Where a member
-//! carries one, its ID *is* that string; everything else is computed, and a
-//! *member* ID computed for an F#-compiled assembly may be another member's key
-//! — see [`DocIdDialect`]. A type's ID is its compiled name under both, except
-//! where the name's arity suffix does not count the type's parameters
-//! ([`type_segment`]).
+//! Use [`type_doc_name`] for the declaring type and [`member_doc_ids`] for a
+//! particular member. Use [`walk_doc_ids`] to collect IDs for a type and
+//! everything declared inside it.
 //!
-//! This module is the *generation* half: a pure [`Entity`]/[`Member`] →
-//! ID-string function. Finding, parsing and rendering the `.xml` for hover is
-//! the LSP's (`crates/lsp/src/xml_doc/`), which keeps this crate free of an XML
-//! dependency.
+//! # Choosing a key
 //!
-//! ## The computed rules
+//! Check [`crate::EcmaView::doc_id_dialect`] first. For C# assemblies, the
+//! reader can reconstruct the IDs from metadata. F# can include information
+//! missing from IL. For example, the F# compiler can count a unit of measure as
+//! a generic parameter even though it disappears from the compiled signature.
 //!
-//! Mirrors Roslyn (and the F# compiler's IL reader path, `GetXmlDocSigOf*` in
-//! `Checking/InfoReader.fs`, which keys off `ILTypeRef.FullName`), validated
-//! against real Roslyn-emitted `.xml` files.
+//! For F# members, the reader prefers the exact ID from the F# signature.
+//! Without it, an ID computed from IL can point to another member's
+//! documentation. See [`DocIdDialect`].
 //!
-//! - **Prefixes**: `T:` type, `M:` method, `P:` property, `F:` field, `E:`
-//!   event — except that an F# record's instance fields and an F# module's
-//!   literals key `P:`, as fsc keys them.
-//! - **Type full name**: namespace segments and the enclosing-type chain joined
-//!   with `.` (never `+`), each type segment its row's name, `` `n `` suffix
-//!   and all ([`type_segment`]). Where that suffix does not count the
-//!   parameters the type introduces — a nested type introduces its cumulative
-//!   arity less its encloser's (`Dictionary`2.Enumerator` introduces none) —
-//!   Roslyn appends the count and fsc does not.
-//! - **Union cases**: `T:<union>.<case>` for each case
-//!   [`Entity::union_cases`] knows ([`union_case_doc_id`]).
-//! - **Member name**: `.` becomes `#`, so `.ctor` → `#ctor`; an explicit
-//!   interface implementation, whose name embeds the constructed interface
-//!   (`ICollection<System.Int32>.Add`), additionally maps `<`/`>` to `{`/`}`
-//!   (`ICollection{System#Int32}#Add`).
-//! - **Generic arity on a method**: `` ``n `` after the name (before the
-//!   parameter list).
-//! - **Parameter list**: `(t1,t2,…)`; absent entirely when there are no
-//!   parameters.
-//! - **Type references inside a signature** ([`type_enc`]): a type typar is
-//!   `` `i ``, a method typar `` ``i `` (our [`TypeRef::Var`] already carries
-//!   the index and which list it indexes); a generic instantiation is
-//!   `Name{arg,arg}` (braces, *not* the `` `n `` suffix); a vector is `[]`, a
-//!   rank-`r` array `[0:,0:,…]`; byref/`out` append `@`; a pointer appends `*`.
-//!   A constructed *nested* generic distributes its arguments across the
-//!   declaring segments by per-segment arity (`Outer{a,b}.Inner{c}`); see
-//!   [`type_enc`].
-//! - **Conversion operators** (`op_Implicit` / `op_Explicit` and their C# 11
-//!   checked forms `op_CheckedImplicit` / `op_CheckedExplicit`) append
-//!   `~ReturnType` after the parameter list — the one place a return type
-//!   enters the ID.
+//! Even an exact ID can be ambiguous. For example, a static method and an
+//! instance method with the same name and signature can share an ID. If several
+//! members generate the same ID, don't attribute the entry to any of them.
 //!
-//! ## Limitations
+//! # Reading an ID
 //!
-//! For a C#/BCL assembly the computed ID is faithful (`tests/all/doc_id_diff.rs`
-//! pins it against Roslyn's own `.xml`). For an F#-compiled one, the F# dialect
-//! is reproduced exactly where the projection could tie a member to its pickled
-//! key; `tests/all/doc_id_fsharp_diff.rs` grades every key of real F# libraries
-//! against fsc's own XML and pins what still misses in an exact manifest. A
-//! member left without its pickled key falls back to the computed (Roslyn)
-//! form, which for the F# dialect's shapes is not the key: a member of an
-//! assembly whose signature pickle does not decode, a same-name same-arity
-//! overload group whose keys its members' signatures cannot tell apart (see
-//! `pair_keys_by_fit`), and an entity or member the projection does not carry
-//! at all (type and measure abbreviations without a marker, non-public union
-//! cases).
+//! The prefixes `T:`, `M:`, `P:`, `F:` and `E:` identify types, methods,
+//! properties, fields and events. F# also uses `T:` for union cases and `P:`
+//! for instance fields of records and literals in modules.
 //!
-//! The ID format cannot tell every pair of members apart — a static and an
-//! instance method with one signature share an ID, and fsc sometimes writes one
-//! key for two members — so a consumer must treat an ID that two members of an
-//! assembly generate as belonging to neither.
+//! A computed method ID includes the declaring type, escaped member name and
+//! any generic arity. Parameter types follow in parentheses, with no
+//! parentheses when there are no parameters. See [`type_enc`] for the spelling
+//! of each type. Conversion operators also include `~` followed by the return
+//! type.
 
 use crate::model::{
     Entity, EntityKind, Field, Member, MethodLike, Parameter, Primitive, TypeRef, UnionCases,
 };
 
-/// Which compiler's documentation-comment IDs an assembly's doc file carries —
-/// [`crate::EcmaView::doc_id_dialect`].
+/// The compiler conventions to use for an assembly's documentation IDs. Obtain
+/// this from [`crate::EcmaView::doc_id_dialect`].
 ///
-/// The format is shared, but the two compilers key a *member* from different
-/// things. Roslyn keys it from its symbol, which is its IL metadata: the ID this
-/// module computes. The F# compiler keys it from the member's F# signature
-/// (`XmlDocSigOfVal`), where much of what IL erases still counts — a measure
-/// type parameter adds to the generic arity, an SRTP witness to the parameters —
-/// so the computed ID of one member can be the F# compiler's ID of another, and
-/// the doc file's entry under it belongs to that other member. A *type*'s ID is
-/// its compiled full name under both (`XmlDocSigOfTycon` builds it from the
-/// compiled path) wherever the name's arity suffix counts the type's
-/// parameters, which is everywhere C# writes; elsewhere Roslyn appends the
-/// count ([`type_segment`]).
+/// The two compilers usually agree on type names. See [`type_segment`] for the
+/// exception. Member IDs can differ even for the same IL signature. For
+/// example, the F# compiler can include extra parameters for statically
+/// resolved type constraints, or write a two-dimensional array as `[0:]` where
+/// Roslyn writes `[0:,0:]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DocIdDialect {
-    /// The assembly carries no mark of the F# compiler, so its doc file's
-    /// member IDs are functions of the metadata.
+    /// The assembly has no F# compiler marker. Use IDs computed from metadata.
     Metadata,
-    /// The F# compiler may have written the assembly, and so its doc file.
+    /// The F# compiler may have written the XML file. Prefer recorded member
+    /// IDs. A computed ID can belong to another overload.
     FSharp,
 }
 
-/// The XML-doc *type name* of a type: the text after the `T:` prefix, e.g.
-/// `System.Collections.Generic.Dictionary`2`. Produced by [`type_doc_name`] and
-/// consumed by [`member_doc_id`] to form a member's ID; it also carries the
-/// type's *cumulative* generic arity (its own parameters plus every enclosing
-/// type's) so a nested type can recover its own arity by subtraction.
+/// The name of a type in an XML documentation ID, without the `T:` prefix.
+///
+/// Build this with [`type_doc_name`]. Pass it to [`member_doc_id`] for a member
+/// or to [`type_doc_name`] for a nested type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDocName {
     full: String,
     cumulative_arity: usize,
-    /// The type's kind, which decides one F#-specific prefix: fsc keys the
-    /// fields of a record and the literals of a module as properties (`P:`).
+    /// F# uses `P:` for a record's instance fields and a module's literals.
     kind: EntityKind,
 }
 
 impl TypeDocName {
-    /// The text after the `T:` prefix (`System.Console`,
-    /// `System.Collections.Generic.List`1`).
+    /// Returns the qualified name, for example `System.Console` or the generic
+    /// type `` System.Collections.Generic.List`1 ``.
     pub fn full(&self) -> &str {
         &self.full
     }
 
-    /// This type's own documentation comment ID (`T:` prefix).
+    /// Returns the complete ID, for example `T:System.Console`.
     pub fn type_id(&self) -> String {
         format!("T:{}", self.full)
     }
 }
 
-/// Compute a type's [`TypeDocName`] as the doc file of `dialect` spells it.
-/// `enclosing` is `None` for a top-level type — its name is prefixed by its
-/// [`Entity::namespace`] — or `Some(parent)` for a nested type, whose name is
-/// prefixed by the enclosing type's full name (computed in the same dialect)
-/// and whose own arity is its cumulative arity minus the encloser's.
+/// Builds a type's name using the chosen compiler's conventions.
 ///
-/// The segment a type contributes is its compiled name ([`type_segment`]), so
-/// `None` when the entity has none ([`Entity::compiled_name`]), or when
-/// `dialect` keys only rows and the entity is a marker.
+/// For a top-level type, pass `None` as `enclosing`. For each nested type, pass
+/// the parent's [`TypeDocName`] in the same dialect. This gives the nested type
+/// the right prefix and accounts for inherited generic parameters.
+/// [`walk_doc_ids`] handles this for a whole tree.
 ///
-/// To enumerate a whole subtree (top-level type, then its nested types, then
-/// theirs) thread the returned value down as the `enclosing` of each child;
-/// [`walk_doc_ids`] does exactly that.
+/// Returns `None` when the compiled name is unavailable or the dialect requires
+/// a metadata row and the entity has none.
 pub fn type_doc_name(
     entity: &Entity,
     enclosing: Option<&TypeDocName>,
@@ -191,29 +127,19 @@ pub fn type_doc_name(
     })
 }
 
-/// The segment a type contributes to its documentation comment ID, in
-/// `dialect`, given the number of type parameters it introduces.
+/// Returns the part of a documentation ID that names one type. Pass the number
+/// of type parameters introduced by this type as `own_arity`. Exclude
+/// parameters inherited from enclosing types.
 ///
-/// - **F#** (`XmlDocSigOfTycon [ptext; tc.CompiledName]`): the compiled name
-///   verbatim — the `[<CompiledName>]` string, or the logical name, which for
-///   a generic type already carries `` `n ``. That is the row's own name
-///   ([`Entity::metadata_name`]: IlxGen names the row by it), or for a marker
-///   the pickled one ([`Entity::marker_compiled_name`]). The suffix is the
-///   name's, whatever the type parameters number: a one-parameter
-///   ``[<CompiledName("Dropped`2")>] type Squatter<'T>`` keys ``Dropped`2``, and
-///   a generic `[<CompiledName("Bare")>]` keys `Bare`.
-/// - **Metadata** (Roslyn's `DocumentationCommentIDVisitor`): the symbol's
-///   name, then `` `n `` for its arity `n` when `n > 0`. A metadata type's name
-///   is its row's name with a suffix stripped only when that suffix is
-///   canonical and equals `n` (`PENamedTypeSymbol`, through
-///   `MetadataHelpers.UnmangleMetadataNameForArity`), and kept whole otherwise.
-///   So the row's name verbatim when it introduces no parameters or its suffix
-///   counts them, and the name with `` `n `` appended when not (``Dropped`2``
-///   on one parameter keys ``Dropped`2`1``). A marker has no row, so Roslyn
-///   has no symbol for it: `None`.
+/// F# uses the compiled name verbatim. Roslyn uses the metadata name and
+/// appends the arity if the type introduces parameters and the name lacks the
+/// correct suffix.
 ///
-/// The two agree wherever the row's suffix counts its parameters, which is
-/// every type C# writes.
+/// For example, suppose a type takes one parameter but has the compiled name ``
+/// Dropped`2 ``. F# uses `` Dropped`2 ``. Roslyn uses `` Dropped`2`1 ``.
+///
+/// Returns `None` if the required name is missing. For example, an F# type
+/// abbreviation with no metadata row has no Roslyn name.
 pub fn type_segment(entity: &Entity, own_arity: usize, dialect: DocIdDialect) -> Option<String> {
     match dialect {
         DocIdDialect::FSharp => entity.compiled_name().map(str::to_string),
@@ -228,15 +154,14 @@ pub fn type_segment(entity: &Entity, own_arity: usize, dialect: DocIdDialect) ->
     }
 }
 
-/// The documentation comment ID of `member`, declared on the type named by
-/// `decl`. Total over the four [`Member`] kinds: methods (incl. constructors
-/// and conversion operators), fields, properties (incl. indexers), and events.
+/// Returns the preferred documentation ID for a member of `decl`.
 ///
-/// A member that carries the key the F# compiler recorded for it
-/// ([`crate::MethodLike::xml_doc_sig`], [`crate::Property::xml_doc_sig`]) is
-/// keyed by that, verbatim; a property known only by its setter's key is keyed
-/// by that one. Everything else is computed from the signature. This is the
-/// member's preferred ID; [`member_doc_ids`] lists every ID it is keyed by.
+/// If the F# compiler recorded an ID for the member, that ID takes precedence.
+/// For a property, the getter's ID takes precedence over the setter's.
+/// Otherwise the result comes from the signature. See [`DocIdDialect`] for the
+/// risks of using a computed ID with an F# assembly.
+///
+/// Use [`member_doc_ids`] to include both property accessors.
 pub fn member_doc_id(decl: &TypeDocName, member: &Member) -> String {
     let recorded = match member {
         Member::Method(m) => m.xml_doc_sig.as_ref(),
@@ -250,19 +175,18 @@ pub fn member_doc_id(decl: &TypeDocName, member: &Member) -> String {
     }
 }
 
-/// The start of the documentation comment ID of a method named `method_name`
-/// declared on `decl` — `M:` and its escaped name, without the generic arity
-/// or parameter list that follow. Every ID such a method can have begins with
-/// it; a property's or event's accessor methods, which the model folds into
-/// their owner, are named by it.
+/// Returns the start of a method ID, including `M:`, the declaring type and the
+/// escaped method name. For example, the constructor `.ctor` on `N.Widget`
+/// gives `M:N.Widget.#ctor`. The prefix omits generic arity and parameters, so
+/// several overloads can share it.
 pub fn method_id_head(decl: &TypeDocName, method_name: &str) -> String {
     format!("M:{}.{}", decl.full, escape_member_name(method_name))
 }
 
-/// Every documentation comment ID `member` is keyed by, [`member_doc_id`]'s
-/// first. A member has one, except a settable F# property: fsc keys its getter
-/// and its setter separately (`P:N.T.Count` and `P:N.T.Count(System.Int32)`),
-/// both with the property's documentation.
+/// Returns the IDs for a member, starting with [`member_doc_id`]. A settable F#
+/// property can have two IDs. For example, `P:N.T.Count` names the getter and
+/// `P:N.T.Count(System.Int32)` names the setter. Both can carry the property's
+/// documentation.
 pub fn member_doc_ids(decl: &TypeDocName, member: &Member) -> Vec<String> {
     let primary = member_doc_id(decl, member);
     let mut ids = vec![primary];
@@ -275,9 +199,8 @@ pub fn member_doc_ids(decl: &TypeDocName, member: &Member) -> Vec<String> {
     ids
 }
 
-/// The documentation comment ID of `member`, computed from its signature in the
-/// standard (Roslyn) form, with the F#-specific field prefixes of
-/// [`field_keys_as_property`].
+/// Computes the ID from the member's signature using Roslyn's conventions and
+/// the F# exceptions in [`field_keys_as_property`].
 fn computed_member_doc_id(decl: &TypeDocName, member: &Member) -> String {
     match member {
         Member::Method(m) => {
@@ -335,12 +258,13 @@ fn computed_member_doc_id(decl: &TypeDocName, member: &Member) -> String {
     }
 }
 
-/// Visit the documentation comment ID of `entity` and of each of its members,
-/// then recurse into its nested types, as the doc file of `dialect` keys them.
-/// `enclosing` is the entity's enclosing [`TypeDocName`] (`None` at a top
-/// level). An entity [`type_doc_name`] cannot name contributes nothing, nor
-/// does anything beneath it. The IDs arrive in no guaranteed order; callers
-/// that need a set should collect into one.
+/// Calls `f` with the IDs of a type, its members, known union cases and nested
+/// types. Pass `None` for a top-level type or the enclosing type's
+/// [`TypeDocName`] in the same dialect.
+///
+/// If [`type_doc_name`] can't name a type, the walk skips it and everything
+/// inside it. Don't rely on visit order or uniqueness. Count repeated IDs if
+/// you need to detect ambiguous entries.
 pub fn walk_doc_ids(
     entity: &Entity,
     enclosing: Option<&TypeDocName>,
@@ -371,22 +295,18 @@ pub fn walk_doc_ids(
     }
 }
 
-/// The documentation comment ID of the union case `case` (its F# name) of the
-/// union named by `decl`. fsc keys a case as a type nested in its union
-/// (`XmlDocSigOfUnionCase`): ``T:Microsoft.FSharp.Core.FSharpOption`1.Some``.
+/// Returns the ID of a union case. Pass its F# name as `case` and the union's
+/// name as `decl`.
+///
+/// For example, `Some` has ID `` T:Microsoft.FSharp.Core.FSharpOption`1.Some
+/// ``. F# treats the case as a nested type for documentation.
 pub fn union_case_doc_id(decl: &TypeDocName, case: &str) -> String {
     format!("T:{}.{case}", decl.full)
 }
 
-/// Whether fsc keys this field `P:` rather than `F:`.
-///
-/// A record's instance fields are exposed as properties, and fsc keys them so
-/// (`XmlDocFileWriter`: `tc.IsRecordTycon && not rf.IsStatic` →
-/// `XmlDocSigOfProperty`): ``P:Microsoft.FSharp.Core.FSharpRef`1.contents``. A
-/// module's only projected fields are its `[<Literal>]` values, which fsc keys
-/// as the zero-argument values they are (`XmlDocSigOfVal`: no curried
-/// arguments and no type parameters → `P:`). An exception's fields, and a
-/// class's or struct's fields, keep `F:`.
+/// Whether F# gives this field a property ID (`P:`). This applies to instance
+/// fields of records and to module literals. Fields of classes, structs and
+/// exceptions keep `F:`.
 fn field_keys_as_property(kind: EntityKind, field: &Field) -> bool {
     match kind {
         EntityKind::Record => !field.is_static,
@@ -395,8 +315,8 @@ fn field_keys_as_property(kind: EntityKind, field: &Field) -> bool {
     }
 }
 
-/// Which of a member's IL signatures a recorded key is checked against: a
-/// property's setter key lists the assigned value after the index parameters.
+/// Which parameter list to compare with the recorded ID. A setter's ID includes
+/// the value after any index parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyedAs {
     /// A method, a property's getter, an event, or a field.
@@ -405,33 +325,14 @@ pub(crate) enum KeyedAs {
     Setter,
 }
 
-/// Whether `key`, a documentation-comment ID the F# compiler recorded for some
-/// val, is consistent with `member`'s IL signature — a necessary condition for
-/// it being *this* member's key, checked before the projection hands it over.
+/// Checks whether the parameter types and generic arity in an F# documentation
+/// ID are compatible with this member's IL signature. Pass the number of
+/// measure parameters omitted from IL as `erased_typars`.
 ///
-/// The projection ties a pickled val to a projected member by name, arity and
-/// staticness, and that tie is lossy: a member the signature file hides can sit
-/// in the val's slot while the val's own member is missing from the projection.
-/// The key encodes the val's parameter types, so it can refute the tie: the
-/// key's parameters must be the member's, read in fsc's dialect —
-///
-/// - fsc may prepend SRTP witness parameters, each an `FSharpFunc`, to a
-///   method's own;
-/// - current fsc writes a rank-`r` array with `r - 1` dimension specs (`[0:]`
-///   for 2-D), older fsc and Roslyn with `r`, so a key's `d` specs fit an IL
-///   rank of `d` or `d + 1` (a vector, `[]`, only a vector);
-/// - older fsc writes a byref parameter as the `byref<'T, 'Kind>` (or `inref`,
-///   `outref`) abbreviation, the IL as `'T@`;
-/// - fsc writes a `nativeptr<'T>` as a pointer (`` ``0* ``), the IL as
-///   `System.IntPtr`; and it keeps the `voidptr` and `ilsigptr<'T>`
-///   abbreviations the IL spells `System.Void*` and `` ``0* ``;
-/// - a key's method generic arity counts the val's measure type parameters,
-///   which IL erases: it must lie between the IL arity and the IL arity plus
-///   `erased_typars`, the val's measure type parameters per its pickle.
-///
-/// Everything else must agree exactly. A parameter shape outside these rules
-/// (a flattened 8-tuple, say) refutes a correct tie too, which costs that
-/// member its key and nothing else.
+/// A match rules out some mistakes but can't establish identity. For example, a
+/// signature file can hide a sibling overload with the same name, arity and
+/// static flag. Check that the ID fits just one candidate before assigning it.
+/// Unsupported parameter encodings can also reject a valid match.
 pub(crate) fn recorded_key_fits(
     key: &str,
     member: &Member,
@@ -469,25 +370,13 @@ pub(crate) fn recorded_method_key_fits(
     )
 }
 
-/// For the keys recorded by the vals of one overload slot and the members
-/// occupying it, the index of the key each member owns, when the members'
-/// signatures force the pairing; `None` otherwise.
+/// Matches the keys and members of one overload group. The result gives a key
+/// index for each member, in member order.
 ///
-/// The vals sharing a slot (one name, arity and staticness) compile to its
-/// members in an order neither the IL nor the pickle records, so the slot
-/// alone cannot say which val is which member. A val's key spells its
-/// parameter types, and `fits` ([`recorded_key_fits`]) reads them against a
-/// member's IL signature, so the keys can: the pairing is forced when there
-/// are as many keys as members, no two keys are alike, and the fit relation is
-/// a perfect matching in which every member fits exactly one key and every key
-/// fits exactly one member. Then a member's own val's key is the one it fits,
-/// unless that key fails to fit its own member *and* fits a sibling instead —
-/// a parameter shape outside the dialect rules `fits` reads, spelled exactly by
-/// a sibling's IL, for every member of the cycle at once.
-///
-/// Anything looser declines: a member fitting two keys (current fsc spells a
-/// 2-D array `[0:]` and a 3-D one `[0:,0:]`, and the 3-D key fits a 2-D member
-/// under the older spelling), a key fitting none, or a repeated key.
+/// Returns `None` for empty or unequal lists, duplicate keys, or any key or
+/// member without exactly one match. For example, a three-dimensional array in
+/// a newer F# ID can look like a two-dimensional array in an older ID. If both
+/// overloads match, leave the entire group unassigned.
 pub(crate) fn pair_keys_by_fit<K: PartialEq, M>(
     keys: &[K],
     members: &[M],
@@ -529,12 +418,17 @@ fn key_fits(
         .rsplit_once("``")
         .and_then(|(_, n)| n.parse::<usize>().ok())
         .unwrap_or(0);
+    // An F# ID can count measure parameters that the IL signature omits.
+    // Only the measure parameters listed in this declaration can explain
+    // a difference in arity.
     if key_generic_arity < il_generic_arity
         || key_generic_arity > il_generic_arity + erased_typars
         || key_params.len() < il_params.len()
     {
         return false;
     }
+    // For statically resolved type parameters, fsc can prepend witness
+    // functions to the parameter list in the documentation ID.
     let (witnesses, own) = key_params.split_at(key_params.len() - il_params.len());
     if !witnesses.is_empty()
         && !(is_method
@@ -547,12 +441,13 @@ fn key_fits(
     own.iter().zip(il_params).all(|(k, il)| param_fits(k, il))
 }
 
-/// Whether one key parameter, in fsc's dialect, names the IL parameter `il`
-/// (see [`recorded_key_fits`]).
+/// Whether this F# parameter encoding is compatible with the IL type. See
+/// [`recorded_key_fits`].
 fn param_fits(key: &str, il: &str) -> bool {
     if arrays_fit(key, il) {
         return true;
     }
+    // F# writes nativeptr<'T> as a pointer in the ID. The IL type is IntPtr.
     if il == "System.IntPtr" && key.ends_with('*') {
         return true;
     }
@@ -580,9 +475,9 @@ fn param_fits(key: &str, il: &str) -> bool {
     false
 }
 
-/// A key's text before its parameter list (prefix and name, generic arity
-/// included) and its top-level parameter types; `None` for a key whose
-/// parentheses do not close at its end.
+/// Splits an ID into the name including any generic arity and the top-level
+/// parameter types. Returns `None` if a parameter list starts but doesn't end
+/// with the key.
 fn split_key(key: &str) -> Option<(&str, Vec<&str>)> {
     let Some(open) = key.find('(') else {
         return Some((key, Vec::new()));
@@ -611,10 +506,9 @@ fn split_top_level(list: &str) -> Vec<&str> {
     parts
 }
 
-/// Whether an encoded key type and IL type agree everywhere outside their
-/// array suffixes, and each array suffix pair fits: a vector (`[]`) only a
-/// vector, and a key's `d` dimension specs an IL rank of `d` or `d + 1` (see
-/// [`recorded_key_fits`]).
+/// Compares array types across F# compiler versions. Vectors match only
+/// vectors. For a rectangular array, some F# versions omit the final dimension
+/// from the ID. All other parts of the type must match.
 fn arrays_fit(key: &str, il: &str) -> bool {
     let (mut key, mut il) = (key, il);
     loop {
@@ -651,8 +545,8 @@ fn arrays_fit(key: &str, il: &str) -> bool {
     }
 }
 
-/// Encode a parameter list as `(t1,t2,…)`, or the empty string when there are
-/// none (a no-arg method's ID has no parentheses at all).
+/// Encodes parameters as `(t1,t2,…)`. A method with no arguments has no
+/// parentheses in its ID.
 fn args_enc(parameters: &[Parameter]) -> String {
     if parameters.is_empty() {
         return String::new();
@@ -665,9 +559,8 @@ fn args_enc(parameters: &[Parameter]) -> String {
     format!("({inner})")
 }
 
-/// Encode one parameter: its type, with a trailing `@` for a `ref`/`out`
-/// parameter (the reader stores the referent type plus an `is_byref` flag
-/// rather than wrapping it in [`TypeRef::ByRef`], so the `@` is applied here).
+/// Encodes one parameter. The `is_byref` flag adds `@` to the underlying type
+/// for a by-reference argument.
 fn param_enc(p: &Parameter) -> String {
     let mut s = type_enc(&p.ty);
     if p.is_byref {
@@ -676,9 +569,14 @@ fn param_enc(p: &Parameter) -> String {
     s
 }
 
-/// Encode a [`TypeRef`] in documentation-comment form. Recursive; carries no
-/// context because [`TypeRef::Var`] already records the typar index and whether
-/// it indexes the type's or the method's parameter list.
+/// Encodes a type as it appears within a documentation ID. For example, `int[]`
+/// becomes `System.Int32[]`, a by-reference `int` becomes `System.Int32@` and a
+/// pointer to `int` becomes `System.Int32*`.
+///
+/// Generic parameters use their zero-based index. One backtick before the index
+/// indicates a parameter of the enclosing type. Two indicate a parameter of the
+/// method. A constructed generic type lists its arguments in braces on the part
+/// that declares them, as in `Outer{A}.Inner{B}`.
 pub fn type_enc(ty: &TypeRef) -> String {
     match ty {
         TypeRef::Primitive(p) => primitive_name(*p).to_string(),
@@ -793,15 +691,9 @@ pub fn type_enc(ty: &TypeRef) -> String {
     }
 }
 
-/// The array suffix: `[]` for a vector (rank 1, no explicit bounds), otherwise
-/// `[d,d,…]` with one `lowerBound:size` spec per dimension — `0:` for an
-/// ordinary unbounded dimension, matching Roslyn's emission (`[0:,0:]` for a
-/// 2-D array). A bounded dimension carries its declared lower bound and size.
-///
-/// Limitation: our model collapses a 1-D multidim array (`T[*]`,
-/// `ELEMENT_TYPE_ARRAY` rank 1) onto the vector representation, so it is encoded
-/// as `[]` rather than `[0:]`. Both are vanishingly rare in documented public
-/// surface.
+/// A vector uses `[]`. Other arrays use one `lowerBound:size` per dimension, as
+/// in `[0:,0:]` for a two-dimensional array. A rank-one array with no explicit
+/// bounds looks like a vector in the model, so both receive `[]`.
 fn array_suffix(rank: u8, sizes: &[u32], lower_bounds: &[i32]) -> String {
     if rank <= 1 && sizes.is_empty() && lower_bounds.is_empty() {
         return "[]".to_string();
@@ -819,14 +711,9 @@ fn array_suffix(rank: u8, sizes: &[u32], lower_bounds: &[i32]) -> String {
     format!("[{dims}]")
 }
 
-/// Escape a member's IL name into its documentation-comment form. The name of
-/// an ordinary member is unchanged except `.` → `#` (so `.ctor` → `#ctor`); an
-/// explicit interface implementation, whose IL name embeds the *constructed*
-/// interface (`System.Collections.Generic.ICollection<System.Int32>.Add`),
-/// additionally maps `<` → `{` and `>` → `}`, yielding Roslyn's
-/// `System#Collections#Generic#ICollection{System#Int32}#Add`. A
-/// multi-argument interface instantiated with *concrete* types keeps the `,`
-/// separator (`…ILookup{System#Int32,System#String}#Get`).
+/// Escapes an IL member name for an ID. For example, `.ctor` becomes `#ctor`
+/// and `ICollection<System.Int32>.Add` becomes `ICollection{System#Int32}#Add`.
+/// Commas between type arguments stay unchanged.
 fn escape_member_name(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -849,8 +736,9 @@ fn is_conversion_operator(name: &str) -> bool {
     )
 }
 
-/// Strip a trailing `` `n `` generic-arity suffix from one name segment.
-/// `List`1` → `List`; a name with no such suffix is returned unchanged.
+/// Removes a final backtick followed by decimal digits from a single name
+/// component. For example, `` List`1 `` becomes `List`. Other names pass
+/// through unchanged.
 pub fn demangle_segment(seg: &str) -> &str {
     match seg.rfind('`') {
         Some(tick) => {
@@ -1363,15 +1251,14 @@ mod tests {
         }
 
         proptest! {
-            /// In the F# dialect, rows of distinct names — siblings in one
-            /// encloser, as metadata requires — never share an ID. The stripped
-            /// name and the parameter count, which the ID used to be built
-            /// from, collide for ``Dropped`2`` on one parameter and
-            /// ``Dropped`1``, so one type read the other's documentation.
+            /// The F# compiler uses the compiled names of sibling types in
+            /// their IDs. Two different names must stay distinct even if
+            /// stripping the arity suffix and counting the parameters would
+            /// give the same result.
             ///
-            /// Roslyn's rule is not injective (`U` and ``U`1`` on one parameter
-            /// both key ``U`1``): that is Roslyn's own collision, which a
-            /// consumer meets by counting keys.
+            /// Roslyn can give both `U` and `` U`1 `` with one type parameter
+            /// the same ID. Callers must count occurrences to detect that
+            /// ambiguity.
             #[test]
             fn distinct_rows_key_distinctly_in_fsharp((parent, rows) in rows()) {
                 let keyed = ids(parent, &rows, DocIdDialect::FSharp);

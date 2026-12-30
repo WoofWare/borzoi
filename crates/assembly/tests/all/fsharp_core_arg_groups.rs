@@ -1,22 +1,15 @@
-//! The argument groups the projection records for each member of the real,
-//! shipped `FSharp.Core.dll` ([`MethodLike::arg_groups`]), against the
-//! signature pickle they are read from.
+//! Check the argument groups in [`MethodLike::arg_groups`] against
+//! `FSharp.Core.dll`. A hover needs those groups to distinguish a curried
+//! function `f x y` from a function `f (x, y)` taking a pair.
 //!
-//! A hover renders a referenced F# function's parameters in these groups, so a
-//! group lost (`a: int * b: int` for `a: int -> b: int`) or invented is a wrong
-//! type shown to the user. The pickle is read here directly — each module val's
-//! `ValReprInfo`, its groups as a caller writes them — and every projected
-//! module method is held to it:
+//! For each module method, find the signature declarations with the same
+//! compiled name and parameter count. When exactly one method matches
+//! exactly one declaration, the groups must agree. Otherwise, accept
+//! the groups of any matching declaration or [`ArgGroups::Unknowable`].
+//! Every reported grouping must account for all the IL parameters.
 //!
-//! - a method whose val is the only one of its compiled name and IL arity, and
-//!   the only method of that name and arity, carries exactly the val's groups;
-//! - any other carries the groups of one of the vals that could have claimed
-//!   it, or none ([`ArgGroups::Unknowable`]) — never a grouping no val has;
-//! - every grouping recorded accounts for exactly the method's parameters.
-//!
-//! The type members are graded by the same pickle through the hover
-//! differential (`crates/lsp/tests/all/hover_curried_signatures.rs`); here a
-//! census pins how many of FSharp.Core's type methods are left unknown.
+//! For methods on types, we check which methods have unknown groups.
+//! The LSP tests in `hover_curried_signatures.rs` check the hover text.
 
 use borzoi_assembly::{
     Access, ArgGroup, ArgGroups, CurriedArg, CurriedArgs, Ecma335Assembly, EcmaView, Entity,
@@ -50,7 +43,7 @@ fn b_stream(rs: &[FSharpResource]) -> Option<&[u8]> {
         .map(|r| r.payload.as_slice())
 }
 
-/// One pickled module val's expected reading.
+/// How a module binding in the signature should appear as an IL method.
 struct Expected {
     il_name: String,
     /// The IL parameter count: every group's arguments, receiver included.
@@ -58,9 +51,9 @@ struct Expected {
     groups: CurriedArgs,
 }
 
-/// The groups a caller writes, read straight off the val's `ValReprInfo`: an
-/// instance augmentation's first group is its receiver, its module method's
-/// first parameter. `None` for a val with no `ValReprInfo`, or a literal.
+/// Read argument groups from the signature. For an instance extension,
+/// the first group contains the receiver. Return `None` for literals and
+/// declarations without parameter information.
 fn expected(ccu: &borzoi_assembly::PickledCcu, val_index: u32) -> Option<Expected> {
     let v = ccu
         .tables
@@ -112,7 +105,7 @@ fn expected(ccu: &borzoi_assembly::PickledCcu, val_index: u32) -> Option<Expecte
     })
 }
 
-/// The entity a module target names: `namespace`, then the nesting chain.
+/// Find an entity by its namespace and chain of enclosing types.
 fn locate<'a>(entities: &'a [Entity], target: &ModuleMemberTarget) -> Option<&'a Entity> {
     let (first, rest) = target.type_chain.split_first()?;
     let mut entity = entities
@@ -124,8 +117,7 @@ fn locate<'a>(entities: &'a [Entity], target: &ModuleMemberTarget) -> Option<&'a
     Some(entity)
 }
 
-/// The projected method's IL parameter count, counting a module value (a
-/// rebranded property getter) as the zero it compiles to.
+/// Count IL parameters. A property getter for a module value takes none.
 fn method_arity(m: &MethodLike) -> usize {
     m.signature.parameters.len()
 }
@@ -278,11 +270,10 @@ fn fsharp_core_module_methods_carry_the_pickles_argument_groups() {
     );
 }
 
-/// FSharp.Core's **type** methods whose grouping matters — public, on a public
-/// type, of two or more parameters — are read, all but a pinned few: its
-/// delegates' `BeginInvoke`, which the runtime implements and no val
-/// describes. An unknown grouping is shown without types, so the pin fails on
-/// any method that joins the unknown set, and on any that leaves it.
+/// For public methods with at least two parameters on public types,
+/// the only unknown groups should belong to delegates' `BeginInvoke`
+/// methods. The runtime supplies these methods, so they have no F#
+/// declaration.
 #[test]
 fn fsharp_core_type_methods_are_read_but_for_a_pinned_few() {
     fn walk(entities: &[Entity], path: &str, read: &mut usize, unknown: &mut Vec<String>) {
@@ -339,11 +330,10 @@ fn fsharp_core_type_methods_are_read_but_for_a_pinned_few() {
     );
 }
 
-/// [`CurriedArgs::split`] over every grouping of up to four groups of up to
-/// three arguments, against parameter lists of every length up to the
-/// arguments plus two: it splits exactly when the groups (and receiver)
-/// account for every parameter, and then each group is its own run of them,
-/// in order.
+/// Try up to four groups with zero to three arguments each, with and
+/// without a receiver. [`CurriedArgs::split`] should preserve parameter
+/// order and succeed exactly when the groups and receiver account for
+/// all the parameters.
 #[test]
 fn split_partitions_exactly_the_parameters() {
     let mut groupings: Vec<Vec<usize>> = vec![vec![]];

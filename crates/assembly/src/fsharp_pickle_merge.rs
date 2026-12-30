@@ -1,56 +1,14 @@
-//! Project F# signature-pickle data onto the ECMA-derived [`Entity`]
-//! tree.
+//! Combine the F# signature in an assembly with its CLR metadata.
 //!
-//! Phase 6c1 is a *narrow* slice of this projector: it only upgrades
-//! ECMA entities to [`EntityKind::Measure`] when the pickled
-//! [`PickledEntity::typar_kind`] is [`TyparKind::Measure`]. The wider
-//! merge (abbreviation targets, F# typar constraints, member-side
-//! `mustInline`, canonical DU/record-field order) is deferred — see
-//! the phase-6c plan.
+//! For example, the compiler emits a class for `[<Measure>] type m`. The
+//! signature tells us to present that class as a unit of measure. It also
+//! records information such as the F# names of module functions, their
+//! argument groups and the order of union cases.
 //!
-//! ## Why only `Measure` in 6c1
-//!
-//! `[<Measure>] type T` is the simplest possible enrichment with a
-//! real consumer-visible payoff: fsc emits an actual ECMA TypeDef row
-//! for the measure type (with
-//! `[CompilationMappingAttribute(SourceConstructFlags.Measure = 4)]`
-//! and `extends System.Object`), so the ECMA projector already gives
-//! us a [`EntityKind::Class`] entity at the right FQN — we just need
-//! to upgrade its kind. Type abbreviations (`type IntId = int`) are
-//! intentionally excluded: fsc inlines them at every call site and
-//! emits no TypeDef row, so there is nothing for the merge to enrich.
-//! Synthesising entities purely from the pickle would be the
-//! "silent-fallback" anti-pattern that D5 rejects.
-//!
-//! ## Detection: `typar_kind`, not [`PickledTyconRepr::Measureable`]
-//!
-//! FCS stores the "is this a measure?" bit on `EntityOptData.entity_kind`
-//! (a `TyparKind` enum) — *not* on the repr. A measure unit declared
-//! as `[<Measure>] type m` pickles as
-//! [`PickledTyconRepr::FSharpObjectModel`] (a regular CLR object-model
-//! type) with `typar_kind = Measure`. [`PickledTyconRepr::Measureable`]
-//! is reserved for the measure-abbreviation form
-//! (`[<Measure>] type T = m * kg`), which fsc inlines and does *not*
-//! emit a TypeDef for — so it has no merge target anyway.
-//!
-//! ## Mismatch policy
-//!
-//! Per D6.5, divergence between the two sources is a hard error rather
-//! than a silent skip. Two mismatch shapes can occur and both raise
-//! [`ImportError::FsharpPickleMergeMismatch`]:
-//!
-//! 1. The pickle names a measure entity whose FQN does not exist in
-//!    the ECMA tree.
-//! 2. The pickle names a measure entity whose ECMA kind is something
-//!    other than [`EntityKind::Class`] (the only shape fsc emits for
-//!    measure types — anything else means the two sources disagree
-//!    about what this type *is*).
-//!
-//! The merge tolerates pickled entities that aren't measure types
-//! and whose FQN simply isn't in the ECMA tree (private/internal
-//! synthetic helpers, plain modules, etc.); only the measure variant
-//! has a 6c1-defined merge action, so other repr variants are
-//! traversed for nested entities and otherwise ignored.
+//! [`PickleJoin`] tells us when a declaration has a unique matching
+//! metadata row. We skip ambiguous matches. Some F#
+//! declarations have no row of their own. For example, we can recover
+//! a type abbreviation and its target from the signature alone.
 
 use crate::ecma335_assembly::strip_arity;
 use crate::error::ImportError;
@@ -78,66 +36,16 @@ use std::collections::HashMap;
 /// so it survives verbatim into [`crate::fsharp_pickle::model::PickledVal::flags`].
 const VAL_FLAGS_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 
-/// Depth-first pre-order walk of the pickled entity tree, invoking `visit`
-/// once per entity with its *container* ECMA position: the namespace prefix
-/// and CLR type-nesting chain that precede it, **not** including its own name.
-/// `visit` receives `(entity, is_root, namespace, type_chain)` and decides for
-/// itself what — if anything — to record, appending the entity's own
-/// [`clr_name`] to build its full FQN. Every overlay collector is one such
-/// visitor, so this traversal (and its cycle guard) is the single copy shared
-/// between them.
+/// Visit each entity before its children. Pass `visit` the entity's stamp,
+/// declaration and position inside the assembly. The position includes
+/// the enclosing namespace and CLR types, excluding the entity's own name.
 ///
-/// Passing the *container* prefix (rather than a position that already folds
-/// in this entity) is what lets one traversal serve all three collectors: a
-/// module/type records `{namespace, type_chain + clr_name}` and a measure
-/// records the same, even though a `[<Measure>] type` pickles with an
-/// `IsType::Namespace` `module_type` and so is *not* a type-chain extender for
-/// its own children (see the child-accumulator match below). Folding the name
-/// in here would have to pick one interpretation and break the other.
+/// For example, if `module N.M` declares a type `T`, the callback for `T`
+/// gets namespace `N` and enclosing type `M`. A type declared directly in
+/// `namespace N.M` has both namespace components and no enclosing type.
 ///
-/// ## Namespace vs. module classification
-///
-/// The pickle's flat dotted path doesn't say where the namespace stops and
-/// CLR type-nesting begins. A type declared at namespace level (`namespace N`
-/// then `type T`) becomes a top-level ECMA entity `(namespace = N, name = T)`;
-/// one declared inside a module (`module N.M` then `type T`) becomes a
-/// *nested* TypeDef `T` under the module entity `(namespace = N, name = M)`,
-/// with `T`'s own namespace empty. The two are distinguished by each
-/// ancestor's `module_type.is_type`: [`IsType::Namespace`] extends the
-/// namespace prefix, [`IsType::ModuleOrType`] / [`IsType::FSharpModuleWithSuffix`]
-/// extend the type chain. Because namespaces always nest outside modules, the
-/// split is unambiguous.
-///
-/// ## Root-entity name suppression
-///
-/// The pickle's [`PickledCcu::root_entity`] is a synthetic CCU-level wrapper
-/// whose `logical_name` equals the CCU name (the assembly name) — *not* the
-/// first user-declared namespace fragment. For MiniLibFs the root is named
-/// `"MiniLibFs"` and contains a *separate* child entity also named
-/// `"MiniLibFs"` (the user's `namespace MiniLibFs`); for FSharp.Core the root
-/// is `"FSharp.Core"` and contains `"Microsoft"` / `"System"` / `"FSharp"`
-/// children. The ECMA-side prefix is built from the user-declared fragments
-/// only, so the root's `logical_name` is suppressed unconditionally. The
-/// `is_root` flag distinguishes the root from its identically-named child in
-/// the MiniLibFs case — a name-emptiness heuristic would instead produce
-/// `"MiniLibFs.MiniLibFs.m"` there.
-///
-/// ## Cycle guard
-///
-/// A valid FCS entity graph is a tree: each entity is declared inline at
-/// exactly one position, so `path` — the stamps on the current root-to-here
-/// descent — never repeats. A corrupt or crafted pickle can nevertheless link
-/// an ancestor's stamp as one of its own descendants: an *idempotent* OSGN
-/// re-link of a byte-identical body, which
-/// `OsgnTable::link` accepts as a no-op, so the
-/// conflicting-relink guard never sees it. That back-edge would send an
-/// unguarded walk into unbounded recursion — and because these overlays run on
-/// the caller's normal stack (not the 64 MB
-/// [`PICKLE_WALK_STACK_BYTES`](crate::fsharp_pickle) thread that wraps decode),
-/// that is a stack-overflow *abort*, not a catchable error. Detecting a repeat
-/// on `path` turns it into a loud, recoverable
-/// [`ImportError::PickleEntityCycle`]. A *path* set (not a global visited set)
-/// rejects only genuine cycles, so it can never reject a shape FCS accepts.
+/// Returns [`ImportError::PickleEntityCycle`] if an entity contains itself,
+/// directly or indirectly.
 fn walk_entity_tree(
     pickled: &PickledCcu,
     entity_stamp: u32,
@@ -147,6 +55,8 @@ fn walk_entity_tree(
     path: &mut Vec<u32>,
     visit: &mut impl FnMut(u32, &PickledEntity, bool, &[String], &[String]) -> Result<(), ImportError>,
 ) -> Result<(), ImportError> {
+    // Check the current branch only. Seeing an entity again under a
+    // different parent does not imply a cycle.
     if path.contains(&entity_stamp) {
         return Err(ImportError::PickleEntityCycle {
             stamp: entity_stamp,
@@ -156,18 +66,13 @@ fn walk_entity_tree(
     // so a stamp that does not read is a malformed pickle.
     let entity = pickled.tables.tycons.get(entity_stamp)?;
 
-    // Report this entity with its *container* position — the prefix that
-    // precedes it, not including its own name. A visitor that records this
-    // entity appends its own `clr_name` (see the module/type collectors) or,
-    // for a measure, does so unconditionally: the recorded FQN is always
-    // `{namespace, type_chain + clr_name(entity)}`, independent of this
-    // entity's own `is_type` (a `[<Measure>] type` pickles with an
-    // `IsType::Namespace` `module_type`, yet is a type-chain leaf).
+    // Pass the enclosing path so the visitor can append the entity's
+    // own name independently of how we handle its children. For example,
+    // a measure has a CLR class even when its module_type says Namespace.
     visit(entity_stamp, entity, is_root, namespace, type_chain)?;
 
-    // Accumulators for *children*: a namespace fragment extends the namespace
-    // prefix, a module/type extends the type chain (with its arity-stripped
-    // `clr_name`), and the synthetic root contributes neither.
+    // The synthetic root names the assembly. If MiniLibFs.dll also
+    // declares namespace MiniLibFs, only the child contributes that name.
     let (child_namespace, child_type_chain): (Vec<String>, Vec<String>) = if is_root {
         (namespace.to_vec(), type_chain.to_vec())
     } else {
@@ -202,7 +107,7 @@ fn walk_entity_tree(
 }
 
 // ---------------------------------------------------------------------------
-// Source-name overlay (Stream-2 PR1)
+// F# source names
 // ---------------------------------------------------------------------------
 
 /// One entity the entity overlay stamps, plus the host-pickle facts it
@@ -979,14 +884,11 @@ fn module_extension_member_names(
     Ok(names)
 }
 
-/// The IL parameter count a module val compiles to: the sum of its
-/// [`PickledValReprInfo`](crate::fsharp_pickle::model::PickledValReprInfo)
-/// argument-group lengths. On a module class every binding is a static method,
-/// so the extension receiver is already the first group's single element and a
-/// unit argument is a zero-length group — the sum is the MethodDef arity with no
-/// receiver-prepend or unit-elision special-casing. `None` when the val carries
-/// no `ValReprInfo`, in which case it cannot be matched to an IL method by arity.
+/// Count IL parameters for a module binding, including any extension
+/// receiver. Returns `None` if the signature omits the argument groups.
 fn val_il_arity(v: &PickledVal) -> Option<usize> {
+    // An erased unit argument contributes an empty group. An extension
+    // receiver already occupies the first group.
     v.repr_info
         .as_ref()
         .map(|r| r.arg_repr.iter().map(Vec::len).sum())
@@ -1034,205 +936,135 @@ fn curried_args(v: &PickledVal, receiver: ReceiverAt) -> Option<CurriedArgs> {
 }
 
 // ---------------------------------------------------------------------------
-// Module member-val index (pickle member-projection Slice B)
+// Module bindings and extension members
 // ---------------------------------------------------------------------------
 
-/// One pickled module/type entity's member vals, in pickle order, located by
-/// FQN in the ECMA tree — the unified index behind the pickle-driven module
-/// member-list cutover (`docs/completed/fsharp-pickle-member-projection-plan.md`,
-/// Slice B).
+/// The members that an F# signature assigns to one module class.
 ///
-/// PR1's per-name overlay indexes *patched* an IL-built member tree; this is
-/// instead the ordered member *list* itself, carrying every fact
-/// `apply_module_member_projection` (Slice C) needs to build a module's
-/// `MethodLike`s from the pickle and cross-reference each to its IL MethodDef
-/// by `(compiled name, arity)`.
-///
-/// A target is recorded for every non-namespace entity in the host pickle —
-/// classes/unions/records included, with empty `vals` (their member vals live
-/// in `tcaug.adhoc`, not `module_type.vals`; see the plan's §2 table). The
-/// consumer gates on the matched ECMA entity being a module, exactly as
-/// `apply_entity_overlay` does; keeping the empty entries preserves the
-/// distinction between "this module has no member vals" and "this module is
-/// not described by the host pickle at all", which the cutover's
-/// missing-module policy needs.
+/// [`collect_module_member_targets`] also returns entries for types whose
+/// members are declared elsewhere in the signature. An empty [`Self::vals`]
+/// list therefore says only that this entry has no module bindings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleMemberTarget {
-    /// The module's stamp — its index into the pickle's OSGN tycon table
-    /// ([`PickledCcu`]`.tables.tycons`) — by which the projector finds the
-    /// module's own row.
+    /// Index of the entity in `ccu.tables.tycons`. Use this index to
+    /// distinguish entities with the same displayed name.
     pub stamp: u32,
-    /// The entity's namespace prefix, from the pickle walk's namespace vs.
-    /// type-chain split (see `walk_entity_tree`). Together with
-    /// [`Self::type_chain`] a readable label, not an identity: CLR names that
-    /// strip alike share it.
+    /// The namespace components, outermost first.
     pub namespace: Vec<String>,
-    /// The CLR type-nesting chain; the final segment is this entity's own
-    /// arity-stripped CLR name.
+    /// The enclosing CLR type names followed by this entity's own CLR name.
+    /// These names omit generic arity, so two types can have the same path.
     pub type_chain: Vec<String>,
-    /// The vals that compile to *this entity's own TypeDef*, in pickle order
-    /// (FCS's declaration order): the module's `let` bindings (no
-    /// `member_info`) and its `IsExtensionMember` augmentations. FCS also
-    /// stores the *intrinsic* members of types declared inside a module in
-    /// that module's `module_type.vals` — on real FSharp.Core,
-    /// `CompilerServices.RuntimeHelpers` carries the nested `StructBox`'s
-    /// `.ctor`/`get_Value`/`get_Comparer` vals next to its own functions —
-    /// but those compile onto the *nested type's* TypeDef, whose member
-    /// projection stays IL-driven (plan §2), so they are excluded here.
+    /// Module bindings and extension members in declaration order.
+    /// Members declared on a nested type belong to that type and are
+    /// excluded here.
     ///
-    /// Two entries sharing an [`il_name`](ModuleMemberVal::il_name) are a
-    /// compiled-name collision. Arity breaks most (`sprintf`/`ksprintf`), as
-    /// the claim grouping in `rebuild_module_member_list` does, but not all:
-    /// FSharp.Core's
-    /// `TaskBuilderExtensions.MediumPriority` holds five
-    /// `TaskBuilder.MergeSources` extension vals at the *same* arity, which
-    /// only signature-level matching (through
-    /// [`val_index`](ModuleMemberVal::val_index)) can tell apart.
+    /// Several entries can share the same [`ModuleMemberVal::il_name`].
+    /// For example, `sprintf` and `ksprintf` both compile to
+    /// `PrintFormatToStringThen`, with one and two parameters respectively.
     pub vals: Vec<ModuleMemberVal>,
 }
 
-/// What module member projection needs from one pickled val: the flags bit
-/// FCS gates the surface extension flag on, and the arity of `val_il_arity` —
-/// the same provenance the PR1 overlays this index subsumed used, so the two
-/// generations can never have disagreed.
+/// A module binding or extension member and the information needed to
+/// match it to a method, property or field in CLR metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleMemberVal {
-    /// The val's index into the pickle's OSGN val table
-    /// ([`PickledCcu`]`.tables.vals`) — the durable handle back to the full
-    /// [`PickledVal`] (its type, attributes, ranges). This is what lets a
-    /// consumer disambiguate the collisions the flattened facts cannot:
-    /// same-`(il_name, il_arity)` overload sets are real (FSharp.Core's
-    /// `MediumPriority` module has five), and resolving *which* IL MethodDef
-    /// belongs to which val there needs the val's pickled signature.
+    /// Use `ccu.tables.vals.get(val_index)?` to read the full declaration.
+    /// This lets you inspect overloads even when their IL names and
+    /// parameter counts coincide. For example, FSharp.Core has five
+    /// `TaskBuilder.MergeSources` extensions with three parameters each.
     pub val_index: u32,
-    /// The F# source name (`printfn`); differs from [`il_name`](Self::il_name)
-    /// exactly when the val is `[<CompiledName>]`-renamed.
+    /// The logical F# name, such as `printfn`.
     pub logical_name: String,
-    /// The explicit compiled name (`PrintFormatLine`), verbatim from the
-    /// pickle: `None` for an un-renamed val whose IL name is its source name.
+    /// The explicit compiled name, such as `PrintFormatLine` for `printfn`.
+    /// When absent, [`Self::il_name`] uses [`Self::logical_name`].
     pub compiled_name: Option<String>,
-    /// The IL parameter count this val compiles to on the module class, per
-    /// `val_il_arity`; `None` when the val carries no `ValReprInfo`, in
-    /// which case it cannot be matched to an IL method by arity.
+    /// The number of IL parameters, including any extension receiver.
+    /// `None` means the signature omits the argument groups.
     ///
-    /// `Some(0)` alone cannot distinguish a *value* binding (`let answer = 42`,
-    /// no IL method at all) from a unit-taking function (`let f () = …`, a
-    /// zero-parameter method) — that split is
-    /// [`arg_group_count`](Self::arg_group_count)'s job.
+    /// Both `let answer = 42` and `let answer () = 42` have zero IL
+    /// parameters. Use [`Self::arg_group_count`] to tell them apart.
     pub il_arity: Option<usize>,
-    /// The number of curried argument groups in the val's `ValReprInfo`
-    /// (`None` when it carries none). This is what separates the two IL
-    /// shapes a module val compiles to:
+    /// The number of argument groups in the F# declaration. A value such
+    /// as `let answer = 42` has zero groups and compiles to a property
+    /// or, for a literal, a field. A function such as `let answer () = 42`
+    /// has one group and compiles to a method.
     ///
-    /// - `Some(0)` — a *value* binding (`let answer = 42`): fsc emits a static
-    ///   *property* named [`il_name`](Self::il_name) (its getter MethodDef is
-    ///   `get_<il_name>`), or a literal *field* when
-    ///   [`is_literal`](Self::is_literal). Verified on real FSharp.Core:
-    ///   `ExtraTopLevelOperators.async` pickles zero groups and compiles to
-    ///   the `DefaultAsyncBuilder` static property.
-    /// - `Some(n ≥ 1)` — a function/member: a MethodDef named
-    ///   [`il_name`](Self::il_name) with [`il_arity`](Self::il_arity)
-    ///   parameters.
-    ///
-    /// The owned model keeps the same fact on the IL side
-    /// ([`MethodLike::arg_group_count`](crate::MethodLike::arg_group_count) /
-    /// [`MethodLike::module_value`](crate::MethodLike::module_value)), so the
-    /// cutover can reconcile the two.
+    /// This count includes the receiver group for an instance extension.
+    /// `None` means the signature omits the argument groups.
     pub arg_group_count: Option<usize>,
-    /// The val's argument groups as a caller writes them, each argument with
-    /// its F# name (`None` when it carries no `ValReprInfo`). An instance
-    /// augmentation's receiver group is the
-    /// [`leading_receiver`](CurriedArgs::leading_receiver) parameter rather
-    /// than a group, so this has one group fewer than
-    /// [`arg_group_count`](Self::arg_group_count) counts there.
+    /// Argument groups as an F# caller supplies them, including argument
+    /// names when available. For an instance extension, the receiver is
+    /// recorded separately in [`CurriedArgs::leading_receiver`]. This is
+    /// `None` if the signature omits the groups or the reader cannot
+    /// identify the receiver group.
     pub curried: Option<CurriedArgs>,
-    /// `MemberInfo.MemberFlags.IsInstance` — `false` for a plain module `let`
-    /// (no `member_info`) and for a `type T with static member …`
-    /// augmentation.
+    /// Whether this is an instance member. Plain module bindings and
+    /// static extensions both have `false` here.
     pub is_instance: bool,
-    /// Whether the val carries `MemberInfo` — FCS's `vref.IsMember`. On a module's
-    /// val list this holds exactly for its **augmentations** (a nested type's
-    /// intrinsic members are excluded by `module_member_vals`), and it is the
-    /// bit FCS's unqualified-environment filter reads (`AddValRefsToItems`'s
-    /// `not vref.IsMember`), *instance or static*.
+    /// Whether this declaration adds a member to a type. This includes
+    /// both instance and static extensions and excludes ordinary `let` bindings.
     pub is_member: bool,
-    /// For an augmentation, how many type parameters its target type has —
-    /// see [`Augmentation::Certain`]. `None` for a plain module `let`.
+    /// The number of type parameters on the type being extended.
+    /// `None` for ordinary module bindings or when the reader cannot
+    /// determine the count in IL, for example because a unit of measure
+    /// was erased.
     pub target_typars: Option<usize>,
-    /// The raw `ValFlags.IsExtensionMember` bit. The *surface* extension flag
-    /// FCS reports is gated on `IsInstanceMember`
-    /// ([`is_instance`](Self::is_instance) here): a static augmentation
-    /// carries this bit but is never surfaced as an extension (see
-    /// `val_facts`).
+    /// The compiler's `IsExtensionMember` flag. A static extension can
+    /// also set this flag. Check [`Self::is_instance`] as well when looking
+    /// for instance extensions.
     pub is_extension: bool,
-    /// Whether the val's `ValReprInfo.typar_repr` has a [`TyparKind::Type`]
-    /// typar — i.e. whether fsc compiles it to a *generic IL method* (which
-    /// FCS reads from the pickle rather than IL; exactly why the cutover
-    /// wants this index). Measure-kinded typars are erased from IL and do
-    /// not count: `LanguagePrimitives.FloatWithMeasure` is generic over a
-    /// measure in F# but its MethodDef has zero generic parameters.
+    /// Whether the signature lists a type parameter that survives in IL.
+    /// For example, `FloatWithMeasure` is generic only over a unit of
+    /// measure, so its IL method has no generic parameters.
     pub is_generic: bool,
-    /// Whether the val is a `[<Literal>]` (has a pickled constant value): fsc
-    /// emits a static literal *field* with no accessor MethodDef, so there is
-    /// no method (nor property getter) to cross-reference at all.
+    /// Whether the signature supplies a literal value. The compiler emits
+    /// a static field for a `[<Literal>]` binding.
     pub is_literal: bool,
-    /// Whether the val's pickled `TAccess` is unrestricted (an empty
-    /// path list = `taccessPublic`). A `.fsi`-gated assembly can hold a
-    /// *private* IL method sharing an exported val's compiled name and
-    /// arity (the exported val is in the pickle; the hidden helper is not),
-    /// so the cross-reference prefers a member of the matching IL
-    /// accessibility class before falling back on name/shape/arity alone.
+    /// Whether the F# signature grants public access to this binding.
     pub is_public: bool,
-    /// Where the val is defined in source — FCS's `Val.DefinitionRange`,
-    /// resolved from the pickled `(val_range, DefinitionRange)` pair
-    /// (`p_ValData` / `p_ranges`): the *second* component when present (the
-    /// implementation range, which for an `.fsi`-constrained assembly names
-    /// the `.fs` file), else the first. `None` when the val pickles no range
-    /// (no `ValReprInfo`).
+    /// Where the binding is defined. If a `.fsi` file declares a binding
+    /// implemented in a `.fs` file, this points to the implementation.
+    /// `None` means the reader could not find a source location.
     pub definition_range: Option<FsharpSourceRange>,
-    /// The documentation-comment ID fsc recorded for the val (`p_ValData`'s
-    /// `XmlDocSig`) — the key it wrote into the doc XML. `None` for an
-    /// undocumented val, or one compiled without a doc file, both of which
-    /// pickle an empty string.
+    /// The key for this binding in the assembly's XML documentation file,
+    /// or `None` if the compiler recorded no key.
     pub xml_doc_sig: Option<String>,
-    /// How many of the val's type parameters are units of measure: IL erases
-    /// them, but the doc key's generic arity counts them.
+    /// Number of unit-of-measure parameters. The compiler counts these
+    /// in XML documentation keys even though it erases them from IL.
     pub measure_typars: usize,
-    /// One [`FSharpConstraints`] reading per type parameter of the val's F#
-    /// type, in the order its quantifier binds them — the order fsc emits the
-    /// IL method's generic parameters in. `None` when the positions cannot be
-    /// trusted to correspond: a type parameter that is a unit of measure (IL
-    /// erases it, so the pickled list is longer than the IL one), or one whose
-    /// index does not resolve.
+    /// Constraints in F# type parameter order. This is `None` if the
+    /// reader cannot match parameters to IL positions or determine
+    /// whether the type uses units of measure.
     pub typar_constraints: Option<Vec<FSharpConstraints>>,
-    /// What the val says about a use of its method beyond the IL: whether its
-    /// F# type mentions a unit of measure, and the attributes F# checks at a
-    /// use. [`crate::ValFacts::Unknowable`] when a type parameter's index does
-    /// not resolve or an attribute's class cannot be named.
+    /// Units of measure and attributes that affect how F# code can use
+    /// this binding. [`crate::ValFacts::Unknowable`] means the reader could
+    /// not establish those details from the signature.
     pub val_facts: crate::model::ValFacts,
 }
 
 impl ModuleMemberVal {
-    /// The IL name FCS emits for this val: the explicit `[<CompiledName>]`
-    /// when present, else the logical name. For a function or member
-    /// ([`arg_group_count`](Self::arg_group_count) ≥ 1) this is the MethodDef
-    /// name; for a value binding it is the static *property* name (whose
-    /// getter MethodDef is `get_<il_name>`) or, for a literal, the field
-    /// name.
+    /// Return the compiled name, falling back to the logical F# name.
+    ///
+    /// For a function this is the method name. For a value this is the
+    /// property or literal field name. For example, if the property is
+    /// `Answer`, this returns `Answer` and its getter is `get_Answer`.
     pub fn il_name(&self) -> &str {
         self.compiled_name.as_deref().unwrap_or(&self.logical_name)
     }
 }
 
-/// Build the module member-val index from the host CCU's signature pickle:
-/// one [`ModuleMemberTarget`] per non-namespace entity, in pickle-tree
-/// pre-order.
+/// Collect module bindings and extension members from one F# signature.
 ///
-/// Read-only — nothing is applied to an ECMA tree here. Same single-CCU
-/// restriction as the overlays (`apply_entity_overlay` et al.): the
-/// pickle describes only its own modules, so on a multi-CCU `--standalone`
-/// image the index is silently partial and the caller must not treat a
-/// missing module as "has no members".
+/// The result follows declaration order, with parents before their children.
+/// It includes types as well as modules, so an entry can have an empty
+/// [`ModuleMemberTarget::vals`] list.
+///
+/// A standalone assembly can include code from several compilation units.
+/// The result covers only the supplied unit. If a module is missing, its
+/// members may be described by a different signature.
+///
+/// Returns an error if the declarations form a cycle or the reader
+/// cannot resolve a required reference.
 pub fn collect_module_member_targets(
     pickled: &PickledCcu,
 ) -> Result<Vec<ModuleMemberTarget>, ImportError> {
@@ -1268,21 +1100,8 @@ pub fn collect_module_member_targets(
     Ok(targets)
 }
 
-/// Project a module's val list to [`ModuleMemberVal`]s, preserving order.
-/// Unlike PR1's retired per-name overlay collectors this keeps the
-/// no-compiled-name and generic vals they skipped for IL-matching reasons —
-/// precisely the members only the pickle can supply, which the member-list
-/// cutover exists to include.
-///
-/// What it *excludes* is the vals that do not compile to the module's own
-/// TypeDef: a `member_info`-carrying val without the `IsExtensionMember` bit
-/// is an *intrinsic* member of a type declared in this module (FCS stores
-/// those in the enclosing module's val list — the nested `StructBox`'s
-/// `.ctor`/`get_Value` sit in `RuntimeHelpers`' vals on real FSharp.Core),
-/// emitted onto that type's TypeDef, whose member projection stays IL-driven
-/// (plan §2). An augmentation *with* the bit — instance (`Counter.Tripled`)
-/// or static (`Counter.Make.Static`) — compiles to a mangled static on the
-/// module class and is kept.
+/// Collect the bindings and extensions that compile onto the module
+/// class, preserving declaration order.
 fn module_member_vals(
     pickled: &PickledCcu,
     val_indices: &[u32],
@@ -1291,6 +1110,10 @@ fn module_member_vals(
     for &vi in val_indices {
         let v = pickled.tables.vals.get(vi)?;
         let is_extension = (v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER) != 0;
+        // The compiler lists nested types' members alongside module
+        // bindings. For example, RuntimeHelpers includes the constructor
+        // of its nested StructBox type. Only extensions compile onto the
+        // module class alongside the bindings.
         if v.member_info.is_some() && !is_extension {
             continue;
         }
@@ -2244,34 +2067,12 @@ pub(crate) fn apply_module_member_projection(
     Ok(())
 }
 
-/// Merge the F# signature pickle's measure-type information onto the
-/// ECMA-derived entity tree. Mutates `entities` in place; returns
-/// `Ok(())` when the merge completes (with or without measure
-/// upgrades) or [`ImportError::FsharpPickleMergeMismatch`] on a
-/// disagreement between the two sources.
+/// Mark classes that represent F# units of measure. Leave ambiguous
+/// matches and classes omitted from the projection alone.
 ///
-/// ## Filtering: `typar_kind == Measure` is necessary but not sufficient
-///
-/// FSharp.Core declares many measure entities that have no ECMA TypeDef row
-/// backing them — most notably the `[<MeasureAnnotatedAbbreviation>] type
-/// float<[<Measure>] 'Measure> = float` family in `prim-types.fs`, where the
-/// F# compiler treats the abbreviation as a measure-annotated retargeting of
-/// an existing IL type and emits no new metadata. Walking purely by
-/// `typar_kind` and demanding a matching ECMA row would have us reject
-/// FSharp.Core itself. The repr filter narrows the set to just the form
-/// `[<Measure>] type m` (no body) that fsc compiles to an `extends
-/// System.Object` TypeDef with the
-/// `[CompilationMappingAttribute(SourceConstructFlags.Measure)]` marker —
-/// that's the only shape with a merge target.
-///
-/// ## Which disagreements are fatal
-///
-/// The row is the one [`PickleJoin`] certifies as the measure's own. A measure
-/// with **no row at all** in the image ([`JoinVerdict::NoRow`]), or whose own
-/// row is not a class, is a disagreement between two successfully read sources
-/// and fails the parse (D6.5). A measure whose row the join cannot attribute —
-/// another row or another pickled entity at its path — or whose row the
-/// projector dropped is not a disagreement but an absence, and is left alone.
+/// Return [`ImportError::FsharpPickleMergeMismatch`] if a measure that
+/// needs a CLR class has no metadata row, or if its row describes a
+/// different kind of type.
 pub(crate) fn merge_measure_entities(
     entities: &mut [Entity],
     pickled: &PickledCcu,
@@ -2336,36 +2137,9 @@ pub(crate) fn merge_measure_entities(
     Ok(())
 }
 
-/// Apply the measure overlay to the ECMA tree, given a successfully decoded
-/// host CCU's F# signature pickle.
-///
-/// This separates two error situations that the wider phase-6 design
-/// treats very differently:
-///
-/// 1. **Decode failed**. The phase-6 unpickler is still incomplete — it
-///    hard-errors on F# pickle shapes it cannot yet decode, most notably
-///    non-`Const` attribute-argument expressions
-///    (`[<SomeAttr(typeof<Foo>)>]`, enum-OR flags, …). That is a gap in
-///    *us*, not a defect in the assembly. The ECMA tree the caller
-///    already built is independently valid, and an incomplete *F# overlay*
-///    decoder must not be able to destroy the *base* ECMA projection that
-///    callers who never consult measure-kind still rely on. Decode
-///    failures are therefore handled by the assembly projector: it records
-///    a skipped F# overlay and leaves the ECMA tree unchanged. They do not
-///    reach this merge helper.
-///
-/// 2. **Decode succeeded but disagrees** ([`merge_measure_entities`] returns
-///    [`ImportError::FsharpPickleMergeMismatch`]). Two successfully-read
-///    sources contradict each other — a measure named in the pickle has
-///    no ECMA TypeDef, or the wrong kind. Per D6.5 this is a hard error,
-///    propagated to fail the parse.
-///
-/// The correctness envelope, stated plainly: *measure enrichment is
-/// applied only when the caller supplies a fully decoded host signature
-/// pickle; a fully decoded pickle that disagrees with the ECMA tree is
-/// fatal; a pickle the in-progress unpickler cannot decode is a recorded
-/// skipped-overlay state owned by the caller, yielding the un-enriched base
-/// tree.*
+/// Apply unit declarations from the host assembly's decoded signature.
+/// The caller handles missing or unreadable signatures separately. A
+/// disagreement between a decoded signature and the metadata is an error.
 pub(crate) fn apply_measure_overlay(
     entities: &mut [Entity],
     pickled: &PickledCcu,

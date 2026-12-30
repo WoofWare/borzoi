@@ -1,15 +1,9 @@
-//! The ECMA-335 metadata-table layout engine.
+//! Finds rows and columns in the `#~` metadata stream.
 //!
-//! Stage 1 ([`super::metadata`]) located the `#~` table stream and read the
-//! per-table row counts, but left the rows themselves opaque. This module
-//! turns those row counts plus the heap-index widths into a *layout*: the byte
-//! stride of every table's row and the offset of each table within the stream,
-//! so an arbitrary `(table, row, column)` can be addressed and read.
-//!
-//! It is pure and total: every column width is computed from the row counts and
-//! the `HeapSizes` byte per ECMA-335 II.24.2.6, and every row/column read is
-//! bounds-checked against the stream, mapping shortfall to [`Error`]. No table
-//! row is interpreted here — that is each consuming stage's job.
+//! The size of an index depends on how many rows or heap entries it can
+//! refer to. [`Tables::new`] uses the row counts and `HeapSizes` flags
+//! from [`super::metadata`] to work out where each table starts and how
+//! many bytes each row occupies (ECMA-335 II.24.2.6).
 
 use super::Error;
 use super::metadata::MetadataFile;
@@ -338,18 +332,9 @@ pub(crate) struct Tables<'a> {
 }
 
 impl<'a> Tables<'a> {
-    /// Compute the table layout for a parsed [`MetadataFile`].
-    ///
-    /// Refuses (`UnsupportedTableStream`) an image that marks an undefined table
-    /// index (`0x2D..0x3F`) present: its row stride is unknown, so every later
-    /// table's offset would be wrong — better to fail loudly than mis-locate.
-    ///
-    /// Refuses (`TableIndexOutOfRange`) a layout whose declared rows overrun the
-    /// `#~` table region: a malformed stream can claim a huge row count its
-    /// bytes can't back, and accepting it would let consumers trust that count
-    /// (e.g. `Vec::with_capacity`) before any per-row bounds check fires. The
-    /// bound also caps every `row_count` at `tables.len() / 2` (the minimum
-    /// stride is one 2-byte column), so the count is always allocation-safe.
+    /// Locate the tables in a parsed [`MetadataFile`]. Return an error if
+    /// a populated table has an unknown layout or if the declared rows
+    /// would run past the end of the `#~` stream.
     pub(crate) fn new(md: &'a MetadataFile<'a>) -> Result<Tables<'a>, Error> {
         let widths = Widths {
             str: if md.heap_sizes.wide_strings { 4 } else { 2 },
@@ -362,6 +347,7 @@ impl<'a> Tables<'a> {
             if md.rows[t] == 0 {
                 continue;
             }
+            // Without a row size for this table, we cannot locate the next.
             let cols = schema(t).ok_or(Error::UnsupportedTableStream)?;
             *s = cols.iter().map(|c| c.width(&widths, &md.rows)).sum();
         }
@@ -380,9 +366,8 @@ impl<'a> Tables<'a> {
                 .ok_or(Error::TableIndexOutOfRange)?;
         }
 
-        // The declared rows must fit the `#~` table region; an inflated count
-        // whose bytes aren't present is a structural inconsistency, refused
-        // rather than trusted (and later over-allocated against).
+        // A caller may allocate space for every row before reading the
+        // first one. Check the count here, before that allocation.
         if running > md.tables.len() {
             return Err(Error::TableIndexOutOfRange);
         }

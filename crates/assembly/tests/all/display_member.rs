@@ -1,6 +1,5 @@
-//! Tests for the F# member-signature pretty-printer
-//! ([`borzoi_assembly::format_member`]). A curated pin table: each case
-//! builds a `Member` + owning `Entity` and asserts the exact signature line.
+//! Checks the exact F# signature that [`borzoi_assembly::format_member`] prints
+//! for each example member and its declaring type or module.
 
 use borzoi_assembly::{
     Access, AssemblyIdentity, Augmentation, ConstantValue, Entity, EntityKind, Event,

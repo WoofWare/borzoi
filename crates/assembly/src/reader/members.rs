@@ -1,29 +1,13 @@
-//! Stage 5: the member table walk.
+//! Collects each type's methods, fields, properties and events.
 //!
-//! [`read_members`] walks the `MethodDef`/`Field`/`Param`/`Property`/
-//! `PropertyMap`/`Event`/`EventMap`/`MethodSemantics`/`Constant` tables and
-//! produces, per `TypeDef`, the owned [`Method`]/[`Field`]/[`Property`]/
-//! [`Event`] lists — including the `Param` metadata (names, `in`/`out`,
-//! optional/default) and the per-position custom attributes (parameter, return,
-//! and `GenericParam` rows) consumers later classify.
+//! [`read_members`] matches parameter names, flags, defaults and attributes
+//! to the corresponding positions in each method signature. It records
+//! unreadable signatures and unsupported visibility on the affected member.
+//! For a property or event, it also records accessors marked `Other`.
 //!
-//! Two cross-cutting pieces live here too, because members are their largest
-//! consumer:
-//! - [`CustomAttributeIndex`] walks the `CustomAttribute` table once and groups
-//!   every attribute by its parent `(table, rid)`, resolving each constructor
-//!   handle a single time. Every position (type, method, field, parameter,
-//!   property, event, generic parameter) then pulls its own attributes from it.
-//! - [`read_generic_params`] reads *both* the type- and method-owned
-//!   `GenericParam` rows (with their attributes), so the type stage and the
-//!   member stage share one walk.
-//!
-//! It is total over structurally-valid metadata within the parse's copy budget
-//! ([`Error::CopyBudgetExceeded`] refuses past it): per-item signature
-//! failures are stored as `Result<_, SigError>`, and the two member-level shapes the model
-//! cannot express — `CompilerControlled` visibility (stored as a per-member
-//! [`AccessDefect`]) and `Other`-semantics accessors (recorded on
-//! [`Property::other_accessors`] / [`Event::other_accessors`]) — are likewise
-//! stored in the data, so one unrepresentable member never aborts the assembly.
+//! A custom attribute can belong to a type, a method or even a return value.
+//! [`CustomAttributeIndex`] groups attributes by the row they belong to.
+//! [`read_generic_params`] collects generic parameters for types and methods.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -293,9 +277,8 @@ fn resolve_member_ref_parent(tables: &Tables, coded: u32) -> Result<MemberRefPar
 pub(super) struct GenericParams {
     /// Type-owned parameters, indexed by `TypeDefId` (length = `TypeDef` rows).
     pub(super) type_gps: Vec<Vec<GenericParam>>,
-    /// Method-owned parameters, indexed by `MethodDef` RID − 1 (length =
-    /// `MethodDef` rows), so the member stage takes a method's parameters by
-    /// position.
+    /// Generic parameters for each method, indexed by its `MethodDef` row
+    /// number minus one.
     pub(super) method_gps: Vec<Vec<GenericParam>>,
 }
 
