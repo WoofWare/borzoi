@@ -24,6 +24,7 @@ mod condition_properties;
 mod deep_nesting;
 mod define_list_generative_diff;
 mod definitions_diff;
+mod doggerel_step_diff;
 mod element_contents_diff;
 mod escaping_diff;
 mod fsc_args_oracle_calibration;

@@ -76,6 +76,10 @@ for path in crates/generator/src/wire.rs crates/generator/command/src/disk.rs \
   assert_eq "$path beside a parser change" "$(expect generator cst)" \
     "$(classify "$path"$'\ncrates/cst/src/parser/mod.rs')"
 done
+for path in crates/generator/command/msbuild/WoofWare.Doggerel.targets \
+            crates/generator/package/WoofWare.Doggerel.csproj; do
+  assert_eq "$path routes to msbuild too" "$(expect generator msbuild)" "$(classify "$path")"
+done
 assert_eq "a generator test beside a workspace change" "$(expect generator workspace)" \
   "$(classify $'Cargo.lock\ncrates/cst/tests/all/generator/run.rs')"
 assert_eq "a generator change beside an oracle change" "$(expect generator fcs)" \
