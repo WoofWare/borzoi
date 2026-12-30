@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use borzoi_print::doc::DocError;
 use borzoi_print::names::{
     Ident, IdentError, LongIdent, OperatorError, PrefixOperatorError, TyparName, TyparNameError,
     ValueName,
@@ -57,7 +58,7 @@ fn expr(expr: &str, at: &str, why: Refusal) -> Row {
 /// A type definition alone in a file.
 fn type_defn(typars: &str, repr: &str, at: &str, why: Refusal) -> Row {
     decls(
-        &format!("(Types [{{[] - \"T\" [{typars}] {repr}}}])"),
+        &format!("(Types [{{- [] - \"T\" [{typars}] {repr}}}])"),
         &format!("[0].Types.defs[0]{at}"),
         why,
     )
@@ -65,12 +66,12 @@ fn type_defn(typars: &str, repr: &str, at: &str, why: Refusal) -> Row {
 
 /// `[<C arg>] let x = null`, with `head` for `x`.
 fn marked(arg: &str, head: &str) -> String {
-    format!("(Let (NonRec {{[{{[\"C\"] (Value {arg})}}] false {head} Null}}))")
+    format!("(Let (NonRec {{- [{{[\"C\"] (Value {arg})}}] false {head} Null}}))")
 }
 
 /// `let name = null`.
 fn let_name(name: &str) -> String {
-    format!("(Let (NonRec {{[] false (Name false - (Ident \"{name}\")) Null}}))")
+    format!("(Let (NonRec {{- [] false (Name false - (Ident \"{name}\")) Null}}))")
 }
 
 /// A type of one slot, `[<C "renamed">] type name`, or without the attribute.
@@ -78,7 +79,9 @@ fn slots(name: &str, renamed: Option<&str>) -> String {
     let attributes = renamed.map_or(String::new(), |r| {
         format!("{{[\"C\"] (Value (Const (String \"{r}\")))}}")
     });
-    format!("(Types [{{[{attributes}] - \"{name}\" [] (Slots [{{[] \"M\" [] (Name [\"t\"])}}])}}])")
+    format!(
+        "(Types [{{- [{attributes}] - \"{name}\" [] (Slots [{{- [] \"M\" [] (Name [\"t\"])}}])}}])"
+    )
 }
 
 /// The declarations' refusals.
@@ -87,7 +90,7 @@ fn declarations() -> Vec<Row> {
     let string = |s: &str| format!("(Const (String \"{s}\"))");
     let name = |n: &str| format!("(Name false - (Ident \"{n}\"))");
     let of = Refusal::Declaration;
-    let field = "{[] false \"x\" (Name [\"t\"])}";
+    let field = "{- [] false \"x\" (Name [\"t\"])}";
     let two = |a: String, b: String| format!("{a} {b}");
     let globals = |a: &str, b: &str| {
         format!("(Namespaces [{{Global (NonRec [{a}])}} {{Global (NonRec [{b}])}}])")
@@ -102,9 +105,9 @@ fn declarations() -> Vec<Row> {
     // one slot of these parameters.
     let implements = |args: [&str; 2]| {
         let [a, b] = args.map(|args| format!("(Interface {{{{[\"I\"] [{args}]}} []}})"));
-        format!("(Union [{{\"A\" []}}] [{a} {b}])")
+        format!("(Union [{{- \"A\" []}}] [{a} {b}])")
     };
-    let slot = |params: &str| format!("(Slots [{{[] \"M\" [{params}] (Name [\"t\"])}}])");
+    let slot = |params: &str| format!("(Slots [{{- [] \"M\" [{params}] (Name [\"t\"])}}])");
     let param = |label: &str| format!("{{{label} (Name [\"t\"])}}");
     let (required, optional) = ("+{[] false \"x\"}", "+{[] true \"x\"}");
     let interface = LongIdent::single(id("I"));
@@ -140,7 +143,7 @@ fn declarations() -> Vec<Row> {
             of(OptionalInCurried(id("x"))),
         ),
         decls(
-            "(Extension {[\"T\"] [\"a\" \"a\"] [(Static {[] \"M\" [] - Null})]})",
+            "(Extension {[\"T\"] [\"a\" \"a\"] [(Static {- [] \"M\" [] - Null})]})",
             "[0].Extension.extension",
             of(DuplicateTypar(
                 TyparName::new("a").expect("a type variable"),
@@ -177,36 +180,36 @@ fn declarations() -> Vec<Row> {
         ),
         type_defn(
             "",
-            "(Union [{\"A\" []} {\"A\" []}] [])",
+            "(Union [{- \"A\" []} {- \"A\" []}] [])",
             "",
             of(DuplicateCase(id("A"))),
         ),
         type_defn(
             "",
-            "(Union [{\"op_Nil\" []} {\"Empty\" []}] [])",
+            "(Union [{- \"op_Nil\" []} {- \"Empty\" []}] [])",
             "",
             of(DuplicateTester("IsEmpty".to_owned())),
         ),
         type_defn(
             "",
-            "(Union [{\"A\" []} {\"IsA\" []}] [])",
+            "(Union [{- \"A\" []} {- \"IsA\" []}] [])",
             "",
             of(CaseNamedAsTester(id("IsA"))),
         ),
         type_defn(
             "",
-            "(Union [{\"Tags\" []}] [])",
+            "(Union [{- \"Tags\" []}] [])",
             ".repr.Union.cases[0]",
             of(CaseNamedTags),
         ),
         type_defn(
             "",
-            "(Union [{\"A\" [{- (Name [\"t\"])} {+\"Item1\" (Name [\"t\"])}]}] [])",
+            "(Union [{- \"A\" [{- (Name [\"t\"])} {+\"Item1\" (Name [\"t\"])}]}] [])",
             ".repr.Union.cases[0]",
             of(FieldNamedAsGenerated(id("Item1"))),
         ),
         decls(
-            "(Exception {\"E\" [{- (Var \"a\")}]})",
+            "(Exception {- \"E\" [{- (Var \"a\")}]})",
             "[0].Exception.defn",
             of(UndeclaredTypar(
                 TyparName::new("a").expect("a type variable"),
@@ -301,13 +304,30 @@ fn patterns() -> Vec<Row> {
             ),
             type_defn(
                 "",
-                &format!("(Union [{{\"A\" []}}] [(Member (Static {{[] \"M\" [(Args [{pat}])] - Null}}))])"),
+                &format!("(Union [{{- \"A\" []}}] [(Member (Static {{- [] \"M\" [(Args [{pat}])] - Null}}))])"),
                 ".repr.Union.members[0].Member.member.Static.member.params",
                 why,
             ),
         ]);
     }
     rows
+}
+
+/// The doc comments' refusals.
+fn docs() -> Vec<Row> {
+    let row = |doc: &str, at: &str, why| {
+        decls(
+            &format!("(Exception {{+({doc}) \"E\" []}})"),
+            &format!("[0].Exception.defn.doc.{at}"),
+            Refusal::Doc(why),
+        )
+    };
+    vec![
+        row("Text \" \"", "Text.text", DocError::Blank),
+        row("Xml \"<\r\"", "Xml.xml", DocError::Character('\r')),
+        row("Text \"<a/>\"", "Text.text", DocError::ReadAsXml),
+        row("Xml \"a\"", "Xml.xml", DocError::ReadAsText),
+    ]
 }
 
 /// The names' refusals.
@@ -379,23 +399,23 @@ fn names() -> Vec<Row> {
 fn unexplained() -> Vec<Row> {
     use Constructor::*;
     let of = Refusal::Unexplained;
-    let inline = "(NonRec {[] true (Name false - (Ident \"x\")) Null})";
-    let private = "(NonRec {[] false (Name false +Private (Ident \"x\")) Null})";
+    let inline = "(NonRec {- [] true (Name false - (Ident \"x\")) Null})";
+    let private = "(NonRec {- [] false (Name false +Private (Ident \"x\")) Null})";
     let function = |pat: &str| format!("(Function [{{{pat} - Null}}])");
     vec![
         decls(
-            "(Types [{[] - \"A.B\" [] (Abbrev Anon)}])",
+            "(Types [{- [] - \"A.B\" [] (Abbrev Anon)}])",
             "[0].Types.defs[0].name",
             of(EntityName),
         ),
         type_defn(
             "",
-            "(Union [{\"a\" []}] [])",
+            "(Union [{- \"a\" []}] [])",
             ".repr.Union.cases[0].name",
             of(UnionCaseName),
         ),
         decls(
-            "(Exception {\"e\" []})",
+            "(Exception {- \"e\" []})",
             "[0].Exception.defn.name",
             of(ExceptionName),
         ),
@@ -427,7 +447,7 @@ fn unexplained() -> Vec<Row> {
         ),
         Row {
             language: "Preview",
-            file: "(NamedModule [] - [\"A\"] (Rec [(Expr Null) (Open [\"x\"])]))".to_owned(),
+            file: "(NamedModule - [] - [\"A\"] (Rec [(Expr Null) (Open [\"x\"])]))".to_owned(),
             at: "NamedModule.body.Rec.decls".to_owned(),
             why: of(RecDecls),
         },
@@ -518,7 +538,7 @@ fn gates() -> Vec<Row> {
             language: "V4_6",
             ..type_defn(
                 "",
-                "(Union [{\"A\" []}] [(Member (Instance {Underscore {[] \"M\" [] - Null}}))])",
+                "(Union [{- \"A\" []}] [(Member (Instance {Underscore {- [] \"M\" [] - Null}}))])",
                 ".repr.Union.members[0].Member.member.Instance.member.self_id",
                 Refusal::Unavailable(LanguageFeature::SingleUnderscorePattern),
             )
@@ -551,10 +571,17 @@ fn gates() -> Vec<Row> {
 }
 
 fn rows() -> Vec<Row> {
-    [declarations(), patterns(), names(), unexplained(), gates()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        declarations(),
+        patterns(),
+        docs(),
+        names(),
+        unexplained(),
+        gates(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// `reasons!` names every variant of each refusal once, in a match the compiler
@@ -589,6 +616,7 @@ reasons! {
     }
     pat: PatRefusal { BoundTwice, SidesBindDifferently }
     ident: IdentError { Empty, Wildcard, Unspellable(_), CompilerGenerated, OperatorLike }
+    doc: DocError { Blank, Character(_), ReadAsXml, ReadAsText }
     typar: TyparNameError { NotPlain, Keyword }
     operator: OperatorError { Empty, NotOperatorChar(_), Reserved, InvalidPrefix }
     prefix: PrefixOperatorError { Unnamed, AddressOf, NotAnOperator(_), NotPrefix }
@@ -609,6 +637,7 @@ fn name(why: &Refusal) -> String {
         Refusal::Declaration(why) => decl::name(why),
         Refusal::Pattern(why) => pat::name(why),
         Refusal::Ident(why) => ident::name(why),
+        Refusal::Doc(why) => doc::name(why),
         Refusal::Typar(why) => typar::name(why),
         Refusal::Operator(why) => operator::name(why),
         Refusal::PrefixOperator(why) => prefix::name(why),

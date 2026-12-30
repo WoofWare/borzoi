@@ -154,6 +154,7 @@ pub(super) fn module<V: Version>(
     value: &str,
 ) -> ModuleDecl<V> {
     ModuleDecl::NestedModule(NestedModule {
+        doc: None,
         attributes,
         access: None,
         name: entity(name),

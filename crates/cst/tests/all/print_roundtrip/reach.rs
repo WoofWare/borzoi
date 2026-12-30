@@ -1022,6 +1022,7 @@ fn module_let<V: Version>() -> ModuleDecl<V> {
 /// `module name = body`.
 fn module<V: Version>(name: &str, body: ModuleBody<V>) -> ModuleDecl<V> {
     ModuleDecl::NestedModule(NestedModule {
+        doc: None,
         attributes: Vec::new(),
         access: None,
         name: EntityName::new(ident(name)).expect("an entity's name"),

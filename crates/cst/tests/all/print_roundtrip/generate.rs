@@ -1041,6 +1041,7 @@ fn member_defn<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Member
         expr,
     )
         .prop_map(|(attributes, name, params, return_type, body)| MemberDefn {
+            doc: None,
             attributes,
             name,
             params,
@@ -1093,6 +1094,7 @@ fn slot_params<V: Version>() -> BoxedStrategy<SlotParams<V>> {
 fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
     (attributes(expr()), ident(), slot_params(), ty())
         .prop_map(|(attributes, name, params, ty)| AbstractSlot {
+            doc: None,
             attributes,
             name,
             params,
@@ -1108,6 +1110,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
             prop::collection::vec(
                 (attributes(expr()), any::<bool>(), ident(), ty()).prop_map(
                     |(attributes, is_mutable, name, ty)| RecordField {
+                        doc: None,
                         attributes,
                         is_mutable,
                         name,
@@ -1174,6 +1177,7 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
         )
             .prop_map(|(attributes, access, name, body)| {
                 ModuleDecl::NestedModule(NestedModule {
+                    doc: None,
                     attributes,
                     access,
                     name,
@@ -1205,6 +1209,7 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
         )
             .prop_map(|(attributes, access, name, body)| {
                 ImplFile::NamedModule(NamedModule {
+                    doc: None,
                     attributes,
                     access,
                     name,

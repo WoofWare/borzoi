@@ -233,6 +233,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                 TypeRepr::Record {
                     fields: Vec1::new(
                         RecordField {
+                            doc: None,
                             attributes: Vec::new(),
                             is_mutable: false,
                             name: id.clone(),
@@ -288,6 +289,7 @@ fn name_positions(id: &Ident) -> ImplFile {
         .enumerate()
         .map(|(i, d)| {
             ModuleDecl::NestedModule(NestedModule {
+                doc: None,
                 attributes: Vec::new(),
                 access: None,
                 name: EntityName::new(Ident::new(&format!("M{i}")).expect("an identifier"))
@@ -297,11 +299,13 @@ fn name_positions(id: &Ident) -> ImplFile {
         })
         .collect();
     ImplFile::NamedModule(NamedModule {
+        doc: None,
         attributes: Vec::new(),
         access: None,
         name: EntityPath(Vec1::new(entity.clone(), vec![entity.clone()])),
         body: ModuleBody::NonRec(super::one_list(vec![ModuleDecl::NestedModule(
             NestedModule {
+                doc: None,
                 attributes: Vec::new(),
                 access: None,
                 name: entity,
@@ -324,6 +328,7 @@ fn member_positions(id: &Ident) -> ImplFile {
     };
     let members = |params: MemberParams<_>| {
         let member = MemberDefn {
+            doc: None,
             attributes: Vec::new(),
             name: id.clone(),
             params,
@@ -357,6 +362,7 @@ fn member_positions(id: &Ident) -> ImplFile {
     let record = TypeRepr::Record {
         fields: Vec1::new(
             RecordField {
+                doc: None,
                 attributes: Vec::new(),
                 is_mutable: false,
                 name: own,
@@ -376,6 +382,7 @@ fn member_positions(id: &Ident) -> ImplFile {
     };
     let slots = TypeRepr::Slots(Vec1::new(
         AbstractSlot {
+            doc: None,
             attributes: Vec::new(),
             name: id.clone(),
             params: SlotParams::new(vec![Vec1::new(

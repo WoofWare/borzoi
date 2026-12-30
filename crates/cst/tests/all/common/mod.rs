@@ -545,6 +545,24 @@ pub fn fcs_check_currencies(source: &Path) -> String {
     file_batch_pool(Oracle::Current).request_line(&file_batch_request("check-currencies", source))
 }
 
+/// Every use of a symbol in `sources`, with the documentation that F# gives the symbol: the current
+/// oracle's `xmldoc-batch` record of a project that contains only those files. They must not change
+/// until this returns.
+pub fn fcs_xml_docs(sources: &[&Path], lang_text: &str) -> String {
+    let sources: Vec<String> = sources.iter().map(|s| s.display().to_string()).collect();
+    static P: OnceLock<BatchPool> = OnceLock::new();
+    let request = serde_json::json!({
+        "paths": sources,
+        "refs": [],
+        "defines": [],
+        "langversion": lang_text,
+        "exclusiveRefs": false,
+        "inputsMayChange": false,
+    });
+    P.get_or_init(|| BatchPool::new(Oracle::Current, "xmldoc-batch"))
+        .request_line(&request.to_string())
+}
+
 /// The `file-batch` request line for the kind `kind` of `source` at the
 /// default language version, with no reference.
 pub fn file_batch_request(kind: &str, source: &Path) -> String {
