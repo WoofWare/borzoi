@@ -19,13 +19,16 @@ before the stages below:
 
 So `#if DEBUG` and `#if NET8_0_OR_GREATER` were read as false in every SDK
 project, and the list was published as certain. The wrong branch was parsed,
-diagnosed and resolved. Stage 2 corrected `DEBUG`. `TRACE` and the framework
-names are still missing. In the project corpus the only symbol any source file
+diagnosed and resolved. Stage 2 corrected `DEBUG`, and stage 3 leaves `TRACE`
+and the framework names open. In the project corpus the only symbol any source file
 reads is `DEBUG`, in 10 files.
 
-The answer is to model the symbols. Withholding answers from the files that
-read them was considered as an interim step, and the maintainer declined it
-(2026-12-23).
+The answer is to know which names are open, and to answer for the files that
+ask about others. The maintainer chose this on 2026-12-30 over working the names
+out. A model of the SDK's targets had been written and reviewed by then (#2285):
+3,300 lines for the framework names alone, with three stages to follow. In a
+census of 324 restored projects, 34 ask an `#if` anything beyond `COMPILED`,
+nearly all of them about `DEBUG`, and two about a framework.
 
 ## Where the symbols come from
 
@@ -74,29 +77,31 @@ Behind them lie two traps, and a defect of its own:
 
 ## Design
 
-**`define_constants()` is what fsc is handed, or it declines.** It is the
-evaluated list, then what the targets and the `Fsc` task do to it. Every
-reader already takes the one verdict formed in `workspace::served_evaluation`:
-the single-file path (`Workspace::file_symbols_for_project`) and the project
-fold (`semantic::ParseInputs::of`).
+**`define_constants()` is the evaluated list, or it declines, and
+`build_added_symbols()` says which names the list leaves open.** Every reader
+takes the one verdict formed in `workspace::served_evaluation`: the single-file
+path (`Workspace::file_symbols_for_project`) and the project fold
+(`semantic::ParseInputs::of`).
 
-**The targets are modelled as a pure function** over evaluated inputs, in a
-closed domain:
+**The names that a build adds have a closed form.** The SDK's targets write the
+target framework's identifier (`NET`, `NETCOREAPP`, `NETSTANDARD`), with or
+without a version, the target platform's likewise (`WINDOWS10_0_19041_0`), names
+that end in `_OR_GREATER`, and `CSWINRT3_0`. The `Fsc` task writes `NULLABLE`.
+With `TRACE`, whose write the walk leaves undecided, that is all. An identifier
+that the walk does not know, or that is not plain letters and digits, may give any
+name. So may a document outside the SDK that writes a property or an item which
+those targets make symbols of, and an `OtherFlags` that may define one:
+`ForeignDefinitions` records such writes. What a target writes under a computed
+name is not looked for.
 
-- It answers only where the text of the SDK's define targets is one it has been
-  graded on. That is keyed by the text, not the SDK's version, so an SDK that
-  ships the same targets needs no change.
-- It declines a target platform (`net8.0-windows`), an input the walk does not
-  trust, and a list that `_DisableDiagnosticTracing` would expand as a wildcard.
-- It declines where a target outside the SDK may change the result: one that
-  writes an input or an output of the define targets or the task, or replaces
-  one of those targets. `ParsedProject::foreign_definitions` records what is
-  needed.
+**An open name costs only the files that ask about it.** A file whose `#if`s read
+none is answered for as before. One that does gets no answer from its parse, with
+a message that says why, and the project's fold is refused: with it goes every
+cross-file answer in that project. Two of the 324 projects are in that case, and
+were read from a guessed branch before.
 
-**A decline costs only the files that ask.** Where the model declines, a file
-whose `#if`s read none of the undecided names is still answered for. Otherwise
-every `net8.0-windows` project would go from a partly wrong list to no
-cross-file answers at all.
+**Exact names, should they ever be wanted,** are better asked of MSBuild
+(`FscCommandLineArgs`), as #2279 does for C# projects, than worked out.
 
 ## Oracles
 
@@ -134,28 +139,14 @@ review found another way it differed from a real one.
      writes undoubted. `DisableDiagnosticTracing` declines, since the symbol it
      takes out may be the configuration's. This is the first change after
      which `#if DEBUG` is read correctly in an ordinary project.
-3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
-   fact where any other name's absence is, so 2a's rule goes, functions of the
-   list are exact, and the generated sweep asserts equality.
-   A symbol's escaped whitespace is kept
-   as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
-   stops accepting `DEBUG` and `TRACE`.
-4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
-   could define a symbol declines.
-5. **What the targets add.** The model above. No line of the grid is `wrong`
-   any more, and the test asserts that from then on. A generated sweep of
-   combinations joins the table under the same assertion. The cost of the
-   declines is measured on the project corpus.
-6. **End to end.** A restored project's `#if DEBUG` and `#if NET8_0_OR_GREATER`
-   are read from the branch fsc compiles, by the single-file path and by the
-   fold, and for each served framework of a multi-targeted project. The
-   corpus projects' served defines are compared with a real build's.
-   #1250 closes.
+3. **What the build adds is left open** (done). `ParsedProject::build_added_symbols`.
+   The grid's `exact` compares the names that are decided, and lists the open ones.
+4. **The list itself.** Two lines of the grid are still `wrong`, and decline: a
+   target outside the SDK that writes the list, and a symbol with an escaped
+   space at its edge, which fsc is handed with the space. No line is `wrong` any
+   more, and the test asserts that from then on. #1250 closes.
 
 ## Out of scope
 
 - **`Configuration=Debug`.** The LSP evaluates under that global, as a guess at
   the build a user means. It outranks a `Configuration` the project writes.
-- **Target platforms**, which decline. Modelling them is a later decision, for
-  which stage 5's measurement is the input.
-- **SDKs whose define targets have not been graded**, which decline.
