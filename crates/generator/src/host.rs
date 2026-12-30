@@ -12,7 +12,7 @@ use borzoi_cst::parser::{FileKind, ParseDiagnostic, ParseOptions, parse_with_opt
 use borzoi_print_wire::File;
 use borzoi_syntax_wire::WriteError;
 
-use crate::{Input, Language, Output, ReadError, Request, Stopped};
+use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
 
 /// Maximum number of calls to a generator in one [`run`]. A generator that
 /// needs several files can request them all in one call.
@@ -175,7 +175,7 @@ impl std::error::Error for Refusal {}
 /// results in [`Refusal::TooManyRounds`] before the host tries to answer it.
 pub fn run(
     mut step: impl FnMut(&[u8]) -> Result<Vec<u8>, Stopped>,
-    parameters: Vec<u8>,
+    parameters: Table,
     declared: &Declared,
 ) -> Result<File, Refusal> {
     let mut input = Input {

@@ -25,8 +25,8 @@ item of the project names.
   (`docs/generator-protocol.md`). It is a WebAssembly module with no imports, so it
   reaches no file, clock or network. Memory, instructions and rounds are bounded.
 - **The host answers requests from declared files only.** `run` in
-  `crates/generator/src/host.rs` takes the module, its parameters (bytes it does not
-  read), the declared files by the names that the generator has for them, and what each
+  `crates/generator/src/host.rs` takes the module, its parameters (which it does not
+  check), the declared files by the names that the generator has for them, and what each
   conditional compilation symbol is. A request for a file that is not declared ends the
   run, naming it.
 - **There is one kind of request:** the syntax tree of an F# file, at a language version
@@ -100,7 +100,7 @@ This much is built, and `docs/generator-manifest.md` is the format.
 | `file` | An output, by its name in `directory` |
 | `generator` | The module, by path or as part of a NuGet package (#2307) |
 | `inputs` | Every file the generator may ask for, each by the name the generator has for it |
-| `parameters` | Optional text, handed to the generator as it is |
+| `parameters` | Optional table, handed to the generator as it is (#2308) |
 
 Paths are relative to the manifest and use `/`. An unknown key is refused, and so is an
 output named twice.

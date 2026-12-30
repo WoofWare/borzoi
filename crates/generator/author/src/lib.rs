@@ -67,6 +67,7 @@
 //! ```
 
 use borzoi_generator::{Input, Language, Output, Request};
+pub use borzoi_generator::{Table, Value};
 use borzoi_print::tree::ImplFile;
 use borzoi_print::version::Version;
 use borzoi_syntax_wire::v11;
@@ -94,8 +95,9 @@ pub struct Given {
 }
 
 impl Given {
-    /// Returns the generator parameters exactly as the project supplied them.
-    pub fn parameters(&self) -> &[u8] {
+    /// Returns the parameters that the project supplied. If you don't recognise one
+    /// of the keys, return an error that names it. The host can't tell that it's wrong.
+    pub fn parameters(&self) -> &Table {
         &self.input.parameters
     }
 

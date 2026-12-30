@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
-use crate::{Input, Language, Output, Request, SCHEMA};
+use crate::{Input, Language, MAX_VALUE_DEPTH, Output, Request, SCHEMA, Table, Value};
 
 /// An error decoding an [`Input`] or [`Output`] message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,11 +31,16 @@ pub enum Malformed {
     NotUtf8,
     /// The generator asked for more input but sent an empty request list.
     NoRequests,
+    /// This key in a table doesn't come after the previous one. The keys must be in order,
+    /// without duplicates.
+    Key(String),
+    /// A value is inside more than [`MAX_VALUE_DEPTH`] lists and tables.
+    TooDeep,
     /// The host supplied more than one answer to the same request.
     AnsweredTwice(Request),
     /// The reader doesn't recognise a request, result or F# version.
     Unknown {
-        /// The protocol type (`Request`, `Result` or `Language`).
+        /// The protocol type (`Request`, `Result`, `Value` or `Language`).
         ty: &'static str,
         /// The unrecognised name as it appeared in the message.
         name: String,
@@ -53,6 +58,7 @@ impl fmt::Display for ReadError {
                 let what = match *ty {
                     "Request" => "kind of request",
                     "Result" => "kind of result",
+                    "Value" => "kind of value",
                     _ => "version of F#",
                 };
                 write!(f, "no {what} is known by the name {name:?}")
@@ -73,13 +79,23 @@ impl fmt::Display for ReadError {
                 write!(f, "invalid UTF-8 in the string before byte {}", self.offset)
             }
             Malformed::NoRequests => write!(f, "empty request list at byte {}", self.offset),
+            Malformed::Key(key) => write!(
+                f,
+                "the key {key:?} before byte {} is a duplicate or out of order",
+                self.offset
+            ),
+            Malformed::TooDeep => write!(
+                f,
+                "the value at byte {} is inside more than {MAX_VALUE_DEPTH} lists and tables",
+                self.offset
+            ),
         }
     }
 }
 
 impl std::error::Error for ReadError {}
 
-fn write_uint(mut n: usize, out: &mut Vec<u8>) {
+fn write_uint(mut n: u64, out: &mut Vec<u8>) {
     while n >= 0x80 {
         out.push((n & 0x7f) as u8 | 0x80);
         n >>= 7;
@@ -87,13 +103,67 @@ fn write_uint(mut n: usize, out: &mut Vec<u8>) {
     out.push(n as u8);
 }
 
+fn write_length(n: usize, out: &mut Vec<u8>) {
+    write_uint(n as u64, out);
+}
+
+/// Writes `2 * n` if `n` isn't negative, and otherwise `-2 * n - 1`.
+fn write_int(n: i64, out: &mut Vec<u8>) {
+    write_uint(((n << 1) ^ (n >> 63)) as u64, out);
+}
+
 fn write_bytes(bytes: &[u8], out: &mut Vec<u8>) {
-    write_uint(bytes.len(), out);
+    write_length(bytes.len(), out);
     out.extend(bytes);
 }
 
 fn write_string(text: &str, out: &mut Vec<u8>) {
     write_bytes(text.as_bytes(), out);
+}
+
+fn write_table(table: &Table, out: &mut Vec<u8>) {
+    write_length(table.len(), out);
+    for (key, value) in table {
+        write_string(key, out);
+        value.write(out);
+    }
+}
+
+impl Value {
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Value::Text(text) => {
+                write_string("text", out);
+                write_string(text, out);
+            }
+            Value::Integer(n) => {
+                write_string("integer", out);
+                write_int(*n, out);
+            }
+            Value::Boolean(value) => write_string(if *value { "true" } else { "false" }, out),
+            Value::List(items) => {
+                write_string("list", out);
+                write_length(items.len(), out);
+                items.iter().for_each(|item| item.write(out));
+            }
+            Value::Table(table) => {
+                write_string("table", out);
+                write_table(table, out);
+            }
+        }
+    }
+
+    /// Whether a message can hold this value and everything in it, if the value itself is inside
+    /// `depth` lists and tables.
+    fn fits(&self, depth: usize) -> bool {
+        let inner = |value: &Value| value.fits(depth + 1);
+        depth <= MAX_VALUE_DEPTH
+            && match self {
+                Value::Text(_) | Value::Integer(_) | Value::Boolean(_) => true,
+                Value::List(items) => items.iter().all(inner),
+                Value::Table(table) => table.values().all(inner),
+            }
+    }
 }
 
 impl Request {
@@ -110,10 +180,18 @@ impl Request {
 
 impl Input {
     /// Encodes the parameters and answers for a call to the generator.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a parameter is inside more than [`MAX_VALUE_DEPTH`] lists and tables.
     pub fn write(&self) -> Vec<u8> {
         let mut out = SCHEMA.to_le_bytes().to_vec();
-        write_bytes(&self.parameters, &mut out);
-        write_uint(self.answers.len(), &mut out);
+        assert!(
+            self.parameters.values().all(|value| value.fits(0)),
+            "a parameter is inside too many lists and tables"
+        );
+        write_table(&self.parameters, &mut out);
+        write_length(self.answers.len(), &mut out);
         for (request, answer) in &self.answers {
             request.write(&mut out);
             write_bytes(answer, &mut out);
@@ -130,7 +208,7 @@ impl Input {
     /// message, a duplicate answer or extra bytes after the message.
     pub fn read(bytes: &[u8]) -> Result<Input, ReadError> {
         read_message(bytes, |reader| {
-            let parameters = reader.bytes()?.to_vec();
+            let parameters = reader.table(0)?;
             let mut answers = BTreeMap::new();
             for _ in 0..reader.length()? {
                 let request = reader.request()?;
@@ -156,7 +234,7 @@ impl Output {
         match self {
             Output::Need(first, rest) => {
                 write_string("need", &mut out);
-                write_uint(1 + rest.len(), &mut out);
+                write_length(1 + rest.len(), &mut out);
                 first.write(&mut out);
                 rest.iter().for_each(|request| request.write(&mut out));
             }
@@ -289,6 +367,47 @@ impl<'a> Reader<'a> {
 
     fn string(&mut self) -> Read<&'a str> {
         std::str::from_utf8(self.bytes()?).map_err(|_| Malformed::NotUtf8)
+    }
+
+    /// Reads an integer that [`write_int`] wrote.
+    fn int(&mut self) -> Read<i64> {
+        let n = self.uint()?;
+        Ok((n >> 1) as i64 ^ -((n & 1) as i64))
+    }
+
+    /// Reads a table. Its values are inside `depth` lists and tables.
+    fn table(&mut self, depth: usize) -> Read<Table> {
+        let mut table = Table::new();
+        for _ in 0..self.length()? {
+            let key = self.string()?;
+            if table
+                .last_key_value()
+                .is_some_and(|(last, _)| **last >= *key)
+            {
+                return Err(Malformed::Key(key.to_owned()));
+            }
+            table.insert(key.to_owned(), self.value(depth)?);
+        }
+        Ok(table)
+    }
+
+    fn value(&mut self, depth: usize) -> Read<Value> {
+        if depth > MAX_VALUE_DEPTH {
+            return Err(Malformed::TooDeep);
+        }
+        Ok(match self.string()? {
+            "text" => Value::Text(self.string()?.to_owned()),
+            "integer" => Value::Integer(self.int()?),
+            "true" => Value::Boolean(true),
+            "false" => Value::Boolean(false),
+            "list" => {
+                let items = self.length()?;
+                let items = (0..items).map(|_| self.value(depth + 1));
+                Value::List(items.collect::<Read<_>>()?)
+            }
+            "table" => Value::Table(self.table(depth + 1)?),
+            name => return Err(unknown("Value", name)),
+        })
     }
 
     fn request(&mut self) -> Read<Request> {
