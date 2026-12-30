@@ -1,16 +1,15 @@
-//! Entries a resolver's existence probe can meet at a path besides a regular
-//! file: the shapes on which `stat` (Rust's `Path::is_file`), CLR
-//! `File.Exists`, `Directory.Exists` and hostfxr's native probe part. The
-//! differentials over the SDK resolvers' probes put one of these at a probed
-//! path and hold our answer to the real resolver's.
+//! Test how an SDK resolver handles a path that doesn't contain a regular file.
 //!
-//! Unix only: every shape but [`Odd::Dir`] is a symlink or a special file.
+//! For example, .NET's `File.Exists` can return `true` for a dangling
+//! symlink even though Rust's `Path::is_file` returns `false`. Use [`place`]
+//! to put the same entry in front of Borzoi and the reference resolver.
 
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 
-/// A non-regular entry, or a link to a regular one.
+/// A directory, symbolic link or special file to put at a path the
+/// resolver checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Odd {
     /// A symlink whose target is missing: `stat` fails, `lstat` succeeds.
@@ -31,6 +30,8 @@ pub enum Odd {
 }
 
 impl Odd {
+    /// All entries, including a named pipe. Use [`Self::OPENABLE`] if
+    /// the resolver might read the file.
     pub const ALL: &[Odd] = &[
         Odd::Dangling,
         Odd::Loop,
@@ -41,8 +42,8 @@ impl Odd {
         Odd::Fifo,
     ];
 
-    /// Every shape but [`Odd::Fifo`]: the shapes that may sit where the
-    /// real resolver opens what it finds.
+    /// Entries a resolver can try to open without waiting for a writer.
+    /// Opening the entry can still fail.
     pub const OPENABLE: &[Odd] = &[
         Odd::Dangling,
         Odd::Loop,
@@ -52,29 +53,35 @@ impl Odd {
         Odd::Socket,
     ];
 
-    /// `File.Exists` of the entry: something is there that `stat` (failing
-    /// that, `lstat`) does not call a directory.
+    /// Would .NET's `File.Exists` return `true` for this entry?
     pub fn file_exists_to_dotnet(self) -> bool {
+        // When stat fails, .NET can still see the link itself via lstat.
         !matches!(self, Odd::Dir | Odd::DirLink)
     }
 
-    /// `Directory.Exists` of the entry: `stat` calls it a directory.
+    /// Would .NET's `Directory.Exists` return `true` for this entry?
     pub fn directory_exists_to_dotnet(self) -> bool {
         matches!(self, Odd::Dir | Odd::DirLink)
     }
 
-    /// Whether a read of the entry yields its usual content.
+    /// Can the resolver read the contents passed to [`place`]?
     pub fn reads_as_file(self) -> bool {
         self == Odd::FileLink
     }
 }
 
-/// Put `odd` at `path`, replacing whatever is there. A link's target, and
-/// the file a [`Odd::FileLink`] reaches (holding `content`), are made under
-/// `aside`, a directory outside the tree being probed, so nothing they add is
-/// enumerated with it. A socket is bound under `aside` and renamed into place,
-/// since a path in `sun_path` is limited to about a hundred bytes; `aside`
-/// must be short enough for that.
+/// Replace the entry at `path` with `odd`. If `path` is a directory,
+/// this removes its contents too. Use a disposable test directory.
+///
+/// Pass absolute paths. Choose a short scratch directory `aside` outside
+/// the tree the resolver scans. Leave `aside/missing` absent. For
+/// [`Odd::FileLink`], the target file contains `content`.
+///
+/// # Panics
+///
+/// Panics if the entry can't be created. For [`Odd::Socket`], the path
+/// under `aside` must fit in a Unix socket address and the socket must
+/// be on the same filesystem as `path`.
 pub fn place(odd: Odd, path: &Path, content: &str, aside: &Path) {
     use std::os::unix::fs::symlink;
     std::fs::create_dir_all(path.parent().expect("a probed path has a parent")).unwrap();
@@ -94,6 +101,8 @@ pub fn place(odd: Odd, path: &Path, content: &str, aside: &Path) {
             symlink(&fresh, path).unwrap();
         }
         Odd::Socket => {
+            // The final path can exceed the socket address limit of
+            // about 100 bytes. Bind at a shorter path and rename it.
             let listener = std::os::unix::net::UnixListener::bind(&fresh)
                 .unwrap_or_else(|e| panic!("bind a socket at {}: {e}", fresh.display()));
             drop(listener);
@@ -118,7 +127,7 @@ fn remove(path: &Path) {
     }
 }
 
-/// A name under `aside` nothing has used yet.
+/// Generate a separate name for each call in this process.
 fn fresh_name(aside: &Path) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

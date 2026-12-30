@@ -1,42 +1,42 @@
-//! Copies of a real dotnet root whose SDK directories a test can change, for
-//! the differentials that hold an SDK pick to the .NET host and to
-//! `dotnet msbuild` (`borzoi-msbuild`'s `sdk_directory_probe_diff`).
+//! Build test .NET installations to see which SDK a build selects.
 //!
-//! A copy runs as the real root does wherever a build loads a file from it:
-//! the muxer and each SDK's two entry assemblies, `dotnet.dll` and
-//! `MSBuild.dll`, are copied (the runtime runs an app from its entry
-//! assembly's real path, so the directory MSBuild reports is the one the
-//! entry assembly lies in, in process and out), and everything else is
-//! linked. Each SDK directory's `Sdks` also holds [`SDK`], whose `Sdk.props`
-//! sets `Picked` to a name for its copy, so a build of a project that asks for
-//! it says which copy it imported ([`picked_in`] reads the same off ours).
+//! For example, give a test project the SDK `Contoso.Sdk`. Use
+//! [`lay_out_placement`] to install two SDK versions. Each supplies
+//! its own `Contoso.Sdk`, which sets the MSBuild property `Picked` to
+//! `high` or `low`. Compare the value reported by `dotnet msbuild` with
+//! [`picked_in`] for the SDK that Borzoi selected.
 //!
-//! Unix only: the layouts are links.
+//! These fixtures use Unix symbolic links. Treat the linked files as
+//! read-only because they belong to the original installation.
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use crate::odd_entry::{self, Odd};
 
-/// The SDK name every copy's `Sdks` holds.
+/// The test SDK that sets the `Picked` property.
 pub const SDK: &str = "Contoso.Sdk";
 
-/// An `Sdk.props` that sets `Picked` to `name`.
+/// Returns the contents of an `Sdk.props` file that sets `Picked` to
+/// `name`. Supply a name that is safe to insert directly into XML.
 pub fn props(name: &str) -> String {
     format!("<Project><PropertyGroup><Picked>{name}</Picked></PropertyGroup></Project>")
 }
 
-/// The `Sdk.targets` of every SDK directory written here.
+/// Contents of the empty `Sdk.targets` file used in these fixtures.
 pub const TARGETS: &str = "<Project />";
 
-/// Write a complete SDK directory at `dir` whose `Sdk.props` names `name`.
+/// Create `dir` and write both SDK files there. The generated
+/// `Sdk.props` sets `Picked` to `name`.
 pub fn complete(dir: &Path, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("Sdk.props"), props(name)).unwrap();
     std::fs::write(dir.join("Sdk.targets"), TARGETS).unwrap();
 }
 
-/// The `Picked` that `root`'s `Sdk.props` sets, or why there is none.
+/// Read the value of `Picked` from the generated `Sdk.props` in `root`.
+/// Return a diagnostic string if the file is unreadable or lacks the
+/// expected tag.
 pub fn picked_in(root: &Path) -> String {
     match std::fs::read_to_string(root.join("Sdk.props")) {
         Ok(text) => text
@@ -50,8 +50,8 @@ pub fn picked_in(root: &Path) -> String {
     }
 }
 
-/// Link everything of the dotnet root `real` but its `sdk/` and its muxer
-/// into `dir`.
+/// Create `dir` and link each entry from the .NET installation at `real`
+/// except `sdk/` and the `dotnet` executable.
 pub fn link_install(real: &Path, dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     for entry in std::fs::read_dir(real).unwrap() {
@@ -63,10 +63,13 @@ pub fn link_install(real: &Path, dir: &Path) {
     }
 }
 
-/// A copy of `real` (a dotnet root) whose SDK directories can be changed: the
-/// muxer and each SDK's entry assemblies ([`ENTRY_ASSEMBLIES`]) copied, each
-/// SDK's `Sdks` a directory of links, and everything else linked.
+/// Create a working copy of the .NET installation at `real` under `fake`.
+/// You can add or remove SDK directories without changing the original.
+/// The executable and entry assemblies are copies. Other files are links.
 pub fn copy_dotnet_root(real: &Path, fake: &Path) {
+    // The runtime resolves the entry assembly's real path to decide
+    // where to load other files. A symlink here would send the build
+    // back to the original installation.
     std::fs::create_dir_all(fake.join("sdk")).unwrap();
     std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
     link_install(real, fake);
@@ -93,18 +96,14 @@ pub fn copy_dotnet_root(real: &Path, fake: &Path) {
     }
 }
 
-/// The two assemblies a build of an SDK starts from: `dotnet.dll`, which
-/// the host runs and which runs MSBuild in its own process, and
-/// `MSBuild.dll`, which the CLI runs in a process of its own when it builds
-/// out of process. The runtime takes an app's base directory from its entry
-/// assembly's real path, so the build reads the files beside whichever runs.
+/// The two possible entry assemblies for a build. The CLI runs MSBuild
+/// in the same process as `dotnet.dll` or starts a separate process
+/// using `MSBuild.dll`.
 pub const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 
-/// Fill `dir` as an SDK version directory from the real one `real_version`:
-/// every entry linked but the entry assemblies ([`ENTRY_ASSEMBLIES`]) and
-/// `Sdks`, `MSBuild.dll` copied, and `Sdks` a directory of links that also
-/// holds a [`SDK`] whose `Sdk.props` names `label`. `dotnet.dll` is the
-/// caller's to place.
+/// Build an SDK version directory at `dir` from `real_version`. The copy
+/// contains `MSBuild.dll`, links to the other SDK files, and a test SDK
+/// that sets `Picked` to `label`. Supply `dotnet.dll` yourself.
 pub fn fill_sdk_dir(real_version: &Path, dir: &Path, label: &str) {
     std::fs::create_dir_all(dir.join("Sdks")).unwrap();
     for entry in std::fs::read_dir(real_version).unwrap() {
@@ -123,31 +122,29 @@ pub fn fill_sdk_dir(real_version: &Path, dir: &Path, label: &str) {
     complete(&dir.join("Sdks").join(SDK).join("Sdk"), label);
 }
 
-/// What a placement case puts at the selected entry's `dotnet.dll`.
+/// What to put at `dotnet.dll` in the higher SDK version's directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryDll {
     /// A regular file, a copy of the real SDK's.
     Regular,
-    /// A regular file, a hard link to a copy of the real SDK's outside the
-    /// entry.
+    /// A hard link to a copy of the DLL outside this directory.
     HardLink,
     /// An absolute link to the devshell SDK's own `dotnet.dll` of the same
     /// version, in another directory.
     SameVersionElsewhere,
     /// An absolute link to the lower SDK's `dotnet.dll` in this root.
     OtherVersion,
-    /// A relative link `../{low}/dotnet.dll`, which the kernel resolves from
-    /// the entry's physical directory: the lower SDK where the entry is no
-    /// link, nothing (so hostfxr passes the entry over) where it is.
+    /// A relative link to `../{low}/dotnet.dll`. If the higher version's
+    /// directory is itself a symlink, the lower version isn't beside its
+    /// target. The link then dangles and the host skips this SDK.
     RelativeOtherVersion,
     /// A link to a copy beside it named `dotnet-real.dll`.
     Sibling,
-    /// No regular file, in place.
+    /// Place a directory, FIFO or socket at `dotnet.dll`.
     Kind(NotRegular),
-    /// An absolute link to no regular file, in another directory.
+    /// An absolute symlink to a directory, FIFO or socket elsewhere.
     LinkTo(NotRegular),
-    /// A link to nothing, which hostfxr's `access(F_OK)` does not find, so
-    /// it passes the entry over.
+    /// A dangling symlink. The host skips this SDK.
     Dangling,
 }
 
@@ -168,8 +165,8 @@ impl EntryDll {
         EntryDll::Dangling,
     ];
 
-    /// What the `dotnet.dll` is once links are resolved, where it is a file
-    /// but no regular one: `None` for a regular file or a dangling link.
+    /// Returns the kind of special file at `dotnet.dll` after following
+    /// links. Returns `None` for a regular file or dangling symlink.
     pub fn not_regular(self) -> Option<NotRegular> {
         match self {
             EntryDll::Kind(kind) | EntryDll::LinkTo(kind) => Some(kind),
@@ -178,9 +175,8 @@ impl EntryDll {
     }
 }
 
-/// A file that is no regular file once links are resolved, of a kind
-/// hostfxr's `access(F_OK)` finds: so hostfxr selects an entry whose
-/// `dotnet.dll` is one, and the host runs no build from it (#1297).
+/// A path that exists but can't serve as an assembly. The host can
+/// select this SDK even though it can't run a build from it (#1297).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotRegular {
     Directory,
@@ -192,8 +188,8 @@ pub enum NotRegular {
 impl NotRegular {
     pub const ALL: [NotRegular; 3] = [NotRegular::Directory, NotRegular::Fifo, NotRegular::Socket];
 
-    /// Put one at `path`. A socket is bound under `aside`, as
-    /// [`odd_entry::place`] binds one.
+    /// Create the entry at `path`. For a socket, supply a separate
+    /// directory `aside` where [`odd_entry::place`] can bind it.
     pub fn place(self, path: &Path, aside: &Path) {
         let odd = match self {
             NotRegular::Directory => Odd::Dir,
@@ -204,18 +200,14 @@ impl NotRegular {
     }
 }
 
-/// What a placement case puts at the selected entry's `MSBuild.dll`, the
-/// assembly an out-of-process build starts from
-/// ([`ENTRY_ASSEMBLIES`]).
+/// What to put at `MSBuild.dll` when testing how the CLI starts MSBuild.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MsbuildDll {
-    /// A regular file, a copy of the real SDK's. With the entry itself a
-    /// link to a directory elsewhere ([`Placement::entry`]), this is the
-    /// shape of an installed SDK reached through a link, as Nix's are: the
-    /// entry's own file.
+    /// Copy the real SDK's file. If [`Placement::entry`] is set, the
+    /// directory containing the copy is reached through a symbolic link,
+    /// as in a Nix installation.
     Copy,
-    /// A regular file, a hard link to a copy of the real SDK's outside the
-    /// entry.
+    /// A hard link to a copy of the DLL outside this directory.
     HardLink,
     /// An absolute link to the lower SDK's `MSBuild.dll` in this root.
     LinkToOtherSdk,
@@ -236,10 +228,9 @@ impl MsbuildDll {
     ];
 }
 
-/// What `{DOTNET_ROOT}/sdk` is in a placement case. hostfxr lists `sdk/` at
-/// its real path and runs the frameworks of the directory above that real
-/// path, so a link out of the root moves the runtime the build runs on
-/// (#1295).
+/// Where `DOTNET_ROOT/sdk` points. The host looks for runtimes in the
+/// parent of the resolved directory. A symbolic link can therefore
+/// change which runtime runs the build (#1295).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SdkDir {
     /// A directory in the root.
@@ -254,26 +245,28 @@ impl SdkDir {
     pub const ALL: [SdkDir; 3] = [SdkDir::Own, SdkDir::IntoInstall, SdkDir::IntoBare];
 }
 
-/// Where a placement case puts a symbolic link on the way from `DOTNET_ROOT`
-/// to the selected SDK's entry assemblies: each of the root and the entry
-/// `sdk/{high}` is a link to a directory elsewhere or not, the root's `sdk/`
-/// is one of [`SdkDir`], the entry's `dotnet.dll` is one of [`EntryDll`] and
-/// its `MSBuild.dll` one of [`MsbuildDll`]. `out_of_proc` is whether the
-/// build is run with `DOTNET_CLI_RUN_MSBUILD_OUTOFPROC=1`, under which the
-/// CLI starts MSBuild from `MSBuild.dll` in a process of its own.
+/// One test layout for two SDK versions. Vary the path to the newer
+/// version and the locations of the assemblies that start the build.
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
+    /// Reach the .NET installation root through a symbolic link.
     pub root: bool,
+    /// Location of the directory containing the SDK versions.
     pub sdk: SdkDir,
+    /// Link the higher version's directory to a directory elsewhere.
     pub entry: bool,
+    /// Location and file type of `dotnet.dll` in the higher version.
     pub dll: EntryDll,
+    /// Location of `MSBuild.dll` in the higher version.
     pub msbuild: MsbuildDll,
+    /// Run MSBuild in a separate process with
+    /// `DOTNET_CLI_RUN_MSBUILD_OUTOFPROC=1`. The caller sets this variable.
     pub out_of_proc: bool,
 }
 
-/// The links above the entry assemblies: every placement of links on the
-/// way to the selected SDK and every `dotnet.dll`, with the entry's own
-/// `MSBuild.dll`, in process. A hundred and fifty-six.
+/// All 156 combinations of links to the root, the SDK directories and
+/// `dotnet.dll`. Each case uses a copy of `MSBuild.dll` and runs MSBuild
+/// in the CLI process.
 pub fn placements() -> Vec<Placement> {
     let mut out = Vec::new();
     for root in [false, true] {
@@ -295,11 +288,9 @@ pub fn placements() -> Vec<Placement> {
     out
 }
 
-/// The entry assemblies (#1654): under the root's own `sdk/`, an entry in
-/// place or linked from elsewhere, each `dotnet.dll` of the axis shared with
-/// `MSBuild.dll` (a copy, a hard link, a link to another SDK's, a link within
-/// the entry) beside a copied `MSBuild.dll`, and each [`MsbuildDll`] beside a
-/// copied `dotnet.dll`; every one in process and out. Thirty-six.
+/// The 36 layouts that vary one entry assembly at a time while keeping
+/// a regular copy of the other. Each pair runs in both process modes,
+/// with the higher SDK directory either in place or linked elsewhere.
 pub fn entry_assembly_placements() -> Vec<Placement> {
     let mut shapes: Vec<(EntryDll, MsbuildDll)> = [
         EntryDll::Regular,
@@ -335,8 +326,12 @@ pub fn entry_assembly_placements() -> Vec<Placement> {
     out
 }
 
-/// Lay `placement` out under `case_dir` from the devshell's root `real` and
-/// its SDKs `high` and `low`, and return the dotnet root as spelt.
+/// Create the requested layout in a fresh `case_dir`. Pass a real .NET
+/// installation containing SDK versions `high` and `low`. Use absolute
+/// paths so the symbolic links resolve correctly.
+///
+/// Returns the root path to use for the test, preserving any symbolic
+/// link requested by [`Placement::root`].
 pub fn lay_out_placement(
     real: &Path,
     high: &str,
@@ -446,9 +441,9 @@ pub fn lay_out_placement(
     }
 }
 
-/// Put at `at` a hard link to a copy of `original` made under `case_dir`, on
-/// the case's own file system (a hard link cannot cross into the store).
+/// Copy `original` into `case_dir` and create a hard link to it at `at`.
 fn hard_link_a_copy(original: &Path, case_dir: &Path, at: &Path) {
+    // A hard link can't cross from the test filesystem into the Nix store.
     let aside = case_dir.join("hard-link-source");
     std::fs::create_dir_all(&aside).unwrap();
     let copy = aside.join(at.file_name().unwrap());

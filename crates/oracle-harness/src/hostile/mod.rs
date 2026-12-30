@@ -1,45 +1,34 @@
-//! Hostile values: the strange inputs every generator should search.
+//! Generate unusual inputs for tests and check which ones the code under
+//! test actually saw.
 //!
-//! A review finding that needs a contrived input (a file named
-//! `-o:Evil.dll`, a FIFO where a DLL is expected, a property whose value
-//! holds `%0A--out:`) names a *value* no generator produced. Fixing the one
-//! site it names leaves the neighbouring site for the next review. This
-//! module holds those values once, by the **kind** of input they are
-//! ([`Kind`]), so a generator that consumes a kind draws every family of them
-//! ([`Dimension`]), and a new finding is answered by a new dimension that
-//! every such generator then searches.
+//! Suppose a test passes a file name to a tool. A name such as `-o:Evil.dll`
+//! can look like a command-line option. In this library the *kind* of input
+//! is [`Kind::FileName`], the family of names that look like options is a
+//! *dimension* ([`Dimension::SwitchShaped`]), and [`name::alphabet`] lists
+//! examples of this and other families.
 //!
-//! # The parts
+//! # Using the library in a test
 //!
-//! - **Alphabets.** One typed table per kind ([`name`], [`spelling`],
-//!   [`value`], [`mod@env`], [`cwd`], [`wire`], [`xml`], [`source`]) and the
-//!   file-system states ([`fs`]). Every entry is a value, the dimension it belongs to and
-//!   the reason it is hostile, so a failure explains itself.
-//! - **Drawing.** An alphabet is small enough to enumerate
-//!   ([`Alphabet::entries`]), which is how a harness covers every dimension
-//!   on every run. Beyond that, a generator mixes hostile values into its own
-//!   at [`RATE`]: [`Alphabet::sample`] for a generator with its own random
-//!   numbers, [`Alphabet::strategy`] for proptest. What is drawn is a
-//!   [`Drawn`]: the value and the dimensions mixed into it.
-//! - **The census** ([`census`]). A harness records each drawn value where it
-//!   *reaches the subject*, with what the subject did. A dimension the
-//!   harness declares and never reaches fails its test: a hostile value
-//!   filtered out on the way would otherwise pass without checking anything.
-//!   What each dimension met is pinned per harness as an exact manifest.
-//! - **Coverage** ([`coverage`]). Every generative differential and
-//!   perturbation sweep in the workspace is in one table, declaring the kinds
-//!   it draws or the reason none applies. A generator in neither state fails.
-//! - **The seed corpus** ([`seed`]). The review findings the library was
-//!   built from, each mapped to the dimension that generates it and to what
-//!   became of it.
+//! 1. List the kinds of input you generate in `boundaries.tsv`. Open a
+//!    [census](census::Census) for the test with [`coverage::open`].
+//! 2. Run a case for each [entry](Alphabet::entries) you can use. The
+//!    modules [`name`], [`spelling`], [`value`], [`mod@env`], [`cwd`], [`wire`],
+//!    [`xml`], [`source`] and [`fs`] provide the inputs.
+//! 3. Mix these values into random cases too. Use [`Alphabet::sample`] with
+//!    your own random number generator, or [`Alphabet::strategy`] with proptest.
+//! 4. After running each case, call [`census::Census::reached`] with its
+//!    dimensions and outcome. For example, if setup filters out a file name
+//!    before calling the tool, the tool never saw that name. Don't count it.
+//! 5. Call [`census::Census::finish`] to check coverage against the manifest.
+//!    Include at least one case using only the test's own inputs.
 //!
-//! # Adding a dimension
+//! # Adding a family of inputs
 //!
-//! Add the variant to the `dimensions!` table below with its reason, and at
-//! least one entry to its kind's alphabet (the alphabets' tests fail on a
-//! dimension with none). Every harness that declares the kind then fails
-//! until it reaches the new dimension or excludes it with a reason, and its
-//! census manifest records which.
+//! If a review uncovers a missing case, check the [seed corpus](seed) for
+//! related examples. Add a variant and its rationale to the `dimensions!`
+//! table and at least one example to the corresponding alphabet. Every
+//! test that declares this kind must exercise the new dimension or explain
+//! in its census why it can't. Update each affected manifest accordingly.
 
 pub mod census;
 pub mod coverage;
@@ -59,49 +48,43 @@ use std::fmt;
 
 use proptest::strategy::{BoxedStrategy, Strategy};
 
-/// One in this many is hostile, where a generator mixes hostile values into
-/// its own. The rest are the generator's own values, so the space it already
-/// modelled still dominates its run.
+/// Mix hostile inputs into one case in [`RATE`] on average.
 ///
-/// The unit is the *case*. A generator that builds a case from one draw can
-/// draw at the rate ([`Alphabet::sample`], [`Alphabet::strategy`]). One that
-/// builds a case from many draws decides once per case whether it mixes
-/// ([`mixes`]) and, in a case that does, takes hostile entries where it
-/// likes ([`Alphabet::pick`]): ten draws each hostile at this rate would
-/// leave hardly a case plain.
+/// Decide once per case. For example, a test that generates ten file names
+/// per project should call [`mixes`] once for the project and then [`Alphabet::pick`]
+/// for the names it wants to vary. Making ten independent decisions would
+/// leave very few projects with all their original names.
 pub const RATE: u64 = 4;
 
-/// Whether a case mixes hostile values in: so for one `entropy` in [`RATE`].
+/// Given a uniformly random `entropy`, returns `true` with probability `1 / RATE`.
 pub fn mixes(entropy: u64) -> bool {
     entropy.is_multiple_of(RATE)
 }
 
-/// The kind of input a generator hands its subject. A generator declares the
-/// kinds it consumes; each kind has one alphabet.
+/// A category of input a test can generate. Each kind has its own [`Alphabet`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// The name of a file or directory: one path component.
+    /// A file or directory name consisting of one path component.
     FileName,
-    /// How a path to a file is spelt: its separators, its `.` and `..`, its
-    /// root.
+    /// How a path is written, including its root, separators, `.` and `..`.
     PathSpelling,
-    /// What sits at a path: a regular file, a FIFO, a dangling link.
+    /// What a path points to, such as a regular file, a FIFO or a dangling link.
     FsState,
-    /// A file changing between two requests in a way a stamp does not show.
+    /// A change between two requests that a file stamp can miss.
     FsChange,
-    /// A file changing while one request reads it.
+    /// A change to a file while a request reads it.
     FsRace,
     /// The value of an MSBuild property or of item metadata.
     PropertyValue,
     /// How a value is written in an XML document.
     XmlSpelling,
-    /// An environment variable: its name and its value.
+    /// An environment variable and its value.
     Environment,
-    /// The directory a tool is started from.
+    /// The directory from which a tool runs.
     WorkingDirectory,
-    /// A request on the wire to one of our own oracles.
+    /// A request sent to an oracle.
     Wire,
-    /// The text of an F# source file, as a tool around the compiler reads it.
+    /// F# source text read by a compiler tool.
     SourceText,
 }
 
@@ -121,7 +104,7 @@ impl Kind {
         Kind::SourceText,
     ];
 
-    /// The kind's name in a dimension's key and in the coverage table.
+    /// The name used in the coverage table and in dimension keys, such as `name` for file names.
     pub fn id(self) -> &'static str {
         match self {
             Kind::FileName => "name",
@@ -138,12 +121,12 @@ impl Kind {
         }
     }
 
-    /// The kind named `id`.
+    /// Looks up a kind by [`Self::id`]. Returns `None` for an unknown name.
     pub fn from_id(id: &str) -> Option<Kind> {
         Kind::ALL.iter().copied().find(|k| k.id() == id)
     }
 
-    /// The dimensions of this kind.
+    /// Lists all the families of inputs in this category.
     pub fn dimensions(self) -> impl Iterator<Item = Dimension> {
         Dimension::ALL
             .iter()
@@ -158,12 +141,12 @@ impl fmt::Display for Kind {
     }
 }
 
-/// Declares [`Dimension`]: each variant with its kind, its name within the
-/// kind, and the reason values of the family are hostile.
+/// Declare the name, kind and rationale for each [`Dimension`].
 macro_rules! dimensions {
     ($( $kind:ident { $( $(#[$meta:meta])* $variant:ident = $id:literal: $why:literal, )+ } )+) => {
-        /// One family of hostile values within a [`Kind`]: what a census
-        /// counts, and what a review finding is answered with.
+        /// A family of inputs within a [`Kind`]. A census counts each family
+        /// separately. For example, file names containing a line break and
+        /// file names starting with a dash count towards different dimensions.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Dimension {
             $( $( $(#[$meta])* #[doc = $why] $variant, )+ )+
@@ -183,7 +166,7 @@ macro_rules! dimensions {
                 match self { $( $( Dimension::$variant => $id, )+ )+ }
             }
 
-            /// Why values of the family are hostile.
+            /// Explains why this family of values can cause problems.
             pub fn why(self) -> &'static str {
                 match self { $( $( Dimension::$variant => $why, )+ )+ }
             }
@@ -441,13 +424,12 @@ dimensions! {
 }
 
 impl Dimension {
-    /// `<kind>.<id>`: the dimension's key in a census manifest and in the seed
-    /// table.
+    /// The key used in manifests and the seed table, such as `name.switch-shaped`.
     pub fn key(self) -> String {
         format!("{}.{}", self.kind().id(), self.id())
     }
 
-    /// The dimension with [`Self::key`] `key`.
+    /// Looks up a dimension by [`Self::key`]. Returns `None` for an unknown key.
     pub fn from_key(key: &str) -> Option<Dimension> {
         Dimension::ALL.iter().copied().find(|d| d.key() == key)
     }
@@ -459,34 +441,31 @@ impl fmt::Display for Dimension {
     }
 }
 
-/// One hostile value: what it is, the family it belongs to, and why this one
-/// is in the alphabet.
+/// One example in an [`Alphabet`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry<V> {
-    /// The family.
+    /// The family of inputs that this example represents.
     pub dimension: Dimension,
     /// The value.
     pub value: V,
-    /// Why this value: what reads it wrongly, or the finding it came from.
+    /// Why this example is worth testing, such as a tool that misreads it.
     pub why: &'static str,
 }
 
-/// A value a generator drew, and the hostile dimensions mixed into it: none
-/// for a value of the generator's own.
+/// A generated value and the dimensions it exercises.
 ///
-/// The dimensions travel with the value so that the harness can record them
-/// where the value reaches its subject ([`census::Census::reached`]) and not
-/// where it was drawn.
+/// Keep them together until the code under test has processed the value.
+/// Then pass [`Self::hostile`] to [`census::Census::reached`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drawn<V> {
     /// The value.
     pub value: V,
-    /// The dimensions mixed into it.
+    /// All dimensions used to construct this value. Empty for a plain input.
     pub hostile: BTreeSet<Dimension>,
 }
 
 impl<V> Drawn<V> {
-    /// A value of the generator's own.
+    /// Wraps an ordinary value from your generator with no hostile dimensions.
     pub fn plain(value: V) -> Self {
         Drawn {
             value,
@@ -494,7 +473,7 @@ impl<V> Drawn<V> {
         }
     }
 
-    /// `entry`'s value, of its dimension.
+    /// Clones the example and records its dimension.
     pub fn of(entry: &Entry<V>) -> Self
     where
         V: Clone,
@@ -505,7 +484,7 @@ impl<V> Drawn<V> {
         }
     }
 
-    /// The value changed, of the same dimensions.
+    /// Transforms the value and preserves its dimensions.
     pub fn map<W>(self, f: impl FnOnce(V) -> W) -> Drawn<W> {
         Drawn {
             value: f(self.value),
@@ -513,8 +492,8 @@ impl<V> Drawn<V> {
         }
     }
 
-    /// Two drawn values as one, of both's dimensions: for a case built from
-    /// several draws.
+    /// Pairs two values and combines their dimensions. For example, a test
+    /// can combine a file name and an XML spelling into one case.
     pub fn zip<W>(self, other: Drawn<W>) -> Drawn<(V, W)> {
         let mut hostile = self.hostile;
         hostile.extend(other.hostile);
@@ -525,7 +504,7 @@ impl<V> Drawn<V> {
     }
 }
 
-/// The hostile values of one kind.
+/// The complete set of examples for one kind of input.
 #[derive(Debug, Clone)]
 pub struct Alphabet<V> {
     kind: Kind,
@@ -533,14 +512,12 @@ pub struct Alphabet<V> {
 }
 
 impl<V: Clone + fmt::Debug + PartialEq> Alphabet<V> {
-    /// An alphabet of `kind` holding `entries`.
+    /// Collects the examples for `kind`.
     ///
     /// # Panics
     ///
-    /// If an entry is of another kind, if two entries of one dimension hold
-    /// one value, or if a dimension of the kind has no entry: an alphabet
-    /// that cannot produce a dimension would let every census of it fail for
-    /// a reason no harness can fix.
+    /// Panics if an entry belongs to a different kind, a dimension repeats
+    /// the same value, or a dimension of this kind has no example.
     pub fn new(kind: Kind, entries: Vec<Entry<V>>) -> Self {
         for (i, e) in entries.iter().enumerate() {
             assert_eq!(
@@ -571,46 +548,47 @@ impl<V: Clone + fmt::Debug + PartialEq> Alphabet<V> {
         alphabet
     }
 
-    /// The kind.
+    /// The kind of input these examples represent.
     pub fn kind(&self) -> Kind {
         self.kind
     }
 
-    /// Every entry, for a harness that enumerates the alphabet.
+    /// All examples in the order supplied to [`Self::new`].
     pub fn entries(&self) -> &[Entry<V>] {
         &self.entries
     }
 
-    /// The entries of `dimension`.
+    /// All examples that belong to `dimension`.
     pub fn of(&self, dimension: Dimension) -> impl Iterator<Item = &Entry<V>> {
         self.entries
             .iter()
             .filter(move |e| e.dimension == dimension)
     }
 
-    /// The alphabet without the entries `keep` rejects, for a place that
-    /// cannot carry some values at all. A dimension left with no entry is one
-    /// the harness must exclude from its census with the reason.
+    /// Clones the examples accepted by `keep`. For example, when writing
+    /// a name into JSON you can only use names that are valid UTF-8.
+    /// If this removes an entire dimension, explain the exclusion when
+    /// you open the census.
     pub fn filtered(&self, mut keep: impl FnMut(&Entry<V>) -> bool) -> Vec<Entry<V>> {
         self.entries.iter().filter(|e| keep(e)).cloned().collect()
     }
 
-    /// A draw for a generator with random numbers of its own: a hostile entry
-    /// for one `entropy` in [`RATE`], chosen by the rest of it, and `None`
-    /// (draw a value of your own) otherwise.
+    /// Given a uniformly random `entropy`, returns an example with
+    /// probability `1 / RATE`. For `None`, use your own generator.
     pub fn sample(&self, entropy: u64) -> Option<&Entry<V>> {
         sample(&self.entries, entropy)
     }
 
-    /// An entry chosen by `entropy`, for a case that [`mixes`]. The number
-    /// may be the one `mixes` took: the choice is by what is left of it once
-    /// the part `mixes` read is taken off, as [`Alphabet::sample`] chooses.
+    /// Selects an example for a case that should include hostile inputs.
+    /// You can reuse the random number you passed to [`mixes`].
     pub fn pick(&self, entropy: u64) -> &Entry<V> {
+        // `mixes` selects multiples of RATE. Divide first so every
+        // index remains reachable when we reuse that random number.
         &self.entries[((entropy / RATE) % self.entries.len() as u64) as usize]
     }
 
-    /// A proptest strategy: `plain`'s values, with a hostile entry mixed in
-    /// at [`RATE`].
+    /// A proptest strategy that uses an example from this alphabet with
+    /// probability `1 / RATE` and the `plain` strategy otherwise.
     pub fn strategy(&self, plain: impl Strategy<Value = V> + 'static) -> BoxedStrategy<Drawn<V>>
     where
         V: 'static,
@@ -619,8 +597,8 @@ impl<V: Clone + fmt::Debug + PartialEq> Alphabet<V> {
     }
 }
 
-/// [`Alphabet::sample`] over any list of entries (an alphabet filtered for a
-/// place, say).
+/// Like [`Alphabet::sample`], but accepts a list such as the result of
+/// [`Alphabet::filtered`]. Returns `None` for an empty list.
 pub fn sample<V>(entries: &[Entry<V>], entropy: u64) -> Option<&Entry<V>> {
     if entries.is_empty() || !entropy.is_multiple_of(RATE) {
         return None;
@@ -629,12 +607,11 @@ pub fn sample<V>(entries: &[Entry<V>], entropy: u64) -> Option<&Entry<V>> {
     Some(&entries[index as usize])
 }
 
-/// [`Alphabet::strategy`] over any list of entries.
+/// Like [`Alphabet::strategy`], but accepts a list of examples.
 ///
 /// # Panics
 ///
-/// If `entries` is empty: a strategy that never draws a hostile value is not
-/// what the caller asked for.
+/// Panics if `entries` is empty.
 pub fn strategy<V: Clone + fmt::Debug + 'static>(
     entries: Vec<Entry<V>>,
     plain: impl Strategy<Value = V> + 'static,
@@ -702,11 +679,11 @@ mod tests {
         assert_eq!((0..RATE * 100).filter(|e| mixes(*e)).count(), 100);
     }
 
-    /// A case that mixes takes its entries by `pick`, and may hand it the
-    /// number `mixes` took or another: either way every entry is picked,
-    /// whatever the alphabet's length shares with [`RATE`].
+    /// Reusing the random number passed to [`mixes`] should still make
+    /// every entry reachable, even if the alphabet length and [`RATE`]
+    /// share a factor.
     #[test]
-    fn a_case_that_mixes_picks_every_entry() {
+    fn reusing_the_random_number_can_still_select_every_entry() {
         for alphabet in [
             fs::alphabet().entries().len(),
             xml::alphabet().entries().len(),

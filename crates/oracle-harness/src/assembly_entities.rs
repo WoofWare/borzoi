@@ -1,27 +1,24 @@
-//! FCS's rows of a referenced assembly, as `fcs-dump` reports them: the
-//! `assembly-entities` kind's entities and extension universe. Both the
-//! single-file oracle (a DLL referenced by path) and the project-graph oracle
-//! (a project referenced from source, [`crate::project_graph::ReferencedFound`])
-//! answer in these shapes.
+//! What the F# Compiler Service (FCS) sees in a referenced assembly.
+//!
+//! Use the same types for a DLL referenced by path and for a project
+//! referenced through its source files. The `assembly-entities` command in
+//! `fcs-dump` reports the former. [`crate::project_graph::ReferencedFound`]
+//! reports the latter.
 
 use serde::Deserialize;
 
-/// One member FCS reports that might be an extension (the `assembly-entities`
-/// kind's extension universe).
+/// A member that FCS identifies as a possible extension.
 ///
-/// FCS does not list an IL type's private, internal or
-/// family-and-assembly members, nor any member of a non-public IL type: its
-/// `MembersFunctionsAndValues` asks for what some F# code could access. An F#
-/// type's members, and an F# module's extension members, it lists at every
-/// accessibility.
+/// For F# types and modules, FCS includes members at every access level.
+/// For IL types, FCS omits non-public types and any private, internal
+/// or family-and-assembly members.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FcsExtensionMember {
-    /// The outermost enclosing entity's namespace, segment by segment as FCS
-    /// holds it.
+    /// The namespace of the outermost enclosing entity, split into segments.
     pub namespace: Vec<String>,
-    /// The logical names of the enclosing entities, outermost first, the
-    /// declaring entity included.
+    /// Logical names of the enclosing entities, from the outermost to
+    /// the entity that declares this member.
     pub enclosing: Vec<String>,
     pub logical_name: String,
     pub compiled_name: String,
@@ -29,30 +26,29 @@ pub struct FcsExtensionMember {
     pub style: ExtensionStyle,
 }
 
-/// Why a member is in the extension universe.
+/// How FCS or the assembly metadata identifies an extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExtensionStyle {
-    /// FCS reads it as an F# extension member (`IsExtensionMember`). An
-    /// extension property is two rows, its value (`get_P`) and its property
-    /// (`P`).
+    /// FCS sets `IsExtensionMember`. For an extension property `P`,
+    /// expect separate entries for the property and its getter `get_P`.
     Fsharp,
-    /// A method or accessor carrying
-    /// `System.Runtime.CompilerServices.ExtensionAttribute`, or an accessor
-    /// of a property or event that does, whatever its container.
+    /// The method or accessor has an `ExtensionAttribute`, or the
+    /// property or event that owns the accessor has one.
     Csharp,
 }
 
-/// One non-namespace entity, as FCS reports it.
+/// A type, module or other entity reported by FCS. Namespaces appear
+/// as part of the path to an entity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FcsEntity {
-    /// The namespace, segment by segment as FCS holds it (none for the
-    /// root), so a quoted segment holding a `.` is one segment. A nested
-    /// entity's is its outermost enclosing entity's.
+    /// Namespace segments of the outermost enclosing entity. The root
+    /// namespace has no segments. A dot inside a quoted name stays in
+    /// that segment.
     pub namespace: Vec<String>,
-    /// The logical names of the enclosing non-namespace entities, outermost
-    /// first.
+    /// Logical names of the enclosing entities, outermost first.
+    /// Excludes the namespace and the entity itself.
     pub enclosing: Vec<String>,
     pub logical_name: String,
     pub compiled_name: String,
@@ -64,8 +60,8 @@ pub struct FcsEntity {
     pub extension: bool,
 }
 
-/// An entity's kind, tested in this order: module, abbreviation, exception,
-/// measure; anything else is a type.
+/// FCS classifies an entity as a module, abbreviation, exception or
+/// measure, in that order. All remaining entities count as types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FcsEntityKind {
@@ -76,9 +72,11 @@ pub enum FcsEntityKind {
     Type,
 }
 
-/// `FSharpEntity.Accessibility`. For a referenced assembly FCS reads an F#
-/// `internal` and an IL `NotPublic`/`NestedAssembly`/`NestedPrivate`/
-/// `NestedFamANDAssem` all as `Private`, and an IL `NestedFamily`/
+/// The accessibility FCS reports for a reference (`FSharpEntity.Accessibility`).
+///
+/// For example, FCS reports an F# `internal` type as `Private`. It also
+/// reports the IL flags `NotPublic`, `NestedAssembly`, `NestedPrivate` and
+/// `NestedFamANDAssem` as `Private`. It reports `NestedFamily` and
 /// `NestedFamORAssem` as `Public`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]

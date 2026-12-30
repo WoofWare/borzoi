@@ -1,51 +1,53 @@
-//! A global allocator that counts the bytes a process holds, and refuses to
-//! hold more than a limit.
+//! Measure heap allocations in a test or limit how many bytes it can hold.
 //!
-//! A test that runs a case which may exhaust memory needs the case stopped at
-//! a bound, not left to swap the machine: `RLIMIT_AS` and `RLIMIT_DATA` are
-//! not enforced on macOS, so the bound is drawn here, in the allocator. A
-//! test binary installs [`LimitedAlloc`] as its global allocator; it holds no
-//! limit until one is set, and costs a few relaxed atomic operations per
-//! allocation. It also counts the allocations made ([`allocations`]): unlike
-//! time, how many allocations a walk makes is the same on every run, and unlike
-//! the bytes it holds at its peak, it sees work whose memory is freed as soon
-//! as it is made. A child copy of the binary
-//! ([`stack_probe`](crate::stack_probe)) sets one with [`limit_live_bytes`]
-//! before it runs its case; an allocation past it fails, which aborts the
-//! child with Rust's `memory allocation of … bytes failed`, and the parent
-//! reads that as [`Limited::OutOfMemory`](crate::stack_probe::Limited).
+//! Install one of these allocators in the test binary.
 //!
-//! ```ignore
+//! - [`LimitedAlloc`] counts from the start of the process.
+//! - [`CountsOnRequest`] starts counting when you call [`count_from_now`].
+//!   Use this if only a few tests need to measure allocations. It avoids
+//!   having every thread update shared counters during other tests.
+//!
+//! ```no_run
+//! use borzoi_oracle_harness::alloc_limit::{CountsOnRequest, count_from_now,
+//!     limit_live_bytes, live_bytes};
+//!
 //! #[global_allocator]
-//! static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
-//!     borzoi_oracle_harness::alloc_limit::LimitedAlloc;
+//! static ALLOC: CountsOnRequest = CountsOnRequest;
+//!
+//! // Run this in a child process dedicated to one test case.
+//! count_from_now();
+//! let baseline = live_bytes();
+//! limit_live_bytes(baseline + 64 * 1024 * 1024);
 //! ```
 //!
-//! Counting is every thread's writing the same counters, which slows a binary
-//! whose tests allocate on many threads at once. One that measures in a child
-//! copy alone installs [`CountsOnRequest`], and the child calls
-//! [`count_from_now`].
+//! The example allows the child to hold up to 64 MiB more than it held
+//! when counting started. A failed allocation can abort the process.
+//! Use [`crate::stack_probe`] to run the case in a child so the parent
+//! can report [`OutOfMemory`](crate::stack_probe::Limited::OutOfMemory).
+//!
+//! Use [`allocations`] to count allocation attempts, including short-lived
+//! ones that have little effect on [`peak_bytes`]. Except for
+//! [`thread_allocations`], these counters include every thread.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// The system allocator, counting what it hands out against
-/// [`limit_live_bytes`].
+/// A system allocator that counts allocations from startup. By default
+/// there is no limit. Call [`limit_live_bytes`] to set one.
 pub struct LimitedAlloc;
 
 /// Bytes allocated and not yet freed.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
-/// The most [`LIVE`] has been since [`reset_peak`].
+/// Highest live byte count since the last [`reset_peak`].
 static PEAK: AtomicUsize = AtomicUsize::new(0);
-/// The most [`LIVE`] may be.
+/// Maximum number of live bytes the allocator allows.
 static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// How many times `alloc` or `alloc_zeroed` has been called.
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
-    /// [`ALLOCATIONS`], this thread's alone. Const-initialised, so counting
-    /// allocates nothing.
+    /// Allocation attempts on the current thread. Initialising this counter must not allocate.
     static THREAD_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -124,29 +126,33 @@ unsafe impl GlobalAlloc for LimitedAlloc {
     }
 }
 
-/// [`LimitedAlloc`] from [`count_from_now`] on, and until then the system
-/// allocator, counting nothing and holding no limit.
+/// A system allocator that starts counting and enforcing limits only
+/// when you call [`count_from_now`].
 pub struct CountsOnRequest;
 
-/// Whether [`CountsOnRequest`] counts.
+/// Whether [`CountsOnRequest`] has started tracking allocations.
 static COUNTING: AtomicBool = AtomicBool::new(false);
 
-/// What [`count_from_now`] calls the bytes already held, which nothing counted:
-/// more than they can be, so that freeing them leaves a count above zero.
+/// Starting value of [`LIVE`] when counting starts partway through a process.
 const HELD_BEFORE: usize = usize::MAX / 2;
 
-/// Start [`CountsOnRequest`] counting, in a process that is this case's alone.
-/// [`live_bytes`] then starts from a number that means nothing, so a
-/// measurement is a difference from it, as a limit is.
+/// Start counting allocations with [`CountsOnRequest`]. Call this once
+/// in a process dedicated to the case you want to measure.
+///
+/// Record [`live_bytes`] immediately afterwards. Only differences from
+/// that starting value are meaningful. Add it to any allowance you pass
+/// to [`limit_live_bytes`].
 ///
 /// # Panics
 ///
-/// If it was called before.
+/// Panics if counting has already started via this function.
 pub fn count_from_now() {
     assert!(
         !COUNTING.load(Ordering::Relaxed),
         "allocations are already counted"
     );
+    // Earlier allocations can still be freed. Starting well above zero
+    // leaves room to subtract them even though we never counted them.
     LIVE.store(HELD_BEFORE, Ordering::Relaxed);
     reset_peak();
     COUNTING.store(true, Ordering::Relaxed);
@@ -197,37 +203,40 @@ unsafe impl GlobalAlloc for CountsOnRequest {
     }
 }
 
-/// Refuse any allocation that would take the bytes held past `bytes`. Takes
-/// effect only where [`LimitedAlloc`] is the global allocator, or
-/// [`CountsOnRequest`] is and counts.
+/// Refuse allocations that would raise [`live_bytes`] above `bytes`.
+/// The limit applies to the whole process. It takes effect only when
+/// [`LimitedAlloc`] or an active [`CountsOnRequest`] is the global allocator.
 pub fn limit_live_bytes(bytes: usize) {
+    // Enforce the limit here because macOS doesn't enforce RLIMIT_AS
+    // or RLIMIT_DATA for these tests.
     LIMIT.store(bytes, Ordering::Relaxed);
 }
 
-/// The bytes held now, as [`LimitedAlloc`] counts them.
+/// The current count of allocated bytes that haven't been freed.
+/// With [`CountsOnRequest`], measure the change since [`count_from_now`].
 pub fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
-/// The most bytes held since the last [`reset_peak`] (or the start).
+/// The highest value of [`live_bytes`] since counting started or
+/// [`reset_peak`] was last called.
 pub fn peak_bytes() -> usize {
     PEAK.load(Ordering::Relaxed)
 }
 
-/// Start measuring [`peak_bytes`] from what is held now.
+/// Set [`peak_bytes`] to the current value of [`live_bytes`].
 pub fn reset_peak() {
     PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
-/// How many blocks have been allocated since the process began, as
-/// [`LimitedAlloc`] counts them: every `alloc`, none of the `realloc`s that
-/// grow a block in place or move it.
+/// The number of calls to `alloc` or `alloc_zeroed` since counting
+/// started, including failed attempts. Resizing a block with `realloc`
+/// doesn't increase this count, even if the block moves.
 pub fn allocations() -> usize {
     ALLOCATIONS.load(Ordering::Relaxed)
 }
 
-/// [`allocations`], counted on the calling thread alone: what a measured
-/// call made, whatever the test runner's other threads do meanwhile.
+/// Like [`allocations`], but counts only calls made on this thread.
 pub fn thread_allocations() -> usize {
     THREAD_ALLOCATIONS.with(Cell::get)
 }

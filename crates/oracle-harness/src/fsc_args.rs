@@ -1,76 +1,84 @@
-//! The F# compiler's arguments as a typed value: the response file the
-//! `Fsc` task hands fsc ([`crate::msbuild_oracle::fsc_args`] reads it off a
-//! real build), parsed once, at the boundary, the way fsc reads it
-//! (`CompilerOptions.fs`: `ResponseFile.parseFile`, `parseOption`;
-//! `CompilerConfig.fs`: `DecideNames`).
+//! Read the arguments that MSBuild passes to the F# compiler.
 //!
-//! fsc reads the file a line at a time (`\r\n`, `\r` or `\n`), drops blank
-//! lines and lines starting `#`, trims the rest, and takes a line for an
-//! option when fsc's own rule does (a leading `-`, or a leading `/` it takes
-//! for a switch), else for a source; a line shaped as an option that names
-//! none it reports as an error, and so does the parse. An option whose value
-//! fsc keeps as one (`-o:`, `--langversion:`, `--target:`) is honoured
-//! last-wins; one it accumulates (`-r:`, `--define:`) keeps every occurrence,
-//! in order. [`FscArguments::options`] holds every option line unvalidated:
-//! one fsc does not know fails the compile, which [`crate::msbuild_oracle`]
-//! reports as a build that did not succeed.
-//! `fsc_args_oracle_calibration` (in `borzoi-msbuild`) holds this reading to
-//! the files real compiling builds write.
+//! [`crate::msbuild_oracle::fsc_args`] captures the response file from a
+//! real build. Use [`FscArguments::parse`] if you already have its text.
+//! For example, a project can specify several assembly references and
+//! override its output path. The compiler keeps all the references in
+//! order and uses the last output path.
+//!
+//! ```
+//! use borzoi_oracle_harness::fsc_args::FscArguments;
+//!
+//! let args = FscArguments::parse("-r:A.dll\n-o:Old.dll\n-r:B.dll\n-o:obj/New.dll\nApp.fs").unwrap();
+//! assert_eq!(args.references, ["A.dll", "B.dll"]);
+//! assert_eq!(args.assembly_name().as_deref(), Some("New"));
+//! assert_eq!(args.sources, ["App.fs"]);
+//! ```
 
-/// One option line, as fsc splits it: its name (the token after the leading
-/// `-`, `--` or `/`, up to the first `:`) and everything after that `:`.
+/// One compiler option. For example, `--define:DEBUG` has the name
+/// `define` and the argument `DEBUG`. Any further colons belong to the
+/// argument. An option without a colon has an empty argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FscOption {
     pub name: String,
     pub argument: String,
 }
 
-/// What fsc is handed, by role. Every option line also stays in
-/// [`Self::options`], in order, so a consumer needing one this type does not
-/// name reads it there rather than re-reading the text.
+/// Arguments grouped by purpose. Use [`Self::options`] to inspect an
+/// option without a dedicated field, or to see every occurrence of an
+/// option the compiler can override.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FscArguments {
-    /// The file fsc compiles to: the last `-o:`/`--out:`.
+    /// Last nonempty output path supplied by `-o:` or `--out:`.
     pub output: Option<String>,
     /// `-r:`/`--reference:`, in order.
     pub references: Vec<String>,
     /// `-d:`/`--define:`, in order.
     pub defines: Vec<String>,
-    /// The last `--langversion:`.
+    /// Last nonempty value of `--langversion:`.
     pub lang_version: Option<String>,
-    /// The target the last `--target:` or `-a` (`--target:library`) sets
-    /// (`library`, `exe`, …).
+    /// Target selected by the last `--target:` with a value or by
+    /// `-a`, which selects `library`.
     pub target: Option<String>,
-    /// The lines fsc takes for sources, in order, their quotes trimmed as fsc
-    /// trims them.
+    /// Source files in compilation order, with surrounding quotes removed.
     pub sources: Vec<String>,
     /// Every option line, in order.
     pub options: Vec<FscOption>,
 }
 
-/// Why a response file cannot be read here.
+/// Why the parser couldn't recover a set of compilation arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FscArgsError {
-    /// A line names another response file (`@file`), whose contents fsc reads
-    /// in its place.
+    /// A nested response file such as `@other.rsp`. The parser doesn't
+    /// open files referenced by the input.
     ResponseFile(String),
-    /// A line fsc takes for an option but recognises as none (`--o:x`,
-    /// `-out:x`), which it reports as an error rather than reading as a
-    /// source.
+    /// The line looks like a switch but has an invalid option form,
+    /// such as `--o:x` or `-out:x`.
     UnrecognisedOption(String),
-    /// A positional argument naming an assembly (`Custom.dll`), which fsc
-    /// rejects rather than compiling.
+    /// An assembly such as `Custom.dll` appeared among the source files.
     PositionalAssembly(String),
-    /// A positional `.resx`, at which fsc stops (FS2023).
+    /// An unquoted `.resx` file appeared among the source files (FS2023).
     PositionalResource(String),
-    /// An option at which fsc prints something and exits without compiling
-    /// (`--version`, `--help`, `-?`, `--langversion:?`).
+    /// The compiler would print information and exit without compiling.
+    /// Examples include `--version`, `--help`, `-?` and `--langversion:?`.
     Terminal(String),
 }
 
 impl FscArguments {
-    /// Parse the response file text `file`.
+    /// Reads one argument per line. Accepts CRLF, CR and LF line endings.
+    /// Skips blank lines and lines beginning with `#`, then trims whitespace
+    /// from each remaining line.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FscArgsError`] on unsupported input or an option that
+    /// makes the compiler exit without compiling. A successful parse
+    /// doesn't guarantee a successful build. For example, the parser can
+    /// record an option name that the compiler won't recognise.
     pub fn parse(file: &str) -> Result<FscArguments, FscArgsError> {
+        // Follow ResponseFile.parseFile and parseOption in CompilerOptions.fs.
+        // The fsc_args_oracle_calibration tests in borzoi-msbuild check the
+        // result against files produced by a real compilation.
         let mut args = FscArguments::default();
         for raw in file.split("\r\n").flat_map(|l| l.split(['\r', '\n'])) {
             if raw.trim().is_empty() || raw.starts_with('#') {
@@ -80,11 +88,9 @@ impl FscArguments {
             if line.starts_with('@') {
                 return Err(FscArgsError::ResponseFile(line.to_string()));
             }
-            // A `/`-led line fsc does not take for a switch (another `/` in it)
-            // carries an option only as `/X:argument`, so only under a
-            // one-letter option of fsc's that takes an argument (`/o:d/B.dll`);
-            // otherwise fsc takes it as positional (`/x:/folder/A.fs`,
-            // `/a:/src/A.fs`).
+            // A second slash usually makes this a path. The exception
+            // is a one-letter switch that takes a value. For example,
+            // `/o:d/B.dll` sets the output but `/a:/src/A.fs` is a path.
             let option = parse_option(line).filter(|option| {
                 !line.starts_with('/')
                     || is_slash_option(line)
@@ -128,22 +134,24 @@ impl FscArguments {
         Ok(args)
     }
 
-    /// The parsed arguments of the `Fsc` task's argument list `args`, which
-    /// it writes to the response file one per line.
+    /// Parse the argument list as MSBuild writes it to the response
+    /// file. An embedded newline starts a new argument.
     pub fn parse_arguments(args: &[String]) -> Result<FscArguments, FscArgsError> {
         FscArguments::parse(&args.join("\n"))
     }
 
-    /// The assembly name FCS gives the output ([`assembly_name_of`]).
+    /// Returns the assembly name derived from [`Self::output`], or `None`
+    /// if no output path was supplied.
     pub fn assembly_name(&self) -> Option<String> {
         self.output.as_deref().map(assembly_name_of)
     }
 }
 
-/// The assembly name FCS gives an output file: its name up to its last dot
-/// (`DecideNames`: `Path.GetFileNameWithoutExtension` of `Path.GetFileName`),
-/// separators being `/` only, as on the hosts the differentials run on.
+/// Returns the file name without its final extension. For example,
+/// `obj/Acme.App.dll` gives `Acme.App`. Only `/` separates directories.
 pub fn assembly_name_of(path: &str) -> String {
+    // DecideNames in CompilerConfig.fs calls GetFileName followed by
+    // GetFileNameWithoutExtension on the hosts used for these tests.
     let file = path.rsplit('/').next().unwrap_or(path);
     match file.rfind('.') {
         Some(dot) => file[..dot].to_string(),
@@ -151,10 +159,9 @@ pub fn assembly_name_of(path: &str) -> String {
     }
 }
 
-/// The lines at which fsc prints something and exits 0 without compiling,
-/// each measured on the SDK 10.0.401 fsc. Only these exact spellings: a
-/// near miss compiles (`--version:1.2.3.4`, deprecated, with FS0075) or is
-/// an error (`-help`, `--VERSION`, `--help+`: FS0243).
+/// Exact options that make the compiler exit successfully without
+/// compiling, checked against SDK 10.0.401. For example, `--version`
+/// exits but `--version:1.2.3.4` compiles with warning FS0075.
 const FSC_TERMINAL_OPTIONS: &[&str] = &[
     "--version",
     "/version",
@@ -168,10 +175,8 @@ const FSC_TERMINAL_OPTIONS: &[&str] = &[
     "/langversion:?",
 ];
 
-/// The names of fsc's one-letter options that take an argument
-/// (`CompilerOptions.fs`): `d`, `o` and `r` a string, `I` a list. Its
-/// others take none (`a` and `i` are units, `O` and `g` switches), so fsc
-/// matches none of them to a line carrying one.
+/// Single-letter options that take arguments in `CompilerOptions.fs`.
+/// The compiler accepts a list for `I` and a string for `d`, `o` and `r`.
 const FSC_ONE_LETTER_OPTIONS_WITH_ARGUMENT: &[&str] = &["I", "d", "o", "r"];
 
 /// fsc's `isSlashOpt`: a leading `/` with no other `/` after it, which fsc
@@ -180,8 +185,8 @@ fn is_slash_option(line: &str) -> bool {
     line.starts_with('/') && !line[1..].contains('/')
 }
 
-/// fsc's `parseOption`: the option `line` carries, or `None` when it carries
-/// none: a source, or a line fsc rejects as an unrecognised option.
+/// Split an option into its name and argument. Return `None` for
+/// source paths and for switches the compiler can't parse.
 fn parse_option(line: &str) -> Option<FscOption> {
     let chars: Vec<char> = line.chars().collect();
     let argument = line.split(':').skip(1).collect::<Vec<_>>().join(":");
@@ -213,21 +218,30 @@ fn parse_option(line: &str) -> Option<FscOption> {
 mod tests {
     use super::{FscArgsError, FscArguments};
 
-    fn name(lines: &[&str]) -> Result<Option<String>, FscArgsError> {
+    fn parsed_assembly_name(lines: &[&str]) -> Result<Option<String>, FscArgsError> {
         Ok(FscArguments::parse(&lines.join("\n"))?.assembly_name())
     }
 
     #[test]
-    fn output_follows_fsc() {
-        assert_eq!(name(&["-o:obj/A.dll", "x.fs"]), Ok(Some("A".into())));
+    fn assembly_name_comes_from_the_last_output_option() {
         assert_eq!(
-            name(&["-o:obj/A.dll", "--out:B.x.dll"]),
+            parsed_assembly_name(&["-o:obj/A.dll", "x.fs"]),
+            Ok(Some("A".into()))
+        );
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", "--out:B.x.dll"]),
             Ok(Some("B.x".into()))
         );
-        assert_eq!(name(&["-o:obj/A.dll", "/out:B.dll"]), Ok(Some("B".into())));
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", "/out:B.dll"]),
+            Ok(Some("B".into()))
+        );
         // Not a switch (a second `/`), so a positional assembly fsc rejects.
-        assert!(name(&["-o:obj/A.dll", "/out:d/B.dll"]).is_err());
-        assert_eq!(name(&["-o:obj/A.dll", "/o:d/B.dll"]), Ok(Some("B".into())));
+        assert!(parsed_assembly_name(&["-o:obj/A.dll", "/out:d/B.dll"]).is_err());
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", "/o:d/B.dll"]),
+            Ok(Some("B".into()))
+        );
         // No option of fsc's is named `x`, and another `/` makes it no
         // switch: a source.
         for line in ["/x:/folder/Example.fs", "/a:/src/A.fs", "/O:/src/A.fs"] {
@@ -237,26 +251,38 @@ mod tests {
                 "{line}"
             );
         }
-        assert!(name(&["-o:obj/A.dll", "--o:B.dll"]).is_err());
-        assert_eq!(name(&["-o:obj/A.dll", "--OUT:B.dll"]), Ok(Some("A".into())));
+        assert!(parsed_assembly_name(&["-o:obj/A.dll", "--o:B.dll"]).is_err());
         assert_eq!(
-            name(&["-o:obj/A.dll", "#--out:B.dll"]),
+            parsed_assembly_name(&["-o:obj/A.dll", "--OUT:B.dll"]),
             Ok(Some("A".into()))
         );
         assert_eq!(
-            name(&["-o:obj/A.dll", " --out:B.dll"]),
+            parsed_assembly_name(&["-o:obj/A.dll", "#--out:B.dll"]),
+            Ok(Some("A".into()))
+        );
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", " --out:B.dll"]),
             Ok(Some("B".into()))
         );
         assert_eq!(
-            name(&["-o:obj/A.dll", "--warnon:1\n--out:B.dll"]),
+            parsed_assembly_name(&["-o:obj/A.dll", "--warnon:1\n--out:B.dll"]),
             Ok(Some("B".into()))
         );
-        assert_eq!(name(&["-o:obj/A.dll", "-o"]), Ok(Some("A".into())));
-        assert_eq!(name(&["-o:obj/.dll"]), Ok(Some("".into())));
-        assert_eq!(name(&["-o:obj/A..dll"]), Ok(Some("A.".into())));
-        assert!(name(&["-o:obj/A.dll", "@x.rsp"]).is_err());
-        assert!(name(&["-o:obj/A.dll", "-out:B.dll"]).is_err());
-        assert_eq!(name(&["-o:obj/A.dll", "/abs/x.fs"]), Ok(Some("A".into())));
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", "-o"]),
+            Ok(Some("A".into()))
+        );
+        assert_eq!(parsed_assembly_name(&["-o:obj/.dll"]), Ok(Some("".into())));
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A..dll"]),
+            Ok(Some("A.".into()))
+        );
+        assert!(parsed_assembly_name(&["-o:obj/A.dll", "@x.rsp"]).is_err());
+        assert!(parsed_assembly_name(&["-o:obj/A.dll", "-out:B.dll"]).is_err());
+        assert_eq!(
+            parsed_assembly_name(&["-o:obj/A.dll", "/abs/x.fs"]),
+            Ok(Some("A".into()))
+        );
     }
 
     #[test]
@@ -268,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn roles_are_read_in_order() {
+    fn references_defines_and_sources_preserve_argument_order() {
         let args = FscArguments::parse(
             "-o:obj/A.dll\n-r:/p/FSharp.Core.dll\n--define:DEBUG\n-r:/p/System.Runtime.dll\n\
              --langversion:preview\n--target:library\n--define:NET\nA.fs\nB.fs",

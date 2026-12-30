@@ -1,73 +1,69 @@
-//! Exact per-item manifests for deterministic corpus gates.
+//! Compare each result of a repeatable test run with its checked-in result.
 //!
-//! A corpus sweep grades thousands of items (uses, commits, files) against an
-//! oracle. Summarising that as a count and asserting a one-sided bound
-//! (`matches >= FLOOR`, `alt_binders <= CEILING`) leaves the gap between the
-//! bound and the measured value as room for a regression to hide in, and a
-//! movement *within* the count (one item gained, another lost) is invisible
-//! however tight the bound.
+//! Suppose a run parses `A.fs` but fails on `B.fs`. Tomorrow it might parse
+//! `B.fs` and fail on `A.fs`. The total would stay the same. A [`Manifest`]
+//! records each result separately, so you can see both changes.
 //!
-//! When the corpus is content-addressed and both sides are deterministic, no
-//! such slack is needed: the sweep's outcome for every item is a fixed fact, so
-//! it can be checked in and compared **exactly**. A [`Manifest`] is that fact —
-//! one compact line per item, sorted — and [`check`] compares a run against the
-//! checked-in copy. Any movement, in either direction, fails with a readable
-//! line diff; an intended movement is acknowledged by regenerating the file
-//! (set [`UPDATE_ENV`]) and committing the diff, where a reviewer sees exactly
-//! which items moved.
+//! ```
+//! use borzoi_oracle_harness::manifest::Manifest;
 //!
-//! A manifest records state, so it cannot by itself say a state is *wrong*.
-//! Hard soundness gates (a divergence count that must be zero) stay separate
-//! assertions, which run whether or not the manifest is being regenerated, so
-//! regeneration cannot bless a wrong answer.
+//! let expected = Manifest::parse("A.fs\tok\nB.fs\terror\n").unwrap();
+//! let actual = Manifest::from_keyed([
+//!     ("A.fs".into(), "error".into()),
+//!     ("B.fs".into(), "ok".into()),
+//! ]).unwrap();
 //!
-//! # Keys, and merging
+//! let changes = expected.diff(&actual);
+//! assert_eq!(changes.removed, ["A.fs\tok", "B.fs\terror"]);
+//! assert_eq!(changes.added, ["A.fs\terror", "B.fs\tok"]);
+//! ```
 //!
-//! An entry names its item with a **key**: the text before its first
-//! [`KEY_SEPARATOR`], or the whole entry if it has none ([`key_of`]). Keys are
-//! distinct within a manifest. A keyed entry is `key<TAB>value`, so an item
-//! whose verdict moves changes one line and keeps its key; an entry with no
-//! separator is its own key, an item that is either present or absent.
+//! Use [`check`] in a test or [`compare`] in a command-line tool. Both report
+//! any change, including an improvement. If you intended every change, run
+//! the test again with `BORZOI_UPDATE_MANIFESTS=1` and commit the diff.
 //!
-//! That makes a manifest a finite map from key to entry, and two independent
-//! changes to one merge as maps ([`merge3`]): a key one side changed takes that
-//! side's entry, and a key both sides changed differently is a conflict. Git
-//! is pointed at this through `.gitattributes` and `tools/manifest-merge.sh`
-//! for each manifest whose every entry is keyed, so rebasing past an unrelated
-//! change to one needs no regeneration. (An unkeyed entry is its own key, so a
-//! line both sides rewrote would merge to both rewrites; such a manifest stays
-//! on Git's text merge.) The merge is only as good as the manifest's lines are
-//! independent: a line
-//! summing over items (`matches=…`) changes with every item it sums and so
-//! conflicts whenever two changes touch any of them. A manifest that should
-//! merge keeps such counts to its *inputs* (what the oracle reported), which
-//! move only when the corpus or the oracle does, and lists its own verdicts
-//! item by item.
+//! Keep assertions about correctness separate. For example, if Borzoi must
+//! always agree with the F# compiler, assert that even when updating the
+//! manifest. A manifest records changes even when the results are wrong.
+//!
+//! # Choosing keys
+//!
+//! Put a stable identifier such as a file path before the first tab on each
+//! line. That identifier is the [key](key_of). When you only need to record
+//! whether an item was present, use the whole line as its key.
+//!
+//! Git can merge independent edits to lines with explicit keys. For example,
+//! one branch can change the result for `A.fs` and another for `B.fs`. A line
+//! containing the total number of failures could conflict even though the
+//! branches changed different files. Leave totals out of the results when
+//! you need to merge them independently.
+//!
+//! `.gitattributes` selects `tools/manifest-merge.sh` for manifests where
+//! every entry has an explicit key. See [`merge_files`] for conflict handling.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Set to a non-empty value other than `0` to rewrite every manifest a test run
-/// checks, instead of comparing against it.
+/// Set `BORZOI_UPDATE_MANIFESTS` to `1` to rewrite every manifest the
+/// run checks. Any nonempty value except `0` enables updates.
 pub const UPDATE_ENV: &str = "BORZOI_UPDATE_MANIFESTS";
 
-/// How many diff lines [`check`] prints before eliding the rest.
+/// Maximum number of changed entries to show in a diff.
 const DIFF_LIMIT: usize = 200;
 
-/// Ends an entry's key ([`key_of`]). Also separates the values of a
-/// [`Manifest::from_keyed`] entry.
+/// The tab that separates a key from its values and the values from
+/// each other. See [`Manifest::from_keyed`].
 pub const KEY_SEPARATOR: char = '\t';
 
-/// The key `entry` names its item by: the text before its first
-/// [`KEY_SEPARATOR`], or all of it.
+/// Return the text before the first tab, or the whole entry if it contains
+/// no tab. For example, `key_of("A.fs\tok")` returns `"A.fs"`.
 pub fn key_of(entry: &str) -> &str {
     entry
         .split_once(KEY_SEPARATOR)
         .map_or(entry, |(key, _)| key)
 }
 
-/// Why a string cannot be a manifest entry. Each would make the rendered file
-/// fail to parse back to the same manifest.
+/// Why the manifest rejected an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryError {
     /// The empty string (blank lines are skipped on parse).
@@ -78,18 +74,15 @@ pub enum EntryError {
     CommentMarker(String),
     /// Leading or trailing whitespace, which an editor may silently strip.
     SurroundingWhitespace(String),
-    /// The same entry twice. Entries are keys: a caller whose items can repeat
-    /// uses [`Manifest::from_counted`].
+    /// An entry occurs more than once. Use [`Manifest::from_counted`] if
+    /// you need to record how often each item occurred.
     Duplicate(String),
-    /// An item passed to [`Manifest::from_counted`] that already ends in the
-    /// ` x<digits>` count suffix, which would make `a x2` indistinguishable from
-    /// `a` twice.
+    /// The item already ends in a count. For example, `a x2` could mean
+    /// one item called `a x2` or two occurrences of `a`.
     ReservedCountSuffix(String),
-    /// Two entries with one key ([`key_of`]): the manifest would no longer say
-    /// which entry is the item's.
+    /// Different entries have the same [key](key_of).
     DuplicateKey(String),
-    /// A [`KEY_SEPARATOR`] inside a [`Manifest::from_keyed`] key or value,
-    /// which would move where the key ends or where one value does.
+    /// A key or value passed to [`Manifest::from_keyed`] contains a tab.
     KeySeparator(String),
 }
 
@@ -140,17 +133,15 @@ fn validate(entry: &str) -> Result<(), EntryError> {
     }
 }
 
-/// A set of manifest entries: each a valid single line (see [`EntryError`]),
-/// held sorted and distinct.
+/// A sorted list of single-line entries with distinct [keys](key_of).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     entries: Vec<String>,
 }
 
 impl Manifest {
-    /// A manifest of exactly these entries. Duplicates are an error: an entry is
-    /// meant to be a key, and two identical ones mean the key is too coarse. So
-    /// are two entries with one [`key_of`].
+    /// Check and sort complete manifest lines. Each line must have a
+    /// different [key](key_of). See [`EntryError`] for invalid entries.
     pub fn from_entries(entries: impl IntoIterator<Item = String>) -> Result<Self, EntryError> {
         let mut entries: Vec<String> = entries.into_iter().collect();
         for e in &entries {
@@ -167,12 +158,15 @@ impl Manifest {
         Ok(Manifest { entries })
     }
 
-    /// A manifest of `(key, value)` items: one entry per key,
-    /// `key<TAB>value<TAB>value…`, its values sorted and counted as
-    /// [`Self::from_counted`] counts items. Several values under one key are
-    /// for an item the oracle reports more than once — FCS records an
-    /// attribute's name and its constructor at one range — so the entry is the
-    /// multiset of their verdicts.
+    /// Group `(key, value)` pairs by key and sort the values for each key.
+    /// For example, FCS can report both an attribute and its constructor at
+    /// the same source position. Use that position as the key and supply
+    /// one pair for each result.
+    ///
+    /// The entry contains the key followed by each distinct value, separated
+    /// by tabs. Repeated values get a count as in [`Self::from_counted`].
+    /// Keys and values must be valid entries without tabs. Values cannot
+    /// already end in a count.
     pub fn from_keyed(
         items: impl IntoIterator<Item = (String, String)>,
     ) -> Result<Self, EntryError> {
@@ -199,11 +193,12 @@ impl Manifest {
         }))
     }
 
-    /// A manifest of these items as a multiset: an item that occurs `n > 1`
-    /// times becomes the single entry `"<item> x<n>"`. For oracles that report
-    /// the same fact more than once (FCS records some symbol uses twice at one
-    /// range), where the multiplicity is itself part of the deterministic output.
-    /// An item may not itself end in ` x<digits>`, so the encoding is injective.
+    /// Record how often each item occurs. For example, two occurrences
+    /// of `a` and one of `b` produce the entries `a x2` and `b`.
+    ///
+    /// Each item must be a valid entry. The suffix ` x` followed by ASCII
+    /// digits is reserved for counts. The resulting entries must have
+    /// distinct [keys](key_of).
     pub fn from_counted(items: impl IntoIterator<Item = String>) -> Result<Self, EntryError> {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for item in items {
@@ -216,8 +211,9 @@ impl Manifest {
         Manifest::from_entries(counts.into_iter().map(|(item, n)| counted(item, n)))
     }
 
-    /// Read a rendered manifest back. Blank lines and `#` comment lines are
-    /// skipped; every other line is an entry.
+    /// Read one entry per line, skipping empty lines and lines beginning
+    /// with `#`. An error includes the line number, starting at 1. A
+    /// duplicate entry or key has line number 0 because it spans lines.
     pub fn parse(text: &str) -> Result<Self, (usize, EntryError)> {
         let mut entries = Vec::new();
         for (i, line) in text.lines().enumerate() {
@@ -254,7 +250,8 @@ impl Manifest {
         &self.entries
     }
 
-    /// What changed from `self` (the expected manifest) to `actual`.
+    /// Compare these expected entries with the results of a run. A changed
+    /// value counts as removing the old entry and adding the new one.
     pub fn diff(&self, actual: &Manifest) -> ManifestDiff {
         let (mut removed, mut added) = (Vec::new(), Vec::new());
         let (mut a, mut b) = (
@@ -279,7 +276,7 @@ impl Manifest {
     }
 }
 
-/// The entries one manifest has and the other lacks. Both lists are sorted.
+/// The differences between the expected and actual results, in sorted order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestDiff {
     /// In the expected manifest, absent from the run.
@@ -294,10 +291,9 @@ impl ManifestDiff {
         self.removed.is_empty() && self.added.is_empty()
     }
 
-    /// A unified-style listing (`- ` removed, `+ ` added), merged in sort order
-    /// so an item that changed bucket shows its old and new lines together when
-    /// the entry format puts the item's key first. At most `limit` lines; the
-    /// rest are counted.
+    /// Show up to `limit` changed entries in sorted order. A minus sign
+    /// marks a removal and a plus sign marks an addition. If any entries
+    /// are omitted, the last line says how many.
     pub fn render(&self, limit: usize) -> String {
         let mut lines: Vec<(&str, char)> = self
             .removed
@@ -321,7 +317,7 @@ impl ManifestDiff {
     }
 }
 
-/// Whether [`UPDATE_ENV`] asks for manifests to be rewritten rather than compared.
+/// Returns `true` when [`UPDATE_ENV`] requests an update.
 #[allow(
     clippy::disallowed_methods,
     reason = "the developer's request to rewrite manifests; not a build's environment"
@@ -330,12 +326,16 @@ pub fn update_requested() -> bool {
     std::env::var_os(UPDATE_ENV).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Compare `actual` against the manifest checked in at `path`, panicking with a
-/// line diff on any difference. `regenerate` is the one command that rewrites
-/// this manifest; it goes into the file's header and the failure message.
+/// Check a run against the manifest at `path`. Supply the command that
+/// regenerates the file as `regenerate`. It appears in the header and
+/// in failure messages.
 ///
-/// With [`UPDATE_ENV`] set, writes `actual` to `path` instead (printing what
-/// moved) and passes.
+/// When [`update_requested`] returns `true`, write `actual` to `path`.
+/// If a valid manifest already exists, print any changes to stderr.
+///
+/// # Panics
+///
+/// Panics if the comparison fails or the update can't be written.
 #[track_caller]
 pub fn check(path: &Path, actual: &Manifest, regenerate: &str) {
     if let Err(message) = compare(path, actual, regenerate) {
@@ -343,14 +343,14 @@ pub fn check(path: &Path, actual: &Manifest, regenerate: &str) {
     }
 }
 
-/// [`check`] for a caller that reports a failure itself — a binary that exits
-/// non-zero with the message — rather than by panicking.
+/// Like [`check`], but return any failure as an error message. A command-line
+/// tool can print the message and exit with a nonzero status.
 pub fn compare(path: &Path, actual: &Manifest, regenerate: &str) -> Result<(), String> {
     compare_with(path, actual, regenerate, update_requested())
 }
 
-/// [`compare`] with the rewrite decision passed in rather than read from
-/// [`UPDATE_ENV`], for a caller whose own tests must not depend on it.
+/// Like [`compare`], with an explicit choice of operation. Pass `true` to
+/// write the results or `false` to check them, regardless of [`UPDATE_ENV`].
 pub fn compare_with(
     path: &Path,
     actual: &Manifest,
@@ -360,10 +360,9 @@ pub fn compare_with(
     compare_described(path, actual, "", regenerate, update)
 }
 
-/// [`compare_with`], with `description` written into the regenerated file's
-/// header above the usual lines. Comparison ignores the header, so a
-/// description that names the run (its source commit, its counts) moves
-/// nothing a check sees.
+/// Like [`compare_with`], with an optional description at the top of the
+/// generated file. Use an empty string to omit it. Comparisons ignore
+/// the header, so the description can include the source commit and counts.
 pub fn compare_described(
     path: &Path,
     actual: &Manifest,
@@ -409,9 +408,9 @@ pub fn compare_described(
     compare_text(&text, &path.display().to_string(), actual, regenerate)
 }
 
-/// The check half of [`compare_described`], against a manifest's text read
-/// from wherever the caller pins it (a file, or a blob of a commit), which
-/// `origin` names in the messages.
+/// Compare `actual` with a manifest you've already read. Supply its location
+/// as `origin` for error messages. For example, if you read the manifest from
+/// a Git commit, include the commit and path. This never writes a file.
 pub fn compare_text(
     text: &str,
     origin: &str,
@@ -429,16 +428,16 @@ pub fn compare_text(
     }
     Err(format!(
         "the run does not match the checked-in manifest {origin}.\n{}\n\
-         Every movement is signal: a lost entry may be a regression, and a gained \
-         one an improvement to acknowledge. If every moved line is intended, \
-         regenerate the manifest and commit the diff:\n  {regenerate}",
+         Check each addition and removal. Even if the total is unchanged, \
+         a regression in one item can cancel out an improvement in another. \
+         If every change is intended, regenerate the manifest and commit the diff:\n  {regenerate}",
         d.render(DIFF_LIMIT),
     ))
 }
 
-/// A key both sides of a [`merge3`] changed from the base, to different
-/// entries. `None` is the key's absence: an item one side dropped and the
-/// other moved conflicts too.
+/// A key that the branches changed in different ways. Each field after `key`
+/// contains the full entry or `None` if that version omitted the key. Deleting
+/// an entry on one branch and editing it on the other also causes a conflict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeConflict {
     pub key: String,
@@ -447,8 +446,7 @@ pub struct MergeConflict {
     pub theirs: Option<String>,
 }
 
-/// The three-way merge of one key's entries: a side that left the base alone
-/// takes the other side's. `Err(())` when both changed it, differently.
+/// Merge one value. Only incompatible changes on both sides conflict.
 fn merge_one<T: PartialEq>(base: T, ours: T, theirs: T) -> Result<T, ()> {
     if ours == theirs || theirs == base {
         Ok(ours)
@@ -459,12 +457,12 @@ fn merge_one<T: PartialEq>(base: T, ours: T, theirs: T) -> Result<T, ()> {
     }
 }
 
-/// The three-way merge of two manifests changed independently from `base`,
-/// key by key ([`key_of`]): each key takes the entry of whichever side changed
-/// it, adding and dropping included. Fails, naming each, on the keys both sides
-/// changed to different entries; nothing else can conflict.
+/// Merge independent edits to `base`, one [key](key_of) at a time.
+/// If one branch changed a key, keep its edit, including a deletion.
+/// If both made the same change, keep it once. If the changes conflict,
+/// return a list of every key that needs manual resolution.
 ///
-/// Symmetric in `ours` and `theirs`, and `merge3(b, m, m) == Ok(m)`.
+/// Swapping `ours` and `theirs` leaves the merged manifest unchanged.
 pub fn merge3(
     base: &Manifest,
     ours: &Manifest,
@@ -503,7 +501,7 @@ pub fn merge3(
     }
 }
 
-/// Which input of a [`merge_files`] a problem is in.
+/// The input to [`merge_files`] that contains the error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeSide {
     Base,
@@ -511,23 +509,21 @@ pub enum MergeSide {
     Theirs,
 }
 
-/// Why [`merge_files`] produced no merged manifest.
+/// Why [`merge_files`] couldn't produce a clean merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeFailure {
-    /// An input is not a rendered manifest, so it has no keys to merge by.
+    /// An input failed to parse. See [`Manifest::parse`] for line numbering.
     Malformed {
         side: MergeSide,
         line: usize,
         error: EntryError,
     },
-    /// An input has an entry with no key ([`key_of`] is all of it), so the
-    /// merge could not tell a rewrite of it from a new item: a branch from
-    /// before the manifest was keyed, say, whose rewrite of a line would come
-    /// out beside the keyed one rather than conflict with it.
+    /// An entry lacks a tab separating the key from the value. Two edits to
+    /// such a line could look like two unrelated additions.
     Unkeyed { side: MergeSide, entry: String },
-    /// Both sides changed the same keys (or the header) differently.
-    /// `marked` is the merge with each such key's three entries between Git's
-    /// conflict markers, in its sorted place, for a person to resolve.
+    /// Both branches changed a key or the header in different ways.
+    /// `marked` contains the merged file with Git conflict markers around
+    /// each conflicting entry or header.
     Conflicts {
         header: bool,
         keys: Vec<MergeConflict>,
@@ -535,8 +531,7 @@ pub enum MergeFailure {
     },
 }
 
-/// A rendered manifest's comment lines, in order, and its entries, each of
-/// which must be keyed.
+/// Collect the comments in order and check that every entry has an explicit key.
 fn split_file(text: &str, side: MergeSide) -> Result<(Vec<&str>, Manifest), MergeFailure> {
     let header = text.lines().filter(|l| l.starts_with('#')).collect();
     let manifest = Manifest::parse(text).map_err(|(line, error)| MergeFailure::Malformed {
@@ -553,11 +548,13 @@ fn split_file(text: &str, side: MergeSide) -> Result<(Vec<&str>, Manifest), Merg
     Ok((header, manifest))
 }
 
-/// [`merge3`] over three rendered manifest files — what the Git merge driver
-/// `tools/manifest-merge.sh` runs. Every entry of every input must be keyed
-/// ([`MergeFailure::Unkeyed`]). The comment header merges as one value: a
-/// side that left it alone takes the other side's. The result is rendered as
-/// [`Manifest::render`] renders: the header, then the entries sorted.
+/// Merge three manifest files using [`merge3`]. Every entry in all three
+/// files must have an explicit key followed by a tab.
+///
+/// The comment lines form one header. If both branches edit that header
+/// differently, it conflicts. On success, the result contains the header
+/// followed by sorted entries. On a conflict, [`MergeFailure::Conflicts`]
+/// includes a copy with Git conflict markers.
 pub fn merge_files(base: &str, ours: &str, theirs: &str) -> Result<String, MergeFailure> {
     let (base_header, base) = split_file(base, MergeSide::Base)?;
     let (ours_header, ours) = split_file(ours, MergeSide::Ours)?;
@@ -589,14 +586,13 @@ pub fn merge_files(base: &str, ours: &str, theirs: &str) -> Result<String, Merge
         }
         (header, entries) => {
             let keys = entries.as_ref().err().cloned().unwrap_or_default();
-            // The clean keys' entries and the conflicted keys' blocks, each at
-            // its key's sorted place. Both sides drop a conflicted key, so
-            // the merge leaves it out of `clean` too.
+            // Merge again without the conflicting keys, then insert each
+            // conflict block where its key would sort.
             let conflicted: BTreeSet<&str> = keys.iter().map(|c| c.key.as_str()).collect();
             let clean = merge3(
                 &base,
-                &without(&ours, &conflicted),
-                &without(&theirs, &conflicted),
+                &without_keys(&ours, &conflicted),
+                &without_keys(&theirs, &conflicted),
             )
             .expect("no key left that both sides changed");
             let mut blocks: Vec<(&str, Option<&MergeConflict>)> = clean
@@ -625,8 +621,8 @@ pub fn merge_files(base: &str, ours: &str, theirs: &str) -> Result<String, Merge
     }
 }
 
-/// `m` without the entries whose keys are in `keys`.
-fn without(m: &Manifest, keys: &BTreeSet<&str>) -> Manifest {
+/// Remove all entries with the given keys.
+fn without_keys(m: &Manifest, keys: &BTreeSet<&str>) -> Manifest {
     Manifest::from_entries(
         m.entries
             .iter()
@@ -686,9 +682,8 @@ mod tests {
             }
         }
 
-        /// A counted manifest decodes back to exactly the multiset it was built
-        /// from (so distinct multisets never collapse to one manifest): the
-        /// count suffix cannot be forged by an item that spells one itself.
+        /// Decoding a counted manifest must recover the original items and
+        /// their exact counts.
         #[test]
         fn from_counted_decodes_to_its_multiset(
             items in prop::collection::vec(
@@ -731,15 +726,13 @@ mod tests {
         }
     }
 
-    /// A keyed manifest over a small key and value alphabet, so independently
-    /// generated ones share keys: each key absent, bare (`a`), or with a value
-    /// (`a<TAB>x`).
+    /// Use a small alphabet so independently generated manifests share keys.
+    /// A key can be absent, appear alone (`a`) or have a value (`a<TAB>x`).
     fn keyed() -> impl Strategy<Value = BTreeMap<String, Option<String>>> {
         prop::collection::btree_map("[a-d]{1,2}", prop::option::of("[xyz]"), 0..8)
     }
 
-    /// `map` with every bare key given a value: the form the merge driver
-    /// accepts.
+    /// Give every bare key a value so the merge driver can read the result.
     fn valued(map: BTreeMap<String, Option<String>>) -> BTreeMap<String, Option<String>> {
         map.into_iter()
             .map(|(k, v)| (k, Some(v.unwrap_or_else(|| "w".to_string()))))
@@ -754,8 +747,8 @@ mod tests {
         .expect("one entry per key")
     }
 
-    /// `base` with each key in `edits` set to its edit: `None` drops it,
-    /// `Some(v)` writes `v` (itself absent-or-valued).
+    /// Apply the edits to `base`. An outer `None` deletes the key. An inner
+    /// `None` keeps the key without a value.
     type Edits = BTreeMap<String, Option<Option<String>>>;
 
     fn edits() -> impl Strategy<Value = Edits> {
@@ -780,7 +773,7 @@ mod tests {
         out
     }
 
-    /// The naive oracle: per key, the three sides' entries, and the conflicts.
+    /// Merge each key independently to get the expected entries or conflicts.
     fn reference_merge(b: &Manifest, o: &Manifest, t: &Manifest) -> Result<Manifest, Vec<String>> {
         let map = |m: &Manifest| -> BTreeMap<String, String> {
             m.entries()
@@ -836,16 +829,16 @@ mod tests {
         }
 
         #[test]
-        fn a_side_that_changed_nothing_takes_the_other(b in keyed(), m in keyed()) {
+        fn merging_with_an_unchanged_branch_preserves_all_edits(b in keyed(), m in keyed()) {
             let (b, m) = (manifest_of(&b), manifest_of(&m));
             prop_assert_eq!(merge3(&b, &m, &m), Ok(m.clone()));
             prop_assert_eq!(merge3(&b, &b, &m), Ok(m.clone()));
             prop_assert_eq!(merge3(&b, &m, &b), Ok(m.clone()));
         }
 
-        /// Merging is idempotent: folding the same side in again changes nothing.
+        /// Merging the same branch twice must give the same result.
         #[test]
-        fn merging_a_side_in_twice_changes_nothing(b in keyed(), eo in edits(), et in edits()) {
+        fn merging_the_same_branch_twice_preserves_the_result(b in keyed(), eo in edits(), et in edits()) {
             let (base, ours, theirs) =
                 (manifest_of(&b), manifest_of(&apply(&b, &eo)), manifest_of(&apply(&b, &et)));
             if let Ok(merged) = merge3(&base, &ours, &theirs) {
@@ -854,9 +847,9 @@ mod tests {
             }
         }
 
-        /// Edits to disjoint keys always merge, to both edits applied.
+        /// A merge should preserve both edits when they affect different keys.
         #[test]
-        fn disjoint_edits_merge_to_both(b in keyed(), eo in edits(), et in edits()) {
+        fn merge_preserves_edits_to_disjoint_keys(b in keyed(), eo in edits(), et in edits()) {
             let et: Edits = et.into_iter().filter(|(k, _)| !eo.contains_key(k)).collect();
             let both: Edits = eo.iter().chain(&et).map(|(k, v)| (k.clone(), v.clone())).collect();
             prop_assert_eq!(
@@ -865,8 +858,8 @@ mod tests {
             );
         }
 
-        /// One key moved to two different entries is always a conflict, and
-        /// the only one, whatever else either side did elsewhere.
+        /// If both branches edit a single key differently, only that key
+        /// should conflict. Other edits affect distinct keys.
         #[test]
         fn one_key_changed_two_ways_always_conflicts(
             b in keyed(),
@@ -900,8 +893,8 @@ mod tests {
             prop_assert_eq!(conflict_keys(r), Err(vec![key.clone()]));
         }
 
-        /// The file form merges as the manifests do, its header included, and
-        /// a conflicted merge marks every conflicted key's entries.
+        /// Check the merged entries and header. Every conflicting key must
+        /// appear inside conflict markers.
         #[test]
         fn merge_files_renders_merge3(
             b in keyed(), eo in edits(), et in edits(),
@@ -933,8 +926,7 @@ mod tests {
             }
         }
 
-        /// A keyed manifest has one entry per key, and its values under each
-        /// key are exactly the multiset it was given.
+        /// Each key gets one entry that preserves all values and their counts.
         #[test]
         fn from_keyed_keeps_each_keys_value_multiset(
             items in prop::collection::vec(("[a-c]", "[xy]{1,2}"), 0..12)
@@ -988,10 +980,8 @@ mod tests {
     }
 
     proptest! {
-        /// The driver merges only keyed manifests: an unkeyed entry is its own
-        /// key, so a line one side rewrote in the old format and the other
-        /// rekeyed would merge to both. Any side with one fails, naming it —
-        /// a branch from before a manifest was keyed included.
+        /// The driver must identify any input with a missing tab. Otherwise two
+        /// different rewrites of an unkeyed line could both survive the merge.
         #[test]
         fn an_unkeyed_entry_on_any_side_fails_the_merge(
             b in keyed(), o in keyed(), t in keyed(), side in 0..3usize, bare in "[a-d]{1,2}"
@@ -1010,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_manifest_names_its_side() {
+    fn parse_errors_identify_the_invalid_merge_input() {
         assert!(matches!(
             merge_files("a\tx\n", "a\tx\n", "a\tx\na\ty\n"),
             Err(MergeFailure::Malformed {
@@ -1020,8 +1010,7 @@ mod tests {
         ));
     }
 
-    /// Every checked-in manifest parses — keys distinct included — so the
-    /// merge driver `.gitattributes` names for them can read each one.
+    /// Each checked-in manifest must parse and have distinct keys.
     #[test]
     fn every_checked_in_manifest_parses() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1053,9 +1042,8 @@ mod tests {
         );
     }
 
-    /// The merge driver only knows an item by its key, so every manifest
-    /// `.gitattributes` gives it must key every entry: an unkeyed line both
-    /// sides rewrote would merge to both new lines rather than conflict.
+    /// Every entry in a file handled by the merge driver needs a tab
+    /// between the key and its value.
     #[test]
     fn every_merge_driver_manifest_is_keyed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1092,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn check_passes_on_a_match_and_names_the_moved_lines_otherwise() {
+    fn comparison_reports_changed_entries_and_the_regeneration_command() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("m.txt");
         let m = |es: &[&str]| Manifest::from_entries(es.iter().map(|s| s.to_string())).unwrap();
@@ -1119,11 +1107,8 @@ mod tests {
 
     const CHILD_VAR: &str = "BORZOI_MANIFEST_CHILD";
 
-    /// Child entry for the gate's own entry points, which read
-    /// [`UPDATE_ENV`] from the process: against the manifest `a 1` in the
-    /// directory the parent names, it reports [`update_requested`], then
-    /// runs [`compare`] and [`check`] with the run `a 2`, each line on
-    /// stderr.
+    /// Compare the expected `a 1` with the actual `a 2` in a child process
+    /// so the test can set [`UPDATE_ENV`] without affecting other tests.
     #[test]
     #[ignore = "child-process entry for the gate's environment tests"]
     fn child() {
@@ -1141,10 +1126,9 @@ mod tests {
         eprintln!("check passed");
     }
 
-    /// What the gate's entry points do in a child copy of this test binary,
-    /// against the manifest `a 1` and the run `a 2`, with [`UPDATE_ENV`] set
-    /// to `update` (or removed): whether the child passed, its stderr, and
-    /// the manifest's text afterwards.
+    /// Run the comparison in a child process with [`UPDATE_ENV`] set to
+    /// `update` or unset for `None`. Return the child's success flag, stderr
+    /// and the final contents of the manifest.
     fn gate_in_a_child(update: Option<&str>) -> (bool, String, String) {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("m.txt");
@@ -1175,10 +1159,10 @@ mod tests {
         )
     }
 
-    /// Without a request to rewrite, `compare` reports the moved lines and
-    /// `check` panics with them, leaving the manifest as it was.
+    /// With updates disabled, both functions should report the diff and
+    /// leave the manifest unchanged.
     #[test]
-    fn the_gate_fails_on_movement_unless_a_rewrite_is_requested() {
+    fn unexpected_changes_fail_the_check_and_preserve_the_manifest() {
         for update in [None, Some(""), Some("0")] {
             let (passed, stderr, text) = gate_in_a_child(update);
             assert!(!passed, "{update:?}: the child passed\n{stderr}");
@@ -1206,10 +1190,10 @@ mod tests {
         }
     }
 
-    /// With a request to rewrite, both pass, the manifest is the run, and
-    /// what moved is printed.
+    /// With updates enabled, both functions should succeed. Check the
+    /// updated file and the diff on stderr.
     #[test]
-    fn a_requested_rewrite_writes_the_run_and_prints_what_moved() {
+    fn updating_replaces_the_manifest_and_prints_the_diff() {
         for update in ["1", "true"] {
             let (passed, stderr, text) = gate_in_a_child(Some(update));
             assert!(passed, "{update}: the child failed\n{stderr}");
@@ -1230,10 +1214,10 @@ mod tests {
         }
     }
 
-    /// A description heads the regenerated file, a blank comment line below
-    /// it; without one the file starts with the usual header.
+    /// Separate the description from the standard header with a blank
+    /// comment line. Omit both when no description is given.
     #[test]
-    fn a_description_heads_the_regenerated_file() {
+    fn regenerated_files_start_with_the_optional_description() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("m.txt");
         let m = Manifest::from_entries(["a".to_string()]).unwrap();
@@ -1245,7 +1229,7 @@ mod tests {
         assert!(text.starts_with("# Generated;"), "{text}");
     }
 
-    /// ` x` with no digits is no count suffix; ` x2` is.
+    /// A count suffix needs at least one digit.
     #[test]
     fn only_digits_make_a_count_suffix() {
         assert!(Manifest::from_counted(["a x".to_string()]).is_ok());
@@ -1273,7 +1257,7 @@ mod tests {
     /// A rendered diff lists `limit` lines and counts the rest, and says
     /// nothing more when nothing is left out.
     #[test]
-    fn a_rendered_diff_counts_what_it_leaves_out() {
+    fn truncated_diffs_count_omitted_entries() {
         let m = |es: &[&str]| Manifest::from_entries(es.iter().map(|s| s.to_string())).unwrap();
         let d = m(&["a", "b"]).diff(&m(&["c", "d"]));
         let exact = d.render(4);
@@ -1285,7 +1269,7 @@ mod tests {
         assert!(d.render(1).ends_with("- a\n… and 3 more\n"));
     }
 
-    /// Each refusal says what is wrong and with which entry.
+    /// Each error identifies both the problem and the offending entry.
     #[test]
     fn an_entry_error_names_its_entry() {
         for (error, text) in [

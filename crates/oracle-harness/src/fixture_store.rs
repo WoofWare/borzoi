@@ -1,61 +1,32 @@
-//! Fixture trees named by their contents.
+//! Give test fixtures the same paths each time a test runs.
 //!
-//! A test that hands an oracle a source file names it by path, and the path
-//! reaches the answer: FCS derives an implicit module's name from the file's
-//! stem and reports declarations by file. A fixture written under a fresh
-//! name per run therefore asks a different question each run, though its
-//! contents are the same. Here a tree of files is written once, under a
-//! directory named by the digest of its contents, and every later request for
-//! the same tree, in this process, another, or another worktree's, gets the
-//! same paths.
+//! For example, FCS uses the file name to choose the implicit module name
+//! of an F# source file. A fresh temporary name can change the answer even
+//! if the source stays the same. Use [`shared`] to reuse the same paths
+//! across runs, processes and worktrees.
 //!
-//! **Layout.** A single file ([`FixtureStore::file`]) is
-//! `<root>/files/<prefix><digest>.<extension>`, every one in that one
-//! directory: FCS resolves a script's SDK once per directory, by running
-//! `dotnet`, so a directory per file would cost a process per request. Its
-//! digest is the SHA-1 of the prefix, the extension and the contents, each
-//! length-prefixed, so two names that differ only in case have different
-//! digests, and so differ in more than case, unless they are the same name.
-//! A tree ([`FixtureStore::tree`]) is `<root>/<digest>/<relative path>…`,
-//! where the digest is the SHA-1 of the tree's canonical encoding: its files
-//! in byte order of their relative paths, each path and its contents
-//! length-prefixed. Each is staged in `<root>/.staging-…` and renamed into
-//! place, so it is never seen half-written.
+//! Use [`FixtureStore::file`] when any stable name will do. If the file
+//! must be named `Library.fs`, or if several files refer to each other,
+//! use [`FixtureStore::tree`] to choose their relative paths.
 //!
-//! **What is handed out.** Before [`FixtureStore::file`] returns, the file is
-//! read back and must hold the bytes asked for. Before [`FixtureStore::tree`]
-//! returns, the entry is read back and must hold exactly the tree asked for:
-//! the same relative paths, no other file or directory, and the same bytes. A
-//! file system that cannot hold the tree (two names that differ only in case
-//! on a case-insensitive volume, say) or an entry changed since it was
-//! written fails loudly, never a tree with other contents. Opening a store
-//! checks that `files/` holds only regular files with names [`FixtureStore::file`]
-//! could have written, so no file there is one a tool searches for.
+//! ```no_run
+//! use borzoi_oracle_harness::fixture_store::shared;
 //!
-//! **Lifetime.** A store holds a shared lock on `<root>/.lock` for as long as
-//! it is open, and an entry is never removed while any store holds it. On
-//! opening, a store that can take the lock exclusively, so that no other
-//! store is open, removes the entries no one has asked for in
-//! [`FixtureStore::open`]'s `unused_for`, and staging directories left by a
-//! process that died. Asking for an entry marks it used (its modification
-//! time). Callers never delete what they are handed: another test may be
-//! reading the same entry.
+//! let project = shared().tree(&[
+//!     ("Library.fs", "module Library\nlet answer = 42"),
+//!     ("Main.fs", "module Main\nlet x = Library.answer"),
+//! ]);
+//! assert_eq!(project.files[0], project.root.join("Library.fs"));
+//! ```
 //!
-//! Collecting reads every entry's time, so it is skipped while nothing can
-//! have gone unused that long: `<root>/.oldest-use`'s modification time is,
-//! after each collection, the earliest last use of an entry it kept (or the
-//! collection's start, if it kept none), and anything written or used since
-//! is later. A collection runs only once that time is before the cutoff. The
-//! stamp only ever skips a collection, so it can keep an entry longer than
-//! `unused_for` (a clock set back, say) but never remove one sooner: removal
-//! reads the entry's own time.
+//! Treat returned files as read-only. Another test may be using them.
+//! The store checks the paths and contents each time you ask for a fixture.
+//! If a fixture has changed, the request panics.
 //!
-//! **The shared store.** [`shared`] is `$HOME/.cache/borzoi/fixtures`, so
-//! that its entries outlive one `nix develop` session's `TMPDIR`. No entry of
-//! a [`temp_root::SEARCHED_NAMES`] name may be in or above it, as for the
-//! temporary directory, but for the names in
-//! [`temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE`]:
-//! [`FixtureStore::open`] refuses any other such root.
+//! Keep the store open while using its paths. Cleanup only runs when
+//! opening a store that no other caller has open. Each request restarts
+//! the retention period, which is [one week](SHARED_UNUSED_FOR) for the
+//! shared store.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,48 +40,47 @@ use sha1::{Digest as _, Sha1};
 
 use crate::temp_root;
 
-/// How long an entry of [`shared`] may go unasked-for before a store that
-/// opens with no other store open removes it.
+/// The shared store can remove fixtures that have gone unused for this long.
 pub const SHARED_UNUSED_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The name of the lock file in a store's root.
 const LOCK: &str = ".lock";
 
-/// The name of the file, in a store's root, whose modification time is no
-/// later than any entry's last use (see the module documentation).
+/// Timestamp of the least recently used entry at the last cleanup.
 const OLDEST_USE: &str = ".oldest-use";
 
 /// The prefix of a staging directory's name in a store's root.
 const STAGING: &str = ".staging-";
 
-/// The tag every tree digest's input starts with, so that a change to the
-/// encoding names every tree afresh.
+/// Version tag for the tree encoding. Changing it gives each tree a new path.
 const ENCODING: &[u8] = b"borzoi-fixture-tree-1\0";
 
-/// The tag every file digest's input starts with.
+/// Version tag for the single-file encoding.
 const FILE_ENCODING: &[u8] = b"borzoi-fixture-file-1\0";
 
-/// The directory, in a store's root, that holds every single file.
+/// Directory shared by all single-file fixtures.
 const FILES: &str = "files";
 
-/// An open fixture store: a root directory, and the shared lock that keeps
-/// its entries from being collected while this value lives.
+/// An open store. Its entries remain available until the last store
+/// at this root closes.
 pub struct FixtureStore {
     root: PathBuf,
-    /// Held shared for the store's life; never read.
+    /// The shared lock prevents cleanup for the lifetime of this handle.
     _lock: File,
 }
 
-/// A tree as [`FixtureStore::tree`] wrote it: the entry's directory, and the
-/// absolute path of each file, in the order the files were given.
+/// Paths to the files requested from [`FixtureStore::tree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
+    /// Absolute path to the directory containing this tree.
     pub root: PathBuf,
+    /// Absolute file paths in the order supplied by the caller.
     pub files: Vec<PathBuf>,
 }
 
-/// The process's store under `$HOME/.cache/borzoi/fixtures`, opened on first
-/// use with [`SHARED_UNUSED_FOR`].
+/// Open `$HOME/.cache/borzoi/fixtures` on first use and keep it open for
+/// the rest of the process. See [`FixtureStore::open`] for requirements
+/// on the store directory.
 pub fn shared() -> &'static FixtureStore {
     static SHARED: OnceLock<FixtureStore> = OnceLock::new();
     SHARED.get_or_init(|| {
@@ -125,11 +95,17 @@ pub fn shared() -> &'static FixtureStore {
 }
 
 impl FixtureStore {
-    /// Open the store at `root`, creating it if it does not exist. Panics if
-    /// `root` has a [`temp_root::SEARCHED_NAMES`] entry in or above it, but
-    /// for [`temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE`], or cannot be
-    /// checked. If no other store at `root` is open, first removes
-    /// every entry not asked for in `unused_for` and every staging directory.
+    /// Open or create a store at `root`. If no other caller has it open,
+    /// the store can remove fixtures last requested more than `unused_for`
+    /// ago and discard incomplete writes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the store can't open, if the shared files directory
+    /// contains unexpected entries or if a build tool could pick up
+    /// configuration from `root` or its parents. The names checked are
+    /// [`temp_root::SEARCHED_NAMES`] except for
+    /// [`temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE`].
     pub fn open(root: &Path, unused_for: Duration) -> FixtureStore {
         fs::create_dir_all(root)
             .unwrap_or_else(|e| panic!("creating the fixture store {}: {e}", root.display()));
@@ -143,14 +119,14 @@ impl FixtureStore {
         match temp_root::searched_entry_at_or_above(&root, &names) {
             Ok(None) => {}
             Ok(Some((entry, reader))) => panic!(
-                "the fixture store {} has {} in or above it, and {reader} reads such an entry \
-                 above a project, so an oracle's answers about its fixtures would depend on it",
+                "cannot use fixture store {}. Found {} where {reader} could read it \
+                 and change the test results",
                 root.display(),
                 entry.display()
             ),
             Err(e) => panic!(
-                "whether the fixture store {} has a file in or above it that a tool searches \
-                 for could not be checked: {e}",
+                "could not check the fixture store {} and its parents for files \
+                 that affect builds: {e}",
                 root.display()
             ),
         }
@@ -161,15 +137,20 @@ impl FixtureStore {
             .truncate(false)
             .open(root.join(LOCK))
             .unwrap_or_else(|e| panic!("opening {}: {e}", root.join(LOCK).display()));
+        // No other process may be using a fixture during cleanup. If
+        // someone else holds a lock, skip cleanup and join the readers.
         match lock.try_lock() {
             Ok(()) => {
                 let cutoff = SystemTime::now()
                     .checked_sub(unused_for)
                     .unwrap_or(SystemTime::UNIX_EPOCH);
+                // The stamp lets us skip a full scan when even the oldest
+                // entry is recent. A clock adjustment can delay cleanup,
+                // but removal always checks each entry's own timestamp.
                 let stamp = root.join(OLDEST_USE);
                 let oldest_use = fs::metadata(&stamp).and_then(|m| m.modified());
                 if !oldest_use.is_ok_and(|oldest| oldest >= cutoff) {
-                    let oldest = collect(&root, cutoff);
+                    let oldest = remove_expired_entries(&root, cutoff);
                     File::create(&stamp)
                         .and_then(|file| file.set_modified(oldest))
                         .unwrap_or_else(|e| panic!("stamping {}: {e}", stamp.display()));
@@ -184,19 +165,25 @@ impl FixtureStore {
         }
         lock.lock_shared()
             .unwrap_or_else(|e| panic!("locking {} shared: {e}", root.join(LOCK).display()));
+        // FCS starts dotnet once per directory to resolve a script's
+        // SDK. Sharing a directory avoids that cost for each file.
         let files = root.join(FILES);
         fs::create_dir_all(&files).unwrap_or_else(|e| panic!("creating {}: {e}", files.display()));
         check_files(&files);
         FixtureStore { root, _lock: lock }
     }
 
-    /// The file `<prefix><digest>.<extension>` holding `contents`, in the
-    /// store's one directory of files, written if the store does not have it
-    /// yet.
+    /// Return the absolute path to a file containing exactly `contents`.
+    /// For example, `file("test_", "fs", bytes)` creates or reuses
+    /// `files/test_<digest>.fs` under [`Self::root`]. The name depends on
+    /// the prefix, extension and bytes.
     ///
-    /// Panics if `prefix` holds anything but ASCII letters, digits, `_` and
-    /// `-`, or if `extension` is empty or holds anything but ASCII letters
-    /// and digits; and if the file, once written, does not hold `contents`.
+    /// # Panics
+    ///
+    /// Panics if `prefix` contains anything except ASCII letters, digits,
+    /// `_` or `-`. The extension must contain at least one ASCII letter
+    /// or digit and no other characters. Also panics if the store can't
+    /// write or verify the file.
     pub fn file(&self, prefix: &str, extension: &str, contents: &[u8]) -> PathBuf {
         assert!(
             prefix.bytes().all(is_prefix_byte),
@@ -231,9 +218,8 @@ impl FixtureStore {
             .and_then(|_| fs::read(&path).ok());
         if held.as_deref() != Some(contents) {
             panic!(
-                "the fixture file {} is not a regular file holding the bytes its name is the \
-                 digest of; something changed it after it was written. Delete it to have it \
-                 written again.",
+                "could not verify the contents of fixture file {}. Once no tests \
+                 are using it, delete it and rerun the test to recreate it.",
                 path.display()
             );
         }
@@ -243,29 +229,35 @@ impl FixtureStore {
         path
     }
 
-    /// The store's root, resolved.
+    /// The absolute path of the store after resolving symbolic links.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The entry holding exactly `files`, each a relative path and its
-    /// contents, written if the store does not have it yet.
+    /// Create or reuse a directory containing exactly the requested files.
+    /// Pass pairs of relative path and contents. Changing the order of the
+    /// pairs changes the order of [`Tree::files`] but keeps the same directory.
     ///
-    /// Panics if `files` is empty, or a path is not relative, has an empty,
-    /// `.` or `..` component, or names a file another path also names or
-    /// treats as a directory; and if the entry, once written, does not hold
-    /// exactly `files` (see the module documentation).
+    /// # Panics
+    ///
+    /// Panics if there are no files, a path appears twice, or a path is
+    /// used as both a file and a directory. Separate components with `/`.
+    /// Paths must be relative and cannot contain a NUL byte or an empty,
+    /// `.` or `..` component.
+    ///
+    /// Also panics if the store can't write or verify the tree. For example,
+    /// a case-insensitive file system may be unable to store both `A.fs`
+    /// and `a.fs`.
     pub fn tree<P: AsRef<str>, C: AsRef<[u8]>>(&self, files: &[(P, C)]) -> Tree {
-        let wanted = canonical(files);
-        let entry = self.root.join(digest(&wanted));
+        let wanted = validate_tree_paths(files);
+        let entry = self.root.join(tree_digest(&wanted));
         if fs::symlink_metadata(&entry).is_err() {
-            self.write(&entry, &wanted);
+            self.publish_tree(&entry, &wanted);
         }
-        if let Err(why) = holds_exactly(&entry, &wanted) {
+        if let Err(why) = verify_tree_contents(&entry, &wanted) {
             panic!(
-                "the fixture store entry {} does not hold the tree its name is the digest of \
-                 ({why}); something changed it after it was written. Delete it to have it \
-                 written again.",
+                "fixture directory {} differs from the requested tree ({why}). Once no tests \
+                 are using it, delete it and rerun the test to recreate it.",
                 entry.display()
             );
         }
@@ -281,10 +273,9 @@ impl FixtureStore {
         }
     }
 
-    /// Stage `wanted` and rename it to `entry`. Another writer may rename
-    /// the same tree into place first, which is not an error: the caller
-    /// checks the entry either way.
-    fn write(&self, entry: &Path, wanted: &BTreeMap<String, Vec<u8>>) {
+    /// Publish the whole tree at once. If another writer gets there first,
+    /// leave its tree in place for the caller to verify.
+    fn publish_tree(&self, entry: &Path, wanted: &BTreeMap<String, Vec<u8>>) {
         static STAGED: AtomicUsize = AtomicUsize::new(0);
         let staging = self.root.join(format!(
             "{STAGING}{}-{}",
@@ -300,7 +291,7 @@ impl FixtureStore {
         }
         // Checked before it is renamed into place, so that a tree this file
         // system cannot hold never becomes an entry.
-        if let Err(why) = holds_exactly(&staging, wanted) {
+        if let Err(why) = verify_tree_contents(&staging, wanted) {
             let _ = fs::remove_dir_all(&staging);
             panic!(
                 "this file system cannot hold the fixture tree {} ({why}): are two of its \
@@ -317,9 +308,10 @@ impl FixtureStore {
     }
 }
 
-/// `files` as a map from relative path to contents, after holding each path
-/// to the rules [`FixtureStore::tree`] states.
-fn canonical<P: AsRef<str>, C: AsRef<[u8]>>(files: &[(P, C)]) -> BTreeMap<String, Vec<u8>> {
+/// Check the paths and return the file contents in relative path order.
+fn validate_tree_paths<P: AsRef<str>, C: AsRef<[u8]>>(
+    files: &[(P, C)],
+) -> BTreeMap<String, Vec<u8>> {
     assert!(
         !files.is_empty(),
         "a fixture tree must hold at least one file"
@@ -369,11 +361,11 @@ fn canonical<P: AsRef<str>, C: AsRef<[u8]>>(files: &[(P, C)]) -> BTreeMap<String
     wanted
 }
 
-/// The digest naming the tree `wanted`: SHA-1, in lower-case hex, over
-/// [`ENCODING`] and then, for each file in byte order of its path, the
-/// path's length and bytes and the contents' length and bytes, each length
-/// a little-endian `u64`.
-fn digest(wanted: &BTreeMap<String, Vec<u8>>) -> String {
+/// Return the digest used as the tree's directory name.
+fn tree_digest(wanted: &BTreeMap<String, Vec<u8>>) -> String {
+    // SHA-1 input starts with the encoding version. Then for each file
+    // in path order, write its path and contents, each preceded by its
+    // byte length as a little-endian u64.
     let mut hasher = Sha1::new();
     hasher.update(ENCODING);
     for (path, contents) in wanted {
@@ -389,11 +381,9 @@ fn digest(wanted: &BTreeMap<String, Vec<u8>>) -> String {
         .collect()
 }
 
-/// Whether the directory `dir` holds exactly `wanted`: every regular file
-/// under it, by its path relative to `dir`, with its bytes, and nothing
-/// else but the directories those paths pass through. `Err` says how it
-/// differs.
-fn holds_exactly(dir: &Path, wanted: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+/// Check that the files under `dir` have the expected paths and contents.
+/// Reject any extra files or directories.
+fn verify_tree_contents(dir: &Path, wanted: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
     let wanted_dirs: BTreeSet<&str> = wanted
         .keys()
         .flat_map(|path| path.match_indices('/').map(|(at, _)| &path[..at]))
@@ -443,11 +433,11 @@ fn holds_exactly(dir: &Path, wanted: &BTreeMap<String, Vec<u8>>) -> Result<(), S
     Ok(())
 }
 
-/// The digest naming the file `<prefix><digest>.<extension>` holding
-/// `contents`: SHA-1, in lower-case hex, over [`FILE_ENCODING`] and then the
-/// prefix, the extension and the contents, each as its length (a
-/// little-endian `u64`) and its bytes.
+/// Return the digest used in a single file's name.
 fn file_digest(prefix: &str, extension: &str, contents: &[u8]) -> String {
+    // Include prefix and extension so requests differing only in case
+    // have distinct digests even on case-insensitive volumes. After the
+    // version tag, each field starts with a little-endian u64 length.
     let mut hasher = Sha1::new();
     hasher.update(FILE_ENCODING);
     for part in [prefix.as_bytes(), extension.as_bytes(), contents] {
@@ -465,9 +455,8 @@ fn is_prefix_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
 }
 
-/// Whether `name` is one [`FixtureStore::file`] could have written:
-/// a prefix, a digest and an extension.
-fn is_file_name(name: &str) -> bool {
+/// Does `name` have the form `<prefix><digest>.<extension>`?
+fn is_fixture_file_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -479,8 +468,8 @@ fn is_file_name(name: &str) -> bool {
         && stem[..stem.len() - 40].bytes().all(is_prefix_byte)
 }
 
-/// Panic unless the directory of files `files` holds only regular files
-/// whose names [`FixtureStore::file`] could have written.
+/// Check that every entry in `files` is a regular file with a name the
+/// store could have generated.
 fn check_files(files: &Path) {
     let entries =
         fs::read_dir(files).unwrap_or_else(|e| panic!("listing {}: {e}", files.display()));
@@ -490,22 +479,20 @@ fn check_files(files: &Path) {
             .file_type()
             .unwrap_or_else(|e| panic!("reading the type of {}: {e}", entry.path().display()))
             .is_file();
-        let named = entry.file_name().to_str().is_some_and(is_file_name);
+        let named = entry.file_name().to_str().is_some_and(is_fixture_file_name);
         assert!(
             regular && named,
-            "{} is not a file the fixture store wrote: an oracle reading its neighbours could \
-             read it. Remove it.",
+            "unexpected entry {} in the fixture store. A tool could read it during a test. \
+             Move it out of the store.",
             entry.path().display()
         );
     }
 }
 
-/// Remove, from the store at `root`, every entry and file last marked used
-/// before `cutoff` and everything staged, and return the earliest last use
-/// of what it kept, or the time it started if it kept nothing. Run only
-/// while holding the store's lock exclusively, so that no store is reading,
-/// staging or using one.
-fn collect(root: &Path, cutoff: SystemTime) -> SystemTime {
+/// Remove expired entries and incomplete writes while holding the
+/// exclusive lock. Return the earliest last-use time among the remaining
+/// entries, or the cleanup start time if none remain.
+fn remove_expired_entries(root: &Path, cutoff: SystemTime) -> SystemTime {
     let oldest = Cell::new(SystemTime::now());
     let unused = |path: &Path| {
         let used = fs::symlink_metadata(path)
@@ -521,7 +508,7 @@ fn collect(root: &Path, cutoff: SystemTime) -> SystemTime {
         for entry in entries {
             let entry = entry.unwrap_or_else(|e| panic!("listing {}: {e}", files.display()));
             let path = entry.path();
-            if entry.file_name().to_str().is_some_and(is_file_name) && unused(&path) {
+            if entry.file_name().to_str().is_some_and(is_fixture_file_name) && unused(&path) {
                 fs::remove_file(&path)
                     .unwrap_or_else(|e| panic!("removing {}: {e}", path.display()));
             }
@@ -550,7 +537,7 @@ fn collect(root: &Path, cutoff: SystemTime) -> SystemTime {
     oldest.get()
 }
 
-/// Whether `name` is a digest as [`digest`] and [`file_digest`] spell one.
+/// Is `name` a digest in the format used for files and trees?
 fn is_digest(name: &str) -> bool {
     name.len() == 40 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

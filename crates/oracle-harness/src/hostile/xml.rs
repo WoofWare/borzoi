@@ -1,24 +1,20 @@
-//! Hostile ways to write a value in an XML document
-//! ([`Kind::XmlSpelling`]).
+//! Vary how a project file represents text in XML ([`Kind::XmlSpelling`]).
 //!
-//! A hostile value has to be written into a project file before any reader
-//! meets it, and XML offers several spellings of one text. [`spell`] writes
-//! `text` each way; the plain way is [`escape`]. What a conforming XML reader
-//! makes of a spelling and what MSBuild makes of it differ (MSBuild
-//! normalises neither attribute values nor line ends), which is the reason
-//! the spellings are a kind of their own: the same value must be read the
-//! same however it was written.
+//! For example, an attribute can contain a literal tab or the character
+//! reference `&#9;`. An XML reader may turn a literal tab into a space.
+//! MSBuild preserves the tab. Test both forms when comparing a reader
+//! with MSBuild.
 //!
-//! XML 1.0 has no spelling at all for some characters (a NUL, most control
-//! characters). [`escape`] refuses them; a hostile spelling writes them
-//! anyway and says the document is malformed ([`Spelt::well_formed`]), which
-//! both readers must then refuse.
+//! Use [`escape`] for the ordinary spelling and [`spell`] for alternatives.
+//! Some characters, including NUL, have no representation in XML 1.0.
+//! [`escape`] reports the first such character. [`spell`] can still produce
+//! a malformed example so you can check that a reader rejects it.
 
 use std::sync::OnceLock;
 
 use super::{Alphabet, Dimension, Entry, Kind};
 
-/// Where the text goes.
+/// Where to insert the text in an XML document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     /// The content of an element.
@@ -27,7 +23,7 @@ pub enum Place {
     Attribute,
 }
 
-/// One way to write a text.
+/// How to write a value in XML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
     /// Every character as a decimal reference.
@@ -37,27 +33,25 @@ pub enum How {
     /// Every character as a hexadecimal reference with upper-case digits and
     /// leading zeros.
     PaddedHexRefs,
-    /// One CDATA section (elements only).
+    /// One or more CDATA sections (element content only).
     Cdata,
-    /// Escaped text with an empty comment between each two characters
-    /// (elements only).
+    /// Insert an empty comment between adjacent characters of the
+    /// escaped text (element content only).
     CommentSplit,
-    /// Escaped text with tabs and line breaks written as themselves.
+    /// Escape markup but leave tabs and line breaks unchanged.
     LiteralWhitespace,
 }
 
-/// A text as XML source.
+/// An XML fragment and whether a reader should accept it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spelt {
-    /// The source text: an element's content, or an attribute's value without
-    /// its quotes.
+    /// Element content or an attribute value without the surrounding quotes.
     pub xml: String,
-    /// Whether the source is well-formed XML 1.0. It is not when the text
-    /// holds a character XML 1.0 has no spelling for.
+    /// False if the original text contains a character XML 1.0 disallows.
     pub well_formed: bool,
 }
 
-/// Whether XML 1.0 can hold `c` at all (its `Char` production).
+/// Returns `true` if XML 1.0 allows the character, even if it needs escaping.
 pub fn representable(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
@@ -75,12 +69,12 @@ fn escaped_char(c: char, place: Place, literal_whitespace: bool, out: &mut Strin
     }
 }
 
-/// The plain spelling of `text`: markup escaped, and tabs and line breaks as
-/// character references, so that every reader reads `text` back.
+/// Escapes markup and writes tabs and line breaks as character references
+/// so the reader can recover the original whitespace.
 ///
 /// # Errors
 ///
-/// The first character XML 1.0 cannot hold, if `text` has one.
+/// Returns the first character XML 1.0 disallows.
 pub fn escape(text: &str, place: Place) -> Result<String, char> {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -92,9 +86,12 @@ pub fn escape(text: &str, place: Place) -> Result<String, char> {
     Ok(out)
 }
 
-/// `text` written `how` in `place`, or `None` where the place has no such
-/// spelling (an attribute holds no CDATA section and no comment) or the
-/// spelling of this text is the plain one.
+/// Writes `text` using the requested spelling. Check [`Spelt::well_formed`]
+/// before expecting a reader to accept the result.
+///
+/// Returns `None` if the spelling doesn't apply here or would produce
+/// the same bytes as ordinary escaping. For example, attributes can't
+/// contain comments, and a single character leaves no gap for a comment.
 pub fn spell(text: &str, how: How, place: Place) -> Option<Spelt> {
     let well_formed = text.chars().all(representable);
     let xml = match how {
@@ -136,11 +133,9 @@ pub fn spell(text: &str, how: How, place: Place) -> Option<Spelt> {
             out
         }
     };
-    // A spelling that writes nothing the plain one does not (a comment split
-    // of one character, literal whitespace in a text with none) has put no
-    // hostile syntax in front of the reader, and is no draw of its dimension.
-    // Asked of a text XML cannot hold as of one it can: its plain spelling
-    // is as ill-formed as this one, and no more a spelling of the dimension.
+    // Don't count a case if the reader would see the ordinary spelling.
+    // Build the comparison string even for malformed text, which `escape`
+    // would reject before we could compare the bytes.
     let mut plain = String::with_capacity(text.len());
     for c in text.chars() {
         escaped_char(c, place, false, &mut plain);
@@ -180,7 +175,7 @@ const TABLE: &[(Dimension, How, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile spellings.
+/// All alternative ways to write a value in XML.
 pub fn alphabet() -> &'static Alphabet<How> {
     static ALPHABET: OnceLock<Alphabet<How>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -203,8 +198,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Every `How`, once. [`listed`] fails to compile when a variant is
-    /// added and not handled, which is the prompt to list it here too.
+    /// One entry per [`How`] variant. Update this list alongside [`listed`].
     const EVERY_HOW: [How; 6] = [
         How::DecimalRefs,
         How::HexRefs,
@@ -214,8 +208,8 @@ mod tests {
         How::LiteralWhitespace,
     ];
 
-    /// Where in [`EVERY_HOW`] each variant sits; exhaustive, so a new
-    /// variant does not compile until it is placed.
+    /// The index of each variant in [`EVERY_HOW`]. The exhaustive match
+    /// makes the compiler flag any missing variants.
     fn listed(how: How) -> usize {
         match how {
             How::DecimalRefs => 0,
@@ -227,8 +221,8 @@ mod tests {
         }
     }
 
-    /// The characters each side of every bound of XML 1.0's `Char`
-    /// production, with whether XML holds them.
+    /// Characters on both sides of each XML 1.0 `Char` boundary, paired
+    /// with whether XML allows them.
     const CHAR_BOUNDS: &[(char, bool)] = &[
         ('\0', false),
         ('\u{8}', false),
@@ -249,12 +243,10 @@ mod tests {
         ('\u{10ffff}', true),
     ];
 
-    /// A spelling that puts none of its syntax into the text is no spelling
-    /// of it, for a text XML cannot hold as for one it can: a comment split
-    /// of one character has no comment, and literal whitespace in a text
-    /// with none has none.
+    /// A single character has no gaps for comments. If it also contains
+    /// no whitespace, neither spelling should produce an example.
     #[test]
-    fn a_spelling_with_none_of_its_syntax_is_no_spelling() {
+    fn spell_skips_variants_identical_to_ordinary_escaping() {
         for text in ["a", "\0", "\u{b}"] {
             for how in [How::CommentSplit, How::LiteralWhitespace] {
                 assert_eq!(spell(text, how, Place::Element), None, "{text:?} {how:?}");
@@ -276,10 +268,9 @@ mod tests {
         );
     }
 
-    /// What `roxmltree` reads back from `spelt`, written in `place`. In an
-    /// element the spelling must have written text (CDATA included) and
-    /// empty comments only: another element or a processing instruction is
-    /// an error, not something to read the text out of.
+    /// Parses the fragment with `roxmltree` and returns the resulting
+    /// text. Element content must consist entirely of text (including
+    /// CDATA) and empty comments.
     fn read_back(spelt: &str, place: Place) -> Result<String, Unread> {
         let document = match place {
             Place::Element => format!("<p>{spelt}</p>"),
@@ -306,18 +297,18 @@ mod tests {
         }
     }
 
-    /// Why [`read_back`] read no text.
+    /// Why [`read_back`] didn't return text.
     #[derive(Debug, PartialEq)]
     enum Unread {
-        /// The reader refused the document, with its reason.
+        /// The XML reader rejected the document.
         Malformed(String),
-        /// The document parsed, but the element held a node of this kind
-        /// besides text and empty comments.
+        /// The element contained an unexpected node, such as a child
+        /// element or a processing instruction.
         NotText(String),
     }
 
-    /// The text a run of CDATA sections holds, or `None` if `xml` is not
-    /// one or more sections and nothing else.
+    /// Concatenates the contents of consecutive CDATA sections. Returns
+    /// `None` for empty input or input containing any other syntax.
     fn cdata_payload(xml: &str) -> Option<String> {
         const OPEN: &str = "<![CDATA[";
         const CLOSE: &str = "]]>";
@@ -334,9 +325,8 @@ mod tests {
         }
     }
 
-    /// `plain` with its tab and line-break references written as the
-    /// characters: what literal whitespace writes. The plain spelling
-    /// writes `&` as `&amp;`, so these are its only references.
+    /// Replaces the character references for tabs and line breaks in an
+    /// escaped value with literal whitespace.
     fn whitespace_refs_raw(plain: &str) -> String {
         plain
             .replace("&#9;", "\t")
@@ -344,9 +334,8 @@ mod tests {
             .replace("&#13;", "\r")
     }
 
-    /// `text` with its line ends and tabs made spaces: what is left to
-    /// compare once a reader has normalised literal whitespace its own way
-    /// (XML says how, and readers differ on a bare carriage return).
+    /// Replaces line endings and tabs with spaces for comparison across
+    /// readers that normalise literal whitespace differently.
     fn whitespace_folded(text: &str) -> String {
         text.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ")
     }
@@ -363,7 +352,7 @@ mod tests {
         assert_eq!(alphabet().kind(), Kind::XmlSpelling);
     }
 
-    /// The alphabet draws every way of writing a text, each once.
+    /// Check that every spelling appears exactly once.
     #[test]
     fn the_alphabet_holds_every_spelling_once() {
         let mut seen = [0usize; EVERY_HOW.len()];
@@ -376,12 +365,10 @@ mod tests {
         }
     }
 
-    /// Each entry's dimension is the one its spelling's own syntax shows,
-    /// read off what it writes for a text with a tab in it: a CDATA
-    /// section, comments, references in place of every character, or the
-    /// tab written raw.
+    /// Use text containing a tab to check that the output uses the
+    /// syntax promised by the example's dimension.
     #[test]
-    fn each_entry_is_in_the_dimension_its_syntax_shows() {
+    fn rendered_syntax_matches_the_declared_dimension() {
         for entry in alphabet().entries() {
             let xml = spell("a\tb", entry.value, Place::Element)
                 .unwrap_or_else(|| panic!("{:?} wrote nothing", entry.value))
@@ -401,11 +388,10 @@ mod tests {
         }
     }
 
-    /// `representable` is XML 1.0's `Char` production at each side of each
-    /// bound, and agrees there with a conforming reader: a character XML
-    /// holds reads back from its reference, and one it does not is refused.
+    /// Compare [`representable`] and a reader's handling of character
+    /// references at the boundaries of the XML 1.0 character ranges.
     #[test]
-    fn representable_is_the_char_production_at_every_bound() {
+    fn representable_matches_xml_character_boundaries() {
         for &(c, held) in CHAR_BOUNDS {
             assert_eq!(representable(c), held, "{c:?}");
             let reference = format!("&#{};", c as u32);
@@ -417,11 +403,11 @@ mod tests {
         }
     }
 
-    /// Each spelling of one text, written out: the references' digits,
-    /// case and padding, each place's escapes, and a CDATA section split
-    /// at every terminator in the text.
+    /// Check the exact fragments for a single input, including the digit
+    /// case and padding of references, escaping rules and CDATA sections
+    /// split at each `]]>`.
     #[test]
-    fn each_spelling_writes_what_it_says() {
+    fn each_spelling_produces_the_expected_xml() {
         let text = "j\t<\"é";
         for (how, xml) in [
             (How::DecimalRefs, "&#106;&#9;&#60;&#34;&#233;"),
@@ -488,8 +474,8 @@ mod tests {
         }
     }
 
-    /// The text's pieces: markup, whitespace, a CDATA terminator, multi-byte
-    /// characters, and each side of each bound of the `Char` production.
+    /// Combine markup, whitespace, CDATA terminators, multibyte characters
+    /// and characters near each boundary of the XML 1.0 character ranges.
     fn text() -> impl Strategy<Value = String> {
         let mut pieces: Vec<String> = [
             "a", "b", "<", ">", "&", "\"", "'", " ", "\t", "\r", "\n", "\r\n", ";", "%", "]]>",
@@ -504,13 +490,10 @@ mod tests {
     }
 
     proptest! {
-        /// The plain spelling reads back as the text, or is refused with
-        /// the first character XML cannot hold. Each hostile spelling is
-        /// written exactly when it has syntax of its own to write, and is
-        /// well-formed exactly when XML holds every character of the text;
-        /// a well-formed one reads back as the text (but for the
-        /// normalisation XML applies to literal whitespace, which the source
-        /// itself keeps raw), and a malformed one is refused.
+        /// Check that each distinct spelling preserves the original text
+        /// apart from XML whitespace normalisation. If the text contains
+        /// a forbidden character, ordinary escaping must report the first
+        /// one, and the reader must reject any generated fragment.
         #[test]
         fn every_spelling_reads_back(
             text in text(),
@@ -599,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn a_character_xml_cannot_hold_is_refused_plainly_and_flagged_when_spelt() {
+    fn escape_rejects_forbidden_characters_and_spell_marks_them_invalid() {
         assert_eq!(escape("a\u{1}b", Place::Element), Err('\u{1}'));
         assert_eq!(escape("a\0b", Place::Attribute), Err('\0'));
         // The first of two, whichever order they come in.

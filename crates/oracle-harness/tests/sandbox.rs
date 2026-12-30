@@ -1,13 +1,9 @@
-//! The sandbox a cached oracle runs in (`borzoi_oracle_harness::sandbox`),
-//! held to its policy's model and to the facts about macOS's sandbox the model
-//! rests on.
+//! Compare the decisions of the macOS sandbox with `Policy` for a set of
+//! generated rules. Use programs with predictable file access. For example,
+//! `cat` reads a file, `ls` lists a directory, and `ls -d` checks metadata.
 //!
-//! Every confined process here is a system program (`/bin/cat`, `/bin/ls`,
-//! `/bin/bash`, `/bin/echo`), each with one name (a hard-linked file cannot be
-//! an entry), or a script of the test's own that `/bin/echo` interprets, so
-//! what it touches is known: `cat` reads the file it is given, `ls` lists the
-//! directory it is given without reading its entries, `ls -d` reads the
-//! path's metadata and nothing else, and `echo` reads nothing.
+//! The tests also check the macOS behaviour the policy model relies on,
+//! such as how the sandbox resolves symlinks and chooses between rules.
 
 #[cfg(not(target_os = "macos"))]
 #[test]
@@ -31,13 +27,12 @@ mod macos {
     };
     use proptest::prelude::*;
 
-    /// What the confined system programs themselves need: the system's
-    /// libraries and the programs, and the device files. The shell is
-    /// `/bin/bash` itself: `/bin/sh` runs whichever shell a selector names. No
-    /// firmlink is carved out, so a path no entry covers is withheld by the
-    /// profile's default alone: the test trees are under `/private`, itself a
-    /// firmlink.
+    /// Allow the test programs, their system libraries and the device files
+    /// they need. Use `/bin/bash` directly because `/bin/sh` can select
+    /// different shells.
     fn base() -> Policy {
+        // The fixtures live under /private, itself a firmlink. Leave
+        // firmlinks alone here to test the profile's default rule.
         let mut policy = Policy::new()
             .tree("/System")
             .and_then(|p| p.tree("/usr"))
@@ -76,9 +71,8 @@ mod macos {
         (dir, path)
     }
 
-    /// The tree the generated policies speak of, made once: each node by its
-    /// path relative to the root, directories first. Each file is a script
-    /// `/bin/echo` interprets, which prints its own path when started.
+    /// One temporary directory tree shared by all the generated policies.
+    /// Each file is a script that prints its own path.
     struct Tree {
         _dir: tempfile::TempDir,
         root: PathBuf,
@@ -86,8 +80,7 @@ mod macos {
         files: Vec<PathBuf>,
     }
 
-    /// A tree of directories and files, each file a script naming its own
-    /// path ([`script`]), removed when dropped.
+    /// Create the test tree. Dropping it removes all the files.
     fn tree() -> Tree {
         let (dir, root) = canonical_tempdir();
         let dirs: Vec<PathBuf> = ["a", "a/b", "c"].iter().map(|d| root.join(d)).collect();
@@ -114,9 +107,8 @@ mod macos {
         }
     }
 
-    /// A tree file's contents: a script that `/bin/echo` interprets, so that
-    /// starting it prints its path, and that holds its path, so that reading
-    /// it tells it from the other files.
+    /// Include the path in the script and use `/bin/echo` as its interpreter.
+    /// Both reading and running the script should identify the file.
     fn script(path: &Path) -> String {
         format!("#!/bin/echo\n{}\n", path.display())
     }
@@ -173,13 +165,10 @@ mod macos {
         }
     }
 
-    /// For a policy over the tree's nodes and any one access to a node, the
-    /// real sandbox kills the program making it exactly when the model
-    /// withholds it, and otherwise the access succeeds: a read, a listing or
-    /// a stat ([`Policy::permits`]), or the start of a file as a program
-    /// ([`Policy::may_start`]). One tree serves every case.
+    /// For each generated access, compare the program's exit status with
+    /// the prediction from `Policy::permits` or `Policy::may_start`.
     #[test]
-    fn the_sandbox_decides_as_the_model_does() {
+    fn sandbox_and_policy_agree_on_generated_accesses() {
         let t = tree();
         let cases = (
             proptest::collection::vec((any_entry(), any_entry()), 4),
@@ -256,12 +245,11 @@ mod macos {
         }
     }
 
-    /// A program's first start after it is written reads the metadata of the
-    /// link at the root its path is also reached through, which its entry
-    /// grants: each script here, under `/private/tmp` and so reached through
-    /// `/tmp` too, starts the first time it is run, and again.
+    /// A newly written script under `/private/tmp` can require a metadata
+    /// check on `/tmp` the first time it runs. Try both the first launch
+    /// and a repeat launch.
     #[test]
-    fn a_program_starts_the_first_time_it_is_run() {
+    fn a_newly_written_script_runs_twice() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new()
             .tempdir_in("/private/tmp")
@@ -294,8 +282,8 @@ mod macos {
         }
     }
 
-    /// The model's own cases the generated policies might miss: depth decides,
-    /// a grant beats a carve-out at its own depth, and a stat grants no read.
+    /// Check priority at equal and different depths. Also check that
+    /// permission to inspect metadata doesn't allow reading file contents.
     #[test]
     fn the_model_lets_the_deepest_entry_decide() {
         let t = tree();
@@ -322,10 +310,8 @@ mod macos {
         assert!(!Policy::new().permits(&t.root, Access::Stat));
     }
 
-    /// The sandbox judges a link by its node and by its target, each as the
-    /// path it is: a read through a link, whether the link is the last
-    /// component or a directory on the way, lives exactly when both are
-    /// granted.
+    /// Reading through a symlink requires permission for both the link
+    /// and the target, even if the link is a parent directory.
     #[test]
     fn a_link_needs_its_node_and_its_target() {
         let (_dir, root) = canonical_tempdir();
@@ -358,10 +344,10 @@ mod macos {
         }
     }
 
-    /// A firmlinked or recased spelling is judged as the path it names, so
-    /// a carve-out holds however the path is spelt, and a grant too.
+    /// Case changes and firmlink aliases must give the same result for
+    /// both allowed and excluded files.
     #[test]
-    fn a_firmlinked_or_recased_spelling_is_judged_as_the_path_it_names() {
+    fn case_changes_and_firmlinks_resolve_to_the_same_policy() {
         let t = tree();
         let file = t.root.join("i");
         let data = format!("/System/Volumes/Data{}", file.display());
@@ -395,8 +381,7 @@ mod macos {
         }
     }
 
-    /// A path no entry covers is withheld: reading it or its metadata kills,
-    /// with no carve-out above it.
+    /// Without a matching rule, both a read and a metadata lookup must fail.
     #[test]
     fn a_path_no_entry_covers_is_withheld() {
         let t = tree();
@@ -408,10 +393,10 @@ mod macos {
         assert!(killed(&run(base(), "/bin/ls", &[t.root.to_str().unwrap()])));
     }
 
-    /// A path that does not exist is not judged: probing it answers that it
-    /// does not exist, and once it exists the same probe kills.
+    /// The first lookup reports that the file is missing. Once the file
+    /// exists, the same lookup should cause the sandbox to kill the process.
     #[test]
-    fn an_absent_path_is_unjudged_until_it_exists() {
+    fn the_sandbox_checks_a_path_once_it_exists() {
         let (_dir, root) = canonical_tempdir();
         let path = root.join("later");
         let text = path.to_str().unwrap();
@@ -427,13 +412,10 @@ mod macos {
         assert!(killed(&run(policy(), "/bin/ls", &["-d", text])));
     }
 
-    /// A carve-out written while its path does not exist withholds the path
-    /// once it appears, under a tree the policy grants: the sandbox matches
-    /// the rule's spelling, not a file it found when the profile was made.
-    /// [`Policy::carve_out_firmlinks`] rests on this for an absent firmlink;
-    /// the rule is written by hand here, as that is the one path to it.
+    /// The policy excludes missing firmlinks by path. Verify that a rule
+    /// written before the path exists still applies after we create it.
     #[test]
-    fn a_carve_out_of_an_absent_path_withholds_it_once_it_exists() {
+    fn exclusions_apply_to_files_created_after_the_rule() {
         let (_dir, root) = canonical_tempdir();
         let later = root.join("later");
         let mut profile = base().tree(&root).expect("a tree").profile();
@@ -459,10 +441,9 @@ mod macos {
         assert_eq!(out.stdout, b"read-now\nafter-137\n", "{out:?}");
     }
 
-    /// The kill is of the process that reads: a shell that runs a killed
-    /// `cat` goes on.
+    /// The shell can continue even if the sandbox kills the `cat` it launched.
     #[test]
-    fn a_kill_in_a_child_can_be_absorbed_by_its_parent() {
+    fn the_parent_can_continue_after_the_sandbox_kills_its_child() {
         let t = tree();
         let script = format!(
             "/bin/cat {}; echo went-on-after-$?",
@@ -474,10 +455,8 @@ mod macos {
         assert_eq!(out.stdout, b"went-on-after-137\n");
     }
 
-    /// Starting a program the policy does not name kills the process that
-    /// tries, though the policy lets it read the program; the sandbox refuses
-    /// to start one itself, unstarted. The same start under a policy that
-    /// adds only the program's entry succeeds, so the kill is the `exec`'s.
+    /// Check that permission to read a program doesn't let the child
+    /// execute it. Granting permission to start the same program must work.
     #[test]
     fn a_program_outside_the_policy_is_not_started() {
         let readable = || base().file("/bin/sleep").expect("a file");
@@ -503,11 +482,8 @@ mod macos {
     /// [`stdio_child`] puts on its own standard streams.
     const STDIO_DIR: &str = "BORZOI_SANDBOX_STDIO_DIR";
 
-    /// A sandboxed child inherits none of its parent's standard streams: they
-    /// are often files the policy does not cover (a test run's output sent to
-    /// a log), and the sandbox kills a child that so much as inspects one.
-    /// Run in a child copy of this binary whose stdin, stdout and stderr are
-    /// files outside the policy.
+    /// Redirect all three streams to files outside the policy. A sandboxed
+    /// child must be able to start even though it can't inspect those files.
     #[test]
     fn a_child_inherits_no_standard_stream_of_its_parent() {
         let (_dir, path) = canonical_tempdir();
@@ -574,11 +550,11 @@ mod macos {
         });
         // SAFETY: `saved` is the stdout this process started with.
         assert!(unsafe { libc::dup2(saved, 1) } == 1);
-        borzoi_oracle_harness::stack_probe::report(&facts(result));
+        borzoi_oracle_harness::stack_probe::report(&format_probe_result(result));
     }
 
-    /// A child copy's case, as one line: `ok`, or why it panicked.
-    fn facts(result: std::thread::Result<()>) -> String {
+    /// Format a successful run or its panic message as a single line.
+    fn format_probe_result(result: std::thread::Result<()>) -> String {
         match result {
             Ok(()) => "ok".to_owned(),
             Err(panic) => format!(
@@ -592,9 +568,8 @@ mod macos {
         }
     }
 
-    /// A child's environment is its own `TMPDIR` and nothing else; the `n`th
-    /// child starts in `<n>/cwd` and has `<n>/tmp` as its `TMPDIR`, under
-    /// the sandbox's own directory, which goes with the sandbox.
+    /// Check the working directory, the contents of the environment and
+    /// cleanup when the sandbox goes out of scope.
     #[test]
     fn a_child_has_its_own_directory_and_tmpdir_and_no_other_environment() {
         let mut sandbox = Sandbox::new(base()).expect("a sandbox");
@@ -621,11 +596,10 @@ mod macos {
         assert!(!root.exists());
     }
 
-    /// What one child leaves behind, a later child of the same sandbox
-    /// neither finds in its own directory nor may read in the other's, though
-    /// the policy grant a tree above the sandbox's directory.
+    /// Even if the policy grants the parent directory, a second child
+    /// can't read files in the first child's private directory.
     #[test]
-    fn what_a_child_leaves_no_later_child_reads() {
+    fn children_cannot_read_each_others_files() {
         let above = Sandbox::new(base())
             .expect("a sandbox")
             .root()
@@ -660,9 +634,8 @@ mod macos {
         }
     }
 
-    /// Every firmlink this machine lists is withheld, whether or not it
-    /// exists now: one that appears later is mutable data under a system
-    /// tree a policy grants whole.
+    /// Exclude each listed firmlink, including paths that might appear
+    /// later under a system directory the child can read.
     #[test]
     fn every_firmlink_is_carved_out_whether_or_not_it_exists() {
         let policy = Policy::new()
@@ -684,8 +657,7 @@ mod macos {
         }
     }
 
-    /// An entry the sandbox would not judge as written is refused when it is
-    /// added.
+    /// Reject an invalid path when adding it to the policy.
     #[test]
     fn an_entry_the_sandbox_cannot_match_is_refused() {
         let (_dir, root) = canonical_tempdir();

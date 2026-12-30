@@ -1,28 +1,24 @@
-//! The census: which hostile dimensions reached a harness's subject.
+//! Check that a test actually exercised each family of inputs it promised.
 //!
-//! Drawing a hostile value proves nothing. A fixture builder may refuse it, a
-//! place may not carry it, a pre-check may drop the case, and the test then
-//! passes having checked nothing. So a harness records each drawn value at
-//! the point its subject has been run on it ([`Census::reached`]), with what
-//! the subject did, and [`Census::finish`] fails unless every dimension the
-//! harness declared was reached.
+//! For example, a generator can choose a file name that contains a NUL
+//! byte, but the file system can't create it. Counting the name as soon
+//! as the generator chose it would give credit for a case the reader
+//! never saw. Instead, call [`Census::unmakeable`] if setup fails, and call
+//! [`Census::reached`] after the reader has processed an input.
 //!
-//! A dimension may be left unreached for two reasons only, both stated:
+//! Open a census with [`super::coverage::open`]. Run at least one ordinary
+//! case and cover each required dimension. There are two exceptions.
 //!
-//! - the harness **excludes** it, with the reason no value of the family can
-//!   reach this subject (a place that carries text draws no name that is not
-//!   UTF-8). An excluded dimension that is reached after all fails too: the
-//!   exclusion has gone stale.
-//! - the **platform** could not make any value of it on this run
-//!   ([`Census::unmakeable`]), which is printed.
+//! - A test can exclude a dimension up front with a reason. For example,
+//!   a test that takes a Rust string can't pass a file name with invalid
+//!   UTF-8. The test fails if it later exercises an excluded dimension.
+//! - A platform may be unable to create *any* example of a dimension. A
+//!   failure to create just one example doesn't excuse the entire family.
 //!
-//! What each census answers for is pinned as an exact manifest, one keyed
-//! line per dimension: `owed`, or `excluded` with the reason. A reviewer sees
-//! a dimension gained by the library, or excluded by the harness, as a line
-//! of the diff. The manifest does not record what a run saw (whether a
-//! platform could make a value, what the subject did with it): that differs
-//! between platforms, where the manifest must not, and is what every run
-//! checks and prints.
+//! Call [`Census::finish`] to check the run and compare its requirements
+//! with the manifest. The manifest records which dimensions are required
+//! or excluded, so it stays the same across platforms. The [report](Census::report)
+//! shows what happened on this run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -31,40 +27,37 @@ use std::sync::Mutex;
 use super::{Dimension, Kind};
 use crate::manifest::{self, Manifest};
 
-/// What one census of a harness covers: its harness, its name and the kinds
-/// it draws. The coverage table ([`super::coverage::BOUNDARIES`]) is where
-/// one is declared.
+/// A census declared in the [coverage table](super::coverage::BOUNDARIES).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declared {
     /// The harness's source file, relative to the workspace.
     pub harness: String,
-    /// The census's name: unique within its crate, and the stem of its
-    /// manifest.
+    /// A name unique within the crate. A census called `demo` uses `demo.txt`.
     pub census: String,
-    /// The kinds drawn.
+    /// The kinds of input this test must cover.
     pub kinds: BTreeSet<Kind>,
 }
 
 #[derive(Debug, Default)]
 struct Counts {
-    /// What the subject did with values of each dimension, counted.
+    /// Outcome counts for each dimension.
     reached: BTreeMap<Dimension, BTreeMap<String, usize>>,
-    /// What the subject did with the harness's own values.
+    /// Outcome counts for cases with no hostile inputs.
     plain: BTreeMap<String, usize>,
-    /// Why the platform makes no value at all, per dimension.
+    /// Reasons the platform cannot create any example of a dimension.
     unmakeable: BTreeMap<Dimension, BTreeSet<String>>,
-    /// The refusals of single values, which excuse nothing.
+    /// Failures to create individual examples. Other examples still count.
     refused: BTreeSet<String>,
 }
 
-/// One census. Shared by reference between the threads of a harness.
+/// Tracks coverage for one test. Threads can share a reference to the
+/// same census. When all threads have finished, call [`Self::finish`].
 #[derive(Debug)]
 pub struct Census {
     declared: Declared,
     excluded: BTreeMap<Dimension, &'static str>,
     counts: Mutex<Counts>,
-    /// Whether dropping the census unfinished is a failure: so for one a
-    /// harness opened ([`super::coverage::open`]).
+    /// A census opened by [`super::coverage::open`] must be checked before drop.
     must_finish: bool,
 }
 
@@ -86,13 +79,12 @@ impl Drop for Census {
 const PLAIN_KEY: &str = "plain";
 
 impl Census {
-    /// A census of `declared`, excluding `excluded` (each with the reason no
-    /// value of the dimension can reach this subject).
+    /// Starts counting the declared kinds, with a reason for each exclusion.
     ///
     /// # Panics
     ///
-    /// If an excluded dimension is of a kind the census does not draw, is
-    /// excluded twice, or has an empty reason.
+    /// Panics if an exclusion names a dimension outside the declared kinds,
+    /// repeats a dimension or gives a blank reason.
     pub(super) fn new(declared: Declared, excluded: &[(Dimension, &'static str)]) -> Self {
         let mut map = BTreeMap::new();
         for (dimension, reason) in excluded {
@@ -121,14 +113,14 @@ impl Census {
         }
     }
 
-    /// The census, which must now be finished: dropping it otherwise panics.
-    pub(super) fn owing_a_finish(mut self) -> Self {
+    /// Requires the caller to finish this census. Dropping it unfinished
+    /// panics unless the thread is already unwinding.
+    pub(super) fn require_finish(mut self) -> Self {
         self.must_finish = true;
         self
     }
 
-    /// Every dimension the census owes: those of its kinds, less the
-    /// excluded.
+    /// Returns the dimensions the test must cover, after exclusions.
     pub fn owed(&self) -> BTreeSet<Dimension> {
         self.declared
             .kinds
@@ -144,12 +136,11 @@ impl Census {
         self.counts.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Record that the subject ran on a value of these dimensions, and what
-    /// it did (`commit`, `decline`, `refuse`: the harness's own words, which
-    /// the report counts). A value of no hostile dimension counts as the
-    /// harness's own.
+    /// Records the outcome of one case after the code under test has run.
     ///
-    /// Call this after the subject has run, never where the value is drawn.
+    /// Pass the dimensions that reached the code and a short outcome label
+    /// such as `"decline"`. The report counts each label separately. Pass
+    /// an empty set for a case using only the test's own inputs.
     pub fn reached(&self, hostile: &BTreeSet<Dimension>, outcome: &str) {
         let mut counts = self.counts();
         if hostile.is_empty() {
@@ -165,14 +156,12 @@ impl Census {
         }
     }
 
-    /// Record what the platform could not make, and print it (once per
-    /// distinct refusal).
+    /// Records a failure to create a fixture. Prints each distinct reason once.
     ///
-    /// Only a refusal that shows the platform makes *no* value of a
-    /// dimension excuses the dimension
-    /// ([`Unmakeable::excuses`](super::fs::Unmakeable::excuses)). A refusal
-    /// of one value (a name holding a NUL) excuses nothing: the dimension's
-    /// other values must still reach the subject.
+    /// For example, a file name containing a NUL byte is impossible to
+    /// create. You can still test other control characters. Only a failure
+    /// that [rules out a whole dimension](super::fs::Unmakeable::excuses)
+    /// allows the test to omit that dimension.
     pub fn unmakeable(&self, refusal: &super::fs::Unmakeable) {
         let text = refusal.to_string();
         let fresh = match refusal.excuses() {
@@ -189,7 +178,8 @@ impl Census {
         }
     }
 
-    /// The census as text: each dimension, what met it, and how often.
+    /// Summarises the outcome counts for ordinary cases and each dimension.
+    /// For dimensions without results, shows the reason or `NEVER REACHED`.
     pub fn report(&self) -> String {
         let counts = self.counts();
         let tally = |outcomes: &BTreeMap<String, usize>| {
@@ -222,9 +212,9 @@ impl Census {
         out
     }
 
-    /// What is wrong with the census, if anything: a dimension owed and
-    /// never reached, one excluded and reached, or one reached that the
-    /// census never declared.
+    /// Lists missing coverage and unexpected cases. A test must include
+    /// an ordinary case, cover each required dimension the platform can
+    /// create, and avoid excluded or undeclared dimensions.
     pub fn violations(&self) -> Vec<String> {
         let counts = self.counts();
         let mut out = Vec::new();
@@ -263,11 +253,10 @@ impl Census {
         out
     }
 
-    /// The census's manifest: one line per dimension, `owed` or `excluded`
-    /// with the reason. It says what the census answers for, not what one
-    /// run on one platform saw, so every platform pins the same lines;
-    /// [`Self::violations`] is what holds a run to it.
+    /// Lists the expected coverage, including the reason for each exclusion.
     fn manifest(&self) -> Manifest {
+        // Only the declared coverage is portable. The counts and
+        // failures to create a fixture can differ between machines.
         let mut entries = vec![format!("{PLAIN_KEY}\towed")];
         let mut all: BTreeSet<Dimension> = self.owed();
         all.extend(self.excluded.keys());
@@ -281,15 +270,18 @@ impl Census {
         Manifest::from_entries(entries).expect("dimension keys are distinct single lines")
     }
 
-    /// End the census: print it, fail on any violation, and compare what
-    /// became of each dimension with the census's pinned manifest
-    /// ([`super::coverage::manifest_path`]). `regenerate` is the command
-    /// that rewrites it.
+    /// Prints the report, checks the run and compares the coverage
+    /// requirements with the [manifest](super::coverage::manifest_path).
+    ///
+    /// Pass the command a developer can run to regenerate the manifest.
+    /// This function displays the command on a mismatch. To update the
+    /// manifest, run the test with `BORZOI_UPDATE_MANIFESTS=1`.
     ///
     /// # Panics
     ///
-    /// On a violation ([`Self::violations`]), whether or not manifests are
-    /// being regenerated, and on any difference from the manifest.
+    /// Panics on any [coverage violation](Self::violations), even when
+    /// updating the manifest. In normal runs it also panics if the
+    /// manifest is missing or the requirements have changed.
     #[track_caller]
     pub fn finish(self, regenerate: &str) {
         let path = super::coverage::manifest_path(&super::coverage::workspace(), &self.declared);
@@ -346,8 +338,7 @@ mod tests {
         assert!(manifest.entries().iter().all(|e| e.ends_with("\towed")));
     }
 
-    /// The report counts each outcome, of the harness's own values and of
-    /// each dimension.
+    /// Count outcomes for ordinary cases and for each hostile dimension.
     #[test]
     fn the_report_counts_each_outcome() {
         let census = Census::new(declared(&[Kind::FsChange]), &[]);
@@ -412,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_the_platform_cannot_make_is_excused_and_pinned_alike() {
+    fn an_unavailable_dimension_stays_in_the_manifest() {
         let census = Census::new(declared(&[Kind::FsState]), &[]);
         reach_all(&census, &[Dimension::Socket]);
         let refusal = crate::hostile::fs::Unmakeable::State {
@@ -429,8 +420,7 @@ mod tests {
         assert_eq!(census.manifest(), elsewhere.manifest());
     }
 
-    /// A refusal of one value excuses nothing: the rest of its dimension is
-    /// still owed.
+    /// A single impossible example still leaves other examples to test.
     #[test]
     fn a_refusal_of_one_value_does_not_excuse_its_dimension() {
         use crate::hostile::fs::{NameRefusal, State, Unmakeable};
@@ -457,10 +447,10 @@ mod tests {
     }
 
     #[test]
-    fn a_census_owing_a_finish_panics_if_dropped_unfinished() {
+    fn dropping_a_required_census_without_finishing_panics() {
         let dropped = std::panic::catch_unwind(|| {
             let _guard = crate::panic_silence::silence_panics_here();
-            let census = Census::new(declared(&[Kind::FsChange]), &[]).owing_a_finish();
+            let census = Census::new(declared(&[Kind::FsChange]), &[]).require_finish();
             reach_all(&census, &[]);
         });
         let message = dropped.unwrap_err();
@@ -472,13 +462,13 @@ mod tests {
         let first = Census::new(declared(&[Kind::FsChange]), &[]);
         reach_all(&first, &[]);
         manifest::compare_with(&path, &first.manifest(), "regen", true).unwrap();
-        let census = Census::new(declared(&[Kind::FsChange]), &[]).owing_a_finish();
+        let census = Census::new(declared(&[Kind::FsChange]), &[]).require_finish();
         reach_all(&census, &[]);
         census.finish_at(&path, "regen");
     }
 
     #[test]
-    fn finishing_pins_the_manifest_and_fails_on_movement() {
+    fn finish_detects_changes_to_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("census.txt");
         let run = |excluded: &[(Dimension, &'static str)]| {

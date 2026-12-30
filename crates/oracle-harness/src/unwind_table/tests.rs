@@ -31,16 +31,15 @@ enum CieKind {
 
 const CIE_KINDS: [CieKind; 3] = [CieKind::Relative8, CieKind::Relative4, CieKind::Absolute];
 
-/// What a DWARF-mode entry names.
+/// Which offset the compact unwind entry should contain.
 #[derive(Debug, Clone, Copy)]
 enum Names {
-    /// The offset of its function's FDE, as far as 24 bits hold it: the
-    /// whole offset in a small image, and its low 24 bits past 16 MiB, which
-    /// is what ld64 writes.
+    /// Use the low 24 bits of the real FDE offset, as ld64 does.
+    /// This truncates offsets of 16 MiB or more.
     FdeLow24,
-    /// No place.
+    /// Use zero to request a scan.
     Nothing,
-    /// This offset.
+    /// Use an explicit offset.
     Offset(u32),
 }
 
@@ -58,7 +57,7 @@ enum Unwind {
 /// A function of a built image.
 #[derive(Debug, Clone, Copy)]
 struct Function {
-    /// How far it starts after the function before it.
+    /// Distance from the previous function's starting address.
     gap: u32,
     /// The top four bits of its encoding: the start, LSDA and personality
     /// marks, which no mode reads as an offset.
@@ -70,28 +69,26 @@ struct Function {
 #[derive(Debug, Clone)]
 struct Spec {
     functions: Vec<Function>,
-    /// Zero bytes of instructions in the first CIE, which every FDE follows.
+    /// Pad the first CIE with this many zero bytes to move all the FDEs.
     padding: u32,
     /// Whether `__eh_frame` ends with a terminator and bytes after it.
     terminated: bool,
     /// How many functions a second-level page of `__unwind_info` holds.
     page_len: usize,
-    /// Whether each page in turn is compressed, cycled.
+    /// Repeat this pattern of compressed and regular pages.
     compressed: Vec<bool>,
-    /// How many of the image's encodings, the first it uses, are in the
-    /// common table.
+    /// Put this many of the first encodings in the common table.
     common: usize,
     /// Whether the index has an entry with no page before its sentinel.
     empty_index_entry: bool,
 }
 
-/// A built image, and where its two tables lie in it. The whole image is
-/// its `__TEXT` segment.
+/// A generated image and the byte ranges of its two unwind tables.
 struct Image {
     bytes: Vec<u8>,
     eh_frame: Range<usize>,
     unwind_info: Range<usize>,
-    /// What [`dwarf_entries`] is to read of it.
+    /// Expected result of reading the generated tables.
     expected: DwarfEntries,
 }
 
@@ -292,10 +289,9 @@ fn unwind_info(spec: &Spec, entries: &[(u32, u32)]) -> Vec<u8> {
 }
 
 impl Spec {
-    /// The image: a Mach-O header, a command that is not a segment, a
-    /// `__DATA` segment with a section named as the compact table is, and a
-    /// `__TEXT` segment of `__text`, `__eh_frame` and `__unwind_info`, the
-    /// two tables' bytes following in that order.
+    /// Build a Mach-O image with both `__DATA` and `__TEXT` segments.
+    /// Include a section named `__unwind_info` in each to check that
+    /// the reader uses the one in `__TEXT`.
     fn image(&self) -> Image {
         // `__eh_frame`: a CIE of each kind, the first padded, then the FDEs.
         let eh_frame_address = IMAGE_BASE + EH_FRAME_AT;
@@ -468,8 +464,7 @@ fn spec() -> impl Strategy<Value = Spec> {
         )
 }
 
-/// One DWARF function whose entry names its FDE, in an image of one regular
-/// page: the image the refusals below are patched into.
+/// A valid one-function image for tests that change one field at a time.
 fn plain() -> Spec {
     Spec {
         functions: vec![Function {
@@ -490,20 +485,16 @@ fn plain() -> Spec {
 }
 
 proptest! {
-    /// The reader takes an image of any functions, under CIEs of each
-    /// encoding and pages of both kinds, for what it was built from: which
-    /// DWARF-mode entries name their FDE, which name nothing, and which name
-    /// another place.
+    /// Generate both page formats and all supported CIE encodings. Check
+    /// that the reader identifies the same offsets as the image builder.
     #[test]
     fn an_image_reads_as_it_was_built(spec in spec()) {
         let image = spec.image();
         prop_assert_eq!(dwarf_entries(&image.bytes), Ok(image.expected));
     }
 
-    /// The `__TEXT` segment's length is read from the header and the load
-    /// commands alone, which is all of an image that is mapped for certain
-    /// before the length is known. Cut before the end of the segment
-    /// command's own length, the last thing read, it is refused.
+    /// The header and load commands must suffice to determine the size of
+    /// `__TEXT`. Truncating the length field must fail.
     #[test]
     fn the_text_segment_is_measured_from_the_load_commands(
         spec in spec(),
@@ -517,8 +508,8 @@ proptest! {
         prop_assert!(matches!(cut, Err(Unreadable::CutShort { .. })), "{:?}", cut);
     }
 
-    /// An image cut anywhere is refused as cut short, not read as a smaller
-    /// one: the compact table is the last thing in a built image.
+    /// The compact table ends at the last byte of the image, so every
+    /// truncation must fail.
     #[test]
     fn a_cut_image_is_refused(spec in spec(), cut in any::<prop::sample::Index>()) {
         let image = spec.image();
@@ -528,10 +519,9 @@ proptest! {
     }
 }
 
-/// The fault itself: an FDE more than 16 MiB into `__eh_frame`, whose entry
-/// ld64 writes with the offset's low 24 bits. That entry is misdirected; the
-/// same function's entry with no offset, which lld and Apple's linker write,
-/// is not. An FDE exactly 16 MiB in truncates to no offset.
+/// Check offsets on either side of the 24-bit limit. Exactly 16 MiB
+/// truncates to zero, which requests a scan. A nonzero truncated offset
+/// can point at the wrong record.
 #[test]
 fn an_offset_past_24_bits_is_misdirected_when_truncated() {
     let function = |names| Function {
@@ -568,10 +558,9 @@ fn an_offset_past_24_bits_is_misdirected_when_truncated() {
     assert_eq!(dwarf_entries(&image.bytes), Ok(image.expected));
 }
 
-/// What the reader does not read, it says so of: each by the least change to
-/// a sound image that makes it.
+/// Change one field at a time and check the precise error for each change.
 #[test]
-fn an_image_it_cannot_read_is_refused_by_name() {
+fn each_malformed_field_has_a_specific_error() {
     let sound = plain().image();
     assert_eq!(dwarf_entries(&sound.bytes), Ok(sound.expected.clone()));
     assert_eq!(sound.expected.by_offset, 1);
@@ -669,10 +658,9 @@ fn an_image_it_cannot_read_is_refused_by_name() {
     );
 }
 
-/// The `__TEXT` segment is measured only where it starts the file, and is
-/// missed by name where there is none.
+/// Distinguish a missing `__TEXT` segment from one at the wrong offset.
 #[test]
-fn a_text_segment_that_is_not_first_or_not_there_is_refused() {
+fn the_text_segment_must_exist_at_offset_zero() {
     let sound = plain().image();
     let text = TEXT_SEGMENT_AT;
     let patched = |at: usize, bytes: &[u8]| {
@@ -697,8 +685,8 @@ fn a_text_segment_that_is_not_first_or_not_there_is_refused() {
     );
 }
 
-/// The marks a CIE's augmentation may carry beside `R` are passed over: a
-/// signal frame's `S`, and arm64's `B` and `G`.
+/// Skip a signal frame's `S` and arm64's `B` and `G` marks when they
+/// precede the `R` address encoding.
 #[test]
 fn a_cie_with_marks_before_its_address_encoding_is_read() {
     let sound = plain().image();
@@ -712,8 +700,7 @@ fn a_cie_with_marks_before_its_address_encoding_is_read() {
     }
 }
 
-/// The message names the cause and the entry it found; sound entries have
-/// none.
+/// Check that the diagnostic names the entry, linker and symptom.
 #[test]
 fn a_fault_names_the_linker_and_the_entry() {
     let mut read = plain().image().expected;
@@ -726,8 +713,8 @@ fn a_fault_names_the_linker_and_the_entry() {
     }];
     let fault = read.fault().unwrap();
     for part in [
-        "1 of the 2 functions",
-        "the function at 0x102ea004c: the entry names 0x264, and its FDE is at 0x1000264",
+        "1 of 2 DWARF entries",
+        "the function at 0x102ea004c, the entry points to 0x264, and its FDE is at 0x1000264",
         "__eh_frame is 0x1480804 bytes",
         "ld64 through 956.6",
         "SIGSEGV inside libunwind",
@@ -735,14 +722,17 @@ fn a_fault_names_the_linker_and_the_entry() {
         assert!(fault.contains(part), "{part:?} is not in {fault:?}");
     }
     read.misdirected[0].fde = None;
-    assert!(read.fault().unwrap().contains("and no FDE starts at it"));
+    assert!(
+        read.fault()
+            .unwrap()
+            .contains("and the function has no matching FDE")
+    );
 }
 
-/// What [`fault_of`] makes of an image: the fault it finds, or the message
-/// it panics with.
+/// Return either the diagnostic or the message from a panic.
 fn fault_or_panic(image: &[u8]) -> Result<Option<String>, String> {
     let _silence = crate::panic_silence::silence_panics_here();
-    std::panic::catch_unwind(|| fault_of(image)).map_err(|panic| {
+    std::panic::catch_unwind(|| diagnose_test_image(image)).map_err(|panic| {
         match (panic.downcast_ref::<String>(), panic.downcast_ref::<&str>()) {
             (Some(message), _) => message.clone(),
             (None, Some(message)) => (*message).to_owned(),
@@ -751,10 +741,9 @@ fn fault_or_panic(image: &[u8]) -> Result<Option<String>, String> {
     })
 }
 
-/// A sound image has no fault. One with a misdirected entry has one; one
-/// that cannot be read, and one with no entries, are refused by name.
+/// Distinguish incorrect offsets from unreadable or empty tables.
 #[test]
-fn an_image_is_sound_or_faulted_or_refused() {
+fn the_check_distinguishes_bad_offsets_from_unreadable_tables() {
     let mut spec = plain();
     let sound = spec.image();
     assert_eq!(fault_or_panic(&sound.bytes), Ok(None));
@@ -768,8 +757,8 @@ fn an_image_is_sound_or_faulted_or_refused() {
     };
     let misdirected = fault_or_panic(&spec.image().bytes).unwrap().unwrap();
     assert!(
-        misdirected.starts_with("1 of the 1 functions")
-            && misdirected.contains("names the wrong place"),
+        misdirected.starts_with("Incorrect offsets affect 1 of 1 DWARF entries")
+            && misdirected.contains("the entry points to 0x40"),
         "{misdirected}"
     );
 
@@ -778,8 +767,7 @@ fn an_image_is_sound_or_faulted_or_refused() {
     assert!(empty.contains("an empty compact unwind table"), "{empty}");
 }
 
-/// What the check reads is the image this process runs: a Mach-O header at
-/// the start of a `__TEXT` segment that holds this very function.
+/// The running image must contain the address of this test function.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_loaded_image_is_this_binary() {

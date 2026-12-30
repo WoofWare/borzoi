@@ -1,14 +1,21 @@
-//! The Git merge driver for exact manifests: `manifest-merge BASE OURS THEIRS
-//! [PATH]`, Git's `%O %A %B %P`. Merges the three as keyed line sets
-//! ([`borzoi_oracle_harness::manifest::merge_files`]) and writes the result
-//! over `OURS`, as Git expects.
+//! Merge a manifest by key when Git merges two branches.
 //!
-//! Exits 0 on a clean merge. When both sides changed one key differently it
-//! writes the merge with those keys between conflict markers and exits 1, and
-//! when an input is not a keyed manifest — one from before the manifest was
-//! keyed, say — it leaves `OURS` alone and exits 2; Git reports either as a
-//! conflict. Run through `tools/manifest-merge.sh`, which
-//! `.gitattributes` and `docs/continuous-measurements.md` describe.
+//! Git runs `tools/manifest-merge.sh` with `%O %A %B %P`. The wrapper calls
+//! `manifest-merge BASE OURS THEIRS [PATH]`. The first three arguments name
+//! files. `PATH` identifies the manifest in diagnostics.
+//!
+//! For example, if one branch changed the result for `A.fs` and the other
+//! changed `B.fs`, [`borzoi_oracle_harness::manifest::merge_files`] keeps
+//! both edits. If both changed `A.fs` in different ways, Git needs your
+//! help to resolve that entry.
+//!
+//! * Exit 0 writes the merged file to `OURS`.
+//! * Exit 1 writes conflict markers around the disputed entries or header
+//!   in `OURS`.
+//! * Exit 2 leaves `OURS` unchanged if any input is malformed or lacks
+//!   explicit keys. Git also reports this as a conflict.
+//!
+//! See `docs/continuous-measurements.md` for setup.
 
 use std::process::ExitCode;
 
@@ -36,10 +43,14 @@ fn main() -> ExitCode {
         }) => {
             write(ours, &marked);
             eprintln!(
-                "manifest-merge: {path}: both sides changed {} key(s) differently{}; \
-                 regenerate the manifest, or resolve the marked entries:",
+                "manifest-merge: {path}: resolve the marked conflicts or regenerate the manifest. \
+                 Conflicting keys: {}.{}",
                 keys.len(),
-                if header { ", and the header" } else { "" }
+                if header {
+                    " The header has a conflict."
+                } else {
+                    ""
+                }
             );
             for c in &keys {
                 eprintln!("  {}", c.key);
@@ -48,16 +59,13 @@ fn main() -> ExitCode {
         }
         Err(MergeFailure::Unkeyed { side, entry }) => {
             eprintln!(
-                "manifest-merge: {path}: the {side:?} side has an unkeyed entry {entry:?} — \
-                 a branch from before the manifest was keyed? Left unmerged: regenerate it"
+                "manifest-merge: {path}: the {side:?} file contains an entry without a tab \
+                 between its key and value ({entry:?}). Regenerate the manifest to merge it."
             );
             ExitCode::from(2)
         }
         Err(MergeFailure::Malformed { side, line, error }) => {
-            eprintln!(
-                "manifest-merge: {path}: the {side:?} side is not a manifest (line {line}: \
-                 {error}); left unmerged"
-            );
+            eprintln!("manifest-merge: {path}: could not merge {side:?} (line {line}: {error})");
             ExitCode::from(2)
         }
     }

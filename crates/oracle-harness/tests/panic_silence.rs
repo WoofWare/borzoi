@@ -1,14 +1,5 @@
-//! `panic_silence` must swallow only the *silenced thread's* panics.
-//!
-//! The corpus sweeps in `borzoi-cst`, `borzoi-sema` and `borzoi`
-//! parse or resolve thousands of real files, expect some to panic, and silence
-//! those panics' messages. Each used to do it by swapping the *process-global*
-//! panic hook — sound only while every sweep was its own process. In the unified
-//! test binaries libtest runs them on concurrent threads, where the swaps race:
-//! two sweeps interleaving `take_hook` / silent `set_hook` / restore can leave the
-//! silent hook installed for good, and every later panic message in the process —
-//! including a genuine failure's — vanishes. A test failure with no diagnostics is
-//! a bad enough outcome to be worth testing against.
+//! Check that suppressing an expected panic on one thread leaves failures
+//! on other test threads visible.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
@@ -18,9 +9,8 @@ use borzoi_oracle_harness::panic_silence::{
     take_silenced_panic,
 };
 
-/// A silent region on one thread must not silence any *other* thread, however the
-/// regions interleave. This is the property the old global-hook swap could not
-/// offer at any interleaving.
+/// Run overlapping guards on different threads and check each thread
+/// independently.
 #[test]
 fn silence_does_not_leak_across_threads() {
     const THREADS: usize = 8;
@@ -78,8 +68,7 @@ fn silence_does_not_leak_across_threads() {
     );
 }
 
-/// The region closes even when the guarded code panics — otherwise the first
-/// expected panic in a sweep would silence that thread for the rest of the run.
+/// A panic must release the guard as the stack unwinds.
 #[test]
 fn silence_is_released_after_a_panic() {
     assert!(!panic_is_silenced_here());
@@ -91,11 +80,9 @@ fn silence_is_released_after_a_panic() {
     );
 }
 
-/// Regions nest: a sweep holds one across its whole loop while `catch_unwind_silent`
-/// opens another per file. The inner one closing must not un-silence the outer —
-/// which is why the thread-local is a depth counter and not a flag.
+/// Dropping the guard for one file must leave the guard for the whole loop active.
 #[test]
-fn regions_nest() {
+fn dropping_an_inner_guard_keeps_the_outer_guard_active() {
     let outer = silence_panics_here();
     assert!(panic_is_silenced_here());
 
@@ -110,9 +97,7 @@ fn regions_nest() {
     assert!(!panic_is_silenced_here());
 }
 
-/// A silenced panic is *captured*, so a caller that wants to report it in its own
-/// format (as `assembly`'s `fail_loud` does — a compact one-liner instead of a
-/// backtrace) can, without installing a hook of its own.
+/// A test can print a short summary using the captured message and location.
 #[test]
 fn a_silenced_panic_is_captured_for_the_caller() {
     // Nothing was silenced on this thread yet.
@@ -133,12 +118,8 @@ fn a_silenced_panic_is_captured_for_the_caller() {
     assert!(take_silenced_panic().is_none());
 }
 
-/// The property with teeth: a panic *outside* a silent region still reaches the
-/// printing hook, while panics inside one do not. This is what the sweeps put at
-/// risk — a swallowed panic is a test failure with no message.
-///
-/// Run this test alone with libtest capture disabled so the parent sees
-/// exactly what the saved hook printed, independently of its counter.
+/// A panic outside a silent region must still print its message exactly
+/// once. The panic inside the region must print nothing.
 #[test]
 fn an_unsilenced_panic_still_reaches_the_printing_hook() {
     const CHILD: &str = "BORZOI_PANIC_PRINT_CHILD";
@@ -152,6 +133,8 @@ fn an_unsilenced_panic_still_reaches_the_printing_hook() {
         assert_eq!(panics_printed_here(), before + 1);
         return;
     }
+    // Run this test alone with output capture disabled so we can check
+    // stderr independently of the counter in the child process.
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
         .args([

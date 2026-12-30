@@ -1,26 +1,25 @@
-//! Hostile environments ([`Kind::Environment`]).
+//! Vary the environment of the program under test ([`Kind::Environment`]).
 //!
-//! An entry is a set of variables to add to the environment a tool is
-//! started with (or an evaluation is handed). Every variable is a property
-//! to MSBuild, and several choose what the toolchain runs, so an environment
-//! is an input like any other: a subject that reads one must be graded under
-//! each, and an oracle child must be started under the same one.
+//! Each [entry](alphabet) supplies a set of variables. For example,
+//! `Configuration=FromEnvironment` can change which MSBuild conditions
+//! succeed. Give the program and the reference implementation the same
+//! environment when comparing their answers.
 //!
-//! Some entries stop the toolchain itself from starting where they are set
-//! for the whole process (a `DOTNET_ROOT` that holds no runtime). That is a
-//! result for a subject that starts the toolchain, and no result at all for
-//! an oracle child that could not start: a harness applies such an entry to
-//! what the oracle evaluates, not to the oracle's own host. No entry makes a
-//! tool wait for input (a variable that has MSBuild wait for a debugger).
+//! Some settings can stop a tool from starting. For example, `DOTNET_ROOT`
+//! can point to a directory without a runtime. If you're testing how a
+//! program starts .NET, that startup failure is a result. If you're testing
+//! project evaluation, apply the setting to the evaluation and let the
+//! oracle itself start normally. An oracle that fails to start can't
+//! provide a reference answer.
 
 use std::sync::OnceLock;
 
 use super::{Alphabet, Dimension, Entry, Kind};
 
-/// Variables to add to an environment: names and values.
+/// Pairs of environment variable names and values to set together.
 pub type Variables = &'static [(&'static str, &'static str)];
 
-/// A path no machine has.
+/// A path expected to be absent on test machines.
 const NOWHERE: &str = "/nonexistent/borzoi-hostile";
 
 const TABLE: &[(Dimension, Variables, &str)] = &[
@@ -277,7 +276,7 @@ const TABLE: &[(Dimension, Variables, &str)] = &[
     ),
 ];
 
-/// The alphabet of hostile environments.
+/// All sets of environment variables to try.
 pub fn alphabet() -> &'static Alphabet<Variables> {
     static ALPHABET: OnceLock<Alphabet<Variables>> = OnceLock::new();
     ALPHABET.get_or_init(|| {
@@ -304,8 +303,8 @@ mod tests {
         assert_eq!(alphabet().kind(), Kind::Environment);
     }
 
-    /// Every variable can be handed to a child process: its name is not
-    /// empty and holds no `=` or NUL, and its value holds no NUL.
+    /// A child process needs nonempty names without `=`. Neither the
+    /// names nor the values may contain NUL bytes.
     #[test]
     fn every_variable_can_be_set() {
         for entry in alphabet().entries() {

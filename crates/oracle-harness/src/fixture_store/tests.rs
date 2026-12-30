@@ -7,12 +7,12 @@ use proptest::prelude::*;
 
 use crate::panic_silence::silence_panics_here;
 
-/// A store in a directory of its own, collecting nothing on open.
+/// Open a fresh store in the test's temporary directory.
 fn store_in(dir: &tempfile::TempDir) -> FixtureStore {
     FixtureStore::open(&dir.path().join("store"), Duration::from_secs(1 << 40))
 }
 
-/// Every regular file under `dir`, by relative path, with its bytes.
+/// Read the bytes of every regular file under `dir`, indexed by relative path.
 fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![(dir.to_path_buf(), String::new())];
@@ -35,7 +35,7 @@ fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
-/// The entries of the store at `root`: its digest-named directories.
+/// List the directories that represent stored trees.
 fn entries(root: &Path) -> BTreeSet<String> {
     fs::read_dir(root)
         .unwrap()
@@ -44,20 +44,19 @@ fn entries(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether `f` panics, with the panic message kept off stderr.
+/// Catch a panic from `f` without printing it to stderr.
 fn panics(f: impl FnOnce()) -> bool {
     let _silence = silence_panics_here();
     catch_unwind(AssertUnwindSafe(f)).is_err()
 }
 
-/// A component: lower-case, so that two components differ in more than
-/// case, with the characters a fixture name uses.
+/// Use lowercase path components to avoid case collisions.
 fn component() -> impl Strategy<Value = String> {
     "[a-z0-9_][a-z0-9_.-]{0,6}".prop_filter("not . or ..", |c| c != "." && c != "..")
 }
 
-/// A tree a store must hold: one to five files, no path naming another's
-/// directory, contents of any bytes.
+/// Generate one to five files with arbitrary bytes. No file can also
+/// be a parent directory of another file.
 fn tree() -> impl Strategy<Value = Vec<(String, Vec<u8>)>> {
     prop::collection::btree_map(
         prop::collection::vec(component(), 1..=3).prop_map(|c| c.join("/")),
@@ -77,8 +76,7 @@ fn tree() -> impl Strategy<Value = Vec<(String, Vec<u8>)>> {
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// The entry holds exactly the tree, and each returned path is its
-    /// file's, in the order given.
+    /// Check both the files on disk and the order of the returned paths.
     #[test]
     fn a_tree_is_written_exactly(files in tree()) {
         let dir = tempfile::tempdir().unwrap();
@@ -93,10 +91,10 @@ proptest! {
         prop_assert_eq!(written.root.parent(), Some(store.root()));
     }
 
-    /// The same tree, its files in any order, in this store or another at
-    /// the same root, is the same entry.
+    /// Reordering the files or reopening the same store must preserve
+    /// the path to the tree.
     #[test]
-    fn a_tree_names_its_entry_whatever_its_order(files in tree(), seed in any::<u64>()) {
+    fn file_order_does_not_change_the_tree_directory(files in tree(), seed in any::<u64>()) {
         let dir = tempfile::tempdir().unwrap();
         let first = store_in(&dir).tree(&files);
         let mut shuffled = files.clone();
@@ -127,8 +125,8 @@ proptest! {
         prop_assert_eq!(on_disk(&written_b.root), b_map);
     }
 
-    /// An entry changed after it was written (a file's bytes, a file or an
-    /// empty directory added, a file removed) is refused, never handed out.
+    /// Changing a file, adding an extra file or directory, or removing
+    /// a file must cause the next request to fail.
     #[test]
     fn a_changed_entry_is_refused(files in tree(), change in 0..5u8) {
         let dir = tempfile::tempdir().unwrap();
@@ -150,8 +148,8 @@ proptest! {
     }
 }
 
-/// A prefix as [`FixtureStore::file`] takes one, in both cases, so that
-/// two prefixes can differ only in case.
+/// Generate prefixes in both cases so that two requests can differ
+/// only in capitalisation.
 fn prefix() -> impl Strategy<Value = String> {
     "[A-Za-z0-9_-]{0,8}"
 }
@@ -163,8 +161,7 @@ fn extension() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// The file is `<prefix><digest>.<extension>` in the store's directory
-    /// of files, holding the bytes asked for.
+    /// Check the file's directory, name and contents.
     #[test]
     fn a_file_is_written_exactly(
         prefix in prefix(),
@@ -177,7 +174,7 @@ proptest! {
         let files = store.root().join(FILES);
         prop_assert_eq!(path.parent(), Some(files.as_path()));
         let name = path.file_name().unwrap().to_str().unwrap();
-        prop_assert!(is_file_name(name), "{} is not a name the store writes", name);
+        prop_assert!(is_fixture_file_name(name), "{} is not a name the store writes", name);
         prop_assert_eq!(
             name,
             format!("{prefix}{}.{extension}", file_digest(&prefix, &extension, &contents))
@@ -185,9 +182,9 @@ proptest! {
         prop_assert_eq!(fs::read(&path).unwrap(), contents);
     }
 
-    /// The same request is the same file in another store at the same root;
-    /// two different requests are two files whose names differ in more than
-    /// case, each holding its own bytes.
+    /// The same request must return the same path across stores sharing
+    /// a root. Different requests must give distinct names even when the
+    /// file system ignores case.
     #[test]
     fn a_file_is_named_by_its_request(
         a in (prefix(), extension(), prop::collection::vec(any::<u8>(), 0..8)),
@@ -258,11 +255,10 @@ fn file_requests_outside_the_rules_are_refused() {
     );
 }
 
-/// A directory of files holding anything the store did not write is
-/// refused when a store opens: a tool reading a fixture's neighbours (a
-/// `global.json`, a `Directory.Build.props`) would read it.
+/// Reject unexpected entries when opening the store. A tool might read
+/// a nearby `global.json` or `Directory.Build.props` during a test.
 #[test]
-fn a_foreign_file_among_the_files_is_refused() {
+fn opening_a_store_rejects_unexpected_files() {
     for foreign in ["global.json", "Directory.Build.props", "x.fs", "notes"] {
         let dir = tempfile::tempdir().unwrap();
         drop(store_in(&dir));
@@ -277,7 +273,7 @@ fn a_foreign_file_among_the_files_is_refused() {
     assert!(panics(|| drop(store_in(&dir))), "a directory was accepted");
 }
 
-/// Writers racing on one file all get it, whole, and leave nothing staged.
+/// Each writer must see the complete file and leave no staged copy.
 #[test]
 fn concurrent_writers_of_one_file_agree() {
     let dir = tempfile::tempdir().unwrap();
@@ -299,12 +295,11 @@ fn concurrent_writers_of_one_file_agree() {
     assert!(leftovers.is_empty(), "staging left behind: {leftovers:?}");
 }
 
-/// The file digest is SHA-1 over the encoding [`file_digest`] documents,
-/// pinned for one request.
+/// Check the single-file encoding against a known example.
 #[test]
 fn the_file_digest_is_pinned() {
     // Spelt out rather than read from `FILE_ENCODING`, as in
-    // `the_digest_is_pinned`.
+    // `the_tree_digest_is_pinned`.
     let mut expected = Sha1::new();
     expected.update(b"borzoi-fixture-file-1\0");
     for part in [&b"p_"[..], b"fs", b"let x = 1\n"] {
@@ -320,8 +315,7 @@ fn the_file_digest_is_pinned() {
     assert_eq!(file_digest("p_", "fs", b"let x = 1\n"), expected);
 }
 
-/// Moving a file between the paths of a tree changes the digest: the
-/// encoding is not the multiset of contents.
+/// Swapping two files' contents must change the tree digest.
 #[test]
 fn contents_are_bound_to_their_paths() {
     let dir = tempfile::tempdir().unwrap();
@@ -331,10 +325,10 @@ fn contents_are_bound_to_their_paths() {
     assert_ne!(one.root, other.root);
 }
 
-/// A boundary between a path and its contents cannot be moved: the lengths
-/// are part of the encoding.
+/// Lengths distinguish, for example, a file `a` containing `bc` from
+/// a file `ab` containing `c`.
 #[test]
-fn a_path_cannot_borrow_from_its_contents() {
+fn the_tree_digest_distinguishes_paths_from_contents() {
     let dir = tempfile::tempdir().unwrap();
     let store = store_in(&dir);
     let one = store.tree(&[("ab", "c")]);
@@ -379,9 +373,8 @@ fn paths_outside_the_rules_are_refused() {
     );
 }
 
-/// Names that differ only in case: an exact tree where the file system
-/// holds both, a refusal where it does not, and never one file standing for
-/// both.
+/// The store must either preserve both names or reject the request.
+/// It can't return one file for both paths.
 #[test]
 fn names_differing_in_case_are_exact_or_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -405,8 +398,8 @@ fn names_differing_in_case_are_exact_or_refused() {
     }
 }
 
-/// Writers racing on one tree all get the entry, whole, and leave no
-/// staging directory behind.
+/// Every writer must see the complete tree. Check for leftover staging
+/// directories after all the writers finish.
 #[test]
 fn concurrent_writers_of_one_tree_agree() {
     let dir = tempfile::tempdir().unwrap();
@@ -434,8 +427,7 @@ fn concurrent_writers_of_one_tree_agree() {
     assert!(leftovers.is_empty(), "staging left behind: {leftovers:?}");
 }
 
-/// Mark the entry `root` last used `ago` before now.
-/// Set `path`'s modification time to `ago` before now.
+/// Set the modification time of `path` to `ago` before the present.
 fn backdate(path: &Path, ago: Duration) {
     File::open(path)
         .unwrap()
@@ -443,10 +435,9 @@ fn backdate(path: &Path, ago: Duration) {
         .unwrap();
 }
 
-/// Mark `path`, of `store`, last used `ago` before now, keeping the
-/// store's stamp no later than any entry's last use, as the store does: a
-/// last use is otherwise never earlier than the stamp.
-fn age(store: &FixtureStore, path: &Path, ago: Duration) {
+/// Backdate an entry and keep the store's stamp at least as old as
+/// the entry.
+fn backdate_entry_and_stamp(store: &FixtureStore, path: &Path, ago: Duration) {
     backdate(path, ago);
     let stamp = store.root().join(OLDEST_USE);
     let used = fs::metadata(path).unwrap().modified().unwrap();
@@ -457,10 +448,10 @@ fn age(store: &FixtureStore, path: &Path, ago: Duration) {
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Opening with no other store open removes the entries and files unused
-/// for the store's period and everything staged, and keeps the rest.
+/// With no other users, opening a store should remove expired entries
+/// and staged files but keep recent entries.
 #[test]
-fn an_unshared_open_collects_what_went_unused() {
+fn opening_an_idle_store_removes_expired_entries() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     let (stale, fresh) = {
@@ -473,8 +464,12 @@ fn an_unshared_open_collects_what_went_unused() {
             store.tree(&[("fresh.fs", "2")]).root,
             store.file("fresh_", "fs", b"2"),
         ];
-        stale.iter().for_each(|p| age(&store, p, 8 * DAY));
-        fresh.iter().for_each(|p| age(&store, p, 6 * DAY));
+        stale
+            .iter()
+            .for_each(|p| backdate_entry_and_stamp(&store, p, 8 * DAY));
+        fresh
+            .iter()
+            .for_each(|p| backdate_entry_and_stamp(&store, p, 6 * DAY));
         fs::create_dir(store.root().join(format!("{STAGING}a-dead-process"))).unwrap();
         fs::write(store.root().join(format!("{STAGING}a-staged-file")), "").unwrap();
         (stale, fresh)
@@ -500,10 +495,9 @@ fn an_unshared_open_collects_what_went_unused() {
     }
 }
 
-/// Asking for an entry or a file marks it used, so a later collection
-/// keeps it.
+/// Requesting a fixture restarts its retention period.
 #[test]
-fn asking_for_an_entry_keeps_it() {
+fn requesting_a_fixture_renews_its_lifetime() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     let kept = {
@@ -512,7 +506,8 @@ fn asking_for_an_entry_keeps_it() {
             store.tree(&[("kept.fs", "1")]).root,
             store.file("kept_", "fs", b"1"),
         ];
-        kept.iter().for_each(|p| age(&store, p, 8 * DAY));
+        kept.iter()
+            .for_each(|p| backdate_entry_and_stamp(&store, p, 8 * DAY));
         store.tree(&[("kept.fs", "1")]);
         store.file("kept_", "fs", b"1");
         kept
@@ -527,8 +522,8 @@ fn asking_for_an_entry_keeps_it() {
     }
 }
 
-/// While one store is open, another opening at the same root collects
-/// nothing, however old: the open one may be reading any entry.
+/// Another caller opening the same store can't remove any entry while
+/// the first caller still has it open.
 #[test]
 fn an_open_store_keeps_every_entry() {
     let dir = tempfile::tempdir().unwrap();
@@ -538,7 +533,8 @@ fn an_open_store_keeps_every_entry() {
         holder.tree(&[("held.fs", "1")]).root,
         holder.file("held_", "fs", b"1"),
     ];
-    held.iter().for_each(|p| age(&holder, p, 365 * DAY));
+    held.iter()
+        .for_each(|p| backdate_entry_and_stamp(&holder, p, 365 * DAY));
     let second = FixtureStore::open(&root, Duration::ZERO);
     for held in &held {
         assert!(
@@ -559,9 +555,8 @@ fn an_open_store_keeps_every_entry() {
     }
 }
 
-/// An open collects nothing while the stamp says nothing can have gone
-/// unused that long, without reading a single entry's time: an entry made
-/// to look older than the stamp survives until the cutoff passes the stamp.
+/// Backdate a file without updating the store's stamp. If the stamp
+/// is recent, opening the store should skip cleanup and keep the file.
 #[test]
 fn collection_waits_for_the_stamp() {
     let dir = tempfile::tempdir().unwrap();
@@ -584,16 +579,16 @@ fn collection_waits_for_the_stamp() {
     );
 }
 
-/// A collection stamps the earliest last use of what it kept, so a later
-/// open with a shorter period collects what that period makes stale.
+/// After cleanup, a shorter retention period should still expire an
+/// entry based on its original last-use time.
 #[test]
-fn a_kept_entry_s_last_use_is_remembered() {
+fn cleanup_preserves_the_last_use_of_retained_entries() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     let entry = {
         let store = FixtureStore::open(&root, 7 * DAY);
         let entry = store.file("kept_", "fs", b"1");
-        age(&store, &entry, 6 * DAY);
+        backdate_entry_and_stamp(&store, &entry, 6 * DAY);
         // Make the next open collect.
         backdate(&store.root().join(OLDEST_USE), 30 * DAY);
         entry
@@ -607,9 +602,9 @@ fn a_kept_entry_s_last_use_is_remembered() {
     );
 }
 
-/// A root with a file the .NET host searches for above it is refused.
+/// The .NET host could read configuration from above the store directory.
 #[test]
-fn a_root_below_a_searched_name_is_refused() {
+fn a_global_json_above_the_store_prevents_opening() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("global.json"), "{}").unwrap();
     assert!(panics(|| {
@@ -617,10 +612,10 @@ fn a_root_below_a_searched_name_is_refused() {
     }));
 }
 
-/// A root below a name the store does not search for opens: an
-/// `.editorconfig` in a home directory does not refuse the shared store.
+/// An `.editorconfig` in a home directory shouldn't prevent the tests
+/// from opening the shared store.
 #[test]
-fn a_root_below_an_editorconfig_opens() {
+fn an_editorconfig_above_the_store_is_allowed() {
     for name in [".editorconfig", ".globalconfig"] {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(name), "").unwrap();
@@ -628,11 +623,10 @@ fn a_root_below_an_editorconfig_opens() {
     }
 }
 
-/// The digest is SHA-1 over the encoding the module documents, pinned for
-/// one tree so that the encoding cannot change without this test.
+/// Check the tree encoding against a known example.
 #[test]
-fn the_digest_is_pinned() {
-    let wanted = canonical(&[("b.fs", "2"), ("a.fs", "1")]);
+fn the_tree_digest_is_pinned() {
+    let wanted = validate_tree_paths(&[("b.fs", "2"), ("a.fs", "1")]);
     // Spelt out rather than read from `ENCODING`, so that a change to the
     // tag, which renames every tree, fails here until the pin is updated.
     let mut expected = Sha1::new();
@@ -649,6 +643,6 @@ fn the_digest_is_pinned() {
         .map(|b| format!("{b:02x}"))
         .collect();
     assert_eq!(expected, "2357b967d38352f6319559e92691ca46767a990e");
-    assert_eq!(digest(&wanted), expected);
+    assert_eq!(tree_digest(&wanted), expected);
     assert!(is_digest(&expected));
 }

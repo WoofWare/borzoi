@@ -1,45 +1,22 @@
-//! What the F# compiler is handed for a project, read off a **real build**:
-//! [`fsc_args`] runs `dotnet msbuild -nodeReuse:false -restore -t:Build` on
-//! the project where it lies, with `tools/msbuild-condition-oracle`'s
-//! `FscArgsLogger` attached, and parses each `Fsc` invocation's response file
-//! into an [`FscArguments`] at the boundary. The build writes where a build
-//! writes, so a caller hands it a tree of its own: a fixture laid out in a
-//! directory made for the call.
+//! Find out which arguments MSBuild passed to the F# compiler.
 //!
-//! It runs the build rather than imitating one: the restore, the targets, the
-//! project references, the global properties and the compiler are the CLI's
-//! own. The arguments are MSBuild's account of what the `Fsc` task handed its
-//! launcher, so they are answered only when that launcher is the `dotnet`
-//! running the build and the compiler is its SDK's own `fsc.dll`; that fsc ran
-//! on them is fsc's own account, its banner or a diagnostic in the task's
-//! context. Anything less is no answer. A tree already built is up to date, so
-//! its build runs no compiler, and the driver says it cannot answer rather
-//! than forcing one.
+//! Give [`fsc_args`] a fresh project fixture. It runs
+//! `dotnet msbuild -nodeReuse:false -restore -t:Build` in the project's
+//! directory. The build writes files beside the project and its references.
+//! A second build of the same fixture may skip compilation because its
+//! outputs are up to date. In that case you get [`FscArgsDecline::Unanswered`].
 //!
-//! **The domain.** The loggers set no property the build can read (a
-//! diagnostic file log, not `-bl` or `MSBUILDLOGTASKINPUTS`, makes MSBuild log
-//! task inputs), but no observation of a build is invisible to a build that
-//! looks for it: a project can read the process's command line
-//! (`$([System.Environment]::CommandLine)`), or run a program that does. What
-//! is answered are the arguments of a real build **that does not read the
-//! process's command line**. The driver does not check that, and no check it
-//! could make would close it: a second, uninstrumented build compared against
-//! this one sees only what it knows to compare. The callers hold it by
-//! construction instead: the trees a differential generates contain no
-//! property function and no build code (no target, no task), and the
-//! calibration's handwritten fixtures are read for it.
+//! Use a fixture that doesn't inspect the build process's command line,
+//! either directly or through a program it launches. The command line
+//! includes a logger, so such a project could behave differently under
+//! observation. The harness can't check this for you.
 //!
-//! The inputs a caller may set are closed: [`BuildInputs`] holds global
-//! properties and environment variables by names on a positive list
-//! ([`INPUT_NAMES`]), none of which chooses the toolchain, the compiler, the
-//! restore or MSBuild's own machinery. What a build inherits beneath them is
-//! a [`BuildEnvironment`] the caller hands it: the oracle reads no variable
-//! of its own process for a build.
-//!
-//! The tool is built once (marker-gated, with the marker and fingerprint
-//! `borzoi-msbuild`'s tests use, so the two never rebuild over each other).
-//! `borzoi-msbuild`'s `fsc_args_oracle_calibration` holds the reading to the
-//! files fsc writes and to the arguments MSBuild reports.
+//! For example, to check which files a Release build compiles, supply
+//! the same [`BuildEnvironment`] to the build and to the evaluator you
+//! want to check. Set `Configuration` in [`BuildInputs`]. For each reported
+//! invocation, read [`FscInvocation::arguments`] and compare the source
+//! files in order. If the project targets several frameworks, use
+//! [`FscInvocation::globals`] to identify each one.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -50,12 +27,10 @@ use std::time::Duration;
 use crate::BoundedCommand;
 use crate::fsc_args::{FscArgsError, FscArguments};
 
-/// Budget for the one `dotnet build` of the tool: far above a cold build,
-/// there to stop a stalled one.
+/// Time allowed to build the test tool, including a cold restore.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
-/// Budget for one real build of a project: a restore and a compile, with its
-/// references.
+/// Time allowed to restore and build a fixture and its references.
 const FSC_ARGS_TIMEOUT: Duration = Duration::from_secs(900);
 
 fn workspace_root() -> PathBuf {
@@ -67,10 +42,9 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Build `tools/msbuild-condition-oracle` (unless
-/// `BORZOI_MSBUILD_CONDITION_ORACLE` points at a prebuilt binary) and return
-/// the apphost path. The marker holds the fingerprint of the sources the
-/// apphost was built from, so a stale oracle never answers for other sources.
+/// Returns the absolute path to `msbuild-condition-oracle`. Set
+/// `BORZOI_MSBUILD_CONDITION_ORACLE` to use an existing executable.
+/// Otherwise the harness builds the tool when needed.
 pub fn apphost() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
@@ -92,6 +66,8 @@ pub fn apphost() -> &'static Path {
                 .join("msbuild-condition-oracle");
             let marker = bin.join(".msbuild-condition-oracle-built");
             let want = format!("{:016x}", source_fingerprint(&project));
+            // The MSBuild tests use the same marker to avoid rebuilding
+            // the tool over one another after a branch switch.
             let fresh = apphost.exists()
                 && std::fs::read_to_string(&marker)
                     .map(|recorded| recorded.trim() == want)
@@ -120,8 +96,8 @@ pub fn apphost() -> &'static Path {
         .as_path()
 }
 
-/// The tool's sources and the flake lock (which pins the SDK, and so the
-/// MSBuild the oracle loads), hashed.
+/// Hash the names and contents of the tool's F# source and project
+/// files together with `flake.lock`, which pins the SDK.
 pub fn source_fingerprint(project: &Path) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -151,14 +127,10 @@ pub fn source_fingerprint(project: &Path) -> u64 {
     h.finish()
 }
 
-/// The variables a [`BuildEnvironment`] carries into a build, by exact name:
-/// the runtime essentials, the .NET install and NuGet's package folder,
-/// `RestoreSources` (the devshell's offline feed, so the restore is
-/// hermetic), the CLI's switches the devshell sets, and `DOTNET_CLI_HOME`,
-/// where a machine whose home is not writable keeps the CLI's state (the CLI
-/// writes its first-use sentinel there before MSBuild starts). A closed list,
-/// so a machine's other `DOTNET_*` or `NUGET_*` variables (a CI runner's)
-/// never reach a build an evaluation is compared with.
+/// Exact names of variables that a build may inherit. These cover
+/// the runtime, the .NET installation, CLI settings and NuGet's package
+/// cache and sources. In particular, `RestoreSources` selects the offline
+/// feed in the development shell.
 pub const BUILD_ENVIRONMENT_NAMES: &[&str] = &[
     "DOTNET_CLI_HOME",
     "DOTNET_CLI_TELEMETRY_OPTOUT",
@@ -174,25 +146,20 @@ pub const BUILD_ENVIRONMENT_NAMES: &[&str] = &[
     "TMPDIR",
 ];
 
-/// The environment a build here starts from, beneath its inputs' variables
-/// ([`BuildInputs`]): variables of [`BUILD_ENVIRONMENT_NAMES`] and nothing
-/// else, since MSBuild reads every variable as a property, each with the
-/// value the caller gave it. An evaluation compared with the build must see
-/// the same set. The oracle reads no variable of its own process for a build
-/// (the crate's `clippy.toml` holds it to that): the host, every build and
-/// every probe are chosen from the environment their caller hands them.
+/// The environment for builds and SDK probes. MSBuild reads environment
+/// variables as properties, so use the same values when you compare a
+/// build with your own evaluation. Supply any extra test inputs through
+/// [`BuildInputs`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BuildEnvironment {
-    /// Each name of [`BUILD_ENVIRONMENT_NAMES`] the caller set, with its
-    /// value.
+    /// Inherited variables with their original names and values.
     vars: BTreeMap<String, String>,
 }
 
 impl BuildEnvironment {
-    /// The variables of `inherited` named on [`BUILD_ENVIRONMENT_NAMES`],
-    /// each with its value verbatim, and nothing else. A caller passing its
-    /// process's `std::env::vars()` gives every build that process's values
-    /// of those names.
+    /// Keep only the variables listed in [`BUILD_ENVIRONMENT_NAMES`].
+    /// Names are case-sensitive. For example, pass `std::env::vars()`
+    /// to inherit these values from the test process.
     pub fn inherited(inherited: impl IntoIterator<Item = (String, String)>) -> BuildEnvironment {
         BuildEnvironment {
             vars: inherited
@@ -202,7 +169,7 @@ impl BuildEnvironment {
         }
     }
 
-    /// The variables, by name.
+    /// Iterate over the inherited variables in name order.
     pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
         self.vars.iter().map(|(n, v)| (n.as_str(), v.as_str()))
     }
@@ -213,25 +180,20 @@ impl BuildEnvironment {
     }
 }
 
-/// The .NET host every build under `environment` runs: `dotnet` in its
-/// `DOTNET_ROOT`, launched directly. A `dotnet` on `PATH` may be a launcher
-/// script (the devshell's is a bash wrapper), and a shell sets `PWD`,
-/// `OLDPWD` and `SHLVL` for itself before MSBuild reads them, so a variable a
-/// caller set would not be the one the build saw.
+/// Returns the path to `dotnet` under the supplied `DOTNET_ROOT`.
 ///
 /// # Panics
 ///
-/// When `DOTNET_ROOT` is not an absolute path, as it is in the devshell: an
-/// unset, empty or relative root would leave the program's name to a lookup
-/// on `PATH`.
+/// Panics if `DOTNET_ROOT` is missing or isn't an absolute path.
 pub fn dotnet_host(environment: &BuildEnvironment) -> PathBuf {
+    // A shell wrapper on PATH can change PWD, OLDPWD or SHLVL before
+    // MSBuild reads them. Invoke the executable directly.
     host_in(environment.get("DOTNET_ROOT"))
         .unwrap_or_else(|e| panic!("{e} (run under `nix develop`)"))
 }
 
-/// The host in the .NET install `root`, or why there is none to launch: an
-/// unset, empty or relative root would leave the program's name to a lookup
-/// on `PATH` or in the working directory.
+/// Build an absolute path to the .NET host. Reject a root that would
+/// leave the choice of host to the working directory or `PATH`.
 fn host_in(root: Option<&str>) -> Result<PathBuf, String> {
     match root {
         Some(root) if Path::new(root).is_absolute() => Ok(Path::new(root).join("dotnet")),
@@ -242,10 +204,11 @@ fn host_in(root: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// `dotnet msbuild` in `dir`, as every build here starts: [`dotnet_host`]
-/// launched directly, under `environment` plus `inputs`' variables and
-/// nothing else. The caller adds the switches, `inputs`' globals among them,
-/// and the project.
+/// Prepare a `dotnet msbuild` command in `dir`. Its environment contains
+/// only the supplied `environment` and the changes from `inputs`.
+///
+/// Add the project path and any switches yourself, including a `-p:`
+/// switch for each entry in [`BuildInputs::globals`].
 pub fn msbuild_command(
     dir: &Path,
     environment: &BuildEnvironment,
@@ -258,11 +221,13 @@ pub fn msbuild_command(
     cmd
 }
 
-/// `MSBuildUserExtensionsPath` as the builds under `environment` compute it,
-/// probed once per environment through [`msbuild_command`], so under exactly
-/// their environment: an evaluation compared with a build is handed it, as
-/// MSBuild computes it for itself rather than reading it from the
-/// environment.
+/// Ask MSBuild for `MSBuildUserExtensionsPath` under this environment.
+/// Reuse the result in the evaluation you want to compare with MSBuild.
+/// Each distinct environment gets its own cached answer.
+///
+/// # Panics
+///
+/// Panics if the probe fails or doesn't report a single absolute path.
 pub fn msbuild_user_extensions_path(environment: &BuildEnvironment) -> &'static str {
     // Each answer is leaked: a run probes one environment, or a handful.
     static PATHS: Mutex<Option<HashMap<BuildEnvironment, &'static str>>> = Mutex::new(None);
@@ -293,8 +258,8 @@ pub fn msbuild_user_extensions_path(environment: &BuildEnvironment) -> &'static 
     value
 }
 
-/// `path` with its `.` and `..` components folded away lexically, as MSBuild
-/// names a project it is handed, without resolving links.
+/// Remove `.` and `..` components without following symbolic links,
+/// as MSBuild does when naming a project.
 fn lexically_normal(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut normal = PathBuf::new();
@@ -310,76 +275,64 @@ fn lexically_normal(path: &Path) -> PathBuf {
     normal
 }
 
-/// One `Fsc` invocation of the build.
+/// One invocation of the F# compiler for the requested project.
 #[derive(Debug, Clone)]
 pub struct FscInvocation {
-    /// The project file it ran for.
+    /// The project file MSBuild compiled.
     pub project: PathBuf,
-    /// The global properties that project instance was built under (a
-    /// multi-targeted project's inner builds differ by `TargetFramework`).
+    /// Global properties for this build. For example, a project with two
+    /// target frameworks has a different `TargetFramework` in each build.
     pub globals: BTreeMap<String, String>,
-    /// The response file the task handed fsc, as it wrote it: its arguments
-    /// one per line, `--refout:` among them, each `\` and `%` as written.
+    /// The original response file, one argument per line. This preserves
+    /// `--refout:`, backslashes and percent escapes.
     pub response_file: String,
-    /// The file of the task assembly whose `Fsc` ran.
+    /// Path to the assembly that supplied the `Fsc` task.
     pub task_assembly: String,
-    /// The task's `ToolPath`, `ToolExe` and `DotnetFscCompilerPath` as it was
-    /// handed them: what chooses the program the arguments go to.
+    /// Task parameters that select the compiler (`ToolPath`, `ToolExe`
+    /// and `DotnetFscCompilerPath`).
     pub compiler: BTreeMap<String, String>,
 }
 
 impl FscInvocation {
-    /// The response file, parsed as fsc reads it.
+    /// Parse the response file using [`FscArguments::parse`].
     pub fn arguments(&self) -> Result<FscArguments, FscArgsError> {
         FscArguments::parse(&self.response_file)
     }
 }
 
-/// A real build of a project, as far as fsc is concerned.
+/// The outcome of a build in which the F# compiler ran.
 #[derive(Debug, Clone)]
 pub struct FscBuild {
-    /// The directory of the MSBuild that ran the build: its SDK's version
-    /// directory.
+    /// Directory of the SDK that supplied MSBuild.
     pub msbuild_directory: PathBuf,
-    /// Whether the whole build succeeded (it may fail after fsc ran: a
-    /// compile error, or a later target).
+    /// Did the whole build succeed? The compiler can report errors, and
+    /// a later build target can fail even if compilation succeeded.
     pub succeeded: bool,
-    /// Every `Fsc` invocation for the project itself that ran fsc, in the
-    /// order they started: one per inner build (a single-targeted project
-    /// has one), each launched as the SDK launches its compiler and showing
-    /// fsc's own sign of having run (its banner or a diagnostic).
+    /// Compiler invocations for this project in the order they started.
+    /// Excludes invocations for referenced projects.
     pub invocations: Vec<FscInvocation>,
 }
 
-/// Why [`fsc_args`] gives no [`FscBuild`], with MSBuild's messages.
+/// Why [`fsc_args`] couldn't report the arguments, with diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FscArgsDecline {
-    /// The `dotnet` host refused the build before MSBuild ran (no installed
-    /// SDK satisfies the project's `global.json`), so fsc is handed nothing.
+    /// MSBuild never started. For example, no installed SDK matched
+    /// `global.json`, or the logger couldn't use the scratch path.
     NoBuild(Vec<String>),
-    /// No complete answer: the build started no `Fsc` for the project (it
-    /// failed first, the tree was up to date, or a replaced `CoreCompile`
-    /// compiles some other way), or an invocation launched something other
-    /// than the SDK's compiler, left no sign fsc ran, or ran on a command line
-    /// the driver cannot read. With the build's errors.
+    /// The harness couldn't verify a complete set of compiler arguments.
+    /// For example, the project was up to date, the build failed before
+    /// compilation, or the project selected a different compiler.
     Unanswered(Vec<String>),
 }
 
-/// A name a caller may set for a build, as a global property or an
-/// environment variable (which MSBuild also reads as a property): one of
-/// [`INPUT_NAMES`].
+/// A name from [`INPUT_NAMES`] that the test can set as a global
+/// property or environment variable.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InputName(String);
 
-/// The names a caller may set, compared without case (as MSBuild compares
-/// property names): the project properties and the ordinary shell variables
-/// the differentials vary. None is a build environment name in any case
-/// ([`BUILD_ENVIRONMENT_NAMES`]): a caller's variable of such a name would sit
-/// in the child's environment beside the inherited one, and which one MSBuild
-/// reads is not fixed. A positive list, so no caller can reach the
-/// toolchain, the compiler, the restore or MSBuild's machinery through a name
-/// nobody thought to refuse. `borzoi-msbuild`'s assembly-name grader holds it
-/// to the names that derivation admits.
+/// Project properties and shell variables that tests can vary. Names
+/// are case-insensitive, as they are in MSBuild. The list excludes
+/// toolchain settings and the variables in [`BUILD_ENVIRONMENT_NAMES`].
 pub const INPUT_NAMES: &[&str] = &[
     "AssemblyName",
     "Authors",
@@ -430,7 +383,7 @@ pub const INPUT_NAMES: &[&str] = &[
 ];
 
 impl InputName {
-    /// `name`, if it is one a caller may set.
+    /// Check that [`INPUT_NAMES`] includes `name`, ignoring ASCII case.
     pub fn new(name: &str) -> Result<InputName, InputError> {
         if INPUT_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name)) {
             Ok(InputName(name.to_string()))
@@ -439,27 +392,39 @@ impl InputName {
         }
     }
 
-    /// The name.
+    /// The name with its original capitalisation.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// Why a [`BuildInputs`] refuses a name or value.
+/// Why [`BuildInputs`] rejected a name or value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputError {
-    /// Not one of [`INPUT_NAMES`].
+    /// The name isn't in [`INPUT_NAMES`].
     NotAnInput(String),
-    /// Set twice (names compare without case).
+    /// A property or environment variable already has this name, possibly
+    /// with different capitalisation.
     Repeated(String),
-    /// A value the command line or the environment cannot carry verbatim: a
-    /// global's `;`, `,`, `"` or line break, or a NUL in either.
+    /// The value contains a NUL, or a global property contains a semicolon,
+    /// comma, double quote or line break.
     Unpassable { name: String, value: String },
 }
 
-/// What a caller sets for a build beyond the tree: global properties (`-p:`)
-/// and environment variables, over its [`BuildEnvironment`]. Built only
-/// through its checked methods.
+/// Global properties and environment changes for one build.
+///
+/// MSBuild also reads environment variables as properties. Set a name
+/// only once, even if you use different capitalisation.
+///
+/// ```
+/// use borzoi_oracle_harness::msbuild_oracle::{BuildInputs, InputError};
+///
+/// let inputs = BuildInputs::new().global("Configuration", "Release").unwrap();
+/// assert!(matches!(
+///     inputs.env("CONFIGURATION", "Debug"),
+///     Err(InputError::Repeated(_))
+/// ));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildInputs {
     globals: Vec<(InputName, String)>,
@@ -469,14 +434,15 @@ pub struct BuildInputs {
 }
 
 impl BuildInputs {
-    /// No globals and no variables beyond the [`BuildEnvironment`].
+    /// Use the supplied [`BuildEnvironment`] without any overrides.
     pub fn new() -> BuildInputs {
         BuildInputs::default()
     }
 
-    /// With the global property `name` set to `value`.
+    /// Set a global property (`-p:name=value`). See [`InputError`] for
+    /// restrictions on names and values.
     pub fn global(mut self, name: &str, value: &str) -> Result<BuildInputs, InputError> {
-        let name = self.fresh(name)?;
+        let name = self.check_unused_name(name)?;
         if value.contains([';', ',', '"', '\r', '\n', '\0']) {
             return Err(InputError::Unpassable {
                 name: name.0,
@@ -487,9 +453,10 @@ impl BuildInputs {
         Ok(self)
     }
 
-    /// With the environment variable `name` set to `value`.
+    /// Set an environment variable. See [`InputError`] for restrictions
+    /// on names and values.
     pub fn env(mut self, name: &str, value: &str) -> Result<BuildInputs, InputError> {
-        let name = self.fresh(name)?;
+        let name = self.check_unused_name(name)?;
         if value.contains('\0') {
             return Err(InputError::Unpassable {
                 name: name.0,
@@ -505,25 +472,24 @@ impl BuildInputs {
         self.globals.iter().map(|(n, v)| (n.as_str(), v.as_str()))
     }
 
-    /// With the local package folder `dir` added to the restore's sources
-    /// (`RestoreSources`, after the [`BuildEnvironment`]'s own), so a fixture can
-    /// reference a package it made.
+    /// Append `dir` to the inherited `RestoreSources`. For example, a test
+    /// can put a package it built into this directory and reference it
+    /// from the project.
     pub fn package_source(mut self, dir: &Path) -> BuildInputs {
         self.package_source = Some(dir.to_path_buf());
         self
     }
 
-    /// With the restore extracting into the package folder `dir`
-    /// (`NUGET_PACKAGES`) in place of the [`BuildEnvironment`]'s, so a fixture's
-    /// own packages stay out of the shared one.
+    /// Extract packages to `dir` by overriding `NUGET_PACKAGES`. Use a
+    /// private directory to keep test packages out of the shared cache.
     pub fn packages_folder(mut self, dir: &Path) -> BuildInputs {
         self.packages_folder = Some(dir.to_path_buf());
         self
     }
 
-    /// The environment variables a build under these inputs sets over
-    /// `environment`: those set by name, in the order set, then the package
-    /// source and folder.
+    /// Returns the changes to apply to `environment`. Explicit variables
+    /// appear in the order you set them, followed by any overrides for
+    /// package sources and the package cache.
     pub fn env_vars(&self, environment: &BuildEnvironment) -> Vec<(String, String)> {
         let mut vars: Vec<(String, String)> = self
             .env
@@ -543,9 +509,9 @@ impl BuildInputs {
         vars
     }
 
-    /// `name`, checked, and set neither as a global nor as a variable, since
-    /// a variable is read as a property of the same name.
-    fn fresh(&self, name: &str) -> Result<InputName, InputError> {
+    /// Check that this is an allowed name and neither a global property
+    /// nor an environment variable already uses it.
+    fn check_unused_name(&self, name: &str) -> Result<InputName, InputError> {
         let name = InputName::new(name)?;
         let taken = self
             .globals
@@ -559,11 +525,11 @@ impl BuildInputs {
     }
 }
 
-/// One [`fsc_args`] call.
+/// A project fixture and the settings to use when building it.
 #[derive(Debug, Clone, Copy)]
 pub struct FscArgsRequest<'a> {
-    /// The project file to build, where it lies. The build writes beside it
-    /// (and beside the projects it references), as a build does.
+    /// Path to the project file. The build can write files alongside
+    /// this project and any projects it references.
     pub project: &'a Path,
     /// The environment the build inherits.
     pub environment: &'a BuildEnvironment,
@@ -571,8 +537,23 @@ pub struct FscArgsRequest<'a> {
     pub inputs: &'a BuildInputs,
 }
 
-/// What fsc is handed for `request`'s project in a real build of it (see the
-/// module documentation).
+/// Restore and build the fixture in place. Return the arguments
+/// passed to the SDK's F# compiler for this project.
+///
+/// Check [`FscBuild::succeeded`] separately. You can get the arguments
+/// even if the compiler reported an error.
+///
+/// # Errors
+///
+/// Returns [`FscArgsDecline`] if no SDK matches the project, MSBuild
+/// skips the compiler or the harness can't verify every invocation.
+/// See the [module documentation](crate::msbuild_oracle) for fixture
+/// requirements.
+///
+/// # Panics
+///
+/// Panics on harness failures such as an invalid `DOTNET_ROOT`, a timeout
+/// or a malformed report from the logger.
 pub fn fsc_args(request: &FscArgsRequest) -> Result<FscBuild, FscArgsDecline> {
     let project = lexically_normal(
         &std::path::absolute(request.project)
@@ -582,9 +563,7 @@ pub fn fsc_args(request: &FscArgsRequest) -> Result<FscBuild, FscArgsDecline> {
     instrumented_build(&scratch.0, &project, request.environment, request.inputs)
 }
 
-/// [`fsc_args`]'s build: [`build_command`] with `FscArgsLogger` and a
-/// diagnostic file log, which write to `scratch`, and the logger's report
-/// read.
+/// Run the build with `FscArgsLogger` and read the report from `scratch`.
 fn instrumented_build(
     scratch: &Path,
     project: &Path,
@@ -667,12 +646,10 @@ fn instrumented_build(
     }
 }
 
-/// The build [`fsc_args`] runs, before its loggers: `dotnet msbuild
-/// -nodeReuse:false -restore -t:Build` of `project`, in its directory, under
-/// `inputs`' globals, under `environment`, through [`msbuild_command`].
-/// `-nodeReuse:false` keeps MSBuild from leaving worker nodes behind, which
-/// could hold the driver's pipes open; it changes nothing fsc is handed.
+/// Prepare a restore and build in the project's directory, applying
+/// the requested global properties.
 fn build_command(project: &Path, environment: &BuildEnvironment, inputs: &BuildInputs) -> Command {
+    // Disable node reuse so worker processes don't keep our pipes open.
     let dir = project.parent().expect("a project file has a directory");
     let mut cmd = msbuild_command(dir, environment, inputs);
     cmd.args(["-nodeReuse:false", "-restore", "-t:Build"]);
@@ -683,16 +660,16 @@ fn build_command(project: &Path, environment: &BuildEnvironment, inputs: &BuildI
     cmd
 }
 
-/// Whether `invocation` launched the running SDK's own compiler: its
-/// `ToolPath` and `ToolExe` name the program running the build (`host`, the
-/// logger's process), and the task assembly that ran and its
-/// `DotnetFscCompilerPath` are `FSharp/FSharp.Build.dll` and `FSharp/fsc.dll`
-/// under the directory of the MSBuild running the build (`msbuild`, the SDK's
-/// own), each compared as canonical paths. A project can choose both the
-/// task assembly and the compiler, so neither is held to the other. Each
-/// path must be absolute: a relative one is resolved by the process that
-/// reads it, whose directory is not this one.
-fn sdk_launch(invocation: &FscInvocation, host: Option<&Path>, msbuild: Option<&Path>) -> bool {
+/// Check that the build used its own .NET host and the SDK's F# task
+/// and compiler.
+fn uses_sdk_compiler(
+    invocation: &FscInvocation,
+    host: Option<&Path>,
+    msbuild: Option<&Path>,
+) -> bool {
+    // A project can replace the task assembly and compiler independently.
+    // Check both against the SDK. A relative path would resolve against
+    // the build process's working directory, which can differ from ours.
     let canonical = |path: &Path| {
         path.is_absolute()
             .then(|| std::fs::canonicalize(path).ok())
@@ -723,8 +700,8 @@ fn sdk_launch(invocation: &FscInvocation, host: Option<&Path>, msbuild: Option<&
     )
 }
 
-/// Whether MSBuild's command line reads a response file for `project`: a
-/// `MSBuild.rsp` beside it, or a `Directory.Build.rsp` there or above.
+/// Check for `MSBuild.rsp` beside the project or `Directory.Build.rsp`
+/// in that directory or an ancestor.
 fn has_response_file(project: &Path) -> bool {
     let dir = project.parent().expect("a project file has a directory");
     dir.join("MSBuild.rsp").is_file()
@@ -740,13 +717,10 @@ const HOST_SDK_FAILURES: &[&str] = &[
     "A compatible installed .NET SDK for global.json version",
 ];
 
-/// A directory of [`fsc_args`]'s own for one call, which no other call in
-/// any process shares: named for this process and a process-wide counter,
-/// and made (owner-only) without its parents, which fails rather than adopt one that already
-/// exists (left by an earlier process of the same id, say), in which case the
-/// next name is tried. Concurrent calls each write their logger's output into
-/// their own directory and remove only it.
+/// Create a private directory for the logs of one build.
 fn scratch_dir() -> PathBuf {
+    // A directory may survive a process that reused this PID. Only use
+    // directories we create ourselves, and try the next name on collision.
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     // The oracle's own files, not anything a build inherits.
@@ -773,8 +747,7 @@ fn scratch_dir() -> PathBuf {
     }
 }
 
-/// A [`scratch_dir`], removed when dropped, on every path out of
-/// [`fsc_args`], a panic among them.
+/// Removes the logs when the call ends, including during unwinding.
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
@@ -789,7 +762,7 @@ impl Drop for ScratchDir {
     }
 }
 
-/// [`fsc_args`]'s reading of what `FscArgsLogger` wrote for `project`.
+/// Read the compiler invocations for `project` from the logger's JSON report.
 fn parse_logger_output(project: &Path, json: &str) -> Result<FscBuild, FscArgsDecline> {
     let value: serde_json::Value = serde_json::from_str(json).expect("FscArgsLogger writes JSON");
     let strings = |v: &serde_json::Value| -> BTreeMap<String, String> {
@@ -838,19 +811,16 @@ fn parse_logger_output(project: &Path, json: &str) -> Result<FscBuild, FscArgsDe
             task_assembly: run["taskAssembly"].as_str().unwrap_or_default().to_string(),
             compiler: strings(&run["compiler"]),
         };
-        // The arguments are what the `Fsc` task handed its launcher; they
-        // are fsc's only when the launcher is the program running the build,
-        // running its SDK's `fsc.dll`, and not some program that may pass on
-        // more.
-        if !sdk_launch(&invocation, host.as_deref(), msbuild.as_deref()) {
+        // The logger sees the arguments passed to the launcher.
+        // A custom launcher could add arguments before running fsc.
+        if !uses_sdk_compiler(&invocation, host.as_deref(), msbuild.as_deref()) {
             return unanswered(format!(
                 "Fsc launched something other than the SDK's compiler: {:?}",
                 invocation.compiler
             ));
         }
-        // That fsc ran is fsc's own evidence, tied to this invocation: an
-        // invocation without it may have run silently or not at all, and
-        // either way the answer would be incomplete.
+        // Require a banner or diagnostic from fsc for this invocation.
+        // Otherwise we can't tell a silent run from a skipped one.
         let fsc_spoke = run["compilerOutput"]
             .as_array()
             .is_some_and(|output| !output.is_empty());
@@ -877,8 +847,8 @@ fn parse_logger_output(project: &Path, json: &str) -> Result<FscBuild, FscArgsDe
 
 #[cfg(test)]
 mod tests {
-    /// A scratch directory the logger switches cannot spell is refused before
-    /// MSBuild runs, so no log lands outside it.
+    /// Reject an ambiguous logger path before MSBuild can write outside
+    /// the scratch directory.
     #[test]
     fn an_unrepresentable_scratch_directory_runs_no_build() {
         for scratch in ["/tmp/a;b", "/tmp/a,b", "/tmp/a%3Bb"] {
@@ -909,12 +879,10 @@ mod tests {
         BuildEnvironment::inherited(std::env::vars())
     }
 
-    /// A build environment holds every inherited variable of
-    /// `BUILD_ENVIRONMENT_NAMES` with its value verbatim, whatever its shape,
-    /// and no other variable: each name at each kind of value beside its
-    /// lower-case twin and an unlisted name.
+    /// Keep listed variables exactly as supplied. Try each name alongside
+    /// its lowercase spelling and an unrelated name.
     #[test]
-    fn a_build_environment_keeps_its_names_verbatim() {
+    fn build_environment_matches_names_exactly_and_preserves_values() {
         let values = [
             "1",
             "/usr/local",
@@ -940,12 +908,8 @@ mod tests {
         }
     }
 
-    /// The oracle reads no variable of its own process: clippy holds the
-    /// crate to no call of `std::env`'s readers (its `clippy.toml`), by
-    /// resolved path, so no import, alias or raw identifier hides one. Each
-    /// deliberate read elsewhere (a tool's selector) carries an `allow` with
-    /// its reason. The configuration must keep the bans, and repeat the
-    /// workspace's, which it replaces.
+    /// Check that the crate's Clippy configuration bans direct reads of
+    /// the test process's environment and retains the workspace bans.
     #[test]
     fn the_crate_bans_reading_the_process_environment() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -970,12 +934,10 @@ mod tests {
         }
     }
 
-    /// Every build starts from one command: the host itself, not a launcher
-    /// on `PATH`. The build it starts sees the caller's variable, and not a
-    /// variable of this process off the build environment's list
-    /// (`CARGO_MANIFEST_DIR`, which cargo sets for a test it runs).
+    /// Verify that the host sees the caller's variables and that Cargo's
+    /// own `CARGO_MANIFEST_DIR` doesn't leak into the build.
     #[test]
-    fn every_build_starts_from_the_host_under_the_closed_environment() {
+    fn host_receives_only_the_requested_environment() {
         let own = "CARGO_MANIFEST_DIR";
         assert!(
             inherited_has(own) && !BUILD_ENVIRONMENT_NAMES.contains(&own),
@@ -1001,8 +963,8 @@ mod tests {
         assert_eq!(json["Properties"][own], "", "{own} reached the build");
     }
 
-    /// No input is a build environment name in any case, so a caller's
-    /// variable never sits beside an inherited one of the same property.
+    /// MSBuild compares property names without regard to case, so an input
+    /// name must never duplicate an inherited variable.
     #[test]
     fn no_input_names_a_build_environment_variable() {
         for name in super::INPUT_NAMES {
@@ -1015,11 +977,10 @@ mod tests {
         }
     }
 
-    /// The build carries the variables a build needs to start where the
-    /// machine is set up apart from the devshell: the CLI's home, which the
-    /// CLI writes before MSBuild starts.
+    /// Keep `DOTNET_CLI_HOME` so the CLI can write its startup files even
+    /// when the home directory is read-only.
     #[test]
-    fn the_build_environment_keeps_what_a_build_needs_to_start() {
+    fn build_environment_includes_dotnet_cli_home() {
         for name in ["DOTNET_ROOT", "DOTNET_CLI_HOME", "HOME", "PATH", "TMPDIR"] {
             assert!(BUILD_ENVIRONMENT_NAMES.contains(&name), "{name}");
         }
@@ -1034,14 +995,10 @@ mod tests {
         std::env::var_os(name).is_some()
     }
 
-    /// The probe answers one absolute path under this process's environment,
-    /// and each environment its own answer, from the environment it was
-    /// handed, however the probes interleave: one fake host that answers the
-    /// `HOME` it was launched with, under two environments that differ only
-    /// in `HOME`, and the first asked again after the second; then two fake
-    /// hosts under environments that differ only in `DOTNET_ROOT`.
+    /// Check that the probe caches results by environment. Vary `HOME` for
+    /// one fake host, then use two hosts that differ only in `DOTNET_ROOT`.
     #[test]
-    fn the_probe_answers_per_environment() {
+    fn extensions_path_is_cached_per_environment() {
         let real = super::msbuild_user_extensions_path(&inherited());
         assert!(std::path::Path::new(real).is_absolute(), "{real:?}");
         let host = |script: &str| {
@@ -1081,8 +1038,7 @@ mod tests {
         assert_eq!(super::msbuild_user_extensions_path(&inherited()), real);
     }
 
-    /// The host is launched by an absolute path, never looked up: an unset,
-    /// empty or relative `DOTNET_ROOT` is refused.
+    /// Reject a missing, empty or relative `DOTNET_ROOT`.
     #[test]
     fn the_host_is_named_by_an_absolute_path() {
         assert_eq!(
@@ -1116,10 +1072,10 @@ mod tests {
         }
     }
 
-    /// What chooses the toolchain, the restore or MSBuild's own machinery
-    /// cannot be set, in any case, as a global or a variable.
+    /// Reject toolchain settings as both properties and environment
+    /// variables, regardless of capitalisation.
     #[test]
-    fn inputs_refuse_what_chooses_the_toolchain() {
+    fn inputs_reject_toolchain_overrides() {
         for name in [
             "DOTNET_HOST_PATH",
             "MSBuildIsRestoring",
@@ -1166,10 +1122,9 @@ mod tests {
         );
     }
 
-    /// Several real builds at once, as a parallel differential runs them: each
-    /// must read its own logger's output, none removed under it.
+    /// Each concurrent build must read its own log before cleanup.
     #[test]
-    fn concurrent_calls_each_answer() {
+    fn concurrent_builds_keep_their_log_files_separate() {
         let tmp = tempfile::TempDir::new().unwrap();
         let projects: Vec<_> = (0..6)
             .map(|i| {
