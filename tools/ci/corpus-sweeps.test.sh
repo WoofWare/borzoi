@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Tests for corpus-sweeps.sh: `ci.yml` runs every ignored test through it,
-# each step exactly once and from its own crate's job, and each step is a
-# command the script knows.
+# Check the declared sweep steps and their direct filters against the local
+# list, given successful prerequisites and supplied changes outputs. The
+# inventory test uses Ruby and its standard YAML library.
 #
 # `nix` is replaced by a fake that prints what it was asked to run, so nothing
 # here builds or tests anything.
@@ -25,34 +25,6 @@ assert_eq() { # name expected actual
   fi
 }
 
-# The CI job that runs a crate's sweeps: the one its change filter gates.
-job_of() {
-  case "$1" in
-    cst) echo test-cst ;;
-    print) echo test-print ;;
-    msbuild) echo test-msbuild ;;
-    nuget) echo test-nuget ;;
-    sema) echo test-sema-sweeps ;;
-    lsp) echo test-lsp-sweeps ;;
-    *) echo "no job for crate '$1'" ;;
-  esac
-}
-
-# `JOB STEP` for every step a `run: bash tools/ci/corpus-sweeps.sh STEP...`
-# line of `ci.yml` runs, in file order. Only that one-line form counts: inside
-# a `run: |` block the line could be commented out, guarded or echoed, and
-# telling those apart is parsing shell. `stray_mentions` refuses every other
-# use of the script, so a step run any other way fails rather than counts.
-ci_steps() {
-  awk '
-    /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
-    /^ +run: bash tools\/ci\/corpus-sweeps\.sh( [a-z0-9-]+)+$/ {
-      n = split($0, words, " ")
-      for (i = 4; i <= n; i++) print job, words[i]
-    }
-  ' "$ci"
-}
-
 # `ci.yml`'s lines outside YAML comments, numbered.
 code_lines() { grep -n -v '^ *#' "$ci"; }
 
@@ -61,17 +33,12 @@ stray_mentions() {
     grep -Ev '^[0-9]+: +run: bash tools/ci/corpus-sweeps\.sh( [a-z0-9-]+)+$|^[0-9]+: +run: bash tools/ci/corpus-sweeps\.test\.sh$'
 }
 
-expected=""
-while read -r crate step; do
-  expected+="$(job_of "$crate") $step"$'\n'
-done < <(bash "$script" --list)
-expected="${expected%$'\n'}"
-
-# Exact and in order: a step CI runs twice, from the wrong job (so under
-# another crate's change filter), or never, is drift between the local list
-# and the gate.
-assert_eq "ci.yml runs every step once, from its crate's job, in list order" \
-  "$expected" "$(ci_steps)"
+if bash "$script" --list | ruby "$here/gate-inventory.test.rb" corpus-sweeps.sh "$ci"; then
+  echo "ok   - declared sweep commands, guards and direct filters match"
+else
+  echo "FAIL - sweep inventory"
+  fails=$((fails + 1))
+fi
 
 assert_eq "ci.yml uses corpus-sweeps.sh only as a whole one-line run" "" \
   "$(stray_mentions)"

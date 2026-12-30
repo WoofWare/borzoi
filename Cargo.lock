@@ -248,6 +248,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "text-size",
+ "wasmi",
  "wat",
 ]
 

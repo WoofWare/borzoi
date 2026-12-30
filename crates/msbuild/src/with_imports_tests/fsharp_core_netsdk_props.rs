@@ -79,19 +79,14 @@ fn fsharp_core_maximum_major_version_derives_exactly() {
         result.diagnostics
     );
 
-    // The `EnsureTrailingSlash('$(MSBuildThisFileDirectory)')library-packs`
-    // derivation also reduced (a Stage-3 static function with a nested bare
-    // ref): its value ends in the appended segment, not a residual `$(`. This
-    // limb is unix-only — `EnsureTrailingSlash` declines on Windows (separator
-    // semantics unverified against the oracle), so gate it; the version
-    // derivation above is platform-independent and stays unconditional.
+    // EnsureTrailingSlash applied to MSBuildThisFileDirectory should
+    // place library-packs beside the imported file. Its separator
+    // semantics are unverified on Windows, where the function declines.
     #[cfg(not(windows))]
     {
         let packs = get("_FSharpCoreLibraryPacksFolder").expect("packs folder set");
-        assert!(
-            packs.ends_with("/library-packs") && !packs.contains("$("),
-            "unexpected _FSharpCoreLibraryPacksFolder: {packs:?}"
-        );
+        let expected = canon(tmp.path()).join("FSharp/library-packs");
+        assert_eq!(packs, expected.as_os_str());
 
         // No expression was left unsupported — the file evaluates cleanly,
         // exactly as a real build would, so it contributes no partiality.
