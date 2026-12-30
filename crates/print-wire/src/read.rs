@@ -3,6 +3,7 @@
 //! The reader checks the encoding. The constructors in `borzoi-print` decide
 //! which values are valid for the target version of F#.
 
+use borzoi_print::doc::{DocComment, DocError, DocText, DocXml};
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
     OperatorError, PrefixOperator, PrefixOperatorError, TyparName, TyparNameError, UnionCaseName,
@@ -156,6 +157,8 @@ pub enum Refusal {
     Pattern(PatRefusal),
     /// [`Ident::new`] rejected an identifier.
     Ident(IdentError),
+    /// [`DocText::new`] or [`DocXml::new`] rejected a doc comment.
+    Doc(DocError),
     /// [`TyparName::new`] rejected a type parameter name.
     Typar(TyparNameError),
     /// [`Operator::new`] rejected an operator name.
@@ -219,6 +222,7 @@ impl fmt::Display for ReadError {
                     write!(f, "the alternatives of an or-pattern bind different names")?
                 }
                 Refusal::Ident(reason) => write!(f, "invalid identifier ({reason:?})")?,
+                Refusal::Doc(reason) => write!(f, "invalid doc comment ({reason:?})")?,
                 Refusal::Typar(reason) => write!(f, "invalid type parameter name ({reason:?})")?,
                 Refusal::Operator(reason) => write!(f, "invalid operator name ({reason:?})")?,
                 Refusal::PrefixOperator(reason) => {
@@ -627,6 +631,7 @@ impl<V: Version> Reader<'_, V> {
         Ok(match self.uint()? {
             0 => ImplFile::AnonModule(self.module_decls().at("AnonModule.decls")?),
             1 => ImplFile::NamedModule(NamedModule {
+                doc: self.doc().at("NamedModule.doc")?,
                 attributes: self.attributes().at("NamedModule.attributes")?,
                 access: self.access().at("NamedModule.access")?,
                 name: self.entity_path().at("NamedModule.name")?,
@@ -682,6 +687,7 @@ impl<V: Version> Reader<'_, V> {
             2 => self.arm(|r| Ok(ModuleDecl::Open(r.long_ident().at("Open.path")?))),
             3 => self.arm(|r| {
                 Ok(ModuleDecl::NestedModule(NestedModule {
+                    doc: r.doc().at("NestedModule.doc")?,
                     attributes: r.attributes().at("NestedModule.attributes")?,
                     access: r.access().at("NestedModule.access")?,
                     name: r.entity_name().at("NestedModule.name")?,
@@ -720,6 +726,23 @@ impl<V: Version> Reader<'_, V> {
                 tag => return Err(r.unknown_tag(tag)),
             })
         })
+    }
+
+    fn doc(&mut self) -> Read<Option<DocComment>> {
+        self.option(|r| match r.uint()? {
+            0 => r.arm(|r| {
+                Ok(DocComment::Text(
+                    r.doc_comment(DocText::new).at("Text.text")?,
+                ))
+            }),
+            1 => r.arm(|r| Ok(DocComment::Xml(r.doc_comment(DocXml::new).at("Xml.xml")?))),
+            tag => Err(r.unknown_tag(tag)),
+        })
+    }
+
+    fn doc_comment<T>(&mut self, new: impl FnOnce(&str) -> Result<T, DocError>) -> Read<T> {
+        let text = self.string()?;
+        new(text).map_err(|why| self.refused(Refusal::Doc(why)))
     }
 
     fn attributes(&mut self) -> Read<Vec<Attribute<V>>> {
@@ -787,12 +810,15 @@ impl<V: Version> Reader<'_, V> {
     }
 
     fn binding(&mut self) -> Read<Binding<V>> {
+        let doc = self.doc().at("doc")?;
         let attributes = self.attributes().at("attributes")?;
         let is_inline = self.bool().at("is_inline")?;
         let head = self.binding_head().at("head")?;
         let body = self.expr().at("body")?;
         self.declaration_result(
-            Binding::new(attributes, is_inline, head, body).map_err(|(why, _)| why),
+            Binding::new(attributes, is_inline, head, body)
+                .map(|binding| binding.with_doc(doc))
+                .map_err(|(why, _)| why),
         )
     }
 
@@ -821,12 +847,15 @@ impl<V: Version> Reader<'_, V> {
 /// Type definitions.
 impl<V: Version> Reader<'_, V> {
     fn type_defn(&mut self) -> Read<TypeDefn<V>> {
+        let doc = self.doc().at("doc")?;
         let attributes = self.attributes().at("attributes")?;
         let access = self.access().at("access")?;
         let name = self.entity_name().at("name")?;
         let typars = self.list(Self::typar).at("typars")?;
         let repr = self.type_repr().at("repr")?;
-        self.declaration_result(TypeDefn::new(attributes, access, name, typars, repr))
+        self.declaration_result(
+            TypeDefn::new(attributes, access, name, typars, repr).map(|t| t.with_doc(doc)),
+        )
     }
 
     fn type_repr(&mut self) -> Read<TypeRepr<V>> {
@@ -847,6 +876,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn record_field(&mut self) -> Read<RecordField<V>> {
         Ok(RecordField {
+            doc: self.doc().at("doc")?,
             attributes: self.attributes().at("attributes")?,
             is_mutable: self.bool().at("is_mutable")?,
             name: self.ident().at("name")?,
@@ -855,11 +885,12 @@ impl<V: Version> Reader<'_, V> {
     }
 
     fn union_case(&mut self) -> Read<UnionCase> {
+        let doc = self.doc().at("doc")?;
         let name = self
             .name(UnionCaseName::new, Constructor::UnionCaseName)
             .at("name")?;
         let fields = self.list(Self::union_field).at("fields")?;
-        self.declaration_result(UnionCase::new(name, fields))
+        self.declaration_result(UnionCase::new(name, fields).map(|case| case.with_doc(doc)))
     }
 
     fn union_field(&mut self) -> Read<UnionField> {
@@ -870,15 +901,17 @@ impl<V: Version> Reader<'_, V> {
     }
 
     fn exception(&mut self) -> Read<ExceptionDefn> {
+        let doc = self.doc().at("doc")?;
         let name = self
             .name(ExceptionName::new, Constructor::ExceptionName)
             .at("name")?;
         let fields = self.list(Self::union_field).at("fields")?;
-        self.declaration_result(ExceptionDefn::new(name, fields))
+        self.declaration_result(ExceptionDefn::new(name, fields).map(|e| e.with_doc(doc)))
     }
 
     fn abstract_slot(&mut self) -> Read<AbstractSlot<V>> {
         Ok(AbstractSlot {
+            doc: self.doc().at("doc")?,
             attributes: self.attributes().at("attributes")?,
             name: self.ident().at("name")?,
             params: self.slot_params().at("params")?,
@@ -960,6 +993,7 @@ impl<V: Version> Reader<'_, V> {
 
     fn member_defn(&mut self) -> Read<MemberDefn<V>> {
         Ok(MemberDefn {
+            doc: self.doc().at("doc")?,
             attributes: self.attributes().at("attributes")?,
             name: self.ident().at("name")?,
             params: self.member_params().at("params")?,

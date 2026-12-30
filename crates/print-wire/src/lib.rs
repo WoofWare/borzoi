@@ -42,7 +42,7 @@ pub use write::{TooDeep, write};
 ///
 /// The identifier is a digest of the table of values and the grammar in
 /// `docs/print-wire.md`.
-pub const SCHEMA: u64 = 0xdb95_c3c7_6062_269b;
+pub const SCHEMA: u64 = 0x2a9a_d642_b9b8_970a;
 
 /// Maximum nesting depth of a tree that [`read()`] or [`write()`] accepts.
 ///

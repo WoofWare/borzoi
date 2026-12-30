@@ -663,6 +663,14 @@ fn names(ty: &str) -> Option<Names> {
             good: &["a", "b", "T"],
             bad: &["", "1", "a'", "type"],
         },
+        "DocText" => Names {
+            good: &["a", " \n a", "/", "a <b", "é\n"],
+            bad: &["", " \n\t", "<a", "\n <", "a\rb", "a\u{0}"],
+        },
+        "DocXml" => Names {
+            good: &["<a", "\n <a/>\nb", "<é>"],
+            bad: &["", " ", "a", "\t<", "<\r", "<\u{1}"],
+        },
         "Operator" => Names {
             good: &["+", "~-", "!", ">>=", ":=", "*"],
             bad: &["", "a", "//", "~~a", "~*", "->"],

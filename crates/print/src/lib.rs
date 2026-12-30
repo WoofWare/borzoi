@@ -48,6 +48,7 @@
 //! Use `borzoi-cst` if you need to parse existing source and preserve its
 //! whitespace and comments.
 
+pub mod doc;
 pub mod names;
 mod print;
 pub mod tree;

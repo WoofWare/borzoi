@@ -63,7 +63,7 @@ Language =
 
 ImplFile =
   | 0 AnonModule decls:[ModuleDecl]
-  | 1 NamedModule attributes:[Attribute] access:Access? name:EntityPath body:ModuleBody
+  | 1 NamedModule doc:DocComment? attributes:[Attribute] access:Access? name:EntityPath body:ModuleBody
   | 2 Namespaces sections:[Namespace 1]
 
 Namespace = name:NamespaceName body:ModuleBody
@@ -80,7 +80,7 @@ ModuleDecl* =
   | 0 Let bindings:LetBindings
   | 1 Expr expr:Expr
   | 2 Open path:LongIdent
-  | 3 NestedModule attributes:[Attribute] access:Access? name:EntityName body:ModuleBody
+  | 3 NestedModule doc:DocComment? attributes:[Attribute] access:Access? name:EntityName body:ModuleBody
   | 4 ModuleAbbrev name:Ident target:LongIdent
   | 5 Types defs:[TypeDefn 1]
   | 6 Exception defn:ExceptionDefn
@@ -90,6 +90,10 @@ Access =
   | 0 Public
   | 1 Internal
   | 2 Private
+
+DocComment =
+  | 0 Text text:DocText
+  | 1 Xml xml:DocXml
 
 Attribute = name:LongIdent args:ConstructorArgs
 
@@ -108,14 +112,14 @@ LetBindings =
   | 0 NonRec binding:Binding
   | 1 Rec bindings:[Binding 1]
 
-Binding = attributes:[Attribute] is_inline:bool head:BindingHead body:Expr
+Binding = doc:DocComment? attributes:[Attribute] is_inline:bool head:BindingHead body:Expr
 
 BindingHead =
   | 0 Name is_mutable:bool access:Access? name:ValueName
   | 1 Function access:Access? name:ValueName params:[Pat 1]
   | 2 Pattern pat:Pat
 
-TypeDefn = attributes:[Attribute] access:Access? name:EntityName typars:[TyparName] repr:TypeRepr
+TypeDefn = doc:DocComment? attributes:[Attribute] access:Access? name:EntityName typars:[TyparName] repr:TypeRepr
 
 TypeRepr =
   | 0 Abbrev ty:Type
@@ -123,15 +127,15 @@ TypeRepr =
   | 2 Union cases:[UnionCase 1] members:[TypeMember]
   | 3 Slots slots:[AbstractSlot 1]
 
-RecordField = attributes:[Attribute] is_mutable:bool name:Ident ty:Type
+RecordField = doc:DocComment? attributes:[Attribute] is_mutable:bool name:Ident ty:Type
 
-UnionCase = name:UnionCaseName fields:[UnionField]
+UnionCase = doc:DocComment? name:UnionCaseName fields:[UnionField]
 
 UnionField = name:Ident? ty:Type
 
-ExceptionDefn = name:ExceptionName fields:[UnionField]
+ExceptionDefn = doc:DocComment? name:ExceptionName fields:[UnionField]
 
-AbstractSlot = attributes:[Attribute] name:Ident params:[[SlotParam 1]] ty:Type
+AbstractSlot = doc:DocComment? attributes:[Attribute] name:Ident params:[[SlotParam 1]] ty:Type
 
 SlotParam = label:ParamLabel? ty:Type
 
@@ -153,7 +157,7 @@ Member =
 
 InstanceMember = self_id:SelfId member:MemberDefn
 
-MemberDefn = attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
+MemberDefn = doc:DocComment? attributes:[Attribute] name:Ident params:[ParamGroup] return_type:Type? body:Expr
 
 SelfId =
   | 0 Name name:Ident
@@ -328,6 +332,8 @@ VarName = text:string
 TyparName = text:string                         -- without its `'`
 Operator = text:string
 InfixOperator = text:string
+DocText = text:string
+DocXml = text:string
 PrefixOperator = text:string                    -- as written before its operand: `-`, not `~-`
 ```
 
@@ -340,8 +346,8 @@ tree refuses may be no `File` either. A
 construct marked with the version it is from is refused in a file of an earlier
 one, and one marked for a builder's body is refused in a list's or an array's.
 Each other refusal is documented at the constructor that makes it, in
-`crates/print/src/names.rs` for a name, under the grammar's name for it, and for
-the rest in `crates/print/src/tree.rs`:
+`crates/print/src/names.rs` for a name, under the grammar's name for it, in
+`crates/print/src/doc.rs` for a `DocText` or a `DocXml`, and for the rest in `crates/print/src/tree.rs`:
 
 | value | constructor |
 | --- | --- |
@@ -364,6 +370,9 @@ A refusal names the value by its fields:
 
 Where two forms look alike, or a name does not say enough:
 
+- A `DocComment` is the `///` lines before a declaration, without the slashes and the one space
+  that follows them. A `\n` separates two lines. F# reads it as XML if the first line that isn't
+  empty starts with `<`, and otherwise as plain text; the variant has to agree.
 - `[<A>]` and `[<A()>]` are both an attribute of `List Empty`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
   `MethodApp` passes an argument list, `f (a, b)`. So `f ()`, a call given

@@ -210,7 +210,7 @@ struct BatchPool {
 /// sibling worktrees running their own suites, and a pool sized to *this*
 /// process's core count is antisocial about a machine it doesn't own. The
 /// default allows two children per pool; the legacy oracle's pools spawn only
-/// for requests below the support floor, so most runs hold six.
+/// for requests below the support floor, so most runs hold at most ten.
 ///
 /// The budget is divided evenly among the [`FCS_POOLS`] pools, so it is clamped
 /// *up* to that many: the pools serve different `fcs-dump` subcommands and are
@@ -242,12 +242,12 @@ pub fn fcs_slots_per_pool(requested: usize) -> usize {
 }
 
 /// The number of [`BatchPool`]s in this process: the current oracle's `ast`,
-/// parser-stream, raw-token and `file-batch` pools, and the legacy oracle's
+/// parser-stream, raw-token, `file-batch` and `xmldoc-batch` pools, and the legacy oracle's
 /// `ast`, parser-stream and `file-batch` pools. The child budget is split
 /// evenly between them. Asserted in [`BatchPool::new`], so adding a pool
 /// without updating this fails loudly rather than quietly overrunning the
 /// budget.
-const FCS_POOLS: usize = 7;
+const FCS_POOLS: usize = 8;
 
 impl BatchPool {
     /// Size the pool to libtest's own default thread count, capped at this pool's
@@ -543,6 +543,24 @@ pub fn fcs_check_diagnostics_at(source: &Path, lang_text: &str) -> String {
 /// [`fcs_check_diagnostics_at`] checks it.
 pub fn fcs_check_currencies(source: &Path) -> String {
     file_batch_pool(Oracle::Current).request_line(&file_batch_request("check-currencies", source))
+}
+
+/// Every use of a symbol in `sources`, with the documentation that F# gives the symbol: the current
+/// oracle's `xmldoc-batch` record of a project that contains only those files. They must not change
+/// until this returns.
+pub fn fcs_xml_docs(sources: &[&Path], lang_text: &str) -> String {
+    let sources: Vec<String> = sources.iter().map(|s| s.display().to_string()).collect();
+    static P: OnceLock<BatchPool> = OnceLock::new();
+    let request = serde_json::json!({
+        "paths": sources,
+        "refs": [],
+        "defines": [],
+        "langversion": lang_text,
+        "exclusiveRefs": false,
+        "inputsMayChange": false,
+    });
+    P.get_or_init(|| BatchPool::new(Oracle::Current, "xmldoc-batch"))
+        .request_line(&request.to_string())
 }
 
 /// The `file-batch` request line for the kind `kind` of `source` at the

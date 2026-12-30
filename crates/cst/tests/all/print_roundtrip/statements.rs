@@ -701,6 +701,7 @@ fn object<V: Version>(names: &[&str]) -> Expr<V> {
     let member = |member: &&str| InstanceMember {
         self_id: SelfId::Name(ident("this")),
         member: MemberDefn {
+            doc: None,
             attributes: Vec::new(),
             name: ident(member),
             params: MemberParams::new(Vec::new()).expect("no parameter"),
