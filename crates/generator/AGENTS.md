@@ -100,9 +100,15 @@ crates keep its name, which no project sees.
   elsewhere: that is for whoever opens the files to see, and to refuse. It says nothing of
   which spellings a system takes for one, but for the outputs' own, which are of ASCII and
   differ by more than case. No claim is made of Windows.
-- **An output is a function of the manifest and of what is in the files it names.**
-  `generate` is given those, as `Contents`, and has no way to another. An input that is an
-  output is what was just generated for it.
+- **An output is a function of the manifest and of what is in the files it names.** For a generator
+  from a package, that includes the package that the project last restored. `generate` is given
+  those, as `Contents`, and has no way to another. An input that is an output is what was just
+  generated for it.
+- **A generator is either a file named by its path, or part of a NuGet package.** `packages.rs`
+  finds the package using `obj/project.assets.json`, which `dotnet restore` writes, so Doggerel
+  doesn't evaluate the project. It only looks in the first package folder that the file lists,
+  which is where NuGet installs packages. If anything it needs isn't there, that's an error: it
+  never goes on to look somewhere else, such as in a fallback folder.
 - **Each failure is told, once**: by the output, the generator, the input's file and the line,
   and not for an output that only lacks another.
 - **What to do is decided first.** `Plan::of` changes nothing, and only `Plan::write` writes.
