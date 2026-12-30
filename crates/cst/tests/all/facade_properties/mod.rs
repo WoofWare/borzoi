@@ -628,8 +628,28 @@ fn a_hole_reads_as_an_absent_child() {
         .find_map(syntax::v8::TupleType::cast)
         .expect("a tuple type");
     // `int`, `*`, and the nullness type the facade cannot hold.
-    assert_eq!(tuple.to_union().segments().len(), 3);
-    assert_eq!(tuple.segments().len(), 2);
+    use syntax::TupleSegment as Union;
+    use syntax::v8::TupleSegment as V8;
+    let all = tuple.to_union().segments();
+    let [
+        Union::Type(syntax::Type::LongIdent(original)),
+        Union::Star(star),
+        Union::Type(syntax::Type::WithNull(_)),
+    ] = all.as_slice()
+    else {
+        panic!("expected int * (string | null), got {all:?}");
+    };
+    let kept = tuple.segments();
+    let [
+        V8::Type(syntax::v8::Type::LongIdent(first)),
+        V8::Star(separator),
+    ] = kept.as_slice()
+    else {
+        panic!("expected int followed by the star, got {kept:?}");
+    };
+    assert_eq!(original.syntax().text().to_string().trim(), "int");
+    assert_eq!(first.syntax(), original.syntax());
+    assert_eq!(separator, star);
     // At 9.0 the same tree reads totally.
     let parse = parse_at(
         "let x : (string | null) * int = failwith \"\"\n",

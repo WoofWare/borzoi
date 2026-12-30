@@ -281,18 +281,13 @@ fn parse_and_compat_are_within_envelope() {
     // Restrict the project side only. Packages can contain builds for
     // any framework, including ones we never target as a project.
     let mut divergences: Vec<String> = Vec::new();
+    let mut checks = crate::common::CompatibilityChecks::default();
     for (ps, pf) in &canonical {
         if !is_resolver_target(pf) {
             continue;
         }
         for (cs, cf) in &canonical {
-            let resp = oracle.request(&serde_json::json!({
-                "op": "isCompatible", "project": ps, "candidate": cs,
-            }));
-            if !resp["ok"].as_bool().expect("ok") {
-                continue;
-            }
-            let theirs = resp["compatible"].as_bool().expect("compatible");
+            let theirs = checks.ask(&mut oracle, ps, cs);
             let mine = NuGetFramework::is_compatible(pf, cf);
             if mine != theirs {
                 let dir = if mine { "OVER" } else { "UNDER" };
@@ -300,6 +295,11 @@ fn parse_and_compat_are_within_envelope() {
             }
         }
     }
+    let live = canonical
+        .iter()
+        .filter(|(_, f)| is_live_framework(f))
+        .count();
+    checks.assert_coverage(live * canonical.len());
 
     assert!(
         divergences.is_empty(),

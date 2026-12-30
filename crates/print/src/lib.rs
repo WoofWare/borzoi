@@ -1,39 +1,52 @@
-//! An owned F# syntax tree that a program builds, and a reference printer that
-//! writes it as F# source.
+//! Build an F# implementation file and print it as source code.
 //!
-//! This is the output half of source generation. `borzoi-cst`'s tree is
-//! lossless and comes only from parsing, so it is not something a generator can
-//! build; [`tree`] is. [`print_impl_file`] is the *reference* printer: verbose,
-//! fully parenthesised and laid out by one rule, so that it is easy to see
-//! it is right, and every tree prints as source F# parses back to that tree.
+//! Start with the F# [version] your file must support. For example, use
+//! `ImplFile<V7_0>` to generate source for F# 7. Rust will then reject
+//! `_.Length`, which requires F# 8. See [`version::Version`] for the
+//! features the tree checks.
 //!
-//! A tree's types say which F# language version it targets ([`version`]): an
-//! `ImplFile<V7_0>` cannot hold a construct F# 7 lacks, and prints as source
-//! that F# 7 and every later version parse back to that tree.
+//! # Generate a value
 //!
-//! The crate depends only on `borzoi-cst`, for its [`LanguageVersion`] and
-//! feature table. Its correctness oracle lives in
-//! `borzoi-cst`'s tests (`tests/all/print_roundtrip/`), which have the
-//! FCS-graded parser differential to hand: for every generated tree, and every
-//! tree read off a corpus file, the printed text must parse cleanly under both
-//! FCS and `borzoi-cst` at the tree's version and at `preview`, the parses must
-//! agree, and the parse must read back as the tree that was printed. Below a
-//! gate's version, FCS must reject the construct the gate admits.
+//! Suppose you want a file that defines `let answer = 42`. Build a
+//! [binding](tree::Binding) for the name and value, put it in a module
+//! and pass the file to [`print_impl_file`].
 //!
-//! What "parses back to that tree" covers is the parse, not type checking.
-//! Where F#'s checker reads syntax more finely than the parse tree records,
-//! the tree models the finer reading, and where the checker refuses what
-//! parses, the types refuse it too. A computation expression's body is one:
-//! a list's body is a sequence expression, with no `let!` or `return`, so a
-//! body's types take the context it sits in ([`tree::Context`]), and FCS's
-//! checker grades an exhaustive table of statements nested in each other at
-//! every version. An argument list is another: `M(a, b)`
-//! passes two arguments where `M((a, b))` passes one tuple, and `M(x = 1)`
-//! names an argument where `M((x = 1))` passes a `bool`, and `M()` passes
-//! nothing where `M(())` passes `()`, so the tree tells an
-//! [`tree::Expr::App`] to one value from an [`tree::Expr::MethodApp`] to an
-//! argument list, and the printer writes each in the parentheses that keep it
-//! so.
+//! ```
+//! use borzoi_print::names::{Ident, ValueName};
+//! use borzoi_print::tree::{
+//!     Binding, BindingHead, Const, Expr, ImplFile, LetBindings,
+//!     ModuleBindings, ModuleDecl, ModuleDecls,
+//! };
+//! use borzoi_print::version::V7_0;
+//! use borzoi_print::print_impl_file;
+//!
+//! let head = BindingHead::Name {
+//!     name: ValueName::Ident(Ident::new("answer").unwrap()),
+//!     access: None,
+//!     is_mutable: false,
+//! };
+//! let value = Expr::Const(Const::Int32(42));
+//! let binding = Binding::new(vec![], false, head, value).unwrap();
+//! let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).unwrap();
+//! let declarations = ModuleDecls::new(vec![ModuleDecl::Let(group)]).unwrap();
+//! let file = ImplFile::<V7_0>::AnonModule(declarations);
+//!
+//! assert_eq!(print_impl_file(&file), "let answer = (42)\n");
+//! ```
+//!
+//! # What the tree checks
+//!
+//! The [tree] distinguishes calls that look similar in F# but pass different
+//! arguments. For example, `M(a, b)` passes two arguments and `M((a, b))`
+//! passes one tuple. Use [`tree::Expr::MethodApp`] for the argument list and
+//! [`tree::Expr::App`] for the tuple. The printer supplies the parentheses.
+//!
+//! Constructors check restrictions such as duplicate names in a declaration
+//! list. You still need the F# compiler to resolve names and check types.
+//! For example, you can build a call to a function that doesn't exist.
+//!
+//! Use `borzoi-cst` if you need to parse existing source and preserve its
+//! whitespace and comments.
 
 pub mod names;
 mod print;
@@ -44,10 +57,8 @@ pub mod version;
 pub use print::{print_impl_file, print_impl_file_with_every_break};
 pub use version::LanguageVersion;
 
-/// Fails, naming the file, if the temporary directory this run's test trees
-/// are made in has a `temp_root::SEARCHED_NAMES` entry in or above it. An
-/// unfiltered `cargo test -p` runs this library's unit tests first; the
-/// harness's `temp_root` states what is and is not claimed (#1193).
+/// Checks that a file in or above the temporary directory can't affect a test
+/// through the compiler's search for configuration files.
 #[cfg(test)]
 #[test]
 fn temp_root_holds_no_searched_file() {

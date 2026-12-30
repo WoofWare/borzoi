@@ -278,7 +278,7 @@ fn assert_examined_covers_what_restore_reads(
     pins: Option<&[(String, String)]>,
     resolved: &borzoi_nuget::ResolvedPackageClosure,
     closure: &BTreeSet<(String, String)>,
-) {
+) -> BTreeSet<(String, String)> {
     // Release labels compare without case, and a version read from the
     // packages folder carries the folder's lowercase spelling.
     let key = |id: &str, version: &NuGetVersion| {
@@ -304,7 +304,7 @@ fn assert_examined_covers_what_restore_reads(
         poisoned.push(pkg);
     }
     if outside.is_empty() {
-        return;
+        return examined;
     }
     let universe = universe_json(&poisoned);
     let outcome = restore_pinned(oracle, "default", tfm, &universe, direct_json, pins);
@@ -315,6 +315,7 @@ fn assert_examined_covers_what_restore_reads(
          but {outcome:?}.\n{}",
         describe(tfm, packages, direct),
     );
+    examined
 }
 
 /// The resolved closure as a comparable set: `(lowercased id, normalised
@@ -551,6 +552,7 @@ impl OurOutcome {
 
 /// Both sides' outcome on one graph.
 struct Comparison {
+    examined: BTreeSet<(String, String)>,
     ours: OurOutcome,
     restore: RestoreOutcome,
 }
@@ -673,7 +675,7 @@ fn compare_pinned(
         }
         (OurOutcome::Declined(_), _) => {}
     }
-    if let (OurOutcome::Resolved(mine), Ok(resolved)) = (&ours, &result) {
+    let examined = if let (OurOutcome::Resolved(mine), Ok(resolved)) = (&ours, &result) {
         assert_examined_covers_what_restore_reads(
             oracle,
             tfm,
@@ -683,10 +685,16 @@ fn compare_pinned(
             pins,
             resolved,
             mine,
-        );
-    }
+        )
+    } else {
+        BTreeSet::new()
+    };
 
-    Comparison { ours, restore }
+    Comparison {
+        ours,
+        restore,
+        examined,
+    }
 }
 
 /// [`compare`], returning the pair `(resolved_here, oracle_resolved)` so callers
@@ -3469,25 +3477,47 @@ fn a_back_edge_whose_lower_bound_is_not_installed_resolves_to_the_next_installed
 #[test]
 fn an_eclipsed_edges_best_match_skips_prereleases_for_a_stable_range() {
     let mut oracle = Oracle::spawn();
-    let comparison = scenario(
+    let mut packages = [
+        Pkg::simple(
+            "A",
+            "1.0.0",
+            vec![Dep::new("X", "[2.0.0, )"), Dep::new("B", "[1.0.0, )")],
+        ),
+        Pkg::simple("B", "1.0.0", vec![Dep::new("X", "[0.0.0, )")]),
+        Pkg::simple("X", "0.5.0-alpha", vec![]),
+        Pkg::simple("X", "0.5.0", vec![]),
+        Pkg::simple("X", "2.0.0", vec![]),
+    ];
+    let comparison = scenario(&mut oracle, &packages, &[("A", "[1.0.0, )")]);
+    let closure = [("a", "1.0.0"), ("b", "1.0.0"), ("x", "2.0.0")];
+    assert_eq!(comparison.ours, ours_resolved_to(&closure));
+    assert!(
+        comparison
+            .examined
+            .contains(&("x".to_owned(), "0.5.0".to_owned()))
+    );
+    assert!(
+        !comparison
+            .examined
+            .contains(&("x".to_owned(), "0.5.0-alpha".to_owned()))
+    );
+
+    // Probe restore independently of our examined set. Only the alpha
+    // would throw if read, and the resulting closure must be unchanged.
+    let alpha = packages
+        .iter_mut()
+        .find(|pkg| pkg.version == "0.5.0-alpha")
+        .unwrap();
+    alpha.min_client_version = Some("99.0".to_owned());
+    let direct = [json!({"id": "A", "range": "[1.0.0, )"})];
+    let poisoned = restore_with_engine(
         &mut oracle,
-        &[
-            Pkg::simple(
-                "A",
-                "1.0.0",
-                vec![Dep::new("X", "[2.0.0, )"), Dep::new("B", "[1.0.0, )")],
-            ),
-            Pkg::simple("B", "1.0.0", vec![Dep::new("X", "[0.0.0, )")]),
-            Pkg::simple("X", "0.5.0-alpha", vec![]),
-            Pkg::simple("X", "0.5.0", vec![]),
-            Pkg::simple("X", "2.0.0", vec![]),
-        ],
-        &[("A", "[1.0.0, )")],
+        "default",
+        "net8.0",
+        &universe_json(&packages),
+        &direct,
     );
-    assert_eq!(
-        comparison.ours,
-        ours_resolved_to(&[("a", "1.0.0"), ("b", "1.0.0"), ("x", "2.0.0")])
-    );
+    assert_eq!(poisoned, resolved_to(&closure));
 }
 
 /// The examined-set check ([`assert_examined_covers_what_restore_reads`]) is

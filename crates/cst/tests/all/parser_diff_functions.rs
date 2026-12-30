@@ -1,8 +1,14 @@
 //! Differential test (`parser::parse` vs FCS): `fun` lambdas and `function`
 //! pattern-matching lambdas. Split out of the former monolithic
 //! `parser_diff.rs`.
+//!
+//! Numbered synthetic names below illustrate FCS's raw lowering. The
+//! differential checks the placement and contents of the matches, folding
+//! generated indices before comparison. It cannot detect counter resets.
 
-use crate::common::{assert_asts_match, assert_asts_match_allow_errors};
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting,
+};
 
 /// Phase 5.2 — `fun x -> x`: the smallest valid `fun`-lambda. Exercises
 /// `Virtual::Fun` dispatch in `parse_minus_expr`, a single atomic
@@ -168,11 +174,7 @@ fn diff_ast_fun_lambda_wildcard_then_const() {
     assert_asts_match("fun _ 0 -> 1\n");
 }
 
-/// Phase 5.3 — `fun 0 _ -> 1`: const left of a wildcard. Mirror of
-/// `diff_ast_fun_lambda_wildcard_then_const`: the rightmost wildcard
-/// burns `_arg1`, so the const's scaffold scrutinises `_arg2` —
-/// `match _arg2 with 0 -> 1`. Pins that a trailing wildcard still
-/// advances the shared counter.
+/// A trailing wildcard leaves the constant's match as the only scaffold.
 #[test]
 fn diff_ast_fun_lambda_const_then_wildcard() {
     assert_asts_match("fun 0 _ -> 1\n");
@@ -218,12 +220,8 @@ fn diff_ast_fun_lambda_nullary_union_arg() {
     assert_asts_match("fun None -> 0\n");
 }
 
-/// Phase 5.3 — `fun 0 X -> 1`: a const left of a nullary-LongIdent. The
-/// LongIdent still *consumes* a counter slot even though its scrutinee
-/// is the original name, so right-to-left the LongIdent claims `_arg1`
-/// (invisibly) and the const claims `_arg2`. Pins that the LongIdent
-/// slot-burn shifts the const's `_argN`:
-/// `match _arg2 with 0 -> match X with X -> 1`.
+/// The outer constant match uses a synthetic scrutinee, the inner match
+/// the original name `X`.
 #[test]
 fn diff_ast_fun_lambda_const_then_longident() {
     assert_asts_match("fun 0 X -> 1\n");
@@ -403,48 +401,27 @@ fn diff_ast_fun_lambda_double_paren_unit_arg() {
     assert_asts_match("fun (()) -> 1\n");
 }
 
-/// Phase 5 — `fun 0 -> fun 1 -> 2`: a non-simple lambda directly nesting
-/// another. FCS's `SynArgNameGenerator` lives on the lexbuf and is
-/// `.Reset()` only at each module-level definition (`pars.fsy:1310`), so
-/// the counter is *shared across both lambdas*. The parser reduces the
-/// inner lambda first (bottom-up), so the inner `1` claims `_arg1` and the
-/// outer `0` claims `_arg2`: the lowered outer body is
-/// `match _arg2 with 0 -> match _arg1 with 1 -> 2`. Pins that the
-/// normaliser shares one counter across the whole definition rather than
-/// resetting per `FUN_EXPR` (which would mis-number the outer as `_arg1`).
+/// The match for `0` encloses the inner lambda with its match for `1`.
 #[test]
 fn diff_ast_fun_lambda_nested_const_args() {
     assert_asts_match("fun 0 -> fun 1 -> 2\n");
 }
 
-/// Phase 5 — `(fun 0 -> 1), (fun 2 -> 3)`: two sibling non-simple lambdas
-/// in one tuple expression. The shared per-definition counter is consumed
-/// in parse-reduction (left-to-right) order, so the left lambda's `0`
-/// claims `_arg1` and the right lambda's `2` claims `_arg2`. Pins that the
-/// counter threads across sibling expression subtrees, not just nested
-/// ones.
+/// Each tuple element has a lambda matching its own constant.
 #[test]
 fn diff_ast_fun_lambda_sibling_const_lambdas() {
     assert_asts_match("(fun 0 -> 1), (fun 2 -> 3)\n");
 }
 
-/// Phase 5 — `let rec a = fun 0 -> 1 and b = fun 2 -> 3`: an `and`-chain
-/// is a single `moduleDefn`, so FCS resets the counter once for the whole
-/// set. `a`'s lambda claims `_arg1` and `b`'s claims `_arg2`. Pins that
-/// the reset boundary is the whole `NormalisedDecl::Let` (all its
-/// bindings), not each individual binding.
+/// Both bindings of an `and` group lower a non-simple lambda.
 #[test]
-fn diff_ast_fun_lambda_and_chain_shares_counter() {
+fn diff_ast_fun_lambda_const_args_in_and_chain() {
     assert_asts_match("let rec a = fun 0 -> 1\nand b = fun 2 -> 3\n");
 }
 
-/// Phase 5 — two separate top-level bindings each containing a non-simple
-/// lambda. Each is its own `moduleDefn`, so FCS `.Reset()`s the counter
-/// between them and *both* lambdas claim `_arg1`. Pins that the per-decl
-/// reset actually fires (a single shared counter that never reset would
-/// give the second binding `_arg2`).
+/// Both separate top-level bindings lower a non-simple lambda.
 #[test]
-fn diff_ast_fun_lambda_separate_bindings_reset_counter() {
+fn diff_ast_fun_lambda_const_args_in_separate_bindings() {
     assert_asts_match("let a = fun 0 -> 1\nlet b = fun 2 -> 3\n");
 }
 
@@ -584,13 +561,9 @@ fn diff_ast_function_offside_clauses() {
     assert_asts_match("let f =\n    function\n    | A -> 1\n    | B -> 2\n");
 }
 
-/// Phase 5.M.4 — a `fun` lambda in both the guard and the result of a
-/// `function` clause. The shared `_argN` generator must number the guard's
-/// lambda `_arg1` and the result's `_arg2`, so the normaliser must thread
-/// the counter through the guard before the result — same ordering pin as
-/// the `match` case, exercised through the MatchLambda projection.
+/// The guard and the result of a `function` clause each contain a lambda.
 #[test]
-fn diff_ast_function_fun_lambda_ordering() {
+fn diff_ast_function_lambdas_in_guard_and_result() {
     assert_asts_match("function A when (fun a -> a) -> (fun b -> b)\n");
 }
 
@@ -671,11 +644,8 @@ fn diff_ast_fun_param_attrib_non_simple() {
     assert_asts_match("fun ([<Foo>] Some x) -> x\n");
 }
 
-/// Attribute arguments on a pattern are expression subtrees in source order.
-/// The lambda inside `[<Foo(…)>]` must consume the same shared `_argN`
-/// generator as the surrounding lambda body, rather than a local pattern-only
-/// counter. The generated `_arg<N>` index is canonicalised by the diff, but this
-/// pins that the argument expression is projected through the shared path.
+/// The expression inside the pattern attribute and the lambda body
+/// are both projected.
 #[test]
 fn diff_ast_fun_param_attrib_arg_lambda() {
     assert_asts_match("fun ([<Foo(fun 0 -> 0)>] Some x) -> fun 1 -> x\n");
@@ -820,39 +790,68 @@ fn diff_ast_fun_lambda_optional_val_arg() {
     assert_asts_match("fun ?x -> x\n");
 }
 
-/// Two consecutive type definitions whose members each lower a non-simple `fun`
-/// parameter (`fun (KeyValue (k, v)) -> …`). FCS's `SynArgNameGenerator` is
-/// reset per top-level `let`/`use` but **carried across `type` definitions and
-/// their members**, so the second type's synthesised scrutinee is `_arg2`, not
-/// `_arg1`. The diff canonicalises the `_arg<N>` index on both sides (see
-/// `canonicalise_synth_arg`) so the structural lowering still matches without
-/// the projector replicating FCS's stateful counter discipline. Regression for
-/// the corpus divergences in `SomethingToCompile.fs` / `FSharpWorkspaceState.fs`.
+/// Two successive types both lower a non-simple parameter in a member.
+/// FCS carries its counter across the types, but only the structure of
+/// each match is compared (`SomethingToCompile.fs`, `FSharpWorkspaceState.fs`).
 #[test]
-fn diff_ast_fun_arg_counter_carries_across_types() {
+fn diff_ast_fun_non_simple_args_across_types() {
     assert_asts_match(
         "type T() =\n    member _.F = fun (KeyValue (k, v)) -> k, v\ntype U() =\n    member _.G = fun (KeyValue (a, b)) -> b, a\n",
     );
 }
 
-/// A source identifier literally spelled `_arg<N>` on the named side of an `as`
-/// pattern (`fun (x as _arg1) -> _arg1`). FCS's `As(_, Named id)` special-case
-/// scrutinises the *user* name, so the scrutinee is `Ident "_arg1"`. The diff
-/// canonicalises `_arg<N>` on both sides (`canonicalise_synth_arg`), so the
-/// user-written name collapses identically and the lowering still matches.
+/// A trailing wildcard shifts the generated index. An `as` binder supplies
+/// its own name even though FCS also generates a match for that parameter.
 #[test]
-fn diff_ast_fun_as_pattern_user_arg_name() {
-    assert_asts_match("let f = fun (x as _arg1) -> _arg1\n");
+fn diff_ast_fun_scaffold_preserves_only_source_indices() {
+    use crate::common::normalised_ast::{NormalisedDecl, NormalisedExpr, NormalisedRoot};
+
+    for (source, expected) in [
+        ("fun 0 -> 1\n", "_arg"),
+        ("fun 0 _ -> 1\n", "_arg"),
+        ("fun (x as _arg1) -> _arg1\n", "_arg1"),
+        ("fun (x as _arg2) -> _arg2\n", "_arg2"),
+    ] {
+        let NormalisedRoot::Impl(file) = assert_asts_match_projecting(source) else {
+            panic!("expected an implementation file for {source:?}");
+        };
+        let [NormalisedDecl::Expr(NormalisedExpr::Lambda { body, .. })] =
+            file.modules[0].decls.as_slice()
+        else {
+            panic!("expected a lambda for {source:?}");
+        };
+        let NormalisedExpr::Match { scrutinee, .. } = body.as_ref() else {
+            panic!("expected a generated match for {source:?}");
+        };
+        assert_eq!(
+            **scrutinee,
+            NormalisedExpr::Ident(expected.into()),
+            "{source:?}"
+        );
+    }
 }
 
-/// Distinct *source* identifiers named `_arg<N>` used as ordinary value
-/// references (`let f _arg1 _arg2 = _arg1, _arg2`) must stay distinct: the
-/// `_arg<N>` canonicalisation is scoped to `match` *scrutinees*
-/// (`canonicalise_scrutinee`), so general value references are untouched and a
-/// projector regression that mis-ordered them would still be caught.
+/// Change just the reference, leaving both declarations in place.
 #[test]
 fn diff_ast_user_arg_named_value_refs_stay_distinct() {
-    assert_asts_match("let f _arg1 _arg2 = _arg1, _arg2\n");
+    let mut collapsed = Vec::new();
+    for source in [
+        "let f _arg1 _arg2 = $\n",
+        "let f _arg1 _arg2 = _arg1, $\n",
+        "let f _arg1 _arg2 = match $ with | true -> 1 | false -> 0\n",
+        "let f _arg1 _arg2 = async { match! $ with | true -> return 1 | false -> return 0 }\n",
+        "let f _arg1 _arg2 = fun 0 -> match $ with x -> x\n",
+    ] {
+        let first = assert_asts_match_projecting(&source.replace('$', "_arg1"));
+        let second = assert_asts_match_projecting(&source.replace('$', "_arg2"));
+        if first == second {
+            collapsed.push(source);
+        }
+    }
+    assert!(
+        collapsed.is_empty(),
+        "lost source references in {collapsed:?}"
+    );
 }
 
 // ---- Phase 11 error recovery: incomplete lambda body ---------------------
@@ -879,9 +878,7 @@ fn diff_ast_fun_lambda_recover_missing_body_tuple_arg() {
     assert_asts_match_allow_errors("let x = fun (p, q) ->\nlet y = 2\n");
 }
 
-/// A nested lambda with the inner body missing — `fun a -> fun b ->`. Exercises
-/// the shared `_argN` counter ordering with the recovery hole as the innermost
-/// body.
+/// A nested lambda with a recovery hole as the innermost body.
 #[test]
 fn diff_ast_fun_lambda_recover_missing_body_nested() {
     assert_asts_match_allow_errors("let x = fun a -> fun b ->\nlet y = 2\n");

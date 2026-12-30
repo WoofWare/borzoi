@@ -1,57 +1,43 @@
-//! The run's outcome as an exact manifest: one line per project, per compared
-//! file and per non-matching item, sorted (`borzoi_oracle_harness::manifest`).
+//! Record which answers the language server gave for a fixed set of projects.
 //!
-//! The pinned corpus is fixed by revision and both sides are deterministic, so
-//! what each project, file and oracle record comes to is a fixed fact. Checking
-//! that fact in and comparing a run against it **exactly** leaves no slack for a
-//! regression to hide in. A one-sided bound cannot do that: a change that makes
-//! the LSP serve nothing at all keeps the divergence count at zero and passes
-//! any divergence ceiling, and a movement inside a count (one use gained,
-//! another lost) is invisible however tight the bound.
+//! For example, suppose a change lets Borzoi resolve `parse` in `App.fs`,
+//! but it also stops resolving `parse` in `Tests.fs`. The number of matches
+//! stays the same. The manifest shows both changes because it records where
+//! Borzoi gave no answer.
 //!
-//! Every line is `<key><TAB><value>` ([`Manifest::from_keyed`]), so independent
-//! changes merge key by key (`tools/manifest-merge.sh`). For that, no line sums
-//! over our verdicts: a count of matches changes with every item it counts, so
-//! any two changes to one file's items would conflict on it. Our verdicts are
-//! listed item by item, and the only counts are of *inputs* — what the oracle
-//! reported, and which records the handler probes were chosen from — which move
-//! only when the corpus, the oracle or the sampling does. What each line says:
+//! # Reading a manifest
 //!
-//! - `<project>` → `comparable assets=…` or `skipped <why>`. A project that
-//!   stops being comparable moves its line; one the oracle cannot type-check
-//!   *grades nothing*, so it is `skipped fcs-errors` and its errors are listed
-//!   (`<file>:<line>:<col> fcs-error` → `FS<n>`, and an error the check
-//!   reported in no file once, as `<project> fcs-error in no file` → `FS<n>`)
-//!   rather than hidden.
-//! - `<file>` → `compared records=… definitions=…` for each Compile file the
-//!   oracle reported on — how many records it reported, and how many of those
-//!   are its own defining occurrences — or `unreported` for one it said nothing
-//!   about.
-//! - `<file>:<start>-<end> "<name>"` → the outcome of every graded record that
-//!   is not a match through the resolver, and of every record set aside or
-//!   item of ours the oracle is silent about: deferrals with what was served
-//!   and which guard declined, matches through the attribute or member
-//!   surface, ambiguous ranges, shadowed constructor records, our or-pattern
-//!   aliases, and so on — and every binder the oracle declares that the walk
-//!   does not know about (`unmodelled-binder <class>`,
-//!   [`ItemOutcome::UnmodelledBinder`]), which is an item beside its
-//!   definition record's, not that record's outcome. Several records at one range and name (FCS reports an
-//!   attribute's name and its constructor there) are one line, their outcomes
-//!   its values.
+//! Each line contains a key, a tab and a value. The key starts with the
+//! project path relative to the corpus root. For a file, the key also
+//! includes its path relative to the project's directory. A linked source
+//! outside that directory uses `root:<path>` relative to the corpus root.
+//! Two projects that compile the same file have separate entries for it.
 //!
-//! So every oracle record that is neither a defining occurrence nor listed is
-//! a match through the resolver, and a file's matches are its `records` less
-//! its `definitions` less its listed records. That is checked here, file by
-//! file, before the manifest is rendered ([`ManifestError::Unaccounted`]);
-//! divergences are listed too, but the runner's zero-divergence gate fails
-//! before the manifest is consulted, so regenerating it cannot bless one.
+//! - A project entry says `comparable assets=…` or `skipped <reason>`.
+//!   If FCS reports errors, we skip the whole project and list each error
+//!   code at its location. Errors with no file appear under the project.
+//! - A file entry such as `compared records=20 definitions=3` means FCS
+//!   reported 20 occurrences, three of which introduce names. A file FCS
+//!   said nothing about gets `unreported`.
+//! - A key ending in a range and a name, such as `App.fs:10:5-10 "parse"`,
+//!   gives the result for that occurrence. Several records can share one
+//!   key. For example, FCS can report both a type and its constructor.
+//! - Entries for LSP requests identify the original (`plain`) or modified
+//!   (`perturbed`) source. They include the number of records selected for
+//!   testing, unexpected replies, and skips. A `hover-type` entry records
+//!   an unexpected result for the symbol's type.
 //!
-//! Projects are keyed relative to a corpus root
-//! ([`borzoi_oracle_harness::corpus_key`]), so the manifest names the same item
-//! on every host the corpus is materialised on. Every `<file>` above is written
-//! `<project> <path>`, the path relative to the project's directory (or
-//! `root:<path>` for a file outside it): two projects may compile one file, and
-//! each project's results for it are separate facts.
+//! # Which results get a line?
+//!
+//! We omit individual definitions and ordinary matches through the name
+//! resolver. We list the other outcomes, including matches found through
+//! attribute resolution or type inference, skipped uses and disagreements.
+//! If Borzoi didn't recognise a binding that FCS reported, the manifest
+//! records that separately as `unmodelled-binder`.
+//!
+//! The runner checks for disagreements before it compares or updates the
+//! manifest. Updating the manifest can't make a wrong answer pass the
+//! zero-divergence check.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -69,17 +55,15 @@ use crate::{
     ProjectVerdict, ServedDecline, SetAside,
 };
 
-/// Why a run could not be rendered as a manifest.
+/// Why the runner couldn't produce a manifest for these projects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
-    /// A project or file sits outside the root the manifest is keyed against,
-    /// so it has no host-independent name.
+    /// This path can't be written relative to the corpus root.
     OutsideRoot { path: PathBuf, root: PathBuf },
     /// An item could not be written as a manifest entry.
     Entry(String),
-    /// A compared file's graded items do not add up to the records the oracle
-    /// reported in it, so the manifest could not say that every unlisted record
-    /// is a match.
+    /// The number of results for a file differs from the number of FCS
+    /// records. An omitted record could be mistaken for a match.
     Unaccounted {
         file: PathBuf,
         records: usize,
@@ -103,8 +87,8 @@ impl std::fmt::Display for ManifestError {
                 items,
             } => write!(
                 f,
-                "{}: the oracle reported {records} records (definitions included) \
-                 but the comparator graded {items}",
+                "{}: FCS reported {records} records including definitions, \
+                 but the runner recorded {items} results",
                 file.display()
             ),
         }
@@ -123,11 +107,7 @@ fn key(root: &Path, path: &Path) -> Result<String, ManifestError> {
     Ok(corpus_relative(root, path))
 }
 
-/// A file's key within one project's entries: `<project key> <file>`, where
-/// `<file>` is relative to the project's directory, or `root:<key>` for a file
-/// outside it (a linked source). Scoped by the project because two projects may
-/// compile the same file, and a regression in one offset by an improvement in
-/// the other must still move a line.
+/// Identify one source file within one project, including linked files.
 fn file_key(
     root: &Path,
     project: &Path,
@@ -141,12 +121,11 @@ fn file_key(
     Ok(format!("{project_key} {file}"))
 }
 
-/// The `(key, value)` items a manifest is built from ([`Manifest::from_keyed`]).
+/// Key and value pairs for [`Manifest::from_keyed`].
 type Items = Vec<(String, String)>;
 
-/// Whether `outcome` is one the oracle's record came to in the forward pass,
-/// rather than an item of ours the oracle is silent about.
-fn of_an_oracle_record(outcome: ItemOutcome) -> bool {
+/// Does this result account for one of the records from FCS?
+fn accounts_for_fcs_record(outcome: ItemOutcome) -> bool {
     match outcome {
         ItemOutcome::Match(..)
         | ItemOutcome::Deferral { .. }
@@ -159,7 +138,12 @@ fn of_an_oracle_record(outcome: ItemOutcome) -> bool {
     }
 }
 
-/// The manifest of `projects`, keyed relative to `root`.
+/// Build a sorted manifest from the results for `projects`.
+///
+/// Use the same corpus `root` on each run, even when comparing a subset
+/// of projects. Projects and source files must lie under that directory.
+/// Returns [`ManifestError::Unaccounted`] if a file's results don't account
+/// for every FCS record.
 pub fn project_corpus_manifest(
     projects: &[ProjectRecord],
     root: &Path,
@@ -174,7 +158,7 @@ pub fn project_corpus_manifest(
                 comparison,
                 handlers,
             } => {
-                handler_entries(root, record, &project, sources, handlers, &mut items)?;
+                add_handler_entries(root, record, &project, sources, handlers, &mut items)?;
                 items.push((
                     project.clone(),
                     format!("comparable assets={}", assets_label(assets)),
@@ -183,14 +167,17 @@ pub fn project_corpus_manifest(
                     .iter()
                     .map(|(path, text)| (path.as_path(), Positions::new(text)))
                     .collect();
-                // Per file, the forward pass's items: every oracle record's.
+                // Check each file against FCS's total before omitting ordinary
+                // matches. A separate count of our matches would cause merge
+                // conflicts whenever two branches changed different uses in
+                // the same file. Independent entries merge by key instead.
                 let mut graded: HashMap<&Path, usize> = HashMap::new();
                 for item in &comparison.ledger {
-                    if of_an_oracle_record(item.outcome) {
+                    if accounts_for_fcs_record(item.outcome) {
                         *graded.entry(item.file.as_path()).or_default() += 1;
                     }
-                    // Unlisted: a match through the resolver, and a defining
-                    // occurrence; `records` and `definitions` account for both.
+                    // The file's record and definition counts already account
+                    // for these two outcomes.
                     if matches!(
                         item.outcome,
                         ItemOutcome::Match(_, AnswerSurface::Resolver)
@@ -277,33 +264,17 @@ pub fn project_corpus_manifest(
     Manifest::from_keyed(items).map_err(|e| ManifestError::Entry(e.to_string()))
 }
 
-/// The handler differential's lines for one comparable project
-/// ([`crate::handler_diff`]). None counts probe answers: what each probe should
-/// answer follows from the comparator's verdict on its record
-/// ([`consistent`]), so the lines are the probes that did not, and the inputs
-/// that decide which probes were asked.
+/// Add the results of sending LSP requests for one project.
 ///
-/// - `<file> handlers <copy>` → `selected=<n>` — per probed file and copy
-///   (`plain` or `perturbed`), how many of its oracle records the copy asks
-///   everything of by a rule that reads only the oracle and the text
-///   ([`crate::handler_diff::Selected`]);
-/// - `<file>:<span> "<name>" handlers <copy> <handler> <probe>` → `<outcome>
-///   expected <verdict>` — every probe whose answer is not the one the
-///   comparator's verdict on its record implies;
-/// - `<project> handlers perturbed` → `skipped <why>`, with the oracle's errors
-///   on the copy, when the perturbed run could not be made;
-/// - `<file> handlers` → `skipped owned-by-another-project` for a source the
-///   server answers as another project's, which is not probed;
-/// - `<file>:<span> "<name>" hover-type <copy>` → `<class> <verdict> at
-///   <probes>` — every record whose hover describes its symbol with a verdict
-///   other than its class's expected one
-///   ([`crate::handler_diff::SymbolClass::expected_verdict`]), with the probes
-///   that came to it. A type lost from a hover lists its record here. A hover
-///   that describes no symbol is a probe whose outcome is not the expected
-///   one, listed above.
+/// Each file has a `selected` count per copy. For a request that failed
+/// to give the expected result, include the location in that copy, the
+/// handler, the cursor position tested, the outcome and the expectation.
+/// Group unexpected hover types by symbol and list the positions that
+/// produced each result.
 ///
-/// A perturbed probe's span is in the perturbed copy's text.
-fn handler_entries(
+/// If another project owns the file, record the skip. If FCS couldn't
+/// check the modified copy, record that separately with any diagnostics.
+fn add_handler_entries(
     root: &Path,
     record: &ProjectRecord,
     project: &str,
@@ -320,7 +291,7 @@ fn handler_entries(
         .zip(&handlers.perturbed_texts)
         .map(|((path, _), text)| (path.as_path(), Positions::new(text)))
         .collect();
-    // A listed hover-type record, and the probes that came to its verdict.
+    // Group probes that produced the same unexpected hover type result.
     type Listed = (String, &'static str, &'static str, String);
     let mut type_listed: BTreeMap<Listed, Vec<Probe>> = BTreeMap::new();
     for probe in &handlers.probes {
@@ -439,9 +410,9 @@ fn handler_entries(
     Ok(())
 }
 
-/// `line:col-col` for a range on one line, `line:col-line:col` otherwise. The
-/// end is kept, not just the start: a qualifier's record and the whole path's
-/// record start at the same byte (`Shared` and `Shared.foo`).
+/// Write a range as `line:col-col` on one line or `line:col-line:col`
+/// across lines. Including the end distinguishes `Shared` from `Shared.foo`
+/// when both start at the same position.
 fn span(at: &Positions<'_>, (start, end): (usize, usize)) -> String {
     let (start, end) = (at.at(start), at.at(end));
     match (start.split_once(':'), end.split_once(':')) {

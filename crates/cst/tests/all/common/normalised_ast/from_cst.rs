@@ -2717,9 +2717,7 @@ fn normalise_match(m: &MatchExpr, counter: &mut u32) -> NormalisedExpr {
     let scrutinee = m
         .scrutinee()
         .expect("MATCH_EXPR must contain a scrutinee Expr child");
-    let scrutinee = Box::new(super::canonicalise_scrutinee(normalise_expr(
-        &scrutinee, counter,
-    )));
+    let scrutinee = Box::new(normalise_expr(&scrutinee, counter));
     let clauses = normalise_match_clauses(m.clauses(), counter);
     NormalisedExpr::Match { scrutinee, clauses }
 }
@@ -2733,9 +2731,7 @@ fn normalise_match_bang(m: &MatchBangExpr, counter: &mut u32) -> NormalisedExpr 
     let scrutinee = m
         .scrutinee()
         .expect("MATCH_BANG_EXPR must contain a scrutinee Expr child");
-    let scrutinee = Box::new(super::canonicalise_scrutinee(normalise_expr(
-        &scrutinee, counter,
-    )));
+    let scrutinee = Box::new(normalise_expr(&scrutinee, counter));
     let clauses = normalise_match_clauses(m.clauses(), counter);
     NormalisedExpr::MatchBang { scrutinee, clauses }
 }
@@ -2885,10 +2881,7 @@ fn wrap_match(
     body: NormalisedExpr,
 ) -> NormalisedExpr {
     NormalisedExpr::Match {
-        // The scrutinee is the generated `_arg<N>` (or, for the `As(_, Named id)`
-        // case, the user name) — canonicalise it so the index, which FCS assigns
-        // with a stateful counter we don't replicate, doesn't reach the diff.
-        scrutinee: Box::new(super::canonicalise_scrutinee(scrutinee)),
+        scrutinee: Box::new(super::canonicalise_scrutinee(scrutinee, &clause_pat)),
         clauses: vec![NormalisedMatchClause {
             pat: clause_pat,
             when: None,

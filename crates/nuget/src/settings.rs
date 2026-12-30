@@ -627,7 +627,7 @@ impl fmt::Display for GlobalPackagesFolderDecline {
             }
             GlobalPackagesFolderDecline::UserConfigAbsent { file } => write!(
                 f,
-                "the user config {} is missing. NuGet would try to create it",
+                "there is no user config at {}. NuGet would try to create it",
                 file.display()
             ),
             GlobalPackagesFolderDecline::Folder { folder } => write!(

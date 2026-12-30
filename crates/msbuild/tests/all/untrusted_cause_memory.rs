@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use borzoi_msbuild::{ParsedProject, PropertyRead};
+use borzoi_msbuild::{ParsedProject, PropertyRead, UntrustedCause};
 use borzoi_oracle_harness::{alloc_limit, stack_probe};
 
 use crate::common;
@@ -65,14 +65,11 @@ fn evaluate(source: &str) -> (ParsedProject, usize) {
     (parsed, held)
 }
 
-fn assert_every_property_is_untrusted(parsed: &ParsedProject) {
-    for i in [0, PROPERTIES / 2, PROPERTIES - 1] {
+fn assert_every_property_is_untrusted(parsed: &ParsedProject, cause: UntrustedCause) {
+    let expected = PropertyRead::Untrusted(cause);
+    for i in 0..PROPERTIES {
         let name = format!("P{i}");
-        assert!(
-            matches!(parsed.property(&name), PropertyRead::Untrusted(_)),
-            "{name}: {:?}",
-            parsed.property(&name)
-        );
+        assert_eq!(parsed.property(&name), expected, "{name}");
     }
 }
 
@@ -96,7 +93,10 @@ fn many_properties_before_an_undecided_import_share_its_condition_case() {
         long_undecidable_condition()
     );
     let (parsed, held) = evaluate(&source);
-    assert_every_property_is_untrusted(&parsed);
+    assert_every_property_is_untrusted(
+        &parsed,
+        UntrustedCause::Unmodelled(long_undecidable_condition().into()),
+    );
     assert!(
         held <= MAY_HOLD,
         "the evaluation held {held} bytes at its peak"
@@ -122,7 +122,10 @@ fn many_properties_under_an_undecided_group_condition_share_it_case() {
         properties()
     );
     let (parsed, held) = evaluate(&source);
-    assert_every_property_is_untrusted(&parsed);
+    assert_every_property_is_untrusted(
+        &parsed,
+        UntrustedCause::Unmodelled(long_undecidable_condition().into()),
+    );
     assert!(
         held <= MAY_HOLD,
         "the evaluation held {held} bytes at its peak"
@@ -151,7 +154,13 @@ fn many_properties_before_an_import_gated_on_a_long_name_share_the_name_case() {
         properties()
     );
     let (parsed, held) = evaluate(&source);
-    assert_every_property_is_untrusted(&parsed);
+    assert_every_property_is_untrusted(
+        &parsed,
+        UntrustedCause::UndefinedProperty {
+            name: name.into(),
+            hidden_by: None,
+        },
+    );
     assert!(
         held <= MAY_HOLD,
         "the evaluation held {held} bytes at its peak"

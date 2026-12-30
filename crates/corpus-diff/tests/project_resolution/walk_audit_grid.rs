@@ -1,13 +1,11 @@
-//! The walk audits (#1161): each walk that declines on a child it does not
-//! account for, run under `borzoi_cst::syntax::accessor_trace::audit`, must
-//! read no node's child list without viewing that node whole.
+//! Check how the extension member reader visits the syntax tree. For
+//! example, in `member s.A = 1`, reading `A` requires inspecting both
+//! the pattern and its identifier. For each node whose children the
+//! reader accesses, it must account for the whole node through its view.
 //!
-//! They live in this crate, not beside their walks, because an audit needs
-//! `borzoi-cst`'s `accessor-trace` feature, and a crate's dev-dependency
-//! features reach its examples: `borzoi-sema`'s instruction-count examples
-//! (`parse_counts`, `sema_counts`, `phase_timings`) must build exactly as
-//! the server does. This crate measures nothing through its tests, and its
-//! tests are a step of the whole-project gate.
+//! These tests require `borzoi-cst`'s `accessor-trace` feature. Enabling
+//! it in `borzoi-sema`'s test dependencies would also instrument that
+//! crate's examples, which measure the server's instruction counts.
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::accessor_trace::audit;
@@ -28,11 +26,8 @@ enum View {
     Refused,
 }
 
-/// The extension-name pass's member-head reader reads no node it did not
-/// view, over member heads of every shape it decides, each pinned to the path
-/// the audited call itself took: its result, and what the views it called
-/// did. Recovered heads included. Which variants the reader's arms reach is
-/// [`the_member_head_reader_s_arms_are_all_audited`]'s.
+/// Check the member name and which parts of the syntax tree the reader
+/// examines, including when the parser recovers from an error.
 #[test]
 fn the_member_head_reader_reads_no_node_it_did_not_view() {
     use View::{NotCalled, Refused, Whole};
@@ -143,14 +138,14 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
         );
         assert!(
             seen.unaccounted().is_empty(),
-            "{head:?}: the reader read {:?} without viewing it",
+            "{head:?}: the reader inspected children of {:?} without checking the whole node",
             seen.unaccounted()
         );
         for l in parsed.root.descendants_of::<LongIdentPat>() {
             let (_, seen) = audit(|| member_head_name(&l));
             assert!(
                 seen.unaccounted().is_empty(),
-                "{head:?}: the reader read {:?} without viewing it",
+                "{head:?}: the reader inspected children of {:?} without checking the whole node",
                 seen.unaccounted()
             );
         }
@@ -162,16 +157,15 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
 enum Place {
     /// The head identifier (after `member`).
     Head,
-    /// Straight after the head, with no space (type parameters, an adjacent
-    /// argument).
+    /// Immediately after the name, as with type parameters or
+    /// an argument in parentheses.
     Adjacent,
     /// An argument, after a space.
     Arg,
 }
 
-/// Spellings that may place each child variant of the two views under a
-/// member head, keyed by the variant's tag. Held to the views' `TAGS`, so a
-/// variant the views come to declare needs spellings before this passes.
+/// Candidate spellings for each kind of child in a member pattern
+/// or identifier. The keys must match the corresponding view's `TAGS`.
 const PATTERN_FRAGMENTS: &[(&str, &[(Place, &str)])] = {
     use Place::{Adjacent, Arg, Head};
     &[
@@ -215,8 +209,8 @@ const IDENTIFIER_FRAGMENTS: &[(&str, &[(Place, &str)])] = {
     ]
 };
 
-/// Every member head the fragments compose: each head spelling, with or
-/// without each adjacent fragment, then up to two arguments.
+/// Combine each name with an optional adjacent fragment and up
+/// to two arguments.
 fn generated_heads() -> Vec<String> {
     let all = || {
         PATTERN_FRAGMENTS
@@ -249,13 +243,10 @@ fn generated_heads() -> Vec<String> {
     out
 }
 
-/// Every arm of the member-head reader that some generated member head
-/// reaches runs under the audit, and reads no node it did not view. The
-/// heads are composed from a spelling of each variant of both views (the
-/// fragment tables, held to the views' `TAGS`); the arms reached are those
-/// the reader's own loops report, not the views' children, so an arm is
-/// credited only where it ran. The variants no generated head reaches are
-/// the generator's to find, and are pinned here so a change either way shows.
+/// Check which branches of the member reader the generated examples
+/// exercise. Count a branch only when the reader runs it. For example,
+/// a pattern may contain a child that the reader never reaches.
+/// The test records exactly which branches remain untested.
 #[test]
 fn the_member_head_reader_s_arms_are_all_audited() {
     let keys = |t: &'static [(&'static str, &'static [(Place, &'static str)])]| {
@@ -289,7 +280,7 @@ fn the_member_head_reader_s_arms_are_all_audited() {
             let (reading, seen) = audit(|| member_head_name(&l));
             assert!(
                 seen.unaccounted().is_empty(),
-                "{head:?}: the reader read {:?} without viewing it",
+                "{head:?}: the reader inspected children of {:?} without checking the whole node",
                 seen.unaccounted()
             );
             reached.extend(reading.arms);
@@ -307,13 +298,13 @@ fn the_member_head_reader_s_arms_are_all_audited() {
             unreached(HeadView::Identifier, LongIdentChild::TAGS),
         ),
         (vec![], vec!["ActivePatName"]),
-        "arms of the member-head reader no generated head reaches ({} heads)",
+        "branches of the member reader missed by {} generated examples",
         heads.len()
     );
 }
 
-/// A panic out of the reader's recording (as a refused read during an audit
-/// raises) leaves recording off, and the next reading sees only its own arms.
+/// If the reader panics, recording must stop and the next call must
+/// report only the branches it took.
 #[test]
 fn a_panic_through_the_reader_s_recording_leaves_it_off() {
     let panicked = {
@@ -321,7 +312,10 @@ fn a_panic_through_the_reader_s_recording_leaves_it_off() {
         std::panic::catch_unwind(|| record_arms(|| panic!("a refused read"))).is_err()
     };
     assert!(panicked);
-    assert!(!recording_arms(), "recording outlived the panic");
+    assert!(
+        !recording_arms(),
+        "recording was still active after the panic"
+    );
     let parsed = parse("module M\ntype System.String with\n    member s.A = 1\n");
     let head = parsed
         .root
