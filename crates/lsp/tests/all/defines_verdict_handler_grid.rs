@@ -74,9 +74,13 @@ impl DefinesState {
         }
     }
 
-    /// Whether the served verdict decides every name.
-    fn decides_every_symbol(self) -> bool {
-        matches!(self, DefinesState::NoProject | DefinesState::Certain)
+    /// Whether the served verdict decides a file that `by` decides.
+    fn decides(self, by: DecidedBy) -> bool {
+        match by {
+            DecidedBy::Anything => true,
+            DecidedBy::TheList => matches!(self, DefinesState::NoProject | DefinesState::Certain),
+            DecidedBy::NoProject => self == DefinesState::NoProject,
+        }
     }
 
     fn reached_by(self, evaluation: ProjectEvaluation<'_>) -> bool {
@@ -100,25 +104,46 @@ impl DefinesState {
     }
 }
 
+/// What decides a file's parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecidedBy {
+    /// Its directives read the implicit symbols alone.
+    Anything,
+    /// They read a name that the project may define.
+    TheList,
+    /// They read a name that the build may add to the project's list.
+    NoProject,
+}
+
 /// What a file's directives read, each class once: nothing, only the implicit
-/// `COMPILED`, only the undecided `FOO`, and both. `value` is defined on line
-/// 0 and used on the last line, outside every directive.
-const FILES: [(&str, &str, bool); 4] = [
-    ("reads nothing", "let value = 1\nlet usage = value\n", true),
+/// `COMPILED`, only `FOO`, which the project may define, both, and a name that
+/// the .NET SDK may add. `value` is defined on line 0 and used on the last line,
+/// outside every directive.
+const FILES: [(&str, &str, DecidedBy); 5] = [
+    (
+        "reads nothing",
+        "let value = 1\nlet usage = value\n",
+        DecidedBy::Anything,
+    ),
     (
         "reads only COMPILED",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\nlet usage = value\n",
-        true,
+        DecidedBy::Anything,
     ),
     (
         "reads FOO",
         "let value = 1\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        DecidedBy::TheList,
     ),
     (
         "reads COMPILED and FOO",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        DecidedBy::TheList,
+    ),
+    (
+        "reads NET8_0_OR_GREATER",
+        "let value = 1\n#if NET8_0_OR_GREATER\nlet b = 1\n#endif\nlet usage = value\n",
+        DecidedBy::NoProject,
     ),
 ];
 
@@ -268,14 +293,12 @@ fn token_at(data: &[lsp_types::SemanticToken], position: Position) -> bool {
 }
 
 /// Each handler answers in a file exactly where the defines verdict decides
-/// the file's parse: under a verdict that decides every name (no project,
-/// `Certain`) always, and under any other only for a file whose directives
-/// read the implicit symbols alone.
+/// the file's parse ([`DefinesState::decides`]).
 #[test]
 fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
     let mut failures = Vec::new();
     for state_kind in STATES {
-        for (label, text, only_implicit) in FILES {
+        for (label, text, by) in FILES {
             let last = u32::try_from(text.lines().count() - 1).expect("a short file");
             let definition = Position {
                 line: 0,
@@ -303,7 +326,7 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
                 state.docs.insert(uri.clone(), text.to_string());
-                let expected = state_kind.decides_every_symbol() || only_implicit;
+                let expected = state_kind.decides(by);
                 let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
                     Ok(answered) => answered,
                     Err(why) => {
@@ -464,8 +487,8 @@ fn a_project_folds_exactly_where_the_verdict_decides_every_file() {
         if state_kind.project().is_none() {
             continue;
         }
-        for (first_label, first, first_implicit) in FILES {
-            for (second_label, second, second_implicit) in FILES {
+        for (first_label, first, first_by) in FILES {
+            for (second_label, second, second_by) in FILES {
                 let tmp = TempDir::new().unwrap();
                 let dir = host_fs::canonicalize(tmp.path()).unwrap();
                 let project = dir.join("App.fsproj");
@@ -475,8 +498,9 @@ fn a_project_folds_exactly_where_the_verdict_decides_every_file() {
                 let mut state = crate::common::state().with_ownership_ceiling(&dir);
                 assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
                 let expected = match state_kind {
-                    DefinesState::Certain => true,
-                    DefinesState::Evaluation => first_implicit && second_implicit,
+                    DefinesState::Certain | DefinesState::Evaluation => {
+                        state_kind.decides(first_by) && state_kind.decides(second_by)
+                    }
                     DefinesState::InnerBuildDiscarded | DefinesState::Failed => false,
                     DefinesState::NoProject => unreachable!("skipped above"),
                 };

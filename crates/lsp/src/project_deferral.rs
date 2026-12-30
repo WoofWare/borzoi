@@ -58,6 +58,11 @@ use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 /// site.
 const MAX_RENDERED_CAUSES: usize = 3;
 
+/// Why a name the build may add to a known define list is undecided
+/// ([`borzoi_msbuild::BuildAddedSymbols`]), as the end of a sentence.
+pub(crate) const BUILD_ADDED_SYMBOLS: &str = "borzoi doesn't work out which symbols the .NET SDK \
+     adds for the target framework, nor TRACE and NULLABLE";
+
 /// What the workspace knows about a `.fsproj` — **everything** the LSP's
 /// decline decisions read, so that a decline can always be explained from it.
 ///
@@ -550,8 +555,14 @@ pub enum FoldRefusal {
     },
     /// A Compile item's `#if` directives ask about `names`, which the project's
     /// served defines leave undecided, so which branch the build compiles is
-    /// not known. [`deferrals`] adds why the defines are not.
-    UndecidedSymbols { file: PathBuf, names: Vec<String> },
+    /// not known. [`deferrals`] adds why the defines are not, where they are
+    /// unknown. Where they are known, `names` are ones the build may add to
+    /// them.
+    UndecidedSymbols {
+        file: PathBuf,
+        names: Vec<String>,
+        build_added: bool,
+    },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
     UnexpectedParseRoot { file: PathBuf },
@@ -583,10 +594,20 @@ impl FoldRefusal {
                 file.display(),
                 lang_version_doubt_phrase(cause)
             )),
-            FoldRefusal::UndecidedSymbols { file, names } => Some(format!(
-                "{}'s `#if` directives read {}, which the build may define or not",
+            FoldRefusal::UndecidedSymbols {
+                file,
+                names,
+                build_added,
+            } => Some(format!(
+                "{}'s `#if` directives read {}, which the build may define or not{}{}",
                 file.display(),
-                names.join(", ")
+                names.join(", "),
+                if *build_added { ", because " } else { "" },
+                if *build_added {
+                    BUILD_ADDED_SYMBOLS
+                } else {
+                    ""
+                },
             )),
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
                 "the Compile item {} parsed to something borzoi didn't expect (a bug)",

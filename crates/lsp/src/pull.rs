@@ -76,9 +76,11 @@ pub fn diagnostic_result_id(
     // Which names the set decides is a key too: it decides whether the
     // parse's diagnostics are published at all (#1176), so a verdict that
     // moves with the set unchanged must not read as an unchanged result.
+    // The defined names of `AllButAdded` are the set hashed above.
     let decided = match &file_symbols.decided {
-        crate::workspace::DecidedSymbols::Every => None,
-        crate::workspace::DecidedSymbols::Only(names) => Some(sorted(names)),
+        crate::workspace::DecidedSymbols::Every => (None, None),
+        crate::workspace::DecidedSymbols::AllButAdded { added, defined: _ } => (Some(added), None),
+        crate::workspace::DecidedSymbols::Only(names) => (None, Some(sorted(names))),
     };
     let hash_with = |salt: u8| {
         let mut hasher = DefaultHasher::new();
@@ -428,6 +430,26 @@ mod tests {
             ),
             ..syms(&["COMPILED", "FOO"])
         };
+        let all_but = |platform: &str| crate::workspace::FileSymbols {
+            decided: crate::workspace::DecidedSymbols::AllButAdded {
+                added: borzoi_msbuild::BuildAddedSymbols::new(
+                    &borzoi_msbuild::PropertyRead::Value(".NETCoreApp".to_string()),
+                    &borzoi_msbuild::PropertyRead::Value(platform.to_string()),
+                ),
+                defined: syms(&["COMPILED", "FOO"]).symbols,
+            },
+            ..syms(&["COMPILED", "FOO"])
+        };
+        let ids: std::collections::BTreeSet<String> = [
+            syms(&["COMPILED", "FOO"]),
+            only.clone(),
+            all_but("Windows"),
+            all_but("iOS"),
+        ]
+        .iter()
+        .map(|symbols| diagnostic_result_id("let x = 1\n", symbols, LANG))
+        .collect();
+        assert_eq!(ids.len(), 4);
         assert_ne!(
             diagnostic_result_id("let x = 1\n", &syms(&["COMPILED", "FOO"]), LANG),
             diagnostic_result_id("let x = 1\n", &only, LANG),

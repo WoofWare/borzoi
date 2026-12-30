@@ -17,6 +17,7 @@
 // `document`'s self-reference is `self_cell`'s; nothing here needs its own.
 #![forbid(unsafe_code)]
 
+mod build_added_symbols;
 mod condition;
 mod cost;
 mod diagnostic;
@@ -36,6 +37,7 @@ mod target_frameworks;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use build_added_symbols::BuildAddedSymbols;
 pub use diagnostic::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
@@ -915,7 +917,8 @@ pub struct ParsedProject {
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
     /// `<Choose>` the walk leaves undecided, and the framework's symbols
-    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
+    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add
+    /// ([`Self::build_added_symbols`] tells such names apart). Flagging them
     /// would doubt every SDK project. So the list is MSBuild's without the
     /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
     /// too, unless the walk has hidden content that may have written it. Only a
@@ -1553,10 +1556,9 @@ impl ParsedProject {
     /// What `Certain` covers: the list the evaluation of the project's
     /// documents gives `$(DefineConstants)`, split on the escaped value's
     /// semicolons, globals and the environment included. **Not** the symbols
-    /// the SDK's targets add at build time (the `NET6_0` family), which the
-    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
-    /// doubt the list for either, so a symbol missing from a `Certain` list is
-    /// not proof that the compiler leaves it undefined. `Unknown` covers a
+    /// the build adds to it, which [`Self::build_added_symbols`] tells apart by
+    /// name: one of those that is missing from a `Certain` list may be defined
+    /// or not. `Unknown` covers a
     /// write (or its gate), the project's or the SDK's, leaning on a value the
     /// walk cannot pin, content the walk
     /// did not enter, and a project MSBuild rejects.
@@ -1566,6 +1568,15 @@ impl ParsedProject {
         } else {
             Verdict::Certain(&self.define_constants)
         }
+    }
+
+    /// Which names a `Certain` [`Self::define_constants`] leaves open, because
+    /// the SDK's targets or the compiler's task may add them.
+    pub fn build_added_symbols(&self) -> BuildAddedSymbols {
+        BuildAddedSymbols::new(
+            &self.property("TargetFrameworkIdentifier"),
+            &self.property("TargetPlatformIdentifier"),
+        )
     }
 
     /// The `<ProjectReference>` items in document order, when the walk

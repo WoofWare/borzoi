@@ -655,6 +655,7 @@ fn message_for_undecided_foo(parsed: &ParsedProject, served: Served<'_>) -> Stri
     let refusal = FoldRefusal::UndecidedSymbols {
         file: PathBuf::from("/w/A.fs"),
         names: vec!["FOO".to_string()],
+        build_added: false,
     };
     let ds = deferrals(evaluated_as(parsed, served), FoldOutcome::Refused(&refusal));
     deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
