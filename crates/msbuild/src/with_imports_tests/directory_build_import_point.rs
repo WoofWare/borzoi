@@ -806,7 +806,12 @@ fn a_plain_import_after_a_hidden_import_of_its_file_commits_no_order() {
 /// promptly and what the chain writes declines.
 #[test]
 fn nested_undecided_points_take_bounded_work() {
-    const FILES: usize = 17;
+    for files in [2, 6, 7, 12, 17] {
+        check_nested_points(files);
+    }
+}
+
+fn check_nested_points(files: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let point = |next: usize| {
         format!(
@@ -815,9 +820,9 @@ fn nested_undecided_points_take_bounded_work() {
              Condition=\"{UNDECIDABLE} and exists('$(DirectoryBuildTargetsPath)')\" />\n"
         )
     };
-    let extra: Vec<(String, String)> = (1..=FILES)
+    let mut extra: Vec<(String, String)> = (1..=files)
         .map(|i| {
-            let imports = if i < FILES {
+            let imports = if i < files {
                 format!("{}{}", point(i + 1), point(i + 1))
             } else {
                 String::new()
@@ -830,6 +835,11 @@ fn nested_undecided_points_take_bounded_work() {
             )
         })
         .collect();
+    // This final import can be entered only if the binary tree left a walk.
+    extra.push((
+        "f0.targets".to_owned(),
+        "<Project><PropertyGroup><Tail>seen</Tail></PropertyGroup></Project>".to_owned(),
+    ));
     let extra_refs: Vec<(&str, &str)> = extra
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
@@ -837,19 +847,45 @@ fn nested_undecided_points_take_bounded_work() {
     let resolver = custom_sdk(
         tmp.path(),
         "<Project />\n",
-        &format!("<Project>\n{}</Project>\n", point(1)),
+        &format!("<Project>\n{}{}</Project>\n", point(1), point(0)),
         &extra_refs,
     );
     let project = write_at(tmp.path(), "p.fsproj", "<Project Sdk=\"Custom\" />\n");
-    let started = std::time::Instant::now();
-    let parsed = parse_file_with_sdk_resolution(&project, resolver);
+    // The reference opens a file on every visit, even for an import
+    // whose document a normal evaluation would reuse. Each body probes
+    // at most two children, and each probe opens at most twice (empty
+    // check and walk). Allow the two SDK files and their two probes too.
+    let counted = |name: &str, _: &Observer| resolver(name);
+    let project = canon(&project);
+    let source = host_fs::read_to_string(&project).unwrap();
+    let reference = Through::Reference
+        .evaluate(
+            &source,
+            &project,
+            &HashMap::new(),
+            &HashMap::new(),
+            Some(&counted),
+            None,
+        )
+        .unwrap();
+    const BUDGET: u64 = 64;
+    let bodies = (1_u64 << files) - 1;
     assert!(
-        parsed.diagnostics.len() < 10_000,
-        "{} diagnostics after {:?}",
-        parsed.diagnostics.len(),
-        started.elapsed()
+        reference.read_counts.opens <= 6 + 4 * BUDGET.min(bodies),
+        "depth {files}, {:?}",
+        reference.read_counts
+    );
+    let parsed = parse_file_with_sdk_resolution(&project, resolver);
+    assert_eq!(
+        parsed.properties.get("Tail").map(String::as_str),
+        (bodies < BUDGET).then_some("seen"),
+        "depth {files}"
     );
     assert!(!parsed.property("Chain").is_exact());
+    if bodies >= BUDGET {
+        assert!(parsed.hidden_content.is_some());
+        assert!(!parsed.property("Tail").is_exact());
+    }
 }
 
 /// A point's `Exists` guard says nothing of a path the walk cannot compute:

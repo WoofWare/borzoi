@@ -540,13 +540,19 @@ mod tests {
         let mut line = 0u32;
         let mut start = 0u32;
         let mut out = Vec::with_capacity(data.len());
+        let mut previous_end = 0;
         for t in data {
+            assert_eq!(t.token_modifiers_bitset, 0, "the legend has no modifiers");
+            assert!((t.token_type as usize) < Hl::ALL.len());
+            assert!(t.length > 0);
             if t.delta_line == 0 {
-                start += t.delta_start;
+                start = start.checked_add(t.delta_start).unwrap();
+                assert!(start >= previous_end, "overlapping token at {line}:{start}");
             } else {
-                line += t.delta_line;
+                line = line.checked_add(t.delta_line).unwrap();
                 start = t.delta_start;
             }
+            previous_end = start.checked_add(t.length).unwrap();
             out.push((line, start, t.length, t.token_type));
         }
         out
@@ -797,6 +803,51 @@ mod tests {
         proptest::collection::vec(snippet, 0..30).prop_map(|v| v.concat())
     }
 
+    /// A client can clamp out-of-bounds columns and split surrogates.
+    /// Require both transmitted endpoints to round-trip exactly.
+    fn byte_map(text: &str, data: &[SemanticToken]) -> Vec<Option<Hl>> {
+        let mut got = vec![None; text.len()];
+        let index = crate::position::LineIndex::new(text);
+        for (line, start, len, ty) in decode(data) {
+            let offset = |character| {
+                let pos = Position { line, character };
+                let byte = crate::position::position_to_offset(text, pos);
+                assert_eq!(index.position(byte), pos, "invalid token endpoint");
+                byte
+            };
+            got[offset(start)..offset(start + len)].fill(Some(Hl::ALL[ty as usize]));
+        }
+        got
+    }
+
+    #[test]
+    fn invalid_wire_tokens_are_rejected_before_mapping() {
+        let text = "let 🦀";
+        let token = semantic_tokens(text)[0];
+        let mut modified = token;
+        modified.token_modifiers_bitset = 1;
+        let mut split = token;
+        split.delta_start = 4;
+        split.length = 1;
+        let mut past_end = split;
+        past_end.length = 3;
+        let mut empty = token;
+        empty.length = 0;
+        for data in [
+            &[token, token][..],
+            &[modified],
+            &[split],
+            &[past_end],
+            &[empty],
+        ] {
+            let invalid = std::panic::catch_unwind(|| {
+                let _quiet = borzoi_oracle_harness::panic_silence::silence_panics_here();
+                byte_map(text, data)
+            });
+            assert!(invalid.is_err(), "accepted {data:?}");
+        }
+    }
+
     proptest! {
         /// Oracle: the bytes the wire format highlights are exactly the bytes
         /// of the classifiable lexer tokens — line-break bytes aside. This
@@ -825,21 +876,7 @@ mod tests {
                     Err(_) => {}
                 }
             }
-            // Got: decode the wire format and map each span back to bytes.
-            let mut got: Vec<Option<Hl>> = vec![None; text.len()];
-            for (line, start, len, ty) in decode(&semantic_tokens(&text)) {
-                let b0 = crate::position::position_to_offset(
-                    &text,
-                    Position { line, character: start },
-                );
-                let b1 = crate::position::position_to_offset(
-                    &text,
-                    Position { line, character: start + len },
-                );
-                for slot in &mut got[b0..b1] {
-                    *slot = Some(Hl::ALL[ty as usize]);
-                }
-            }
+            let got = byte_map(&text, &semantic_tokens(&text));
             // They agree everywhere except the line-break bytes a multi-line
             // token covers: `expected` has the token's class there, `got` is
             // `None` because LSP spans stop at the break.
@@ -852,18 +889,10 @@ mod tests {
             }
         }
 
-        /// On arbitrary input the encoder never panics and the decoded stream
-        /// is well-formed: every `token_type` is a legend index and the tokens
-        /// are in non-decreasing (line, column) order (so no client-side delta
-        /// underflows).
+        /// The raw wire checks apply to arbitrary input too.
         #[test]
         fn wire_stream_is_well_formed(text in any::<String>()) {
-            let mut prev = (0u32, 0u32);
-            for (line, start, _len, ty) in decode(&semantic_tokens(&text)) {
-                prop_assert!(ty < Hl::ALL.len() as u32);
-                prop_assert!((line, start) >= prev, "tokens out of order at {:?}", (line, start));
-                prev = (line, start);
-            }
+            byte_map(&text, &semantic_tokens(&text));
         }
 
         /// The semantic layer is strictly *additive* over the lexical one: it
@@ -904,30 +933,7 @@ mod tests {
             // The maximal overlay: every identifier occurrence → a function.
             let sema = sema_tokens(&text, |_| Some(SemanticClass::Function));
 
-            // Well-formed: legend indices, ascending non-overlapping order.
-            let mut prev = (0u32, 0u32);
-            for (line, start, _len, ty) in decode(&sema) {
-                prop_assert!(ty < Hl::ALL.len() as u32);
-                prop_assert!((line, start) >= prev, "out of order at {:?}", (line, start));
-                prev = (line, start);
-            }
-
-            // Decode the sema stream back to a per-byte colour map.
-            let mut got: Vec<Option<Hl>> = vec![None; text.len()];
-            for (line, start, len, ty) in decode(&sema) {
-                let b0 = crate::position::position_to_offset(
-                    &text,
-                    Position { line, character: start },
-                );
-                let b1 = crate::position::position_to_offset(
-                    &text,
-                    Position { line, character: start + len },
-                );
-                for slot in &mut got[b0..b1] {
-                    *slot = Some(Hl::ALL[ty as usize]);
-                }
-            }
-
+            let got = byte_map(&text, &sema);
             for b in 0..text.len() {
                 let byte = text.as_bytes()[b];
                 if byte == b'\r' || byte == b'\n' {

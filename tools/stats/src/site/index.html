@@ -33,21 +33,21 @@
 <body>
 <main>
   <h1>Borzoi measurements</h1>
-  <p class="lede">Corpus differentials measured on <code>main</code>. A new series begins whenever the corpus, toolchain inputs, or measurement configuration changes.</p>
+  <p class="lede">Compare results across commits on <code>main</code>. Each series uses the same test inputs, toolchain settings and measurement configuration. Select a point on the chart to open its commit.</p>
   <p id="error"></p>
   <section class="controls">
     <label>Measurement<select id="measurement"></select></label>
-    <label>Comparable series<select id="series"></select></label>
-    <label>Statistic<select id="metric"></select></label>
+    <label>Series<select id="series"></select></label>
+    <label>Metric<select id="metric"></select></label>
   </section>
   <section class="cards">
     <div class="card"><span class="muted" id="latest-label">Latest</span><strong id="latest">—</strong></div>
-    <div class="card"><span class="muted">Change from first</span><strong id="delta">—</strong></div>
-    <div class="card"><span class="muted">Observations</span><strong id="count">—</strong></div>
+    <div class="card"><span class="muted">Change since first value</span><strong id="delta">—</strong></div>
+    <div class="card"><span class="muted">Data points</span><strong id="count">—</strong></div>
   </section>
-  <section class="panel"><svg id="chart" viewBox="0 0 1000 360" role="img" aria-label="Selected statistic over time"></svg></section>
+  <section class="panel"><svg id="chart" viewBox="0 0 1000 360" role="img" aria-label="Selected metric in workflow run order"></svg></section>
   <section class="panel"><table><thead><tr><th>Measured</th><th>Commit</th><th>Value</th><th>Workflow</th></tr></thead><tbody id="rows"></tbody></table></section>
-  <section class="panel"><h2>Series identity</h2><pre id="identity"></pre></section>
+  <section class="panel"><h2>Inputs and settings for this series</h2><pre id="identity"></pre></section>
 </main>
 <script>
 const ns = 'http://www.w3.org/2000/svg';
@@ -57,10 +57,10 @@ const unique = values => [...new Set(values)];
 const option = (value, label = value) => { const node = document.createElement('option'); node.value = value; node.textContent = label; return node; };
 const displayValue = (metric, value) => metric.endsWith('basis_points') ? `${(value / 100).toFixed(2)}%` : value.toLocaleString();
 
-function numbers(value, prefix = '', output = {}) {
+function numericMetrics(value, prefix = '', output = {}) {
   if (typeof value === 'number') output[prefix] = value;
   else if (value && typeof value === 'object' && !Array.isArray(value))
-    for (const [key, child] of Object.entries(value)) numbers(child, prefix ? `${prefix}.${key}` : key, output);
+    for (const [key, child] of Object.entries(value)) numericMetrics(child, prefix ? `${prefix}.${key}` : key, output);
   return output;
 }
 function selectValues(select, values, label = value => value) {
@@ -68,7 +68,7 @@ function selectValues(select, values, label = value => value) {
   select.replaceChildren(...values.map(value => option(value, label(value))));
   if (values.includes(previous)) select.value = previous;
 }
-function filtered() {
+function selectedSeries() {
   return state.observations.filter(item => item.generator.measurement === byId('measurement').value && item.series === byId('series').value);
 }
 function refreshSeries() {
@@ -77,15 +77,12 @@ function refreshSeries() {
   selectValues(byId('series'), values);
   refreshMetrics();
 }
-// A metric the newest observation of the series does not carry is no longer
-// measured, so its last point is not the latest measurement. Left unmarked it
-// would read as a live metric whose value happens to be several commits old —
-// the same reading a run that failed to measure produces, which is what the
-// recorder now refuses to publish undeclared.
+// If the newest observation omits a metric, its last value could be
+// several commits old. Mark it as retired in both the menu and the card.
 function refreshMetrics() {
-  const items = filtered();
-  const values = unique(items.flatMap(item => Object.keys(numbers(item.generator.statistics)))).sort();
-  const live = new Set(items.length ? Object.keys(numbers(items.at(-1).generator.statistics)) : []);
+  const items = selectedSeries();
+  const values = unique(items.flatMap(item => Object.keys(numericMetrics(item.generator.statistics)))).sort();
+  const live = new Set(items.length ? Object.keys(numericMetrics(items.at(-1).generator.statistics)) : []);
   state.retired = new Set(values.filter(value => !live.has(value)));
   selectValues(byId('metric'), values, value => state.retired.has(value) ? `${value} (retired)` : value);
   render();
@@ -98,7 +95,7 @@ function svg(name, attrs = {}) {
 function render() {
   const metric = byId('metric').value;
   byId('latest-label').textContent = state.retired.has(metric) ? 'Last measured — retired' : 'Latest';
-  const points = filtered().map(item => ({ item, value: numbers(item.generator.statistics)[metric] })).filter(point => Number.isFinite(point.value));
+  const points = selectedSeries().map(item => ({ item, value: numericMetrics(item.generator.statistics)[metric] })).filter(point => Number.isFinite(point.value));
   const chart = byId('chart'); chart.replaceChildren();
   if (!points.length) { byId('latest').textContent = byId('delta').textContent = byId('count').textContent = '—'; return; }
   const values = points.map(point => point.value), low = Math.min(...values), high = Math.max(...values);
@@ -136,9 +133,9 @@ byId('measurement').addEventListener('change', refreshSeries);
 byId('series').addEventListener('change', refreshMetrics);
 byId('metric').addEventListener('change', render);
 fetch('data.json').then(response => { if (!response.ok) throw new Error(`${response.status} ${response.statusText}`); return response.json(); }).then(data => {
-  if (!Array.isArray(data)) throw new Error('data.json is not an array'); state.observations = data;
+  if (!Array.isArray(data)) throw new Error('expected a list of measurements in data.json'); state.observations = data;
   selectValues(byId('measurement'), unique(data.map(item => item.generator.measurement)).sort()); refreshSeries();
-}).catch(error => { byId('error').textContent = `Could not load observations: ${error.message}`; });
+}).catch(error => { byId('error').textContent = `Could not load the measurements. ${error.message}`; });
 </script>
 </body>
 </html>

@@ -22,10 +22,10 @@
 //     `DocumentationCommentId.GetSymbolsForDeclarationId` finds *in the
 //     assembly read from `assembly`* (which must be one of `references`):
 //     -> {"results":[
-//          {"status":"ok","xml":<expanded FullXmlFragment>,
+//          {"id":docId,"status":"ok","xml":<expanded FullXmlFragment>,
 //           "rules":[{"rule":r,"candidate":docId|null}..]}
-//        | {"status":"no-symbol"}
-//        | {"status":"ambiguous","count":n} ..]}
+//        | {"id":docId,"status":"no-symbol"}
+//        | {"id":docId,"status":"ambiguous","count":n} ..]}
 //     `rules` describes each `<inheritdoc>` element of the symbol's *own*
 //     entry, in document order, for the census only: which of Roslyn's
 //     candidate rules applies (`cref`, `explicit-impl`, `override`, `ctor`,
@@ -302,7 +302,9 @@ internal static class Program
                 var results = new JsonArray();
                 foreach (var id in request["ids"]!.AsArray())
                 {
-                    results.Add(ExpandOne(compilation, assembly, (string)id!));
+                    var result = ExpandOne(compilation, assembly, (string)id!);
+                    result["id"] = (string)id!;
+                    results.Add(result);
                 }
                 return new JsonObject { ["results"] = results };
             }

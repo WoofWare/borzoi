@@ -95,7 +95,7 @@ enum SectionEntry {
     Fresh,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Layout {
     /// The gap before each of these entries; the compiler's newline before
     /// every other.
@@ -332,8 +332,6 @@ fn render(entries: &[Entry], l: &Layout) -> (String, BTreeMap<String, BTreeSet<D
                 let (e, o) = (&entries[pick(inner)], pick(outer));
                 let inner_text = copy(e, rewritten, &mut rewrites);
                 texts[o] = nest(&texts[o], &inner_text);
-                touch(&e.key, Dim::NestedCopy);
-                touch(&entries[o].key, Dim::Nested);
             }
             Edit::Namespaced { of, at } => {
                 let e = &entries[pick(of)];
@@ -424,6 +422,15 @@ fn render(entries: &[Entry], l: &Layout) -> (String, BTreeMap<String, BTreeSet<D
     if span {
         out.push_str("</span>");
     }
+    // Credit nesting only where the rendered file contains the child, and
+    // distinguish the key containing it from the key copied inside.
+    let doc = roxmltree::Document::parse(&out).expect("a well-formed layout");
+    for inner in doc.descendants().filter(|n| n.has_tag_name("member")) {
+        if let Some(outer) = inner.parent_element().filter(|n| n.has_tag_name("member")) {
+            touch(inner.attribute("name").unwrap(), Dim::NestedCopy);
+            touch(outer.attribute("name").unwrap(), Dim::Nested);
+        }
+    }
     // File-wide dimensions.
     let mut file_wide: Vec<Dim> = Vec::new();
     if span {
@@ -509,8 +516,8 @@ fn the_doc_layout_generator_reaches_every_dimension() {
     let mut reach: BTreeMap<Dim, Reach> = BTreeMap::new();
     let mut declined: BTreeMap<Dim, usize> = BTreeMap::new();
     let mut census = Census::default();
-    for case in sample(&strategy(), 64) {
-        let compared = run(&case);
+    let mut observe = |case: &Case| {
+        let compared = run(case);
         census.add(&compared.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>());
         for (c, dims) in compared {
             reach_by(&mut reach, dims.iter().copied(), &c.verdict);
@@ -518,6 +525,19 @@ fn the_doc_layout_generator_reaches_every_dimension() {
                 for d in &dims {
                     *declined.entry(*d).or_default() += 1;
                 }
+            }
+        }
+    };
+    for mut case in sample(&strategy(), 64) {
+        observe(&case);
+        // A namespaced member or an earlier section can mask every nesting
+        // edit in the same file. Exercise each generated nest on its own too,
+        // keeping the hierarchy and the same inner and outer entries.
+        let mixed = std::mem::take(&mut case.layout);
+        for edit in mixed.edits {
+            if matches!(edit, Edit::Nest { .. }) {
+                case.layout.edits = vec![edit];
+                observe(&case);
             }
         }
     }

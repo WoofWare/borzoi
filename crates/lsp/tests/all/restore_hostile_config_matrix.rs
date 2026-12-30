@@ -6,16 +6,18 @@
 //! of hazard that repeated review surfaced — a project or import knob that makes
 //! restore write into the source tree, reach the network, or decline spuriously.
 //! Those are *environmental*, not result, bugs, so this drives the real restore
-//! against a matrix of hostile configs and asserts two invariants mechanically:
+//! against a matrix of hostile configs and checks these invariants:
 //!
-//!  1. **It never writes the project's source tree.** The whole file set under
-//!     the project directory is identical before and after — no `obj/`, no
-//!     redirected output dir, no `packages.lock.json`, no `.nuget.g.*`. This is
+//!  1. **It leaves the project's source tree unchanged.** Relative paths, entry
+//!     kinds and file bytes must match before and after, including empty
+//!     directories and any existing `packages.lock.json`. This is
 //!     the invariant behind the `MSBuildProjectExtensionsPath` /
 //!     `RestoreOutputPath` / lock-file findings.
 //!  2. **It reaches the expected outcome** (resolve vs decline) — catching a
 //!     *spurious* decline (e.g. a project override sending output somewhere we
 //!     don't read) as distinct from a correct one.
+//!  3. **Project sources stay overridden.** The warm and cold source fixtures
+//!     record the effective sources inside MSBuild.
 //!
 //! Each case would have caught a specific past regression; adding a hazard here
 //! is cheaper and more durable than another review round.
@@ -29,9 +31,9 @@
 //! Requires the .NET SDK + the vendored NuGet cache — the Nix devShell provides
 //! both.
 
-use crate::common::host_fs::HostPath as _;
+use crate::common::host_fs::{self, HostPath as _};
 use borzoi::observed::Unobserved;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,25 +49,55 @@ fn dotnet_root() -> PathBuf {
         .expect("DOTNET_ROOT unset — run under `nix develop`")
 }
 
-/// Every file path under `root`, recursively — the snapshot compared before and
-/// after a restore to prove the source tree is untouched.
-fn tree_snapshot(root: &Path) -> BTreeSet<PathBuf> {
-    let mut files = BTreeSet::new();
+#[derive(Debug, PartialEq, Eq)]
+enum Entry {
+    Directory,
+    File(Vec<u8>),
+}
+
+/// The small project fixtures contain only plain files and directories.
+/// Never follow a link or open a special file introduced by restore.
+fn tree_snapshot(root: &Path) -> BTreeMap<PathBuf, Entry> {
+    let mut tree = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = crate::common::host_fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        for entry in host_fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
             let path = entry.path();
-            if path.host_is_dir() {
-                stack.push(path);
+            let kind = entry.file_type().unwrap();
+            let contents = if kind.is_dir() {
+                stack.push(path.clone());
+                Entry::Directory
+            } else if kind.is_file() {
+                Entry::File(host_fs::read(&path).unwrap())
             } else {
-                files.insert(path);
-            }
+                panic!("unexpected project entry {}", path.display());
+            };
+            tree.insert(path.strip_prefix(root).unwrap().to_owned(), contents);
         }
     }
-    files
+    tree
+}
+
+#[test]
+fn snapshot_detects_in_place_updates_and_new_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = root.path().join("packages.lock.json");
+    std::fs::write(&lock, br#"{"version":1}"#).unwrap();
+    let before = tree_snapshot(root.path());
+    std::fs::write(&lock, br#"{"version":2}"#).unwrap();
+    let overwritten = tree_snapshot(root.path());
+    assert_ne!(before, overwritten);
+
+    let extra = root.path().join("obj");
+    std::fs::create_dir(&extra).unwrap();
+    let directory = tree_snapshot(root.path());
+    assert_ne!(overwritten, directory);
+    std::fs::remove_dir(&extra).unwrap();
+    std::fs::write(&extra, []).unwrap();
+    let file = tree_snapshot(root.path());
+    assert_ne!(overwritten, file);
+    assert_ne!(directory, file);
 }
 
 /// Expected restore outcome for a hazard case.
@@ -150,12 +182,8 @@ fn restore_hazard(
     let after = tree_snapshot(root);
 
     assert_eq!(
-        before,
-        after,
-        "[{tag}] restore must not write the project's source tree\n\
-         created: {:?}\n removed: {:?}",
-        after.difference(&before).collect::<Vec<_>>(),
-        before.difference(&after).collect::<Vec<_>>(),
+        before, after,
+        "[{tag}] restore changed the project's source tree"
     );
     outcome
 }
@@ -245,16 +273,78 @@ fn baseline_resolves_without_touching_the_tree() {
     );
 }
 
+enum Source {
+    Scratch,
+    ProjectControl,
+}
+
+/// Observe GetRestoreSettingsTask's output inside the restore process. A
+/// warm cache can satisfy every request even with the project's source active.
+/// The control forces the project's local source into the task's inputs.
+fn assert_restore_sources(item: &str, expected: Expect, source: Source) {
+    let tmp = tempfile::tempdir().unwrap();
+    let scratch = host_fs::canonicalize(tmp.path()).unwrap();
+    let root = scratch.join("app");
+    std::fs::create_dir(&root).unwrap();
+    let body = project(
+        "    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>",
+        item,
+    );
+    let control = match source {
+        Source::Scratch => "",
+        Source::ProjectControl => {
+            r#"<Target Name="ProjectSource" BeforeTargets="_GetRestoreSettings">
+    <PropertyGroup>
+      <_RestoreSourcesOverride>$(MSBuildProjectDirectory)</_RestoreSourcesOverride>
+    </PropertyGroup>
+  </Target>"#
+        }
+    };
+    let targets = format!(
+        r#"<Project>
+  {control}
+  <Target Name="RecordSources" AfterTargets="_GetRestoreSettings">
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/../sources.txt"
+                      Lines="$(MSBuildProjectExtensionsPath)empty-source;$(MSBuildToolsPath);$(_OutputSources)" />
+  </Target>
+</Project>"#,
+    );
+    let outcome = restore_hazard(
+        "restore-sources",
+        &root,
+        &body,
+        &[("Directory.Build.targets", &targets)],
+        env_with_a_home_of_its_own(&scratch.join("home")),
+    );
+    assert_outcome("restore-sources", expected, &outcome);
+
+    let log = host_fs::read_to_string(scratch.join("sources.txt")).unwrap();
+    let mut lines = log.lines().map(Path::new);
+    let empty = lines.next().expect("scratch source path");
+    let sdk = lines.next().expect("SDK path");
+    // The workload and F# targets add their own local library packs.
+    let packs = [
+        sdk.parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("library-packs"),
+        sdk.join("FSharp/library-packs"),
+    ];
+    let sources: Vec<_> = lines
+        .filter(|path| !packs.iter().any(|p| p == *path))
+        .collect();
+    let expected = match source {
+        Source::Scratch => empty,
+        Source::ProjectControl => &root,
+    };
+    assert_eq!(sources, [expected], "unexpected restore sources in {log:?}");
+}
+
 #[test]
 fn project_restore_sources_is_overridden_offline() {
-    // A project pointing `RestoreSources` at nuget.org must still resolve from
-    // the warm cache (our empty-source override forces offline) — and not reach
-    // out or write the tree.
-    let body = project(
-        "    <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>",
-        &fsharp_core_ref(),
-    );
-    assert_hazard("restore-sources", &body, &[], Expect::Resolves);
+    assert_restore_sources(&fsharp_core_ref(), Expect::Resolves, Source::Scratch);
+    assert_restore_sources(&fsharp_core_ref(), Expect::Resolves, Source::ProjectControl);
 }
 
 #[test]
@@ -301,11 +391,11 @@ fn lock_file_enabled_without_a_lock_writes_no_lock() {
 fn uncached_package_declines_offline_without_touching_the_tree() {
     // A package absent from the warm cache must fail fast offline (NU1101) and
     // decline — not stall on the network, not write the tree.
-    let body = project(
-        "",
+    assert_restore_sources(
         "    <PackageReference Include=\"Nonexistent.Package.Xyz\" Version=\"1.2.3\" />",
+        Expect::Declines,
+        Source::Scratch,
     );
-    assert_hazard("cold-package", &body, &[], Expect::Declines);
 }
 
 #[test]

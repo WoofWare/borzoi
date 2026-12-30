@@ -674,6 +674,14 @@ fn cache_path(cache_dir: &Path, document: &str, identity: &[u8]) -> PathBuf {
 /// content (harmless), and an already-published destination — which on Windows
 /// makes `rename` error rather than replace — is treated as success.
 pub fn write_if_absent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_if_absent(path, |tmp| std::fs::write(tmp, bytes))
+}
+
+/// Publish only after the writer has filled the temporary file.
+fn publish_if_absent(
+    path: &Path,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if Unobserved::GoToDefinition.exists(path) {
         return Ok(());
     }
@@ -681,7 +689,7 @@ pub fn write_if_absent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = unique_temp_path(path);
-    std::fs::write(&tmp, bytes)?;
+    write(&tmp)?;
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -1104,6 +1112,29 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_write_is_invisible_until_publication() {
+        use crate::observed::host_fs;
+        use std::io::{ErrorKind, Write as _};
+        let dir = cache_dir();
+        let dest = dir.path().join("Lib.fs");
+        let mut observed = false;
+        publish_if_absent(&dest, |tmp| {
+            let mut file = std::fs::File::create(tmp)?;
+            file.write_all(b"first")?;
+            assert_eq!(host_fs::read(tmp)?, b"first");
+            assert_eq!(
+                host_fs::read(&dest).unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+            observed = true;
+            file.write_all(b"second")
+        })
+        .unwrap();
+        assert!(observed);
+        assert_eq!(host_fs::read(&dest).unwrap(), b"firstsecond");
+    }
+
+    #[test]
     fn write_if_absent_is_atomic_under_concurrent_writers() {
         // Many threads write the same dest concurrently; every observed read is
         // either absent or the *complete* content — never a torn/empty file.
@@ -1118,8 +1149,9 @@ mod tests {
             }
             // Concurrent readers: a present file must already be complete.
             for _ in 0..64 {
-                if let Ok(seen) = crate::observed::host_fs::read(&dest) {
-                    assert_eq!(seen.len(), body.len(), "observed a torn cache file");
+                match crate::observed::host_fs::read(&dest) {
+                    Ok(seen) => assert_eq!(seen, body, "observed a torn cache file"),
+                    Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound),
                 }
             }
         });

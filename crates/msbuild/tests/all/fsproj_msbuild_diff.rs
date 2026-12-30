@@ -87,7 +87,7 @@ use crate::common;
 use borzoi_msbuild::observed::host_fs;
 use host_fs::HostPath;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -174,9 +174,9 @@ fn compile_order_metadata_matches_fsharp_source_code_compile_order() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours = item_file_names(project.items.iter());
+    let ours = item_paths(&project.items);
     let theirs = run_msbuild_fsharp_compile_order(&fsproj);
-    let expected = vec![
+    let expected = [
         "First.fs",
         "ExplicitBefore.fs",
         "Before.fs",
@@ -184,7 +184,8 @@ fn compile_order_metadata_matches_fsharp_source_code_compile_order() {
         "After.fs",
         "ExplicitAfter.fs",
         "Last.fs",
-    ];
+    ]
+    .map(|file| tmp.path().join(file));
     assert_eq!(theirs, expected, "MSBuild oracle changed");
     assert_eq!(ours, theirs);
 }
@@ -278,14 +279,16 @@ fn compile_update_compile_order_matches_fsharp_source_code_compile_order() {
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="A.fs" />
-    <Compile Include="B.fs" />
-    <Compile Update="B.fs" CompileOrder="CompileFirst" />
+    <Compile Include="one/Same.fs" />
+    <Compile Include="two/Same.fs" />
+    <Compile Update="two/Same.fs" CompileOrder="CompileFirst" />
   </ItemGroup>
 </Project>"#;
     std::fs::write(&fsproj, source).unwrap();
-    for file in ["A.fs", "B.fs"] {
-        std::fs::write(tmp.path().join(file), "module M\n").unwrap();
+    for folder in ["one", "two"] {
+        let path = tmp.path().join(folder);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("Same.fs"), "module M\n").unwrap();
     }
 
     let project = parse_fsproj_with_imports(
@@ -297,9 +300,9 @@ fn compile_update_compile_order_matches_fsharp_source_code_compile_order() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours = item_file_names(project.items.iter());
+    let ours = item_paths(&project.items);
     let theirs = run_msbuild_fsharp_compile_order(&fsproj);
-    let expected = vec!["B.fs", "A.fs"];
+    let expected = ["two/Same.fs", "one/Same.fs"].map(|file| tmp.path().join(file));
     assert_eq!(theirs, expected, "MSBuild oracle changed");
     assert_eq!(ours, theirs);
 }
@@ -480,8 +483,8 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
     // comparisons above would also pass if both sides dropped it).
     assert_eq!(defines, vec!["EIGHT".to_string()]);
     assert_eq!(
-        item_file_names(project.items.iter()),
-        vec!["Shared.fs".to_string(), "Eight.fs".to_string()]
+        item_paths(&project.items),
+        [tmp.path().join("Shared.fs"), tmp.path().join("Eight.fs")]
     );
 }
 
@@ -570,25 +573,8 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
     .unwrap_or_else(|why| panic!("{rel_fsproj}: {why}"));
 }
 
-fn item_file_names<'a>(items: impl IntoIterator<Item = &'a ResolvedItem>) -> Vec<String> {
-    items
-        .into_iter()
-        .map(|item| file_name(&item.include))
-        .collect()
-}
-
-fn msbuild_file_names(items: &[MsbuildItem]) -> Vec<String> {
-    items
-        .iter()
-        .map(|item| file_name(Path::new(&item.full_path)))
-        .collect()
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_else(|| panic!("path has no UTF-8 filename: {}", path.display()))
-        .to_string()
+fn item_paths(items: &[ResolvedItem]) -> Vec<&Path> {
+    items.iter().map(|item| item.include.as_path()).collect()
 }
 
 /// Budget for one `dotnet msbuild` evaluation. A cold one restores packages and
@@ -599,7 +585,7 @@ fn file_name(path: &Path) -> String {
 /// a slow one.
 const MSBUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
-fn run_msbuild_fsharp_compile_order(fsproj: &Path) -> Vec<String> {
+fn run_msbuild_fsharp_compile_order(fsproj: &Path) -> Vec<PathBuf> {
     let mut cmd = Command::new("dotnet");
     cmd.current_dir(env!("CARGO_MANIFEST_DIR"));
     scrub_msbuild_env(&mut cmd);
@@ -620,7 +606,12 @@ fn run_msbuild_fsharp_compile_order(fsproj: &Path) -> Vec<String> {
             fsproj.display()
         )
     });
-    msbuild_file_names(&output.items.compile)
+    output
+        .items
+        .compile
+        .into_iter()
+        .map(|item| PathBuf::from(item.full_path))
+        .collect()
 }
 
 /// Our side of a define-list comparison: what `define_constants` answers.

@@ -1,44 +1,23 @@
-//! Whether a hover shows the symbol's **type**, and whether FCS agrees.
+//! Check the type a user sees when they hover over a symbol.
 //!
-//! [`super`] grades a hover on whether it names FCS's symbol. That says nothing
-//! about the line a user reads most: `` `x : int` — value `` against
-//! `` `x` — value ``. This module grades that line, per hover probe, into a
-//! closed [`TypeVerdict`]:
+//! For example, suppose a project defines `let x = 42`. A hover can give
+//! the right name while omitting the type or showing the wrong one.
 //!
-//! - the type is shown and FCS agrees ([`TypeVerdict::Agrees`]);
-//! - the type is shown and FCS disagrees — a wrong answer, recorded by the
-//!   caller as a [`super::HandlerDivergence`] like any other
-//!   ([`TypeVerdict::Wrong`]);
-//! - the type is withheld, and why ([`Withheld`]): which binder inference did
-//!   not type, an earlier file's binder (and whether hovering its definition
-//!   would show the type), or a referenced-assembly member whose metadata
-//!   signature the hover declines to show;
-//! - and the hovers that never had a type to show: a symbol that is not a value
-//!   (a type, a union case), or a hover that describes no symbol at all.
+//! * `` `x : int` — value `` agrees with F# Compiler Service (FCS).
+//! * `` `x` — value `` omits the type. [`Withheld`] records what we know
+//!   about the omission. For a value defined in an earlier file, we also
+//!   ask whether hovering over its declaration shows a type.
+//! * `` `x : string` — value `` gives the wrong type. The handler test
+//!   reports a [failure](super::HandlerDivergence).
 //!
-//! # The oracle and the currency
+//! [`grade_shown`] compares the displayed text with the type FCS reported,
+//! rendered by the same F# formatter as the hover. This check assumes the
+//! formatter is correct. It accepts different names for type parameters
+//! within a single type. Comparing one symbol at a time can't tell whether
+//! two separate hovers should have shared a type parameter.
 //!
-//! FCS's type for each use rides on its `uses-project` record
-//! ([`crate::OracleValue::type_canon`]): the symbol's *own* type, in the
-//! canonical currency the inference differentials share (`System.Int32 ->
-//! 'a`). The comparison is made in the **displayed** domain, which is the one
-//! the user reads: FCS's canonical string is parsed back to a [`Ty`]
-//! ([`parse_canonical`]) and rendered by the same [`Ty::render_fsharp`] the
-//! hover renders with, and the two strings must be equal up to the names of
-//! their type parameters ([`alpha_normalise`]). The renderer is therefore
-//! trusted here, not graded; what is graded is that the type it was handed is
-//! FCS's.
-//!
-//! Type parameters compare up to renaming because a hover shows a binder's type
-//! on its own: `y : 'b` and `y : 'a` say the same thing about `y`. That leaves
-//! one wrong answer unseen — a hover claiming two parameters' types are one
-//! variable shows `'a` for each, alike under renaming — which no per-symbol
-//! comparison can see.
-//!
-//! A referenced-assembly member's hover shows its signature as read from
-//! metadata (`static member WriteLine: value: string -> unit`), not a
-//! [`Ty`]; it is recorded as shown ([`TypeVerdict::ShownSignature`]) but not
-//! graded here.
+//! For a member in a referenced assembly, we record whether the hover showed
+//! a signature from metadata. We don't check the types in that signature.
 
 use std::collections::BTreeMap;
 
@@ -48,12 +27,11 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 
 use crate::{ProjectUse, UseDecl, ValueKind};
 
-/// What a hovered use's symbol is, as the census groups it: FCS's facts about
-/// the record, and whether its declaration is in the hovered file, an earlier
-/// one, or a referenced assembly.
+/// How to group hover results by the kind of symbol FCS found and where it
+/// was declared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SymbolClass {
-    /// A parameter, a pattern binder or a local `let`.
+    /// A parameter, a name bound by a pattern or a local `let`.
     Local,
     /// A module-level `let` declared in the hovered file.
     InFileValue,
@@ -81,14 +59,15 @@ pub enum SymbolClass {
     ActivePatternCase,
     /// A type parameter.
     TypeParameter,
-    /// A record FCS gave no kind for.
+    /// The information from FCS didn't identify a known kind of symbol.
     Unknown,
-    /// A constructor FCS reports where a written type name calls one (`T()`,
-    /// `[<Attr>]`): the hover describes the type.
+    /// FCS reports a constructor call, for example `T()` or `[<Attr>]`.
+    /// Hover describes the type.
     Constructor,
 }
 
 impl SymbolClass {
+    /// All categories, including those absent from a particular run.
     pub const ALL: [SymbolClass; 16] = [
         SymbolClass::Local,
         SymbolClass::InFileValue,
@@ -108,6 +87,7 @@ impl SymbolClass {
         SymbolClass::Constructor,
     ];
 
+    /// The key used for this category in reports.
     pub fn label(self) -> &'static str {
         match self {
             SymbolClass::Local => "local",
@@ -129,14 +109,10 @@ impl SymbolClass {
         }
     }
 
-    /// The one verdict a described hover of this class is expected to come
-    /// to, which the manifest therefore only counts: a project value's type
-    /// shown and FCS's, a referenced-assembly value's metadata signature, and
-    /// nothing for a symbol that is not a value.
-    ///
-    /// One verdict, not a set, for the reason [`super::expected_outcome`] gives:
-    /// two probes of one class can then trade verdicts only by one of them
-    /// leaving the expected one, which lists it.
+    /// What we expect when a hover describes this kind of symbol.
+    /// For example, a project value should show a type that agrees with FCS.
+    /// A member from a referenced assembly should show its signature.
+    /// The manifest [lists exceptions](HoverType::listed) individually.
     pub fn expected_verdict(self) -> TypeVerdict {
         match self {
             SymbolClass::Local
@@ -158,7 +134,7 @@ impl SymbolClass {
         }
     }
 
-    /// The class of `u`, a record in the source `hovered` names.
+    /// Classify the use `u` in the file at `hovered` using FCS's record.
     pub fn of(u: &ProjectUse, hovered: &std::path::Path) -> SymbolClass {
         if u.is_constructor {
             return SymbolClass::Constructor;
@@ -201,8 +177,8 @@ enum Declared {
     Assembly,
 }
 
-/// The kind a project hover labels a value-like binder with (`` — function ``),
-/// which is how an in-file binder whose type is withheld is told apart.
+/// How the hover describes a value in the project, such as `function` or
+/// `parameter`. This label is available even if the hover omits the type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueLabel {
     Function,
@@ -225,8 +201,9 @@ impl ValueLabel {
         ValueLabel::EnumCase,
     ];
 
-    /// The label a project hover writes after its head, if it is one for a
-    /// binder that has a value type.
+    /// Parse the label after the dash in a hover heading. For example,
+    /// pass `"function"` for `` `f : int -> int` — function ``.
+    /// Returns `None` for a label that doesn't identify a value.
     pub fn of_label(label: &str) -> Option<ValueLabel> {
         Some(match label {
             "function" => ValueLabel::Function,
@@ -253,32 +230,33 @@ impl ValueLabel {
     }
 }
 
-/// Why a hover describing a value shows no type for it.
+/// What we know about a missing type in a hover that describes a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Withheld {
-    /// A binder of the hovered file that the file's inference left untyped.
+    /// The value is defined in this file and inference supplied no type for it.
     InFile(ValueLabel),
-    /// A binder of an earlier file. The hover reads only the hovered file's
-    /// inference; hovering the binder's definition shows its type.
+    /// The value comes from an earlier file. Hovering over its declaration
+    /// shows a type that the hover at this use omitted.
     EarlierFileTypedAtDefinition,
-    /// As [`Self::EarlierFileTypedAtDefinition`], but the definition's hover
-    /// shows no type either.
+    /// The value comes from an earlier file. We couldn't see its type
+    /// at the declaration either.
     EarlierFileUntypedAtDefinition,
-    /// A referenced-assembly member whose types the hover withholds because
-    /// the compiled signature may have dropped a unit of measure.
+    /// The compiled signature may have lost a unit of measure.
     Measures,
-    /// … because its curried argument groups were not read.
+    /// Borzoi couldn't read how the curried arguments are grouped.
     ArgGroups,
-    /// … because its type parameters cannot be told from its target type's.
+    /// Borzoi couldn't distinguish the member's type parameters from
+    /// those of the type it extends.
     TargetTypars,
-    /// … for a reason this module does not recognise.
+    /// The hover omitted types for a reason we didn't recognise.
     AssemblyOther,
-    /// A project hover on a record FCS declares outside the project.
+    /// The hover described a project value but FCS found its declaration
+    /// outside the project.
     Elsewhere,
 }
 
 impl Withheld {
-    /// What a member hover that withholds its types for `reason` is graded.
+    /// Translate the hover handler's reason into a category for the report.
     fn of_reason(reason: TypesWithheld) -> Withheld {
         match reason {
             TypesWithheld::Measures => Withheld::Measures,
@@ -315,35 +293,36 @@ impl Withheld {
     }
 }
 
-/// What a hover probe showed of its symbol's type.
+/// The result of checking the type in one hover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TypeVerdict {
-    /// A type, and FCS's.
+    /// The displayed type agrees with FCS.
     Agrees,
-    /// A type that is not FCS's, or a hover that is wrong in another way.
+    /// The type disagrees with FCS or the hover failed another check.
     Wrong,
-    /// A type FCS gave none for, or one this module cannot read back
-    /// ([`parse_canonical`] declined it: a measure, a byref, a struct tuple).
+    /// The hover showed a type. FCS either supplied no type or supplied
+    /// one [`parse_canonical`] couldn't read.
     ShownUngraded,
-    /// A referenced-assembly member's metadata signature, not graded here.
+    /// The hover showed a signature from assembly metadata. We record
+    /// its presence without checking the types.
     ShownSignature,
-    /// No type, and why.
+    /// The hover omitted the type of a value.
     Withheld(Withheld),
-    /// The hover describes a symbol that has no value type: a type, a module,
-    /// a union case, a type parameter.
+    /// We don't expect a value's type here. For example, the hover
+    /// might describe a module, a union case or a type parameter.
     NotAValue,
-    /// A referenced-assembly hover whose head [`super`] does not read.
+    /// We couldn't interpret the heading of a hover for a referenced assembly.
     Unread,
-    /// "No definition available": the resolver named no symbol here.
+    /// The hover said “No definition available”.
     ResolverDeclined,
-    /// No hover at all.
+    /// The server returned no hover.
     NoHover,
-    /// A hover describing something other than a symbol (an expression's type).
+    /// The hover gave other information, such as the type of an expression.
     NotASymbol,
 }
 
 impl TypeVerdict {
-    /// Every verdict, so a census can report the zeros.
+    /// All verdicts, including every reason why a hover might omit a type.
     pub fn all() -> Vec<TypeVerdict> {
         let mut all = vec![
             TypeVerdict::Agrees,
@@ -362,6 +341,7 @@ impl TypeVerdict {
         all
     }
 
+    /// The key used for this verdict in reports and the manifest.
     pub fn label(self) -> String {
         match self {
             TypeVerdict::Agrees => "agrees".into(),
@@ -377,9 +357,9 @@ impl TypeVerdict {
         }
     }
 
-    /// Whether this is a verdict on a hover that describes a symbol, rather
-    /// than one fixed by the hover's [`super::Outcome`].
-    fn of_a_description(self) -> bool {
+    /// Does this result describe a symbol whose type we could check separately
+    /// from the rest of the hover?
+    fn describes_symbol(self) -> bool {
         match self {
             TypeVerdict::Agrees
             | TypeVerdict::ShownUngraded
@@ -395,7 +375,7 @@ impl TypeVerdict {
     }
 }
 
-/// One hover probe's grade: its symbol's class and what the hover showed.
+/// The kind of symbol under the cursor and the result of checking its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HoverType {
     pub class: SymbolClass,
@@ -403,42 +383,39 @@ pub struct HoverType {
 }
 
 impl HoverType {
-    /// Whether the manifest lists the probe, rather than only counting it: a
-    /// hover describing its symbol, with any verdict but its class's
-    /// [expected one](SymbolClass::expected_verdict).
-    ///
-    /// The rest are fixed by the hover's outcome — no hover, "No definition
-    /// available", a wrong answer — and the manifest already lists every probe
-    /// whose outcome is not the one the comparator's verdict implies
-    /// ([`super::consistent`]).
+    /// Does this hover need a separate line in the manifest for its type?
+    /// It does if the server described a symbol and the type result differed
+    /// from the [expected one](SymbolClass::expected_verdict). An absent hover
+    /// is already covered by the [handler result](super::Outcome).
     pub fn listed(self) -> bool {
-        self.verdict.of_a_description() && self.verdict != self.class.expected_verdict()
+        self.verdict.describes_symbol() && self.verdict != self.class.expected_verdict()
     }
 }
 
-/// How many hover probes came to each [`HoverType`].
-///
-/// Serialised — and rendered by [`Self::by_class`] and [`Self::by_verdict`] —
-/// with **every** class and verdict, the zeros included, so a metric never
-/// vanishes between runs.
+/// Counts of hover results grouped by symbol class and type verdict.
+/// The serialised report includes zero counts, so each run has the same keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HoverTypeCensus {
     counts: BTreeMap<HoverType, usize>,
 }
 
 impl HoverTypeCensus {
+    /// Count one more hover with this result.
     pub fn record(&mut self, grade: HoverType) {
         *self.counts.entry(grade).or_default() += 1;
     }
 
+    /// How many hover results have we recorded?
     pub fn total(&self) -> usize {
         self.counts.values().sum()
     }
 
+    /// How many hovers had this combination of symbol class and verdict?
     pub fn count(&self, grade: HoverType) -> usize {
         self.counts.get(&grade).copied().unwrap_or(0)
     }
 
+    /// Count each verdict across all symbol classes, including zero counts.
     pub fn by_verdict(&self) -> BTreeMap<String, usize> {
         TypeVerdict::all()
             .into_iter()
@@ -452,6 +429,7 @@ impl HoverTypeCensus {
             .collect()
     }
 
+    /// Count each verdict separately for every symbol class, including zeros.
     pub fn by_class(&self) -> BTreeMap<&'static str, BTreeMap<String, usize>> {
         SymbolClass::ALL
             .iter()
@@ -465,8 +443,8 @@ impl HoverTypeCensus {
             .collect()
     }
 
-    /// The text report's lines: the verdicts, then each class's, zeros left
-    /// out.
+    /// Show the totals by verdict, then break them down by symbol class.
+    /// Omit zero counts from this text report.
     pub fn render_text(&self) -> String {
         let nonzero = |m: &BTreeMap<String, usize>| {
             m.iter()
@@ -475,6 +453,9 @@ impl HoverTypeCensus {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        if self.total() == 0 {
+            return "project-corpus-diff hover types: 0 probes\n".to_owned();
+        }
         let mut out = format!(
             "project-corpus-diff hover types: {} probes | {}\n",
             self.total(),
@@ -502,16 +483,13 @@ impl Serialize for HoverTypeCensus {
     }
 }
 
-/// The paragraph `handlers/hover.rs` writes in place of a referenced-assembly
-/// member's types, and why it withholds them.
-///
-/// The hover writes that paragraph directly after the context line, so it is
-/// the third paragraph (head, context, withheld) and is read from there
-/// alone: the later ones (provenance, an Obsolete or Experimental banner)
-/// carry free text from metadata, which can hold the marker or a reason's
-/// words. It is one of the hover's own paragraphs, compared whole, or a
-/// reason this module does not know.
+/// Read the explanation for missing types in a hover about a referenced
+/// assembly. Pass the Markdown body starting with the heading. Returns `None`
+/// if the hover has no such explanation and [`Withheld::AssemblyOther`] if
+/// it gives an unfamiliar reason.
 pub fn assembly_withheld(body: &str) -> Option<Withheld> {
+    // Only the paragraph after the heading and context belongs to the
+    // handler. Metadata further down can quote the same words.
     let paragraph = body.split("\n\n").nth(2)?;
     if !paragraph.starts_with(TYPES_WITHHELD_MARKER) {
         return None;
@@ -524,19 +502,21 @@ pub fn assembly_withheld(body: &str) -> Option<Withheld> {
     )
 }
 
-/// FCS's type for a record, as the hover would display it: `None` where FCS
-/// gave none or [`parse_canonical`] cannot read what it gave.
+/// Render the type FCS reported for this use in the same format as a hover.
+/// Returns `None` if FCS omitted the type or [`parse_canonical`] couldn't read it.
 pub fn displayed(u: &ProjectUse) -> Option<String> {
     let canon = u.value.as_ref()?.type_canon.as_deref()?;
-    // FCS's type names no entity of ours, so it is read into a table of its
-    // own: rendering reads a path's segments, whichever table holds them.
+    // The renderer needs the path segments but doesn't need to resolve
+    // them in the project. A fresh table is enough.
     let env = AssemblyEnv::default();
     Some(alpha_normalise(
         &parse_canonical(&env, canon)?.render_fsharp(&env),
     ))
 }
 
-/// Grade `shown`, the type a hover displays for `u`, against FCS's.
+/// Compare the type text `shown` with the type FCS reported for `u`. A
+/// disagreement returns an error. If we can't [render FCS's type](displayed),
+/// the result is [`TypeVerdict::ShownUngraded`].
 pub fn grade_shown(u: &ProjectUse, shown: &str) -> Result<TypeVerdict, String> {
     let Some(theirs) = displayed(u) else {
         return Ok(TypeVerdict::ShownUngraded);
@@ -553,14 +533,17 @@ pub fn grade_shown(u: &ProjectUse, shown: &str) -> Result<TypeVerdict, String> {
     }
 }
 
-/// Rename the type parameters of a displayed type by first appearance — `'a`,
-/// `'b`, … as [`Ty::render_fsharp`] spells [`TyKind::Param`](borzoi_sema::TyKind::Param) — so two renderings
-/// that differ only in what they call their parameters are equal.
+/// Rename type parameters in order of first appearance. Repeated occurrences
+/// of one parameter keep the same name.
 ///
-/// A parameter is a `'` that does not continue an identifier, followed by an
-/// identifier.
+/// ```
+/// use borzoi_corpus_diff::handler_diff::hover_type::alpha_normalise;
+///
+/// assert_eq!(alpha_normalise("'T -> 'U -> 'T"), "'a -> 'b -> 'a");
+/// assert_eq!(alpha_normalise("'T -> 'T"), "'a -> 'a");
+/// ```
 pub fn alpha_normalise(text: &str) -> String {
-    // A parameter names no path, so its rendering reads no table.
+    // Rendering a parameter needs no names from the project.
     let env = AssemblyEnv::default();
     let mut names: Vec<String> = Vec::new();
     let mut out = String::with_capacity(text.len());
@@ -599,17 +582,14 @@ pub fn alpha_normalise(text: &str) -> String {
     out
 }
 
-/// Read back a type in the canonical currency `fcs-dump`'s
-/// `renderTypeCanonical` writes and [`Ty::render`] matches: dotted names with
-/// `<a, b>` arguments, `a * b`, `a -> b`, `a[,]`, `'a`, with parentheses only
-/// where grouping needs them. `None` for anything else — a measure or SRTP
-/// parameter (`<measure:…>`, `<srtp:…>`), a byref, a struct tuple, or FCS's
-/// display-text fallback — since a type read wrongly would grade a right hover
-/// wrong or a wrong one right.
+/// Parse a type in the format `fcs-dump` uses for [`crate::OracleValue::type_canon`],
+/// such as `System.Int32 -> 'a`. Use the same `env` when displaying the result.
+/// Type parameters are numbered in order of first appearance.
 ///
-/// Type parameters become [`TyKind::Param`](borzoi_sema::TyKind::Param)s numbered by first appearance, and
-/// names are interned in `env`'s table, which the type is then rendered
-/// through.
+/// Supports dotted names, generic arguments, tuples, functions, arrays and
+/// parentheses. Returns `None` if the text doesn't fit this syntax. Examples
+/// include units of measure, statically resolved type parameters, byrefs,
+/// struct tuples and names containing spaces.
 pub fn parse_canonical(env: &AssemblyEnv, text: &str) -> Option<Ty> {
     let mut parser = Parser {
         env,
@@ -642,7 +622,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `a -> b`, right-associative.
+    /// Parse `a -> b -> c` as `a -> (b -> c)`.
     fn function(&mut self) -> Option<Ty> {
         let arg = self.tuple()?;
         if self.eat(" -> ") {
@@ -652,7 +632,7 @@ impl<'a> Parser<'a> {
         Some(arg)
     }
 
-    /// `a * b * …`, flat: a nested tuple is parenthesised.
+    /// Parse `a * b * c` as a single tuple. Nested tuples need parentheses.
     fn tuple(&mut self) -> Option<Ty> {
         let mut elems = vec![self.postfix()?];
         while self.eat(" * ") {
@@ -665,7 +645,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// An atom followed by any number of array suffixes.
+    /// Read a type followed by zero or more array suffixes.
     fn postfix(&mut self) -> Option<Ty> {
         let mut ty = self.atom()?;
         while self.eat("[") {
@@ -726,13 +706,11 @@ impl<'a> Parser<'a> {
         Some(Ty::app(self.env, TyPath::of(self.env, &path), args))
     }
 
-    /// A dotted name: everything up to a delimiter or a space.
-    ///
-    /// A quoted identifier can compile to a name with a space in it, which this
-    /// declines along with FCS's display-text fallback (`int list`), whose
-    /// spaces it cannot tell from one: read as a single name, the fallback
-    /// would grade a right hover wrong.
+    /// Read a dotted name up to the next space or delimiter.
     fn name(&mut self) -> Option<&'a str> {
+        // A space could be part of a compiled identifier or a sign
+        // that FCS fell back to display text such as `int list`.
+        // Treating either as a single name would make the check unsafe.
         let rest = self.rest();
         let end = rest
             .find(['<', '>', ',', '(', ')', '[', ']', '&', '\'', ' '])
@@ -751,7 +729,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// The table every type in these tests is read into.
+    /// Use one assembly environment for parsing and displaying types in these tests.
     fn env() -> &'static AssemblyEnv {
         static ENV: std::sync::OnceLock<AssemblyEnv> = std::sync::OnceLock::new();
         ENV.get_or_init(AssemblyEnv::default)
@@ -840,11 +818,7 @@ mod tests {
             "Zoo.Odd Type",
             "System.Int32 *",
             "",
-            // A separator with nothing after it, of a tuple, a function and an
-            // argument list; an unclosed argument list, an empty segment of a
-            // dotted name at its start, middle and end, an unclosed array
-            // suffix and an unopened one, an unclosed and an unopened
-            // parenthesis, one straight after a name, and a bare apostrophe.
+            // Missing operands, empty path segments and unmatched delimiters.
             "System.Int32 * ",
             "System.Int32 -> ",
             "Zoo.Box<System.Int32, >",
@@ -880,8 +854,8 @@ mod tests {
         assert_eq!(alpha_normalise("``'T`` -> 'U"), "``'T`` -> 'a");
     }
 
-    /// Past twenty-six parameters, numbering goes on (`'t26`) rather than
-    /// wrapping round to `'a`, in renaming and in reading back alike.
+    /// The twenty-seventh type parameter gets the name `'t26`. Check that
+    /// both parsing and renaming keep it distinct from `'a`.
     #[test]
     fn the_twenty_seventh_parameter_has_its_own_name() {
         // Twenty-seven names in an order unlike the one they are numbered
@@ -931,9 +905,8 @@ mod tests {
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
     }
 
-    /// The reason is read from the withheld paragraph alone: a later
-    /// paragraph's words neither change it nor make a shown signature count
-    /// as withheld.
+    /// A later paragraph can't change the stated reason or make a visible
+    /// signature count as missing.
     #[test]
     fn a_later_paragraph_does_not_change_the_reason() {
         let before = "`member D`\n\nin `M`\n\n";
@@ -964,8 +937,7 @@ mod tests {
         );
     }
 
-    /// A type as data, so the test knows its structure apart from what the
-    /// renderer makes of it.
+    /// Generate a type independently of its text to check the parser.
     #[derive(Debug, Clone)]
     enum Shape {
         Named(&'static str),
@@ -977,7 +949,7 @@ mod tests {
     }
 
     impl Shape {
-        /// The type, with each parameter numbered by `number`.
+        /// Build the type using `number` to assign type parameter indices.
         fn ty(&self, number: &mut impl FnMut(u32) -> u32) -> Ty {
             match self {
                 Shape::Named(path) => Ty::named(env(), path),
@@ -1035,10 +1007,9 @@ mod tests {
     }
 
     proptest! {
-        /// The reader inverts the canonical renderer the oracle and
-        /// [`Ty::render`] share: whatever the renderer writes reads back as
-        /// the type it was, its parameters numbered by first appearance, and
-        /// so displays as that type does.
+        /// Rendering and parsing a type should recover its structure, up
+        /// to renumbering the type parameters in order of appearance.
+        /// Check that the F# display text also survives this round trip.
         #[test]
         fn a_rendered_type_reads_back(shape in arb_shape()) {
             let ty = shape.ty(&mut |i| i);

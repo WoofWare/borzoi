@@ -1,38 +1,59 @@
-//! A serialised form of a parsed F# file: what a host answers a source generator
-//! that asks for one (WoofWare/borzoi#1744).
+//! Read the syntax tree of an F# file in a source generator.
 //!
-//! A file is read through the *facade* of its language version, the frozen
-//! typed syntax tree of `borzoi-cst` (`docs/ast-versioning-plan.md`). There is a
-//! module here for each published facade, whose `File` reads the facade's wire
-//! into types whose names, variants and accessors are the facade's: `v11::Expr`
-//! here is `borzoi_cst::syntax::v11::Expr` with a `&str` for each token. This crate
-//! depends on nothing, so a generator links no parser.
+//! The host parses the file and sends the tree as bytes. Choose the module
+//! for the F# version you requested. For example, if you asked for F# 11,
+//! pass the bytes to [`v11::File::read`] and call [`v11::File::root`] to find
+//! out whether you received an implementation file or a signature file.
 //!
-//! The types, and the table that a wire is checked against, are generated from the
-//! facades' locks by `tools/astgen`. `docs/syntax-wire.md` is the format.
+//! # Example
 //!
-//! # What is on the wire
+//! Suppose a generator needs the name of the first module or namespace in
+//! a file. If the file starts with `namespace Acme.Orders`, the function
+//! below returns `Some("Acme.Orders")` on success. An anonymous module has
+//! no name, so the function returns `None` for it.
 //!
-//! What each accessor of the facade answers, but for ranges: the structure of the
-//! tree, and a token as its text. An accessor that answers with a range alone is
-//! not here, and one that answers with a name and its range answers with the name.
+//! ```
+//! use borzoi_syntax_wire::{ReadError, v11::{File, ParsedInput}};
 //!
-//! # What the reader guarantees
+//! fn first_section_name(bytes: &[u8]) -> Result<Option<String>, ReadError> {
+//!     let file = File::read(bytes)?;
+//!     let first = match file.root() {
+//!         ParsedInput::ImplFile(root) => root.modules().next(),
+//!         ParsedInput::SigFile(root) => root.modules().next(),
+//!     };
+//!     let name = first.and_then(|section| section.long_id());
+//!     Ok(name.map(|path| path.idents().collect::<Vec<_>>().join(".")))
+//! }
+//! ```
 //!
-//! - **Any bytes are answered.** What is no wire of the facade is refused
-//!   ([`Malformed`]). Reading takes no more stack for a deeper tree, and memory in
-//!   proportion to the bytes. What is read is of the schema, so no accessor fails.
-//! - **A node is one node however it is reached.** Two accessors may answer with
-//!   the same node, as `RecordExpr`'s `fields` and `items` do, and then their
-//!   answers are equal. So a walk that follows every accessor of every node, and
-//!   does not remember where it has been, may take time exponential in the tree's
-//!   depth.
+//! # What you can read
 //!
-//! # The schema is not stable
+//! Each version has the same node types, variants and accessors as the
+//! corresponding version of `borzoi_cst::syntax`. You get token text as
+//! `&str`. The host omits source ranges, so a name that usually comes with
+//! a range is just a name here. Methods that return only a range are absent.
 //!
-//! A wire names the schema it is written to, and the reader refuses any other.
-//! Each facade has its own, which changes when the facade's lock gains an
-//! accessor that answers with more than a range.
+//! The reader checks the whole file before returning it. Invalid bytes
+//! produce a [`ReadError`]. Once you have a file, you can call its accessors
+//! without checking the encoding again. Memory use is proportional to the
+//! input size, and deeper trees need no extra stack space to decode.
+//!
+//! Several paths can lead to the same node. For example, a record field
+//! reached through `RecordExpr::fields` compares equal to the same field
+//! reached through `RecordExpr::items`. If you follow every path through
+//! nested records, you can visit a field exponentially many times. Track
+//! which nodes you've visited or choose one way to reach each field.
+//!
+//! # Choosing a version
+//!
+//! A generator needs only the reader, which has no dependencies. Hosts
+//! enable the `write` feature to encode a parse from `borzoi-cst`.
+//!
+//! The format in `docs/syntax-wire.md` can change. The host and generator
+//! must agree on a schema, even for the same F# version. For example, adding
+//! an accessor for a new field changes the schema. If the reader reports
+//! [`Malformed::Schema`], check that both sides use compatible versions of
+//! this crate and the same F# syntax tree definition.
 
 mod generated;
 mod read;

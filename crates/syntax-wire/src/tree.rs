@@ -1,36 +1,33 @@
-//! The table of nodes a wire holds, whichever facade it is of, and the values
-//! their accessors answer from.
+//! Store decoded nodes and expose their fields through typed accessors.
 
 use std::fmt;
 
 use crate::schema::Facade;
 
-/// What an accessor answers, as read: of the shape the schema gives it, which
-/// the reader has checked.
+/// A field value that the reader has checked against the schema.
 #[derive(Debug)]
 pub(crate) enum Value {
     Bool(bool),
     U32(u32),
     I32(i32),
     Text(Box<str>),
-    /// The node of this index, whose type is one the schema allows here.
+    /// Index of an earlier node in the same tree.
     Node(usize),
-    /// An option of nothing. An option of something is that thing.
+    /// An optional field with no value. We store a present value directly.
     Absent,
     List(Box<[Value]>),
-    /// A value enum's variant, and what it carries.
+    /// An inline enum value with its variant tag and fields.
     Variant(u16, Box<[Value]>),
 }
 
-/// A node: its type, by its place in the facade's list, and an answer for each
-/// of its accessors.
+/// A node's type tag and the values returned by its accessors, in schema order.
 #[derive(Debug)]
 pub(crate) struct Node {
     pub(crate) ty: u16,
     pub(crate) fields: Box<[Value]>,
 }
 
-/// A wire, read. Its last node is the root.
+/// A decoded syntax tree. The last node is the root.
 pub(crate) struct Tree {
     pub(crate) facade: &'static Facade,
     pub(crate) nodes: Vec<Node>,
@@ -51,14 +48,14 @@ impl Tree {
     }
 }
 
-/// A node of a tree.
+/// A handle to one node in a decoded file.
 #[derive(Clone, Copy)]
 pub(crate) struct NodeRef<'t> {
     tree: &'t Tree,
     index: usize,
 }
 
-/// Two are equal when they are one node of one tree, as the facade's are.
+/// Two handles compare equal only if they refer to the same node in the same tree.
 impl PartialEq for NodeRef<'_> {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self.tree, other.tree) && self.index == other.index
@@ -74,10 +71,10 @@ impl std::hash::Hash for NodeRef<'_> {
     }
 }
 
-/// The node's type and its place in the table: a node may be reached many ways,
-/// so printing what is under it could take time exponential in the tree.
 impl fmt::Debug for NodeRef<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Different accessors can reach the same node. Printing every path
+        // to a shared subtree could make the output grow exponentially.
         let ty = &self.tree.facade.nodes[usize::from(self.ty())];
         write!(f, "{}#{}", ty.name, self.index)
     }
@@ -92,12 +89,12 @@ impl<'t> NodeRef<'t> {
         self.node().ty
     }
 
-    /// The answer of the accessor at `field`.
+    /// Returns the value of a single field.
     pub(crate) fn get<T: Answer<'t>>(self, field: usize) -> T {
         T::answer(self.tree, &self.node().fields[field])
     }
 
-    /// The answers of the accessor at `field`, which gives any number.
+    /// Iterates over the elements of a list field.
     pub(crate) fn iter<T: Answer<'t>>(self, field: usize) -> impl Iterator<Item = T> + 't {
         list(&self.node().fields[field])
             .iter()
@@ -105,43 +102,42 @@ impl<'t> NodeRef<'t> {
     }
 }
 
-/// A type an accessor answers in.
+/// A Rust type that a generated accessor can return.
 pub(crate) trait Answer<'t>: Sized {
-    /// `value` as this type, which the schema says it is of.
+    /// Converts a checked field value to the type the accessor returns.
     fn answer(tree: &'t Tree, value: &'t Value) -> Self;
 }
 
-/// The schema a facade's reader checks a wire against and the accessors that
-/// read it are generated from one lock, so a value is of the type its accessor
-/// answers in.
 #[cold]
-fn mistyped(value: &Value) -> ! {
-    unreachable!("the reader took {value:?} for a field of another type")
+fn unexpected_field_type(value: &Value) -> ! {
+    // astgen generates the accessor and the schema from the same lock.
+    // If they disagree, the reader or generated code has a bug.
+    unreachable!("decoded value {value:?} has the wrong type for this accessor")
 }
 
-/// The node `value` is.
+/// Returns the node referenced by this field.
 pub(crate) fn node<'t>(tree: &'t Tree, value: &Value) -> NodeRef<'t> {
     match value {
         Value::Node(index) => NodeRef {
             tree,
             index: *index,
         },
-        _ => mistyped(value),
+        _ => unexpected_field_type(value),
     }
 }
 
-/// The variant `value` is, and what it carries.
+/// Returns the tag and fields of an inline enum value.
 pub(crate) fn variant(value: &Value) -> (u16, &[Value]) {
     match value {
         Value::Variant(tag, fields) => (*tag, fields),
-        _ => mistyped(value),
+        _ => unexpected_field_type(value),
     }
 }
 
 fn list(value: &Value) -> &[Value] {
     match value {
         Value::List(items) => items,
-        _ => mistyped(value),
+        _ => unexpected_field_type(value),
     }
 }
 
@@ -149,7 +145,7 @@ impl Answer<'_> for bool {
     fn answer(_: &Tree, value: &Value) -> bool {
         match value {
             Value::Bool(b) => *b,
-            _ => mistyped(value),
+            _ => unexpected_field_type(value),
         }
     }
 }
@@ -158,7 +154,7 @@ impl Answer<'_> for usize {
     fn answer(_: &Tree, value: &Value) -> usize {
         match value {
             Value::U32(n) => *n as usize,
-            _ => mistyped(value),
+            _ => unexpected_field_type(value),
         }
     }
 }
@@ -167,7 +163,7 @@ impl Answer<'_> for i32 {
     fn answer(_: &Tree, value: &Value) -> i32 {
         match value {
             Value::I32(n) => *n,
-            _ => mistyped(value),
+            _ => unexpected_field_type(value),
         }
     }
 }
@@ -176,7 +172,7 @@ impl<'t> Answer<'t> for &'t str {
     fn answer(_: &'t Tree, value: &'t Value) -> &'t str {
         match value {
             Value::Text(text) => text,
-            _ => mistyped(value),
+            _ => unexpected_field_type(value),
         }
     }
 }
@@ -196,10 +192,13 @@ impl<'t, T: Answer<'t>> Answer<'t> for Vec<T> {
     }
 }
 
-/// A facade's node type, the one at `$ty` in its list.
+/// Defines the handle for a node with type tag `$ty`.
 macro_rules! node_type {
     ($name:ident, $ty:literal) => {
-        #[doc = concat!("`borzoi_cst`'s `", stringify!($name), "`, with its accessors.")]
+        #[doc = concat!("A borrowed `", stringify!($name), "` node in the decoded syntax tree.")]
+        ///
+        /// Copying this handle gives you another reference to the same node.
+        /// Two nodes with identical contents can still compare unequal.
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         pub struct $name<'t>(crate::tree::NodeRef<'t>);
 
@@ -219,21 +218,23 @@ macro_rules! node_type {
     };
 }
 
-/// A facade's dispatch enum, over the node types at each `$ty`.
+/// Defines an enum that selects a variant by the node's type tag.
 macro_rules! node_enum {
     ($name:ident { $($variant:ident($node:ident) = $ty:literal,)+ }) => {
-        #[doc = concat!("`borzoi_cst`'s `", stringify!($name), "`.")]
+        #[doc = concat!("The possible forms of `", stringify!($name), "` in this version of F#.")]
+        ///
+        /// Match on the variant to access the underlying node.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name<'t> {
             $($variant($node<'t>),)+
         }
 
         impl<'t> $name<'t> {
-            fn of(node: crate::tree::NodeRef<'t>) -> Self {
+            fn from_node(node: crate::tree::NodeRef<'t>) -> Self {
                 match node.ty() {
                     $($ty => $name::$variant($node(node)),)+
                     _ => unreachable!(
-                        "the reader took {node:?} for a {}",
+                        "unexpected node {node:?} in {}",
                         stringify!($name)
                     ),
                 }
@@ -242,36 +243,40 @@ macro_rules! node_enum {
 
         impl<'t> crate::tree::Answer<'t> for $name<'t> {
             fn answer(tree: &'t crate::tree::Tree, value: &'t crate::tree::Value) -> Self {
-                $name::of(crate::tree::node(tree, value))
+                $name::from_node(crate::tree::node(tree, value))
             }
         }
     };
 }
 
-/// A facade's file: a wire of it, read.
+/// Defines the reader and root accessor for one schema.
 macro_rules! file {
     ($facade:expr) => {
-        /// The syntax tree of an F# file, as this facade has it.
+        /// The decoded syntax tree of an F# implementation or signature file.
         #[derive(Debug)]
         pub struct File(crate::tree::Tree);
 
         impl File {
-            /// The digest of the schema this reads
-            /// ([`Malformed::Schema`](crate::Malformed::Schema)).
+            /// The schema ID this reader expects in the first eight bytes.
             pub const SCHEMA: u64 = $facade.schema;
 
-            /// The tree `bytes` hold.
+            /// Decodes one complete syntax tree from the host.
+            ///
+            /// The file owns the decoded data. You can discard `bytes` after
+            /// this call and use [`File::root`] to inspect the tree.
             ///
             /// # Errors
             ///
-            /// If `bytes` are no wire of this facade: the reason, and where.
+            /// Returns a [`ReadError`](crate::ReadError) if the file is malformed
+            /// or uses a different [schema](Self::SCHEMA).
             pub fn read(bytes: &[u8]) -> Result<File, crate::ReadError> {
                 crate::read::read(&$facade, bytes).map(File)
             }
 
-            /// The file's root.
+            /// Returns [`ParsedInput::ImplFile`] for an implementation file or
+            /// [`ParsedInput::SigFile`] for a signature file.
             pub fn root(&self) -> ParsedInput<'_> {
-                ParsedInput::of(self.0.root())
+                ParsedInput::from_node(self.0.root())
             }
         }
     };

@@ -1,16 +1,10 @@
-//! A client for the real LSP server, driven over the protocol.
+//! Send JSON requests to a real Borzoi server over an in-memory connection.
 //!
-//! The server's dispatch loop ([`borzoi::server::run_with_fetcher`]) runs on its
-//! own thread of [`borzoi::server::SERVER_STACK_BYTES`] behind an in-memory
-//! [`Connection`], exactly as `main` runs it behind stdio. Everything this
-//! client sends is JSON built by hand — positions are bare numbers, documents
-//! are URIs — and everything it reads back is JSON, so a request goes through
-//! the server's own parameter decoding, dispatch, position conversion and
-//! response encoding. Nothing of the handlers' internals is called.
-//!
-//! No SourceLink fetcher is configured, so a go-to-definition into a referenced
-//! assembly's remote source answers with the source URL rather than touching
-//! the network.
+//! Use [`LspClient::start`] to create a session, [`LspClient::open`] to supply
+//! the F# text and [`LspClient::request`] to ask about individual symbols.
+//! This exercises the server's JSON handling and position conversions too.
+//! If SourceLink points to a remote definition, the server returns
+//! the URL without downloading the file.
 
 use std::path::Path;
 use std::thread;
@@ -25,27 +19,27 @@ use lsp_server::{Connection, Message, Notification, Request, RequestId, Response
 use lsp_types::Uri;
 use serde_json::{Value, json};
 
-/// How long one request may take before the session is declared wedged. A
-/// handler answers from caches the first request of a project warms, so this is
-/// sized for that first, cold request.
+// Allow enough time for the first request to fill the project's caches.
+// The timeout applies to each wait for a message.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// A running server and the client end of its connection.
+/// A client that runs its own server. Dropping the client asks the server
+/// to shut down and waits up to ten seconds for the thread to finish.
 pub struct LspClient {
     client: Connection,
     thread: Option<thread::JoinHandle<()>>,
     next_id: i32,
 }
 
-/// What a request came back with: its `result`, or the error the server sent.
+/// The JSON result of a request or the error the server returned.
 pub type Answer = Result<Value, ServerError>;
 
-/// A protocol error the server answered a request with.
+/// The code and message from a JSON-RPC error response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerError {
     /// The JSON-RPC error code.
     pub code: i32,
-    /// The error's message, as the server wrote it.
+    /// The server's message, verbatim.
     pub message: String,
 }
 
@@ -56,10 +50,9 @@ impl std::fmt::Display for ServerError {
 }
 
 impl LspClient {
-    /// Start a server whose workspace is `workspace` (built by the caller's
-    /// closure on the server thread, since server state is not `Send`), and
-    /// announce a client that pulls its diagnostics, so opening a document
-    /// computes none.
+    /// Start the server and call `workspace` on the server thread to create
+    /// its workspace. The client opts into pull diagnostics, so opening
+    /// a file doesn't compute them.
     pub fn start(workspace: impl FnOnce() -> Workspace + Send + 'static) -> Self {
         let (server, client) = Connection::memory();
         let initialize = json!({
@@ -78,6 +71,7 @@ impl LspClient {
             .name("borzoi server".into())
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
+                // Server state isn't Send, so construct it here.
                 let mut state = State::new();
                 state.workspace = workspace();
                 state.semantic = crate::corpus_semantic_state();
@@ -92,7 +86,8 @@ impl LspClient {
         }
     }
 
-    /// `textDocument/didOpen` for `path` with `text`.
+    /// Tell the server that the client has opened the F# file at `path`
+    /// with contents `text`. Use an absolute path.
     pub fn open(&self, path: &Path, text: &str) {
         let uri = file_uri(path);
         self.notify(
@@ -108,8 +103,13 @@ impl LspClient {
         );
     }
 
-    /// Send `method` with `params` and wait for its response, skipping the
-    /// notifications and server-to-client requests the server sends meanwhile.
+    /// Send `method` with `params` and wait for the matching response.
+    /// Ignore notifications and requests from the server while waiting.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server disconnects or goes ten minutes without
+    /// sending a message.
     pub fn request(&mut self, method: &str, params: Value) -> Answer {
         let id = RequestId::from(self.next_id);
         self.next_id += 1;
@@ -155,15 +155,10 @@ impl LspClient {
     }
 }
 
-/// How long a server gets to stop once told to.
+// Limit how long dropping a client can delay a test failure.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Drop for LspClient {
-    /// `shutdown` then `exit`, and the server thread joined — if it stops in
-    /// time. Bounded, and never a panic, because this also runs while unwinding
-    /// from a request that timed out: a server wedged in a handler cannot read
-    /// either message, and waiting on it would turn that timeout back into a
-    /// hang.
     fn drop(&mut self) {
         let id = RequestId::from(self.next_id);
         let _ = self.client.sender.send(Message::Request(Request {
@@ -178,6 +173,9 @@ impl Drop for LspClient {
         let Some(thread) = self.thread.take() else {
             return;
         };
+        // A handler that timed out might still be stuck. We can get here
+        // while unwinding from that timeout, so don't wait indefinitely
+        // or panic if shutdown fails.
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
         while !thread.is_finished() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
@@ -192,7 +190,11 @@ impl Drop for LspClient {
     }
 }
 
-/// The `file://` URI a client names `path` by.
+/// Return the `file://` URI for an absolute path.
+///
+/// # Panics
+///
+/// Panics if `path` cannot be represented as a file URI.
 pub fn file_uri(path: &Path) -> String {
     Uri::from_file_path(path)
         .unwrap_or_else(|()| panic!("{} has no file URI", path.display()))

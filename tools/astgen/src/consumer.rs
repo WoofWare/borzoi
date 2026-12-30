@@ -473,6 +473,32 @@ mod tests {
     use crate::facade::{self, versions};
     use crate::features;
 
+    /// A newly generated fixture must use every handle and accessor in its
+    /// lock. A published fixture can predate some of those additions.
+    #[test]
+    fn fresh_fixtures_exercise_all_handles_and_accessors() {
+        let rows = features::feature_table();
+        let union = crate::union_lock();
+        for version in versions() {
+            let lock = facade::derived_lock(&union, &rows, version.decimal);
+            let text = generate_fixture(&version, &lock, 3);
+            let read = FixtureUsage::read(&syn::parse_file(&text).expect("fresh fixture parses"));
+            assert!(read.errors.is_empty(), "{:?}", read.errors);
+            let names = lock.names();
+            let handles = names.nodes.union(&names.enums).cloned().collect();
+            assert_eq!(read.handles, handles, "handles for {version:?}");
+            let accessors = lock
+                .lines
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Accessor { owner, name, .. } => Some((owner.clone(), name.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(read.accessors, accessors, "accessors for {version:?}");
+        }
+    }
+
     /// Check that each change to the fixture produces the expected diagnostic.
     #[test]
     fn fixture_check_reports_changes_to_the_published_api_and_epoch() {

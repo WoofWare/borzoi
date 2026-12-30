@@ -149,8 +149,8 @@ fn fcs_compatible(class: SemanticClass, u: &CensusUse) -> bool {
     match class {
         // The type a path roots at: an entity that is neither namespace nor module.
         SemanticClass::Type => c == "Entity" && !u.is_namespace && !u.is_module,
-        // A member reached through a *type* (static): FCS sees an `Mfv` member.
-        SemanticClass::Method => c == "Mfv" && u.is_member,
+        // FCS marks properties as members as well.
+        SemanticClass::Method => c == "Mfv" && u.is_member && !u.is_property,
         // A property or a (static) field: FCS sees a property `Mfv`, or a `Field`.
         SemanticClass::Property => (c == "Mfv" && u.is_property) || c == "Field",
         // A referenced union's case, as a pattern head or a constructor.
@@ -237,6 +237,28 @@ fn cross_assembly_classification_agrees_with_fcs() {
             !committed.is_empty(),
             "no cross-assembly classification committed for {source:?}"
         );
+    }
+}
+
+#[test]
+fn a_get_set_property_cannot_pass_as_a_method() {
+    let source = "module M\nlet d = Demo.Widget.StaticProp\n";
+    let start = source.find("Demo.Widget.StaticProp").unwrap();
+    let end = source.trim_end().len();
+    let index = LineIndex::new(source);
+    let property = corpus_census()[source]
+        .iter()
+        .find(|u| u.use_range_bytes(&index) == (start, end) && u.is_property)
+        .expect("FCS property at Demo.Widget.StaticProp");
+    assert!(property.is_member);
+    assert!(!fcs_compatible(SemanticClass::Method, property));
+
+    let env = fixture_env();
+    let file = ImplFile::cast(parse(source).root).unwrap();
+    let proj = resolve_project(&[file], &env);
+    let classify = proj.token_classifier(0, &env);
+    for from in [start, source.find("StaticProp").unwrap()] {
+        assert_eq!(classify(span(from, end)), Some(SemanticClass::Property));
     }
 }
 

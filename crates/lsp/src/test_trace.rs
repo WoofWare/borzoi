@@ -163,15 +163,21 @@ mod tests {
     #[test]
     fn a_callsite_first_hit_on_an_unsubscribed_thread_is_captured() {
         // One callsite, hit nowhere else.
-        let hit = || drop(tracing::info_span!("test_trace_first_hit_elsewhere"));
+        let hit = |origin: &str| {
+            drop(tracing::info_span!(
+                "test_trace_first_hit_elsewhere",
+                origin
+            ))
+        };
         let ((), trace) = capture(|| {
-            std::thread::scope(|scope| scope.spawn(hit).join().unwrap());
-            hit();
+            std::thread::scope(|scope| scope.spawn(|| hit("worker")).join().unwrap());
+            hit("owner");
         });
         assert_eq!(
-            trace.spans_named("test_trace_first_hit_elsewhere").len(),
-            1,
-            "the capturing thread's hit, and not the other's"
+            trace
+                .only_span("test_trace_first_hit_elsewhere")
+                .field("origin"),
+            Some("owner")
         );
     }
 
