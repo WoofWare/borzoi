@@ -384,6 +384,186 @@ fn open_linked_file_is_not_reparsed_under_wrong_defines() {
     );
 }
 
+/// Each project's path and the XML inside its `<Project>` element.
+type Projects<'a> = &'a [(&'a str, &'a str)];
+
+/// Create the given projects and a file `shared/Lib.fs`. Open one file beside each
+/// project as well as `Lib.fs`, and return the symbols found in `Lib.fs`.
+///
+/// Every project also lists a file that doesn't exist, so borzoi can't analyse any of
+/// them as a whole and searches each open file separately.
+fn symbols_in_shared_file(projects: Projects, lib_src: &str) -> Vec<String> {
+    let tmp = TempDir::new().unwrap();
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    for (path, xml) in projects {
+        let project = tmp.path().join(path);
+        write(
+            &project,
+            &format!(
+                r#"<Project>{xml}<ItemGroup><Compile Include="Missing.fs" /></ItemGroup></Project>"#
+            ),
+        );
+        let own = project.with_extension("fs");
+        write(&own, "let own = 1\n");
+        state
+            .docs
+            .insert(Uri::from_file_path(&own).unwrap(), "let own = 1\n".into());
+    }
+    let lib = tmp.path().join("shared").join("Lib.fs");
+    write(&lib, lib_src);
+    let lib_uri = Uri::from_file_path(&lib).unwrap();
+    state.docs.insert(lib_uri.clone(), lib_src.to_string());
+
+    let mut found: Vec<String> = run(&mut state, "")
+        .into_iter()
+        .filter(|symbol| symbol.location.uri == lib_uri)
+        .map(|symbol| symbol.name)
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// If borzoi can't analyse a project as a whole, an open file from another directory
+/// may belong to that project, and we don't know which `#if` branches it compiles.
+/// Leave out the file rather than list a symbol from the wrong branch.
+#[test]
+fn a_shared_file_is_left_out_if_we_might_read_the_wrong_branch() {
+    const LINK: &str = r#"<ItemGroup><Compile Include="../shared/Lib.fs" /></ItemGroup>"#;
+    const FOO: &str = "<PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>";
+    // We can't evaluate this condition, so we don't know which files are compiled.
+    const MAYBE_LINK: &str = r#"<ItemGroup><Compile Include="../shared/Lib.fs" Condition="$([System.String]::Copy('x')) == 'x'" /></ItemGroup>"#;
+    const OWN: &str = r#"<ItemGroup><Compile Include="Lib.fs" /></ItemGroup>"#;
+
+    let foo_link = format!("{FOO}{LINK}");
+    let foo_maybe_link = format!("{FOO}{MAYBE_LINK}");
+    let foo_own = format!("{FOO}{OWN}");
+    let app = "app/App.fsproj";
+    let shared = "shared/Shared.fsproj";
+
+    // For each case: the projects, then the symbols expected from a file that reads
+    // `FOO`.
+    let cases: [(&str, Projects, &[&str]); 7] = [
+        ("a project links to the file", &[(app, &foo_link)], &[]),
+        (
+            "a project might link to the file",
+            &[(app, &foo_maybe_link)],
+            &[],
+        ),
+        // We don't check whether a project really links to the file.
+        ("a project doesn't link to the file", &[(app, FOO)], &[]),
+        (
+            "the project beside the file doesn't compile it",
+            &[(app, &foo_link), (shared, "")],
+            &[],
+        ),
+        (
+            "the project beside the file might compile it",
+            &[(app, &foo_link), (shared, MAYBE_LINK)],
+            &[],
+        ),
+        (
+            "the project beside the file compiles it",
+            &[(app, &foo_link), (shared, OWN)],
+            &["always", "withoutFoo"],
+        ),
+        (
+            "the project beside the file compiles it with `FOO`",
+            &[(app, LINK), (shared, &foo_own)],
+            &["always", "withFoo"],
+        ),
+    ];
+    let reads_foo = "let always = 1\n#if FOO\nlet withFoo = 1\n#else\nlet withoutFoo = 1\n#endif\n";
+    let reads_compiled = "let always = 1\n#if COMPILED\nlet compiled = 1\n#endif\n";
+    for (case, projects, expected) in cases {
+        let found = |lib_src| symbols_in_shared_file(projects, lib_src);
+        assert_eq!(found(reads_foo), expected, "{case}");
+        // `COMPILED` is always defined in an `.fs` file.
+        assert_eq!(found(reads_compiled), ["always", "compiled"], "{case}");
+        assert_eq!(found("let always = 1\n"), ["always"], "{case}");
+    }
+}
+
+/// Open `app/App.fs` and `app/App.fsi`, which `App.fsproj` compiles along with
+/// `extra_items`, and the file `path`. Return every symbol found. We can analyse the
+/// project as a whole.
+fn symbols_beside_a_healthy_project(extra_items: &str, path: &str, text: &str) -> Vec<String> {
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("app").join("App.fsproj"),
+        &format!(
+            r#"<Project>
+              <PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>
+              <ItemGroup>
+                {extra_items}<Compile Include="App.fsi" /><Compile Include="App.fs" />
+              </ItemGroup>
+            </Project>"#
+        ),
+    );
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    for (path, text) in [
+        ("app/App.fsi", "module App\nval own: int\n"),
+        ("app/App.fs", "module App\nlet own = 1\n"),
+        (path, text),
+    ] {
+        let path = tmp.path().join(path);
+        write(&path, text);
+        state
+            .docs
+            .insert(Uri::from_file_path(&path).unwrap(), text.to_string());
+    }
+    let mut found: Vec<String> = run(&mut state, "").into_iter().map(|s| s.name).collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn a_standalone_file_is_searched_beside_a_project_that_we_can_analyse() {
+    // We read every file of `App.fsproj`, so we know that it doesn't compile `Lib.fs`.
+    let text = "#if FOO\nlet withFoo = 1\n#else\nlet withoutFoo = 1\n#endif\n";
+    assert_eq!(
+        symbols_beside_a_healthy_project("", "shared/Lib.fs", text),
+        ["own", "withoutFoo"]
+    );
+}
+
+#[test]
+fn a_linked_signature_file_is_left_out_if_we_might_read_the_wrong_branch() {
+    // Analysing a project doesn't list the symbols of its signature files, so an open
+    // one is searched separately. `App.fsproj` defines `FOO`.
+    let link = r#"<Compile Include="../shared/Lib.fsi" />"#;
+    let found = |text| symbols_beside_a_healthy_project(link, "shared/Lib.fsi", text);
+    assert_eq!(
+        found("module Lib\n#if FOO\nexception WithFoo\n#else\nexception WithoutFoo\n#endif\n"),
+        ["own"]
+    );
+    assert_eq!(found("module Lib\nexception Always\n"), ["Always", "own"]);
+}
+
+#[test]
+fn an_open_script_keeps_its_symbols_beside_a_project_with_unknown_files() {
+    // A script is standalone unless we know that a project compiles it, so not knowing
+    // which files `App.fsproj` compiles doesn't affect it.
+    let tmp = TempDir::new().unwrap();
+    let project = tmp.path().join("app").join("App.fsproj");
+    let app = tmp.path().join("app").join("App.fs");
+    let script = tmp.path().join("scripts").join("Run.fsx");
+    write(
+        &project,
+        r#"<Project><ItemGroup><Compile Include="App.fs" Condition="$([System.String]::Copy('x')) == 'x'" /></ItemGroup></Project>"#,
+    );
+    write(&app, "let own = 1\n");
+    let script_src = "#if INTERACTIVE\nlet interactive = 1\n#else\nlet compiled = 1\n#endif\n";
+    write(&script, script_src);
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    assert!(state.workspace.project(&project).unwrap().items_uncertain);
+    for (path, text) in [(&app, "let own = 1\n"), (&script, script_src)] {
+        state
+            .docs
+            .insert(Uri::from_file_path(path).unwrap(), text.to_string());
+    }
+    assert_eq!(names(&run(&mut state, "")), ["interactive", "own"]);
+}
+
 #[test]
 fn no_open_documents_returns_an_empty_list() {
     // Nothing open → nothing to search. Always `Some(empty)`, never `None`, so
