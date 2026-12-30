@@ -1276,26 +1276,42 @@ let private respondGlobalPackagesFolder (root: JsonElement) : string =
     let previous =
         changes |> Array.map (fun (name, _) -> name, Environment.GetEnvironmentVariable name)
 
+    // The replay identifies the malformed item by NuGet's diagnostic.
+    // Keep its resources invariant while CurrentCulture still governs
+    // settings evaluation under the requested locale.
+    let previousUI = Globalization.CultureInfo.CurrentUICulture
+
     try
+        Globalization.CultureInfo.CurrentUICulture <- Globalization.CultureInfo.InvariantCulture
+
         for (name, value) in changes do
             Environment.SetEnvironmentVariable(name, value)
+
+        let failure stage (error: exn) =
+            JsonSerializer.Serialize
+                {| ok = false
+                   stage = stage
+                   exceptionType = error.GetType().FullName
+                   message = error.Message |}
 
         try
             let settings =
                 Settings.LoadDefaultSettings(directory, null, XPlatMachineWideSetting())
 
-            let folder = SettingsUtility.GetGlobalPackagesFolder settings
+            try
+                let folder = SettingsUtility.GetGlobalPackagesFolder settings
 
-            JsonSerializer.Serialize
-                {| ok = true
-                   folder = folder
-                   configFilePaths = Array.ofSeq (settings.GetConfigFilePaths()) |}
+                JsonSerializer.Serialize
+                    {| ok = true
+                       folder = folder
+                       configFilePaths = Array.ofSeq (settings.GetConfigFilePaths()) |}
+            with error ->
+                failure "folder" error
         with error ->
-            JsonSerializer.Serialize
-                {| ok = false
-                   exceptionType = error.GetType().FullName
-                   message = error.Message |}
+            failure "settings" error
     finally
+        Globalization.CultureInfo.CurrentUICulture <- previousUI
+
         for (name, value) in previous do
             Environment.SetEnvironmentVariable(name, value)
 
