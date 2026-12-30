@@ -184,6 +184,9 @@ uses `dotnet` to build projects that import the MSBuild step directly, starting 
 checkout. `package.rs` does the same for projects that reference the NuGet package, which it
 packs and restores first.
 
+`crates/msbuild/tests/all/doggerel_step_diff.rs` compares `borzoi-msbuild`'s evaluation of a
+project that uses the step with real MSBuild's.
+
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
 nix develop -c cargo clippy -p borzoi-generator -- -D warnings  # as a generator builds it
