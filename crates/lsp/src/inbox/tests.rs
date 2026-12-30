@@ -440,38 +440,51 @@ fn an_unwatched_computation_is_never_stopped() {
     drop(inbox);
 }
 
-/// The channel is bounded: a sender ahead of the loop by `capacity` messages
-/// waits until the loop takes one, and the counter counts a notification
-/// only once the channel took it.
+/// A buffered inbox admits exactly its capacity before the loop takes a message.
 #[test]
-fn a_full_inbox_holds_the_sender_back() {
+fn a_buffered_inbox_holds_exactly_its_capacity() {
     let (sender, inbox) = channel(2);
-    let notification = || Kind::Sync.message(0);
-    sender.send(notification()).unwrap();
-    sender.send(notification()).unwrap();
-    let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let thread = {
-        let sender = sender.clone();
-        let sent = std::sync::Arc::clone(&sent);
-        std::thread::spawn(move || {
-            sender.send(notification()).unwrap();
-            sent.store(true, Ordering::SeqCst);
-        })
+    assert_eq!(inbox.messages.capacity(), Some(2));
+    sender.send(Kind::Sync.message(0)).unwrap();
+    sender.send(Kind::Sync.message(1)).unwrap();
+    let Err(crossbeam_channel::TrySendError::Full(third)) =
+        sender.messages.try_send(Kind::Sync.message(2))
+    else {
+        panic!("a full inbox must refuse the third notification");
     };
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    assert!(!sent.load(Ordering::SeqCst), "a full inbox takes no more");
-    // Taking one makes room for the third, which can only be pushed, and so
-    // counted, after the counter was read.
     let (watch, messages) = inbox.begin_step(1);
     assert_eq!(messages.len(), 1);
-    thread.join().unwrap();
-    assert!(sent.load(Ordering::SeqCst));
-    assert_eq!(
-        watch.check(),
-        Err(Superseded),
-        "the third was counted once taken"
-    );
+    assert_eq!(watch.stops, 2);
+    sender.send(third).unwrap();
+    assert_eq!(watch.check(), Err(Superseded));
     let (watch, messages) = inbox.begin_step(usize::MAX);
     assert_eq!(messages.len(), 2);
+    assert_eq!(watch.stops, 3);
     assert_eq!(watch.check(), Ok(()));
+}
+
+/// At capacity zero a successful try_recv can only take a message from a
+/// waiting sender. Neither watching readiness nor begin_step's try_recv
+/// offers a waiting receiver that a nonblocking send could hand it to.
+#[test]
+fn a_full_inbox_holds_the_sender_back() {
+    let (sender, inbox) = channel(0);
+    assert_eq!(inbox.messages.capacity(), Some(0));
+    let thread = std::thread::spawn(move || sender.send(Kind::Sync.message(0)));
+    let mut ready = crossbeam_channel::Select::new();
+    ready.recv(&inbox.messages);
+    let (watch, messages) = loop {
+        // Readiness can be spurious. If the sender exits without a message,
+        // disconnection also wakes us and the join exposes its result.
+        ready.ready();
+        let (watch, messages) = inbox.begin_step(1);
+        if !messages.is_empty() || thread.is_finished() {
+            break (watch, messages);
+        }
+    };
+    thread.join().unwrap().expect("the send must wait for room");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(watch.stops, 0, "the waiting send was already counted");
+    assert_eq!(watch.check(), Err(Superseded));
+    assert_eq!(inbox.published.stops.load(Ordering::Acquire), 1);
 }
