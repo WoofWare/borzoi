@@ -69,11 +69,11 @@ struct Fixture {
 }
 
 const SDK_DEFINE: &str = "the SDK adds this symbol at build time. The LSP only evaluates \
-                          the project (#1250, docs/sdk-implicit-defines-plan.md)";
+                          the project (#1250, docs/completed/sdk-implicit-defines-plan.md)";
 
 const SDK_EVALUATION_DEFINE: &str = "the SDK defines this symbol conditionally. The LSP cannot \
                                      evaluate the condition on $(DefineConstants) \
-                                     (#1250, docs/sdk-implicit-defines-plan.md)";
+                                     (#1250, docs/completed/sdk-implicit-defines-plan.md)";
 
 /// List the symbols that the SDK defines in a Debug build for .NET 10
 /// and the LSP omits.
