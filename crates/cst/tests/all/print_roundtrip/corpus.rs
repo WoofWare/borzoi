@@ -472,16 +472,34 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         // F# puts neither of these on a declaration.
         ("module M\n//// four\nlet x = 1\n", "", &[]),
         ("module M\nlet x =\n  /// nothing\n  1\n", "", &[]),
+        // Every way of asking F# about a file has to define the same symbols.
         (
             "module M\n#if COMPILED\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
             " docs=1",
             &[("x", &[" yes"])],
         ),
         (
+            "module M\n#if EDITING\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
+            " docs=1",
+            &[("x", &[" yes"])],
+        ),
+        (
+            "module M\n#if INTERACTIVE\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
+            " docs=1",
+            &[("x", &[" no"])],
+        ),
+        (
             "module M\n/// on f\nlet f () =\n  /// local\n  let y = 1\n  y\n",
             " docs=1 docs lost: 1 on a `let` in an expression",
             &[("f", &[" on f"])],
         ),
+        (
+            "module M\nlet f =\n  fun a ->\n    fun b ->\n      /// local\n      let y = a + b\n      y\n",
+            " docs=0 docs lost: 1 on a `let` in an expression",
+            &[],
+        ),
+        // Its made-up name says which line it is on, which the printing changes.
+        ("module M\n\n\n/// on _\nlet rec _ = 1\n", " docs=1", &[]),
         (
             "module M\n/// on U\ntype U =\n  | A of\n      /// field\n      q : int\n",
             " docs=1 docs lost: 1 on a field of a union case",

@@ -131,7 +131,7 @@ src/Compiler/Checking/FindUnsolved.fs	kept=18 dropped=2 docs=11
 src/Compiler/Checking/FindUnsolved.fsi	signature file
 src/Compiler/Checking/InfoReader.fs	kept=68 dropped=4 docs=24
 src/Compiler/Checking/InfoReader.fsi	signature file
-src/Compiler/Checking/MethodCalls.fs	kept=86 dropped=6 docs=34 docs lost: 2 on a `let` in an expression
+src/Compiler/Checking/MethodCalls.fs	kept=86 dropped=6 docs=34 docs lost: 1 on a `let` in an expression
 src/Compiler/Checking/MethodCalls.fsi	signature file
 src/Compiler/Checking/MethodOverrides.fs	kept=51 dropped=3 docs=31
 src/Compiler/Checking/MethodOverrides.fsi	signature file
@@ -214,7 +214,7 @@ src/Compiler/Driver/GraphChecking/TrieMapping.fsi	signature file
 src/Compiler/Driver/GraphChecking/Types.fs	kept=14 dropped=3 docs=15
 src/Compiler/Driver/GraphChecking/Types.fsi	signature file
 src/Compiler/Driver/ILLinkSubstitutions.fs	kept=2 dropped=1
-src/Compiler/Driver/OptimizeInputs.fs	kept=34 dropped=5 docs=9 docs lost: 2 on a `let` in an expression
+src/Compiler/Driver/OptimizeInputs.fs	kept=34 dropped=5 docs=9 docs lost: 1 on a `let` in an expression
 src/Compiler/Driver/OptimizeInputs.fsi	signature file
 src/Compiler/Driver/ParseAndCheckInputs.fs	kept=94 dropped=17 docs=27 docs lost: 1 on a `let` in an expression
 src/Compiler/Driver/ParseAndCheckInputs.fsi	signature file
@@ -272,7 +272,7 @@ src/Compiler/Optimize/LowerAsyncSeq.fs	kept=23 dropped=0
 src/Compiler/Optimize/LowerAsyncSeq.fsi	signature file
 src/Compiler/Optimize/LowerCalls.fs	kept=5 dropped=0 docs=1
 src/Compiler/Optimize/LowerCalls.fsi	signature file
-src/Compiler/Optimize/LowerComputedCollections.fs	kept=28 dropped=13 docs=7 docs lost: 2 on a `let` in an expression
+src/Compiler/Optimize/LowerComputedCollections.fs	kept=28 dropped=13 docs=7 docs lost: 1 on a `let` in an expression
 src/Compiler/Optimize/LowerComputedCollections.fsi	signature file
 src/Compiler/Optimize/LowerLocalMutables.fs	kept=18 dropped=3 docs=7 docs lost: 1 spacing that the printer can't write
 src/Compiler/Optimize/LowerLocalMutables.fsi	signature file
@@ -368,7 +368,7 @@ src/Compiler/SyntaxTree/LexerStore.fs	kept=36 dropped=0 docs=3
 src/Compiler/SyntaxTree/LexerStore.fsi	signature file
 src/Compiler/SyntaxTree/ParseHelpers.fs	kept=66 dropped=8 docs=11
 src/Compiler/SyntaxTree/ParseHelpers.fsi	signature file
-src/Compiler/SyntaxTree/PrettyNaming.fs	kept=99 dropped=19 docs=24 docs lost: 5 on a `let` in an expression
+src/Compiler/SyntaxTree/PrettyNaming.fs	kept=99 dropped=19 docs=24 docs lost: 3 on a `let` in an expression
 src/Compiler/SyntaxTree/PrettyNaming.fsi	signature file
 src/Compiler/SyntaxTree/SyntaxTree.fs	kept=67 dropped=44 docs=8
 src/Compiler/SyntaxTree/SyntaxTree.fsi	signature file
@@ -395,7 +395,7 @@ src/Compiler/TypedTree/RuntimeAsync.fsi	signature file
 src/Compiler/TypedTree/SynthesizedTypeMaps.fs	kept=6 dropped=1 docs=1
 src/Compiler/TypedTree/TcGlobals.fs	kept=79 dropped=3 docs=1
 src/Compiler/TypedTree/TcGlobals.fsi	signature file
-src/Compiler/TypedTree/TypeProviders.fs	kept=42 dropped=29 docs=17 docs lost: 2 on a `let` in an expression
+src/Compiler/TypedTree/TypeProviders.fs	kept=42 dropped=29 docs=17 docs lost: 1 on a `let` in an expression
 src/Compiler/TypedTree/TypeProviders.fsi	signature file
 src/Compiler/TypedTree/TypedTree.fs	kept=87 dropped=81 docs=80
 src/Compiler/TypedTree/TypedTree.fsi	signature file
@@ -413,7 +413,7 @@ src/Compiler/TypedTree/TypedTreeOps.Remap.fs	kept=185 dropped=20 docs=12
 src/Compiler/TypedTree/TypedTreeOps.Remap.fsi	signature file
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs	kept=147 dropped=13 docs=6 docs lost: 1 on a `let` in an expression
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fsi	signature file
-src/Compiler/TypedTree/TypedTreeOps.Transforms.fs	kept=105 dropped=50 docs=12 docs lost: 4 on a `let` in an expression
+src/Compiler/TypedTree/TypedTreeOps.Transforms.fs	kept=105 dropped=50 docs=12 docs lost: 2 on a `let` in an expression
 src/Compiler/TypedTree/TypedTreeOps.Transforms.fsi	signature file
 src/Compiler/TypedTree/TypedTreePickle.fs	kept=394 dropped=16 docs=17
 src/Compiler/TypedTree/TypedTreePickle.fsi	signature file

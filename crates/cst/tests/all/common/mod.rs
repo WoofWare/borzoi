@@ -547,14 +547,15 @@ pub fn fcs_check_currencies(source: &Path) -> String {
 
 /// Every use of a symbol in `sources`, with the documentation that F# gives the symbol: the current
 /// oracle's `xmldoc-batch` record of a project that contains only those files. They must not change
-/// until this returns.
+/// until this returns. F# defines `EDITING` here, as it does when it only parses a file
+/// ([`fcs_ast_batch_at`]), so that both read the same branches of an `#if`.
 pub fn fcs_xml_docs(sources: &[&Path], lang_text: &str) -> String {
     let sources: Vec<String> = sources.iter().map(|s| s.display().to_string()).collect();
     static P: OnceLock<BatchPool> = OnceLock::new();
     let request = serde_json::json!({
         "paths": sources,
         "refs": [],
-        "defines": [],
+        "defines": ["EDITING"],
         "langversion": lang_text,
         "exclusiveRefs": false,
         "inputsMayChange": false,

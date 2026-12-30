@@ -600,8 +600,15 @@ fn comments_elsewhere<'a>(
         Json::Object(fields) => {
             let case = fields.get("Case").and_then(Json::as_str);
             inside.extend(case);
-            for value in fields.values() {
-                comments_elsewhere(value, on_declarations, inside, found);
+            if case == Some("Lambda") {
+                // F# has the body twice: for each parameter in turn, and as it is written.
+                let as_written = &value["Fields"][4];
+                assert!(!as_written.is_null(), "a lambda that isn't in the text");
+                comments_elsewhere(as_written, on_declarations, inside, found);
+            } else {
+                for value in fields.values() {
+                    comments_elsewhere(value, on_declarations, inside, found);
+                }
             }
             if case.is_some() {
                 inside.pop();
@@ -732,6 +739,14 @@ struct Use {
     from_file: bool,
 }
 
+impl Use {
+    /// Whether this is the value that F# makes up for `let rec _ = …`. It is called
+    /// ``` ``doval@<line>`` ```.
+    fn is_generated(&self) -> bool {
+        self.name.trim_matches('`').starts_with("doval@")
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Range {
@@ -808,9 +823,7 @@ fn documents_its_symbols<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Res
             let lines = u.unprocessed.clone().unwrap_or_default();
             // F# shows an operator as `( + )`, and quotes some other names.
             let name = u.name.trim_matches(|c| matches!(c, '(' | ')' | ' ' | '`'));
-            // F# makes up a value called `doval@<line>` for `let rec _ = …`.
-            let is_generated = name.starts_with("doval@");
-            if !u.is_from_definition || lines.is_empty() || is_generated {
+            if !u.is_from_definition || lines.is_empty() || u.is_generated() {
                 continue;
             }
             let id = lines.iter().find_map(|line| {
@@ -856,8 +869,7 @@ pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
     let mut found: Vec<_> = answer
         .uses
         .into_iter()
-        // F# makes up a value called `doval@<line>` for `let rec _ = …`.
-        .filter(|u| u.is_from_definition && !u.name.starts_with("doval@"))
+        .filter(|u| u.is_from_definition && !u.is_generated())
         .map(|u| (u.range.start, u.name, u.unprocessed.unwrap_or_default()))
         .filter(|(_, _, lines)| !lines.is_empty())
         .collect();
