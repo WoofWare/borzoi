@@ -20,6 +20,9 @@
     <DevelopmentDependency>true</DevelopmentDependency>
     <EnableDefaultItems>false</EnableDefaultItems>
     <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- The build creates an assembly even though we don't pack it. By default the assembly has the
+         package's version, and the compiler refuses versions with a number above 65534. -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
   </PropertyGroup>
 
