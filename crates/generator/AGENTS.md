@@ -155,10 +155,35 @@ places in `src/wire.rs`, an answer in `src/host.rs`, a place in the tests'
    `compiler-rt/LICENSE.TXT` from there.
 3. In `package.rs`, set `RUST_VERSION`, and the version of musl if it has changed. Then run the
    test with `BORZOI_UPDATE_MANIFESTS=1` to update `THIRD-PARTY-NOTICES.txt`.
-4. On a Mac, run `nix build .#doggerel-linux-x64 .#doggerel-linux-arm64 .#doggerel-osx-arm64`. A
-   build fails if the toolchain has gained or lost an object file or a static library for that
-   target. If that happens, find out which library the file belongs to, and whether it is linked
+4. On a Mac, run `nix build .#doggerel-linux-x64 .#doggerel-linux-arm64 .#doggerel-osx-arm64`
+   (`doggerel.yml` also builds them for any pull request that changes `flake.lock`). A build fails
+   if the toolchain has gained or lost an object file or a static library for that target. If that
+   happens, find out which library the file belongs to, and whether it is linked
    into `doggerel`. Then update the list in `flake.nix` and the package's licences.
+
+## Releasing
+
+The workflow `.github/workflows/doggerel.yml` releases the package `WoofWare.Doggerel`. Nothing
+starts a release automatically. To release the latest commit on `main`, choose "Run workflow" there.
+The workflow:
+
+1. builds `doggerel` on each platform, and packs the package;
+2. runs the tests in `package.rs` on each platform, using that package;
+3. creates a tag, publishes the package to nuget.org, and creates a GitHub release.
+
+The version is `0.1.<number of the run>`. Pull requests use up numbers too, so releases skip some. To
+change the `0.1`, edit the workflow.
+
+If a job fails, use "Re-run failed jobs", or start a new run. A new run releases a new version, so
+there is never anything to clean up first. If the job `Tag` fails, only a new run will work. If the
+last job fails, the package has been published already: look at the GitHub release, and if it has the
+package then nothing is missing.
+
+Running the workflow on another branch does the first two steps and publishes nothing. So does a
+pull request that changes how the package is built.
+
+To run the tests on an existing package, set `DOGGEREL_RELEASE` to a directory laid out as the
+comment on `RELEASE` in `package.rs` describes.
 
 ## Its tests
 
