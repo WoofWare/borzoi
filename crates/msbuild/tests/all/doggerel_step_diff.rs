@@ -1,0 +1,474 @@
+//! Compares our evaluation of a project that uses Doggerel's MSBuild step with real MSBuild's.
+//!
+//! `crates/generator` contains the step, and a project gets it either by importing the targets
+//! file or by referencing the NuGet package `WoofWare.Doggerel`. Each project here is evaluated
+//! by both sides. Whatever we claim to know has to be exactly what MSBuild says: every property,
+//! the `Compile` items, the project references, and which file defines each of the step's targets.
+//!
+//! We also check what the step costs us. [`the_step_hides_nothing`] evaluates each project with
+//! and without the step, and fails if we know less about anything else because of it.
+//!
+//! These tests only evaluate projects. `crates/cst/tests/all/generator/step.rs` and `package.rs`
+//! build them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use borzoi_msbuild::observed::host_fs;
+use borzoi_msbuild::test_support::{ReadProbe, parse_fsproj_reads};
+use borzoi_msbuild::{ParsedProject, PropertyRead, ResolvedItem, resolve_sdk, workloads};
+use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::par_map::par_map;
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::common::compile_order::full_path;
+use crate::common::{self, Oracle, ReferenceClaim};
+
+/// The properties that the step sets when a project is evaluated. (Its targets set others while
+/// the project is being built.)
+const PROPERTIES: [&str; 2] = ["DoggerelCommand", "_DoggerelSystem"];
+/// The targets that the step defines.
+const TARGETS: [&str; 3] = [
+    "_DoggerelBeforeCompile",
+    "DoggerelGenerate",
+    "DoggerelCheck",
+];
+/// The platforms that the package has a program for.
+const PLATFORMS: [&str; 3] = ["linux-x64", "linux-arm64", "osx-arm64"];
+
+/// The project's frameworks, and the ones that a build evaluates it for. When there are several,
+/// an outer build evaluates it for no framework in particular, and starts a build for each one.
+const FRAMEWORKS: [(&str, &[Option<&str>]); 2] = [
+    ("<TargetFramework>net10.0</TargetFramework>", &[None]),
+    (
+        "<TargetFrameworks>net6.0;net10.0;netstandard2.0</TargetFrameworks>",
+        &[
+            None,
+            Some("net6.0"),
+            Some("net10.0"),
+            Some("netstandard2.0"),
+        ],
+    ),
+];
+
+/// How a project gets the step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Absent,
+    /// It imports the targets file from a directory that is laid out like this.
+    Import(Programs),
+    /// It references the NuGet package.
+    Package,
+}
+
+/// The programs that are beside an imported targets file, where the package would have them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Programs {
+    /// There is no `tools` directory, as in this repository.
+    Absent,
+    /// There are programs, but none for the platform that is running the tests.
+    ForAnotherPlatform,
+    ForEveryPlatform,
+}
+
+const STEPS: [Step; 5] = [
+    Step::Absent,
+    Step::Import(Programs::Absent),
+    Step::Import(Programs::ForAnotherPlatform),
+    Step::Import(Programs::ForEveryPlatform),
+    Step::Package,
+];
+
+/// What a project sets `DoggerelCommand` to, if anything.
+const COMMANDS: [Option<&str>; 2] = [None, Some("../bin/doggerel")];
+
+fn generator() -> PathBuf {
+    let generator = Path::new(env!("CARGO_MANIFEST_DIR")).join("../generator");
+    host_fs::canonicalize(&generator).unwrap()
+}
+
+fn dotnet(arguments: &[&str], project: &Path) {
+    let mut command = Command::new("dotnet");
+    command
+        .args(arguments)
+        .args(["-nologo", "-v:m", "-nodeReuse:false"])
+        .arg(project);
+    common::scrub_oracle_env(&mut command);
+    BoundedCommand::new(command).run_ok(format!("dotnet {arguments:?}"));
+}
+
+/// The packed package, and a NuGet packages folder to restore it into.
+///
+/// The folder starts with links to all of the packages in the devshell's folder, as the tests
+/// can't download any others. We don't restore into the devshell's folder itself, because our
+/// package would still be there on the next run, and NuGet would use that old copy.
+static PACKED: LazyLock<TempDir> = LazyLock::new(|| {
+    const VERSION: &str = "0.0.1-test";
+    let directory = tempfile::tempdir().unwrap();
+    let root = host_fs::canonicalize(directory.path()).unwrap();
+    write_programs(&root.join("programs"), &PLATFORMS);
+    let set = |name: &str, path: &str| format!("-p:{name}={}", root.join(path).display());
+    dotnet(
+        &[
+            "pack",
+            &set("DoggerelPrograms", "programs"),
+            &set("PackageOutputPath", "packages"),
+            &set("BaseIntermediateOutputPath", "obj/"),
+            &set("BaseOutputPath", "bin/"),
+            &format!("-p:Version={VERSION}"),
+        ],
+        &generator().join("package/WoofWare.Doggerel.csproj"),
+    );
+    let devshell = std::env::var_os("NUGET_PACKAGES").expect("run the tests under `nix develop`");
+    for package in host_fs::read_dir(devshell).unwrap() {
+        let package = package.unwrap();
+        if package.file_name() == "woofware.doggerel" {
+            continue;
+        }
+        let restored = root.join("restored").join(package.file_name());
+        std::fs::create_dir_all(restored.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(package.path(), restored).unwrap();
+    }
+    directory
+});
+
+/// Evaluating a project never runs a program, so these are only placeholders.
+fn write_programs(directory: &Path, platforms: &[&str]) {
+    for platform in platforms {
+        let programs = directory.join(platform);
+        std::fs::create_dir_all(&programs).unwrap();
+        std::fs::write(programs.join("doggerel"), "a placeholder").unwrap();
+    }
+}
+
+fn current_platform() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("macos", "aarch64") => "osx-arm64",
+        other => panic!("the package does not support {other:?}"),
+    }
+}
+
+/// A project on disk, with a project that it refers to.
+struct Project {
+    root: PathBuf,
+    /// The file that defines the step's targets, if the project uses the step.
+    step: Option<PathBuf>,
+    _directory: TempDir,
+}
+
+impl Project {
+    fn new(choice: Choice) -> Project {
+        let Choice {
+            step,
+            command,
+            frameworks,
+            ..
+        } = choice;
+        let directory = tempfile::tempdir().unwrap();
+        let root = host_fs::canonicalize(directory.path()).unwrap();
+        let packed = host_fs::canonicalize(PACKED.path()).unwrap();
+        let mut import = String::new();
+        let mut reference = "";
+        let mut defined_in = None;
+        match step {
+            Step::Absent => {}
+            Step::Import(programs) => {
+                let build = root.join("step/build");
+                std::fs::create_dir_all(&build).unwrap();
+                let file = build.join("WoofWare.Doggerel.targets");
+                let source = generator().join("command/msbuild/WoofWare.Doggerel.targets");
+                std::fs::write(&file, host_fs::read(source).unwrap()).unwrap();
+                let others = PLATFORMS.map(|platform| {
+                    if platform == current_platform() {
+                        "plan9-mips"
+                    } else {
+                        platform
+                    }
+                });
+                match programs {
+                    Programs::Absent => {}
+                    Programs::ForAnotherPlatform => {
+                        write_programs(&root.join("step/tools"), &others);
+                    }
+                    Programs::ForEveryPlatform => {
+                        write_programs(&root.join("step/tools"), &PLATFORMS);
+                    }
+                }
+                import = format!("<Import Project=\"{}\" />\n", file.display());
+                defined_in = Some(file);
+            }
+            Step::Package => {
+                reference = "<PackageReference Include=\"WoofWare.Doggerel\" \
+                             Version=\"0.0.1-test\" PrivateAssets=\"all\" />";
+                defined_in =
+                    Some(packed.join(
+                        "restored/woofware.doggerel/0.0.1-test/build/WoofWare.Doggerel.targets",
+                    ));
+            }
+        }
+        let command = command.map_or_else(String::new, |command| {
+            format!("<DoggerelCommand>{command}</DoggerelCommand>")
+        });
+        // Every project has these two, so that only the step differs between them.
+        let restore = format!(
+            "<RestoreAdditionalProjectSources>{}</RestoreAdditionalProjectSources>\
+             <RestorePackagesPath>{}</RestorePackagesPath>",
+            packed.join("packages").display(),
+            packed.join("restored").display(),
+        );
+        std::fs::create_dir_all(root.join("P/Generated")).unwrap();
+        std::fs::create_dir(root.join("Q")).unwrap();
+        std::fs::write(
+            root.join("Q/Q.fsproj"),
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>\
+                 <TargetFramework>netstandard2.0</TargetFramework>{restore}</PropertyGroup>\n\
+                 </Project>\n"
+            ),
+        )
+        .unwrap();
+        let project = root.join("P/P.fsproj");
+        std::fs::write(
+            &project,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}{command}\
+                 {restore}</PropertyGroup>\n<ItemGroup>{reference}\
+                 <ProjectReference Include=\"../Q/Q.fsproj\" /><Compile Include=\"R.fs\" />\
+                 <Compile Include=\"Generated/Record.fs\" /><Compile Include=\"Use.fs\" />\
+                 </ItemGroup>\n{import}</Project>\n"
+            ),
+        )
+        .unwrap();
+        // The generated file isn't there, as in a clean checkout.
+        for file in ["R.fs", "Use.fs"] {
+            std::fs::write(root.join("P").join(file), "").unwrap();
+        }
+        dotnet(&["restore"], &project);
+        Project {
+            root,
+            step: defined_in,
+            _directory: directory,
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.root.join("P/P.fsproj")
+    }
+
+    fn evaluate(&self, framework: Option<&str>) -> Ours {
+        let globals: HashMap<String, String> = globals(framework)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.into_string().unwrap()))
+            .collect();
+        let environment = common::oracle_environment();
+        let dotnet_root = common::dotnet_root_from_env();
+        let (user_dotnet_root, overrides_present) = common::workload_env_from(&environment);
+        let resolver = |name: &str, observer: &borzoi_msbuild::observed::Observer| {
+            resolve_sdk(
+                &dotnet_root,
+                None,
+                name,
+                None,
+                None,
+                &workloads::WorkloadEnvironment {
+                    user_dotnet_root: user_dotnet_root.as_deref(),
+                    overrides_present,
+                    global_json: Default::default(),
+                    process_architecture: None,
+                },
+                observer,
+            )
+        };
+        let text = host_fs::read_to_string(self.path()).unwrap();
+        let (project, reads) = parse_fsproj_reads(
+            &borzoi_msbuild::ProjectFile::buffer(&self.path(), &text).unwrap(),
+            &globals,
+            &environment,
+            Some(&resolver as &borzoi_msbuild::SdkResolver<'_>),
+            None,
+            None,
+            &ReadProbe {
+                targets: TARGETS.map(str::to_owned).to_vec(),
+                ..ReadProbe::default()
+            },
+        )
+        .unwrap();
+        Ours { project, reads }
+    }
+}
+
+/// The global properties of a build for `framework`. The language server sets the first two.
+fn globals(framework: Option<&str>) -> Vec<(&'static str, OsString)> {
+    let mut globals = vec![
+        ("Configuration", OsString::from("Debug")),
+        ("Platform", OsString::from("AnyCPU")),
+    ];
+    globals.extend(framework.map(|framework| ("TargetFramework", OsString::from(framework))));
+    globals
+}
+
+struct Ours {
+    project: ParsedProject,
+    reads: borzoi_msbuild::test_support::EvaluationReads,
+}
+
+/// Every project that uses one of `steps`, with the frameworks that it is evaluated for.
+fn projects(steps: &[Step]) -> Vec<Choice> {
+    let mut projects = Vec::new();
+    for &step in steps {
+        for command in COMMANDS {
+            for (frameworks, evaluated) in FRAMEWORKS {
+                projects.push(Choice {
+                    step,
+                    command,
+                    frameworks,
+                    evaluated,
+                });
+            }
+        }
+    }
+    projects
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    step: Step,
+    command: Option<&'static str>,
+    frameworks: &'static str,
+    evaluated: &'static [Option<&'static str>],
+}
+
+/// Everything that we claim to know about these projects is what MSBuild says, and we do know what
+/// matters most: what is compiled, what it refers to, and where the step's targets are.
+#[test]
+fn we_evaluate_the_step_as_msbuild_does() {
+    let oracle = Mutex::new(Oracle::spawn());
+    let projects = projects(&STEPS);
+    par_map(projects.len(), |i| {
+        let choice = projects[i];
+        let project = Project::new(choice);
+        for &framework in choice.evaluated {
+            let ours = project.evaluate(framework);
+            let what = format!("{choice:?} for {framework:?}");
+            let names = ours.project.properties.keys().map(String::as_str);
+            let names: BTreeSet<&str> = names.chain(PROPERTIES).collect();
+            let names: Vec<&str> = names.into_iter().collect();
+            let theirs = oracle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .evaluated(
+                    &project.path(),
+                    &globals(framework),
+                    &names,
+                    &["Compile", "ProjectReference"],
+                    &TARGETS,
+                );
+            agrees(&project, &ours, &names, &theirs, &what);
+            // If the project doesn't choose a program, the step chooses one from the package by the
+            // processor's name. We don't evaluate that, so we don't know which one it chooses.
+            let read = known(&ours.project.property("DoggerelCommand"));
+            let expected = match (choice.command, choice.step) {
+                (Some(_), _) => Known::Value,
+                (None, Step::Absent | Step::Import(Programs::Absent)) => Known::Unset,
+                (None, _) => Known::No,
+            };
+            assert_eq!(read, expected, "{what}");
+        }
+    });
+}
+
+fn agrees(project: &Project, ours: &Ours, names: &[&str], theirs: &Value, what: &str) {
+    let mut count = 0;
+    for &name in names {
+        let theirs = theirs["properties"][name].as_str();
+        match ours.project.property(name) {
+            PropertyRead::Value(ours) => {
+                assert_eq!(Some(&*ours), theirs, "{what}: {name}");
+                count += 1;
+            }
+            PropertyRead::Unset => assert_eq!(None, theirs, "{what}: {name}"),
+            PropertyRead::Untrusted(_) | PropertyRead::UnsetInexact(_) => {}
+        }
+    }
+    assert!(count > 100, "{what}: we only know {count} properties");
+    for target in TARGETS {
+        let theirs = &theirs["targets"][target];
+        let is_exact = common::check_target(&ours.reads.targets[target], theirs);
+        assert_eq!(is_exact, Ok(true), "{what}: {target}");
+        let file = theirs["file"].as_str().map(Path::new);
+        assert_eq!(file, project.step.as_deref(), "{what}: {target}");
+    }
+    let directory = project.root.join("P");
+    let theirs = |item: &str| -> Vec<String> {
+        let items = theirs["items"][item].as_array().unwrap().iter();
+        items
+            .map(|item| full_path(&directory.join(item["identity"].as_str().unwrap())))
+            .collect()
+    };
+    let paths = |items: &[ResolvedItem]| -> Vec<String> {
+        items.iter().map(|item| full_path(&item.include)).collect()
+    };
+    assert!(!ours.project.items_uncertain, "{what}");
+    assert_eq!(paths(&ours.project.items), theirs("Compile"), "{what}");
+    assert_eq!(ours.project.items.len(), 3, "{what}");
+    let (claim, references) = common::reference_claim(&ours.project);
+    assert_eq!(claim, ReferenceClaim::Exact, "{what}");
+    assert_eq!(paths(references), theirs("ProjectReference"), "{what}");
+    assert_eq!(references.len(), 1, "{what}");
+}
+
+/// How much we know about a property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Known {
+    Value,
+    Unset,
+    No,
+}
+
+fn known(read: &PropertyRead) -> Known {
+    match read {
+        PropertyRead::Value(_) => Known::Value,
+        PropertyRead::Unset => Known::Unset,
+        PropertyRead::Untrusted(_) | PropertyRead::UnsetInexact(_) => Known::No,
+    }
+}
+
+/// Adding the step changes nothing that isn't part of it: we know the same values, and still see
+/// the whole build. (`PkgWoofWare_Doggerel` is the package's directory. NuGet sets it for any
+/// package that is only used during development.)
+#[test]
+fn the_step_hides_nothing() {
+    let without = projects(&[Step::Absent]);
+    let of = |choice: Choice| -> Vec<BTreeMap<String, String>> {
+        let project = Project::new(choice);
+        let root = project.root.to_str().unwrap();
+        let summary = |&framework: &Option<&str>| {
+            let ours = project.evaluate(framework).project;
+            let names = ours.properties.keys();
+            let mut summary: BTreeMap<String, String> = names
+                .filter(|name| !PROPERTIES.contains(&&***name) && *name != "PkgWoofWare_Doggerel")
+                .map(|name| (name.clone(), format!("{:?}", ours.property(name))))
+                .collect();
+            summary.insert("(symbols)".into(), format!("{:?}", ours.define_constants()));
+            summary.insert("(unseen)".into(), format!("{:?}", ours.hidden_content));
+            for value in summary.values_mut() {
+                *value = value.replace(root, "(root)");
+            }
+            summary
+        };
+        choice.evaluated.iter().map(summary).collect()
+    };
+    par_map(without.len(), |i| {
+        let expected = of(without[i]);
+        for step in STEPS.into_iter().filter(|&step| step != Step::Absent) {
+            let choice = Choice { step, ..without[i] };
+            assert_eq!(of(choice), expected, "{choice:?}");
+        }
+    });
+}

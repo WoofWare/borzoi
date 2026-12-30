@@ -50,7 +50,10 @@ filter_prefixes() {
     # (mirrors nuget). crates/msbuild's corpus differential and its restore
     # cone census read NuGet's settings and write its restore graph through
     # crates/nuget, so that crate is in this filter as well as nuget's.
-    msbuild)   echo "crates/msbuild tools/msbuild-condition-oracle tools/workload-oracle crates/nuget" ;;
+    # crates/msbuild's `doggerel_step_diff` evaluates projects that use Doggerel's
+    # MSBuild step and its package, so their sources are in this filter as well
+    # as generator's.
+    msbuild)   echo "crates/msbuild tools/msbuild-condition-oracle tools/workload-oracle crates/nuget crates/generator/command/msbuild crates/generator/package" ;;
     # crates/assembly's `pdb_build_documents` reads fsc's arguments through
     # the condition oracle, so the oracle is under this filter as well as
     # msbuild's.
