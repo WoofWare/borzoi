@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use crate::disk::{Disk, Kind};
 use crate::generate::{Contents, Failure, generate};
 use crate::manifest::{Malformed, Manifest};
-use crate::path::{OutputName, Shown, SourcePath};
+use crate::packages::{PackageError, Packages};
+use crate::path::{OutputName, Shown, Source};
 
 /// A problem Doggerel found while generating, checking or writing a project's files.
 #[derive(Debug)]
@@ -30,7 +31,9 @@ pub enum Error {
     ManifestInside(PathBuf),
     /// An input or generator path resolves to an entry inside the output directory.
     /// The error includes both the path in the manifest and the resolved path.
-    Inside(SourcePath, PathBuf),
+    Inside(Source, PathBuf),
+    /// Doggerel couldn't find a generator that comes from a NuGet package.
+    Package(PackageError),
     /// Doggerel couldn't generate an output.
     Failure(Box<Failure>),
     /// A directory, symlink or special file occupies an output's path.
@@ -74,6 +77,7 @@ impl fmt::Display for Error {
                  Keep generators outside that directory",
                 Shown(file)
             ),
+            Error::Package(error) => write!(f, "{error}"),
             Error::Failure(failure) => write!(f, "{failure}"),
             Error::NoFile(path) => write!(
                 f,
@@ -154,19 +158,41 @@ impl Plan {
             Ok(Some(real)) => return Err(vec![Error::ManifestInside(real)]),
             Err(error) => return Err(vec![Error::Read(path.to_owned(), error)]),
         }
+        // Look up the project's packages when we first need them, and only once. This becomes
+        // `Some(None)` if that fails.
+        let mut packages: Option<Option<Packages>> = None;
         // Doggerel supplies generated inputs from this run's outputs.
         // If a source path leads back into the output directory, reading
         // it from disk could silently pick up an older version.
         let contents = Contents::read(&manifest, |source| {
-            let path = root.join(source.as_str());
-            let read_error = |error| Error::Read(path.clone(), error);
+            let path = match source {
+                Source::Path(source) => root.join(source.as_str()),
+                Source::Package(name) => {
+                    let packages = match &packages {
+                        Some(packages) => packages,
+                        None => match Packages::of(disk, path, &directory) {
+                            Ok(found) => packages.insert(Some(found)),
+                            Err(error) => {
+                                packages = Some(None);
+                                return Err(Some(Error::Package(error)));
+                            }
+                        },
+                    };
+                    // If the lookup failed, we reported that for the first package. Don't repeat
+                    // the error for each of the others.
+                    let packages = packages.as_ref().ok_or(None)?;
+                    let generator = packages.generator(disk, name);
+                    generator.map_err(|error| Some(Error::Package(error)))?
+                }
+            };
+            let read_error = |error| Some(Error::Read(path.clone(), error));
             if let Some(real) = disk.inside(&path, &directory).map_err(read_error)? {
-                return Err(Error::Inside(source.clone(), real));
+                return Err(Some(Error::Inside(source.clone(), real)));
             }
             disk.read(&path).map_err(read_error)
         });
         let contents = contents.map_err(|errors| {
-            let errors = errors.into_iter().map(|(_, error)| error);
+            let errors = errors.into_iter().filter_map(|(_, error)| error);
             errors.collect::<Vec<_>>()
         })?;
         let generated = generate(&contents).map_err(|failures| {

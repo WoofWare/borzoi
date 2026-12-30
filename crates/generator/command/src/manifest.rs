@@ -8,7 +8,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::path::{BadPath, OutputName, SourcePath};
+use crate::path::{BadPath, OutputName, PackageName, Source, SourcePath};
 
 /// The manifest format version that Doggerel supports.
 const VERSION: i64 = 1;
@@ -32,8 +32,8 @@ pub struct Manifest {
 pub struct Output {
     /// The file name within the [output directory](Manifest::directory).
     pub file: OutputName,
-    /// The path to the generator's WebAssembly module, relative to the manifest.
-    pub generator: SourcePath,
+    /// Where to find the generator's WebAssembly module.
+    pub generator: Source,
     /// Maps each name the generator may request to the corresponding input.
     pub inputs: BTreeMap<String, Input>,
     /// Text to pass unchanged to the generator. Defaults to the empty string.
@@ -70,6 +70,8 @@ pub enum Malformed {
         /// The rule the path violates.
         why: BadPath,
     },
+    /// This isn't a valid name for a NuGet package. See [`PackageName::new`].
+    PackageName(String),
     /// The manifest sets `COMPILED`, which F# always defines.
     GivesCompiled,
     /// Two outputs have the same file name.
@@ -112,6 +114,11 @@ impl fmt::Display for Malformed {
             Malformed::Path { key, text, why } => {
                 write!(f, "invalid path {text:?} for `{key}` ({why})")
             }
+            Malformed::PackageName(name) => write!(
+                f,
+                "invalid package name {name:?} (use ASCII letters, digits and `_`, with a single \
+                 `.` or `-` between words, and at most 100 bytes)"
+            ),
             Malformed::GivesCompiled => write!(
                 f,
                 "remove `{COMPILED}` from `symbols` because F# always defines it"
@@ -171,11 +178,40 @@ struct Written {
 #[serde(deny_unknown_fields)]
 struct WrittenOutput {
     file: String,
-    generator: String,
+    generator: WrittenGenerator,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
     #[serde(default)]
     parameters: String,
+}
+
+/// Either the path to a generator or a table such as `{ package = "Some.Plugin" }`.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected a path, or a table that contains only the key `package`"
+)]
+enum WrittenGenerator {
+    Path(String),
+    Package(WrittenPackage),
+}
+
+// Serde can fill in a struct from an array, so a derived implementation would accept
+// `generator = ["Some.Plugin"]`. Reading a map first rules that out.
+#[derive(Deserialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
+struct WrittenPackage(String);
+
+impl TryFrom<BTreeMap<String, String>> for WrittenPackage {
+    // `WrittenGenerator` replaces this with its own error message.
+    type Error = &'static str;
+
+    fn try_from(mut table: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        match (table.remove("package"), table.is_empty()) {
+            (Some(package), true) => Ok(WrittenPackage(package)),
+            _ => Err("expected only the key `package`"),
+        }
+    }
 }
 
 /// Parses a path and includes the manifest key and the original text in any error.
@@ -222,7 +258,15 @@ impl Manifest {
         let mut outputs = BTreeMap::new();
         for output in written.output {
             let file = parse_path("file", output.file, OutputName::file)?;
-            let generator = parse_path("generator", output.generator, SourcePath::new)?;
+            let generator = match output.generator {
+                WrittenGenerator::Path(path) => {
+                    Source::Path(parse_path("generator", path, SourcePath::new)?)
+                }
+                WrittenGenerator::Package(WrittenPackage(name)) => {
+                    let package = PackageName::new(&name);
+                    Source::Package(package.ok_or(Malformed::PackageName(name))?)
+                }
+            };
             let inputs = output.inputs.into_iter();
             let inputs = inputs
                 .map(|(name, input)| Ok((name, parse_path("inputs", input, SourcePath::new)?)))
@@ -241,11 +285,11 @@ impl Manifest {
                 file: file.clone(),
                 path: path.clone(),
             };
-            if strip_output_directory(&directory, &generator).is_some() {
-                return Err(Malformed::GeneratorInside {
-                    file,
-                    path: generator,
-                });
+            if let Source::Path(path) = &generator
+                && strip_output_directory(&directory, path).is_some()
+            {
+                let path = path.clone();
+                return Err(Malformed::GeneratorInside { file, path });
             }
             let inputs = inputs.into_iter().map(|(name, input)| {
                 let input = match strip_output_directory(&directory, &input) {
