@@ -9,7 +9,7 @@
 //! [`read`] goes the other way: it takes the comments from F#'s syntax tree and puts them on the
 //! tree of the same file. The corpus round trip ([`super::corpus`]) uses it.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::Path;
 
@@ -447,9 +447,8 @@ impl<'a> Parsed<'a> {
     /// those from `first` on. `inside` is the cases that `value` is inside.
     fn others(&mut self, value: &'a Json, first: usize, inside: &mut Vec<&'a str>) {
         let on_declarations = self.declarations[first..].iter();
-        let on_declarations = on_declarations.map(|d| std::ptr::from_ref(d.comment));
-        let on_declarations = on_declarations.collect();
-        comments_elsewhere(value, &on_declarations, inside, &mut self.elsewhere);
+        let mut seen = on_declarations.map(|d| comment_range(d.comment)).collect();
+        comments_elsewhere(value, &mut seen, inside, &mut self.elsewhere);
     }
 
     /// A `SynBinding`, which is a `let` or a member.
@@ -577,19 +576,23 @@ fn case_name(case: &Json) -> ParsedNames {
     one(&case["Fields"][1]["Fields"][0])
 }
 
-/// Adds where each comment in `value` is to `found`, except for those in `on_declarations`.
-/// `inside` is the cases that `value` is inside.
+/// Where a comment is in the text. F#'s syntax tree has some parts of a file twice, such as the body
+/// of a lambda, so this is what says whether two comments are the same one.
+fn comment_range(comment: &Json) -> String {
+    comment["Range"].to_string()
+}
+
+/// Adds where each comment in `value` is to `found`, except for those whose ranges are in `seen`,
+/// and adds their ranges to `seen`. `inside` is the cases that `value` is inside.
 fn comments_elsewhere<'a>(
     value: &'a Json,
-    on_declarations: &HashSet<*const Json>,
+    seen: &mut BTreeSet<String>,
     inside: &mut Vec<&'a str>,
     found: &mut Vec<&'static str>,
 ) {
     match value {
         Json::Object(fields) if is_comment(fields) => {
-            if !items(&value["Lines"]).is_empty()
-                && !on_declarations.contains(&std::ptr::from_ref(value))
-            {
+            if !items(&value["Lines"]).is_empty() && seen.insert(comment_range(value)) {
                 found.push(match inside.as_slice() {
                     [.., "LetOrUse", "SynBinding"] => "on a `let` in an expression",
                     [.., "ObjExpr", "Member", "SynBinding"] => {
@@ -606,15 +609,8 @@ fn comments_elsewhere<'a>(
         Json::Object(fields) => {
             let case = fields.get("Case").and_then(Json::as_str);
             inside.extend(case);
-            if case == Some("Lambda") {
-                // F# has the body twice: for each parameter in turn, and as it is written.
-                let as_written = &value["Fields"][4];
-                assert!(!as_written.is_null(), "a lambda that isn't in the text");
-                comments_elsewhere(as_written, on_declarations, inside, found);
-            } else {
-                for value in fields.values() {
-                    comments_elsewhere(value, on_declarations, inside, found);
-                }
+            for value in fields.values() {
+                comments_elsewhere(value, seen, inside, found);
             }
             if case.is_some() {
                 inside.pop();
@@ -622,7 +618,7 @@ fn comments_elsewhere<'a>(
         }
         Json::Array(values) => {
             for value in values {
-                comments_elsewhere(value, on_declarations, inside, found);
+                comments_elsewhere(value, seen, inside, found);
             }
         }
         _ => {}
@@ -652,12 +648,12 @@ fn comment(lines: &[String]) -> Result<Option<DocComment>, &'static str> {
     Ok(Some(comment))
 }
 
-/// The range of each comment in `value`. F# has some comments twice.
+/// The range of each comment in `value`.
 fn comment_ranges(value: &Json, found: &mut BTreeSet<String>) {
     match value {
         Json::Object(fields) if is_comment(fields) => {
             if !items(&value["Lines"]).is_empty() {
-                found.insert(value["Range"].to_string());
+                found.insert(comment_range(value));
             }
         }
         Json::Object(fields) => fields.values().for_each(|v| comment_ranges(v, found)),
@@ -911,8 +907,15 @@ pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
     let mut found: Vec<_> = answer
         .uses
         .into_iter()
-        .filter(|u| u.is_from_definition && !u.is_generated())
-        .map(|u| (u.range.start, u.name, u.unprocessed.unwrap_or_default()))
+        .filter(|u| u.is_from_definition)
+        .map(|u| {
+            // The two layouts have it on different lines, so F# names it differently.
+            let name = match u.is_generated() {
+                true => "_".to_owned(),
+                false => u.name,
+            };
+            (u.range.start, name, u.unprocessed.unwrap_or_default())
+        })
         .collect();
     found.sort();
     Some(

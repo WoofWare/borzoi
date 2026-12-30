@@ -498,8 +498,12 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
             " docs=0 docs lost: 1 on a `let` in an expression",
             &[],
         ),
-        // Its made-up name says which line it is on, which the printing changes.
-        ("module M\n\n\n/// on _\nlet rec _ = 1\n", " docs=1", &[]),
+        // F#'s name for this says which line it is on, which the printing changes.
+        (
+            "module M\n\n\n/// on _\nlet rec _ = 1\n",
+            " docs=1",
+            &[("_", &[" on _"])],
+        ),
         (
             "module M\n/// on U\ntype U =\n  | A of\n      /// field\n      q : int\n",
             " docs=1 docs lost: 1 on a field of a union case",
@@ -570,11 +574,14 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
 #[test]
 fn a_doc_comment_in_an_attribute_is_counted() {
     let attribute = "[<System.Obsolete(\n  /// local\n  let y = \"a\"\n  y)>]";
-    let indented = format!("  {}", attribute.replace('\n', "\n  "));
+    let indent = |text: &str| format!("  {}", text.replace('\n', "\n  "));
+    let indented = indent(attribute);
+    let further = indent(&indented);
     for text in [
         format!("{attribute}\nmodule M\nlet x = 1\n"),
         format!("module M\n{attribute}\nmodule N =\n  let x = 1\n"),
         format!("module M\ntype T =\n{indented}\n  abstract A : int\n"),
+        format!("module M\ntype T =\n  abstract A :\n{further}\n    arg : int -> int\n"),
     ] {
         match sweep_source(&text) {
             Outcome::RoundTripped { dropped, docs, .. } => assert_eq!(
