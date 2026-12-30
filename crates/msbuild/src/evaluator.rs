@@ -2510,6 +2510,25 @@ impl<'r> State<'r> {
                 origin: DiagnosticOrigin::Buffer,
             });
         }
+        if rejection.is_none() {
+            for property in ["DefineConstants", "DisableDiagnosticTracing"] {
+                let file = crate::build_added_symbols::first_to_write(
+                    &foreign_definitions.build_time_properties,
+                    property,
+                );
+                if let Some(file) = file {
+                    define_constants_uncertain = true;
+                    define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                        kind: DefineConstantsUncertaintyCauseKind::WrittenByTarget {
+                            property,
+                            file,
+                        },
+                        span: 0..0,
+                        origin: DiagnosticOrigin::Buffer,
+                    });
+                }
+            }
+        }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
             let (span, origin) = (rejection.span.clone(), rejection.origin.clone());

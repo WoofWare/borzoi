@@ -497,6 +497,39 @@ fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
     }
 }
 
+/// A target of the project's that writes the list, or the switch under which
+/// the SDK's targets rewrite it, runs after the evaluation, so the evaluated
+/// list is not known to be the compiler's.
+#[test]
+fn a_target_that_writes_the_list_withdraws_it() {
+    let target = |property: &str| {
+        format!(
+            "<Target Name=\"Mine\"><PropertyGroup><{property}>true</{property}>\
+             </PropertyGroup></Target>"
+        )
+    };
+    for (property, counts) in [
+        ("DefineConstants", true),
+        ("DisableDiagnosticTracing", true),
+        ("Optimize", false),
+    ] {
+        let parsed = parse_project("<Project/>", "<Project/>", &[], &[], &target(property));
+        let causes: Vec<_> = parsed
+            .define_constants_uncertainties
+            .iter()
+            .filter_map(|cause| match &cause.kind {
+                crate::DefineConstantsUncertaintyCauseKind::WrittenByTarget {
+                    property, ..
+                } => Some(*property),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = counts.then_some(property).into_iter().collect();
+        assert_eq!(causes, expected);
+        assert_eq!(parsed.define_constants_uncertain, counts, "{property}");
+    }
+}
+
 /// A project MSBuild rejects has every read withdrawn, the tracing switch's
 /// with them, and is doubted for that alone.
 #[test]

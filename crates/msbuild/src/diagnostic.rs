@@ -593,6 +593,12 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// SDK's targets then take `TRACE` out of the list before the compile, and
     /// may rewrite the rest of it.
     DiagnosticTracingDisabled,
+    /// A document outside the SDK writes `property` from a target: the list, or
+    /// the switch under which the SDK rewrites it. The walk runs no target.
+    WrittenByTarget {
+        property: &'static str,
+        file: std::path::PathBuf,
+    },
 }
 
 /// One concrete reason the captured package/framework reference set is not

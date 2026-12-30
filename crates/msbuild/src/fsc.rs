@@ -2299,7 +2299,7 @@ fn decide(
 /// takes for one: no other `/` after it, or a `:` third), a response file
 /// (`@`) or a comment (`#`). `CompilerOptions.fs`, `parseOption` and
 /// `isSlashOpt`.
-fn may_read_as_option(line: &str) -> bool {
+pub(crate) fn may_read_as_option(line: &str) -> bool {
     let line = line.trim();
     match line.chars().next() {
         Some('-' | '@' | '#') => true,
