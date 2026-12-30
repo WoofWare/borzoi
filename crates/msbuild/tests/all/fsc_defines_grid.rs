@@ -7,18 +7,20 @@
 //! build has restored it. The outcome of every case is pinned in
 //! `tests/manifests/fsc_defines_grid.txt`, one line per case:
 //!
-//! - `exact`: we commit to the set fsc is handed;
+//! - `exact`: every name we decide is as fsc is handed it. The names that the
+//!   build may add to the evaluated list are not decided, unless they are in
+//!   it (`ParsedProject::build_added_symbols`), and the line lists those fsc
+//!   is handed as `open`;
 //! - `declined`: we commit to nothing, for the cause named;
-//! - `wrong`: we commit to another set, with the symbols it `lacks` and
-//!   `adds`.
+//! - `wrong`: we decide a name wrongly: one that fsc is handed and our set
+//!   `lacks`, or one that it `adds`.
 //!
 //! Every line also records what fsc was handed, so a case whose feature stops
 //! reaching fsc shows as movement too.
 //!
-//! **A `wrong` line is a defect on record, not an accepted answer.** Most
-//! lines are wrong, because the evaluation does not model the symbols the SDK
-//! adds. `docs/sdk-implicit-defines-plan.md` lists the changes that remove
-//! them; none may add one.
+//! **A `wrong` line is a defect on record, not an accepted answer.**
+//! `docs/sdk-implicit-defines-plan.md` lists the changes that remove them;
+//! none may add one.
 //!
 //! The cases change one thing at a time from a plain project, plus the pairs
 //! that act on each other. They run on the newest SDK 10 and on SDK 8.0.4xx,
@@ -26,7 +28,8 @@
 //! SDK 8 partly in evaluation). SDK 10 builds the frameworks whose targeting
 //! packs the devshell's offline package set holds, which net8.0's is not in;
 //! SDK 8 brings that pack itself. Combinations beyond those pairs, packages'
-//! props, and other SDKs are not covered.
+//! props, and other SDKs are not covered, nor what
+//! `docs/sdk-implicit-defines-plan.md` lists as not claimed.
 //!
 //! What fsc is handed comes from `msbuild_oracle::fsc_args` on SDK 10. Its
 //! logger runs on .NET 10, so SDK 8's build cannot load it, and there the
@@ -42,7 +45,10 @@ use std::time::Duration;
 
 use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::observed::host_fs;
-use borzoi_msbuild::{ProjectFile, RollForward, SdkResolver, SdkVersion, VersionSpec, resolve_sdk};
+use borzoi_msbuild::{
+    BuildAddedSymbols, ProjectFile, PropertyRead, RollForward, SdkResolver, SdkVersion,
+    VersionSpec, resolve_sdk,
+};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_oracle_harness::msbuild_oracle::{
@@ -174,6 +180,7 @@ fn cases() -> Vec<Case> {
     cases.extend(configuration_cases());
     cases.extend(write_cases());
     cases.extend(switch_cases());
+    cases.extend(sdk_input_cases());
     cases.extend(fsc_task_cases());
     cases.extend(user_target_cases());
     cases.extend(sdk_8_cases());
@@ -400,6 +407,38 @@ fn switch_cases() -> Vec<Case> {
     ]
 }
 
+/// What a project hands the SDK's define targets of its own, with no target or
+/// flag.
+fn sdk_input_cases() -> Vec<Case> {
+    vec![
+        ten(
+            "sdk input: an item of the SDK's own list",
+            "<ItemGroup><_ImplicitDefineConstant Include=\"VENDOR\" /></ItemGroup>",
+        ),
+        Case {
+            framework: "<TargetFramework>netstandard2.0</TargetFramework>",
+            ..ten(
+                "sdk input: a property that the SDK writes for other frameworks",
+                property!("BackwardsCompatFrameworkDefine", "VENDOR"),
+            )
+        },
+        ten(
+            "sdk input: a platform with a dot",
+            "<PropertyGroup><TargetPlatformIdentifier>My.Device</TargetPlatformIdentifier>\
+             <TargetPlatformVersion>1.0</TargetPlatformVersion>\
+             <TargetPlatformSupported>true</TargetPlatformSupported></PropertyGroup>\
+             <ItemGroup><SdkSupportedTargetPlatformVersion Include=\"1.0\" /></ItemGroup>",
+        ),
+        ten(
+            "sdk input: a platform after a space",
+            "<PropertyGroup><TargetPlatformIdentifier>%20Device</TargetPlatformIdentifier>\
+             <TargetPlatformVersion>1.0</TargetPlatformVersion>\
+             <TargetPlatformSupported>true</TargetPlatformSupported></PropertyGroup>\
+             <ItemGroup><SdkSupportedTargetPlatformVersion Include=\"1.0\" /></ItemGroup>",
+        ),
+    ]
+}
+
 /// What the `Fsc` task adds of its own.
 fn fsc_task_cases() -> Vec<Case> {
     vec![
@@ -413,6 +452,10 @@ fn fsc_task_cases() -> Vec<Case> {
         ten(
             "task: OtherFlags --define:",
             property!("OtherFlags", "$(OtherFlags) --define:FLAGGED"),
+        ),
+        ten(
+            "task: OtherFlags with quotes inside --define:",
+            property!("OtherFlags", "--de&quot;fine&quot;:FLAGGED"),
         ),
         ten(
             "task: OtherFlags -d:",
@@ -445,6 +488,19 @@ fn user_target_cases() -> Vec<Case> {
              </PropertyGroup></Target>",
         ),
         ten(
+            "target: adds a flag before CoreCompile",
+            "<Target Name=\"Mine\" BeforeTargets=\"CoreCompile\"><PropertyGroup>\
+             <OtherFlags>$(OtherFlags) --define:TARGET</OtherFlags></PropertyGroup></Target>",
+        ),
+        // `Listed.txt` lies beside the project.
+        ten(
+            "target: turns DisableDiagnosticTracing on before PrepareForBuild",
+            "<PropertyGroup><DefineConstants>$(DefineConstants);Listed.*</DefineConstants>\
+             </PropertyGroup><Target Name=\"Mine\" BeforeTargets=\"PrepareForBuild\">\
+             <PropertyGroup><DisableDiagnosticTracing>true</DisableDiagnosticTracing>\
+             </PropertyGroup></Target>",
+        ),
+        ten(
             "target: touches nothing fsc reads",
             "<Target Name=\"Mine\" AfterTargets=\"Build\">\
              <Message Text=\"built\" /></Target>",
@@ -453,6 +509,20 @@ fn user_target_cases() -> Vec<Case> {
     cases.push(Case {
         targets: "<Target Name=\"AddImplicitDefineConstants\" />",
         ..ten("target: replaces AddImplicitDefineConstants", "")
+    });
+    cases.push(Case {
+        targets: "<Target Name=\"CoreCompile\" \
+                  DependsOnTargets=\"$(CoreCompileDependsOn);FSharpSourceCodeCompileOrder\">\
+                  <Fsc DefineConstants=\"$(DefineConstants);TARGET\" \
+                  DotnetFscCompilerPath=\"$(DotnetFscCompilerPath)\" NoFramework=\"true\" \
+                  OtherFlags=\"--simpleresolution $(OtherFlags)\" \
+                  OutputAssembly=\"@(IntermediateAssembly)\" \
+                  OutputRefAssembly=\"@(IntermediateRefAssembly)\" \
+                  References=\"@(ReferencePathWithRefAssemblies)\" \
+                  Sources=\"@(CompileBefore);@(Compile);@(CompileAfter)\" \
+                  TargetType=\"$(OutputType)\" ToolExe=\"$(FscToolExe)\" \
+                  ToolPath=\"$(FscToolPath)\" /></Target>",
+        ..ten("target: replaces CoreCompile", "")
     });
     cases
 }
@@ -601,13 +671,13 @@ fn reported_defines(case: &Case, install: &Install, project: &Path) -> Vec<Strin
         .collect()
 }
 
-/// What our evaluation of `project` commits to, or the first cause it
-/// declines for.
+/// What our evaluation of `project` commits to and the names it leaves open,
+/// or the first cause it declines for.
 fn committed_defines(
     case: &Case,
     install: &Install,
     project: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, BuildAddedSymbols), String> {
     let mut environment: HashMap<String, String> = install
         .environment
         .vars()
@@ -654,7 +724,7 @@ fn committed_defines(
     )
     .unwrap_or_else(|e| panic!("`{}` evaluates: {e:?}", case.name));
     match parsed.define_constants() {
-        Verdict::Certain(defines) => Ok(defines.to_vec()),
+        Verdict::Certain(defines) => Ok((defines.to_vec(), parsed.build_added_symbols())),
         Verdict::Unknown(causes) => Err(cause_name(&format!(
             "{:?}",
             causes.first().expect("a decline has a cause").kind
@@ -678,10 +748,14 @@ fn cause_name(debug: &str) -> String {
 /// How a committed set compares with the one fsc is handed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
-    Exact,
+    Exact {
+        /// The symbols fsc is handed that we lack and leave open.
+        open: Vec<String>,
+    },
     /// For this cause.
     Declined(String),
-    /// The symbols fsc is handed that we lack, and those we add.
+    /// The symbols fsc is handed that we lack and do not leave open, and those
+    /// we add.
     Wrong {
         lacks: Vec<String>,
         adds: Vec<String>,
@@ -689,8 +763,8 @@ enum Outcome {
 }
 
 /// Compare as sets, each difference in its own list's order.
-fn grade(committed: Result<&[String], String>, built: &[String]) -> Outcome {
-    let committed = match committed {
+fn grade(committed: Result<(&[String], &BuildAddedSymbols), String>, built: &[String]) -> Outcome {
+    let (committed, added) = match committed {
         Ok(committed) => committed,
         Err(cause) => return Outcome::Declined(cause),
     };
@@ -698,9 +772,12 @@ fn grade(committed: Result<&[String], String>, built: &[String]) -> Outcome {
         let mut seen: BTreeSet<&String> = those.iter().collect();
         these.iter().filter(|s| seen.insert(s)).cloned().collect()
     };
-    let (lacks, adds) = (beyond(built, committed), beyond(committed, built));
+    let (open, lacks): (Vec<String>, Vec<String>) = beyond(built, committed)
+        .into_iter()
+        .partition(|name| added.may_add(name));
+    let adds = beyond(committed, built);
     if lacks.is_empty() && adds.is_empty() {
-        Outcome::Exact
+        Outcome::Exact { open }
     } else {
         Outcome::Wrong { lacks, adds }
     }
@@ -713,7 +790,7 @@ fn render(outcome: &Outcome, built: &[String]) -> String {
     let list = |symbols: &[String]| serde_json::json!(symbols).to_string();
     let fsc = format!("fsc{}", list(built));
     match outcome {
-        Outcome::Exact => format!("exact {fsc}"),
+        Outcome::Exact { open } => format!("exact open{} {fsc}", list(open)),
         Outcome::Declined(cause) => format!("declined({cause}) {fsc}"),
         Outcome::Wrong { lacks, adds } => {
             format!("wrong lacks{} adds{} {fsc}", list(lacks), list(adds))
@@ -731,7 +808,13 @@ fn run(case: &Case, install: &Install) -> String {
     let built = built_defines(case, install, &project);
     let committed = committed_defines(case, install, &project);
     render(
-        &grade(committed.as_deref().map_err(Clone::clone), &built),
+        &grade(
+            committed
+                .as_ref()
+                .map(|(defines, added)| (defines.as_slice(), added))
+                .map_err(Clone::clone),
+            &built,
+        ),
         &built,
     )
 }
@@ -775,9 +858,21 @@ fn a_difference_in_either_direction_is_wrong() {
         lacks: list(lacks),
         adds: list(adds),
     };
+    let exact = |open: &[&str]| Outcome::Exact { open: list(open) };
+    let added = BuildAddedSymbols::of_identifiers(
+        &PropertyRead::Value(".NETCoreApp".to_string()),
+        &PropertyRead::Unset,
+    );
     let fsc = list(&["TRACE", "MINE", "DEBUG", "MINE"]);
-    let grade_of = |committed: &[&str]| grade(Ok(&list(committed)), &fsc);
-    assert_eq!(grade_of(&["DEBUG", "MINE", "TRACE"]), Outcome::Exact);
+    let grade_of = |committed: &[&str]| grade(Ok((&list(committed), &added)), &fsc);
+    assert_eq!(grade_of(&["DEBUG", "MINE", "TRACE"]), exact(&[]));
+    // A name that the build may add is open where we lack it, and wrong where
+    // we say it is there and it is not.
+    assert_eq!(grade_of(&["DEBUG", "MINE"]), exact(&["TRACE"]));
+    assert_eq!(
+        grade_of(&["DEBUG", "MINE", "TRACE", "NET8_0"]),
+        wrong(&[], &["NET8_0"])
+    );
     assert_eq!(grade_of(&["TRACE", "DEBUG"]), wrong(&["MINE"], &[]));
     assert_eq!(
         grade_of(&["TRACE", "MINE", "DEBUG", "EXTRA", "EXTRA"]),
@@ -788,11 +883,11 @@ fn a_difference_in_either_direction_is_wrong() {
         grade_of(&["TRACE", "mine", "DEBUG"]),
         wrong(&["MINE"], &["mine"])
     );
-    assert_eq!(grade_of(&[]), wrong(&["TRACE", "MINE", "DEBUG"], &[]));
+    assert_eq!(grade_of(&[]), wrong(&["MINE", "DEBUG"], &[]));
     let declined = Outcome::Declined("why".to_string());
     assert_eq!(grade(Err("why".to_string()), &fsc), declined);
     assert_eq!(grade(Err("why".to_string()), &[]), declined);
-    assert_eq!(grade(Ok(&[]), &[]), Outcome::Exact);
+    assert_eq!(grade(Ok((&[], &added)), &[]), exact(&[]));
 }
 
 /// Lists that differ render differently: every pair of lists of up to two

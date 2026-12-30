@@ -59,8 +59,8 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem, SdkResolution,
-    SdkResolveError, SdkVersion, target_frameworks,
+    BuildAddedSymbols, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
+    SdkResolution, SdkResolveError, SdkVersion, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
@@ -113,14 +113,18 @@ pub struct FileSymbols {
 /// project's served defines verdict (#1176).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// Every name the evaluation decides: the file has no project, so its set
-    /// is its kind's implicit one, or the project's served defines are
-    /// `Certain`, read as the project fold reads them
-    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
-    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
-    /// which a `Certain` list does not cover and neither reader models
-    /// (#1250).
+    /// Every name: the file has no project, so its set is its kind's implicit
+    /// one.
     Every,
+    /// Every name but those the build may add to the list: the project's served
+    /// defines are `Certain`, read as the project fold reads them
+    /// (`semantic::ParseInputs::of`).
+    AllButAdded {
+        /// The names the SDK's targets or the compiler's task may add.
+        added: BuildAddedSymbols,
+        /// The set itself. A name in it is defined, whoever may add it again.
+        defined: HashSet<String>,
+    },
     /// Only these names, the file kind's implicit symbols, which the build
     /// defines whatever its `DefineConstants` hold: the served defines are
     /// unknown, or the project does not evaluate, so the build may define any
@@ -137,7 +141,7 @@ impl DecidedSymbols {
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(_) => {
+            DecidedSymbols::AllButAdded { .. } | DecidedSymbols::Only(_) => {
                 queried.is_some_and(|queried| queried.iter().all(|name| self.names(name)))
             }
         }
@@ -147,6 +151,9 @@ impl DecidedSymbols {
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
+            DecidedSymbols::AllButAdded { added, defined } => {
+                defined.contains(name) || !added.may_add(name)
+            }
             DecidedSymbols::Only(decided) => decided.contains(name),
         }
     }
@@ -2534,17 +2541,21 @@ impl Workspace {
     }
 
     /// [`Self::symbols_for_project`], with which names it decides: every name
-    /// where the served defines are `Certain`, and otherwise only the implicit
-    /// ones ([`DecidedSymbols`]).
+    /// but those the build may add where the served defines are `Certain`, and
+    /// otherwise only the implicit ones ([`DecidedSymbols`]).
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Certain(defines),
+                parsed,
                 ..
             } => {
                 symbols.extend(defines.iter().cloned());
-                DecidedSymbols::Every
+                DecidedSymbols::AllButAdded {
+                    added: parsed.build_added_symbols(),
+                    defined: symbols.clone(),
+                }
             }
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Unknown(_),
