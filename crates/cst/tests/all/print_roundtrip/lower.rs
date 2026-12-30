@@ -227,6 +227,7 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                 decls,
             },
         ] => Ok(ImplFile::NamedModule(NamedModule {
+            doc: None,
             attributes: attributes_of(attributes)?,
             access: access.map(lower_access),
             name: entity_path(long_id)?,
@@ -349,6 +350,7 @@ fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>,
             return decline("dotted nested module name");
         };
         Ok(ModuleDecl::NestedModule(NestedModule {
+            doc: None,
             attributes: attributes_of(attributes)?,
             access: access.map(lower_access),
             name: entity_name(name)?,
@@ -606,6 +608,7 @@ fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
         return decline("unnamed record field");
     };
     Ok(RecordField {
+        doc: None,
         attributes: attributes_of(&f.attributes)?,
         is_mutable: f.is_mutable,
         name: ident(name)?,
@@ -756,6 +759,7 @@ fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>
         (None, body) => (None, body),
     };
     let member = MemberDefn {
+        doc: None,
         attributes: attributes_of(attributes)?,
         name,
         params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
@@ -905,6 +909,7 @@ fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
         return decline("abstract slot: named or attributed result");
     }
     Ok(AbstractSlot {
+        doc: None,
         attributes: attributes_of(attributes)?,
         name,
         params: SlotParams::new(params).map_err(refused)?,

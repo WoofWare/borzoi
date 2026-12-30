@@ -290,6 +290,7 @@ fn generate_record_section(
     let path = path(namespace)?.0.into_vec().into_iter().map(entity);
     let path = Vec1::from_vec(path.collect::<Result<_, _>>()?).ok_or("has no namespace")?;
     let module = NestedModule {
+        doc: None,
         attributes: vec![
             Attribute {
                 name: generated_path(["RequireQualifiedAccess"]),
@@ -336,6 +337,7 @@ fn copy_field(field: v11::RecordFieldDecl<'_>) -> Result<Field, String> {
     }
     Ok(Field {
         copied: RecordField {
+            doc: None,
             attributes: attributes(field.attributes())?,
             is_mutable: field.is_mutable(),
             name: identifier(field.ident().ok_or("it has no name")?)?,
