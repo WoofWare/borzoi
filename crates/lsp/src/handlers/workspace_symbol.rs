@@ -140,6 +140,9 @@ pub fn handle_watched(
     // 2. Single-file fallback for open buffers no project fold covered (orphans,
     //    partial / signature projects, unsaved buffers). A covered buffer is
     //    skipped: its project fold already emitted it under the right defines.
+    //
+    //    One of the projects may link to the file from another directory. If so,
+    //    parse the file with that project's settings, once for each such project.
     for src in &open_sources {
         if let Some(path) = &src.path {
             let norm = lexically_normalize(path);
@@ -147,15 +150,29 @@ pub fn handle_watched(
                 continue;
             }
         }
+        let mut linked_settings = Vec::new();
+        if let Some(path) = &src.path {
+            for project in &projects {
+                linked_settings.extend(state.workspace.linked_file_settings(path, project));
+            }
+        }
         // A file whose parse the defines verdict does not decide contributes
         // no symbols (#1246).
-        let Some(source) = state.parse_buffer(&src.uri, &src.text, FileKind::Impl) else {
-            continue;
+        let parses = if linked_settings.is_empty() {
+            vec![state.parse_buffer(&src.uri, &src.text, FileKind::Impl)]
+        } else {
+            linked_settings
+                .iter()
+                .map(|(symbols, lang)| {
+                    state.parse_buffer_with(&src.uri, &src.text, FileKind::Impl, symbols, *lang)
+                })
+                .collect()
         };
-        let Some(outline) = source.outline(&SyntaxRecovery::without_inference()) else {
-            continue;
-        };
-        collect_matching(&mut out, &mut seen, &query, &outline, &src.uri);
+        for source in parses.into_iter().flatten() {
+            if let Some(outline) = source.outline(&SyntaxRecovery::without_inference()) {
+                collect_matching(&mut out, &mut seen, &query, &outline, &src.uri);
+            }
+        }
     }
 
     Ok(Some(WorkspaceSymbolResponse::Flat(out)))

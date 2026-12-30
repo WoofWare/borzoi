@@ -384,6 +384,114 @@ fn open_linked_file_is_not_reparsed_under_wrong_defines() {
     );
 }
 
+/// Create the given projects and a file `shared/Lib.fs`. Open one file beside each
+/// project as well as `Lib.fs`, and return the symbols found in `Lib.fs`.
+///
+/// `projects` gives each project's path and the XML inside its `<Project>` element.
+/// Every project also lists a file that doesn't exist, so borzoi can't analyse any of
+/// them as a whole and searches each open file separately.
+fn symbols_in_linked_file(projects: &[(&str, &str)], lib_src: &str) -> Vec<String> {
+    let tmp = TempDir::new().unwrap();
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    for (path, xml) in projects {
+        let project = tmp.path().join(path);
+        write(
+            &project,
+            &format!(
+                r#"<Project>{xml}<ItemGroup><Compile Include="Missing.fs" /></ItemGroup></Project>"#
+            ),
+        );
+        let own = project.with_extension("fs");
+        write(&own, "let own = 1\n");
+        state
+            .docs
+            .insert(Uri::from_file_path(&own).unwrap(), "let own = 1\n".into());
+    }
+    let lib = tmp.path().join("shared").join("Lib.fs");
+    write(&lib, lib_src);
+    let lib_uri = Uri::from_file_path(&lib).unwrap();
+    state.docs.insert(lib_uri.clone(), lib_src.to_string());
+
+    let mut found: Vec<String> = run(&mut state, "")
+        .into_iter()
+        .filter(|symbol| symbol.location.uri == lib_uri)
+        .map(|symbol| symbol.name)
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// If borzoi can't analyse a project as a whole, an open file that the project links
+/// from another directory must still be read with that project's `DefineConstants`.
+/// Reading it as a standalone file would list a symbol from the wrong `#if` branch.
+#[test]
+fn open_linked_file_of_an_unanalysable_project_uses_that_projects_defines() {
+    /// Each project's path and the XML inside its `<Project>` element.
+    type Projects = Vec<(String, String)>;
+
+    const LINK: &str = r#"<ItemGroup><Compile Include="../shared/Lib.fs" /></ItemGroup>"#;
+    const FOO: &str = "<PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>";
+    // We can't evaluate this condition, so we don't know whether `FOO` is defined.
+    const MAYBE_FOO: &str = r#"<PropertyGroup><Unread>$([System.String]::Copy('x'))</Unread><DefineConstants Condition="'$(Unread)' == 'x'">FOO</DefineConstants></PropertyGroup>"#;
+    // We can't evaluate this condition, so we don't know which files are compiled.
+    const MAYBE_REMOVED: &str = r#"<ItemGroup><Compile Remove="../shared/Lib.fs" Condition="$([System.String]::IsNullOrEmpty(''))" /></ItemGroup>"#;
+
+    let foo_link = format!("{FOO}{LINK}");
+    let maybe_foo_link = format!("{MAYBE_FOO}{LINK}");
+    let maybe_linked = format!("{FOO}{LINK}{MAYBE_REMOVED}");
+    let app = |xml: &str| vec![("app/App.fsproj".to_string(), xml.to_string())];
+    let with = |mut projects: Projects, path: &str, xml: &str| {
+        projects.push((path.to_string(), xml.to_string()));
+        projects
+    };
+
+    // For each case: the projects, then the symbols expected from a file that reads
+    // `FOO`. A file with no `#if` must always give its symbol.
+    let cases: Vec<(&str, Projects, &[&str])> = vec![
+        ("defines FOO", app(&foo_link), &["always", "withFoo"]),
+        ("doesn't define FOO", app(LINK), &["always", "withoutFoo"]),
+        ("may define FOO", app(&maybe_foo_link), &[]),
+        ("may not compile the file", app(&maybe_linked), &[]),
+        ("doesn't link the file", app(FOO), &["always", "withoutFoo"]),
+        (
+            "two projects that disagree about FOO",
+            with(app(&foo_link), "other/Other.fsproj", LINK),
+            &["always", "withFoo", "withoutFoo"],
+        ),
+        (
+            "one project defines FOO and another may define it",
+            with(app(&foo_link), "other/Other.fsproj", &maybe_foo_link),
+            &["always", "withFoo"],
+        ),
+        (
+            "the file is also compiled by a project beside it",
+            with(
+                app(&foo_link),
+                "shared/Shared.fsproj",
+                r#"<ItemGroup><Compile Include="Lib.fs" /></ItemGroup>"#,
+            ),
+            &["always", "withoutFoo"],
+        ),
+    ];
+    let reads_foo = "let always = 1\n#if FOO\nlet withFoo = 1\n#else\nlet withoutFoo = 1\n#endif\n";
+    for (case, projects, expected) in &cases {
+        let projects: Vec<(&str, &str)> = projects
+            .iter()
+            .map(|(path, xml)| (path.as_str(), xml.as_str()))
+            .collect();
+        assert_eq!(
+            symbols_in_linked_file(&projects, reads_foo),
+            *expected,
+            "{case}"
+        );
+        assert_eq!(
+            symbols_in_linked_file(&projects, "let always = 1\n"),
+            ["always"],
+            "{case}: a file with no `#if`"
+        );
+    }
+}
+
 #[test]
 fn no_open_documents_returns_an_empty_list() {
     // Nothing open → nothing to search. Always `Some(empty)`, never `None`, so

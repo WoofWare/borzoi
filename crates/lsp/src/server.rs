@@ -413,6 +413,19 @@ impl State {
     ) -> Option<Arc<crate::parses::SourceParse>> {
         let file_symbols = self.file_symbols_for_uri(uri);
         let lang = self.lang_version_for_uri(uri);
+        self.parse_buffer_with(uri, text, file_kind, &file_symbols, lang)
+    }
+
+    /// Like [`Self::parse_buffer`], but use the given preprocessor symbols and
+    /// language version.
+    pub fn parse_buffer_with(
+        &mut self,
+        uri: &Uri,
+        text: &Arc<str>,
+        file_kind: borzoi_cst::parser::FileKind,
+        file_symbols: &crate::workspace::FileSymbols,
+        lang: LanguageVersion,
+    ) -> Option<Arc<crate::parses::SourceParse>> {
         let path = uri.to_file_path().ok();
         let source = self.semantic.parses_mut().parse(
             path.as_deref(),

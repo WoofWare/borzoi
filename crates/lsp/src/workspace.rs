@@ -2228,6 +2228,45 @@ impl Workspace {
         }
     }
 
+    /// How should we parse `file` if `project` links to it from another directory?
+    /// Return `None` to use the file's ordinary settings ([`Self::file_symbols`]
+    /// and [`Self::lang_version_for`]).
+    ///
+    /// If we can't tell whether `project` really compiles the file, we can't rely on
+    /// any `#if` symbol. For example, the project may list the file and then remove
+    /// it under a condition we can't evaluate.
+    pub fn linked_file_settings(
+        &mut self,
+        file: &Path,
+        project: &Path,
+    ) -> Option<(FileSymbols, LanguageVersion)> {
+        if let Some(project) = self.linked_owner(file, project) {
+            return Some((
+                self.file_symbols_for_project(&project),
+                self.lang_version_for_project(&project),
+            ));
+        }
+        let may_link = self
+            .project(project)
+            .is_some_and(|parsed| parsed.items_uncertain && project_contains(&parsed.items, file));
+        if !may_link {
+            return None;
+        }
+        if let Some(owner) = self.owning_project(file)
+            && (ProjectId::new(&owner) == ProjectId::new(project)
+                || matches!(self.membership(&owner, file), Membership::Member))
+        {
+            return None;
+        }
+        Some((
+            FileSymbols {
+                symbols: implicit_symbols(false),
+                decided: DecidedSymbols::Only(HashSet::new()),
+            },
+            self.lang_version_for_project(project),
+        ))
+    }
+
     /// The project whose settings govern `file` given that `linking_project`
     /// enumerates it: `Some(linking_project)` exactly when no ancestor project
     /// conclusively owns `file` **and** `linking_project`'s membership verdict
