@@ -2228,6 +2228,57 @@ impl Workspace {
         }
     }
 
+    /// Which settings should we use to parse `file` when we search the symbols of
+    /// `projects`? A project may link to a file from another directory, so there is
+    /// one entry for each project that definitely compiles the file. If there are
+    /// none, use the file's ordinary settings ([`Self::file_symbols`] and
+    /// [`Self::lang_version_for`]).
+    ///
+    /// Suppose we don't know the full list of files that one of `projects` compiles,
+    /// and the file doesn't belong to a project of its own. The project might link to
+    /// the file, so we can't rely on any `#if` symbol. This doesn't apply to a script,
+    /// which is standalone unless we know that a project compiles it.
+    pub fn symbol_search_settings(
+        &mut self,
+        file: &Path,
+        projects: &[PathBuf],
+    ) -> Vec<(FileSymbols, LanguageVersion)> {
+        let mut settings = Vec::new();
+        for project in projects {
+            if let Some(project) = self.linked_owner(file, project) {
+                settings.push((
+                    self.file_symbols_for_project(&project),
+                    self.lang_version_for_project(&project),
+                ));
+            }
+        }
+        if settings.is_empty() {
+            let mut symbols = self.file_symbols(file);
+            if self.might_be_linked(file, projects) {
+                symbols.decided = DecidedSymbols::Only(HashSet::new());
+            }
+            settings.push((symbols, self.lang_version_for(file)));
+        }
+        settings
+    }
+
+    /// Could one of `projects` compile `file`, which none of them definitely
+    /// compiles? If the file is in the directory of a project that might compile it,
+    /// assume that it belongs to that project.
+    fn might_be_linked(&mut self, file: &Path, projects: &[PathBuf]) -> bool {
+        if is_script_path(file) {
+            return false;
+        }
+        if let Some(owner) = self.owning_project(file)
+            && !matches!(self.membership(&owner, file), Membership::NotMember)
+        {
+            return false;
+        }
+        projects
+            .iter()
+            .any(|project| matches!(self.membership(project, file), Membership::Unknown))
+    }
+
     /// The project whose settings govern `file` given that `linking_project`
     /// enumerates it: `Some(linking_project)` exactly when no ancestor project
     /// conclusively owns `file` **and** `linking_project`'s membership verdict
