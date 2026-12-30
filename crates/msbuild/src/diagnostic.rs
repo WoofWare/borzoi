@@ -435,6 +435,17 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// When enabled, the SDK removes `TRACE` before compilation and may
     /// also rewrite other symbols.
     DiagnosticTracingDisabled,
+    /// A target in `file`, which isn't part of the SDK, sets `property`. This is
+    /// either `DefineConstants` or `DisableDiagnosticTracing`, which makes the
+    /// SDK change `DefineConstants`. The evaluator doesn't run targets, so it
+    /// can't tell what the compiler receives.
+    WrittenByTarget {
+        property: &'static str,
+        file: std::path::PathBuf,
+    },
+    /// This file replaces the SDK's `CoreCompile` target, which runs the
+    /// compiler. The replacement can pass the compiler different symbols.
+    CompileReplaced { file: std::path::PathBuf },
 }
 
 /// One reason the package or framework references may differ from the build.

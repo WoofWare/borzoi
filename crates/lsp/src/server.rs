@@ -2590,22 +2590,30 @@ pub(crate) fn grouped_for_uri_linked(
 
 /// The one diagnostic a source file gets when its parse diagnostics are
 /// withheld ([`crate::workspace::DecidedSymbols::decides`]): information at
-/// the file's start, naming the `#if` symbols the parse read that its
-/// project's defines verdict leaves undecided.
+/// the file's start. It names the `#if` symbols that we can't decide, and says
+/// why we can't.
 fn withheld_notice(
     decided: &crate::workspace::DecidedSymbols,
     queried: Option<&std::collections::BTreeSet<String>>,
 ) -> lsp_types::Diagnostic {
-    let reads = match (decided, queried) {
-        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => {
+    let reads = match queried {
+        Some(queried) => {
             let undecided: Vec<&str> = queried
                 .iter()
-                .filter(|name| !names.contains(*name))
+                .filter(|name| !decided.names(name))
                 .map(String::as_str)
                 .collect();
             format!("its `#if` directives read {}", undecided.join(", "))
         }
-        _ => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+        None => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+    };
+    let why = match decided {
+        crate::workspace::DecidedSymbols::AllButAdded { added, .. } => {
+            crate::project_deferral::build_added_phrase(added)
+        }
+        crate::workspace::DecidedSymbols::Every | crate::workspace::DecidedSymbols::Only(_) => {
+            "the project's DefineConstants are not known exactly".to_string()
+        }
     };
     lsp_types::Diagnostic {
         range: lsp_types::Range::default(),
@@ -2613,7 +2621,7 @@ fn withheld_notice(
         source: Some("borzoi".to_string()),
         message: format!(
             "syntax diagnostics withheld: {reads}, which the build may define or not, because \
-             the project's DefineConstants are not known exactly"
+             {why}"
         ),
         ..Default::default()
     }
@@ -5610,9 +5618,16 @@ mod tests {
             }
         }
 
-        /// Whether the served verdict decides every symbol.
-        fn decides_every_symbol(self) -> bool {
-            matches!(self, DefinesState::NoProject | DefinesState::Certain)
+        /// Check whether we know enough to parse a file whose `#if` directives
+        /// read these symbols.
+        fn decides(self, reads: SymbolsRead) -> bool {
+            match reads {
+                SymbolsRead::ImplicitOnly => true,
+                SymbolsRead::FromProject => {
+                    matches!(self, DefinesState::NoProject | DefinesState::Certain)
+                }
+                SymbolsRead::FromSdk => self == DefinesState::NoProject,
+            }
         }
 
         /// Whether `evaluation` is in this state.
@@ -5642,28 +5657,54 @@ mod tests {
         }
     }
 
-    /// A source file's parse diagnostics are published only where its parse
-    /// read no `#if` symbol its project's defines verdict leaves undecided:
-    /// under a verdict that decides every symbol (no project, `Certain`)
-    /// always, and under any other only for a file whose directives read the
-    /// implicit symbols alone. Every file holds a syntax error in active code,
-    /// so a published set is never empty.
+    /// The symbols that a file's `#if` directives read.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SymbolsRead {
+        /// At most `COMPILED`, which is always defined.
+        ImplicitOnly,
+        /// A symbol that only the project could define.
+        FromProject,
+        /// A symbol that the .NET SDK could define during the build.
+        FromSdk,
+    }
+
+    /// We publish a file's syntax errors only if we know every `#if` symbol that
+    /// its directives read. Each file here has a syntax error outside its
+    /// directives, so if we publish anything, there is an error to see.
     #[test]
     fn parse_diagnostics_are_published_only_where_the_verdict_decides_the_parse() {
-        // Every class of what a file's directives read: nothing, only the
-        // implicit `COMPILED`, only the undecided `FOO`, and both.
+        // `COMPILED` is always defined. Only the project could define `FOO`, and
+        // the .NET SDK could define `NET8_0_OR_GREATER`.
         let files = [
-            ("reads nothing", "let a = 1\nlet = \n", true),
+            (
+                "reads nothing",
+                "let a = 1\nlet = \n",
+                SymbolsRead::ImplicitOnly,
+                "",
+            ),
             (
                 "reads only COMPILED",
                 "#if COMPILED\nlet a = 1\n#endif\nlet = \n",
-                true,
+                SymbolsRead::ImplicitOnly,
+                "",
             ),
-            ("reads FOO", "#if FOO\nlet a = 1\n#endif\nlet = \n", false),
+            (
+                "reads FOO",
+                "#if FOO\nlet a = 1\n#endif\nlet = \n",
+                SymbolsRead::FromProject,
+                "FOO",
+            ),
             (
                 "reads COMPILED and FOO",
                 "#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet = \n",
-                false,
+                SymbolsRead::FromProject,
+                "FOO",
+            ),
+            (
+                "reads NET8_0_OR_GREATER",
+                "#if NET8_0_OR_GREATER\nlet a = 1\n#endif\nlet = \n",
+                SymbolsRead::FromSdk,
+                "NET8_0_OR_GREATER",
             ),
         ];
         let mut failures = Vec::new();
@@ -5674,7 +5715,7 @@ mod tests {
             DefinesState::InnerBuildDiscarded,
             DefinesState::Failed,
         ] {
-            for (label, text, only_implicit) in files {
+            for (label, text, reads, undecided) in files {
                 let tmp = TempDir::new().unwrap();
                 let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
                 let project = dir.join("App.fsproj");
@@ -5690,8 +5731,8 @@ mod tests {
                 }
                 let groups = grouped(&Uri::from_file_path(&file).unwrap(), text, &mut ws)
                     .expect("a source file is diagnosed");
-                let expected = state.decides_every_symbol() || only_implicit;
-                if let Err(why) = published_as_expected(&groups, expected, &["FOO"]) {
+                let expected = state.decides(reads);
+                if let Err(why) = published_as_expected(&groups, expected, &[undecided]) {
                     failures.push(format!("{state:?}, a file that {label}: {why}"));
                 }
             }

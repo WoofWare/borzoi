@@ -188,7 +188,11 @@ of a corpus the derivation commits for and every rule each project breaks.
 arguments of real builds, on SDK 10 and SDK 8, over a closed table of projects,
 and pins each outcome in `tests/manifests/fsc_defines_grid.txt`. A `wrong` line
 there is a defect on record (#1250, `docs/sdk-implicit-defines-plan.md`), which
-no change may add to.
+no change may add to. `ParsedProject::build_added_symbols` says which
+other symbols a build may define. It assumes that each compiler input holds what its
+name suggests, so it misses a `Compile` item called `--define:X`. The maintainer
+decided on 2026-12-27 that we document such builds and don't try to handle them. That
+plan lists them under "Builds we don't handle".
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's

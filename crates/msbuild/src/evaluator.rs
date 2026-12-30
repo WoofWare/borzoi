@@ -2457,6 +2457,29 @@ impl<'r> State<'r> {
                 origin: DiagnosticOrigin::Buffer,
             });
         }
+        if rejection.is_none() {
+            use crate::build_added_symbols::first_to_write;
+            let written = ["DefineConstants", "DisableDiagnosticTracing"]
+                .into_iter()
+                .filter_map(|property| {
+                    first_to_write(&foreign_definitions.build_time_properties, property).map(
+                        |file| DefineConstantsUncertaintyCauseKind::WrittenByTarget {
+                            property,
+                            file,
+                        },
+                    )
+                });
+            let replaced = first_to_write(&foreign_definitions.targets, "CoreCompile")
+                .map(|file| DefineConstantsUncertaintyCauseKind::CompileReplaced { file });
+            for kind in written.chain(replaced) {
+                define_constants_uncertain = true;
+                define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                    kind,
+                    span: 0..0,
+                    origin: DiagnosticOrigin::Buffer,
+                });
+            }
+        }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
             let (span, origin) = (rejection.span.clone(), rejection.origin.clone());

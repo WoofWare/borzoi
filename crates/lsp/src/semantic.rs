@@ -2863,6 +2863,10 @@ fn undecided_symbols(
             .filter(|name| !decided.names(name))
             .cloned()
             .collect(),
+        added: match decided {
+            DecidedSymbols::AllButAdded { added, .. } => Some(added.clone()),
+            DecidedSymbols::Every | DecidedSymbols::Only(_) => None,
+        },
     })
 }
 
