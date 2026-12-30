@@ -1,33 +1,19 @@
-//! Parser for `#if` / `#elif` directive expressions.
+//! The conditions in `#if` and `#elif` directives.
 //!
-//! Grammar, per FCS's `src/Compiler/pppars.fsy`:
+//! A name is true when that symbol is defined. Even `true` and `false` are
+//! symbol names. You can combine conditions with `!`, `&&` and `||`, in
+//! decreasing order of precedence, or group them with parentheses.
+//! For example, `A || B && C` means `A || (B && C)`.
 //!
-//! ```text
-//! Expr  ::=  ID                       // identifier (no keywords; `true`/`false` are ordinary idents)
-//!        |   '!' Expr                 // logical not
-//!        |   Expr '&&' Expr           // left-associative
-//!        |   Expr '||' Expr           // left-associative
-//!        |   '(' Expr ')'
-//! ```
-//!
-//! Precedence (tightest → loosest): `!`, `&&`, `||`.
-//!
-//! The token set, per FCS's `src/Compiler/pplex.fsl`: `ID`, `!`, `&&`, `||`,
-//! `(`, `)`, EOF. An `ID` is an F# identifier, read by the lexer's own scan
-//! (`lexer::ident`). Whitespace is space and tab only. A `//` starts a
-//! trailing comment that terminates the token stream. A `(*` anywhere in the
-//! expression is a hard error.
-//!
-//! The caller is expected to have stripped the `#if` / `#elif` prefix
-//! already, matching FCS where that prefix is consumed by the preprocessor
-//! lexer as the synthetic `PRELUDE` token.
+//! Separate tokens with spaces or tabs. A `//` comment ends the expression.
+//! A `(* ... *)` comment is an error.
 
 use std::fmt;
 
 use crate::lexer::ident::leading_ident;
 
-/// A parsed `#if` / `#elif` expression: the steps that evaluate it. There is no tree,
-/// so whatever is done with one takes no more stack for a deeper expression.
+/// A parsed condition. Use [`Self::eval`] to test it against one or more
+/// sets of defined symbols.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Condition {
     steps: Vec<Step>,
@@ -46,17 +32,21 @@ enum Step {
 }
 
 impl Condition {
-    /// Evaluate the expression under a symbol lookup. Mirrors FCS's
-    /// `LexerIfdefEval`: an identifier is true iff `lookup(name)` returns
-    /// true. Case-sensitive (`HashSet<String>` semantics; F# define
-    /// constants are case-sensitive).
+    /// Call `lookup` for each symbol needed to decide the condition.
+    /// F# symbol names are case-sensitive. Evaluation stops as soon as
+    /// the answer is known, so you can record exactly which names mattered.
     ///
-    /// `lookup` is a closure rather than a `HashSet` so callers can plug
-    /// in any source of truth (a set, a Vec, an env-var probe) without
-    /// allocating. Typical use: `condition.eval(|n| symbols.contains(n))`. It
-    /// may record what it is asked (`FnMut`); it is asked about each name in
-    /// evaluation order, the right operand of `&&` and `||` only when the
-    /// left does not decide.
+    /// ```
+    /// use borzoi_cst::directives::parse_if_expr;
+    ///
+    /// let condition = parse_if_expr("DEBUG || TRACE").unwrap();
+    /// let mut queried = Vec::new();
+    /// assert!(condition.eval(|name| {
+    ///     queried.push(name.to_owned());
+    ///     name == "DEBUG"
+    /// }));
+    /// assert_eq!(queried, ["DEBUG"]);
+    /// ```
     pub fn eval(&self, mut lookup: impl FnMut(&str) -> bool) -> bool {
         let mut value = false;
         let mut next = 0;
@@ -81,6 +71,7 @@ pub struct ParseError {
     pub kind: ParseErrorKind,
 }
 
+/// Why a condition could not be parsed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseErrorKind {
     /// Input ended where an identifier, `!`, or `(` was expected.
@@ -258,15 +249,12 @@ enum Pending {
     Open(usize),
 }
 
-/// Parse a single `#if` / `#elif` expression body.
-///
-/// `input` is the expression text only — the `#if` / `#elif` prefix has
-/// already been consumed by the caller.
-///
-/// What is open is on the heap, so an expression of any length is parsed.
+/// Parse the expression after `#if` or `#elif`, omitting the directive
+/// itself. Error offsets count bytes from the start of `input`.
 pub fn parse_if_expr(input: &str) -> Result<Condition, ParseError> {
     let mut tokens = Tokenizer::new(input);
     let mut steps = Vec::new();
+    // Store pending operators here so deep nesting does not grow the call stack.
     let mut pending = Vec::new();
     loop {
         // An operand is due.

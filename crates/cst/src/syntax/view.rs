@@ -1,6 +1,4 @@
-//! Reading a parse through a per-version facade
-//! (`docs/ast-versioning-plan.md` D4): the sealed [`Facade`] trait and
-//! [`Parse::view`](crate::parser::Parse::view)'s error.
+//! Check that a parse and its typed view use compatible F# versions.
 
 use crate::language_version::LanguageVersion;
 use crate::syntax::AstNode;
@@ -8,23 +6,24 @@ use crate::syntax::AstNode;
 /// Keeps [`Facade`] implemented only by the generated facades.
 pub trait Sealed {}
 
-/// A per-version facade's root, `vN::ParsedInput`: what
-/// [`Parse::view`](crate::parser::Parse::view) returns. Implemented by each
-/// generated facade (`syntax::v4_6`, …, `syntax::preview`) and nothing else.
+/// A typed file root for one or more F# versions, such as
+/// `syntax::v8::ParsedInput`. Pass it as the type argument to
+/// [`Parse::view`](crate::parser::Parse::view). Only the generated
+/// file roots implement this trait.
 pub trait Facade: AstNode + Sealed {
-    /// The language versions whose parses this facade reads: its own, and its
-    /// aliases' (a version whose surface equals an earlier one's shares that
-    /// facade's types).
+    /// Language versions this type can read. Versions with identical
+    /// syntax can share the same types.
     const VERSIONS: &'static [LanguageVersion];
 }
 
-/// [`Parse::view`](crate::parser::Parse::view) asked a facade to read a parse
-/// made at a language version it does not serve.
+/// The tree was parsed for an F# version the requested view doesn't
+/// support. Choose a matching view or parse again with a version in
+/// [`Self::facade`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewError {
-    /// The parse's language version.
+    /// The version used to parse this file.
     pub parsed: LanguageVersion,
-    /// The versions the facade serves.
+    /// Versions supported by the requested view.
     pub facade: &'static [LanguageVersion],
 }
 

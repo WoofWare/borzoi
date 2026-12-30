@@ -1,22 +1,14 @@
-//! Post-lex offside rewriter — Rust port of `LexFilter.fs`.
+//! Interpret indentation and token adjacency before parsing F#.
 //!
-//! Reference: `../fsharp/src/Compiler/SyntaxTree/LexFilter.fs`. The port mirrors
-//! FCS's state (a private `Filter` struct with `offside_stack`/`delayed`) and
-//! method names (`hw_token_fetch`, `push_ctxt`, `peek_initial`) so the
-//! cross-reference is mechanical; the rule bodies use Rust pattern matches
-//! rather than F#'s nested-`match` style.
+//! The filter replaces whitespace with information the parser needs.
+//! For example, it inserts [`Virtual::BlockSep`] between aligned
+//! statements and marks the `<` in `f<int>` as opening a type argument
+//! list. Only indentation-sensitive syntax is supported (`#light off`
+//! is unsupported).
 //!
-//! Scope of the port (built feature-by-feature, one differential test per
-//! commit; see `tests/all/lexfilter_diff/`):
-//! - Hard-white mode only (no `#light off` support — this LSP doesn't need it).
-//! - Virtual tokens prefixed `Offside*` in FCS get a flat enum ([`Virtual`]).
-//! - The outer `LexFilter` wrapper's `OBLOCKEND → OBLOCKEND_COMING_SOON…` /
-//!   `RBRACE → RBRACE_COMING_SOON…` swallowing (LexFilter.fs:2828-2839) maps
-//!   the would-be virtual tokens to `FSharpTokenKind.None`, so FCS's public
-//!   token stream omits them. We emit [`Virtual::BlockEnd`] where the
-//!   LexFilter-impl level does, and the diff harness compares it with FCS's
-//!   internal stream (`fcs-dump tokens-lexfilter-internal-batch`), where the
-//!   `OBLOCKEND_IS_HERE` token marks it.
+//! Use [`filter`] to iterate over tokens or [`filter_collect`] to get
+//! indentation diagnostics as well. The result includes internal markers
+//! such as [`Virtual::BlockEnd`] that the public F# lexer omits.
 
 use std::ops::Range;
 
@@ -64,119 +56,60 @@ struct PositionWithColumn {
     col: i32,
 }
 
-/// Virtual tokens the offside rewriter can synthesise. Names mirror FCS's
-/// `FSharpTokenKind.Offside*` variants — same wire-format so the differential
-/// harness can compare without translation.
-///
-/// Only the variants needed by the currently-ported rules are listed. Extend
-/// as the port progresses; the harness panics loudly on an unmapped FCS name.
+/// A token the filter adds or substitutes for a keyword. For example,
+/// both `let` and `use` can become [`Self::Let`]. Check the source text
+/// at the token's range if you need the spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Virtual {
-    /// `OLET` — replaces the `let`/`use` that begins an offside binding.
+    /// A `let` or `use` binding whose extent depends on indentation.
     Let,
-    /// `OBINDER` — replaces the `let!`/`use!` that begins an offside
-    /// computation-expression binding. Same `CtxtLetDecl` machinery as
-    /// [`Virtual::Let`]; only the emitted virtual differs. FCS lexes both
-    /// `let!` and `use!` to one `BINDER` token (lex.fsl:363) and the
-    /// `let!`-vs-`use!` distinction is recovered downstream from the raw
-    /// keyword, exactly as `let`-vs-`use` is. (LexFilter.fs:2166-2170,
-    /// ServiceLexing.fs:1417 → `FSharpTokenKind.OffsideBinder`.)
+    /// A `let!` or `use!` binding in a computation expression.
     Binder,
-    /// `OAND_BANG` — replaces the `and!` that begins an offside applicative
-    /// computation-expression binding. Same `CtxtLetDecl` machinery as
-    /// [`Virtual::Binder`], but a *fresh* binding (its own `OBLOCKSEP` and
-    /// `ODECLEND`), not a let-continuator like plain `and`. FCS surfaces
-    /// `OAND_BANG` as `FSharpTokenKind.None` (ServiceLexing.fs has no
-    /// `OAND_BANG` arm), so its public lexer — and therefore the diff harness
-    /// — drops it; the real stream the parser consumes still carries it.
-    /// (LexFilter.fs:2173-2177.)
+    /// An `and!` binding. Each such binding has its own separators and end marker.
     AndBang,
-    /// `OBLOCKBEGIN` — opens the RHS of `let _ = …`, `then`/`else` branches, etc.
+    /// Start of a block, such as the expression after `let x =` or `then`.
     BlockBegin,
-    /// `OBLOCKEND` — paired with [`Virtual::BlockBegin`]. Emitted internally
-    /// but dropped by FCS's outer wrapper, so the diff harness filters it.
+    /// End of the block opened by [`Self::BlockBegin`].
     BlockEnd,
-    /// `ODECLEND` — closes a top-level declaration.
+    /// End of a top-level declaration.
     DeclEnd,
-    /// `OBLOCKSEP` — separates statements aligned at the same offside column
-    /// in a `CtxtSeqBlock`. (LexFilter.fs:1912)
+    /// Boundary between statements aligned at the same column.
     BlockSep,
-    /// `ODO` — replaces `do` at the head of a for/while/seq-expression
-    /// `do` clause. (LexFilter.fs:2324)
+    /// The `do` introducing a loop body or sequence expression clause.
     Do,
-    /// `ODO_BANG` — replaces `do!` at the head of a computation-expression
-    /// `do!` clause. Same CtxtDo machinery as `do`; only the emitted virtual
-    /// differs. (LexFilter.fs:2324, ServiceLexing.fs:1415)
+    /// The `do!` introducing a computation expression clause.
     DoBang,
-    /// `OTHEN` — replaces `then` in an `if … then …` construct.
-    /// (LexFilter.fs:2477)
+    /// The `then` in `if … then …`.
     Then,
-    /// `OELSE` — replaces `else` in an `if … then … else …` construct.
-    /// (LexFilter.fs:2500)
+    /// The `else` in `if … then … else …`.
     Else,
-    /// `OFUN` — replaces `fun` at the head of a lambda expression.
-    /// (LexFilter.fs:2532)
+    /// The `fun` at the start of a lambda.
     Fun,
-    /// `OFUNCTION` — replaces `function` at the head of a `function | … -> …`
-    /// expression. (LexFilter.fs:2475)
+    /// The `function` introducing a set of pattern matching clauses.
     Function,
-    /// `OLAZY` — replaces `lazy` when its operand is offside (on a later line)
-    /// or a control-flow keyword, in which case a `CtxtSeqBlock` is also pushed
-    /// so the whole operand block is the argument. The same-line, non-control
-    /// case keeps the raw `TokenKind::Lazy`. (LexFilter.fs:2232-2237,
-    /// ServiceLexing.fs → `FSharpTokenKind.OffsideLazy`.)
+    /// A `lazy` whose argument starts on a later line or begins with
+    /// a control flow keyword. The argument extends over the whole block.
     Lazy,
-    /// `OASSERT` — replaces `assert` under the same `isControlFlowOrNotSameLine`
-    /// condition as [`Virtual::Lazy`]; only the emitted virtual differs.
-    /// (LexFilter.fs:2232-2237.)
+    /// An `assert` whose argument follows the same layout as [`Self::Lazy`].
     Assert,
-    /// `OEND` — closes a `CtxtFun`, `CtxtMatchClauses`, or `CtxtWithAsLet`
-    /// scope. (LexFilter.fs:1525-1528)
+    /// End of a lambda, a set of match clauses or bindings introduced by `with`.
     End,
-    /// `OWITH` — replaces `with` at the head of a `match … with …` (or
-    /// `try … with …`) construct. (LexFilter.fs:2355, ServiceLexing.fs:1412)
+    /// The `with` in `match … with …` or `try … with …`.
     With,
-    /// `JOIN_IN` — replaces the `in` keyword when it sits in a query
-    /// computation-expression context (`query { … join x in xs … }`), so the
-    /// parser sees the join-in infix operator (`declExpr JOIN_IN declExpr`,
-    /// `pars.fsy:4669` → `SynExpr.JoinIn`) rather than an ordinary `let … in`
-    /// / `for … in` keyword. FCS detects the context purely from the offside
-    /// stack — an `in` whose head is `CtxtVanilla` over a brace `CtxtParen`
-    /// (skipping intervening seq-block/`do`/`for` contexts), `detectJoinInCtxt`
-    /// (LexFilter.fs:747) — so the rewrite is tied to the enclosing `{ … }`,
-    /// **not** to the `join`/`on` words (even `query { a in b }` is a
-    /// `JoinIn`). Like [`Virtual::With`] this is a *backed-by-raw* relabel: the
-    /// raw `TokenKind::In` stays in the stream at the same span, so the parser
-    /// emits an `IN_TOK` for it. Surfaces as `FSharpTokenKind.JoinIn`
-    /// (ServiceLexing.fs:1508), so the lexfilter diff names it `"JoinIn"`.
-    /// (LexFilter.fs:1674.)
+    /// The `in` in a query such as `query { … join x in xs … }`.
+    /// The surrounding braces and layout determine this interpretation,
+    /// so even `query { a in b }` contains [`Self::JoinIn`].
     JoinIn,
-    /// `OINTERFACE_MEMBER` — replaces the `interface` keyword at the head
-    /// of a member-style interface implementation (`interface I with …`
-    /// inside a type body or augmentation). Pushes `CtxtInterfaceHead`.
-    /// (LexFilter.fs:2569-2570, ServiceLexing.fs:1402)
+    /// The `interface` in a member declaration such as `interface I with …`.
     InterfaceMember,
-    /// `ORIGHT_BLOCK_END` — closes a `SeqBlock(AddOneSidedBlockEnd)`, e.g.
-    /// the body of a `->` arrow. Unlike `OBLOCKEND`, this token is *not*
-    /// swallowed by FCS's outer wrapper and reaches the parser.
-    /// (LexFilter.fs:1539)
+    /// End of a block with no corresponding begin marker, such as the body after `->`.
     RightBlockEnd,
-    /// `HIGH_PRECEDENCE_TYAPP` — inserted by `peek_adjacent_typars` between
-    /// an identifier (or `delegate`/numeric literal) and an immediately-
-    /// following `<` that opens a generic type application (`f<int>`,
-    /// `list<string>`). Tells the parser to bind the type-arg list at higher
-    /// precedence than ordinary function application. (LexFilter.fs:2664)
+    /// An adjacent type argument list binds before ordinary function
+    /// application, as in `f<int>`.
     HighPrecedenceTyApp,
-    /// `HIGH_PRECEDENCE_PAREN_APP` — inserted between the closing `>` of a
-    /// generic type application and an adjacent `(`, so `f<int>(x)` parses
-    /// as one call rather than `(f<int>)(x)`. Also inserted between an
-    /// identifier (or other application head) and an adjacent `(` —
-    /// `f(x)` — by `insert_high_precedence_app`. (LexFilter.fs:1113-1119,
-    /// 2625-2637, 2655)
+    /// A call with no space before `(`, such as `f(x)` or `f<int>(x)`.
     HighPrecedenceParenApp,
-    /// `HIGH_PRECEDENCE_BRACK_APP` — inserted between an identifier and an
-    /// adjacent `[` so `f[i]` parses as one indexer call rather than `f`
-    /// followed by a list literal. (LexFilter.fs:2625-2637, 2650)
+    /// An adjacent `[` makes `f[i]` an indexer access.
     HighPrecedenceBrackApp,
 }
 
@@ -513,9 +446,8 @@ impl Context {
     }
 }
 
-/// Which `TokenLExprParen` token opened a `Context::Paren`. Mirrors the
-/// `parenTokensBalance` pairs in LexFilter.fs:408-426 for the subset we
-/// currently track.
+/// Which opening delimiter or keyword a closing token must match.
+/// For example, `end` can close `begin`, `class` or `sig`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opener {
     Paren,    // `(`    closes with `)`   (RPAREN — swallowed by outer wrapper)
@@ -768,19 +700,21 @@ enum Step {
     Emit(TokenTup),
 }
 
-/// One element of the filtered stream: the (possibly-[`Virtual`]) token — or a
-/// lexer error passed through from the input — together with its byte span.
+/// A filtered token or lexer error paired with its byte range.
 pub type FilteredItem<'a> = (Result<FilteredToken<'a>, LexError>, Span);
 
-/// Apply the offside-rule filter to an active-code token stream. Trivia
-/// (whitespace, newlines, comments) is consumed internally for position
-/// tracking and does not appear in the output.
+/// Interpret the layout of active code using the default F# version.
+/// Pass the original `source` and a sequence of tokens whose ranges
+/// refer to it. Gaps are allowed. For example, a skipped `#if` branch
+/// still counts towards line numbers.
 ///
-/// `source` is the original text the token spans index into. The tokens need
-/// not cover it: a gap between two (a directive line, or inactive code a
-/// preprocessor removed) is code the filter skips, though it still counts the
-/// gap's line breaks. A caller holding a [`RawTokens`] table calls
-/// [`filter_collect`] directly.
+/// Whitespace, line breaks and comments do not appear in the output.
+/// Use [`filter_collect`] if you need diagnostics or have a [`RawTokens`]
+/// table already.
+///
+/// # Panics
+///
+/// The input must meet the requirements of [`RawTokens::from_active`].
 pub fn filter<'a, I>(source: &'a str, tokens: I) -> impl Iterator<Item = FilteredItem<'a>>
 where
     I: Iterator<Item = (Result<Token<'a>, LexError>, Span)>,
@@ -798,19 +732,9 @@ where
         .into_items()
 }
 
-/// Run the offside filter over the active code of `tokens` to completion,
-/// returning the full token stream, the offside/indentation diagnostics
-/// ([`OffsideDiagnostic`], all FS0058) it accumulated, **and** whether the
-/// stream's shape depends on the language version
-/// ([`FilterRun::shape_depends_on_language_version`]). The streaming
-/// [`filter`] cannot return these, so the parser — which needs them — uses
-/// this. `lang` resolves the severity/presence gates
-/// ([`LanguageFeature::StrictIndentation`],
-/// [`LanguageFeature::ErrorOnInvalidDeclsInTypeDefinitions`]).
-///
-/// The filter reads the table by index: it skips trivia, directive lines and
-/// inactive code by kind, and reads a token's text from the source only for
-/// the rules that inspect it.
+/// Apply the indentation rules for `lang` to the active code in `tokens`.
+/// Returns the tokens the parser will read, any indentation diagnostics,
+/// and information about which decisions depend on the language version.
 pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> FilterRun<'src> {
     let lines = LineStarts::new(tokens.source());
     let mut f = Filter::new(tokens, &lines, lang);
@@ -828,16 +752,14 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
     }
 }
 
-/// [`filter_collect`], and each `)`, `}`, `type` and `module` the filter
-/// dropped from the stream, in the order it dropped them. FCS's parser reads
-/// six `*_COMING_SOON` copies and an `*_IS_HERE` in each one's place
-/// (LexFilter.fs's outer `GetToken` for `)` and `}`, and
-/// `insertComingSoonTokens` for `type` and `module`). The parser does not
-/// read them, so only this records them.
+/// Like [`filter_collect`], also recording where the filter dropped `)`,
+/// `}`, `type` and `module`. Use this to compare the output with the F#
+/// parser, which reads six `*_COMING_SOON` tokens and one `*_IS_HERE`
+/// token in place of each dropped token.
 ///
 /// # Panics
 ///
-/// If `tokens` gives one of those tokens an empty span, as no lexer does.
+/// Panics if a dropped token has an empty range.
 pub fn filter_collect_swallowed<'src>(
     tokens: &RawTokens<'src>,
     lang: LanguageVersion,
@@ -880,10 +802,9 @@ struct SwallowLog {
     steps: usize,
 }
 
-/// Run the offside filter over the active code of `tokens` to completion and
-/// return every context it pushed, in push order (see [`ContextPush`]). A
-/// diagnostic view of the filter's layout decisions, for callers that must
-/// know where the filter, rather than a parser, put a block's offside line.
+/// Trace where the filter starts each layout context, in order.
+/// For example, use this to find which column sets the indentation
+/// for declarations inside a module.
 pub fn context_pushes(tokens: &RawTokens<'_>, lang: LanguageVersion) -> Vec<ContextPush> {
     let lines = LineStarts::new(tokens.source());
     let mut f = Filter::new(tokens, &lines, lang);
@@ -892,15 +813,15 @@ pub fn context_pushes(tokens: &RawTokens<'_>, lang: LanguageVersion) -> Vec<Cont
     f.pushes.expect("set above")
 }
 
-/// One context the filter pushed: what it was, the byte offset of its anchor
-/// (FCS's `Context.StartPos`), and how many contexts were beneath it.
-///
-/// A context the filter pops and re-pushes in place (a `SeqBlock` flipping
-/// between its first and later elements) appears once per push.
+/// One entry in [`context_pushes`]. A block can appear more than once
+/// if the filter removes it and adds it back when it reaches the next
+/// statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextPush {
     pub kind: PushedContext,
+    /// Byte offset that sets the indentation for this context.
     pub anchor: usize,
+    /// How many contexts were already open.
     pub depth: usize,
 }
 
@@ -937,54 +858,31 @@ impl PushedContext {
     }
 }
 
-/// A completed [`filter_collect`] run: the filtered stream plus the run's
-/// side outputs.
+/// The tokens and diagnostics produced by [`filter_collect`].
 pub struct FilterRun<'a> {
     /// The filtered token stream, in emission order.
     pub tokens: FilteredTokens<'a>,
     /// The offside / indentation diagnostics (FS0058 family) accumulated
     /// during the run.
     pub diagnostics: Vec<OffsideDiagnostic>,
-    /// Each language-version gate the run reached below its feature's
-    /// version, with the range FCS reports it at:
-    /// [`LanguageFeature::BetterAnonymousRecordParsing`]'s splits of `>|}`
-    /// and `@>|}`, which the filter makes at every version. The parser
-    /// reports each as the feature's FS3350.
+    /// Features used below their minimum language version, with the
+    /// source ranges to underline for FS3350. For example, the filter
+    /// splits `>|}` and `@>|}` even when the version predates
+    /// [`LanguageFeature::BetterAnonymousRecordParsing`].
     pub gates: Vec<(LanguageFeature, Span)>,
-    /// Whether this run reached a decision point whose outcome differs
-    /// across language versions. There are three kinds:
+    /// Whether the language version could change how this token table
+    /// is filtered. If `false`, all versions produce the same filtered
+    /// tokens for this table. A different language version can also
+    /// change the input tokens, so check
+    /// [`crate::parser::Parse::shape_depends_on_language_version`] for
+    /// the whole parse.
     ///
-    ///  * the strict-indentation gate (F# 8,
-    ///    [`LanguageFeature::StrictIndentation`]): a version-gated
-    ///    context push whose anchor is offside is *aborted* at F# 8+ but
-    ///    *kept* (with a warning) below, so everything after nests
-    ///    differently;
-    ///  * the `relaxWhitespace2OffsideRule` grace (F# 6,
-    ///    [`LanguageFeature::RelaxWhitespace2`]): a dedented closer
-    ///    at exactly an enclosing context's column pops it below 6.0 and
-    ///    leaves it open from 6.0 (`Filter::is_offside_of`);
-    ///  * the `CtxtMatch` popped together with its `CtxtMatchClauses` from
-    ///    F# 6 (`Filter::pop_ctxt`), when the next token would not have
-    ///    removed it anyway (`Filter::resolve_match_ghost`).
-    ///
-    /// `false` **proves** the filtered stream of this token table is identical
-    /// under every [`LanguageVersion`]: two hypothetical runs under different
-    /// versions produce identical streams up to their first divergence point,
-    /// that point is reached in the same state by both, and it is by
-    /// construction one of the decisions above — exactly where this flag is
-    /// set. The table itself depends on the version only through a `$$"""`
-    /// opener, which [`crate::parser::Parse::shape_depends_on_language_version`]
-    /// adds, so consumers that don't know the project's real language version
-    /// (an untrusted `<LangVersion>` provenance) can trust a parse that flag
-    /// leaves `false` outright.
-    ///
-    /// `true` is a sound **over**-approximation: the differing stack
-    /// operations can reconverge to the identical stream (an EOF-anchored
-    /// push's abort is largely absorbed by the EOF force-closure cascade —
-    /// `module M =` at end of file, a common mid-edit state). A consumer for
-    /// which a false positive is costly should verify by comparing parses at
-    /// [`LanguageVersion::SHAPE_REPRESENTATIVES`] (the gates above are the
-    /// only shape inputs, so one version per band decides) before acting.
+    /// A `true` result means the filter encountered a version-dependent
+    /// decision about strict indentation, a closing delimiter or the
+    /// end of a match. The results can still agree. For example, a
+    /// block left open at the end of a file may close there anyway.
+    /// Compare [`LanguageVersion::SHAPE_REPRESENTATIVES`] if you need
+    /// to know for sure.
     pub shape_depends_on_language_version: bool,
 }
 
@@ -1015,25 +913,18 @@ pub struct Swallowed {
     pub filtered_index: usize,
 }
 
-/// Severity of a lex-filter offside/indentation diagnostic. FCS reports every
-/// one of these as **FS0058** (they funnel through its `IndentationProblem`),
-/// but with either warning or (recoverable) error severity depending on the
-/// specific problem and the language version — see [`OffsideDiagnostic`].
+/// Whether F# reports an indentation problem as a warning or an error.
+/// The choice depends on the problem and the language version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OffsideSeverity {
     Warning,
     Error,
 }
 
-/// An offside / indentation problem the lex-filter detected — FCS's FS0058
-/// family (the general "token is offside of context started earlier", the
-/// nested-declaration-in-type checks, `in`-misindentation, and pattern-match
-/// `|`-misalignment). Carries the final human-facing `message`, the byte `span`
-/// FCS would report the squiggle at, and the resolved `severity`. The parser
-/// merges these into [`crate::parser::Parse`]'s `errors` / `warnings`.
-///
-/// Emission is added by later stages of `docs/offside-diagnostics-plan.md`; the
-/// accumulator exists (and is always empty) as of the infrastructure stage.
+/// An FS0058 indentation diagnostic. For example, the `|` tokens in a
+/// match may be misaligned. Use `span` to underline the affected bytes.
+/// [`crate::parser::Parse`] includes these diagnostics among its errors
+/// and warnings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffsideDiagnostic {
     pub message: String,
@@ -1155,11 +1046,12 @@ struct Filter<'a> {
     /// but FCS's lexer reads within the same lexeme: the `}` of `>|}`, which
     /// FCS lexes as one token. Pulling it leaves [`Self::lexbuf_range`] alone.
     lexeme_continues_at: Option<usize>,
-    /// Set when this run reaches a decision whose outcome turns on the
-    /// language version: a [`PushStrictness::VersionGated`] context push whose
-    /// anchor is offside, or a `relaxWhitespace2` pop that matters. See
-    /// [`FilterRun::shape_depends_on_language_version`] for the full
-    /// soundness argument (`false` proves version-independence).
+    // Two runs over the same table agree until the first version-sensitive
+    // decision. At that point both runs have the same state, so either can
+    // detect the difference and set the flag. Every decision that can change
+    // the stream must do this, even if the runs could later agree again.
+    // This covers strict indentation when pushing a context, the F# 6 rule
+    // for closing delimiters and how match clauses close their match.
     shape_depends_on_language_version: bool,
     /// The `CtxtMatch` that the two sides of the F# 6.0 boundary disagree
     /// about, from the moment its `CtxtMatchClauses` is popped until the next
@@ -2160,12 +2052,8 @@ impl<'a> Filter<'a> {
                             .is_ok()
                 };
                 if !correct_from_f8 {
-                    // This push is kept below F# 8 and aborted at F# 8+, so
-                    // everything downstream nests differently: the stream's
-                    // shape now provably depends on the language version.
-                    // Recorded here — the single point where two hypothetical
-                    // version runs first diverge — so an unset flag proves
-                    // version-invariance (see [`FilterRun`]).
+                    // Keeping this context below F# 8 and rejecting it from
+                    // F# 8 onwards can change the nesting of later tokens.
                     self.shape_depends_on_language_version = true;
                 }
                 self.strict_indentation_is_error

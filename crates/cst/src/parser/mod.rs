@@ -1,41 +1,25 @@
-//! Hand-written recursive-descent parser over the [`FilteredToken`] stream.
+//! Parse an F# implementation or signature file.
 //!
-//! Per `docs/parser-plan.md`, the parser writes the syntax table through
-//! [`crate::syntax`]'s builder (wrapped to track the tree's height) and
-//! exposes a typed AST in [`crate::syntax`]. Phase 2 grows the Phase 1 scaffold (empty file + lone int literal) one literal
-//! form at a time; see the table in `docs/parser-plan.md` for the running
-//! list of supported `SynConst` variants.
+//! | Source | No symbols defined | With symbols for `#if` |
+//! | --- | --- | --- |
+//! | `.fs` | [`parse`] | [`parse_with_symbols`] |
+//! | `.fsi` | [`parse_sig`] | [`parse_sig_with_symbols`] |
 //!
-//! This module owns the public entry points ([`parse`], [`parse_with_symbols`]),
-//! the [`Parse`] result type, and the `Parser` state struct. The productions
-//! themselves are a single `impl Parser` spread across thematic submodules
-//! (each declares its own `impl<'src> Parser<'src>` block over the same struct):
-//! `cursor` (token-stream/emission primitives), `decls` (module/`open`/`let`
-//! structure), `pat` (patterns), `strings` (interpolated strings), `types`
-//! (types), and the expression grammar — `expr` (entry/Pratt core +
-//! predicates) plus its facets `expr_control` (`if`/`match`/`fun`/`function`),
-//! `expr_op` (prefix/infix operators), `expr_app` (application), and
-//! `expr_atom` (atomic forms). Methods are `pub(super)` so
-//! the productions can call across submodules while staying private to the
-//! crate. Numeric-literal and token classification helpers live in `numeric`
-//! and `classify`.
+//! These functions all use preview syntax. Use [`parse_with_options`] to
+//! select the project's language version.
 //!
-//! Full-fidelity strategy (plan D7): LexFilter drops trivia and inserts
-//! zero-or-more `Virtual` tokens — but the tree must satisfy
-//! `text(tree) == source` for LSP range fidelity. We therefore walk the
-//! *raw* lexer stream in lockstep with the filtered stream:
+//! A [`Parse`] includes the source text even when the parser encounters
+//! errors. For example, you can still show a user the line they were
+//! editing when a declaration was incomplete.
 //!
-//! * Trivia raw tokens (whitespace, newlines, comments) are emitted at their
-//!   source byte range with their natural kind.
-//! * Non-trivia raw tokens are aligned with the corresponding filtered Raw
-//!   token (same span) and emitted with the kind chosen by the production
-//!   that consumed the filtered token. Raw tokens swallowed by LexFilter
-//!   (not surfaced as filtered tokens at all) fall through to ERROR — they
-//!   stay in the tree, just unparsed.
-//! * Virtual filtered tokens get the *same source span* as the real token
-//!   they were inserted at (see `Filter::insert_token`), so we must NOT
-//!   read source bytes from that span — instead we emit a zero-width token
-//!   so the lossless invariant holds.
+//! ```
+//! use borzoi_cst::parser::parse;
+//!
+//! let source = "let answer =";
+//! let parsed = parse(source);
+//! assert!(!parsed.errors.is_empty());
+//! assert_eq!(parsed.root.text(), source);
+//! ```
 
 use std::collections::HashSet;
 use std::ops::{Range, RangeInclusive};
@@ -60,20 +44,8 @@ use filtered_cursor::FilteredCursor;
 const DELEGATE_AUGMENTATION_ERROR: &str =
     "Augmentations are not permitted on delegate type moduleDefns";
 
-/// Phase 10.14: every `SynTypeDefnSigRepr` body form is now modelled — the
-/// `SynTypeDefnSimpleRepr` reprs (abbreviation `type T = <ty>`, slice 1;
-/// opaque/bodyless `type T`, slice 2a; record / union / enum, slice 2b), an
-/// object-model body of `member`/`abstract`/`static member` / `val`-field /
-/// `inherit` / `interface` signatures (slices 3a/3b), an explicit-kind body
-/// (`class`/`struct`/`interface … end`, slice 3c), a bodyless `with`-augmentation
-/// `type T with member …` (slice 4, outer-slot member sigs), a trailing
-/// `with`/bare-member sig on a structural repr (`type R = {…} with member …`,
-/// slice 6, also outer-slot), a `delegate of …` body (slice 7,
-/// [`SyntaxKind::DELEGATE_REPR`]), and attributed member sigs (slice 8). This
-/// diagnostic now fires only for a residual *member-sig kind* the member-block
-/// loop does not model (an attributed `inherit`/`interface`, or a malformed body),
-/// which is skipped so a nested spec is not leaked as a top-level decl. Shared by
-/// the signature ([`decls_sig`]) and recovery ([`decls_recover`]) productions.
+/// Report a member specification we can't parse, such as an attributed
+/// `inherit`. Skip its body so nested declarations don't end up at file scope.
 const TYPE_SIG_UNSUPPORTED_BODY_ERROR: &str = "this signature type-definition body form is not yet supported (later \
      phase-10.14 slice)";
 
@@ -193,104 +165,65 @@ use numeric::{
 use pat::PatCtx;
 use tree_builder::TreeBuilder;
 
-/// Outcome of a parse. Holds the tree plus diagnostics partitioned by
-/// severity; the tree is always present (errors become [`SyntaxKind::ERROR`]
-/// tokens) so consumers don't need to plumb a [`Result`] through.
+/// The syntax tree and diagnostics for one file.
 ///
-/// `errors` and `warnings` mirror FCS's two parse-time severities (an `errors`
-/// entry corresponds to FCS's `ParseHadErrors`; `warnings` are diagnostics FCS
-/// emits via `warning(...)` that leave `hadErrors` false). They are kept as
-/// separate vectors rather than a severity field on [`ParseDiagnostic`] so the
-/// `errors.is_empty()` error-parity checks in the differential test harness
-/// read FCS's `ParseHadErrors` directly.
-///
-/// Each diagnostic carries a [`DiagnosticClass`]. The
-/// [`Legality`](DiagnosticClass::Legality) ones are the language-version gates
-/// that never move the tree: each is a feature error FCS reports at
-/// [`Parse::lang`] over the tree it builds at every version. The rest, the
-/// [`Recovery`](DiagnosticClass::Recovery) diagnostics, are held to FCS's
-/// parse at that version like any other diagnostic, and
-/// [`Parse::recovery_errors`] reads them alone.
-///
-/// Not yet honoured: `#nowarn` / `#warnon` suppression. FCS drops a warning
-/// whose number is disabled at its position; `warnings` here are unfiltered, so
-/// a consumer would surface a warning the user silenced. The directive layer
-/// already parses these directives (`directives`' `Directive::NoWarn` /
-/// `WarnOn`); wiring scoped suppression through to `warnings` is a follow-up.
+/// You can always inspect the tree, including any text the parser skipped.
+/// Check [`Self::errors`] to see whether the parser accepted the file.
+/// Use [`Self::recovery_errors`] if you only need to know whether the
+/// parser may have changed the structure to recover from an error.
 #[derive(Debug, Clone)]
 pub struct Parse {
     /// Breach span, if any, for each attempt at this parse.
     #[cfg(test)]
     depth_attempts: Vec<Option<Range<usize>>>,
+    /// The whole file. Its text reproduces the input, including comments,
+    /// directives and the inactive branches of `#if`.
     pub root: SyntaxNode,
+    /// Errors in source order, including syntax that needs a newer version of F#.
     pub errors: Vec<ParseDiagnostic>,
+    /// Warnings in source order. The parser checks `#nowarn` and `#warnon`
+    /// but doesn't apply them to this list.
     pub warnings: Vec<ParseDiagnostic>,
-    /// The language version this tree was parsed against. The convenience
-    /// entry points ([`parse`], [`parse_with_symbols`], …) default to
-    /// [`LanguageVersion::Preview`] — every implemented feature on, i.e. the
-    /// parser's historical "no version gating" behaviour — so existing callers
-    /// are unaffected. [`parse_with_options`] threads a chosen version through.
-    /// It drives the language-version gates (`docs/ast-versioning-plan.md`,
-    /// the feature table), most of them diagnostics only, and the lexer's
-    /// reading of a `$$"""` opener and the lex-filter's strict-indentation
-    /// push decision and `relaxWhitespace2` pops — which **can** change the
-    /// tree shape across the F# 8 and F# 6 boundaries;
-    /// [`Parse::shape_depends_on_language_version`] reports whether it
-    /// actually did for this source.
+    /// The version used for this parse. The default for [`parse`] is
+    /// [`LanguageVersion::Preview`].
     pub lang: LanguageVersion,
-    /// Whether this parse's tree shape depends on [`Parse::lang`]: the source
-    /// holds a `$$"""` string, which the lexer reads differently below F# 8,
-    /// or the lex-filter reached a decision point whose outcome differs across
-    /// language versions (an offside version-gated context push — aborted at
-    /// F# 8+, kept with a warning below — or a `relaxWhitespace2` pop that
-    /// matters, F# 6).
-    /// `false` **proves** the tree is identical under every
-    /// [`LanguageVersion`] (see
-    /// `crate::lexfilter::FilterRun::shape_depends_on_language_version` for
-    /// the argument and for `true`'s over-approximation caveat — verify
-    /// against parses at [`LanguageVersion::SHAPE_REPRESENTATIVES`] before
-    /// paying a real cost for `true`), so a consumer that cannot pin the
-    /// project's real language version may still trust an unflagged parse;
-    /// diagnostics can still differ by version (FS0058 severity, `#elif`
-    /// legality) — only the *shape* guarantee is claimed.
+    /// If false, the same source and symbols give the same tree at every
+    /// language version. Diagnostics may still differ.
+    ///
+    /// If true, the tree *might* change with the version. For example, F# 8
+    /// introduced a new way to read interpolated strings starting with `$$"""`.
+    /// Compare parses at [`LanguageVersion::SHAPE_REPRESENTATIVES`] to find
+    /// out whether the difference affects this file.
     pub shape_depends_on_language_version: bool,
-    /// What the preprocessor reported during the lex this parse made: every
-    /// error in stream order, and the active-branch `#line` directives.
-    /// The same as [`crate::directives::preprocess`] of the source under the
-    /// parse's symbols, so a consumer that reports lexer errors beside the
-    /// parse's (the LSP's diagnostics) need not lex again. A function of the
-    /// source and the symbols alone, never of [`Parse::lang`].
+    /// Preprocessor errors, active `#line` directives and symbols used to
+    /// choose branches. These come from the same run that produced the tree.
+    /// See [`crate::directives::preprocess_at`] if you only need this information.
     pub preprocessor: Preprocessed,
 }
 
 impl Parse {
-    /// The [`DiagnosticClass::Recovery`] entries of [`Parse::errors`]: every
-    /// error but the legality gates, which leave the tree as FCS builds it.
+    /// Errors that can affect the structure of the tree or other diagnostics.
+    /// This excludes [`DiagnosticClass::Legality`] errors.
     pub fn recovery_errors(&self) -> impl Iterator<Item = &ParseDiagnostic> {
         self.errors.iter().filter(|e| e.is_recovery())
     }
 
-    /// The [`DiagnosticClass::Recovery`] entries of [`Parse::warnings`].
+    /// Warnings classified as [`DiagnosticClass::Recovery`].
     pub fn recovery_warnings(&self) -> impl Iterator<Item = &ParseDiagnostic> {
         self.warnings.iter().filter(|e| e.is_recovery())
     }
 
-    /// The tree read through the per-version facade `V`
-    /// (`docs/ast-versioning-plan.md` D4): `V`'s root over [`Parse::root`],
-    /// e.g. `parse.view::<syntax::v8::ParsedInput>()`.
+    /// Read the tree using the typed API for a particular F# version.
     ///
-    /// It is an error, not a panic or a silent projection, to read a parse
-    /// through a facade that does not serve [`Parse::lang`] (`lang ∉
-    /// V::VERSIONS`): the facade's exhaustiveness is a claim about its own
-    /// version's syntax, and a tree parsed at another version can hold a
-    /// construct the facade has no variant for without any diagnostic saying
-    /// so. Parse at a version the facade serves instead.
+    /// For example, enable the `v8` Cargo feature and parse with
+    /// `LanguageVersion::V8_0` before calling `view::<syntax::v8::ParsedInput>()`.
+    /// See [`crate::syntax`] for a complete example.
     ///
-    /// Under a facade that serves `lang`, a node outside its surface reads as
-    /// an absent child (its cast is `None`), and an entry of [`Parse::errors`]
-    /// whose [`gate`](field@ParseDiagnostic::gate) is the feature that
-    /// introduced the node's kind lies over it. So a parse with no gate
-    /// diagnostic reads totally.
+    /// Returns [`ViewError`](crate::syntax::ViewError) if `V` doesn't support
+    /// [`Self::lang`]. Even with the right version, a file can use a newer
+    /// construct. That child will be missing from the typed view. Check
+    /// [`Self::errors`] for its feature diagnostic and use [`Self::root`] to
+    /// inspect the original syntax.
     pub fn view<V: crate::syntax::Facade>(&self) -> Result<V, crate::syntax::ViewError> {
         if !V::VERSIONS.contains(&self.lang) {
             return Err(crate::syntax::ViewError {
@@ -303,9 +236,8 @@ impl Parse {
     }
 }
 
-/// The message of FCS's FS0597, reported on an application argument that
-/// ends in an adjacent application (`g f(x)`). It is a parse error that keeps
-/// the tree.
+/// The F# compiler's FS0597 message. For example, `g f(x)` needs
+/// parentheses around `f(x)` to pass the result of the call to `g`.
 pub const SUCCESSIVE_ARGS_MESSAGE: &str = "Successive arguments should be separated by spaces or tupled, and arguments involving function or method applications should be parenthesized";
 
 /// FCS's `atomicExpr` flag (the `bool` each `atomicExpr` production pairs
@@ -345,25 +277,19 @@ impl ParseError {
     }
 }
 
-/// A diagnostic a parse reports: an entry of [`Parse::errors`] or
-/// [`Parse::warnings`]. `span` is a byte range into the input source.
+/// One entry in [`Parse::errors`] or [`Parse::warnings`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseDiagnostic {
+    /// The message to show at [`Self::span`].
     pub message: String,
+    /// A half-open byte range in the original UTF-8 source.
     pub span: Range<usize>,
-    /// What the diagnostic says about the tree it sits on.
+    /// Whether this problem can affect the tree or other diagnostics.
     pub class: DiagnosticClass,
-    /// The feature, when this is a language-version gate: the parse's
-    /// version is below `feature`'s, and the diagnostic sits over a construct
-    /// that feature introduced (or, for a gate FCS reports elsewhere, the
-    /// range its check is given). Set by the gate constructor whatever
-    /// the class, so a [`DiagnosticClass::Recovery`] gate (one whose feature
-    /// FCS handles by reshaping) names its feature too. `None` for every other
-    /// diagnostic, including the offside diagnostics a version moves, which
-    /// sit over no construct of a feature.
-    ///
-    /// `class` is [`DiagnosticClass::of_gate`] of it, so a `Legality { feature
-    /// }` diagnostic always has `gate == Some(feature)`.
+    /// The feature that requires a newer language version, if this
+    /// diagnostic reports such a requirement. Both classes of diagnostic
+    /// can name a feature. An indentation error can change severity with
+    /// the language version without naming a feature.
     pub gate: Option<LanguageFeature>,
 }
 
@@ -379,45 +305,29 @@ impl ParseDiagnostic {
         }
     }
 
-    /// Whether this is a [`DiagnosticClass::Recovery`] diagnostic.
+    /// Does this diagnostic belong to [`DiagnosticClass::Recovery`]?
     pub fn is_recovery(&self) -> bool {
         self.class == DiagnosticClass::Recovery
     }
 }
 
-/// What a parse diagnostic says about the tree it sits on
-/// (`docs/ast-versioning-plan.md`, D9).
-///
-/// The split lets a consumer tell "this is the tree FCS builds, but the pinned
-/// language version forbids a construct in it" from "this tree is a
-/// recovery". [`Parse::errors`] less its `Legality` entries is what FCS's
-/// parse reports at the same version, and no `Legality` diagnostic moves the
-/// tree, so a reading that asks only whether the tree can be trusted reads the
-/// [`Recovery`](Self::Recovery) diagnostics alone ([`Parse::recovery_errors`]),
-/// and a version guess on the wrong side of a `Legality` gate cannot change
-/// its answer.
+/// Distinguish a restriction on otherwise valid syntax from a problem
+/// that may affect the tree or other diagnostics. Use
+/// [`Parse::recovery_errors`] to iterate over just the latter errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DiagnosticClass {
-    /// `feature` is newer than the parse's language version, and FCS builds
-    /// the same tree at every version: below the feature's version it
-    /// reports the feature error over that tree
-    /// (`CheckLanguageFeatureAndRecover`), or it checks the feature only after
-    /// parsing. The tree is the one a newer pin gives; only this diagnostic
-    /// moves.
+    /// The selected F# version forbids this feature. A newer version would
+    /// accept the construct and build the same tree for it.
     Legality { feature: LanguageFeature },
-    /// Everything else: a syntax error the parse recovered from, an offside
-    /// diagnostic, and a gate on a feature FCS handles by reshaping its tree or
-    /// by moving another diagnostic, so that its tree or its other diagnostics
-    /// depend on the version.
+    /// A syntax problem, indentation diagnostic or feature check that can
+    /// change the tree or the severity of another diagnostic.
     Recovery,
 }
 
 impl DiagnosticClass {
-    /// The class of the diagnostic a gate on `feature` reports, read off the
-    /// feature table's `fcs_effect` column: [`Legality`](Self::Legality)
-    /// when every effect is [`FcsEffect::Diagnose`] (vacuously so for a feature
-    /// only the type checker consults), and [`Recovery`](Self::Recovery) when
-    /// any is [`FcsEffect::Reshape`] or [`FcsEffect::Severity`].
+    /// Classify a diagnostic about an unavailable feature. If the F# compiler
+    /// only reports the problem, or checks the feature after parsing, the
+    /// result is [`Self::Legality`].
     pub fn of_gate(feature: LanguageFeature) -> Self {
         if feature
             .fcs_effects()
@@ -433,93 +343,106 @@ impl DiagnosticClass {
 
 type FilteredTok<'src> = (Result<FilteredToken<'src>, LexError>, Range<usize>);
 
-/// Whether the parser reads an identifier whose text is `text` as starting
-/// with an upper-case letter: its mirror of FCS's
-/// `String.isLeadingIdentifierCharacterUpperCase`, which decides whether a
-/// pattern's head names a constructor and whether a union case's or an
-/// exception's name is legal (FS0053). `text` may be quoted in double
-/// backticks. It is exact for every BMP character against FCS on a .NET
-/// runtime at Unicode 16.0, the version of the .NET 10 runtime the FCS
-/// oracle runs on; for a compiler on a runtime with another Unicode version,
-/// a character whose general category changed between the two is not
-/// claimed.
+/// Does the F# compiler treat this identifier as starting with an
+/// uppercase letter? This helps distinguish constructors from variables
+/// in patterns. You can include the double backticks around a quoted name.
+///
+/// For characters in the Basic Multilingual Plane, the result matches
+/// the F# compiler on .NET 10 (Unicode 16.0). A different Unicode version
+/// can classify some characters differently.
 pub fn ident_leads_uppercase(text: &str) -> bool {
     ident_text_leads_uppercase(text)
 }
 
-/// Parse an F# source string with no preprocessor symbols defined — every
-/// `#if <ident>` is false, so the active branch is the `#else` / post-`#endif`
-/// code. Always returns a tree — see [`Parse`]. For project-aware parsing
-/// (real `<DefineConstants>`), use [`parse_with_symbols`].
+/// Parse an implementation file (`.fs`) using preview syntax with no
+/// conditional compilation symbols defined. Use [`parse_with_symbols`]
+/// to enable branches such as `#if DEBUG`.
 pub fn parse(source: &str) -> Parse {
     parse_with_symbols(source, &HashSet::new())
 }
 
-/// Parse an F# *signature* file (`.fsi`) — the `SIG_FILE` root holding
-/// `SynModuleOrNamespaceSig`s (phase 10.11). Same lexer/lex-filter pipeline as
-/// [`parse`]; only the top-level production differs (type-only specifications
-/// instead of definitions). No preprocessor symbols defined — see [`parse`].
+/// Parse a signature file (`.fsi`) using preview syntax with no
+/// conditional compilation symbols defined.
+///
+/// ```
+/// use borzoi_cst::{parser::parse_sig, syntax::SyntaxKind};
+///
+/// let parsed = parse_sig("module Prices\nval total : int\n");
+/// assert!(parsed.errors.is_empty());
+/// assert_eq!(parsed.root.kind(), SyntaxKind::SIG_FILE);
+/// ```
 pub fn parse_sig(source: &str) -> Parse {
     parse_sig_with_symbols(source, &HashSet::new())
 }
 
-/// Parse an F# source string against a preprocessor symbol set. The tree
-/// reflects only the **active** `#if` branches; directive lines and dead
-/// (`#if`-eliminated) regions are kept as trivia tokens, so the tree stays
-/// lossless (`text(tree) == source`) but its structural nodes are those of
-/// the selected compilation.
+/// Parse an implementation file using preview syntax and the supplied
+/// `#if` symbols. Only active branches contribute declarations. You can
+/// still read the text of the other branches.
+///
+/// ```
+/// use borzoi_cst::{parser::parse_with_symbols, syntax::SyntaxKind};
+///
+/// let source = "#if DEBUG\nlet trace = true\n#else\nlet quiet = true\n#endif\n";
+/// let parsed = parse_with_symbols(source, &["DEBUG".to_owned()].into());
+/// assert!(parsed.errors.is_empty());
+/// let mut names = parsed.root.tokens_where(|kind| kind == SyntaxKind::IDENT_TOK);
+/// assert!(names.any(|token| token.text() == "trace"));
+/// assert_eq!(parsed.root.text(), source);
+/// ```
 pub fn parse_with_symbols(source: &str, symbols: &HashSet<String>) -> Parse {
     parse_inner(source, symbols, FileKind::Impl, LanguageVersion::Preview)
 }
 
-/// Signature-file counterpart of [`parse_with_symbols`] — emits the `SIG_FILE`
-/// root (phase 10.11).
+/// Parse a signature file using preview syntax and the supplied `#if`
+/// symbols. See [`parse_with_symbols`] for how inactive branches appear.
 pub fn parse_sig_with_symbols(source: &str, symbols: &HashSet<String>) -> Parse {
     parse_inner(source, symbols, FileKind::Sig, LanguageVersion::Preview)
 }
 
-/// Selects the implementation- vs signature-file top-level production for a
-/// parse. The lexer/lex-filter pipeline is identical; only the final entry
-/// point (`parse_impl_file` vs `parse_sig_file`) differs.
+/// Which declarations the parser expects at the top level.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileKind {
-    /// Implementation file (`.fs`) — `parse_impl_file`.
+    /// An implementation file (`.fs`), which can contain `let` bindings.
     Impl,
-    /// Signature file (`.fsi`) — `parse_sig_file`.
+    /// A signature file (`.fsi`), which can contain `val` specifications.
     Sig,
 }
 
-/// Everything a parse depends on besides the source text: the file kind, the
-/// preprocessor symbol set, and the language version to gate against. The
-/// single general entry point [`parse_with_options`] takes one of these; the
-/// other `parse*` functions are convenience wrappers that fill it in (file kind
-/// from which they are, no symbols, [`LanguageVersion::Preview`]).
-///
-/// Consolidating the axes here keeps the entry-point matrix from growing
-/// combinatorially as parameters accrue (see `docs/ast-versioning-plan.md` D3).
+/// The project settings [`parse_with_options`] needs for one file.
 #[derive(Clone, Copy)]
 pub struct ParseOptions<'a> {
-    /// Implementation- vs signature-file top-level production.
+    /// Select the grammar for an implementation or signature file.
     pub file_kind: FileKind,
-    /// Defined `#if` symbols (e.g. evaluated `<DefineConstants>`). Empty means
-    /// every `#if <ident>` is false.
+    /// Names defined for conditional compilation, such as `DEBUG`.
     pub symbols: &'a HashSet<String>,
-    /// The language version to parse against. Drives the legality gate (today,
-    /// only `#elif`); recorded on [`Parse::lang`].
+    /// The language version to use when reading the source and reporting errors.
     pub lang: LanguageVersion,
 }
 
-/// Parse with explicit [`ParseOptions`] — the general entry point that the
-/// other `parse*` functions wrap. Use this to parse against a specific
-/// [`LanguageVersion`] (e.g. an `.fsproj` `<LangVersion>` pin).
+/// Parse with a specific F# language version and set of `#if` symbols.
+/// For a project with no `<LangVersion>` setting, use
+/// [`LanguageVersion::DEFAULT`].
+///
+/// ```
+/// use borzoi_cst::language_version::LanguageVersion;
+/// use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
+///
+/// let options = ParseOptions {
+///     file_kind: FileKind::Impl,
+///     symbols: &Default::default(),
+///     lang: LanguageVersion::V8_0,
+/// };
+/// let parsed = parse_with_options("let total = 42", options);
+/// assert!(parsed.errors.is_empty());
+/// assert_eq!(parsed.lang, LanguageVersion::V8_0);
+/// ```
 pub fn parse_with_options(source: &str, opts: ParseOptions<'_>) -> Parse {
     parse_inner(source, opts.symbols, opts.file_kind, opts.lang)
 }
 
-/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] diagnostics
-/// are the same at every [`LanguageVersion`], [`LanguageVersion::MIN`] to
-/// [`LanguageVersion::MAX`]: [`diagnostics_are_invariant_over`] the whole
-/// ladder.
+/// Are the tree and the recovery diagnostics the same for every supported
+/// F# version? See [`diagnostics_are_invariant_over`] for the cost and the
+/// diagnostics this comparison excludes.
 pub fn diagnostics_are_version_invariant(
     source: &str,
     symbols: &HashSet<String>,
@@ -533,73 +456,25 @@ pub fn diagnostics_are_version_invariant(
     )
 }
 
-/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] diagnostics
-/// are the same at every [`LanguageVersion`] in `versions`: whether a parse at
-/// a guessed version in the range reads, legality gates aside, as a parse at
-/// the real one would, wherever in the range the real one lies. A caller asks
-/// it of the versions the compiler that checks the file may check at
-/// (`borzoi_sema::SyntaxRecovery::of_guessed_version`): the whole ladder
-/// ([`diagnostics_are_version_invariant`]) unless that compiler is known to
-/// refuse every version below some floor.
+/// Can you rely on the same syntax tree, recovery errors and recovery
+/// warnings whichever F# version in `versions` the project uses?
 ///
-/// The [`Legality`](DiagnosticClass::Legality) diagnostics are left out
-/// because they are the one version-dependent output that cannot change what a
-/// tree means: FCS builds the same tree on either side of such a gate. A
-/// consumer that trusts a tree on the strength of its diagnostics reads only
-/// the `Recovery` ones (`borzoi_sema::SyntaxRecovery`), so a guess on the
-/// wrong side of a legality gate changes nothing it reads, and a file using a
-/// newer construct faithfully gated at an older version stays invariant.
+/// For example, if you only know that a project uses F# 8 or later, pass
+/// `LanguageVersion::V8_0..=LanguageVersion::MAX`. A true result lets you
+/// use the tree from any of those versions. You still need the actual
+/// version to report [`DiagnosticClass::Legality`] errors.
 ///
-/// Deliberately a *function of the source* rather than a field on [`Parse`]:
-/// answering it costs extra parses, and a field would charge every parse in
-/// the workspace for a verdict almost none of them read.
-///
-/// Decided by **re-parsing at both ends of the range and comparing the
-/// output**, deliberately rather than by asking each version-gated producer
-/// whether it fired. Two review rounds each found a producer such an
-/// enumeration had missed — a gate whose diagnostic is *suppressed* at the
-/// parsed version emits nothing for the run to notice, and a depth-limited
-/// parse collapses its errors to one whose span still moves — and an
-/// enumeration that has to be complete to be sound is the wrong shape for a
-/// claim consumers read as proof. Comparing outputs cannot miss a producer,
-/// because it never names one.
-///
-/// Two points suffice for the diagnostics because every version gate is a
-/// monotone threshold: a feature becomes available at some version and stays
-/// available. That is an argument rather than a mechanism, so it is checked by
-/// a property over every version of every range from a numbered version up to
-/// [`LanguageVersion::MAX`]
-/// (`shape_sensitivity::unset_diagnostics_flag_proves_version_invariance`).
-/// The tree needs no such argument: an unflagged
-/// [`Parse::shape_depends_on_language_version`] proves it the same at every
-/// version, and a flagged one is compared at the two ends and at the
-/// [`LanguageVersion::SHAPE_REPRESENTATIVES`] of every band strictly between
-/// theirs, whose diagnostics are compared too.
-///
-/// Costs two extra parses (three for a flagged source whose range meets three
-/// bands), so a caller that does
-/// not need the verdict should not ask: it is worth paying only where a
-/// commitment rests on the diagnostics being the real build's, and the version
-/// is a guess.
-///
-/// Every parse runs under [`catch_unwind`](std::panic::catch_unwind), and a
-/// panic reads as version-*dependent*. The parser is not expected to panic —
-/// `parser_panic_sweep` enumerates adversarial token soup at every version and
-/// asserts it does not — but this function parses at versions the caller
-/// never asked for, so a *future* invariant guard that fires only at one of
-/// them would cost the caller a verdict it never requested. Containing it here
-/// rather than at the call site is what makes the containment hold for every
-/// caller: the LSP wraps its own parses (`borzoi::cst_panic_safe`), but
-/// `borzoi_sema::SyntaxRecovery::of_guessed_version` calls straight in. A panic
-/// is also exactly the reading this returns `false` for on its merits — it
-/// proves nothing about the other versions, so the caller must retain no
-/// diagnostics.
+/// This performs two or three extra parses. It returns false if the results
+/// differ or if one of these parses panics and unwinds.
 pub fn diagnostics_are_invariant_over(
     source: &str,
     symbols: &HashSet<String>,
     file_kind: FileKind,
     versions: RangeInclusive<LanguageVersion>,
 ) -> bool {
+    // A feature becomes available at one version and stays available.
+    // Compare actual diagnostics at the endpoints so we catch suppressed
+    // diagnostics and changes to the location of a depth error too.
     let at = |lang| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             parse_inner(source, symbols, file_kind, lang)
@@ -636,9 +511,8 @@ fn same_recovery_diagnostics(a: &Parse, b: &Parse) -> bool {
     a.recovery_errors().eq(b.recovery_errors()) && a.recovery_warnings().eq(b.recovery_warnings())
 }
 
-/// Every context the lex filter pushes over the token stream a parse of
-/// `source` under `symbols` and `lang` consumes (see
-/// [`crate::lexfilter::context_pushes`]).
+/// List the indentation contexts the parser's token stream enters.
+/// See [`crate::lexfilter::context_pushes`] for the information recorded.
 pub fn context_pushes(
     source: &str,
     symbols: &HashSet<String>,
@@ -765,11 +639,8 @@ fn parse_tree(
         malformed_numeric_errors,
     ] = lexical_diagnostics(source, &raw_tokens);
 
-    // Language-version legality gate. The version never threads into the
-    // preprocessor — the driver records the gated `#elif` spans, and we turn
-    // them into diagnostics here — so the tree shape is identical regardless of
-    // `lang`. Mirrors FCS, which gates `#elif` with `CheckLanguageFeatureAndRecover`:
-    // it reports the feature error and recovers, leaving the parse unchanged.
+    // The preprocessor recognises `#elif` at every version. Like FCS,
+    // report a version error here without changing the tree.
     let langversion_errors = langversion_diagnostics(elif_directives, lang);
 
     // The `#nowarn` / `#warnon` directives, read off the raw table's kind
@@ -791,6 +662,8 @@ fn parse_tree(
 
     let mut parser = Parser::new(source, raw_tokens, filtered_tokens);
     parser.tree_height_stop = initial_stop;
+    // A recursion limit alone misses chains like `f a a a`. A loop
+    // builds each application around its predecessor.
     // The parse stops once the tree would reach `tree_height_stop`, but that
     // measure can only count the ancestors already open, and only at a safe
     // point: a production that wraps finished children under a node it opens
@@ -1145,13 +1018,12 @@ fn extended_interpolation_diagnostics(
         .collect()
 }
 
-/// The lexer-level diagnostics a parse reports beside its tree, scanned off
-/// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS0046
-/// reserved-identifier warnings (`reserved_ident_diagnostics`), the
-/// operator-character errors (`operator_char_diagnostics`) and the FS3909
-/// misplaced-`#:` errors (`colon_directive_diagnostics`) and the FS1156
-/// malformed numeric literals (`malformed_numeric_diagnostics`), in that
-/// order. All are [`DiagnosticClass::Recovery`] diagnostics.
+/// Find lexical problems in `raw_tokens`. Supply the same `source` you
+/// used to produce the tokens.
+///
+/// The five lists contain, in order, tab errors, warnings about reserved
+/// identifiers, invalid operator characters, misplaced `#:` directives
+/// and malformed numeric literals. All have [`DiagnosticClass::Recovery`].
 pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 5] {
     [
         tab_diagnostics(source, raw_tokens),
@@ -1542,26 +1414,9 @@ struct Parser<'src> {
 /// bound introduces no comparison regression.
 const MAX_PARSE_DEPTH: u32 = 512;
 
-/// The tallest tree any parse returns: no root-to-leaf path holds more than
-/// this many nodes.
-///
-/// The recursion bound (`MAX_PARSE_DEPTH`) does not bound the
-/// tree: application chains (`f a a a`), left-associative operator chains,
-/// postfix type applications (`int list list`) and the like are built in a
-/// loop, one wrapping node per repeat, so they are as deep as they are long.
-/// Any consumer walking the tree recursively needs stack in proportion to its
-/// height, and a stack overflow aborts the process, which `catch_unwind`
-/// cannot catch. The parser therefore also stops, with the depth-limit
-/// diagnostic, once the tree it is building nears this height. (The tree
-/// itself is a flat table, so freeing it never recurses.)
-///
-/// Calibration, in a debug build: `borzoi-sema`'s walks need about 8 MiB for
-/// a tree of this height (an operator chain under four hundred nested modules). The
-/// LSP answers requests on a thread of `borzoi_sema::WALK_STACK_BYTES`
-/// (32 MiB), and sema's `walk_stack_bound` test holds the walks to half of
-/// that over every repetition form of the grammar at this bound. The
-/// tallest tree in the pinned F# corpus that parses cleanly is 259 nodes deep;
-/// the tallest of all is 666, in a file the recursion guard already stops.
+/// Maximum number of nodes on a path from the root to a leaf. Near the
+/// limit the parser can stop and report a depth error. Allow enough stack
+/// for this height if you walk the tree recursively.
 pub const MAX_TREE_HEIGHT: usize = 1024;
 
 /// The tree height at which the parser first tries stopping (see
