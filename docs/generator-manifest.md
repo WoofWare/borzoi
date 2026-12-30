@@ -44,7 +44,24 @@ Of each `output`:
 | `file` | What it is called, in `directory`. No two outputs are one file |
 | `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`). This is either the path of the module, or `{ package = "…" }` to use the generator from a NuGet package (see [below](#a-generator-from-a-package)) |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
-| `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
+| `parameters` | Optional. A table of settings for the generator (see [below](#parameters)). It is empty by default |
+
+### Parameters
+
+The settings that a generator understands are up to the generator. For example, one might let you
+choose which types to generate code for:
+
+```toml
+[output.parameters]
+types = ["InnerType", "JsonRecordType"]
+```
+
+A value can be a string, a boolean, an integer that fits in 64 bits, a list or a table, with at
+most 64 lists and tables inside each other. The order of the keys in a table makes no difference.
+
+Doggerel reports an error for floating-point numbers, dates and times. If a generator needs one of
+those, it can take it as a string. Doggerel doesn't check the parameters in any other way: if you
+misspell a key, it's the generator that has to report the error.
 
 ## Paths
 

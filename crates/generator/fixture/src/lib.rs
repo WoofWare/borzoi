@@ -7,7 +7,7 @@
 //! The tests run [`step`] both natively and in WebAssembly and compare the
 //! bytes returned by each call.
 
-use borzoi_generator::{Input, Language, Output, Request};
+use borzoi_generator::{Input, Language, Output, Request, Table, Value};
 use borzoi_print::tree::{Const, Expr, ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::V9_0;
 
@@ -29,20 +29,21 @@ pub struct Plan {
     pub again: bool,
     /// How many F# `lazy` expressions to wrap around each string in the file.
     pub nested: usize,
-    /// Extra bytes to include in the generated file's first hash.
-    pub rest: Vec<u8>,
+    /// An extra value to include in the generated file's first hash.
+    pub rest: Value,
 }
 
 impl Plan {
-    /// Encodes this plan for [`step`]. Pass the bytes as [`Input::parameters`].
+    /// Encodes this plan for [`step`]. Pass the table as [`Input::parameters`].
     ///
     /// # Panics
     ///
     /// Panics if an input name contains `\n`.
-    pub fn parameters(&self) -> Vec<u8> {
+    pub fn parameters(&self) -> Table {
         let numbers: Vec<_> = self.rounds.iter().map(usize::to_string).collect();
-        let rounds = format!("{}\n{}\n", numbers.join(" "), self.again);
-        [rounds.into_bytes(), self.subject()].concat()
+        let plan = format!("{}\n{}\n{}", numbers.join(" "), self.again, self.lines());
+        let entries = [("plan", Value::Text(plan)), ("rest", self.rest.clone())];
+        entries.map(|(key, value)| (key.to_owned(), value)).into()
     }
 
     /// Returns the bytes that [`step`] passes to [`file_of`] before the answers.
@@ -53,20 +54,24 @@ impl Plan {
     ///
     /// Panics if an input name contains `\n`.
     pub fn subject(&self) -> Vec<u8> {
-        let mut text = format!("{}\n", self.nested);
-        for Request::SyntaxTree { input, language } in &self.asks {
-            assert!(!input.contains('\n'), "{input:?} has a line break");
-            text.push_str(&format!("{} {input}\n", language.name()));
-        }
-        text.push('\n');
-        [text.as_bytes(), &self.rest].concat()
+        format!("{}\n{:?}", self.lines(), self.rest).into_bytes()
     }
 
-    fn from_parameters(parameters: &[u8]) -> Option<Plan> {
-        // The blank line ends the text header. The remaining bytes can
-        // contain anything, including invalid UTF-8.
-        let end = parameters.windows(2).position(|two| two == b"\n\n")?;
-        let mut lines = std::str::from_utf8(&parameters[..end]).ok()?.split('\n');
+    /// The number of nested expressions, and then a line for each request.
+    fn lines(&self) -> String {
+        let mut text = self.nested.to_string();
+        for Request::SyntaxTree { input, language } in &self.asks {
+            assert!(!input.contains('\n'), "{input:?} has a line break");
+            text.push_str(&format!("\n{} {input}", language.name()));
+        }
+        text
+    }
+
+    fn from_parameters(parameters: &Table) -> Option<Plan> {
+        let Value::Text(plan) = parameters.get("plan")? else {
+            return None;
+        };
+        let mut lines = plan.split('\n');
         let rounds = lines.next()?.split(' ').map(|n| n.parse().ok());
         let rounds = rounds.collect::<Option<Vec<usize>>>()?;
         let again = lines.next()?.parse().ok()?;
@@ -82,7 +87,7 @@ impl Plan {
             rounds,
             again,
             nested,
-            rest: parameters[end + 2..].to_vec(),
+            rest: parameters.get("rest")?.clone(),
         })
     }
 }

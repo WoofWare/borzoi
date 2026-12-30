@@ -172,7 +172,7 @@ fn generate_outputs(contents: &Contents<'_>) -> Result<BTreeMap<OutputName, Stri
             Err(why) => Err(why),
         };
         let text = ready.and_then(|(module, declared)| {
-            let parameters = output.parameters.clone().into_bytes();
+            let parameters = output.parameters.clone();
             let file = run(|input| module.step(input), parameters, &declared);
             let file = file.map_err(|refusal| Why::Refused {
                 about: input_location(contents, output, &declared, &refusal),

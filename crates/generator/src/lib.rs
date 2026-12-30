@@ -50,7 +50,7 @@ pub use wire::{Malformed, ReadError};
 // docs/generator-protocol.md so that a format change requires a new schema.
 /// The first eight bytes of every message encode this number in little-endian
 /// order. The generator and host must agree on it.
-pub const SCHEMA: u64 = 0xf827_fd7f_5852_bf94;
+pub const SCHEMA: u64 = 0x03fc_0579_515d_0cb2;
 
 /// An F# version the host can use to parse a requested file. Each version
 /// has a published syntax tree API (see `docs/ast-versioning-plan.md`).
@@ -112,11 +112,31 @@ pub enum Request {
     },
 }
 
+/// How many lists and tables a [`Value`] in a generator's parameters can be inside. This doesn't
+/// count the table of parameters itself.
+pub const MAX_VALUE_DEPTH: usize = 64;
+
+/// A value in a generator's parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Value {
+    Text(String),
+    Integer(i64),
+    Boolean(bool),
+    List(Vec<Value>),
+    Table(Table),
+}
+
+/// Values by key. The order in which a project lists the keys is lost, so that it can't change
+/// what a generator does.
+pub type Table = BTreeMap<String, Value>;
+
 /// Everything the host supplies for one call to a generator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
-    /// Parameters from the project. The host passes these bytes through unchanged.
-    pub parameters: Vec<u8>,
+    /// Parameters from the project. The host passes these through unchanged, so the
+    /// generator has to refuse any key that it doesn't recognise.
+    pub parameters: Table,
     /// The answer to each request from previous calls in this run.
     pub answers: BTreeMap<Request, Vec<u8>>,
 }
