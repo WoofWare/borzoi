@@ -245,9 +245,35 @@
               "CARGO_TARGET_${variable}_LINKER" = "rust-lld";
               "CARGO_TARGET_${variable}_RUSTFLAGS" = "-C link-self-contained=yes";
             };
+            # The files that the toolchain can link into a program, other than
+            # Rust crates, by the library that they come from. The package
+            # contains a licence for each of these libraries.
+            # `crates/generator/AGENTS.md` ("Updating Rust") says what to do if
+            # this list needs to change.
+            linkable = lib.concatLists (lib.attrValues
+              (lib.optionalAttrs (lib.hasSuffix "-musl" target) {
+                musl = [ "Scrt1.o" "crt1.o" "crti.o" "crtn.o" "libc.a" "rcrt1.o" ];
+                compiler-rt = [ "crtbegin.o" "crtbeginS.o" "crtend.o" "crtendS.o" ];
+                libunwind = [ "libunwind.a" ];
+              }));
           in
           doggerelLib.buildPackage (args // {
             cargoArtifacts = doggerelLib.buildDepsOnly args;
+            preBuild = ''
+              directory=${toolchain}/lib/rustlib/${target}/lib/self-contained
+              found=
+              if [ -e "$directory" ]; then
+                found=$(ls -A "$directory" | LC_ALL=C sort)
+              fi
+              expected=${lib.escapeShellArg (lib.concatStringsSep "\n" (lib.sort lib.lessThan linkable))}
+              if [ "$found" != "$expected" ]; then
+                echo "The Rust toolchain has these files in $directory:"
+                echo "$found"
+                echo "but we only have licences for these:"
+                echo "$expected"
+                exit 1
+              fi
+            '';
           });
 
         # The .NET SDK every dotnet-driven test shells out to. Pinned once
