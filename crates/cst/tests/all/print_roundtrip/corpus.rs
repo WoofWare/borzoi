@@ -43,7 +43,8 @@
 //! whole, comments and all, then F# must also give the same documentation to the
 //! symbols that the file and its printing define. The line of such a file ends
 //! ` docs compared`, or ` docs not compared: REASON`: most of them don't
-//! type-check on their own.
+//! type-check on their own. If F# parses a file differently from us, none of its
+//! comments are read, and its line says ` docs not read`.
 //!
 //! The decline census the round trip prints ranks what to model next.
 //!
@@ -99,6 +100,8 @@ struct Docs {
     kept: usize,
     /// How many were lost, for each reason.
     lost: BTreeMap<&'static str, usize>,
+    /// Whether the comments couldn't be read, as F# parses the file differently.
+    is_unread: bool,
     /// For a file that was kept whole, comments and all: that F# gives the same
     /// documentation to the symbols of the file and of its printing, or why it
     /// can't be asked.
@@ -109,6 +112,9 @@ impl std::fmt::Display for Docs {
     /// What the manifest says, after the declarations: nothing if there are no
     /// comments.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_unread {
+            f.write_str(" docs not read: F# parses the file differently")?;
+        }
         if self.kept > 0 || !self.lost.is_empty() {
             write!(f, " docs={}", self.kept)?;
         }
@@ -124,26 +130,26 @@ impl std::fmt::Display for Docs {
     }
 }
 
-/// Puts the doc comments of `src` on `tree`, which was lowered from `root`, our
-/// parse of `src`.
+/// `tree` with the doc comments of `src`. It was lowered from `root`, our parse
+/// of `src`. There is no answer if F# parses `src` differently, which
+/// `parser_corpus_diff` keeps a manifest of.
 fn with_docs(
     src: &str,
     root: &NormalisedRoot,
-    tree: ImplFile<DefaultVersion>,
+    tree: &ImplFile<DefaultVersion>,
     tally: &Tally,
-) -> Result<Read<DefaultVersion>, CheckFailure> {
+) -> Result<Option<Read<DefaultVersion>>, CheckFailure> {
     if !src.contains("///") {
-        return Ok(Read::of_none(tree));
+        return Ok(Some(Read::of_none(tree.clone())));
     }
     let record = fcs_record_at(src, DefaultVersion::LANGUAGE);
     if let Ok(FcsErrorRecord { error: Some(e) }) = serde_json::from_str(&record) {
         return Err(CheckFailure::FcsError(e));
     }
-    if normalise_fcs_dump(&record) != *root {
-        let why = "F# parses the file differently, so its doc comments can't be read";
-        return Err(CheckFailure::Failed(why.to_owned()));
+    match catch_unwind_silent(|| normalise_fcs_dump(&record)) {
+        Ok(theirs) if theirs == *root => Ok(Some(read(tree, &record, Some(&tally.fates)))),
+        _ => Ok(None),
     }
-    Ok(read(&tree, &record, Some(&tally.fates)))
 }
 
 /// `src`, an implementation file's text, as a tree at the corpus's version,
@@ -228,7 +234,7 @@ fn read_source(src: &str) -> Result<Source, Outcome> {
         Ok(lowered) => lowered,
         Err(why) => return Err(Outcome::Skipped(why)),
     };
-    let read = match catch_unwind_silent(|| with_docs(src, &root, tree, &tally)) {
+    let read = match catch_unwind_silent(|| with_docs(src, &root, &tree, &tally)) {
         Ok(Ok(read)) => read,
         Ok(Err(CheckFailure::FcsError(_))) => return Err(Outcome::Skipped("fcs-error")),
         Ok(Err(why)) => return Err(Outcome::Failed(why.to_string())),
@@ -238,7 +244,12 @@ fn read_source(src: &str) -> Result<Source, Outcome> {
             return Err(Outcome::Failed(why));
         }
     };
-    let (tree, mut docs) = (read.file, Docs::default());
+    let mut docs = Docs::default();
+    let Some(read) = read else {
+        docs.is_unread = true;
+        return Ok(Source { tree, tally, docs });
+    };
+    let tree = read.file;
     docs.kept = read.kept;
     for why in read.lost {
         *docs.lost.entry(why).or_default() += 1;
@@ -257,7 +268,7 @@ fn sweep_source(src: &str) -> Outcome {
         Err(outcome) => return outcome,
     };
     let is_whole = tally.dropped.is_empty() && docs.kept > 0 && docs.lost.is_empty();
-    let documented = is_whole.then(|| documentation(src));
+    let mut documented = is_whole.then(|| documentation(src));
     for printed in [
         print_impl_file(&tree),
         print_impl_file_with_every_break(&tree),
@@ -278,12 +289,16 @@ fn sweep_source(src: &str) -> Outcome {
             }
         }
         if let Some(Ok(wanted)) = &documented {
-            let found = documentation(&printed);
-            if found.as_ref() != Ok(wanted) {
-                return Outcome::Failed(format!(
-                    "F# gives the documentation {found:?}, not {wanted:?}\n\
-                     --- printed ---\n{printed}--- end ---"
-                ));
+            match documentation(&printed) {
+                Ok(found) if found == *wanted => {}
+                Ok(found) => {
+                    return Outcome::Failed(format!(
+                        "F# gives the documentation {found:?}, not {wanted:?}\n\
+                         --- printed ---\n{printed}--- end ---"
+                    ));
+                }
+                // The check-level manifest says what is wrong with it.
+                Err(_) => documented = Some(Err("its printing doesn't type-check")),
             }
         }
     }
@@ -584,6 +599,22 @@ fn a_file_that_f_sharp_cannot_document_is_not_compared() {
         (
             "/// on x\nlet x = missing\n",
             " docs=1 docs not compared: it doesn't type-check on its own",
+        ),
+        // F# leaves some type errors out if a comment isn't on anything, and
+        // the printing doesn't have that comment.
+        (
+            "/// on f\nlet f x =\n  /// nothing\n  x\nlet y = ref []\n",
+            " docs=1 docs not compared: its printing doesn't type-check",
+        ),
+        // The tree can't tell the keyword from a quoted name (#1641).
+        (
+            "/// on x\nlet x = global.System.Math.PI\n",
+            " docs=1 docs not compared: its printing doesn't type-check",
+        ),
+        // Only our parser takes this.
+        (
+            "/// on f\nlet inline f (x : obj) : int = (# \"unbox.any !0\" type (int) x : int #)\n",
+            " docs not read: F# parses the file differently",
         ),
     ] {
         match sweep_source(text) {
