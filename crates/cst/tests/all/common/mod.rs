@@ -808,6 +808,30 @@ pub fn read_corpus_source(path: &Path) -> Result<String, CorpusSourceReadError> 
     })
 }
 
+/// Sweeps over UTF-8 text can skip other encodings. An I/O error on a
+/// discovered file means the sweep did not cover its inputs.
+pub fn read_utf8_corpus_source(path: &Path) -> Option<String> {
+    match read_corpus_source(path) {
+        Ok(source) => Some(source),
+        Err(CorpusSourceReadError::NonUtf8 { .. }) => None,
+        Err(err) => panic!("{err}"),
+    }
+}
+
+#[test]
+fn corpus_reader_skips_unsupported_encodings() {
+    let file = NamedTempFile::new().expect("create fixture");
+    std::fs::write(file.path(), [0xff]).expect("write invalid UTF-8");
+    assert_eq!(read_utf8_corpus_source(file.path()), None);
+}
+
+#[test]
+#[should_panic(expected = "read corpus source")]
+fn corpus_reader_rejects_missing_files() {
+    let dir = tempfile::tempdir().expect("create corpus directory");
+    read_utf8_corpus_source(&dir.path().join("missing.fs"));
+}
+
 #[derive(Debug)]
 pub enum CorpusSourceReadError {
     Io {

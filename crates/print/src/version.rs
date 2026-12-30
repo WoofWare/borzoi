@@ -1,31 +1,51 @@
-//! The F# language version a tree targets, as a type.
+//! Choose the F# version that the generated file must support.
 //!
-//! Every tree type that can hold a version-gated construct takes a
-//! [`Version`] parameter, `Expr<V8_0>` and so on. A gated construct carries a
-//! field of the gate's type, [`Version`]'s associated type named after the
-//! FCS `LanguageFeature` that introduced it: [`Available`] at the versions
-//! with the feature and the uninhabited [`Unavailable`] below them. So an
-//! `ImplFile<V7_0>` cannot hold `_.Length` at all; building one is a compile
-//! error, not a refusal at print time.
+//! For example, F# 8 introduced `_.Length` as shorthand for
+//! `fun x -> x.Length`. To build this expression, you must supply the
+//! [`Available`] value for [`Version::AccessorFunctionShorthand`].
 //!
-//! Each gate switches on at one version and stays on, so a tree that is valid
-//! at its version is valid at every later one. Code that picks the version at
-//! run time, from a project's `<LangVersion>`, is written generic over `V` and
-//! instantiated by one `match` on [`LanguageVersion`]; code that uses a feature
-//! where the version has it asks the gate for its witness,
-//! [`Gate::WITNESS`].
+//! ```
+//! use borzoi_print::names::{Ident, LongIdent};
+//! use borzoi_print::tree::Expr;
+//! use borzoi_print::version::{Available, V8_0};
+//!
+//! let length = Expr::<V8_0>::DotLambda {
+//!     gate: Available,
+//!     path: LongIdent::single(Ident::new("Length").unwrap()),
+//! };
+//! ```
+//!
+//! If you change the version to [`V7_0`], the `gate` field requires
+//! [`Unavailable`], a type with no values. Rust rejects the expression.
+//!
+//! ```compile_fail,E0308
+//! use borzoi_print::names::{Ident, LongIdent};
+//! use borzoi_print::tree::Expr;
+//! use borzoi_print::version::{Available, V7_0};
+//!
+//! let length = Expr::<V7_0>::DotLambda {
+//!     gate: Available,
+//!     path: LongIdent::single(Ident::new("Length").unwrap()),
+//! };
+//! ```
+//!
+//! If the version comes from a project's `<LangVersion>` setting, match
+//! on [`LanguageVersion`] to select the type argument for a function
+//! generic over `V: Version`. Inside that function you can use
+//! `V::AccessorFunctionShorthand::WITNESS` to decide whether to build the
+//! shorthand or fall back to an explicit lambda.
 
 use std::fmt::Debug;
 use std::hash::Hash;
 
 pub use borzoi_cst::language_version::{LanguageFeature, LanguageVersion};
 
-/// A gated feature is present at this version.
+/// Supply this value in a `gate` field when the target version supports the feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Available;
 
-/// A gated feature is absent at this version. It has no values, so a construct
-/// carrying it cannot be built.
+/// A feature the selected version lacks. This type has no values, so you
+/// can't build a node that requires the feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unavailable {}
 
@@ -33,11 +53,11 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// Whether a feature is present: [`Available`] or [`Unavailable`].
+/// Indicates whether a language feature is [`Available`] or [`Unavailable`].
 pub trait Gate:
     sealed::Sealed + Debug + Clone + Copy + PartialEq + Eq + Hash + Send + Sync + 'static
 {
-    /// The gate's value where the feature is present.
+    /// `Some(Available)` if you can use this feature, or `None` otherwise.
     const WITNESS: Option<Self>;
 }
 
@@ -51,43 +71,36 @@ impl Gate for Unavailable {
     const WITNESS: Option<Self> = None;
 }
 
-/// An F# language version, as a type. Implemented only by the markers in this
-/// module, one per [`LanguageVersion`].
+/// A type that represents one F# language version. Each associated type
+/// tells you whether that version supports the corresponding feature.
 pub trait Version:
     sealed::Sealed + Debug + Clone + Copy + PartialEq + Eq + Hash + Send + Sync + 'static
 {
     /// The version this type stands for.
     const LANGUAGE: LanguageVersion;
 
-    /// Each gate's feature and whether this version has it, as the associated
-    /// types say; the crate's tests hold it to [`LanguageVersion::supports`].
+    /// The features this crate checks and whether this version supports each one.
     const GATES: &'static [(LanguageFeature, bool)];
 
     /// `_.Member`, a lambda reading a member of its argument (F# 8).
     type AccessorFunctionShorthand: Gate;
 
-    /// `and!` after a `let!` in a computation expression (F# 5). Only FCS's
-    /// checker refuses it below F# 5.
+    /// Bind several results together with `let! … and! …` (F# 5).
     type AndBang: Gate;
 
     /// `while!` in a computation expression (F# 8).
     type WhileBang: Gate;
 
-    /// A list's expression statement yielded without `yield` (F# 4.7). Below
-    /// it, a list body is a literal unless something in it yields, and FCS's
-    /// checker reads a parenthesised statement in a comprehension as
-    /// ambiguous.
+    /// Omit `yield` when a statement contributes an element to a collection (F# 4.7).
     type ImplicitYield: Gate;
 
-    /// `try … with` in a list, array or sequence comprehension (F# 8). Only
-    /// FCS's checker refuses it below F# 8.
+    /// Use `try … with` in a list, array or sequence comprehension (F# 8).
     type TryWithInSeqExpression: Gate;
 
-    /// `use! _ = e` (F# 10). Only FCS's checker refuses it below F# 10.
+    /// Discard the name of a resource with `use! _ = e` (F# 10).
     type UseBangBindingValueDiscard: Gate;
 
-    /// `p as q` with `q` a pattern other than a variable (F# 6). Only FCS's
-    /// checker refuses it below F# 6.
+    /// Put a pattern other than a variable on the right of `as` (F# 6).
     type NonVariablePatternsToRightOfAsPatterns: Gate;
 
     /// `member _.M`, an instance member that does not name its instance
@@ -162,7 +175,7 @@ versions! {
         unavailable [];
 }
 
-/// The version a project without `<LangVersion>` gets.
+/// The version Borzoi uses when a project omits `<LangVersion>`.
 pub type DefaultVersion = V11_0;
 
 #[cfg(test)]
@@ -170,10 +183,7 @@ mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
 
-    /// Each of [`Version`]'s gates, as its feature and whether `V`'s
-    /// associated type has a witness. The list is written out here; a gate
-    /// the trait gains and this list lacks shows up as a row of
-    /// [`Version::GATES`] with no witness to match.
+    /// Lists the features and their availability according to the associated types.
     fn witnesses<V: Version>() -> [(LanguageFeature, bool); 8] {
         [
             (
@@ -205,9 +215,7 @@ mod tests {
         ]
     }
 
-    /// `V`'s gates, as its associated types have them, agree with
-    /// [`LanguageVersion::supports`], and [`Version::GATES`] lists each of
-    /// them exactly once with the same availability.
+    /// Checks that each feature appears once and agrees with the parser's table.
     fn gates_match_the_feature_table<V: Version>() {
         let at = V::LANGUAGE;
         let witnesses = witnesses::<V>();
@@ -221,20 +229,20 @@ mod tests {
             assert_eq!(
                 available,
                 at.supports(feature),
-                "{feature:?}'s witness at {at:?}"
+                "availability of {feature:?} in {at:?}"
             );
         }
         let listed: HashSet<LanguageFeature> = V::GATES.iter().map(|&(f, _)| f).collect();
         assert_eq!(
             listed.len(),
             V::GATES.len(),
-            "{at:?}'s GATES repeats a feature: {:?}",
+            "duplicate feature in {at:?}::GATES: {:?}",
             V::GATES
         );
         assert_eq!(
             listed.len(),
             witnesses.len(),
-            "{at:?}'s GATES has {} features, the trait {}: {:?}",
+            "{at:?}::GATES lists {} features but Version declares {}: {:?}",
             listed.len(),
             witnesses.len(),
             V::GATES
@@ -243,13 +251,13 @@ mod tests {
             assert_eq!(
                 Some(&available),
                 by_feature.get(&feature),
-                "{feature:?} in {at:?}'s GATES"
+                "availability of {feature:?} in {at:?}::GATES"
             );
         }
     }
 
     #[test]
-    fn every_versions_gates_match_the_feature_table() {
+    fn gates_match_the_feature_table_for_every_version() {
         gates_match_the_feature_table::<V4_6>();
         gates_match_the_feature_table::<V4_7>();
         gates_match_the_feature_table::<V5_0>();
@@ -281,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gates_witness_is_its_availability() {
+    fn shorthand_becomes_available_in_fsharp_8() {
         assert_eq!(
             <V8_0 as Version>::AccessorFunctionShorthand::WITNESS,
             Some(Available)
@@ -289,16 +297,15 @@ mod tests {
         assert_eq!(<V7_0 as Version>::AccessorFunctionShorthand::WITNESS, None);
     }
 
-    /// A match with no arms covers [`Unavailable`] only while it has no values,
-    /// so this compiles only while a construct carrying it cannot be built.
     #[test]
     fn an_unavailable_gate_has_no_values() {
-        fn absurd(gate: Unavailable) -> std::convert::Infallible {
+        fn impossible(gate: Unavailable) -> std::convert::Infallible {
+            // This match compiles only if there are no possible values.
             match gate {}
         }
         let below_its_version: fn(
             <V7_0 as Version>::AccessorFunctionShorthand,
-        ) -> std::convert::Infallible = absurd;
+        ) -> std::convert::Infallible = impossible;
         let _ = below_its_version;
     }
 }

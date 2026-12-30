@@ -443,6 +443,8 @@ pub(crate) struct Checked {
     pub(crate) reasons: Vec<Incomplete>,
     /// FCS's expression types, by range.
     pub(crate) fcs_types: HashMap<(usize, usize), String>,
+    /// All published binder sites, including declarations FCS could not convert.
+    pub(crate) published_binders: std::collections::HashSet<(usize, usize)>,
     /// Every commit: an expression's or a binder's range, which of the two,
     /// and the type.
     pub(crate) commits: Vec<(usize, usize, &'static str, String)>,
@@ -558,6 +560,7 @@ pub(crate) fn check_in(
             u32::from(def.range.start()) as usize,
             u32::from(def.range.end()) as usize,
         );
+        c.published_binders.insert(key);
         if dumps.is_ungraded(key) {
             c.ungraded += 1;
             continue;

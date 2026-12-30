@@ -339,7 +339,18 @@ fn nested_interp_deep_single_in_single_in_triple() {
         "expected exactly the innermost FS3373; got {:?}",
         parse.errors[0],
     );
-    assert_eq!(interp_node_count(&parse), 3);
+    assert_eq!(parse.errors[0].span, 14..16);
+    let mut strings = parse
+        .root
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::INTERP_STRING_EXPR);
+    let outer = strings.next().expect("triple quoted string");
+    let middle = strings.next().expect("legal single quoted string");
+    let inner = strings.next().expect("illegal nested single quoted string");
+    assert!(strings.next().is_none());
+    assert_eq!(middle.parent(), Some(outer));
+    assert_eq!(inner.parent(), Some(middle));
+    assert_eq!(inner.text().to_string().trim(), "$\"c\"");
     assert_lossless(source, &parse);
 }
 

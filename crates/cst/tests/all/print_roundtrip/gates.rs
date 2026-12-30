@@ -6,10 +6,8 @@
 //! construct, printed, round-trips and type-checks ([`super::check`]) at its
 //! version and is rejected one version below. Where FCS's parser enforces
 //! the feature, the rejection must be its FS3350 naming the feature, or its own
-//! error for `_.`; where
-//! only its checker does, which reports such a feature in its own words
-//! (FS1228 for `use! _`, FS0796 for `try … with` in a list), the construct
-//! must draw some checker error there.
+//! error for `_.`. Checker gates require the feature's exact error code and
+//! range, and a corresponding ungated form accepted at that same version.
 
 use borzoi_cst::language_version::FcsStage;
 use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
@@ -115,13 +113,7 @@ fn gate_is_exact<V: Version>(feature: LanguageFeature, tree: &ImplFile<V>) -> Re
             [FcsStage::Check],
             "{feature:?} is enforced by neither FCS's parser nor its checker"
         );
-        return if check_failures(files, below).is_empty() {
-            Err(format!(
-                "FCS's checker at {below} accepts {feature:?}'s tree\n{printed}"
-            ))
-        } else {
-            Ok(())
-        };
+        return checker_gate(feature, &printed, below);
     }
     let json = fcs_record_at(&printed, below);
     let diagnostics = fcs_all_diagnostics(&json, &printed);
@@ -140,6 +132,74 @@ fn gate_is_exact<V: Version>(feature: LanguageFeature, tree: &ImplFile<V>) -> Re
             "FCS at {below} does not reject {feature:?} with {expected:?}: {diagnostics:?}\n{printed}"
         ))
     }
+}
+
+/// The diagnosed fragment in the printed tree and a replacement that
+/// removes just this feature. Check both texts in the same environment.
+fn checker_gate(
+    feature: LanguageFeature,
+    printed: &str,
+    below: LanguageVersion,
+) -> Result<(), String> {
+    let (code, fragment, replacement) = match feature {
+        LanguageFeature::AndBang => (3344, "and!", "let!"),
+        LanguageFeature::ImplicitYield => (
+            793,
+            "(if (c) then (u) else (u))",
+            "let _ = (if (c) then (u) else (u))",
+        ),
+        LanguageFeature::TryWithInSeqExpression => (
+            796,
+            "try yield (e)\n    with\n    | (p) -> yield (e)",
+            "yield (e)",
+        ),
+        LanguageFeature::NonVariablePatternsToRightOfAsPatterns => (3350, "(_) as (_)", "(_) as x"),
+        LanguageFeature::UseBangBindingValueDiscard => (1228, "_", "d"),
+        _ => panic!("missing checker diagnostic for {feature:?}"),
+    };
+    let (before, after) = printed.split_once(fragment).expect("the gated syntax");
+    assert!(!after.contains(fragment), "ambiguous location in {printed}");
+    let errors = |text: &str| {
+        let tmp = tempfile::Builder::new()
+            .prefix("Checked")
+            .suffix(".fs")
+            .tempfile()
+            .expect("checker input");
+        std::fs::write(tmp.path(), format!("{}{text}", super::check::PRELUDE)).unwrap();
+        let json = crate::common::fcs_check_diagnostics_at(tmp.path(), &below.to_string());
+        let record: serde_json::Value = serde_json::from_str(&json).expect("checker record");
+        record["Diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|d| d["Severity"] == "Error")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let position = |prefix: &str| {
+        let line = super::check::PRELUDE.lines().count() + 1 + prefix.matches('\n').count();
+        let col = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+        (line, col)
+    };
+    let (line, col) = position(before);
+    let (end_line, end_col) = position(&format!("{before}{fragment}"));
+    let actual = errors(printed);
+    if !matches!(actual.as_slice(), [d] if d["Code"] == code
+        && d["StartLine"] == line && d["StartCol"] == col
+        && d["EndLine"] == end_line && d["EndCol"] == end_col)
+    {
+        return Err(format!(
+            "expected FS{code:04} on {fragment:?} at {below}, got {actual:?}\n{printed}"
+        ));
+    }
+    let twin = format!("{before}{replacement}{after}");
+    let actual = errors(&twin);
+    if !actual.is_empty() {
+        return Err(format!(
+            "ungated example failed at {below} with {actual:?}\n{twin}"
+        ));
+    }
+    Ok(())
 }
 
 /// A gate's check, run by [`gate_is_exact`].

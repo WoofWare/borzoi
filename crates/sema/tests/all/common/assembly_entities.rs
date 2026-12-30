@@ -73,6 +73,9 @@ pub struct FcsEntities {
 pub struct IlEntities {
     /// An exception reading the file; `rows` is then empty.
     pub error: Option<String>,
+    /// Whether the assembly declares FSharpInterfaceDataVersionAttribute.
+    #[serde(rename = "HasFSharpMarker")]
+    pub has_fsharp_marker: bool,
     pub rows: Vec<IlTypeDef>,
     /// Every method that might be an extension, in method order.
     pub extension_methods: Vec<IlExtensionMethod>,
@@ -152,5 +155,12 @@ pub fn invoke_fcs_dump_assembly_entities(anchor: &Path, refs: &[&Path]) -> Assem
         refs.len(),
         "assembly-entities answered for a different number of refs"
     );
+    for (assembly, path) in report.assemblies.iter().zip(refs) {
+        assert_eq!(
+            Path::new(&assembly.file),
+            *path,
+            "assembly-entities reference order"
+        );
+    }
     report
 }

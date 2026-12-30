@@ -1,18 +1,12 @@
-//! The check across a file's sections needs no stack for a namespace's
-//! depth.
+//! Checking and printing a namespace should take the same amount of stack
+//! however many segments its name contains.
 //!
-//! A namespace's path is a list of segments ([`EntityPath`]), which the
-//! printer writes in a loop, so a section of any depth prints on any stack.
-//! [`Sections::new`] keeps what the file declares in each namespace of each
-//! section's path, and must do so without a frame a segment: on
-//! [`PROBE_STACK_BYTES`] it takes, and lets go of, sections [`DEPTH`]
-//! namespaces deep. The case runs in a child copy of this binary
-//! ([`stack_probe`]), since an overflow aborts the process.
+//! Two sections declare types in the same deeply nested namespace. If both
+//! declare `X`, [`Sections::new`] must catch the duplicate. If one declares
+//! `X` and the other `Y`, the printer must write both paths in full.
+//! This catches a check that saves stack by stopping partway down the path.
 //!
-//! A check that stopped near the top would survive any stack, so the
-//! sections declare their types in the innermost namespace: two of one path
-//! that each declare `X` must be refused for it, and two that declare `X`
-//! and `Y` must be built, and print with every segment.
+//! Run the test in a child process because a stack overflow aborts the process.
 
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{EntityName, EntityPath, Ident, UnionCaseName};
@@ -27,8 +21,8 @@ use borzoi_print::version::DefaultVersion;
 /// The stack the check and the printer run on.
 const PROBE_STACK_BYTES: usize = 1 << 18;
 
-/// How many namespaces deep the sections are: a walk that kept one byte of
-/// stack a segment would overflow [`PROBE_STACK_BYTES`].
+/// Number of segments in each path. Even one byte of stack per segment
+/// would exhaust the probe stack.
 const DEPTH: usize = 1 << 18;
 
 /// The child entry's full test path, for [`stack_probe::run_case`].
@@ -37,7 +31,7 @@ const CHILD: &str = "section_depth::probe_child";
 /// The variable that tells a child to run the case.
 const CASE_VAR: &str = "BORZOI_PRINT_SECTION_DEPTH_CASE";
 
-/// What a child that ran the case reports.
+/// Message from the child after both checks pass.
 const TAKEN: &str = "refused X, built and printed X beside Y";
 
 fn entity(s: &str) -> EntityName {
@@ -76,8 +70,7 @@ fn probe_child() {
     }
     let clashing = Vec1::new(section("X"), vec![section("X")]);
     let apart = Vec1::new(section("X"), vec![section("Y")]);
-    // Each check's scope is dropped where the check ran, on the probe's
-    // stack; the sections, whose paths are lists, come back.
+    // Drop the scope on the same small stack as the check itself.
     let printed = stack_probe::on_stack(PROBE_STACK_BYTES, move || {
         let refused = Sections::new(clashing);
         assert_eq!(refused, Err(DeclRefusal::SectionsClash("X".to_owned())));
@@ -93,7 +86,7 @@ fn probe_child() {
 }
 
 #[test]
-fn the_check_takes_sections_of_any_depth() {
+fn deep_namespace_paths_fit_on_a_small_stack() {
     assert_eq!(
         stack_probe::run_case(CHILD, CASE_VAR, "deep"),
         Outcome::Survived(TAKEN.to_owned())

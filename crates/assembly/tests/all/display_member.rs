@@ -1402,17 +1402,26 @@ fn readonly_field() {
 #[test]
 fn read_only_property() {
     let p = property("Count", prim(Primitive::I4), true, false);
+    let member = Member::Property(p);
+    let owner = class("List");
     assert_eq!(
-        format_member(&Member::Property(p), &class("List")),
-        "member Count: int with get"
+        borzoi_assembly::format_member_untyped(&member, &owner),
+        "member Count with get"
     );
+    assert_eq!(format_member(&member, &owner), "member Count: int with get");
 }
 
 #[test]
 fn read_write_property() {
     let p = property("Capacity", prim(Primitive::I4), true, true);
+    let member = Member::Property(p);
+    let owner = class("List");
     assert_eq!(
-        format_member(&Member::Property(p), &class("List")),
+        borzoi_assembly::format_member_untyped(&member, &owner),
+        "member Capacity with get, set"
+    );
+    assert_eq!(
+        format_member(&member, &owner),
         "member Capacity: int with get, set"
     );
 }
@@ -1420,8 +1429,14 @@ fn read_write_property() {
 #[test]
 fn write_only_property() {
     let p = property("Password", prim(Primitive::String), false, true);
+    let member = Member::Property(p);
+    let owner = class("Login");
     assert_eq!(
-        format_member(&Member::Property(p), &class("Login")),
+        borzoi_assembly::format_member_untyped(&member, &owner),
+        "member Password with set"
+    );
+    assert_eq!(
+        format_member(&member, &owner),
         "member Password: string with set"
     );
 }
@@ -1765,7 +1780,6 @@ fn quoted_names_survive_into_rendered_declarations() {
 #[test]
 fn untyped_member_is_the_signature_with_its_types_cut_out() {
     use borzoi_assembly::{Ecma335Assembly, EcmaView, format_member_untyped};
-    const ACCESSORS: [&str; 3] = [" with get, set", " with get", " with set"];
     fn walk(entity: &Entity, checked: &mut usize, bad: &mut Vec<String>) {
         for member in &entity.members {
             // A member with no typed rendering has only the untyped head.
@@ -1774,14 +1788,7 @@ fn untyped_member_is_the_signature_with_its_types_cut_out() {
             };
             *checked += 1;
             let untyped = format_member_untyped(member, entity);
-            let (stem, accessors) = ACCESSORS
-                .iter()
-                .find_map(|a| untyped.strip_suffix(a).map(|s| (s, *a)))
-                .unwrap_or((untyped.as_str(), ""));
-            let cut = typed
-                .strip_prefix(stem)
-                .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('<'));
-            if !cut || !typed.ends_with(accessors) || untyped.contains(": ") {
+            if !matches_untyped_head(&typed, &untyped) {
                 bad.push(format!("  `{typed}` → `{untyped}`"));
             }
         }
@@ -1803,4 +1810,29 @@ fn untyped_member_is_the_signature_with_its_types_cut_out() {
         bad.len(),
         bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
     );
+}
+
+fn matches_untyped_head(typed: &str, untyped: &str) -> bool {
+    fn split_accessors(signature: &str) -> (&str, Option<&str>) {
+        for accessor in [" with get, set", " with get", " with set"] {
+            if let Some(head) = signature.strip_suffix(accessor) {
+                return (head, Some(accessor));
+            }
+        }
+        (signature, None)
+    }
+    let (stem, accessors) = split_accessors(untyped);
+    let (typed, expected) = split_accessors(typed);
+    let cut = typed
+        .strip_prefix(stem)
+        .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('<'));
+    cut && expected == accessors && !untyped.contains(": ")
+}
+
+#[test]
+fn dropping_an_accessor_is_not_a_valid_untyped_rendering() {
+    assert!(!matches_untyped_head(
+        "member Count: int with get",
+        "member Count"
+    ));
 }
