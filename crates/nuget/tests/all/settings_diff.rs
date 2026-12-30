@@ -1,9 +1,12 @@
 //! Check that Borzoi and NuGet choose the same global packages folder.
 //!
-//! Generate project, user and machine-wide settings. Give both readers
-//! the same files and environment. When Borzoi answers, compare the package
-//! path and the ordered list of config files with NuGet. If NuGet rejects
-//! a section that Borzoi doesn't read, we count that case separately.
+//! Give both readers the same project, user and machine-wide settings.
+//! When Borzoi answers, check the folder and the order of the config
+//! files it read against NuGet's answer.
+//!
+//! NuGet can reject an item in a section that Borzoi skips. Remove each
+//! such item as NuGet reports it and try again. Borzoi's answer must
+//! stay the same after each removal, and NuGet must eventually agree.
 //!
 //! For example, a case can put a named pipe where NuGet looks for
 //! `NuGet.Config`. We skip the call to NuGet because it would wait for a
@@ -26,7 +29,7 @@ use borzoi_oracle_harness::hostile::census::Census;
 use borzoi_oracle_harness::hostile::fs::{State, Unmakeable};
 use borzoi_oracle_harness::hostile::name::{self, Name, Rendered};
 use borzoi_oracle_harness::hostile::{self, Dimension, Entry, env, xml};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::common::{EnvironmentChange, Oracle, SplitMix64};
 
@@ -173,8 +176,7 @@ struct Placement {
 #[derive(Debug, Clone)]
 struct Case {
     files: Vec<(String, Vec<u8>)>,
-    /// Will NuGet reject a section that Borzoi doesn't read? The
-    /// comparison assumes NuGet can load those sections.
+    /// Did we generate an invalid item in a section Borzoi skips?
     unread_fault: bool,
     /// Directories to create before writing files. For example, .NET may
     /// ignore `HOME` if the directory doesn't exist.
@@ -242,10 +244,11 @@ impl Case {
 #[derive(Debug)]
 enum Verdict {
     Committed(GlobalPackagesFolder),
-    /// Borzoi chose a folder, but NuGet rejected an unrelated section.
-    CommittedWhereNuGetThrewOnAnUnreadSection,
-    /// Borzoi couldn't choose a folder. If NuGet threw an exception,
-    /// record the type and the start of the message.
+    /// NuGet agreed after we removed invalid items from sections Borzoi
+    /// skips. Each reply follows one removal. The last gives the folder.
+    CommittedAfterRepairs(Vec<Value>),
+    /// Borzoi declined the lookup. If NuGet threw an exception, record
+    /// its type and the start of its message.
     Declined {
         decline: GlobalPackagesFolderDecline,
         nuget_threw: Option<String>,
@@ -275,9 +278,8 @@ fn model_within_deadline(
     }
 }
 
-/// Create the files for this case and compare the readers. Also report
-/// whether the user config existed before NuGet could create it.
-fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
+/// Recreate the files and directories for one case from scratch.
+fn lay_out(harness: &mut Harness, case: &Case) -> Result<(), Unmakeable> {
     for folder in ["tree", "home", "cli-home", "common"] {
         let path = harness.base.join(folder);
         if path.exists() {
@@ -285,14 +287,12 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
         }
     }
     for placement in &case.placements {
-        if let Err(refusal) = harness.hostile.place(
+        harness.hostile.place(
             &placement.dir,
             &placement.name,
             placement.state,
             &placement.content,
-        ) {
-            return (Verdict::Unmade(refusal), false);
-        }
+        )?;
     }
     std::fs::create_dir_all(harness.base.join(&case.root)).expect("create the root");
     for folder in &case.folders {
@@ -303,6 +303,84 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
         std::fs::create_dir_all(path.parent().expect("a file has a folder")).expect("mkdir");
         std::fs::write(&path, bytes).expect("write a config file");
     }
+    Ok(())
+}
+
+/// Try to remove one invalid `<add>` from a section Borzoi skips.
+/// Return `true` if we found a matching item in the file NuGet named
+/// and recreated the test files without that item.
+fn repair_unread_item(
+    harness: &mut Harness,
+    case: &mut Case,
+    files: &[PathBuf],
+    failure: &Value,
+) -> bool {
+    if failure["stage"] != "settings"
+        || failure["exceptionType"] != "NuGet.Configuration.NuGetConfigurationException"
+    {
+        return false;
+    }
+    let message = failure["message"].as_str().expect("settings diagnostic");
+    let Some(attribute) = ["key", "value"].into_iter().find(|name| {
+        message.contains(&format!(
+            "Missing required attribute '{name}' in element 'add'"
+        ))
+    }) else {
+        return false;
+    };
+    let base = &harness.base;
+    let Some(path) = files.iter().find(|path| {
+        path.starts_with(base) && message.ends_with(&format!("Path: '{}'.", path.display()))
+    }) else {
+        return false;
+    };
+    // Repair the generated bytes and lay them out again to preserve
+    // read-only states and links. The last write wins on a volume that
+    // takes distinct spellings for the same file.
+    let target = std::fs::canonicalize(path).unwrap();
+    let placements = case.placements.iter_mut().map(|p| {
+        (
+            base.join(&p.dir).join(p.name.component().unwrap()),
+            &mut p.content,
+        )
+    });
+    let files = case
+        .files
+        .iter_mut()
+        .map(|(path, bytes)| (base.join(path), bytes));
+    let (_, bytes) = placements
+        .chain(files)
+        .rev()
+        .find(|(path, _)| std::fs::canonicalize(path).is_ok_and(|p| p == target))
+        .expect("NuGet named a generated file");
+    let text = std::str::from_utf8(bytes).expect("the model read UTF-8");
+    let doc = roxmltree::Document::parse(text).expect("the model read well-formed XML");
+    let sections = doc
+        .root_element()
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("config"));
+    for (i, section) in sections.enumerate() {
+        if i == 0 && section.has_tag_name("config") {
+            continue;
+        }
+        if let Some(item) = section
+            .children()
+            .find(|n| n.has_tag_name("add") && n.attribute(attribute).is_none())
+        {
+            bytes.drain(item.range());
+            lay_out(harness, case).expect("recreate the original file states");
+            return true;
+        }
+    }
+    false
+}
+
+/// Compare both readers on this case. Also report whether the user
+/// config existed before NuGet could create it.
+fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
+    if let Err(refusal) = lay_out(harness, case) {
+        return (Verdict::Unmade(refusal), false);
+    }
     let root = harness.base.join(&case.root);
     let mut environment = harness.environment.clone();
     for (name, value) in &case.variables {
@@ -311,11 +389,11 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
             None => environment.remove(OsStr::new(name)),
         };
     }
-    // Ask Borzoi first. NuGet can create a missing user config, which
-    // would change the question we asked the second reader.
-    let ours = model_within_deadline(root.clone(), environment);
-    // Check the actual path before running NuGet. On a case-insensitive
-    // file system a different spelling may already name this file.
+    // Ask Borzoi first. NuGet can create a missing user config, but
+    // Borzoi must decline if the file was missing at the start.
+    let ours = model_within_deadline(root.clone(), environment.clone());
+    // Check the actual path. On a case-insensitive file system a
+    // different spelling may already name this file.
     let user_config = harness.base.join(&case.user_config).is_file();
     assert!(
         user_config || ours.is_err(),
@@ -340,17 +418,30 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
     let answered = theirs["ok"].as_bool().expect("ok is a bool");
     let verdict = match ours {
         Ok(committed) => {
-            if !answered {
+            let mut replays = Vec::new();
+            let mut answer = &theirs;
+            let mut repaired = None;
+            while !answer["ok"].as_bool().expect("ok is a bool") {
                 assert!(
-                    case.unread_fault,
-                    "Borzoi chose {committed:?} although NuGet rejected the settings\n{}",
+                    case.unread_fault
+                        && repair_unread_item(
+                            harness,
+                            repaired.get_or_insert_with(|| case.clone()),
+                            &committed.config_files,
+                            answer
+                        ),
+                    "Borzoi chose {committed:?} but NuGet rejected the settings with {answer}\n{}",
                     describe()
                 );
-                return (
-                    Verdict::CommittedWhereNuGetThrewOnAnUnreadSection,
-                    user_config,
+                assert_eq!(
+                    model_within_deadline(root.clone(), environment.clone()).as_ref(),
+                    Ok(&committed),
+                    "removing an item from a section Borzoi skips changed its answer"
                 );
+                replays.push(harness.oracle.request(&request));
+                answer = replays.last().unwrap();
             }
+            let theirs = answer;
             let folder = normalise(theirs["folder"].as_str().expect("folder"));
             assert_eq!(
                 committed.folder,
@@ -370,7 +461,11 @@ fn grade(harness: &mut Harness, case: &Case) -> (Verdict, bool) {
                 "Borzoi and NuGet disagree on the config files or their order\n{}",
                 describe()
             );
-            Verdict::Committed(committed)
+            if answered {
+                Verdict::Committed(committed)
+            } else {
+                Verdict::CommittedAfterRepairs(replays)
+            }
         }
         Err(decline) => Verdict::Declined {
             decline,
@@ -1112,7 +1207,7 @@ fn run_case(harness: &mut Harness, census: &Census, tally: &mut Tally, case: &Ca
             return;
         }
         Verdict::Committed(_) => "commit",
-        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection => "commit where NuGet threw elsewhere",
+        Verdict::CommittedAfterRepairs(_) => "commit where NuGet threw elsewhere",
         Verdict::Declined {
             nuget_threw: None, ..
         } => "decline",
@@ -1154,7 +1249,7 @@ fn run_case(harness: &mut Harness, census: &Census, tally: &mut Tally, case: &Ca
                 }
             }
         }
-        Verdict::CommittedWhereNuGetThrewOnAnUnreadSection => tally.unread_faults += 1,
+        Verdict::CommittedAfterRepairs(_) => tally.unread_faults += 1,
         Verdict::DeclinedUnanswerable => tally.declined_unanswerable += 1,
         Verdict::Unmade(_) => unreachable!("returned above"),
         Verdict::Declined {
@@ -1260,4 +1355,101 @@ fn deep_global_packages_folder_matches_nuget() {
         (2, cases_per_seed(3000), true),
         (3, cases_per_seed(3000), false),
     ]);
+}
+
+#[test]
+fn an_unopened_config_cannot_excuse_a_relative_packages_folder() {
+    let mut harness = Harness::spawn(false);
+    let mut case = Case::empty();
+    case.set_variable("NUGET_PACKAGES", Some("relative".to_owned()));
+    case.files.push((
+        "tree/l0/ignored.xml".to_owned(),
+        b"<configuration><Config><add key='bad'/></Config></configuration>".to_vec(),
+    ));
+    case.unread_fault = true;
+    assert!(matches!(
+        grade(&mut harness, &case).0,
+        Verdict::Declined { .. }
+    ));
+    let answer = harness.oracle.request(&json!({
+        "op": "globalPackagesFolder",
+        "root": harness.base.join(&case.root),
+        "environment": case.variables,
+    }));
+    assert_eq!(answer["stage"], "folder", "{answer}");
+}
+
+fn two_unread_faults() -> Case {
+    let mut case = Case::empty();
+    case.files[0].1 = b"<configuration>
+        <Config><add Key='bad' value='x'/></Config>
+        <config><add key='bad'/></config>
+    </configuration>"
+        .to_vec();
+    case.unread_fault = true;
+    case
+}
+
+#[test]
+fn multiple_unread_faults_need_a_successful_replay() {
+    // Exercise a non-default hierarchy. Grade compares the exact folder
+    // and file list, which can also include machine-wide settings.
+    let mut case = two_unread_faults();
+    case.files.push((
+        format!("{}/extra.config", listed_folder("home")),
+        config_text("custom-packages", ""),
+    ));
+    for locale in [None, Some("fr_FR.UTF-8"), Some("tr_TR.UTF-8")] {
+        let mut harness = match locale {
+            None => Harness::spawn(false),
+            Some(locale) => Harness::spawn_with(false, &[], &[("LC_ALL", locale)]),
+        };
+        let (verdict, _) = grade(&mut harness, &case);
+        let Verdict::CommittedAfterRepairs(replays) = verdict else {
+            panic!("locale {locale:?}, expected a replay, got {verdict:?}");
+        };
+        let [remaining, success] = replays.as_slice() else {
+            panic!("locale {locale:?}, expected two replays, got {replays:?}");
+        };
+        assert_eq!(remaining["ok"], false);
+        assert_eq!(remaining["stage"], "settings");
+        assert!(
+            remaining["message"]
+                .as_str()
+                .unwrap()
+                .contains("Missing required attribute 'value'"),
+            "{remaining}"
+        );
+        assert_eq!(success["ok"], true, "{success}");
+    }
+}
+
+#[test]
+fn repairing_unread_items_cannot_excuse_a_subsequent_folder_error() {
+    let mut harness = Harness::spawn(false);
+    let mut case = two_unread_faults();
+    case.set_variable("NUGET_PACKAGES", Some("relative".to_owned()));
+    lay_out(&mut harness, &case).unwrap();
+    let request = json!({
+        "op": "globalPackagesFolder",
+        "root": harness.base.join(&case.root),
+        "environment": case.variables,
+    });
+    let files = [harness.base.join(&case.user_config)];
+    for _ in 0..2 {
+        let answer = harness.oracle.request(&request);
+        assert!(!repair_unread_item(&mut harness, &mut case, &[], &answer));
+        assert!(
+            repair_unread_item(&mut harness, &mut case, &files, &answer),
+            "{answer}"
+        );
+    }
+    let answer = harness.oracle.request(&request);
+    assert_eq!(answer["stage"], "folder", "{answer}");
+    assert!(!repair_unread_item(
+        &mut harness,
+        &mut case,
+        &files,
+        &answer
+    ));
 }

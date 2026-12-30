@@ -15,6 +15,7 @@ use borzoi_generator::{
 };
 use borzoi_generator_fixture::{Plan, step};
 use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::stack_probe::{self, Limited};
 use proptest::prelude::*;
 
 use super::run::{declared, expected, plan};
@@ -117,9 +118,13 @@ fn module_of(fields: &[&str]) -> String {
 }
 
 /// The module whose `step` has this body, with `fields` before it.
-fn stepping(fields: &str, body: &str) -> Module {
+fn stepping_wasm(fields: &str, body: &str) -> Vec<u8> {
     let step = format!(r#"(func (export "step") (param i32 i32) (result i64) {body})"#);
-    load(&module_of(&[fields, ALLOCATE, &step])).unwrap_or_else(|error| panic!("{error}"))
+    wat::parse_str(module_of(&[fields, ALLOCATE, &step])).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn stepping(fields: &str, body: &str) -> Module {
+    Module::load(&stepping_wasm(fields, body)).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// An import of any kind, though nothing uses it.
@@ -306,6 +311,86 @@ fn a_module_that_never_finishes_is_stopped() {
     // Not to `MAX_FUEL`, which is some seconds.
     let given = stepping(MEMORY, "(loop br 0) unreachable").step_within(MAX_FUEL / 1000, b"");
     assert_eq!(given, Err(Stopped::Fuel));
+}
+
+const PUBLIC_FUEL_CASE: &str = "BORZOI_GENERATOR_PUBLIC_FUEL";
+
+#[test]
+fn public_step_enforces_the_documented_fuel_limit() {
+    let outcome = stack_probe::run_case_limited(
+        "generator::module::public_fuel_child",
+        PUBLIC_FUEL_CASE,
+        "step",
+        Duration::from_secs(120),
+    );
+    assert_eq!(outcome, Limited::Survived("checked".to_owned()));
+}
+
+/// Measure the entire empty-input call in wasmi, independently of the
+/// fuel the host gives its store. Both host entry points share that code.
+fn measured_fuel(wasm: &[u8]) -> u64 {
+    let mut config = wasmi::Config::default();
+    config
+        .consume_fuel(true)
+        .compilation_mode(wasmi::CompilationMode::Eager);
+    let engine = wasmi::Engine::new(&config);
+    let module = wasmi::Module::new(&engine, wasm).unwrap();
+    let mut store = wasmi::Store::new(&engine, ());
+    let budget = MAX_FUEL + 1;
+    store.set_fuel(budget).unwrap();
+    let instance = wasmi::Instance::new(&mut store, &module, &[]).unwrap();
+    let allocate = instance
+        .get_typed_func::<u32, u32>(&store, "allocate")
+        .unwrap();
+    let step = instance
+        .get_typed_func::<(u32, u32), u64>(&store, "step")
+        .unwrap();
+    let at = allocate.call(&mut store, 0).unwrap();
+    assert_eq!(step.call(&mut store, (at, 0)).unwrap(), 0);
+    budget - store.get_fuel().unwrap()
+}
+
+/// Each self-copy costs one fuel unit per 64 bytes. Measure the loop
+/// overhead on short runs, then use a final copy to spend the remainder.
+#[test]
+#[ignore = "bounded child of public_step_enforces_the_documented_fuel_limit"]
+fn public_fuel_child() {
+    if stack_probe::requested_case(PUBLIC_FUEL_CASE).is_none() {
+        return;
+    }
+    let bytes = 1 << 20;
+    let workload = |rounds: u64, remainder: u64| {
+        // One page beyond the 1 MiB copy leaves room for the cost of
+        // the loop instructions in the final copy.
+        let last = remainder * 64;
+        stepping_wasm(
+            r#"(memory (export "memory") 17)"#,
+            &format!(
+                "(local $i i32)
+                 (loop $again
+                   i32.const 0 i32.const 0 i32.const {bytes} memory.copy
+                   local.get $i i32.const 1 i32.add local.tee $i
+                   i32.const {rounds} i32.lt_u br_if $again)
+                 i32.const 0 i32.const 0 i32.const {last} memory.copy
+                 i64.const 0"
+            ),
+        )
+    };
+    let first = measured_fuel(&workload(1, 0));
+    let per_round = measured_fuel(&workload(2, 0)) - first;
+    for (need, expected) in [
+        (MAX_FUEL, Ok(Vec::new())),
+        (MAX_FUEL + 1, Err(Stopped::Fuel)),
+    ] {
+        let remaining = need - first;
+        let wasm = workload(1 + remaining / per_round, remaining % per_round);
+        assert_eq!(measured_fuel(&wasm), need);
+        let module = Module::load(&wasm).unwrap();
+        assert_eq!(module.step_within(need - 1, b""), Err(Stopped::Fuel));
+        assert_eq!(module.step_within(need, b""), Ok(Vec::new()));
+        assert_eq!(module.step(b""), expected, "workload requiring {need}");
+    }
+    stack_probe::report("checked");
 }
 
 /// Whatever a call spends its fuel on, there is an amount that it needs: with any less it

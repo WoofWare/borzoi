@@ -505,6 +505,12 @@ enum OperatorScan {
     NoneBefore(usize),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Lengths of the ignored prefixes inspected by operator lookahead.
+    pub(super) static IGNORED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn scan_operator(rest: &[u8]) -> OperatorScan {
     const fn is_op_char(b: u8) -> bool {
         matches!(
@@ -532,6 +538,8 @@ fn scan_operator(rest: &[u8]) -> OperatorScan {
         .iter()
         .take_while(|&&b| matches!(b, b'.' | b'$' | b'?'))
         .count();
+    #[cfg(test)]
+    IGNORED_BYTES.set(IGNORED_BYTES.get() + ignored);
     // `$` is ignored and significant both; past the ignored run, any
     // `op_char` but `:` is significant.
     let significant = rest[..ignored].contains(&b'$')
