@@ -1,30 +1,33 @@
-//! The newline table, [`LineStarts`] (`docs/token-pipeline-soa-plan.md`, D3).
+//! Convert between UTF-8 byte offsets and F# line and column numbers.
 
-/// A 1-based line and a 0-based column, in [`LineStarts`]'s sense: FCS's
-/// source position.
-///
-/// The column counts UTF-16 code units from the line's start, as FCS's
-/// lexbuf does (it reads the source as a .NET string): `é` advances it by one
-/// and `𝔸`, a surrogate pair, by two. Every offside comparison is made in that
-/// scale, so a column must never be a byte count. [`LineStarts::byte_offset`]
-/// recovers a position's byte offset.
+/// A position in the source as the F# compiler counts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinePos {
+    /// One-based line number.
     pub line: u32,
+    /// Zero-based column in UTF-16 code units. For example, `é` occupies
+    /// one column and `𝔸` occupies two.
     pub col: u32,
 }
 
-/// The first byte of every line of one source, in FCS's sense, beside the
-/// source it indexes.
+/// Convert between byte offsets and [`LinePos`] values for one file.
+/// Use [`Self::byte_offset`] to look up any position and [`Self::cursor`]
+/// to convert a sequence of offsets in ascending order.
 ///
-/// FCS breaks lines at `newline = '\n' | '\r' '\n'` (`lex.fsl:315`), so the
-/// byte after every `\n` starts a line, and a lone `\r` starts none. That
-/// holds wherever the `\n` sits: FCS's lexbuf counts the breaks inside block
-/// comments, strings and inactive `#if` regions too, which no token of the
-/// lexer's marks. So the table is computed from the bytes, not from tokens.
+/// ```
+/// use borzoi_cst::tokens::{LinePos, LineStarts};
 ///
-/// FCS strips a file-start UTF-8 BOM before it counts columns, so line 1
-/// starts past one. A `U+FEFF` anywhere else is an ordinary character.
+/// let lines = LineStarts::new("é𝔸\nend");
+/// let after_letters = LinePos { line: 1, col: 3 };
+/// assert_eq!(lines.byte_offset(after_letters), 6);
+/// let mut cursor = lines.cursor();
+/// assert_eq!(cursor.advance_to(6), after_letters);
+/// assert_eq!(cursor.advance_to(7), LinePos { line: 2, col: 0 });
+/// ```
+///
+/// Each `\n` starts a new line, even in a comment, string or inactive
+/// branch. A lone `\r` doesn't. Columns on the first line start after
+/// any UTF-8 byte order mark.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineStarts<'s> {
     /// The source, read for [`Self::byte_offset`].
@@ -76,12 +79,11 @@ fn wide_chars(bytes: &[u8]) -> Vec<(u32, u32)> {
 }
 
 impl<'s> LineStarts<'s> {
-    /// The table of `source`, in one pass over its bytes, and a second over
-    /// a source that is not all ASCII.
+    /// Index the lines of `source`.
     ///
     /// # Panics
     ///
-    /// If `source` is 4 GiB or longer.
+    /// Panics if the source is 4 GiB or larger.
     pub fn new(source: &'s str) -> Self {
         assert!(
             u32::try_from(source.len()).is_ok(),
@@ -128,16 +130,16 @@ impl<'s> LineStarts<'s> {
         }
     }
 
-    /// How many lines the source has: one more than its `\n`s.
+    /// Number of lines, including an empty last line if the text ends in `\n`.
     pub fn line_count(&self) -> usize {
         self.starts.len()
     }
 
-    /// The first byte of the 1-based `line`.
+    /// Byte offset of the start of `line`, counting from line 1.
     ///
     /// # Panics
     ///
-    /// If the source has no line `line`.
+    /// Panics for line 0 or a line past the end of the file.
     pub fn line_start(&self, line: u32) -> usize {
         match (line as usize)
             .checked_sub(1)
@@ -148,26 +150,21 @@ impl<'s> LineStarts<'s> {
         }
     }
 
-    /// The byte offset of `pos`: its line's start, plus its column, plus the
-    /// bytes the non-ASCII characters between spend beyond their UTF-16 code
-    /// units. Each
-    /// such character found before the offset moves it on by its excess, so
-    /// this costs a search for the line's first one and a step per one
-    /// before the offset, and an ASCII line no step at all. A column in line 1
-    /// of a source with a file-start BOM counts from past the BOM, so offset
-    /// 0, which [`LineCursor::advance_to`] gives column 0, comes back as the
-    /// BOM's end.
+    /// Return the UTF-8 byte offset of a position in this file. If the file
+    /// starts with a byte order mark, line 1 column 0 maps to the byte after it.
     ///
     /// # Panics
     ///
-    /// If the source has no line `pos.line`, or if `pos.col` ends inside a
-    /// surrogate pair or past the line's end.
+    /// Panics if the line doesn't exist, the column falls past its end
+    /// or the column falls inside a UTF-16 surrogate pair.
     pub fn byte_offset(&self, pos: LinePos) -> usize {
         let start = self.line_start(pos.line);
         let line_end = self
             .starts
             .get(pos.line as usize)
             .map_or(self.source.len(), |&next| next as usize - 1);
+        // Each non-ASCII character before the position contributes
+        // extra UTF-8 bytes. Moving past one can bring another into range.
         let mut wide = self.wide.partition_point(|&(at, _)| (at as usize) < start);
         let base = wide.checked_sub(1).map_or(0, |i| self.wide[i].1);
         let mut offset = start + pos.col as usize;
@@ -204,9 +201,8 @@ impl<'s> LineStarts<'s> {
     }
 }
 
-/// A position in a [`LineStarts`] that only moves forward, so finding the
-/// line and column of each of an ascending run of offsets costs one step per
-/// line and per non-ASCII character crossed, not a search or a rescan.
+/// Convert byte offsets to [`LinePos`] in ascending order. Start a new
+/// cursor with [`LineStarts::cursor`] to revisit an earlier offset.
 #[derive(Debug, Clone)]
 pub struct LineCursor<'a> {
     table: &'a LineStarts<'a>,
@@ -223,16 +219,13 @@ pub struct LineCursor<'a> {
 }
 
 impl<'a> LineCursor<'a> {
-    /// Move to byte `offset` and return its line and column. The column
-    /// counts UTF-16 code units from the line's start, so it is 0 at the
-    /// start of a source with a file-start BOM as well as past it.
+    /// Move to a UTF-8 character boundary and return its position. The
+    /// offsets before and after an initial byte order mark both give column 0.
     ///
     /// # Panics
     ///
-    /// If `offset` is before the cursor's last offset or past the end of the
-    /// source, and, with debug assertions on, if it is inside a character
-    /// (the filter calls this on every token boundary, where the check would
-    /// cost more than the rest of the call).
+    /// Panics if the offset goes backwards or past the end of the file.
+    /// Debug builds also check that it lies on a character boundary.
     pub fn advance_to(&mut self, offset: usize) -> LinePos {
         let source = self.table.source;
         assert!(
@@ -257,10 +250,10 @@ impl<'a> LineCursor<'a> {
             .is_some_and(|&next| next <= offset)
         {
             self.line += 1;
-            self.cross_wide(starts[self.line]);
+            self.advance_past_non_ascii(starts[self.line]);
             self.line_excess = self.excess;
         }
-        self.cross_wide(offset);
+        self.advance_past_non_ascii(offset);
         self.last = offset;
         // Only line 1 of a source with a file-start BOM starts past an
         // offset the cursor can reach (offset 0), whose column is 0.
@@ -278,9 +271,8 @@ impl<'a> LineCursor<'a> {
         }
     }
 
-    /// Count the non-ASCII characters that start before `offset` into
-    /// `wide` and `excess`.
-    fn cross_wide(&mut self, offset: u32) {
+    /// Account for non-ASCII characters that start before `offset`.
+    fn advance_past_non_ascii(&mut self, offset: u32) {
         while let Some(&(at, excess)) = self.table.wide.get(self.wide)
             && at < offset
         {

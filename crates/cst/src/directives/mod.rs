@@ -1,9 +1,10 @@
-//! Conditional-compilation directive support.
+//! Choose which F# code is active for a set of conditional compilation
+//! symbols. For a single expression, pass the text after `#if` or `#elif` to
+//! [`parse_if_expr`] and test the resulting [`Condition`].
 //!
-//! Mirrors FCS's `LexerIfdefExpression` / `pppars.fsy` / `pplex.fsl`. Currently
-//! only Stage 1 (expression AST + parser) is present; later stages add the
-//! line recogniser, the stateful preprocessor driver, and `#nowarn` / `#line`
-//! handling. See `docs/ifdef-plan.md`.
+//! For a whole file, [`lex_with_symbols`] yields tokens in active branches.
+//! [`lex_with_symbols_full_trivia`] also yields directives and skipped text.
+//! If you only need diagnostics and `#line` mappings, use [`preprocess`].
 
 pub mod driver;
 pub mod expr;

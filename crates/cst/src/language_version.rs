@@ -1,26 +1,11 @@
-//! [`LanguageVersion`] — the F# language surface a parse targets.
+//! Choose the F# language rules that apply to a file.
 //!
-//! Mirrors FCS's `LanguageVersion`
-//! (`../fsharp/src/Compiler/Facilities/LanguageFeatures.fs`): the same set of
-//! recognised `<LangVersion>` strings and the same alias resolution. In
-//! particular FCS sets `latestVersion = latestMajorVersion = defaultVersion =
-//! 11.0`, so `default`, `latest`, and `latestmajor` all resolve to 11.0 today,
-//! and `preview` is a sentinel above every numbered version (FCS's
-//! `previewVersion = 9999`). See [`docs/ast-versioning-plan.md`] D3.
-//!
-//! Beyond faithful `<LangVersion>` parsing, the type answers each FCS
-//! `SupportsFeature` question the lexer, lex-filter and parser ask:
-//! [`LanguageVersion::supports`] over [`LanguageFeature`], which is generated
-//! from the feature table `crates/cst/language-features.tsv` (see
-//! [`docs/ast-versioning-plan.md`], "The feature table").
-//!
-//! [`docs/ast-versioning-plan.md`]: ../../../docs/ast-versioning-plan.md
+//! Read a project's `<LangVersion>` with [`LanguageVersion::from_lang_version_text`].
+//! If the project doesn't set one, use [`LanguageVersion::DEFAULT`]. Pass
+//! the result in [`ParseOptions`](crate::parser::ParseOptions).
 
-/// An F# language version, as selected by `<LangVersion>` in a project file.
-///
-/// Ordering is by language surface, with [`Preview`](LanguageVersion::Preview)
-/// above every numbered version (FCS models it as `9999`). The derived
-/// [`Ord`] follows declaration order, which is ascending.
+/// An F# language version. Versions sort in release order, with
+/// [`Preview`](Self::Preview) after every numbered release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LanguageVersion {
     /// F# 4.6.
@@ -39,57 +24,50 @@ pub enum LanguageVersion {
     V9_0,
     /// F# 10.0.
     V10_0,
-    /// F# 11.0 — FCS's `defaultVersion`, and what `default`/`latest`/
-    /// `latestmajor` resolve to.
+    /// F# 11.0, the default language version.
     V11_0,
-    /// `<LangVersion>preview</LangVersion>` — every preview feature on. FCS's
-    /// `previewVersion = 9999`, ordered above all numbered versions.
+    /// Enable preview features as well as those in numbered releases.
     Preview,
 }
 
 impl LanguageVersion {
-    /// The version an unspecified project uses — FCS's `defaultVersion` (11.0),
-    /// which `default`/`latest`/`latestmajor` all resolve to, and what the LSP
-    /// parses a project at when it sets no `<LangVersion>`.
+    /// The version selected by `default`, `latest` and `latestmajor`.
     pub const DEFAULT: LanguageVersion = LanguageVersion::V11_0;
 
-    /// The bottom of the ladder — the least surface this parser models.
+    /// The earliest language version this parser supports.
     pub const MIN: LanguageVersion = LanguageVersion::V4_6;
 
-    /// The top of the ladder: every implemented feature on.
-    ///
-    /// Any two versions bracket every version-gated decision the parser makes
-    /// between them. Each such gate is a *monotone threshold* — a feature
-    /// becomes available at some version and stays available — so a producer
-    /// that agrees at two versions agrees at every version between them. That
-    /// is what lets
-    /// [`diagnostics_are_invariant_over`](crate::parser::diagnostics_are_invariant_over)
-    /// decide a range by evaluating its two ends.
+    /// The latest language version, including preview features.
     pub const MAX: LanguageVersion = LanguageVersion::Preview;
 
-    /// Whether `feature` is available at this version (FCS's
-    /// `LanguageVersion.SupportsFeature`).
+    /// Can source written for this version use `feature`?
+    ///
+    /// ```
+    /// use borzoi_cst::language_version::{LanguageFeature, LanguageVersion};
+    ///
+    /// let feature = LanguageFeature::ExtendedStringInterpolation;
+    /// assert!(!LanguageVersion::V7_0.supports(feature));
+    /// assert!(LanguageVersion::V8_0.supports(feature));
+    /// ```
     pub fn supports(self, feature: LanguageFeature) -> bool {
         self >= feature.introduced()
     }
 
-    /// One version from each band of the gates that shape the token stream —
-    /// the lex-filter's `RelaxWhitespace2` (F# 6.0) and `StrictIndentation`
-    /// (F# 8.0), and the lexer's `ExtendedStringInterpolation` (F# 8.0) —
-    /// ascending. Two versions in the same band filter every source
-    /// to the same stream, so comparing parses at these decides whether a
-    /// parse flagged
-    /// [`shape_depends_on_language_version`](crate::parser::Parse::shape_depends_on_language_version)
-    /// really differs between any two versions.
+    /// One version for each set of rules that can affect the shape of a tree.
+    /// Compare parses at these versions if [`Parse::shape_depends_on_language_version`](crate::parser::Parse::shape_depends_on_language_version)
+    /// is true and you need to know whether the tree actually changes.
+    ///
+    /// F# 6 changed the whitespace rules. F# 8 added strict indentation and
+    /// extended string interpolation. Other features can change the diagnostics
+    /// without changing the token stream.
     pub const SHAPE_REPRESENTATIVES: [LanguageVersion; 3] = [
         LanguageVersion::V5_0,
         LanguageVersion::V7_0,
         LanguageVersion::DEFAULT,
     ];
 
-    /// The member of [`SHAPE_REPRESENTATIVES`](Self::SHAPE_REPRESENTATIVES)
-    /// sharing this version's band, i.e. the version whose token stream this
-    /// one's always equals.
+    /// The version in [`Self::SHAPE_REPRESENTATIVES`] that produces the same
+    /// token stream as this version.
     pub fn shape_representative(self) -> LanguageVersion {
         match (
             self.supports(LanguageFeature::RelaxWhitespace2),
@@ -101,9 +79,7 @@ impl LanguageVersion {
         }
     }
 
-    /// Every numbered version, ascending. Excludes
-    /// [`Preview`](LanguageVersion::Preview) (it is not a numbered surface).
-    /// Primarily a test/iteration aid.
+    /// Numbered releases in ascending order, excluding [`Self::Preview`].
     pub const NUMBERED: [LanguageVersion; 9] = [
         LanguageVersion::V4_6,
         LanguageVersion::V4_7,
@@ -116,16 +92,18 @@ impl LanguageVersion {
         LanguageVersion::V11_0,
     ];
 
-    /// Resolve a `<LangVersion>` string exactly as FCS's `getVersionFromString`
-    /// does: case-insensitive, with the `preview`/`default`/`latest`/
-    /// `latestmajor` aliases and the `N` / `N.0` numeric forms. Aliases collapse
-    /// to concrete versions (FCS compares on the resolved value, not the
-    /// original text).
+    /// Read the value of `<LangVersion>`. Names are case insensitive.
+    /// Returns `None` for empty or unrecognised values.
     ///
-    /// Returns `None` for anything FCS maps to its `0m` "invalid" sentinel —
-    /// including `"?"`, `"5.00"`, out-of-range numbers, and empty input — so a
-    /// caller can diagnose an unrecognised pin rather than silently choosing a
-    /// version.
+    /// ```
+    /// use borzoi_cst::language_version::LanguageVersion as V;
+    ///
+    /// assert_eq!(V::from_lang_version_text("8"), Some(V::V8_0));
+    /// assert_eq!(V::from_lang_version_text("8.0"), Some(V::V8_0));
+    /// assert_eq!(V::from_lang_version_text("8.00"), None);
+    /// assert_eq!(V::from_lang_version_text("LatestMajor"), Some(V::DEFAULT));
+    /// assert_eq!(V::from_lang_version_text("preview"), Some(V::Preview));
+    /// ```
     pub fn from_lang_version_text(text: &str) -> Option<LanguageVersion> {
         // Mirrors getVersionFromString in LanguageFeatures.fs. `<LangVersion>`
         // values are ASCII, so ASCII-uppercasing matches FCS's
@@ -151,9 +129,8 @@ impl LanguageVersion {
 pub use crate::syntax::features::{FcsEffect, FcsStage, LanguageFeature};
 
 impl LanguageFeature {
-    /// FCS's FS3350 message for using the feature at `lang`
-    /// (`chkFeatureNotLanguageSupported`). FCS spells a preview feature's
-    /// version `'PREVIEW'` (`LanguageVersion.GetFeatureVersionString`).
+    /// Format the F# compiler's FS3350 message for a feature that `lang`
+    /// doesn't support. The message names the earliest version that supports it.
     pub fn not_available_message(self, lang: LanguageVersion) -> String {
         let introduced = match self.introduced() {
             LanguageVersion::Preview => "'PREVIEW'".to_string(),

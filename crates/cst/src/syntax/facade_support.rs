@@ -1,16 +1,13 @@
-//! What the generated per-version facades (`generated::facades`) share: the
-//! node newtype, written once as a macro so each facade's code is one line per
-//! node.
+//! Shared implementation of the typed nodes in the versioned syntax
+//! modules. Each node accepts the syntax kinds listed for its version.
 
-/// A facade's node newtype over the union's node of the same name, casting
-/// from exactly the listed kinds (its lock's `node` lines). Its `Debug` is the
-/// union node's, so a facade value and the union value it re-casts print the
-/// same. `to_union` is the escape back to the union, under `unstable-union`.
+/// Wrap a node for one F# version. Reuse the underlying node's debug
+/// format so a caller can compare the same tree across versions.
 macro_rules! facade_node {
     ($name:ident: $($kind:ident)|+) => {
         #[doc = concat!(
-            "A `", $(stringify!($kind), " ",)+
-            "node (`docs/ast-versioning-plan.md` D4)."
+            "A typed view of the following syntax kinds in this F# version.\n\n",
+            $("* `", stringify!($kind), "`\n",)+
         )]
         #[derive(Clone, PartialEq, Eq, Hash)]
         pub struct $name(crate::syntax::union::$name);
@@ -41,8 +38,9 @@ macro_rules! facade_node {
 
         impl $name {
             #[doc = concat!(
-                "This node as the union's [`", stringify!($name),
-                "`](crate::syntax::", stringify!($name), ")."
+                "Read the same node as [`", stringify!($name),
+                "`](crate::syntax::", stringify!($name),
+                ") with access to syntax from all language versions."
             )]
             #[cfg(feature = "unstable-union")]
             pub fn to_union(&self) -> crate::syntax::union::$name {

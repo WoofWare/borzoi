@@ -1,109 +1,50 @@
-//! Line-oriented recogniser for hash directives.
+//! Recognise one line of conditional compilation (`#if`, `#elif`, `#else`
+//! or `#endif`), warning settings (`#nowarn` or `#warnon`) or source
+//! coordinates (`#line` or `# 1 "file.fs"`). [`recognise_directive`] leaves
+//! other directives, such as `#load` and `#r`, to the ordinary lexer.
 //!
-//! Two flavours of single-line `#`-directive:
+//! A directive may have spaces or tabs before the `#`. After `#if` or
+//! `#elif`, leave a space or tab before the condition. After `#else` or
+//! `#endif` only spaces, tabs and a `//` comment are allowed.
 //!
-//! 1. The four **conditional-compilation** directives (`#if` / `#elif` /
-//!    `#else` / `#endif`), which drive the preprocessor state machine.
-//!    Mirrors the patterns in FCS's `src/Compiler/lex.fsl`:
-//!
-//!    ```text
-//!    anywhite* "#if"    anywhite+ anystring
-//!    anywhite* "#elif"  anywhite+ anystring
-//!    anywhite* "#else"  anywhite* ("//" anystring)?
-//!    anywhite* "#endif" anywhite* ("//" anystring)?
-//!    ```
-//!
-//! 2. The three **trivia** directives (`#nowarn` / `#warnon` / `#line`),
-//!    plus the alternate bare-numeric form of `#line` that fslex / fsyacc
-//!    emit (e.g. `# 1 "fsyacclex.fsl"`). FCS recognises these at the
-//!    lexer level and swallows them under `SkipTrivia`; we mirror that by
-//!    returning a payload-less variant the driver discards without
-//!    touching the ifdef stack or emitting a token. From `lex.fsl`:
-//!
-//!    ```text
-//!    anywhite* ("#nowarn" | "#warnon") anystring
-//!    ('#' anywhite* | "#line" anywhite+) digit+ anywhite*
-//!       ('@'? "\"" [^'\n''\r''"']+ '"')? anywhite* newline
-//!    ```
-//!
-//! `anywhite` is the FCS character class `[' ' '\t']`. Directives are
-//! single-line: they consume from `line_start` up to (but not including) the
-//! line-terminating `\n`. The `#` may be preceded only by horizontal
-//! whitespace, mirroring F#'s rule that the directive must be the first
-//! non-whitespace token on its line (FCS calls this `shouldStartLine`; in
-//! the wrapper-style architecture used here, the driver only invokes this
-//! recogniser at fresh line starts, and `(**)#if` is rejected because the
-//! `(` shows up before the `#`).
-//!
-//! `#if` / `#elif` require at least one whitespace character separating the
-//! keyword from the expression body — matching FCS, where the grammar
-//! literally writes `anywhite+`. Without it, the line is reported as
-//! `MissingSeparator` (this includes `#if(FOO)`, which FCS also rejects).
-//! When the separator is present but the body is empty or comment-only,
-//! the error is `MissingExpression` instead.
-//!
-//! `#else` / `#endif` take no expression. They allow trailing horizontal
-//! whitespace and an optional `// ...` line comment; anything else after
-//! the keyword is `UnexpectedTokensAfterDirective`.
-//!
-//! `#nowarn` / `#warnon` swallow the whole line regardless of body shape
-//! (FCS rule is `anywhite* ("#nowarn"|"#warnon") anystring`). There is *no*
-//! word-boundary requirement after the keyword: FCS matches `#nowarn40`,
-//! `#warnonx`, `#nowarnings`, … and leaves later passes to diagnose them.
-//!
-//! `#line` requires the FCS-strict shape
-//!   `"#line" anywhite+ digit+ anywhite* ('@'? "\"" [^"\n\r]+ '"')? anywhite* newline`.
-//! Bare `#line`, `#line foo`, `#line 5 garbage`, `#line 5 "unterminated`,
-//! and `#line 5 @foo` (no quotes after the `@`) all fail the FCS regex
-//! and fall through to ordinary lexing. The bare-numeric `# N "file"`
-//! alternate uses the same tail validation. FCS's `newline` class is
-//! `'\n' | '\r' '\n'` — so a `#line` line running into EOF, or one ending
-//! with a lone `\r`, does not match the rule and is left to ordinary lexing.
-//!
-//! `#ifdef`, `#elseif`, `#load`, `#r`, `#light`, …: not handled — the
-//! recogniser returns `None`, and the caller continues normal lexing.
+//! Warning directives take the rest of the line, even if the arguments
+//! are malformed. A line mapping needs a number, an optional quoted file
+//! name and an LF or CRLF line ending. For example, `#line 5` at the end
+//! of a file without a final newline falls through to ordinary lexing.
 
 use super::expr::{Condition, ParseError as ExprParseError, parse_if_expr};
 use crate::language_version::{LanguageFeature, LanguageVersion};
 use std::ops::Range;
 
-/// A warning number parsed from a `#nowarn` / `#warnon` directive argument.
-///
-/// Mirrors FCS, which parses each argument with `Int32.TryParse` after
-/// stripping quotes and an optional `FS` prefix (see
-/// `src/Compiler/SyntaxTree/WarnScopes.fs`, `getNumber`). The stored value can
-/// therefore be negative or larger than any real F# warning number; deciding
-/// which values are meaningful is left to the consumer.
+/// A number read from `#nowarn` or `#warnon`. Any signed 32-bit integer
+/// can appear here, including numbers that name no F# warning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WarningNumber(pub i32);
 
-/// One parsed `#nowarn` / `#warnon` argument: its [`WarningNumber`] and whether
-/// FCS accepts it only under `LanguageFeature.ParsedHashDirectiveArgumentNonQuotes`
-/// (F# 9.0, [`LanguageFeature::ParsedHashDirectiveArgumentNonQuotes`]) —
-/// an unquoted argument (`40`, `FS40`) or an `FS`-prefixed one, even quoted
-/// (`"FS40"`). Below 9.0 FCS drops such an argument (`WarnScopes.getNumber`).
+/// One argument to `#nowarn` or `#warnon`. Use
+/// [`Directive::warning_numbers`] to select the arguments that apply to
+/// your language version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WarningArgument {
     pub number: WarningNumber,
+    /// Whether the argument requires F# 9 or later
+    /// ([`LanguageFeature::ParsedHashDirectiveArgumentNonQuotes`]).
+    /// For example, `40`, `FS40` and `"FS40"` require F# 9. The quoted
+    /// number `"40"` also works in earlier versions.
     pub needs_non_quoted_arguments: bool,
 }
 
-/// A recognised hash directive — either a conditional-compilation directive
-/// that drives the preprocessor state machine, or a trivia directive
-/// (`#nowarn` / `#warnon` / `#line`) that the driver silently consumes.
+/// A conditional, warning or line directive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Directive {
     If(Condition),
     Elif(Condition),
     Else,
     EndIf,
-    /// `#nowarn ...` — suppress the listed warning(s) for the rest of the
-    /// file. `numbers` holds the parsed warning arguments in source order,
-    /// including those only F# 9.0+ accepts; [`Directive::warning_numbers`]
-    /// reads them at a language version.
-    /// Arguments FCS can't parse as a warning number — and a keyword glued to
-    /// a non-whitespace byte (e.g. `#nowarn40`, which FCS reads as the
-    /// directive identifier `nowarn40`) — yield an empty list.
+    /// Suppress the listed warnings. Use [`Directive::warning_numbers`]
+    /// to select the arguments accepted by your language version.
+    /// An unrecognised argument contributes no number. For example,
+    /// `#nowarn40` yields an empty list.
     NoWarn {
         numbers: Vec<WarningArgument>,
     },
@@ -112,28 +53,19 @@ pub enum Directive {
     WarnOn {
         numbers: Vec<WarningArgument>,
     },
-    /// `#line N "file"` or the bare-numeric alternate `# N "file"` —
-    /// source-position pragma emitted by fslex / fsyacc and other code
-    /// generators. `number` is the virtual line number (0 if the digit run
-    /// overflows `i32`, mirroring FCS's overflow-to-0); `file` is the raw
-    /// filename text between the quotes (no unescaping; a leading `@` is
-    /// ignored), or `None` when the directive carries only a line number.
+    /// The coordinates for the next line, as in `#line 3 "a.fs"` or
+    /// `# 3 "a.fs"`. A number that overflows `i32` becomes zero.
+    /// The optional file name contains the text between the quotes
+    /// without unescaping it. A leading `@` before the quotes is ignored.
     Line {
         number: u32,
         file: Option<String>,
     },
 }
 
-/// The four CC directive keywords as a payload-free tag. Returned alongside
-/// [`DirectiveError`] so the driver can update its ifdef stack consistently
-/// when the directive body fails to parse — `#elif` with a bad expression
-/// still pops/pushes the stack differently from a bad `#if`, and `#endif x`
-/// must still close a frame.
-///
-/// Trivia directives (`#nowarn` / `#warnon` / `#line`) have no
-/// `DirectiveKind` variant: they are state-neutral, and the driver
-/// short-circuits them by checking [`Directive::is_trivia`] before
-/// calling [`Directive::kind`].
+/// The conditional keyword alone. This lets a caller act on a directive
+/// even if its arguments are invalid. For example, `#endif extra` still
+/// ends a conditional block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectiveKind {
     If,
@@ -143,9 +75,8 @@ pub enum DirectiveKind {
 }
 
 impl Directive {
-    /// The CC directive kind, if any. `None` for trivia directives
-    /// (`#nowarn` / `#warnon` / `#line`), which don't affect the ifdef
-    /// stack and so don't fit into the `DirectiveKind` taxonomy.
+    /// The conditional keyword, or `None` for `#nowarn`, `#warnon` or
+    /// `#line`.
     pub fn kind(&self) -> Option<DirectiveKind> {
         match self {
             Self::If(_) => Some(DirectiveKind::If),
@@ -156,10 +87,8 @@ impl Directive {
         }
     }
 
-    /// True for `#nowarn` / `#warnon` / `#line` — directives that FCS
-    /// recognises at the lexer level but emits no token for under
-    /// `SkipTrivia`. The driver swallows them without touching the
-    /// ifdef stack.
+    /// Whether this is `#nowarn`, `#warnon` or `#line`. These directives
+    /// leave the choice of active code unchanged.
     pub fn is_trivia(&self) -> bool {
         matches!(
             self,
@@ -167,9 +96,9 @@ impl Directive {
         )
     }
 
-    /// The warning numbers a `#nowarn` / `#warnon` lists, as FCS reads them at
-    /// `lang`: below F# 9.0 the arguments only the non-quoted form admits are
-    /// dropped. Empty for every other directive.
+    /// Warning numbers accepted by `lang`, in source order. Versions
+    /// before F# 9 skip unquoted or `FS`-prefixed arguments. Returns
+    /// an empty list for directives other than `#nowarn` and `#warnon`.
     pub fn warning_numbers(&self, lang: LanguageVersion) -> Vec<WarningNumber> {
         let (Self::NoWarn { numbers } | Self::WarnOn { numbers }) = self else {
             return Vec::new();
@@ -187,38 +116,29 @@ impl Directive {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recognised {
     pub directive: Directive,
-    /// `line_start..line_end` — covers from the start of the line through to
-    /// (but excluding) the line terminator (any of `\n`, `\r`, `\r\n`), or
-    /// to `source.len()` if the directive runs to end of source.
+    /// Bytes occupied by the directive, excluding the line ending.
+    /// [`recognise_directive`] includes any leading whitespace.
+    /// [`recognise_warn_directive_mid_line`] starts at the `#`.
     pub range: Range<usize>,
 }
 
-/// A malformed directive. The line looked enough like `#if` / `#elif` /
-/// `#else` / `#endif` to commit to the directive parse, but the body was
-/// invalid. The driver still updates its ifdef state (typically treating
-/// `#if`/`#elif` as `false`) and emits the error as a diagnostic.
+/// A conditional directive with a recognised keyword and an invalid body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectiveError {
-    /// Which CC keyword was being parsed. Lets the driver pick the right
-    /// recovery action (e.g. pop the stack for a bad `#endif`).
+    /// Which directive to recover from.
     pub keyword: DirectiveKind,
     pub kind: DirectiveErrorKind,
     pub range: Range<usize>,
 }
 
+/// Why a conditional directive could not be parsed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectiveErrorKind {
-    /// `#if` / `#elif` lacked the whitespace separator FCS requires
-    /// between the keyword and its body — either the line is just the
-    /// bare keyword (`#if`, `#if<EOL>`) or the next char is not
-    /// whitespace (`#if(FOO)`). FCS handles these via a separate lex
-    /// rule that does *not* open a conditional section, so the driver
-    /// must not push a frame either.
+    /// No space or tab follows `#if` or `#elif`, as in `#if(FOO)`.
+    /// This does not open a conditional section.
     MissingSeparator,
-    /// `#if` / `#elif` had the required separator whitespace but no
-    /// expression body — empty body or a `// ...` comment only
-    /// (`#if   `, `#if // c`). FCS recognises this as a malformed
-    /// well-formed directive and pushes a false frame.
+    /// A separator follows `#if` or `#elif`, but the condition is
+    /// missing, as in `#if // comment`. The condition counts as false.
     MissingExpression,
     /// The expression body parsed unsuccessfully.
     ExpressionParse(ExprParseError),
@@ -226,19 +146,12 @@ pub enum DirectiveErrorKind {
     UnexpectedTokensAfterDirective,
 }
 
-/// Try to recognise a CC directive starting at `line_start` in `source`.
+/// Read a directive at byte offset `line_start`, either zero or just
+/// after `\n` or `\r`. Returns `None` for any other offset, or if the line
+/// does not match one of the [supported directives](self).
 ///
-/// `line_start` must be 0 or follow a `\n`. The recogniser is defensive: it
-/// returns `None` rather than panicking if this invariant is violated.
-///
-/// Returns:
-/// - `None` — the line isn't a CC directive (regular code, an unrelated
-///   `#`-directive like `#nowarn`, an `#ifdef` / `#elseif` word-boundary
-///   mismatch, an empty line, or an offset that isn't at a line start).
-///   The caller continues normal lexing from `line_start`.
-/// - `Some(Ok(_))` — well-formed directive.
-/// - `Some(Err(_))` — malformed but unmistakably a CC directive. The driver
-///   should still treat the line as consumed.
+/// Both `Some(Ok(_))` and `Some(Err(_))` consume the line up to the line
+/// ending. The error case reports a malformed conditional directive.
 pub fn recognise_directive(
     source: &str,
     line_start: usize,
@@ -568,11 +481,9 @@ fn warn_directive_after_hash(
     })
 }
 
-/// A `#nowarn` / `#warnon` directive whose `#` sits at `hash` after other
-/// tokens on its line. FCS's rule is a token rule, so it matches wherever a
-/// token starts, not only at a line start; it then reports FS3874
-/// (`shouldStartLine`) and the directive still runs to the end of the line.
-/// The range runs from the `#` to the line end.
+/// Recognise `#nowarn` or `#warnon` after other tokens on the same
+/// line. Pass the byte offset of the `#`. F# reports FS3874 for this
+/// placement but still reads the directive to the end of the line.
 pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
     let bytes = source.as_bytes();
     // The prefix first: the line-end scan is paid only by a directive,
