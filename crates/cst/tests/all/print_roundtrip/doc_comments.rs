@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
+use std::path::Path;
 
 use borzoi_print::doc::{DocComment, DocError, DocText, DocXml};
 use borzoi_print::names::ValueName;
@@ -427,7 +428,12 @@ impl<'a> Parsed<'a> {
             if case(&module[2]) == "NamedModule" {
                 parsed.declaration(&module[4], one(last(&module[0])));
             }
-            parsed.others(&module[4], first, &mut vec!["SynModuleOrNamespace"]);
+            for (i, field) in items(module).iter().enumerate() {
+                // The declarations are next.
+                if i != 3 {
+                    parsed.others(field, first, &mut vec!["SynModuleOrNamespace"]);
+                }
+            }
             parsed.decls(&module[3], fates.map(|fates| fates[i].as_slice()));
         }
         parsed
@@ -646,6 +652,28 @@ fn comment(lines: &[String]) -> Result<Option<DocComment>, &'static str> {
     Ok(Some(comment))
 }
 
+/// The range of each comment in `value`. F# has some comments twice.
+fn comment_ranges(value: &Json, found: &mut BTreeSet<String>) {
+    match value {
+        Json::Object(fields) if is_comment(fields) => {
+            if !items(&value["Lines"]).is_empty() {
+                found.insert(value["Range"].to_string());
+            }
+        }
+        Json::Object(fields) => fields.values().for_each(|v| comment_ranges(v, found)),
+        Json::Array(values) => values.iter().for_each(|v| comment_ranges(v, found)),
+        _ => {}
+    }
+}
+
+fn keep_all(fates: &[Fate]) -> bool {
+    fates.iter().all(|fate| match fate {
+        Fate::Dropped => false,
+        Fate::Kept => true,
+        Fate::KeptModule(fates) => keep_all(fates),
+    })
+}
+
 /// A file with the comments of its text.
 pub struct Read<V: Version> {
     pub file: ImplFile<V>,
@@ -669,7 +697,8 @@ impl<V: Version> Read<V> {
 ///
 /// # Panics
 ///
-/// Panics if the declarations of `file` aren't those of the parse.
+/// Panics if the declarations of `file` aren't those of the parse. If none were dropped, also panics
+/// unless each comment in the parse was either kept or lost, once.
 pub fn read<V: Version>(file: &ImplFile<V>, record: &str, fates: Option<&[Vec<Fate>]>) -> Read<V> {
     let record = read_fcs_record(record);
     let parsed = Parsed::read(&record, fates);
@@ -695,6 +724,15 @@ pub fn read<V: Version>(file: &ImplFile<V>, record: &str, fates: Option<&[Vec<Fa
         declarations.next().is_none(),
         "the parse has more declarations"
     );
+    if fates.is_none_or(|fates| fates.iter().all(|fates| keep_all(fates))) {
+        let mut all = BTreeSet::new();
+        comment_ranges(&record, &mut all);
+        assert_eq!(
+            all.len(),
+            kept + lost.len(),
+            "a comment is missed, or counted twice"
+        );
+    }
     Read { file, kept, lost }
 }
 
@@ -767,16 +805,16 @@ fn source_file(name: &str, source: &str) -> tempfile::NamedTempFile {
 /// are those of the whole project.
 fn checked(source: &str) -> Checked {
     let prelude = format!("[<AutoOpen>]\nmodule Prelude\n{PRELUDE}");
-    checked_project(&[
+    let files = [
         source_file("Prelude", &prelude),
         source_file("Documented", source),
-    ])
+    ];
+    checked_project(&files.each_ref().map(|file| file.path()))
 }
 
 /// Checks a project. Returns the uses in its last file, and the diagnostics of the whole project.
-fn checked_project(files: &[tempfile::NamedTempFile]) -> Checked {
-    let paths: Vec<_> = files.iter().map(|file| file.path()).collect();
-    let response = fcs_xml_docs(&paths, &DefaultVersion::LANGUAGE.to_string());
+fn checked_project(files: &[&Path]) -> Checked {
+    let response = fcs_xml_docs(files, &DefaultVersion::LANGUAGE.to_string());
     let mut response: Response = serde_json::from_str(&response).expect("a response");
     assert_eq!(response.batch_error, None);
     assert_eq!(response.files.len(), files.len());
@@ -859,10 +897,14 @@ fn documents_its_symbols<V: Version>(file: &ImplFile<V>, choices: &[u16]) -> Res
     Ok(declarations.len())
 }
 
-/// The documentation that F# gives to the symbols that `source` defines, in the order of the text.
-/// Returns `None` if `source` doesn't type-check on its own.
+/// The symbols that `source` defines, in the order of the text, with the documentation that F# gives
+/// to each. The documentation is empty if F# gives none. Returns `None` if `source` doesn't type-check on its own.
 pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
-    let answer = checked_project(&[source_file("Documented", source)]);
+    // A file with no `module` of its own defines one named after the file.
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("Documented.fs");
+    std::fs::write(&path, source).expect("write source");
+    let answer = checked_project(&[&path]);
     if answer.diagnostics.iter().any(|d| d.severity == "Error") {
         return None;
     }
@@ -871,7 +913,6 @@ pub fn documentation(source: &str) -> Option<Vec<(String, Vec<String>)>> {
         .into_iter()
         .filter(|u| u.is_from_definition && !u.is_generated())
         .map(|u| (u.range.start, u.name, u.unprocessed.unwrap_or_default()))
-        .filter(|(_, _, lines)| !lines.is_empty())
         .collect();
     found.sort();
     Some(
@@ -1026,6 +1067,15 @@ fn comments_document_every_kind_of_declaration() {
         documents_its_symbols(&file, &choices).unwrap_or_else(|e| panic!("{e}"));
         parses_as(&file, &choices).unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+/// The comparison notices a comment that moves to another symbol of the same name.
+#[test]
+fn a_comment_that_moves_is_noticed() {
+    let text = |a, b| format!("module M\nmodule A =\n{a}  let x = 1\nmodule B =\n{b}  let x = 1\n");
+    let (first, second) = (text("  /// on x\n", ""), text("", "  /// on x\n"));
+    assert_eq!(documents_alike(&first, &first), Some(Ok(())));
+    assert!(matches!(documents_alike(&first, &second), Some(Err(_))));
 }
 
 /// F# reports some errors without saying where they are. [`checked`] has to include those.

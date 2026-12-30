@@ -554,6 +554,7 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         let found = documentation(&print_impl_file(&source.tree)).expect("it type-checks");
         let found: Vec<(&str, Vec<&str>)> = found
             .iter()
+            .filter(|(_, lines)| !lines.is_empty())
             .map(|(name, lines)| (name.as_str(), lines.iter().map(String::as_str).collect()))
             .collect();
         let wanted: Vec<_> = documented.iter().map(|(n, ls)| (*n, ls.to_vec())).collect();
@@ -562,6 +563,29 @@ fn a_doc_comment_is_kept_or_lost_for_a_reason() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A comment inside an attribute counts too. F# parses these attributes, though
+/// its type checker refuses them.
+#[test]
+fn a_doc_comment_in_an_attribute_is_counted() {
+    let attribute = "[<System.Obsolete(\n  /// local\n  let y = \"a\"\n  y)>]";
+    let indented = format!("  {}", attribute.replace('\n', "\n  "));
+    for text in [
+        format!("{attribute}\nmodule M\nlet x = 1\n"),
+        format!("module M\n{attribute}\nmodule N =\n  let x = 1\n"),
+        format!("module M\ntype T =\n{indented}\n  abstract A : int\n"),
+    ] {
+        match sweep_source(&text) {
+            Outcome::RoundTripped { dropped, docs, .. } => assert_eq!(
+                (dropped, docs.to_string().as_str()),
+                (vec![], " docs=0 docs lost: 1 on a `let` in an expression"),
+                "{text}"
+            ),
+            Outcome::Skipped(why) => panic!("{text}  skipped: {why}"),
+            Outcome::Failed(why) => panic!("{text}  {why}"),
+        }
+    }
 }
 
 /// The census names the construct a type definition is dropped for: each
