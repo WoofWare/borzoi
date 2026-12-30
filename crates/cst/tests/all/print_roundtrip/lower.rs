@@ -140,6 +140,18 @@ pub struct Tally {
     pub kept: usize,
     /// Why each dropped declaration was dropped.
     pub dropped: Vec<Decline>,
+    /// What became of each declaration, in the order of the text: a list for
+    /// each module or namespace section of the file.
+    pub fates: Vec<Vec<Fate>>,
+}
+
+/// What lowering made of a declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    Dropped,
+    Kept,
+    /// A nested module that was kept, with what became of its own declarations.
+    KeptModule(Vec<Fate>),
 }
 
 /// `root` as a tree, dropping every declaration that does not lower.
@@ -213,7 +225,11 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                 access: None,
                 decls,
             },
-        ] if attributes.is_empty() => Ok(ImplFile::AnonModule(decls_lossy(decls, tally, false))),
+        ] if attributes.is_empty() => {
+            let (decls, fates) = decls_lossy(decls, tally, false);
+            tally.fates.push(fates);
+            Ok(ImplFile::AnonModule(decls))
+        }
         [
             NormalisedModule {
                 kind:
@@ -226,13 +242,17 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                 access,
                 decls,
             },
-        ] => Ok(ImplFile::NamedModule(NamedModule {
-            doc: None,
-            attributes: attributes_of(attributes)?,
-            access: access.map(lower_access),
-            name: entity_path(long_id)?,
-            body: module_body(*is_rec, decls_lossy(decls, tally, *is_rec))?,
-        })),
+        ] => {
+            let (decls, fates) = decls_lossy(decls, tally, *is_rec);
+            tally.fates.push(fates);
+            Ok(ImplFile::NamedModule(NamedModule {
+                doc: None,
+                attributes: attributes_of(attributes)?,
+                access: access.map(lower_access),
+                name: entity_path(long_id)?,
+                body: module_body(*is_rec, decls)?,
+            }))
+        }
         modules => {
             let mut namespaces = Vec::new();
             for m in modules {
@@ -256,7 +276,13 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                 tally
                     .dropped
                     .extend(values.iter().map(|_| Decline("namespace: a value")));
-                let decls = decls_lossy(taken, tally, m.is_rec);
+                let (decls, fates) = decls_lossy(taken, tally, m.is_rec);
+                let mut fates = fates.into_iter();
+                let fates = m.decls.iter().map(|d| match namespace_takes(d) {
+                    true => fates.next().expect("a fate for each declaration"),
+                    false => Fate::Dropped,
+                });
+                tally.fates.push(fates.collect());
                 namespaces
                     .push(Namespace::new(name, module_body(m.is_rec, decls)?).map_err(refused)?);
             }
@@ -268,8 +294,9 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
     }
 }
 
-/// `decls` as a module's declarations, dropping each that does not lower;
-/// `in_rec` if the module is recursive, itself or in a recursive group.
+/// `decls` as a module's declarations, dropping each that does not lower,
+/// with what became of each; `in_rec` if the module is recursive, itself or
+/// in a recursive group.
 ///
 /// Every declaration that lowers is tried first as one list, as F#'s
 /// checker judges a list whole: a prefix the list refuses may belong to a
@@ -279,9 +306,9 @@ fn decls_lossy<'a, V: Version>(
     decls: impl IntoIterator<Item = &'a NormalisedDecl>,
     tally: &mut Tally,
     in_rec: bool,
-) -> ModuleDecls<V> {
-    let lowered: Vec<(L<ModuleDecl<V>>, Option<Tally>)> =
-        decls.into_iter().map(|d| lower_one(d, in_rec)).collect();
+) -> (ModuleDecls<V>, Vec<Fate>) {
+    let mut fates = Vec::new();
+    let lowered: Vec<_> = decls.into_iter().map(|d| lower_one(d, in_rec)).collect();
     // In a recursive group, the rank of the last declaration kept: opens
     // first, then module abbreviations, then the rest.
     let rank_after = |d: &ModuleDecl<V>, rank: u8| {
@@ -305,11 +332,11 @@ fn decls_lossy<'a, V: Version>(
     if let Some(list) = whole {
         for (d, inner) in lowered {
             match d {
-                Ok(_) => keep(tally, inner),
-                Err(why) => lose(tally, why, inner),
+                Ok(_) => fates.push(keep(tally, inner)),
+                Err(why) => fates.push(lose(tally, why, inner)),
             }
         }
-        return list;
+        return (list, fates);
     }
     let mut out = ModuleDecls::default();
     let mut rank = 0;
@@ -321,18 +348,21 @@ fn decls_lossy<'a, V: Version>(
         });
         match kept {
             Ok(after) => {
-                keep(tally, inner);
+                fates.push(keep(tally, inner));
                 rank = after;
             }
-            Err(d) => lose(tally, d, inner),
+            Err(d) => fates.push(lose(tally, d, inner)),
         }
     }
-    out
+    (out, fates)
 }
 
+/// The tally of a nested module's own declarations, and what became of each.
+type Inner = (Tally, Vec<Fate>);
+
 /// `d` lowered on its own, with, for a nested module, the tally of its own
-/// declarations.
-fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>, Option<Tally>) {
+/// declarations and what became of each.
+fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>, Option<Inner>) {
     let NormalisedDecl::NestedModule {
         long_id,
         is_rec,
@@ -344,7 +374,7 @@ fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>,
         return (decl(d, in_rec), None);
     };
     let mut inner = Tally::default();
-    let body = decls_lossy(decls, &mut inner, in_rec || *is_rec);
+    let (body, fates) = decls_lossy(decls, &mut inner, in_rec || *is_rec);
     let module = (|| {
         let [name] = long_id.as_slice() else {
             return decline("dotted nested module name");
@@ -357,27 +387,31 @@ fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>,
             body: module_body(*is_rec, body)?,
         }))
     })();
-    (module, Some(inner))
+    (module, Some((inner, fates)))
 }
 
 /// Count a kept declaration: a nested module's own declarations in its
 /// place.
-fn keep(tally: &mut Tally, inner: Option<Tally>) {
+fn keep(tally: &mut Tally, inner: Option<Inner>) -> Fate {
     match inner {
-        Some(inner) => {
+        Some((inner, fates)) => {
             tally.kept += inner.kept;
             tally.dropped.extend(inner.dropped);
+            Fate::KeptModule(fates)
         }
-        None => tally.kept += 1,
+        None => {
+            tally.kept += 1;
+            Fate::Kept
+        }
     }
 }
 
 /// Count a dropped declaration, for `why`. A nested module loses each
 /// declaration it would have kept, and is one loss if it had none to keep
 /// or drop.
-fn lose(tally: &mut Tally, why: Decline, inner: Option<Tally>) {
+fn lose(tally: &mut Tally, why: Decline, inner: Option<Inner>) -> Fate {
     match inner {
-        Some(inner) => {
+        Some((inner, _)) => {
             let lost = if inner.kept == 0 && inner.dropped.is_empty() {
                 1
             } else {
@@ -388,6 +422,7 @@ fn lose(tally: &mut Tally, why: Decline, inner: Option<Tally>) {
         }
         None => tally.dropped.push(why),
     }
+    Fate::Dropped
 }
 
 /// Whether a namespace takes `d` as written: anything but a `let` or an

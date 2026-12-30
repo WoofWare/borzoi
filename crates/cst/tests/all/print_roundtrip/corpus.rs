@@ -32,6 +32,17 @@
 //!   everything else; the pairs in [`super::check_level`] hold the comparison
 //!   itself.
 //!
+//! The round trip keeps doc comments. F#'s parse of the file says which
+//! declaration each comment is on, the tree is given it there
+//! ([`super::doc_comments::read`]), and F# must read the same comment, line for
+//! line, on the same declaration of the printing. The manifest line of a file
+//! with comments on declarations that were kept has ` docs=N`, the number of
+//! comments kept, and ` docs lost: N REASON` for those that weren't. A comment
+//! on a dropped declaration goes with it and isn't counted. Nor is one that F#
+//! doesn't put on anything, such as a `///` before an expression. If a file is kept
+//! whole, comments and all, and type-checks on its own, then F# must also give
+//! the same documentation to the symbols that the file and its printing define.
+//!
 //! The decline census the round trip prints ranks what to model next.
 //!
 //! A second corpus is the files WoofWare.Myriad's source generators write, at
@@ -43,24 +54,25 @@
 //! types of other files, so FCS checks none of them alone and none has a
 //! check-level line.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use borzoi_cst::parser::{Parse, parse};
+use borzoi_cst::parser::{Parse, parse_with_symbols};
 use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_print::tree::ImplFile;
-use borzoi_print::version::DefaultVersion;
+use borzoi_print::version::{DefaultVersion, Version};
 use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
+use super::doc_comments::{Read, documentation, documents_alike, read};
 use super::lower::{Decline, Tally, lower_file_lossy};
 use super::symbols::{hold_branches, read_as_checked};
-use super::{CheckFailure, check_printed, panic_message};
+use super::{CheckFailure, FcsErrorRecord, check_printed, fcs_record_at, panic_message};
 use crate::common::corpus_manifest::{
     check_manifest, corpus_relative, regenerate_ignored, sort_by_corpus_key,
 };
-use crate::common::normalised_ast::normalise_parse;
+use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, myriad_corpus_root, par_map,
     read_corpus_source,
@@ -70,26 +82,89 @@ enum Outcome {
     /// Why the file has no tree at all.
     Skipped(&'static str),
     /// The file's tree round-tripped.
-    RoundTripped { kept: usize, dropped: Vec<Decline> },
+    RoundTripped {
+        kept: usize,
+        dropped: Vec<Decline>,
+        docs: Docs,
+    },
     /// The file's tree did not round-trip: a printer bug.
     Failed(String),
 }
 
+/// The doc comments of the declarations that were kept.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Docs {
+    kept: usize,
+    /// How many were lost, for each reason.
+    lost: BTreeMap<&'static str, usize>,
+    /// Whether F# gives the symbols of the file and of its printing the same
+    /// documentation, if the file was one to compare.
+    is_checked: bool,
+}
+
+impl std::fmt::Display for Docs {
+    /// What the manifest says, after the declarations: nothing if there are no
+    /// comments.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.kept > 0 || !self.lost.is_empty() {
+            write!(f, " docs={}", self.kept)?;
+        }
+        for (i, (why, n)) in self.lost.iter().enumerate() {
+            let before = if i == 0 { " docs lost:" } else { "," };
+            write!(f, "{before} {n} {why}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Puts the doc comments of `src` on `tree`, which was lowered from `root`, our
+/// parse of `src`.
+fn with_docs(
+    src: &str,
+    root: &NormalisedRoot,
+    tree: ImplFile<DefaultVersion>,
+    tally: &Tally,
+) -> Result<Read<DefaultVersion>, CheckFailure> {
+    if !src.contains("///") {
+        return Ok(Read::of_none(tree));
+    }
+    let record = fcs_record_at(src, DefaultVersion::LANGUAGE);
+    if let Ok(FcsErrorRecord { error: Some(e) }) = serde_json::from_str(&record) {
+        return Err(CheckFailure::FcsError(e));
+    }
+    if normalise_fcs_dump(&record) != *root {
+        let why = "F# parses the file differently, so its doc comments can't be read";
+        return Err(CheckFailure::Failed(why.to_owned()));
+    }
+    Ok(read(&tree, &record, Some(&tally.fates)))
+}
+
 /// `src`, an implementation file's text, as a tree at the corpus's version,
-/// with what lowering it kept and dropped; or why it has no tree.
+/// with what lowering it kept and dropped; or why it has no tree. It is read
+/// under the symbols that F# defines when [`fcs_record_at`] parses a text.
 fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
-    lower_parse(&parse(src))
+    lower_parse(&parse_as_compiled(src))
+}
+
+fn parse_as_compiled(src: &str) -> Parse {
+    let symbols = ["COMPILED", "EDITING"].map(str::to_owned);
+    parse_with_symbols(src, &HashSet::from(symbols))
 }
 
 /// [`lower_source`] of the text `parse` is the parse of.
 fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
+    lower_root(&normalised(parse)?)
+}
+
+fn normalised(parse: &Parse) -> Result<NormalisedRoot, &'static str> {
     if !parse.errors.is_empty() {
         return Err("parse errors");
     }
-    let Ok(root) = catch_unwind_silent(|| normalise_parse(parse)) else {
-        return Err("not normalisable");
-    };
-    lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)
+    catch_unwind_silent(|| normalise_parse(parse)).map_err(|_| "not normalisable")
+}
+
+fn lower_root(root: &NormalisedRoot) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
+    lower_file_lossy::<DefaultVersion>(root).map_err(|Decline(why)| why)
 }
 
 /// Whether the text `parse` is the parse of holds a conditional-compilation
@@ -127,10 +202,54 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
     if path.extension().and_then(|e| e.to_str()) == Some("fsi") {
         return Outcome::Skipped("signature file");
     }
-    let (tree, tally) = match lower_source(&src) {
+    sweep_source(&src)
+}
+
+/// A text as a tree with its doc comments, and what lowering it kept.
+struct Source {
+    tree: ImplFile<DefaultVersion>,
+    tally: Tally,
+    docs: Docs,
+}
+
+/// Reads `src`, an implementation file's text; or gives the round trip's
+/// outcome, if that is already settled.
+fn read_source(src: &str) -> Result<Source, Outcome> {
+    let lowered =
+        normalised(&parse_as_compiled(src)).and_then(|root| Ok((lower_root(&root)?, root)));
+    let ((tree, tally), root) = match lowered {
         Ok(lowered) => lowered,
-        Err(why) => return Outcome::Skipped(why),
+        Err(why) => return Err(Outcome::Skipped(why)),
     };
+    let read = match catch_unwind_silent(|| with_docs(src, &root, tree, &tally)) {
+        Ok(Ok(read)) => read,
+        Ok(Err(CheckFailure::FcsError(_))) => return Err(Outcome::Skipped("fcs-error")),
+        Ok(Err(why)) => return Err(Outcome::Failed(why.to_string())),
+        Err(payload) => {
+            let why = panic_message(&*payload);
+            let why = format!("reading the doc comments panicked: {why}");
+            return Err(Outcome::Failed(why));
+        }
+    };
+    let (tree, mut docs) = (read.file, Docs::default());
+    docs.kept = read.kept;
+    for why in read.lost {
+        *docs.lost.entry(why).or_default() += 1;
+    }
+    Ok(Source { tree, tally, docs })
+}
+
+/// What the round trip makes of `src`, an implementation file's text.
+fn sweep_source(src: &str) -> Outcome {
+    let Source {
+        tree,
+        tally,
+        mut docs,
+    } = match read_source(src) {
+        Ok(source) => source,
+        Err(outcome) => return outcome,
+    };
+    let is_whole = tally.dropped.is_empty() && docs.kept > 0 && docs.lost.is_empty();
     for printed in [
         print_impl_file(&tree),
         print_impl_file_with_every_break(&tree),
@@ -150,10 +269,22 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
                 ));
             }
         }
+        if is_whole {
+            match documents_alike(src, &printed) {
+                None => {}
+                Some(Ok(())) => docs.is_checked = true,
+                Some(Err(why)) => {
+                    return Outcome::Failed(format!(
+                        "{why}\n--- printed ---\n{printed}--- end ---"
+                    ));
+                }
+            }
+        }
     }
     Outcome::RoundTripped {
         kept: tally.kept,
         dropped: tally.dropped,
+        docs,
     }
 }
 
@@ -164,6 +295,8 @@ struct RoundTrips {
     files: Vec<(String, String)>,
     /// The number of declarations dropped for each reason.
     census: BTreeMap<&'static str, usize>,
+    /// How many files F#'s documentation was compared for.
+    docs_checked: usize,
 }
 
 /// Lower, print and read back each of `files`, which lie under `root`, and
@@ -179,17 +312,28 @@ fn round_trips(root: &Path, mut files: Vec<PathBuf>) -> RoundTrips {
     let mut failures = Vec::new();
     let mut census: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut kept_total, mut dropped_total) = (0, 0);
+    let mut docs_census: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut docs_total, mut docs_checked) = (0, 0);
     for (path, outcome) in files.iter().zip(outcomes) {
         let key = corpus_relative(root, path);
         let verdict = match outcome {
             Outcome::Skipped(why) => why.to_owned(),
-            Outcome::RoundTripped { kept, dropped } => {
+            Outcome::RoundTripped {
+                kept,
+                dropped,
+                docs,
+            } => {
                 kept_total += kept;
                 dropped_total += dropped.len();
                 for Decline(why) in &dropped {
                     *census.entry(why).or_default() += 1;
                 }
-                format!("kept={kept} dropped={}", dropped.len())
+                docs_total += docs.kept;
+                docs_checked += usize::from(docs.is_checked);
+                for (why, n) in &docs.lost {
+                    *docs_census.entry(why).or_default() += n;
+                }
+                format!("kept={kept} dropped={}{docs}", dropped.len())
             }
             Outcome::Failed(why) => {
                 failures.push(format!("{key}: {why}"));
@@ -210,6 +354,12 @@ fn round_trips(root: &Path, mut files: Vec<PathBuf>) -> RoundTrips {
         eprintln!("  {n:>6}  {why}");
     }
 
+    eprintln!("{docs_total} doc comments kept | the documentation of {docs_checked} files checked");
+    eprintln!("doc comments lost, by reason:");
+    for (why, n) in &docs_census {
+        eprintln!("  {n:>6}  {why}");
+    }
+
     assert!(
         failures.is_empty(),
         "{} corpus trees did not round-trip:\n{}",
@@ -225,6 +375,7 @@ fn round_trips(root: &Path, mut files: Vec<PathBuf>) -> RoundTrips {
     RoundTrips {
         files: entries,
         census,
+        docs_checked,
     }
 }
 
@@ -249,6 +400,10 @@ fn corpus_files(root: &Path) -> Vec<PathBuf> {
 fn every_corpus_tree_round_trips() {
     let root = corpus_root();
     let found = round_trips(&root, corpus_files(&root));
+    assert!(
+        found.docs_checked > 0,
+        "no file's documentation was compared"
+    );
     check_entries("print_roundtrip_corpus", found.files);
 }
 
@@ -274,6 +429,121 @@ fn every_generated_tree_round_trips() {
         "print_census_myriad",
         census.map(|(why, n)| (why.to_owned(), n.to_string())),
     );
+}
+
+/// Each doc comment stays on its own declaration, whatever is dropped around
+/// it, or is counted as lost for a reason. Each row is a text, what the manifest
+/// would say about its doc comments, and the documentation that F# gives to the
+/// symbols that its printing defines.
+#[test]
+fn a_doc_comment_is_kept_or_lost_for_a_reason() {
+    type Documented<'a> = &'a [(&'a str, &'a [&'a str])];
+    let table: &[(&str, &str, Documented)] = &[
+        ("let x = 1 // plain\n", "", &[]),
+        (
+            "/// on M\nmodule M\n/// on x\n///\n///   more\nlet x = 1\n",
+            " docs=2",
+            &[("M", &[" on M"]), ("x", &[" on x", "", "   more"])],
+        ),
+        (
+            "module M\n/// <summary>on x</summary>\nlet x = 1\n",
+            " docs=1",
+            &[("x", &[" <summary>on x</summary>"])],
+        ),
+        // Dropped declarations, with comments and without.
+        (
+            "module M\n/// one\nopen type System.Math\n/// two\nlet inline private a () = 2\n\
+             /// gone\ntype C () = class end\n/// three\nlet b = 3\n",
+            " docs=2",
+            &[("a", &[" two"]), ("b", &[" three"])],
+        ),
+        (
+            "module M\n/// on N\nmodule N =\n  /// gone\n  type C () = class end\n  \
+             /// on x\n  let x = 1\n/// on O\nmodule O =\n  let y = 2\n",
+            " docs=3",
+            &[("N", &[" on N"]), ("x", &[" on x"]), ("O", &[" on O"])],
+        ),
+        (
+            "namespace A\n/// gone\nlet x = 1\n/// on T\ntype T = { X : int }\n\
+             namespace B\n/// on U\ntype U = { Y : int }\n",
+            " docs=2",
+            &[("T", &[" on T"]), ("U", &[" on U"])],
+        ),
+        // F# puts neither of these on a declaration.
+        ("module M\n//// four\nlet x = 1\n", "", &[]),
+        ("module M\nlet x =\n  /// nothing\n  1\n", "", &[]),
+        (
+            "module M\n#if COMPILED\n/// yes\n#else\n/// no\n#endif\nlet x = 1\n",
+            " docs=1",
+            &[("x", &[" yes"])],
+        ),
+        (
+            "module M\n/// on f\nlet f () =\n  /// local\n  let y = 1\n  y\n",
+            " docs=1 docs lost: 1 on a `let` in an expression",
+            &[("f", &[" on f"])],
+        ),
+        (
+            "module M\n/// on U\ntype U =\n  | A of\n      /// field\n      q : int\n",
+            " docs=1 docs lost: 1 on a field of a union case",
+            &[("U", &[" on U"])],
+        ),
+        (
+            "module M\ntype T = { X : int }\n/// extends\ntype T with\n  /// on A\n  \
+             static member A = 1\n",
+            " docs=1 docs lost: 1 on a type extension (F# ignores it)",
+            &[("A", &[" on A"])],
+        ),
+        (
+            "module M\nlet x =\n  [ { new System.IDisposable with\n        /// member\n        \
+             member _.Dispose () = () } ]\n",
+            " docs=0 docs lost: 1 on a member of an object expression in an expression \
+             (F# ignores it)",
+            &[],
+        ),
+        (
+            "module M\n///close\nlet x = 1\n/// far\n///close\nlet y = 1\n/// a\n/// \n\
+             /// b\nlet z = 1\n",
+            " docs=0 docs lost: 3 spacing that the printer can't write",
+            &[],
+        ),
+        (
+            "module M\n///\nlet x = 1\n",
+            " docs=0 docs lost: 1 only whitespace",
+            &[],
+        ),
+        (
+            "module M\n/// \u{1}\nlet x = 1\n",
+            " docs=0 docs lost: 1 a character that XML can't represent",
+            &[],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (text, manifest, documented) in table {
+        let Ok(source) = read_source(text) else {
+            panic!("no tree: {text}");
+        };
+        if source.docs.to_string() != *manifest {
+            wrong.push(format!(
+                "{text}  wanted {manifest:?}, found {}",
+                source.docs
+            ));
+        }
+        match sweep_source(text) {
+            Outcome::RoundTripped { .. } => {}
+            Outcome::Skipped(why) => wrong.push(format!("{text}  skipped: {why}")),
+            Outcome::Failed(why) => wrong.push(format!("{text}  {why}")),
+        }
+        let found = documentation(&print_impl_file(&source.tree)).expect("it type-checks");
+        let found: Vec<(&str, Vec<&str>)> = found
+            .iter()
+            .map(|(name, lines)| (name.as_str(), lines.iter().map(String::as_str).collect()))
+            .collect();
+        let wanted: Vec<_> = documented.iter().map(|(n, ls)| (*n, ls.to_vec())).collect();
+        if found != wanted {
+            wrong.push(format!("{text}  wanted {wanted:?}, found {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The census names the construct a type definition is dropped for: each

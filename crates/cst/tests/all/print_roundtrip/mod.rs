@@ -2,9 +2,11 @@
 //!
 //! The property: for a tree `t` targeting F# version `V`, FCS at `V` parses
 //! the text `print(t)` with no diagnostic at all, and its parse lowers back to
-//! `t` exactly. A generated tree is checked at `preview` too, as every later
-//! version must read it the same way; and each gated construct is checked
-//! against the version below its gate, where FCS must reject it ([`gates`]).
+//! `t` exactly, with the same doc comment on each declaration
+//! ([`doc_comments::read`]). A generated tree is checked at `preview` too, as
+//! every later version must read it the same way; and each gated construct is
+//! checked against the version below its gate, where FCS must reject it
+//! ([`gates`]).
 //! Trees written over [`check`]'s typed names (the gates, the statement table,
 //! [`statements`], and trees drawn for a type, [`typed`]) are type-checked as
 //! well: F#'s checker refuses some of what parses, and must accept them all.
@@ -151,15 +153,21 @@ fn check_printed_at<V: Version>(
         return failed(format!("FCS diagnostics at {lang}: {diagnostics:?}"));
     }
     let fcs = normalise_fcs_dump(&json);
-    match lower::lower_file_strict::<V>(&fcs) {
+    // The normalised tree has no doc comments, so they are read separately.
+    let back = lower::lower_file_strict::<V>(&fcs).map(|back| match printed.contains("///") {
+        true => doc_comments::read(&back, &json, None),
+        false => doc_comments::Read::of_none(back),
+    });
+    match back {
         Err(d) => {
             return failed(format!(
                 "FCS's parse at {lang} does not lower: {d:?}\n  parse: {fcs:?}"
             ));
         }
-        Ok(back) if back != *tree => {
+        Ok(back) if back.file != *tree || !back.lost.is_empty() => {
             return failed(format!(
-                "FCS's parse at {lang} lowers to a different tree\n  printed: {tree:?}\n  read:    {back:?}"
+                "FCS's parse at {lang} lowers to a different tree\n  printed: {tree:?}\n  read:    {:?}\n  doc comments lost: {:?}",
+                back.file, back.lost
             ));
         }
         Ok(_) => {}
