@@ -564,15 +564,19 @@ fn a_run_that_succeeds_is_one_that_a_check_passes() {
 /// passes, and one that ends before it fails, and in between it is either.
 #[test]
 fn another_run_at_any_moment_is_no_error() {
-    let outputs = ["A.fs", "B.fs"]
-        .map(|file| output(file, &[("a", "one.fs")]))
-        .concat();
-    let text = format!("version = 1\ndirectory = \"Gen\"\n{outputs}");
+    // One generator is a file, and the other comes from a package.
+    let text = from_packages(&["A.fs"], &["Some.Plugin"]) + &output("B.fs", &[("a", "one.fs")]);
     let mut most = 0;
     for check in [true, false] {
         for before in [None, Some("Gen/A.fs")] {
             for at in 0.. {
                 let on_disk = OnDisk::new(&text);
+                install(&on_disk, "../packages", "Some.Plugin/1.0.0", &FIXTURE);
+                let (project, folder) = (on_disk.path("P.fsproj"), on_disk.path("../packages"));
+                on_disk.put(
+                    ASSETS,
+                    &assets(&project, &[&folder], &["Some.Plugin/1.0.0"]),
+                );
                 if let Some(file) = before {
                     on_disk.put(file, b"old");
                 }
@@ -867,6 +871,407 @@ fn the_first_step_that_fails_is_told() {
     on_disk.put("x.json", b"{}");
     on_disk.put("y.fs", b"");
     told(&["B.fs is not generated", "C.fs is not generated"]);
+}
+
+/// The file that `dotnet restore` writes, relative to the project's directory.
+const ASSETS: &str = "obj/project.assets.json";
+
+/// Creates the part of `project.assets.json` that Doggerel reads, for the project file `project`.
+/// Each package is written as `name/version`.
+fn assets(project: &Path, folders: &[&Path], packages: &[&str]) -> Vec<u8> {
+    let libraries = packages.iter().map(|package| {
+        let library = serde_json::json!({
+            "type": "package",
+            "path": package.to_ascii_lowercase(),
+        });
+        ((*package).to_owned(), library)
+    });
+    let libraries: serde_json::Map<_, _> = libraries.collect();
+    // `serde_json` sorts the keys of an object, so write this one by hand to keep its order.
+    let folders = folders.iter().map(|folder| {
+        let folder = serde_json::json!(format!("{}/", folder.display()));
+        format!("{folder}: {{}}")
+    });
+    let folders = folders.collect::<Vec<_>>().join(", ");
+    let libraries = serde_json::Value::Object(libraries);
+    let project = serde_json::json!({"restore": {"projectPath": project}});
+    format!(
+        "{{\"version\": 3, \"libraries\": {libraries}, \"packageFolders\": {{{folders}}}, \
+         \"project\": {project}}}"
+    )
+    .into_bytes()
+}
+
+/// Installs a package, written as `name/version`, in a package folder. It contains `generator`.
+fn install(on_disk: &OnDisk, folder: &str, package: &str, generator: &[u8]) {
+    let package = package.to_ascii_lowercase();
+    let directory = format!("{folder}/{package}");
+    on_disk.put(&format!("{directory}/doggerel/generator.wasm"), generator);
+    on_disk.put(&format!("{directory}/.nupkg.metadata"), b"{}");
+}
+
+/// A manifest with one output for each name in `files`. Its generator is the package of the same
+/// index in `packages`.
+fn from_packages(files: &[&str], packages: &[&str]) -> String {
+    let mut text = "version = 1\ndirectory = \"Gen\"\n".to_owned();
+    for (file, package) in files.iter().zip(packages) {
+        let package = format!("generator = {{ package = \"{package}\" }}");
+        let output = output(file, &[("a", "one.fs")]);
+        text += &output.replace("generator = \"g.wasm\"", &package);
+    }
+    text
+}
+
+/// A generator from a package produces the same output as the same generator from a path. The case
+/// of the package's name doesn't matter.
+#[test]
+fn a_generator_can_come_from_a_package() {
+    let by_path = OnDisk::new(&one_output());
+    by_path.done();
+    let expected = fs::read(by_path.path("Gen/A.fs")).unwrap();
+    for restored in ["Some.Plugin/1.2.3-Beta.4", "some.PLUGIN/1.2.3-Beta.4"] {
+        let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+        install(&on_disk, "../packages", restored, &FIXTURE);
+        let folder = on_disk.path("../packages");
+        // The project's directory may have moved since the restore.
+        let project = Path::new("/another/place/P.fsproj");
+        let packages = [restored, "Some.Plugin.More/9.0.0", "Some/2.0.0"];
+        on_disk.put(ASSETS, &assets(project, &[&folder], &packages));
+        assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+        assert_eq!(fs::read(on_disk.path("Gen/A.fs")).unwrap(), expected);
+    }
+}
+
+/// What a package folder contains for the package under test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Installed {
+    No,
+    /// There is a file where the directory of the package's versions should be.
+    Blocked,
+    /// The package's directory is a broken link.
+    BrokenLink,
+    /// NuGet hasn't written `.nupkg.metadata`, so it may not have finished installing the package.
+    Partly,
+    Yes,
+}
+
+/// Doggerel only looks in the first folder that `project.assets.json` lists. The state of any other
+/// folder makes no difference.
+#[test]
+fn only_the_first_package_folder_is_used() {
+    use Installed::{Blocked, BrokenLink, No, Partly, Yes};
+    const STATES: [Installed; 5] = [No, Blocked, BrokenLink, Partly, Yes];
+    // The folders' order isn't alphabetical, because `serde_json` can sort them.
+    const FIRST: &str = "../b";
+    const SECOND: &str = "../a";
+    // A valid generator in the second folder shows whether it was used when the first can't be. An
+    // invalid one shows whether it was used when the first can be.
+    let seconds = STATES
+        .into_iter()
+        .flat_map(|state| [(state, &FIXTURE[..]), (state, b"not a generator")]);
+    for (second, second_generator) in seconds {
+        for first in STATES {
+            let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+            let contents = [
+                (FIRST, first, &FIXTURE[..]),
+                (SECOND, second, second_generator),
+            ];
+            for (folder, state, generator) in contents {
+                match state {
+                    No => {}
+                    Blocked => on_disk.put(&format!("{folder}/some.plugin"), b""),
+                    BrokenLink => {
+                        fs::create_dir(on_disk.path(folder)).unwrap();
+                        let link = on_disk.path(&format!("{folder}/some.plugin"));
+                        symlink("missing", link).unwrap();
+                    }
+                    Partly | Yes => {
+                        install(&on_disk, folder, "Some.Plugin/1.0.0", generator);
+                        if state == Partly {
+                            let metadata = format!("{folder}/some.plugin/1.0.0/.nupkg.metadata");
+                            fs::remove_file(on_disk.path(&metadata)).unwrap();
+                        }
+                    }
+                }
+            }
+            let folders = [FIRST, SECOND].map(|folder| on_disk.path(folder));
+            let folders = [&*folders[0], &*folders[1]];
+            let project = on_disk.path("P.fsproj");
+            on_disk.put(ASSETS, &assets(&project, &folders, &["Some.Plugin/1.0.0"]));
+            if first == Yes {
+                assert_eq!(on_disk.done(), ["wrote Gen/A.fs"], "{second:?}");
+                continue;
+            }
+            let says = if first == Blocked {
+                "cannot read"
+            } else {
+                "version 1.0.0 of the package Some.Plugin is not installed"
+            };
+            for check in [true, false] {
+                let errors = on_disk.refused(check);
+                assert_eq!(errors.len(), 1, "{first:?} {second:?}: {errors:?}");
+                assert!(errors[0].contains(says), "{first:?} {second:?}: {errors:?}");
+            }
+        }
+    }
+}
+
+/// If the package folder can only be reached through the output directory, then creating that
+/// directory makes the package appear. That can't turn a successful run into a failing check,
+/// because Doggerel reports an error if it can't find the package.
+#[test]
+fn a_package_folder_may_be_reached_through_the_output_directory() {
+    let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+    install(&on_disk, "cache", "Some.Plugin/1.0.0", &FIXTURE);
+    install(&on_disk, "fallback", "Some.Plugin/1.0.0", &FIXTURE);
+    let folders = ["Gen/../cache", "fallback"].map(|folder| on_disk.path(folder));
+    let folders = [&*folders[0], &*folders[1]];
+    let project = on_disk.path("P.fsproj");
+    on_disk.put(ASSETS, &assets(&project, &folders, &["Some.Plugin/1.0.0"]));
+    for check in [true, false] {
+        let errors = on_disk.refused(check);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("is not installed"), "{errors:?}");
+    }
+    fs::create_dir(on_disk.path("Gen")).unwrap();
+    assert_eq!(on_disk.done(), ["wrote Gen/A.fs"]);
+}
+
+/// Each reason why a package's generator can't be found has its own error.
+#[test]
+fn a_missing_package_is_explained() {
+    let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+    let folder = on_disk.path("../packages");
+    let project = on_disk.path("P.fsproj");
+    let refused = |says: &[&str]| {
+        for check in [true, false] {
+            let errors = on_disk.refused(check);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            for say in says {
+                assert!(errors[0].contains(say), "{say}: {errors:?}");
+            }
+        }
+    };
+    let restore = |project: &Path, packages: &[&str]| {
+        on_disk.put(ASSETS, &assets(project, &[&folder], packages));
+    };
+    refused(&["obj/project.assets.json does not exist", "dotnet restore"]);
+    on_disk.put(ASSETS, b"{");
+    refused(&["cannot read", "obj/project.assets.json"]);
+    on_disk.put(ASSETS, b"{}");
+    refused(&["cannot read", "obj/project.assets.json", "missing field"]);
+    restore(Path::new("/x/Other.fsproj"), &["Some.Plugin/1.0.0"]);
+    refused(&["the packages of /x/Other.fsproj", "is for P.fsproj"]);
+    restore(&project, &["Some/1.0.0"]);
+    refused(&["not restored the package Some.Plugin", "PackageReference"]);
+    restore(&project, &["Some.Plugin/1.0.0", "Some.Plugin/2.0.0"]);
+    refused(&["several versions", "(1.0.0, 2.0.0)"]);
+    restore(&project, &["Some.Plugin/1.0.0"]);
+    refused(&["version 1.0.0", "is not installed", "dotnet restore"]);
+    on_disk.put("../packages/some.plugin/1.0.0/.nupkg.metadata", b"{}");
+    refused(&["does not contain a generator", "doggerel/generator.wasm"]);
+    install(&on_disk, "../packages", "Some.Plugin/1.0.0", b"not wasm");
+    refused(&["A.fs is not generated by the package Some.Plugin: "]);
+
+    // `RestoreLegacyPackagesDirectory` keeps the case of the package's name in its path.
+    let restored = fs::read_to_string(on_disk.path(ASSETS)).unwrap();
+    let legacy = restored.replace("\"some.plugin/1.0.0\"", "\"Some.Plugin/1.0.0\"");
+    assert_ne!(restored, legacy);
+    on_disk.put(ASSETS, legacy.as_bytes());
+    refused(&["non-standard directory", "RestoreLegacyPackagesDirectory"]);
+
+    // A failed restore can still list packages, but they may not be the versions that the project
+    // asked for. A warning is not a failure.
+    for (level, is_error) in [("Error", true), ("Warning", false)] {
+        let logs = format!("{{\"logs\": [{{\"code\": \"NU1603\", \"level\": \"{level}\"}}], ");
+        on_disk.put(ASSETS, restored.replacen('{', &logs, 1).as_bytes());
+        if is_error {
+            refused(&["`dotnet restore`", "failed", "NU1603"]);
+        } else {
+            refused(&["A.fs is not generated by the package Some.Plugin: "]);
+        }
+    }
+    on_disk.put(ASSETS, restored.as_bytes());
+
+    // A reference to another project isn't a package, even if the project has the same name.
+    let assets = fs::read_to_string(on_disk.path(ASSETS)).unwrap();
+    let reference = assets.replace("\"type\":\"package\"", "\"type\":\"project\"");
+    assert_ne!(assets, reference);
+    on_disk.put(ASSETS, reference.as_bytes());
+    refused(&["not restored the package Some.Plugin"]);
+}
+
+/// If we can't look up any of the project's packages, we say so once, not once for each package. A
+/// problem with a particular package is reported separately.
+#[test]
+fn a_failed_restore_is_reported_once() {
+    let text = from_packages(&["A.fs", "B.fs"], &["Some.Plugin", "Other.Plugin"]);
+    let on_disk = OnDisk::new(&text);
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("does not exist"), "{errors:?}");
+    let folder = on_disk.path("../packages");
+    let project = on_disk.path("P.fsproj");
+    on_disk.put(ASSETS, &assets(&project, &[&folder], &[]));
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].contains("Other.Plugin"), "{errors:?}");
+    assert!(errors[1].contains("Some.Plugin"), "{errors:?}");
+}
+
+/// NuGet ignores the case of a package's name, so two spellings of it are one package. If there's
+/// something wrong with the package, that is one error.
+#[test]
+fn two_spellings_of_a_package_are_one_package() {
+    let text = from_packages(&["A.fs", "B.fs"], &["Some.Plugin", "SOME.PLUGIN"]);
+    let on_disk = OnDisk::new(&text);
+    let folder = on_disk.path("../packages");
+    let project = on_disk.path("P.fsproj");
+    on_disk.put(
+        ASSETS,
+        &assets(&project, &[&folder], &["Some.Plugin/1.0.0"]),
+    );
+    let errors = on_disk.refused(false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    install(&on_disk, "../packages", "Some.Plugin/1.0.0", &FIXTURE);
+    assert_eq!(on_disk.done(), ["wrote Gen/A.fs", "wrote Gen/B.fs"]);
+}
+
+/// If `project.assets.json` is a link to an output, then a run that used it would also overwrite
+/// it, and the next run would fail.
+#[test]
+fn the_restored_packages_are_not_read_from_an_output() {
+    let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+    install(&on_disk, "../packages", "Some.Plugin/1.0.0", &FIXTURE);
+    let folder = on_disk.path("../packages");
+    let project = on_disk.path("P.fsproj");
+    let assets = assets(&project, &[&folder], &["Some.Plugin/1.0.0"]);
+    on_disk.put("Gen/A.fs", &assets);
+    fs::create_dir(on_disk.path("obj")).unwrap();
+    symlink(on_disk.path("Gen/A.fs"), on_disk.path(ASSETS)).unwrap();
+    for check in [true, false] {
+        let errors = on_disk.refused(check);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let says = "which is in the directory of the generated files";
+        assert!(errors[0].contains(says), "{errors:?}");
+    }
+}
+
+/// An error about a package is one line, even if the project's name contains a line break.
+#[test]
+fn a_projects_name_is_escaped_in_an_error_about_packages() {
+    let mut on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+    let manifest = on_disk.path("a\nb\\c.fsproj.doggerel.toml");
+    fs::rename(&on_disk.manifest, &manifest).unwrap();
+    on_disk.manifest = manifest;
+    on_disk.put(
+        ASSETS,
+        &assets(Path::new("/x/d\ne.fsproj"), &[Path::new("/p")], &[]),
+    );
+    let errors = on_disk.run(true).errors;
+    assert_eq!(errors.lines().count(), 1, "{errors}");
+    assert!(errors.contains("/x/d\\ne.fsproj"), "{errors}");
+    assert!(errors.contains("is for a\\nb\\\\c.fsproj"), "{errors}");
+}
+
+/// Doggerel uses the manifest's name to find the project. It only needs to do that if a generator
+/// comes from a package.
+#[test]
+fn only_a_package_needs_the_manifest_to_be_named_after_a_project() {
+    let mut on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+    let manifest = on_disk.path("other.toml");
+    fs::rename(&on_disk.manifest, &manifest).unwrap();
+    on_disk.manifest = manifest;
+    let errors = on_disk.refused(true);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let says = "the manifest of Foo.fsproj must be called Foo.fsproj.doggerel.toml";
+    assert!(errors[0].contains(says), "{errors:?}");
+    on_disk.put("other.toml", one_output().as_bytes());
+    on_disk.done();
+}
+
+/// Puts each file that is read for a package into every state. Doggerel either uses the package or
+/// reports an error that names it, and never changes anything when it reports an error.
+///
+/// There is a second package folder, which also contains the package, but it's never used.
+#[test]
+fn every_state_of_a_packages_files_is_answered() {
+    const PACKAGE: &str = "packages/some.plugin/1.0.0";
+    let census = coverage::open(file!(), "generate_package", &[]);
+    let generator = format!("{PACKAGE}/doggerel/generator.wasm");
+    let metadata = format!("{PACKAGE}/.nupkg.metadata");
+    let intact = || {
+        let on_disk = OnDisk::new(&from_packages(&["A.fs"], &["Some.Plugin"]));
+        install(&on_disk, "packages", "Some.Plugin/1.0.0", &FIXTURE);
+        install(&on_disk, "fallback", "Some.Plugin/1.0.0", &FIXTURE);
+        let folders = ["packages", "fallback"].map(|folder| on_disk.path(folder));
+        let folders = [&*folders[0], &*folders[1]];
+        let project = on_disk.path("P.fsproj");
+        let assets = assets(&project, &folders, &["Some.Plugin/1.0.0"]);
+        on_disk.put(ASSETS, &assets);
+        on_disk
+    };
+    assert_eq!(intact().done(), ["wrote Gen/A.fs"]);
+    census.reached(&BTreeSet::new(), "written");
+    for place in [ASSETS, &generator, &metadata] {
+        for &state in State::ALL {
+            let on_disk = intact();
+            let contents = fs::read(on_disk.path(place)).unwrap();
+            fs::remove_file(on_disk.path(place)).unwrap();
+            if let Err(why) = on_disk.place(place, state, &contents) {
+                census.unmakeable(&why);
+                continue;
+            }
+            let is_intact = matches!(
+                state,
+                State::Regular | State::ReadOnly | State::Symlink | State::SymlinkOutOfTree
+            );
+            let is_absent = matches!(state, State::Missing | State::DanglingSymlink);
+            let not_generated = "A.fs is not generated by the package Some.Plugin";
+            let wrong = if is_intact {
+                None
+            } else if place == ASSETS {
+                Some(if is_absent {
+                    "does not exist"
+                } else {
+                    "cannot read"
+                })
+            } else if place == generator {
+                match state {
+                    State::Empty => Some(not_generated),
+                    State::Unreadable | State::SymlinkLoop => Some("cannot read"),
+                    _ => Some("does not contain a generator"),
+                }
+            } else {
+                // The contents of this file don't matter.
+                match state {
+                    State::Empty | State::Unreadable => None,
+                    State::SymlinkLoop => Some("cannot read"),
+                    _ => Some("is not installed"),
+                }
+            };
+            match wrong {
+                None => assert_eq!(on_disk.done(), ["wrote Gen/A.fs"], "{place} {state:?}"),
+                Some(why) => {
+                    for check in [true, false] {
+                        let errors = on_disk.refused(check);
+                        assert_eq!(errors.len(), 1, "{place} {state:?}: {errors:?}");
+                        assert!(errors[0].contains(why), "{place} {state:?}: {errors:?}");
+                    }
+                }
+            }
+            let outcome = if wrong.is_none() {
+                "written"
+            } else {
+                "refused"
+            };
+            census.reached(&BTreeSet::from([state.dimension()]), outcome);
+        }
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all \
+         generator::command::",
+    );
 }
 
 /// A manifest that is a link to an output is refused, and not written over.

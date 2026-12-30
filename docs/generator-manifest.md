@@ -42,22 +42,69 @@ Of each `output`:
 | Key | What it is |
 | --- | --- |
 | `file` | What it is called, in `directory`. No two outputs are one file |
-| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`) |
+| `generator` | The WebAssembly module that makes it (`docs/generator-protocol.md`). This is either the path of the module, or `{ package = "…" }` to use the generator from a NuGet package (see [below](#a-generator-from-a-package)) |
 | `inputs` | Optional. Each file that the generator may ask for, by the name that the generator has for it |
 | `parameters` | Optional. Text that the generator is given as it is. It is empty if it is not here |
 
 ## Paths
 
-`generator` and `inputs` are paths, relative to the manifest. The parts of one are separated
-by `/`, and none is empty or `.`. It may start with `..`, any number of times, and holds `..`
-nowhere else. It holds no `\` and no control character. One longer than 1024 bytes is refused,
-and a system may not open one that is shorter. The systems this is for are Linux and macOS.
+`inputs` are paths, relative to the manifest, and so is `generator` unless it names a package. The
+parts of one are separated by `/`, and none is empty or `.`. It may start with `..`, any number of
+times, and holds `..` nowhere else. It holds no `\` and no control character. One longer than 1024
+bytes is refused, and a system may not open one that is shorter. The systems this is for are Linux
+and macOS.
 
 `directory` and `file` are names, and not paths: **every generated file is in one directory
 beside the manifest, and in none within it.** A name is made of ASCII letters and digits, `_`,
 `-` and `.`, does not start with `-` or `.`, and is of at most 255 bytes. A `file` ends in
 `.fs`. The names of two outputs differ by more than the case of a letter, since some systems
 take those to be one.
+
+## A generator from a package
+
+A generator can come from a NuGet package that the project references:
+
+```toml
+[[output]]
+file = "Json.fs"
+generator = { package = "Some.Plugin" }
+```
+
+The package must contain the generator at `doggerel/generator.wasm`, so a package can only
+contain one generator.
+
+The manifest doesn't say which version of the package to use. Doggerel uses the version that
+`dotnet restore` chose, which it reads from `obj/project.assets.json` in the project's directory.
+**Before you run `doggerel` by hand, make sure that `dotnet restore` succeeds.** `dotnet build` does
+this for you.
+
+For Doggerel to find the package:
+
+- **The manifest must be named after the project.** The manifest of `Foo.fsproj` must be called
+  `Foo.fsproj.doggerel.toml`.
+- **The project must have been restored successfully**, and its `obj` directory must be next to
+  the project file. Doggerel doesn't support projects that move `obj`, for example by setting
+  `BaseIntermediateOutputPath` or by using the artifacts output layout.
+- **The project must be the last one restored in its directory.** If two projects are in the same
+  directory, restoring one overwrites the `project.assets.json` of the other.
+- **The project must use the package**, either directly or because another package depends on it.
+  If several of its target frameworks use the package, they must use the same version.
+- **The package must be installed in NuGet's main package folder**, which is `~/.nuget/packages`
+  by default. Doggerel doesn't look in fallback folders, such as those that the environment
+  variable `NUGET_FALLBACK_PACKAGES` lists. It also doesn't support the MSBuild property
+  `RestoreLegacyPackagesDirectory`.
+
+If Doggerel finds that one of these isn't the case, it reports an error. However, it can't tell
+whether `project.assets.json` is out of date, and if it is, Doggerel uses the versions in it. This
+can happen if:
+
+- the project has changed since it was last restored
+- a restore failed without updating the file
+- the project's `obj` directory has moved, but the old one is still there
+- the `obj` directory was copied from another project with the same file name
+
+A package's name can contain ASCII letters, digits and `_`, with a single `.` or `-` between
+words, and can be at most 100 bytes long. As in NuGet, the case of the letters doesn't matter.
 
 ## An output made from another
 

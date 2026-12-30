@@ -52,6 +52,16 @@ impl<'a> Disk<'a> {
         }
     }
 
+    /// Follows symlinks and returns whether `path` is a regular file. A missing file isn't an error.
+    pub fn is_file(&self, path: &Path) -> io::Result<bool> {
+        (self.before_each)();
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Returns a sorted list of names in the directory at `path`. Each name
     /// has its original spelling, even on a case-insensitive filesystem.
     pub fn names(&self, path: &Path) -> io::Result<Vec<OsString>> {
