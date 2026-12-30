@@ -37,6 +37,7 @@ mod compiled_name;
 mod compiled_name_wildcard;
 mod constructed;
 mod corpus;
+mod doc_comments;
 mod duplicates;
 mod expr_args;
 mod extensions;
@@ -233,7 +234,7 @@ mod generated {
     /// candidate names through the names' constructors, and a run draws
     /// hundreds per case, so proptest's run-wide cap on filter rejections is
     /// lifted: a rejection costs nothing, and the leaves accept most draws.
-    fn config(default: u32) -> ProptestConfig {
+    pub(super) fn config(default: u32) -> ProptestConfig {
         ProptestConfig {
             cases: std::env::var("BORZOI_PRINT_CASES")
                 .ok()

@@ -3536,6 +3536,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                                 };
                                 Some((
                                     ModuleDecl::NestedModule(NestedModule {
+                                        doc: None,
                                         attributes: attributes.clone(),
                                         access,
                                         name: entity.clone(),
@@ -3828,6 +3829,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     )
                         .prop_map(|(attributes, is_mutable, name, ty)| {
                             RecordField {
+                                doc: None,
                                 attributes,
                                 is_mutable,
                                 name,
@@ -3895,6 +3897,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                         };
                         let groups = groups.into_iter().map(&mut group).collect();
                         AbstractSlot {
+                            doc: None,
                             attributes,
                             name: ident(&format!("Slot{i}")),
                             params: SlotParams::new(groups).expect("names of their own"),
@@ -4201,6 +4204,7 @@ fn namespace_values_are_refused_exactly() {
         (
             "module",
             D::NestedModule(NestedModule {
+                doc: None,
                 attributes: Vec::new(),
                 access: None,
                 name: entity("M"),
@@ -4279,6 +4283,7 @@ fn every_header_name_checks() {
             let path = EntityPath(Vec1::new(n.clone(), vec![n.clone()]));
             [
                 ImplFile::<DefaultVersion>::NamedModule(NamedModule {
+                    doc: None,
                     attributes: Vec::new(),
                     access: None,
                     name: path.clone(),

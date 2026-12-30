@@ -16,6 +16,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::marker::PhantomData;
 
+use crate::doc::DocComment;
 use crate::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
@@ -37,6 +38,7 @@ pub enum ImplFile<V: Version> {
 /// A `module A.B` header and the declarations that follow it in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedModule<V: Version> {
+    pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub access: Option<Access>,
     pub name: EntityPath,
@@ -284,6 +286,7 @@ impl<V: Version> ModuleDecl<V> {
 /// A nested `module M =` and its declarations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NestedModule<V: Version> {
+    pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub access: Option<Access>,
     pub name: EntityName,
@@ -1211,7 +1214,7 @@ impl<V: Version> ModuleBindings<V> {
 ///
 /// Local bindings must satisfy the rules for [`ModuleBindings`]. They also
 /// cannot have access modifiers such as `private` (FS0646) or attributes
-/// (FS0824).
+/// (FS0824), and we don't support doc comments on them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalBindings<V: Version>(LetBindings<V>);
 
@@ -1224,7 +1227,7 @@ impl<V: Version> LocalBindings<V> {
                 BindingHead::Name { access, .. } | BindingHead::Function { access, .. } => *access,
                 BindingHead::Pattern(_) => None,
             };
-            b.attributes.is_empty() && access.is_none()
+            b.doc.is_none() && b.attributes.is_empty() && access.is_none()
         };
         if bindings.satisfies_common_rules() && bindings.as_slice().iter().all(local) {
             Ok(LocalBindings(bindings))
@@ -1249,6 +1252,7 @@ impl<V: Version> LocalBindings<V> {
 /// is `true`, and the body is the expression `x + x`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
+    doc: Option<DocComment>,
     attributes: Vec<Attribute<V>>,
     is_inline: bool,
     head: BindingHead<V>,
@@ -1295,11 +1299,22 @@ impl<V: Version> Binding<V> {
             ));
         }
         Ok(Binding {
+            doc: None,
             attributes,
             is_inline,
             head,
             body,
         })
+    }
+
+    /// Replaces the documentation, which is `None` for a new binding.
+    pub fn with_doc(mut self, doc: Option<DocComment>) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    pub fn doc(&self) -> Option<&DocComment> {
+        self.doc.as_ref()
     }
 
     pub fn attributes(&self) -> &[Attribute<V>] {
@@ -1348,6 +1363,7 @@ pub enum BindingHead<V: Version> {
 /// [`TypeRepr::Record`] with two fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
+    doc: Option<DocComment>,
     attributes: Vec<Attribute<V>>,
     access: Option<Access>,
     name: EntityName,
@@ -1526,12 +1542,23 @@ impl<V: Version> TypeDefn<V> {
             TypeRepr::Slots(_) => {}
         }
         Ok(TypeDefn {
+            doc: None,
             attributes,
             access,
             name,
             typars,
             repr,
         })
+    }
+
+    /// Replaces the documentation, which is `None` for a new type.
+    pub fn with_doc(mut self, doc: Option<DocComment>) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    pub fn doc(&self) -> Option<&DocComment> {
+        self.doc.as_ref()
     }
 
     pub fn attributes(&self) -> &[Attribute<V>] {
@@ -1729,6 +1756,7 @@ impl<V: Version> TypeExtension<V> {
 /// groups and use `bool` as the return type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbstractSlot<V: Version> {
+    pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
     pub params: SlotParams<V>,
@@ -1845,6 +1873,8 @@ pub enum SelfId<V: Version> {
 /// `M (a, b) : int = a + b` can follow `static member` or `member this.`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberDefn<V: Version> {
+    /// F# accepts a comment on a member of an [`Expr::Object`], but ignores it.
+    pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
     pub params: MemberParams<V>,
@@ -1921,6 +1951,7 @@ impl<V: Version> MemberParams<V> {
 /// F# checks whether the field's attributes are valid here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordField<V: Version> {
+    pub doc: Option<DocComment>,
     pub attributes: Vec<Attribute<V>>,
     pub is_mutable: bool,
     pub name: Ident,
@@ -1930,6 +1961,7 @@ pub struct RecordField<V: Version> {
 /// One case of a discriminated union, such as `Empty` or `Point of int * int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionCase {
+    doc: Option<DocComment>,
     name: UnionCaseName,
     fields: Vec<UnionField>,
 }
@@ -1956,7 +1988,21 @@ impl UnionCase {
                 format!("Item{}", i + 1)
             }
         })?;
-        Ok(UnionCase { name, fields })
+        Ok(UnionCase {
+            doc: None,
+            name,
+            fields,
+        })
+    }
+
+    /// Replaces the documentation, which is `None` for a new case.
+    pub fn with_doc(mut self, doc: Option<DocComment>) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    pub fn doc(&self) -> Option<&DocComment> {
+        self.doc.as_ref()
     }
 
     pub fn name(&self) -> &UnionCaseName {
@@ -1971,6 +2017,7 @@ impl UnionCase {
 /// An exception declaration, such as `exception InvalidPort of int`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionDefn {
+    doc: Option<DocComment>,
     name: ExceptionName,
     fields: Vec<UnionField>,
 }
@@ -1992,7 +2039,21 @@ impl ExceptionDefn {
             return Err(DeclRefusal::UndeclaredTypar(t));
         }
         check_field_types_and_names(&fields, |i| format!("Data{i}"))?;
-        Ok(ExceptionDefn { name, fields })
+        Ok(ExceptionDefn {
+            doc: None,
+            name,
+            fields,
+        })
+    }
+
+    /// Replaces the documentation, which is `None` for a new exception.
+    pub fn with_doc(mut self, doc: Option<DocComment>) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    pub fn doc(&self) -> Option<&DocComment> {
+        self.doc.as_ref()
     }
 
     pub fn name(&self) -> &ExceptionName {

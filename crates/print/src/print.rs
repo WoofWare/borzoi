@@ -15,6 +15,7 @@
 //! uses a single indentation level. Nested operators such as `+` and `::`
 //! can add a level at each step.
 
+use crate::doc::DocComment;
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, Binding, BindingHead, Comp, CompClause,
@@ -62,7 +63,8 @@ fn print_file<V: Version>(file: &ImplFile<V>, one_line_nodes: usize) -> Printer 
     match file {
         ImplFile::AnonModule(decls) => p.decls(decls.decls(), 0),
         ImplFile::NamedModule(m) => {
-            p.attribute_line(&m.attributes, 0);
+            p.doc_lines(m.doc.as_ref());
+            p.own_line_attributes(&m.attributes);
             p.out.push_str("module");
             p.access(m.access);
             if m.body.is_rec() {
@@ -216,10 +218,9 @@ impl Printer {
                     if i > 0 {
                         self.out.push('\n');
                         self.indent(depth);
-                        self.out.push_str("and");
-                    } else {
-                        self.out.push_str("type");
                     }
+                    self.doc_lines(defn.doc());
+                    self.out.push_str(if i > 0 { "and" } else { "type" });
                     self.type_defn(defn, depth);
                 }
             }
@@ -230,6 +231,7 @@ impl Printer {
                 self.members(e.members(), depth, |p, m, _| p.member(m));
             }
             ModuleDecl::Exception(exn) => {
+                self.doc_lines(exn.doc());
                 self.out.push_str("exception ");
                 self.case(exn.name().ident(), exn.fields());
             }
@@ -238,8 +240,9 @@ impl Printer {
     }
 
     fn nested_module<V: Version>(&mut self, m: &NestedModule<V>, depth: usize) {
-        self.attribute_line(&m.attributes, depth);
         self.indent(depth);
+        self.doc_lines(m.doc.as_ref());
+        self.own_line_attributes(&m.attributes);
         self.out.push_str("module");
         self.access(m.access);
         if m.body.is_rec() {
@@ -276,17 +279,17 @@ impl Printer {
         // `and` appears on the same line.
         match bindings {
             LetBindings::NonRec(b) => {
+                self.doc_lines(b.doc());
                 self.out.push_str("let");
                 self.binding(b);
             }
             LetBindings::Rec(bs) => {
                 for (i, b) in bs.as_slice().iter().enumerate() {
-                    if i == 0 {
-                        self.out.push_str("let rec");
-                    } else {
+                    if i > 0 {
                         self.newline_at(self.home);
-                        self.out.push_str("and");
                     }
+                    self.doc_lines(b.doc());
+                    self.out.push_str(if i > 0 { "and" } else { "let rec" });
                     self.binding(b);
                 }
             }
@@ -402,13 +405,21 @@ impl Printer {
                 self.ty(ty);
             }
             TypeRepr::Record { fields, .. } => {
-                let one_line =
-                    (fields.as_slice().iter()).all(|f| self.attributes_on_one_line(&f.attributes));
+                // A doc comment has to be at the start of a line, so if any field has one, start
+                // a line for every field.
+                let has_doc = fields.as_slice().iter().any(|f| f.doc.is_some());
+                let one_line = !has_doc
+                    && (fields.as_slice().iter())
+                        .all(|f| self.attributes_on_one_line(&f.attributes));
                 self.out.push(' ');
                 self.block(one_line, |p| {
                     p.out.push_str("{ ");
                     p.starting_here(|p| {
                         p.separated(fields.as_slice(), "; ", |p, f| {
+                            if has_doc {
+                                p.newline_at(p.home);
+                                p.doc_lines(f.doc.as_ref());
+                            }
                             p.leading_attributes(&f.attributes);
                             if f.is_mutable {
                                 p.out.push_str("mutable ");
@@ -422,9 +433,18 @@ impl Printer {
                 });
             }
             TypeRepr::Union { cases, .. } => {
+                let has_doc = cases.as_slice().iter().any(|case| case.doc().is_some());
                 for case in cases.as_slice() {
-                    self.out.push_str(" | ");
-                    self.case(case.name().ident(), case.fields());
+                    if has_doc {
+                        self.newline_at(self.home + 2);
+                    } else {
+                        self.out.push(' ');
+                    }
+                    self.starting_here(|p| {
+                        p.doc_lines(case.doc());
+                        p.out.push_str("| ");
+                        p.case(case.name().ident(), case.fields());
+                    });
                 }
             }
             TypeRepr::Slots(slots) => {
@@ -446,6 +466,7 @@ impl Printer {
     fn abstract_slot<V: Version>(&mut self, slot: &AbstractSlot<V>) {
         // A tuple can be one argument. A function can be the return
         // type. Removing parentheses can add parameters in either case.
+        self.doc_lines(slot.doc.as_ref());
         self.own_line_attributes(&slot.attributes);
         self.out.push_str("abstract ");
         self.ident(&slot.name);
@@ -482,6 +503,7 @@ impl Printer {
     fn member<V: Version>(&mut self, member: &Member<V>) {
         match member {
             Member::Static(m) => {
+                self.doc_lines(m.doc.as_ref());
                 self.own_line_attributes(&m.attributes);
                 self.out.push_str("static member ");
                 self.member_defn(m);
@@ -494,6 +516,7 @@ impl Printer {
         &mut self,
         InstanceMember { self_id, member }: &InstanceMember<V>,
     ) {
+        self.doc_lines(member.doc.as_ref());
         self.own_line_attributes(&member.attributes);
         self.out.push_str("member ");
         match self_id {
@@ -569,18 +592,6 @@ impl Printer {
         }
     }
 
-    /// Put the module's attributes on a separate line before `module`.
-    fn attribute_line<V: Version>(&mut self, attrs: &[Attribute<V>], depth: usize) {
-        // After `module`, F# can misread a `let` with attributes
-        // inside an attribute argument.
-        if attrs.is_empty() {
-            return;
-        }
-        self.indent(depth);
-        self.attribute_list(attrs);
-        self.out.push('\n');
-    }
-
     /// ` [<A; B(arg)>]`, or nothing.
     fn attributes<V: Version>(&mut self, attrs: &[Attribute<V>]) {
         if attrs.is_empty() {
@@ -601,9 +612,25 @@ impl Printer {
         self.out.push(' ');
     }
 
-    /// Put any attributes on a line above the member or abstract slot.
+    /// Print a doc comment above the declaration that follows, which starts in
+    /// the current column.
+    fn doc_lines(&mut self, doc: Option<&DocComment>) {
+        for line in doc.into_iter().flat_map(DocComment::lines) {
+            self.out.push_str("///");
+            if !line.is_empty() {
+                // Without the space, a line that starts with `/` would make this
+                // an ordinary comment.
+                self.out.push(' ');
+                self.out.push_str(line);
+            }
+            self.newline_after_text(self.home);
+        }
+    }
+
+    /// Put any attributes on a line above the module, member or abstract slot.
     fn own_line_attributes<V: Version>(&mut self, attrs: &[Attribute<V>]) {
-        // F# uses the column of the member keyword to check indentation.
+        // F# uses the column of the member keyword to check indentation. After
+        // `module`, F# can misread a `let` inside an attribute argument.
         if attrs.is_empty() {
             return;
         }
@@ -1101,6 +1128,11 @@ impl Printer {
     /// A line break, then spaces to `column`.
     fn newline_at(&mut self, column: usize) {
         self.out.truncate(self.out.trim_end_matches(' ').len());
+        self.newline_after_text(column);
+    }
+
+    /// Like [`Printer::newline_at`], but keep any spaces at the end of the line.
+    fn newline_after_text(&mut self, column: usize) {
         self.out.push('\n');
         self.breaks += 1;
         self.out.extend(std::iter::repeat_n(' ', column));
@@ -3168,6 +3200,7 @@ mod tests {
             members: vec![InstanceMember {
                 self_id: SelfId::Name(id("this")),
                 member: MemberDefn {
+                    doc: None,
                     attributes: Vec::new(),
                     name: id("M"),
                     params: MemberParams::new(Vec::new()).expect("no parameter"),
@@ -3381,6 +3414,7 @@ mod tests {
         };
         let slot = |groups: Vec<Vec1<SlotParam<DefaultVersion>>>| {
             let slot = AbstractSlot {
+                doc: None,
                 attributes: Vec::new(),
                 name: id("M"),
                 params: SlotParams::new(groups).expect("each its own name"),
@@ -3390,6 +3424,7 @@ mod tests {
         };
         let fields = |n: usize| {
             let fields = (0..n).map(|i| RecordField {
+                doc: None,
                 attributes: attributes(),
                 is_mutable: false,
                 name: label(i),
@@ -3433,6 +3468,7 @@ mod tests {
         };
         let text = |attributes: Vec<_>, name: &str, typars: Vec<crate::names::TyparName>| {
             let field = RecordField {
+                doc: None,
                 attributes: vec![attribute(two_statements())],
                 is_mutable: false,
                 name: id("x"),
@@ -3567,6 +3603,7 @@ mod tests {
     fn attributes_without_arguments_omit_parentheses() {
         let marked = |args| {
             file(vec![ModuleDecl::NestedModule(NestedModule {
+                doc: None,
                 attributes: vec![crate::tree::Attribute {
                     name: LongIdent::single(id("A")),
                     args,
@@ -3615,12 +3652,14 @@ mod tests {
     #[test]
     fn nested_modules_indent_their_declarations() {
         let inner = NestedModule {
+            doc: None,
             attributes: Vec::new(),
             access: None,
             name: EntityName::new(id("N")).unwrap(),
             body: ModuleBody::NonRec(crate::tree::ModuleDecls::default()),
         };
         let outer = NestedModule {
+            doc: None,
             attributes: Vec::new(),
             access: None,
             name: EntityName::new(id("M")).unwrap(),
@@ -3652,6 +3691,7 @@ mod tests {
                 Vec::new()
             };
             ModuleDecl::NestedModule(NestedModule {
+                doc: None,
                 attributes,
                 access: None,
                 name: EntityName::new(id(n)).unwrap(),
