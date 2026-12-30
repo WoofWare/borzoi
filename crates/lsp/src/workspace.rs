@@ -30,8 +30,8 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem, SdkResolution,
-    SdkResolveError, SdkVersion, target_frameworks,
+    BuildAddedSymbols, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
+    SdkResolution, SdkResolveError, SdkVersion, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
@@ -74,13 +74,22 @@ pub struct FileSymbols {
 
 /// Which symbols can we classify as defined or undefined for this file?
 ///
-/// This covers the file kind and the project's `DefineConstants`. It excludes symbols
-/// that SDK targets add at build time, such as `NET8_0_OR_GREATER`.
+/// This covers the file kind, the project's `DefineConstants`, and the symbols that the
+/// build may add to them, such as `NET8_0_OR_GREATER`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// We know the status of every name covered by project evaluation, or the file is
-    /// standalone and uses only its implicit symbols.
+    /// We know about every symbol. The file has no project, so only the symbols
+    /// that its kind of file always gets are defined.
     Every,
+    /// We know which symbols the project defines, but the build may define some
+    /// more. A symbol is undecided if it is missing from `defined` and `added`
+    /// says that the build may define it. We know about every other symbol.
+    AllButAdded {
+        /// The symbols that the build may define itself.
+        added: BuildAddedSymbols,
+        /// The symbols that we know are defined.
+        defined: HashSet<String>,
+    },
     /// We can rely only on the implicit symbols listed here. Project evaluation
     /// couldn't establish the remaining definitions.
     Only(HashSet<String>),
@@ -93,7 +102,7 @@ impl DecidedSymbols {
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(_) => {
+            DecidedSymbols::AllButAdded { .. } | DecidedSymbols::Only(_) => {
                 queried.is_some_and(|queried| queried.iter().all(|name| self.names(name)))
             }
         }
@@ -103,6 +112,9 @@ impl DecidedSymbols {
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
+            DecidedSymbols::AllButAdded { added, defined } => {
+                defined.contains(name) || !added.may_add(name)
+            }
             DecidedSymbols::Only(decided) => decided.contains(name),
         }
     }
@@ -2254,17 +2266,22 @@ impl Workspace {
         self.file_symbols_for_project(project_path).symbols
     }
 
-    /// Return the project's symbols and which names we can rely on. When the
-    /// project's defines are uncertain, the only name we know is `COMPILED`.
+    /// Return the project's symbols and which names we can rely on. If we know the
+    /// project's defines, only the names that the build may add are in doubt. If we
+    /// don't, the only name we know is `COMPILED`.
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Certain(defines),
+                parsed,
                 ..
             } => {
                 symbols.extend(defines.iter().cloned());
-                DecidedSymbols::Every
+                DecidedSymbols::AllButAdded {
+                    added: parsed.build_added_symbols(),
+                    defined: symbols.clone(),
+                }
             }
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Unknown(_),

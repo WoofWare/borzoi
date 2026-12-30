@@ -655,9 +655,45 @@ fn message_for_undecided_foo(parsed: &ParsedProject, served: Served<'_>) -> Stri
     let refusal = FoldRefusal::UndecidedSymbols {
         file: PathBuf::from("/w/A.fs"),
         names: vec!["FOO".to_string()],
+        added: None,
     };
     let ds = deferrals(evaluated_as(parsed, served), FoldOutcome::Refused(&refusal));
     deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+}
+
+/// Even when we know which symbols the project defines, the build may define
+/// others. The message says where those could come from.
+#[test]
+fn the_message_says_what_else_may_define_a_symbol() {
+    let value = |text: &str| borzoi_msbuild::PropertyRead::Value(text.to_string());
+    let message = |added| {
+        let refusal = FoldRefusal::UndecidedSymbols {
+            file: PathBuf::from("/w/A.fs"),
+            names: vec!["NET8_0".to_string()],
+            added: Some(added),
+        };
+        let parsed = certain_project();
+        let ds = deferrals(
+            evaluated_as(&parsed, Served::default()),
+            FoldOutcome::Refused(&refusal),
+        );
+        deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+    };
+    let of = |framework: &str, platform: &str| {
+        borzoi_msbuild::BuildAddedSymbols::of_identifiers(&value(framework), &value(platform))
+    };
+    for (added, why) in [
+        (
+            of(".NETCoreApp", ""),
+            "the .NET SDK and the F# compiler task add",
+        ),
+        (of(".NETCoreApp", " Device"), "TargetPlatformIdentifier"),
+    ] {
+        let message = message(added);
+        for part in ["/w/A.fs", "NET8_0", why] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
 }
 
 /// Uncertain `#if` symbols decline nothing until a file reads one, and then

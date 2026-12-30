@@ -1305,9 +1305,7 @@ struct State<'r> {
     /// kept so the item pass can re-parse them. Indexed by
     /// [`CurrentFile::Imported::retained`].
     retained_imported_files: Vec<RetainedImportedFile>,
-    /// The entry project's path, as the caller spelt it: the file a
-    /// [`Self::target_definitions`] entry of the entry project names.
-    #[cfg(any(test, feature = "test-support"))]
+    /// The entry project's path, as the caller spelt it.
     entry_project_path: PathBuf,
     /// Every `<Target>` element the walk reached, with its `Name` attribute,
     /// in the order it reached them. Only the probe reads these
@@ -1832,7 +1830,6 @@ impl<'r> State<'r> {
             current_file: CurrentFile::Entry,
             deferred_item_groups: Vec::new(),
             retained_imported_files: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
             entry_project_path: project_path.to_path_buf(),
             #[cfg(any(test, feature = "test-support"))]
             target_definitions: Vec::new(),
@@ -2350,8 +2347,7 @@ impl<'r> State<'r> {
             current_file: _,
             deferred_item_groups: _,
             retained_imported_files: _,
-            #[cfg(any(test, feature = "test-support"))]
-                entry_project_path: _,
+            entry_project_path,
             #[cfg(any(test, feature = "test-support"))]
                 target_definitions: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -2456,6 +2452,43 @@ impl<'r> State<'r> {
                 span: 0..0,
                 origin: DiagnosticOrigin::Buffer,
             });
+        }
+        if rejection.is_none() {
+            use crate::build_added_symbols::first_to_write;
+            let origin_of = |file: &Path| {
+                if file == entry_project_path {
+                    DiagnosticOrigin::Buffer
+                } else {
+                    DiagnosticOrigin::Imported
+                }
+            };
+            let written = ["DefineConstants", "DisableDiagnosticTracing"]
+                .into_iter()
+                .filter_map(|property| {
+                    let file =
+                        first_to_write(&foreign_definitions.build_time_properties, property)?;
+                    let origin = origin_of(&file);
+                    Some((
+                        DefineConstantsUncertaintyCauseKind::WrittenByTarget { property, file },
+                        origin,
+                    ))
+                });
+            let replaced =
+                first_to_write(&foreign_definitions.targets, "CoreCompile").map(|file| {
+                    let origin = origin_of(&file);
+                    (
+                        DefineConstantsUncertaintyCauseKind::CompileMaybeReplaced { file },
+                        origin,
+                    )
+                });
+            for (kind, origin) in written.chain(replaced) {
+                define_constants_uncertain = true;
+                define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                    kind,
+                    span: 0..0,
+                    origin,
+                });
+            }
         }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
