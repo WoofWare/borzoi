@@ -1,18 +1,10 @@
-//! Reference implementations of where an entity sits in an [`AssemblyEnv`]:
-//! its chain of enclosing entities and the source full name spelled from it.
-//!
-//! Each one searches the whole forest from the top-level types, depth first,
-//! taking the first path that reaches the entity. That is the definition the
-//! env's own answers ([`AssemblyEnv::enclosing_chain_from_root`],
-//! [`AssemblyEnv::entity_full_name`]) are held to, by
-//! `tests/all/entity_placement.rs`. The search costs time linear in the size of
-//! the whole env per question, so nothing at runtime may ask it.
+//! Check the assembly index against a depth-first search from each top-level
+//! declaration. Each search may inspect the whole assembly environment.
 
 use crate::{AssemblyEnv, EntityHandle};
 
-/// The chain of entities from a top-level type down to `target`, `target`
-/// last: the first one a depth-first search from each top-level type in turn
-/// reaches it by. `None` when no top-level type reaches it.
+/// Return the first path found from a top-level type to `target`, including
+/// both ends. Returns `None` when `target` isn't reachable.
 pub fn naive_enclosing_chain_from_root(
     env: &AssemblyEnv,
     target: EntityHandle,
@@ -42,11 +34,8 @@ pub fn naive_enclosing_chain_from_root(
         .then_some(chain)
 }
 
-/// The F# source full name of `target`: the namespace of the top-level type
-/// [`naive_enclosing_chain_from_root`] reaches it from, then each entity's
-/// source name down the chain (`List`, not `ListModule`), dot-joined. An
-/// entity no top-level type reaches is named by its own namespace and source
-/// name.
+/// Build the full F# name of `target` from the namespace and source names along
+/// the path found by [`naive_enclosing_chain_from_root`].
 pub fn naive_entity_full_name(env: &AssemblyEnv, target: EntityHandle) -> String {
     let source_name = |h: EntityHandle| {
         let e = env.entity(h);

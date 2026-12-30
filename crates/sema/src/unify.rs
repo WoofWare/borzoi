@@ -181,14 +181,16 @@ impl Default for TypeBudget {
     }
 }
 
-/// The largest walks an inference table made, by kind: what the corpus sweep
-/// measures the type budget ([`MAX_TYPE_NODES`], [`MAX_TYPE_DEPTH`]) against.
+/// The most work inference did on a single type, measured in nodes and depth.
+/// Compare these with [`MAX_TYPE_NODES`] and [`MAX_TYPE_DEPTH`]. The largest
+/// and deepest types may be different.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TypeWalks {
-    /// The largest type a resolution built, and the deepest.
+    /// Largest number of nodes and greatest depth reached when resolving a
+    /// type.
     pub resolve: TySize,
-    /// The most nodes one unification visited (its occurs checks included),
-    /// and the deepest it reached.
+    /// Largest number of nodes visited and greatest depth reached in one
+    /// unification, including checks for cyclic types.
     pub unify: TySize,
 }
 

@@ -29,43 +29,29 @@ use crate::assembly_env::{AssemblyEnv, BaseEdge, EntityHandle, MemberIndex};
 use crate::names::NameTable;
 use crate::ty::{Ty, TyKind, TyTable};
 
-/// The inclusive caller-argument-count window `[min, max]` at which a candidate
-/// *could* be FCS-applicable — the arity half of `may_apply`'s
-/// over-approximation. `max == None` is ∞ (a trailing `[<ParamArray>]`).
-///
-/// Deliberately **generous** (a sound *super*set of the truly-applicable
-/// counts): `min` is a lower bound and `max` an upper bound, so a caller count
-/// *inside* the window never wrongly eliminates a candidate FCS finds
-/// applicable. A count *outside* it is a sound elimination — no trimming, params
-/// expansion, or optional/`out` omission can make a method with too few or too
-/// many parameters match.
+/// The range of argument counts a method could accept. You can rule out a
+/// method if the caller supplies too few or too many arguments. A count within
+/// the range doesn't guarantee that the method applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArityWindow {
-    /// The fewest caller args FCS could accept: the declared parameter count
-    /// minus the maximal trailing run of *omittable* parameters (each optional
-    /// xor `out`, plus a trailing param array which may take zero elements).
+    /// Lower bound after omitting trailing optional or `out` parameters and any
+    /// final parameter array.
     pub min: usize,
-    /// The most caller args FCS could accept: `None` (∞) when a trailing param
-    /// array absorbs any surplus, else the declared parameter count.
+    /// Upper bound, or `None` if a final parameter array can take extra
+    /// arguments.
     pub max: Option<usize>,
 }
 
 impl ArityWindow {
-    /// Whether `n` caller arguments fall inside the window.
+    /// Could the method accept `n` arguments based on the count alone?
     pub fn contains(&self, n: usize) -> bool {
         n >= self.min && self.max.is_none_or(|max| n <= max)
     }
 }
 
-/// The [`ArityWindow`] of a candidate (plan §4.2, arity prong).
-///
-/// Walks the parameters from the end counting the maximal trailing run of
-/// *omittable* ones: a trailing `[<ParamArray>]` (it can take zero elements),
-/// then each preceding parameter that is optional **xor** `out`
-/// ([`ParamDefault::Optional`]/[`ParamDefault::FSharpOptional`] count as
-/// optional). A parameter that is *both* optional and `out`, or *neither*,
-/// breaks the run — matching FCS's "one violation silently disables all
-/// trimming" (§2.2). `max` is ∞ exactly when a trailing param array is present.
+/// Find the range of argument counts to consider when choosing an overload. For
+/// example, a method with one required parameter followed by a parameter array
+/// could accept one or more arguments.
 pub fn arity_window(method: &MethodLike) -> ArityWindow {
     let params = &method.signature.parameters;
     let has_param_array = params.last().is_some_and(|p| p.is_param_array);

@@ -1,38 +1,31 @@
-//! The names of the spans [`crate::resolve_file`] opens under the
-//! `fold-counts` feature, one around each file and one around each of its
-//! phases, so a harness can count the work each phase does
-//! (`docs/resolve-what-a-request-reads-plan.md`, Stage 0).
+//! Trace how much work [`crate::resolve_file`] does in each phase.
 //!
-//! The spans are `trace`-level and carry no data but the file's size. They
-//! nest only inside [`FILE_SPAN`]: no phase span opens inside another, so a
-//! file's cost is its phases' sum plus the work between them. The names exist
-//! whether or not the feature is on, so a harness can name them
-//! unconditionally; without the feature, nothing opens them.
+//! Enable `fold-counts` to emit these spans at trace level. Each [`FILE_SPAN`]
+//! contains the phase spans, which never overlap. Time outside them belongs to
+//! work between phases. The names remain available when tracing is disabled.
 
 /// The span around one call of [`crate::resolve_file`]. Its `bytes` field is
 /// the file's length in bytes.
 pub const FILE_SPAN: &str = "fold_counts.file";
 
-/// The span around `Prescan::of`: the walks over the whole file that run
-/// before the declaration walk.
+/// Initial scans of the file before resolving individual declarations.
 pub const PRESCAN_SPAN: &str = "fold_counts.prescan";
 
-/// The span around a top-level block's seed of the implicitly opened
-/// namespaces (FSharp.Core's auto-open modules and their union cases).
+/// Add the namespaces F# opens implicitly, including automatically opened
+/// FSharp.Core modules and their union cases.
 pub const IMPLICIT_SEED_SPAN: &str = "fold_counts.implicit_seed";
 
-/// The span around a top-level block's re-entry of what earlier blocks of the
-/// same file contributed.
+/// Bring names from earlier blocks in this file into scope.
 pub const EARLIER_BLOCKS_SPAN: &str = "fold_counts.earlier_blocks";
 
-/// The span around a top-level block's re-entry of what earlier files
-/// contributed: the root scope, and the block's own enclosing namespace.
+/// Bring names from earlier files into scope at the root and in the current
+/// block's namespace.
 pub const BLOCK_START_SPAN: &str = "fold_counts.block_start";
 
-/// The span around a top-level block's declarations.
+/// Resolve declarations in a top-level block.
 pub const DECLARATIONS_SPAN: &str = "fold_counts.declarations";
 
-/// Every phase span, in the order a file opens them.
+/// The phase spans in the order they occur.
 pub const PHASE_SPANS: [&str; 5] = [
     PRESCAN_SPAN,
     IMPLICIT_SEED_SPAN,

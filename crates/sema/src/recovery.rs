@@ -1,21 +1,7 @@
-//! What the parser had to recover from, carried far enough down that a
-//! consumer can refuse to speak about a declaration it did not fully parse.
-//!
-//! Parser recovery **drops** text it cannot consume rather than representing
-//! it, so a malformed declaration's surviving children look well-formed. There
-//! is no tree-local test that sees this. Five were tried and measured against
-//! FCS before this module existed, and each is refuted by a real spelling:
-//!
-//! | proxy | refuted by |
-//! |---|---|
-//! | an `ERROR` **node** in the subtree | the marker is a token, not a node |
-//! | an `ERROR` **token** in the subtree | zero-width ones are ordinary structure — a *clean* `KeyValuePair<int, string>` holds one |
-//! | the construct's own punctuation | `let v : …KeyValuePair<int, string>. = …` leaves the application's `<`, `,`, `>` intact |
-//! | overlap with the construct's range | the junk sits *beside* it: `APP_TYPE@8..60`, junk at `60..61` |
-//! | the construct's range equalling its slot's | `BINDING_RETURN_INFO@5..60` and `APP_TYPE@8..60` share an end offset |
-//!
-//! The parser's reported error spans are the only thing that knows, and this is
-//! what carries them.
+//! Track where the parser had to recover from invalid input. A declaration can
+//! still look complete if the parser skipped unexpected text beside it. Keep
+//! the recovery spans with the tree so inference knows when to withhold an
+//! answer.
 
 use crate::FcsRange as _;
 use std::sync::Arc;
@@ -27,44 +13,25 @@ use borzoi_cst::parser::{FileKind, Parse};
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use borzoi_cst::syntax::{TextRange, TextSize};
 
-/// The parse errors reported for a file — or the fact that whoever built this
-/// did not keep them.
+/// What the parser reported about recovery in one file. Build this from the
+/// same parse as your [`crate::ProjectFile`].
 ///
-/// The distinction is the point of the type. "No errors" and "we never looked"
-/// are the same value in a `Vec<TextRange>`, and a consumer reading the empty
-/// vec as *proof of a clean parse* commits a type for an annotation nobody
-/// wrote. This crate has published three wrong answers from exactly that
-/// conflation in a neighbouring model (union cases, typar constraints, entity
-/// source names), so the two readings are separate variants here and the type
-/// deliberately has no `Default`.
-///
-/// [`Unretained`](Self::Unretained) is the *safe* value: it proves nothing, so
-/// every declaration is suspect and every annotation under it declines. A
-/// caller that forgets therefore loses coverage rather than becoming wrong —
-/// but there is deliberately no convenience constructor for it, because the
-/// path of least resistance is how the conflation gets reintroduced.
+/// An empty list of reported errors tells inference that the parser didn't have
+/// to recover. If you lost the error list, use [`Self::Unretained`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyntaxRecovery {
-    /// Exactly the spans of the [`Parse::recovery_errors`]. Empty **proves**
-    /// the file parsed with no recovery: the tree is the one FCS builds.
+    /// Recovery errors for this parse. An empty list means there were none.
     Reported(Arc<[TextRange]>),
-    /// The parse's errors were not kept, so no declaration in this file can be
-    /// shown to have parsed cleanly.
+    /// The caller didn't keep the recovery errors. No declaration is known to
+    /// be intact.
     Unretained,
 }
 
 impl SyntaxRecovery {
-    /// The blessed constructor: take the spans straight off the parse that
-    /// produced the tree being resolved.
-    ///
-    /// Warnings are not errors and are not read — a warning means the parser
-    /// understood the text and disapproved, which is not the failure mode this
-    /// type exists for. Nor are the legality errors
-    /// ([`DiagnosticClass::Legality`](borzoi_cst::parser::DiagnosticClass::Legality)):
-    /// a construct newer than the pinned language version is an error FCS
-    /// reports over the very tree it would build at a newer version, and type-checks
-    /// that tree all the same (`infer_legality_pin_diff`), so it leaves nothing
-    /// under it unparsed.
+    /// Collect recovery errors from the parse that produced your tree. Warnings
+    /// and [language-version
+    /// errors](borzoi_cst::parser::DiagnosticClass::Legality) don't count,
+    /// since the parser still understood the construct.
     pub fn of(parse: &Parse) -> Self {
         SyntaxRecovery::Reported(
             parse
@@ -84,44 +51,19 @@ impl SyntaxRecovery {
         )
     }
 
-    /// The reading to use when the language version the tree was parsed
-    /// against is a **guess** rather than a known fact. The LSP has two such
-    /// callers: the project fold, for a project whose `LangVersion` is written
-    /// under a gate the evaluator cannot pin (untrusted provenance), and the
-    /// single-file hover fallback, which serves orphan buffers and any file
-    /// project hover could not answer for. An ordinary SDK project's provenance
-    /// is trusted (`sdk_project_fold_e2e::ordinary_sdk_projects_have_trusted_langversion_provenance`
-    /// in the `borzoi` crate), so its fold reads [`of`](Self::of) instead.
+    /// Use this if you had to guess the project's F# language version. For
+    /// example, strict indentation can change the syntax tree at F# 8 even when
+    /// your chosen version reports no errors.
     ///
-    /// A guess landing on the wrong side of a version threshold can turn a
-    /// rejected file into a clean-looking one, or change its tree: the
-    /// nested-type FS0058 fires at F# 10 and is silent below, a nullness
-    /// annotation is a recovery below F# 9, and strict indentation reshapes
-    /// offside code across F# 8. Reading the guess's empty error list as proof
-    /// would license exactly the commitment this type exists to withhold.
+    /// Pass the same source, conditional compilation symbols and file kind that
+    /// produced `parse`. Set `compiler_floor` to the oldest language version
+    /// the compiler accepts. Use [`LanguageVersion::MIN`] if you don't know, or
+    /// if the compiler's version check is disabled.
     ///
-    /// So the source is asked whether its tree and its recovery diagnostics
-    /// depend on the version across every version the real build may check at
-    /// ([`diagnostics_are_invariant_over`](borzoi_cst::parser::diagnostics_are_invariant_over),
-    /// which re-parses across that range and is why this is not the default
-    /// constructor). That range runs from `compiler_floor`, the oldest version
-    /// the compiler that checks the file accepts, to
-    /// [`LanguageVersion::MAX`]. A caller that does not know that compiler, or
-    /// whose compiler has its floor lifted (`SKIP_VERSION_SUPPORTED_CHECK=1`),
-    /// passes [`LanguageVersion::MIN`], which makes the range the whole ladder.
-    /// A compiler known to refuse every version below 8.0 (FS3880) checks at
-    /// none of them, so a threshold below its floor (`member _.M`'s, F# 4.7)
-    /// moves no reading it can make. The range always holds the guess itself
-    /// (`parse.lang`), since the reading is the one taken there: a guess below
-    /// the floor stretches it down.
-    ///
-    /// The legality errors are no part of that question,
-    /// as [`of`](Self::of) reads none: `#elif` is an error at F# 10 and silent
-    /// at preview, over the same tree either way. Few files depend on the
-    /// version otherwise, which is what makes this a per-file question rather
-    /// than a blanket [`Unretained`](Self::Unretained) for every guessed
-    /// version: an orphan buffer is always a guess, so a blanket answer would
-    /// withhold every annotation from every one of them.
+    /// This can reparse the file. It keeps the reported errors only if the tree
+    /// and recovery diagnostics are stable from the earlier of the guess and
+    /// the compiler floor through [`LanguageVersion::MAX`]. Otherwise it
+    /// returns [`Self::Unretained`].
     pub fn of_guessed_version(
         parse: &Parse,
         source: &str,
@@ -138,30 +80,17 @@ impl SyntaxRecovery {
         }
     }
 
-    /// The reading for a path that resolves names but never infers types.
-    ///
-    /// [`declaration_is_intact`](Self::declaration_is_intact) has exactly one
-    /// consumer — the annotation gate in `infer` — so a handler that stops at
-    /// resolution reads this value not at all, and asking
-    /// [`of_guessed_version`](Self::of_guessed_version) there would buy its two
-    /// extra parses per request for an answer nobody looks at.
-    ///
-    /// [`Unretained`](Self::Unretained) rather than [`of`](Self::of) because the
-    /// two differ only if inference is later added to such a path, and there the
-    /// directions are not symmetric: this one declines every annotation, costing
-    /// results, while `of` would hand inference a reading taken at a *guessed*
-    /// version — which is the wrong answer this type exists to prevent.
+    /// Use this when you only need name resolution. This skips the extra checks
+    /// for a guessed language version and leaves recovery information
+    /// unavailable for later inference.
     pub const fn without_inference() -> Self {
         SyntaxRecovery::Unretained
     }
 
-    /// Whether the file parsed with no recovery anywhere before `node` ends —
-    /// stronger than [`Self::declaration_is_intact`], for readings a recovery
-    /// *earlier* in the file can invalidate. Recovery can spill past the
-    /// declaration it broke out of: `let f (s: string)) p =` leaves its
-    /// indented body's `let` standing as an apparently intact top-level
-    /// declaration, which FCS never checks. A recovery wholly after `node`
-    /// cannot change how anything before it parsed.
+    /// Was the entire file up to the end of `node` free of parser recovery? Use
+    /// this when earlier errors could affect the node. For example, an extra
+    /// `)` in a function header can make a local `let` look like a new
+    /// top-level declaration.
     pub fn clean_through(&self, node: &SyntaxNode) -> bool {
         match self {
             SyntaxRecovery::Unretained => false,
@@ -172,15 +101,10 @@ impl SyntaxRecovery {
         }
     }
 
-    /// The dot of a member access whose member is not written (`s.`), when
-    /// that is the file's **first** recovery; `None` when the first recovery
-    /// is anything else, when there is none, and when the errors were not
-    /// kept.
-    ///
-    /// Everything before such a dot parsed as it would with any member after
-    /// it, so the receiver's type there is what it would be in any completion
-    /// of the text: dot-completion's question, asked while the member is
-    /// still unwritten.
+    /// Return the dot in an unfinished member access such as `s.` if that dot
+    /// caused the first recovery in the file. Completion can still ask for the
+    /// type of `s` in this case. Returns `None` for any other first error, or
+    /// if there are no recorded errors.
     pub fn first_is_trailing_dot(&self, root: &SyntaxNode) -> Option<SyntaxToken> {
         let SyntaxRecovery::Reported(spans) = self else {
             return None;
@@ -205,14 +129,9 @@ impl SyntaxRecovery {
         is_trailing_dot.then_some(dot)
     }
 
-    /// Whether `node` parsed as FCS parses it, for a reading taken from its
-    /// syntax: its declaration is intact ([`Self::declaration_is_intact`]),
-    /// or `node` ends before the file's first recovery and that recovery is a
-    /// member access's unwritten member ([`Self::first_is_trailing_dot`]).
-    /// That recovery drops no text and reshapes nothing before the dot, so
-    /// the parameters, annotations and patterns before it are the ones
-    /// written. Only the declaration holding that dot can tell the two
-    /// apart: every other declaration is intact or wholly after it.
+    /// Can we use `node` as written? This accepts nodes in intact declarations
+    /// and nodes ending before an unfinished member access such as `s.` when
+    /// that dot caused the first recovery.
     pub fn node_is_intact(&self, node: &SyntaxNode) -> bool {
         if self.declaration_is_intact(node) {
             return true;
@@ -224,9 +143,8 @@ impl SyntaxRecovery {
             .is_some_and(|dot| node.text_range().end() <= dot.fcs_range().start())
     }
 
-    /// Whether the file parsed with no recovery anywhere before `offset`:
-    /// [`Self::clean_through`] for a reading that ends at an offset rather
-    /// than with a node.
+    /// Was the file free of parser recovery before this byte offset? Returns
+    /// `false` if recovery information is unavailable.
     pub fn clean_before(&self, offset: TextSize) -> bool {
         match self {
             SyntaxRecovery::Unretained => false,
@@ -234,15 +152,9 @@ impl SyntaxRecovery {
         }
     }
 
-    /// Whether the declaration enclosing `node` parsed with no recovery — the
-    /// question a consumer must answer *yes* to before committing anything it
-    /// read out of that declaration's syntax.
-    ///
-    /// The region checked is the enclosing declaration's *recovery extent* (see
-    /// `declaration_extent`), not its node range: recovery flushes what it
-    /// could not parse *out* of the declaration it broke out of, so the range
-    /// alone misses precisely the junk that makes the declaration
-    /// untrustworthy.
+    /// Did the parser read the enclosing declaration without recovery? This
+    /// checks for skipped text beside the declaration too. Returns `false` if
+    /// recovery information is unavailable.
     pub fn declaration_is_intact(&self, node: &SyntaxNode) -> bool {
         let spans = match self {
             SyntaxRecovery::Unretained => return false,

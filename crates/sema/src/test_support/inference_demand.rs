@@ -1,27 +1,17 @@
-//! What a file's inference reads of the files before it
-//! (`docs/resolve-what-a-request-reads-plan.md`, Stage 7a).
-//!
-//! A file's inference reads three facts of the whole prefix (the
-//! constructor-like declarations of a name, the unions and records F# seals,
-//! whether a type is declared at a path) and the rest per item. Of the
-//! per-item reads, only an earlier value's type comes from inferring the
-//! earlier file's bodies; the cases, records and types it reads are its
-//! declarations. [`whole_prefix_facts_divergence`] holds the whole-prefix
-//! facts to a fold over declarations alone, and
-//! [`inference_demand_closures`] is then what each file's inference still
-//! needs inferred.
+//! Measure which earlier files must have their bodies checked to infer types in
+//! a later file. Types, records and union cases can be read from declarations.
+//! A reference to a value can also require inference in the file that defines
+//! it.
 
 use std::collections::BTreeSet;
 
 use crate::hash::HashMap;
 use crate::{AssemblyEnv, InferredProject, ItemId, ProjectFile, Resolution, ResolvedProject};
 
-/// Where the whole-prefix facts stop being a fold over declarations: the
-/// first file whose declared types, cases, records or constructor names
-/// differ between [`crate::infer_project()`]'s fold (`inferred`) and a fold
-/// that builds each file's declared facts from its surface walk, which
-/// never meets a body, without inferring it, described;
-/// `None` when no file's do.
+/// Compare the types, union cases, records and constructor names found by
+/// [`crate::infer_project()`] with the results from declarations alone.
+/// Describe the first file where they differ, or return `None` if they agree
+/// throughout.
 pub fn whole_prefix_facts_divergence(
     files: &[ProjectFile],
     resolved: &ResolvedProject,
@@ -31,13 +21,11 @@ pub fn whole_prefix_facts_divergence(
     crate::infer_project::whole_prefix_facts_divergence(files, resolved, env, inferred)
 }
 
-/// For each file, the earlier files whose inference its own needs: those
-/// declaring an earlier file's value (not a case) that it resolves a use to,
-/// and, closed over the same relation, those their own inference needs.
+/// For each file, list the earlier files it might need for inference, directly
+/// or indirectly. If `C.fs` uses a value from `B.fs` and `B.fs` uses one from
+/// `A.fs`, both appear in the result for `C.fs`.
 ///
-/// A file's resolutions name every earlier item it uses, so this is the
-/// demand of a full walk of the file. It over-approximates what inference
-/// reads, since a use inference does not type still pulls its file in.
+/// The list includes resolved uses that inference may skip.
 pub fn inference_demand_closures(resolved: &ResolvedProject) -> Vec<BTreeSet<usize>> {
     let mut value_file: HashMap<ItemId, usize> = HashMap::default();
     for (file, rf) in resolved.files().iter().enumerate() {

@@ -43,49 +43,39 @@ use super::{id_text, is_any_augmentation};
 use crate::hash::HashSet;
 use crate::recovery::SyntaxRecovery;
 
-/// The extension-member names declared at or before some point of a project:
-/// one file's (read off its syntax by `file_extension_names`), or the union of every file up to
-/// one (what the Compile-order fold threads forward).
-///
-/// [`Self::Known`] is the claim that no member of any other name, of the
-/// staticness asked, is one FCS could read as an extension. It ignores scope:
-/// an extension in a module nobody opens still names its call, which only
-/// declines more.
+/// Names of possible extension members in a file or a sequence of files. A name
+/// can appear even when the module declaring it isn't open at the call. Use
+/// [`Self::may_have`] to rule out a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionNames {
+    /// Every possible extension name is covered by these sets.
     Known {
-        /// Names that may join a value receiver's group.
+        /// Names that could apply to a value, as in `x.M()`.
         instance: HashSet<String>,
-        /// Names that may join a type-qualified call's group.
+        /// Names that could apply to a type, as in `T.M()`.
         statics: HashSet<String>,
     },
-    /// Some extension of an unknown name may be declared.
+    /// Additional extension names could exist.
     Unknowable(NamesUnknowable),
 }
 
-/// Why a file's extension names are not known.
+/// Why the resolver couldn't list all possible extension names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NamesUnknowable {
-    /// A member of a `type … with` augmentation whose name the pass cannot
-    /// read (an active-pattern head, an `inherit`).
+    /// The name of a member in a `type … with` declaration couldn't be read.
     AugmentationMemberName,
-    /// A member under an attribute that may be `[<Extension>]`, whose name the
-    /// pass cannot read.
+    /// The name of a member that could carry `[<Extension>]` couldn't be read.
     AttributedMemberName,
-    /// An attribute on a member or a type abbreviation with no name to ask
-    /// about (`[<>]`).
+    /// An attribute on a member or type abbreviation had no readable name.
     AttributeShape,
-    /// A type abbreviation under an attribute that may be `[<Extension>]` or
-    /// `[<AutoOpen>]`: its target's extension members are in scope wherever
-    /// it is, and the target is not enumerated (#831).
+    /// A type abbreviation may carry `[<Extension>]` or `[<AutoOpen>]`, making
+    /// extensions from its target available too.
     AttributedAbbreviation,
-    /// The parser recovered from the file, and a damaged region holds an
-    /// attribute list, a directive or an active-pattern member, or the
-    /// reading kept no errors to bound the damage by (what
-    /// `extension_names::damage` reads).
+    /// The parser may have skipped an attribute, directive or active pattern
+    /// member, or the caller didn't keep its recovery information.
     Recovered,
-    /// A `#r`, `#reference`, `#load`, `#I` or `#include` directive: an
-    /// assembly or a file outside the project's references.
+    /// A directive such as `#r` or `#load` could introduce assemblies or files
+    /// outside the project.
     HashReference,
 }
 
@@ -99,8 +89,9 @@ impl Default for ExtensionNames {
 }
 
 impl ExtensionNames {
-    /// Whether an extension member **named `name`** may be declared, for a
-    /// call of the given shape (`is_static`: a type-qualified call).
+    /// Could an extension named `name` apply? Set `is_static` for a call
+    /// through a type. Returns `true` if the list of possible names is
+    /// incomplete.
     pub fn may_have(&self, name: &str, is_static: bool) -> bool {
         match self {
             ExtensionNames::Known { instance, statics } => {
@@ -114,7 +105,8 @@ impl ExtensionNames {
         }
     }
 
-    /// Why no name is known absent, if that is so.
+    /// Why the resolver can't rule out any name, or `None` if the list of
+    /// possible names is complete.
     pub fn unknowable(&self) -> Option<NamesUnknowable> {
         match self {
             ExtensionNames::Known { .. } => None,

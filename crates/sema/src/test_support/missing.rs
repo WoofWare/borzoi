@@ -1,22 +1,17 @@
-//! What a test's env lacks, said in one place.
-//!
-//! A host learns what it failed to read only after it has built an
-//! [`AssemblyEnv`], and states it through the env's `mark_*` mutators. A test
-//! that wants an env lacking something asks [`lacking`] for it, naming each
-//! [`Gap`], so the states tests build are the ones a host builds: in
-//! particular an unread reference always costs both the identity fact and the
-//! extension fact, as `build_env` in the LSP applies them.
+//! Test how name resolution responds to missing assembly information. Use
+//! [`lacking`] to apply the same changes to an [`AssemblyEnv`] that the
+//! language server would make after a read failed.
 
 use crate::AssemblyEnv;
 
-/// One thing a host can fail to read out of its references.
+/// Information the host couldn't read from a referenced assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gap {
-    /// A reference the host could not read at all: its identity, its
-    /// auto-open list and its extensions are all unknown.
+    /// The entire DLL was unreadable. Its identity, automatic imports and
+    /// extension members are unknown.
     UnreadReference,
-    /// An assembly whose `[<AutoOpen>]` list, or whose extension surface, the
-    /// host could not read, though it could name the assembly.
+    /// The host knew the assembly's name but couldn't read its automatic
+    /// imports or extension members.
     UnreadAutoOpens,
     /// A type the reader dropped, in this namespace (empty for the root).
     DroppedType(Vec<String>),
@@ -24,10 +19,9 @@ pub enum Gap {
     UnreadableAttribute(Vec<String>),
 }
 
-/// `env` as a host would build it had it also failed to read each of `gaps`.
-///
-/// A clone, so it shares `env`'s name and type tables: a test may compare
-/// what the two envs answer id for id.
+/// Clone `env` and mark each gap as the language server would. Both
+/// environments share the name and type tables, so IDs can be compared
+/// directly.
 pub fn lacking(env: &AssemblyEnv, gaps: &[Gap]) -> AssemblyEnv {
     let mut env = env.clone();
     for gap in gaps {

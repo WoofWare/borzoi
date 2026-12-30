@@ -1,40 +1,55 @@
-//! `borzoi-sema` — semantic analysis (name resolution and type inference)
-//! over the [`borzoi_cst`] AST.
+//! Find the declarations behind F# names and infer the types of expressions and
+//! bindings in a [parsed file](borzoi_cst).
 //!
-//! The crate is built incrementally; see `docs/type-checker-plan.md` for the
-//! overall design and `docs/completed/sema-phase1-impl-plan.md` for the
-//! finished phase 1 plan.
+//! # Analyse a single file
 //!
-//! The definition model ([`Def`], [`DefKind`]) and pure pattern *binder
-//! extraction* ([`pattern_names`]) provide the name occurrences a pattern
-//! contributes. On top of
-//! them, [`resolve_file`] builds a position-ordered scope tree from a parsed
-//! file and resolves every name *use* the current parser subset can express to
-//! its defining binder, returning a [`ResolvedFile`]. [`resolve_project`] folds
-//! [`resolve_file`] over the files in Compile order, threading each file's
-//! exports forward so a later file's module-qualified reference (`Shared.foo`)
-//! resolves to the earlier file's binder; it returns a [`ResolvedProject`].
-//! Resolution is differentially tested against FCS (`crates/sema/tests/`).
+//! Suppose you want to show the type of `answer` when a user hovers over it.
+//! Keep the parser's recovery information, then resolve names before inferring
+//! types. Use the same [`AssemblyEnv`] throughout, including when you display a
+//! name or type.
 //!
-//! [`AssemblyEnv`] is the complementary environment for names that resolve into
-//! *referenced assemblies*: a flattened, name-indexed view over the
-//! [`borzoi_assembly`] entity model ([`EntityHandle`] / [`MemberIndex`]).
-//! [`resolve_file`] consults it to resolve a fully-qualified path
-//! (`System.Console.WriteLine`) to the referenced [`Resolution::Entity`] /
-//! [`Resolution::Member`].
+//! ```
+//! use borzoi_cst::parser::parse;
+//! use borzoi_cst::syntax::{AstNode, ImplFile};
+//! use borzoi_sema::{
+//!     AssemblyEnv, PrecedingTypes, ProjectItems, SyntaxRecovery, infer_file,
+//!     resolve_file,
+//! };
 //!
-//! Type inference runs on top of resolution (Phase 3 of the plan).
-//! [`infer_file`] infers one resolved file; [`infer_project()`] folds it over
-//! the Compile order, so a use of an earlier file's top-level value gets the
-//! type that file published, returning an [`InferredProject`]. Each
-//! [`InferredFile`] holds only the [`Ty`]s it is certain of: expressions',
-//! binders', and receivers' at a member access, plus the member each
-//! resolved member access names. The LSP serves these as hover types,
-//! go-to-definition on members and dot-completion. Everything else is left
-//! absent, the same say-nothing-when-unsure contract resolution uses. It too
-//! is differentially tested against FCS. Under the hood the `unify` module's
-//! [`ena`]-backed union-find substrate unifies each equality as the walk
-//! generates it.
+//! let parsed = parse("module Quiz\nlet answer = 42\nlet score = answer\n");
+//! let recovery = SyntaxRecovery::of(&parsed);
+//! let file = ImplFile::cast(parsed.root).unwrap();
+//! let env = AssemblyEnv::default();
+//! let names = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
+//! let types = infer_file(&file, &names, &env, &PrecedingTypes::default());
+//!
+//! let (_, ty) = types.def_types().iter()
+//!     .find(|(id, _)| names.def(**id).spelling(&env) == "answer")
+//!     .unwrap();
+//! assert_eq!(ty.render_fsharp(&env), "int");
+//! ```
+//!
+//! # Analyse a project
+//!
+//! Pass files in F# compilation order. For example, if `Orders.fs` uses
+//! `Products.price` from `Products.fs`, put `Products.fs` first. Include each
+//! signature file (`.fsi`) at its actual position in the project. Use
+//! [`qualified_names`] to compute the names that pair signatures with
+//! implementations.
+//!
+//! - To resolve names and infer types throughout the project, call [`resolve_project_files`] and [`infer_project()`].
+//! - To resolve names in just one file, call [`resolve_target`]. It reads only declarations in earlier files.
+//! - After an edit, [`resolve_project_files_incremental`] and [`infer_project_reusing`] can reuse work if the referenced assemblies are unchanged.
+//!
+//! # Reading partial results
+//!
+//! [`Resolution::Deferred`] means the resolver couldn't choose a declaration.
+//! For example, in `s.Length` it may need the type of `s` first. Check
+//! [`InferredFile::member_resolution_at`] after inference. A missing result
+//! alone doesn't show that a reference is invalid.
+//!
+//! Use [`FcsRange::fcs_range`] for identifier tokens and [`WALK_STACK_BYTES`]
+//! when choosing a thread stack for arbitrary input.
 
 mod assembly_env;
 mod binders;
@@ -104,28 +119,16 @@ pub use ty::{
 };
 pub use unify::TypeWalks;
 
-/// The stack a thread needs to resolve and infer any tree `borzoi_cst`'s
-/// parser returns, with a margin of two: on the tallest, the walks use at most
-/// half of it.
+/// Recommended thread stack size in bytes for name resolution and inference on
+/// any tree the parser can return.
 ///
-/// Resolution and inference recurse once per level of the tree, and a stack
-/// overflow aborts the process, which `catch_unwind` cannot recover. The
-/// parser bounds the tree's height
-/// ([`MAX_TREE_HEIGHT`](borzoi_cst::parser::MAX_TREE_HEIGHT)), and so what the
-/// walks need: about 8 MiB in a debug build, whose frames are the largest, for
-/// an operator chain near the bound under four hundred nested modules. That is
-/// all of a platform's default main thread (8 MiB on macOS and Linux), and
-/// four times a spawned thread's, so a caller that may hand the walks
-/// arbitrary input runs them on a thread of this size, as the language
-/// server's request loop does.
-/// `tests/all/walk_stack_bound.rs` holds every repetition form of the grammar,
-/// alone and under nested modules, to half of it.
+/// Deeply nested expressions can overflow a default thread stack and abort the
+/// process. When analysing arbitrary user input, set
+/// [`std::thread::Builder::stack_size`] to this value before spawning a worker.
 pub const WALK_STACK_BYTES: usize = 32 << 20;
 
-/// Fails, naming the file, if the temporary directory this run's test trees
-/// are made in has a `temp_root::SEARCHED_NAMES` entry in or above it. An
-/// unfiltered `cargo test -p` runs this library's unit tests first; the
-/// harness's `temp_root` states what is and is not claimed (#1193).
+/// Check that files above the temporary directory can't affect the test
+/// projects.
 #[cfg(test)]
 #[test]
 fn temp_root_holds_no_searched_file() {
