@@ -27,8 +27,8 @@
 //!   committed one as visible as either.
 //!
 //! The `define_constants` facet is compared (a divergence still fails) but not
-//! recorded in the manifest: its contract is being reworked separately
-//! (`docs/sdk-implicit-defines-plan.md`).
+//! recorded in the manifest. `fsc_defines_grid` records our answers about symbols
+//! instead, for a fixed set of projects.
 //!
 //! ## Knobs
 //!
