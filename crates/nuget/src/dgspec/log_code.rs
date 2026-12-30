@@ -1,35 +1,30 @@
-//! NuGet's warning and error codes, as a dgspec's warning lists name them.
-//!
-//! The reader keeps a listed code only if `Enum.TryParse<NuGetLogCode>` accepts
-//! it, and that accepts more than the names: `1605` and ` NU1605` both read as
-//! `NU1605`, and `NU1605,NU1603` reads as the meaningless value 1607. So a code
-//! is accepted here only when it is spelled exactly as one of the names below,
-//! and anything else declines. The list is `NuGetLogCode`'s names (less
-//! `Undefined`) in the NuGet that `tests/all/dgspec_diff.rs` grades against;
-//! that test fails if the two lists differ, since a name the reader does not
-//! know is one it drops.
+//! Recognise names in NuGet's warning and error lists.
 
 use std::fmt;
 
-/// One `NuGetLogCode` name, such as `NU1605`.
+/// A named NuGet warning or error code, such as `NU1605`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NuGetLogCode(&'static str);
 
 impl NuGetLogCode {
-    /// The code spelled exactly as `text`, or `None` if `text` is not one of the
-    /// names (see the module docs for why near-misses are not accepted).
+    /// Look up the exact, case-sensitive name of a NuGet code. For example,
+    /// `"NU1605"` succeeds. `"1605"`, `" NU1605"` and `"nu1605"` return `None`.
     pub fn parse(text: &str) -> Option<NuGetLogCode> {
+        // NuGet uses Enum.TryParse. Besides exact names, it accepts numbers,
+        // padding, and even lists such as "NU1605,NU1603", which it combines
+        // into the number 1607. Accept only spellings we can interpret exactly.
         NAMES
             .binary_search(&text)
             .ok()
             .map(|index| NuGetLogCode(NAMES[index]))
     }
 
+    /// Return the name as it appears in a dependency graph.
     pub fn as_str(&self) -> &'static str {
         self.0
     }
 
-    /// Every name, in ascending order.
+    /// Iterate over all supported codes in ascending order by name.
     pub fn all() -> impl Iterator<Item = NuGetLogCode> {
         NAMES.iter().map(|name| NuGetLogCode(name))
     }
@@ -41,7 +36,8 @@ impl fmt::Display for NuGetLogCode {
     }
 }
 
-/// Sorted, so [`NuGetLogCode::parse`] can binary-search it.
+/// Names from NuGet's `NuGetLogCode` enum, excluding `Undefined`.
+/// Sorted for binary search and checked against NuGet by `dgspec_diff.rs`.
 const NAMES: &[&str] = &[
     "NU1000", "NU1001", "NU1002", "NU1003", "NU1004", "NU1005", "NU1006", "NU1007", "NU1008",
     "NU1009", "NU1010", "NU1011", "NU1012", "NU1013", "NU1014", "NU1015", "NU1016", "NU1017",

@@ -1,18 +1,16 @@
-//! Differential tests: nuspec dependency-group projection vs NuGet.Packaging.
+//! Compare how we and `NuGet.Packaging` read dependency groups and
+//! assembly references from a `.nuspec` file.
 //!
-//! This slice pins the resolver-critical projection: group target framework,
-//! dependency id, and dependency version range. Dependency include/exclude
-//! asset lists are surfaced by the oracle but intentionally not compared yet:
-//! the Rust side preserves raw strings, while NuGet.Packaging normalises them
-//! into ordered asset-type lists. Exact asset-list interpretation belongs with
-//! the resolver/asset-selection slices that consume it.
+//! For dependencies, we compare the group's target framework and each
+//! package's ID and version range. We skip the `include` and `exclude`
+//! attributes because Rust keeps the original text while NuGet returns
+//! an ordered list of asset types.
 //!
-//! Every fixture is also respelt in each of the hostile XML spellings of
-//! `borzoi_oracle_harness::hostile::xml` (the census `nuspec`): its attribute
-//! values as character references or with literal whitespace, and the
-//! whitespace between its elements as references, a CDATA section, or around
-//! comments. The generated fixtures draw one at [`hostile::RATE`]. A document
-//! read the same however it is spelt must project the same on both sides.
+//! We repeat each fixture with the XML variants from
+//! `borzoi_oracle_harness::hostile::xml`. For example, whitespace between
+//! elements can appear as character references, in CDATA or around
+//! comments. Generated fixtures also draw these variants at [`hostile::RATE`].
+//! Both readers must still agree on each document.
 
 use std::collections::BTreeSet;
 

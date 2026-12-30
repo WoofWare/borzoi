@@ -1,16 +1,13 @@
-//! Property tests for `VersionRange`, pure Rust side (no oracle). Fidelity
-//! to NuGet is the oracle diff's job (`range_diff.rs`); these pin internal
-//! coherence: `satisfies` agrees with the parsed bounds, ranges are convex,
-//! and the normalised string round-trips.
+//! Check that `VersionRange::satisfies` follows the parsed bounds and
+//! that writing and reparsing an interval preserves it. The tests in
+//! `range_diff.rs` compare these operations with NuGet.
 
 use borzoi_nuget::{NuGetVersion, VersionRange};
 use proptest::prelude::*;
 use std::cmp::Ordering;
 
-/// A valid version string: 1–4 numeric parts, optional labels. (No
-/// metadata: range bound comparisons ignore it anyway, and keeping bound
-/// strings metadata-free lets the round-trip property compare normalised
-/// forms directly.)
+/// Generate versions with one to four numbers and optional prerelease
+/// labels. Omit build metadata because normalisation discards it.
 fn version_string() -> impl Strategy<Value = String> {
     let component =
         prop_oneof![4 => 0u32..20, 1 => Just(i32::MAX as u32), 2 => 0u32..=i32::MAX as u32];
@@ -41,7 +38,7 @@ fn v(s: &str) -> NuGetVersion {
     NuGetVersion::parse(s).unwrap_or_else(|e| panic!("{s:?} should parse: {e}"))
 }
 
-/// What `satisfies` must mean, computed straight from the accessors.
+/// Use the public bounds and inclusion flags to predict `satisfies`.
 fn bounds_formula(range: &VersionRange, version: &NuGetVersion) -> bool {
     let lower_ok = match range.min_version() {
         None => true,
@@ -63,9 +60,7 @@ fn bounds_formula(range: &VersionRange, version: &NuGetVersion) -> bool {
 }
 
 proptest! {
-    /// A bracketed range built from two ordered versions parses, and
-    /// `satisfies` matches the bounds formula for arbitrary probes —
-    /// including the exact endpoints.
+    /// Check `satisfies` at both endpoints and at a third generated version.
     #[test]
     fn satisfies_matches_bounds(
         a in version_string(),
@@ -99,7 +94,7 @@ proptest! {
         }
     }
 
-    /// Bare version = inclusive minimum, nothing else.
+    /// A bare version sets an inclusive minimum with no upper bound.
     #[test]
     fn bare_version_is_minimum(a in version_string(), probe in version_string()) {
         let range = VersionRange::parse(&a).unwrap_or_else(|e| panic!("{a:?}: {e}"));
@@ -107,7 +102,7 @@ proptest! {
         prop_assert_eq!(range.satisfies(&vp), vp >= va);
     }
 
-    /// Ranges are convex: x <= y <= z with x and z inside puts y inside.
+    /// If two versions satisfy a range, every version between them does too.
     #[test]
     fn ranges_are_convex(
         a in version_string(),
@@ -139,8 +134,8 @@ proptest! {
         }
     }
 
-    /// parse ∘ normalise is the identity: same structure, same normalised
-    /// string.
+    /// Reparsing the normalised string gives the same range. Printing it
+    /// again gives the same string.
     #[test]
     fn normalised_round_trip(
         a in version_string(),

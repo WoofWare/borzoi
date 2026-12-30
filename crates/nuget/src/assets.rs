@@ -1,53 +1,38 @@
-//! Compile-asset selection: which assemblies in a resolved package a project
-//! targeting some framework actually compiles against.
+//! Choose the assemblies a project can compile against from one package.
 //!
-//! This is NuGet's *content model* — `ManagedCodeConventions` +
-//! `ContentItemCollection.FindBestItemGroup` — restricted to the compile
-//! patterns, followed by the two nuspec-driven adjustments
-//! `LockFileUtils.CreateLockFileTargetLibrary` makes before writing
-//! `CompileTimeAssemblies` into `project.assets.json`. In outline:
+//! Use [`select_installed_compile_assets`] for a package on disk. If you
+//! already have the package's file list and manifest, call
+//! [`select_compile_assets`] instead. Both functions take a single target
+//! framework. They don't try fallback frameworks or select runtime assets.
 //!
-//! 1. Every package file that is not in the package root is an *asset*.
-//! 2. Assets are grouped by target framework under two pattern sets:
-//!    `ref/{tfm}/…` and `lib/{tfm}/…` (plus the pre-TFM `lib/{assembly}`
-//!    shape, whose framework is `.NETFramework,Version=v0.0`).
-//! 3. **Ref takes precedence over lib**: the ref groups are searched first,
-//!    and lib is consulted *only* if no ref group is compatible with the
-//!    project at all. A compatible-but-assembly-less ref group (a `ref/net8.0/`
-//!    holding nothing but a readme) therefore yields *no* compile assets and
-//!    suppresses `lib/` entirely. This is not a quirk we can round off: it is
-//!    how `ref`-only packages deliberately hide their `lib/` implementation.
-//! 4. Within a pattern set the compatible group nearest the project framework
-//!    wins, and its assemblies (`.dll`/`.exe`/`.winmd`, or the `_._` empty-folder
-//!    placeholder) are the compile assets.
-//! 5. The nuspec's `<references>` allow-list, if present, then removes any
-//!    `lib/`-rooted assembly it does not name.
+//! NuGet first looks for the nearest compatible group under `ref/`. Only if
+//! it finds no compatible group there does it look under `lib/`. A package's
+//! `<references>` list can further restrict which files from `lib/` are used.
 //!
-//! # Correctness envelope
+//! For example, a project targeting .NET 8 can use the reference assembly
+//! below. If the package author puts only a readme in `ref/net8.0/`, NuGet
+//! still selects that directory. The project then gets no assemblies from
+//! this package, even though `lib/net8.0/` contains a DLL.
 //!
-//! The house rule is "resolve identically or degrade", so this declines
-//! wherever NuGet's answer is not one we can reproduce exactly:
+//! ```
+//! use borzoi_nuget::{NuGetFramework, parse_nuspec, select_compile_assets};
 //!
-//! - **Project frameworks** outside [`NuGetFramework::is_resolver_project_framework`]
-//!   — the compatibility relation is only differentially exact there.
-//! - **Ambiguous groups.** NuGet's group selection reads a hash dictionary in
-//!   insertion order, so when two compatible groups tie, *NuGet's own answer
-//!   depends on the order the package's files were listed in* (a package with
-//!   both `lib/net/a.dll` and `lib/b.dll` genuinely selects a different
-//!   assembly under a different file order — verified against the real
-//!   `ContentItemCollection`). We produce an answer only when one group
-//!   strictly beats every other, and decline otherwise.
-//! - **`lib/contract`.** The legacy contract-package hack (`ApplyLibContract`,
-//!   plus the synthetic `ref/any/…` assets `ContentItemCollection.Load` injects
-//!   for it) is unmodelled.
-//! - **Non-ASCII case in a `<references>` allow-list.** NuGet matches reference
-//!   names with `OrdinalIgnoreCase`, a case relation Rust does not have: ours is
-//!   either too strict or too loose depending on which you reach for. We decide
-//!   the cases where the two relations provably agree, and decline the rest.
+//! let project = NuGetFramework::parse("net8.0").unwrap();
+//! let manifest = parse_nuspec("<package><metadata/></package>").unwrap();
+//! let mut files = [
+//!     "ref/net8.0/Api.dll".to_owned(),
+//!     "lib/net8.0/Implementation.dll".to_owned(),
+//! ];
+//! let assets = select_compile_assets(&files, &manifest, &project).unwrap();
+//! assert_eq!(assets.items, ["ref/net8.0/Api.dll"]);
 //!
-//! AssetTargetFallback and RID-specific (`runtimes/…`) selection are out of
-//! scope for the whole restore plan, and cannot arise here: the caller passes a
-//! plain framework, and no compile pattern matches a `runtimes/` path.
+//! files[0] = "ref/net8.0/readme.txt".to_owned();
+//! let assets = select_compile_assets(&files, &manifest, &project).unwrap();
+//! assert!(assets.items.is_empty());
+//! ```
+//!
+//! An empty selection is a definite answer. An [`AssetSelectionDecline`]
+//! means we couldn't tell which files NuGet would choose.
 
 use std::error::Error;
 use std::fmt;
@@ -63,24 +48,19 @@ const EMPTY_FOLDER: &str = "_._";
 /// The file extensions `ManagedCodeConventions`' `assembly` property accepts.
 const ASSEMBLY_EXTENSIONS: &[&str] = &[".dll", ".winmd", ".exe"];
 
-/// The compile assets selected for one package and one project framework.
+/// One package's compile assets for a single target framework.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileAssets {
-    /// Package-relative, `/`-separated asset paths, sorted.
+    /// The entries in the package's `compile` section of `project.assets.json`,
+    /// sorted by path. Paths are relative to the package and use `/`.
     ///
-    /// These are exactly the paths restore would write under the target
-    /// library's `compile` key — including a `_._` placeholder, which is a
-    /// real entry there. Use [`CompileAssets::assemblies`] for the paths that
-    /// are actually assemblies.
-    ///
-    /// The order is ours, not NuGet's: restore emits them in package-file
-    /// order, which for a folder on disk is whatever the filesystem enumerated.
-    /// Sorting makes the output a deterministic set.
+    /// An entry such as `ref/net8.0/_._` marks an intentionally empty group.
+    /// Use [`Self::assemblies`] to skip these placeholders.
     pub items: Vec<String>,
 }
 
 impl CompileAssets {
-    /// The selected paths that name an assembly, dropping `_._` placeholders.
+    /// Iterate over package-relative assembly paths, skipping `_._` placeholders.
     pub fn assemblies(&self) -> impl Iterator<Item = &str> {
         self.items
             .iter()
@@ -88,7 +68,9 @@ impl CompileAssets {
             .filter(|path| !is_placeholder(path))
     }
 
-    /// Resolve [`Self::assemblies`] against the package's directory on disk.
+    /// Join each assembly path to `package_dir`. Pass the directory for
+    /// the specific version, for example `~/.nuget/packages/acme/1.0.0`
+    /// with the home directory already expanded.
     pub fn assembly_paths(&self, package_dir: &Path) -> Vec<PathBuf> {
         self.assemblies()
             .map(|item| {
@@ -100,52 +82,31 @@ impl CompileAssets {
     }
 }
 
-/// Why compile-asset selection declined to answer.
+/// Why we couldn't choose compile assets for this project.
 #[derive(Debug)]
 pub enum AssetSelectionDecline {
-    UnsupportedProjectFramework {
-        framework: Box<NuGetFramework>,
-    },
-    /// Two compatible asset groups tie, and NuGet's own pick between them
-    /// depends on the order the package's files happened to be enumerated in.
+    /// We don't support this [project framework](NuGetFramework::is_resolver_project_framework).
+    UnsupportedProjectFramework { framework: Box<NuGetFramework> },
+    /// NuGet's choice can depend on file order. For example, `lib/net/a.dll`
+    /// and `lib/b.dll` can belong to two equally good groups.
     AmbiguousAssetGroup {
         left: Box<NuGetFramework>,
         right: Box<NuGetFramework>,
     },
-    /// The package uses the legacy `lib/contract` shape, which restore rewrites
-    /// through a compat path we do not model.
-    LibContract {
-        path: String,
-    },
-    /// A nuspec `<references>` entry and an asset's file name differ only by
-    /// non-ASCII case, where NuGet's `OrdinalIgnoreCase` and Rust's case folding
-    /// are not the same relation — so whether restore keeps the asset is exactly
-    /// what we cannot determine.
-    UndecidableReferenceName {
-        reference: String,
-        asset: String,
-    },
-    /// A package file name is not UTF-8, so we cannot match it against the
-    /// content-model patterns the way NuGet (which works in UTF-16) does.
-    NonUtf8PackageFile {
-        path: PathBuf,
-    },
-    /// A package file's path holds a NUL, which no file name holds, so the
-    /// list came from no file system; NuGet's content model takes such a path
-    /// for no asset.
-    NulInPackageFile {
-        path: String,
-    },
-    /// A symlinked folder in the package leads back to a folder it is inside,
-    /// so the package has no finite file list (restore's enumeration does not
-    /// stop either).
-    SymlinkCycle {
-        path: PathBuf,
-    },
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
+    /// NuGet uses special rules for paths beginning with `lib/contract`.
+    /// We don't support those rules.
+    LibContract { path: String },
+    /// We couldn't tell whether NuGet would match a non-ASCII file name
+    /// against a `<reference>` in the manifest.
+    UndecidableReferenceName { reference: String, asset: String },
+    /// A file name in the package can't be read as UTF-8.
+    NonUtf8PackageFile { path: PathBuf },
+    /// A supplied path contains a NUL character, which file names can't contain.
+    NulInPackageFile { path: String },
+    /// Following a directory symlink would revisit an ancestor.
+    SymlinkCycle { path: PathBuf },
+    /// We couldn't read the package directory or one of its entries.
+    Io { path: PathBuf, source: io::Error },
 }
 
 impl fmt::Display for AssetSelectionDecline {
@@ -153,34 +114,33 @@ impl fmt::Display for AssetSelectionDecline {
         match self {
             AssetSelectionDecline::UnsupportedProjectFramework { framework } => write!(
                 f,
-                "target framework {:?} is outside the asset-selection project framework envelope",
+                "cannot select compile assets for target framework {:?}",
                 framework.short_folder_name()
             ),
             AssetSelectionDecline::AmbiguousAssetGroup { left, right } => write!(
                 f,
-                "asset groups {:?} and {:?} tie for this project framework, so NuGet's own \
-                 selection depends on package file order",
+                "NuGet can choose between asset groups {:?} and {:?} based on file order",
                 left.short_folder_name(),
                 right.short_folder_name()
             ),
             AssetSelectionDecline::LibContract { path } => {
-                write!(f, "package uses the legacy lib/contract shape ({path})")
+                write!(f, "unsupported legacy contract path in package: {path}")
             }
             AssetSelectionDecline::UndecidableReferenceName { reference, asset } => write!(
                 f,
-                "nuspec reference {reference:?} and asset {asset:?} differ only by non-ASCII \
-                 case, which NuGet's OrdinalIgnoreCase and Rust's case folding do not agree on"
+                "cannot tell whether NuGet would match reference {reference:?} to {asset:?} \
+                 when ignoring case in a non-ASCII name"
             ),
             AssetSelectionDecline::NonUtf8PackageFile { path } => {
                 write!(f, "package file name is not UTF-8: {}", path.display())
             }
             AssetSelectionDecline::NulInPackageFile { path } => {
-                write!(f, "package file path holds a NUL: {path:?}")
+                write!(f, "package file path contains a NUL: {path:?}")
             }
             AssetSelectionDecline::SymlinkCycle { path } => {
                 write!(
                     f,
-                    "package folder {} links back to a folder it is in",
+                    "directory symlink {} points back to an ancestor",
                     path.display()
                 )
             }
@@ -206,7 +166,8 @@ impl Error for AssetSelectionDecline {
     }
 }
 
-/// Select the compile assets of an installed package for a project framework.
+/// Read the files under `package`'s directory and choose the compile assets
+/// for `project`. Use [`crate::read_installed_package`] to load the manifest first.
 pub fn select_installed_compile_assets(
     package: &InstalledPackage,
     project: &NuGetFramework,
@@ -215,13 +176,11 @@ pub fn select_installed_compile_assets(
     select_compile_assets(&files, &package.nuspec, project)
 }
 
-/// Every file under `package_dir`, as package-relative `/`-separated paths.
+/// List all files under `package_dir`, sorted by package-relative path.
+/// Paths use `/`. The list includes files at the root, such as the `.nuspec`.
 ///
-/// This is the view `LocalPackageInfo.Files` gives restore: the package's own
-/// files, root-level bookkeeping (`.nuspec`, `.nupkg.metadata`, …) included —
-/// the content model discards root-level paths itself. A symlinked folder is
-/// followed, as restore's enumeration follows it; one that leads back to a
-/// folder it is inside declines.
+/// This follows directory symlinks. If a link leads back to an ancestor,
+/// the call fails with [`AssetSelectionDecline::SymlinkCycle`].
 pub fn list_package_files(package_dir: &Path) -> Result<Vec<String>, AssetSelectionDecline> {
     let canonical = |path: &Path| {
         std::fs::canonicalize(path).map_err(|source| AssetSelectionDecline::Io {
@@ -230,8 +189,8 @@ pub fn list_package_files(package_dir: &Path) -> Result<Vec<String>, AssetSelect
         })
     };
     let mut files = Vec::new();
-    // Each folder still to read, with the canonical paths of the folders it is
-    // inside (itself included), which a link back into would never end.
+    // Track the ancestors of each directory separately. A link to an
+    // ancestor creates a cycle. Two links to a third directory are fine.
     let mut stack = vec![(
         package_dir.to_path_buf(),
         String::new(),
@@ -292,9 +251,10 @@ pub fn list_package_files(package_dir: &Path) -> Result<Vec<String>, AssetSelect
     Ok(files)
 }
 
-/// Select compile assets from an explicit package file list.
-///
-/// `files` are package-relative and `/`-separated. Pure: no IO, no environment.
+/// Choose compile assets from a list of package-relative paths without
+/// reading the file system. Use `/` as the separator and supply the complete
+/// list, including files other than assemblies. Even a readme can change
+/// which directory NuGet chooses. See the [module example](crate::assets).
 pub fn select_compile_assets(
     files: &[String],
     nuspec: &PackageNuspec,
@@ -327,6 +287,9 @@ pub fn select_compile_assets(
         }
     }
 
+    // ManagedCodeConventions tries the ref patterns before the lib patterns.
+    // Commit to the group before filtering its contents, even if that leaves
+    // us with no assembly files.
     let mut items = match find_best_group(&assets, &COMPILE_REF_ASSEMBLIES, project)? {
         Some(group) => group_items(&assets, &group, &COMPILE_REF_ASSEMBLIES),
         None => match find_best_group(&assets, &COMPILE_LIB_ASSEMBLIES, project)? {
@@ -343,10 +306,7 @@ pub fn select_compile_assets(
     })
 }
 
-/// `LockFileUtils.ApplyReferenceFilter`: a nuspec `<references>` allow-list
-/// removes every `lib/`-rooted compile asset it does not name. Assets under
-/// `ref/` are untouched, and so — because the prefix test is ordinal — is a
-/// `LIB/`-rooted one.
+/// Apply the manifest's `<references>` list to assemblies under `lib/`.
 fn apply_reference_filter(
     items: &mut Vec<&str>,
     nuspec: &PackageNuspec,
@@ -367,6 +327,8 @@ fn apply_reference_filter(
 
     let mut kept = Vec::with_capacity(items.len());
     for item in items.iter() {
+        // LockFileUtils.ApplyReferenceFilter compares this prefix exactly.
+        // It leaves both `ref/` and the uppercase spelling `LIB/` alone.
         if !item.starts_with("lib/") {
             kept.push(*item);
             continue;
@@ -389,9 +351,8 @@ fn apply_reference_filter(
         if referenced {
             kept.push(*item);
         } else if let Some(reference) = undecidable {
-            // Not matched by anything we can decide, but something we *cannot*
-            // decide might match it — so whether NuGet keeps this asset is
-            // exactly what we do not know.
+            // No definite match. If a name could still match, dropping the
+            // file might remove an assembly NuGet would keep.
             return Err(AssetSelectionDecline::UndecidableReferenceName {
                 reference: reference.clone(),
                 asset: (*item).to_owned(),
@@ -403,47 +364,21 @@ fn apply_reference_filter(
     Ok(())
 }
 
-/// Does a nuspec `<reference file="…">` name this asset?
-///
-/// NuGet compares with `StringComparer.OrdinalIgnoreCase`, which folds by
-/// **uppercasing** each character with the *simple* (one-to-one) Unicode
-/// mapping. Rust has no equivalent, and neither of the obvious substitutes is
-/// one — each errs in a different, dangerous direction:
-///
-/// - `eq_ignore_ascii_case` is too strict: it misses `Ä`/`ä`, which NuGet folds,
-///   so it would drop an asset restore keeps.
-/// - `to_lowercase` is not even the same *relation*, because case folding is not
-///   symmetric: `σ` and `ς` both uppercase to `Σ` — NuGet calls them equal —
-///   while their lowercase forms stay distinct.
-/// - Rust's `to_uppercase` is the right direction but the *full* mapping, so it
-///   equates more than NuGet does (`ß`→`SS`, `ı`→`I`), and would keep an asset
-///   restore drops.
-///
-/// So this answers only where the relations provably agree, and the caller
-/// declines otherwise. The soundness of the negative arm is the load-bearing
-/// claim: any character with a simple uppercase mapping has that same mapping as
-/// its full one (the characters whose full mapping expands, like `ß`, have *no*
-/// simple mapping and are left alone), so NuGet-equal implies
-/// `to_uppercase`-equal, and therefore `to_uppercase`-different implies
-/// NuGet-different.
-///
-/// - `Some(true)`  — ordinally equal, or an ASCII-only pair equal ignoring case.
-/// - `Some(false)` — different even under Rust's *fuller* uppercase folding, so
-///   different under NuGet's simpler one too.
-/// - `None`        — a non-ASCII pair that Rust's folding equates but NuGet's
-///   might not. Undecidable; the caller declines.
-///
-/// Every arm is pinned against the real comparer in
-/// `tests/all/compile_assets.rs`; real packages combine a `<references>` allow-list
-/// with a non-ASCII assembly name essentially never, so the undecidable arm
-/// costs nothing in practice.
+/// Would NuGet match this `<reference file="…">` against `asset_file_name`?
+/// Returns `None` when the answer depends on .NET's handling of non-ASCII case.
 fn reference_matches(reference: &str, asset_file_name: &str) -> Option<bool> {
+    // NuGet uses OrdinalIgnoreCase. ASCII comparison alone would miss Ä
+    // and ä. Lowercasing would miss σ and ς, which both uppercase to Σ.
     if reference == asset_file_name {
         return Some(true);
     }
     if reference.is_ascii() && asset_file_name.is_ascii() {
         return Some(reference.eq_ignore_ascii_case(asset_file_name));
     }
+    // Equal names under .NET's simple uppercase mapping also compare equal
+    // under Rust's full uppercase mapping. The converse can fail because
+    // Rust can expand one character into several, e.g. ß into SS. We can
+    // therefore rule out a match here, but can't confirm one.
     if reference.to_uppercase() != asset_file_name.to_uppercase() {
         return Some(false);
     }
@@ -461,22 +396,15 @@ fn is_placeholder(path: &str) -> bool {
     file_name(path) == EMPTY_FOLDER
 }
 
-/// `ContentItemCollection.IsValidAsset`: a path in the package root matches no
-/// pattern, so it is not an asset at all.
+/// Can the path identify an asset below the package root?
 fn is_valid_asset(path: &str) -> bool {
     path.bytes().skip(1).any(|byte| byte == b'/')
 }
 
-/// `LocalPackageFileCache.IsAllowedLibraryFile`: the OPC packaging apparatus a
-/// `.nupkg` carries is stripped from the file list *before* the content model
-/// ever sees it.
-///
-/// This is not cosmetic. A `.psmdcp` (the OPC core-properties part) inside a
-/// framework folder would otherwise form a real asset *group* — and a
-/// compatible, assembly-less `ref/net8.0/` group suppresses `lib/` entirely, so
-/// a stray marker file would silently cost the package all of its compile
-/// assets. All four tests are ordinal, matching NuGet.
+/// Exclude directories and the package's own bookkeeping files.
 fn is_allowed_library_file(path: &str) -> bool {
+    // Match LocalPackageFileCache.IsAllowedLibraryFile before building any
+    // groups. Otherwise a .psmdcp file in ref/net8.0/ could hide all of lib/.
     !matches!(path, "_rels/.rels" | "[Content_Types].xml")
         && !path.ends_with('/')
         && !path.ends_with(".psmdcp")
@@ -486,24 +414,15 @@ fn is_allowed_library_file(path: &str) -> bool {
 // The content model
 // ============================================================================
 
-/// One token of a pattern, mirroring `ManagedCodeConventions`' property
-/// definitions.
-///
-/// NuGet's `{token?}` spelling ("match only") suppresses *materialising* the
-/// matched value into the item's property bag; the token must still match. It
-/// carries no flag here because the only property we read back is `tfm`, which
-/// is never spelled `{tfm?}` in a compile pattern — so for our purposes a
-/// match-only token and a plain one behave identically.
+/// A variable part of a NuGet path pattern.
 #[derive(Debug, Clone, Copy)]
 enum Token {
-    /// `{tfm}`: a target-framework folder. Its parser *never* rejects a
-    /// non-empty name — an unrecognised one becomes a framework named after
-    /// itself — so this always consumes exactly one path segment.
+    /// A target framework folder, such as `net8.0`. Even an unknown name
+    /// can identify a folder.
     Tfm,
-    /// `{assembly}`: a `.dll`/`.exe`/`.winmd` file name, or the `_._`
-    /// placeholder.
+    /// A `.dll`, `.exe` or `.winmd` file, or the `_._` placeholder.
     Assembly,
-    /// `{any}`: any non-empty text, slashes included.
+    /// Any non-empty text, including slashes.
     Any,
 }
 
@@ -515,13 +434,12 @@ enum Segment {
     Token { token: Token, delimiter: u8 },
 }
 
-/// The properties a matched pattern contributes. Only the framework matters for
-/// grouping; `tfm_raw` is carried because it is part of a group's *identity* in
-/// NuGet (a `lib/{assembly}` group and a `lib/{tfm}/` group can hold the same
-/// framework yet remain two distinct groups, precisely because one has it).
+/// Two paths belong to the same group when these properties match.
 #[derive(Debug, Clone)]
 struct Properties {
     tfm: NuGetFramework,
+    /// Distinguishes `lib/a.dll` from `lib/net/b.dll` even though both
+    /// target .NET Framework 0.0.
     tfm_raw: Option<&'static str>,
 }
 
@@ -547,9 +465,9 @@ struct Pattern {
     net_tfm_defaults: bool,
 }
 
-/// A `PatternSet`: how assets are grouped, and which of a group's assets are
-/// items of it. NuGet keeps these separate for exactly the reason step 3 of the
-/// module docs describes — a group can exist while holding no items.
+/// Group patterns choose a directory. Path patterns decide which files
+/// to include from it. A readme can establish a group without contributing
+/// a compile asset.
 struct PatternSet {
     group_patterns: &'static [Pattern],
     path_patterns: &'static [Pattern],
@@ -654,10 +572,7 @@ const COMPILE_LIB_ASSEMBLIES: PatternSet = PatternSet {
     ],
 };
 
-/// `PatternExpression.Match`. The subtlety worth naming: on a token whose
-/// candidate text does not parse, NuGet does not fail — it extends the
-/// candidate *past* the delimiter and tries again. That only bites on paths
-/// with empty segments, but it is the reason this is a scan and not a split.
+/// Match a package path against a pattern and extract the group's properties.
 fn match_pattern(path: &str, pattern: &Pattern) -> Option<Properties> {
     let bytes = path.as_bytes();
     let mut tfm: Option<NuGetFramework> = None;
@@ -691,7 +606,7 @@ fn match_pattern(path: &str, pattern: &Pattern) -> Option<Properties> {
                         }
                     };
                     let candidate = &path[start..delimiter_index];
-                    if let Some(value) = lookup(*token, candidate) {
+                    if let Some(value) = parse_token(*token, candidate) {
                         if let TokenValue::Framework(framework) = value {
                             tfm = Some(framework);
                         }
@@ -727,8 +642,8 @@ enum TokenValue {
     Matched,
 }
 
-/// `ContentPropertyDefinition.TryLookup`.
-fn lookup(token: Token, text: &str) -> Option<TokenValue> {
+/// Parse a single variable part of the path.
+fn parse_token(token: Token, text: &str) -> Option<TokenValue> {
     if text.is_empty() {
         return None;
     }
@@ -756,24 +671,20 @@ fn is_assembly(text: &str) -> bool {
     })
 }
 
-/// `ManagedCodeConventions.TargetFrameworkName_ParserCore`, plus the
-/// `DotnetAnyTable` replacement that precedes it: [`content_model_framework`]
-/// with its last arm, a framework named after the folder, filled in. A folder
-/// NuGet throws on is read the same way; the restore-side check declines the
-/// package before selecting its assets (`dgspec::resolve::check_compatibility`),
-/// and asset selection on its own has no verdict for it.
+/// Read a framework folder name. Treat unrecognised names as frameworks
+/// that no project accepts.
 fn folder_framework(name: &str) -> NuGetFramework {
+    // The restore path checks malformed folders before selecting any
+    // assets. Standalone selection treats them like unknown names.
     match content_model_framework(name) {
         Ok(Some(framework)) => framework,
         Ok(None) | Err(_) => NuGetFramework::unknown_identifier(name),
     }
 }
 
-/// What restore's content model makes of a folder in a framework position
-/// (`ManagedCodeConventions.TargetFrameworkName_ParserCore`, after the
-/// `DotnetAnyTable` replacement): `Some` framework where either form parses
-/// it, `None` where the content model names a framework after the folder
-/// itself, compatible with nothing, and `Err` where NuGet throws.
+/// Parse a framework folder as NuGet does when it chooses assets.
+/// `Ok(None)` means NuGet would use the folder name as an unknown framework.
+/// `Err` means NuGet would throw an exception.
 pub(crate) fn content_model_framework(
     name: &str,
 ) -> Result<Option<NuGetFramework>, FrameworkParseError> {
@@ -839,27 +750,25 @@ fn populate_groups(assets: &[&str], patterns: &PatternSet) -> Vec<Group> {
     groups
 }
 
-/// `ContentItemCollection.FindBestItemGroup` for a single criteria entry
-/// (`{tfm: project, rid: null}`; no compile pattern yields a `rid`, so the
-/// null-rid constraint is vacuous).
-///
-/// Where NuGet keeps whichever group its dictionary happened to hand it first
-/// among tied ones, we decline: see the module's correctness envelope.
+/// Choose a compatible group only if the result is independent of the order
+/// in which NuGet reads the files.
 fn find_best_group(
     assets: &[&str],
     patterns: &PatternSet,
     project: &NuGetFramework,
 ) -> Result<Option<Group>, AssetSelectionDecline> {
+    // ContentItemCollection.FindBestItemGroup also accepts a runtime
+    // identifier. No compile pattern captures one.
     let groups = populate_groups(assets, patterns);
     let valid = groups
         .into_iter()
-        .filter(|group| is_criteria_satisfied(project, &group.properties.tfm))
+        .filter(|group| can_use_assets_for(project, &group.properties.tfm))
         .collect::<Vec<_>>();
 
     let Some(best) = valid.iter().fold(None::<&Group>, |best, group| match best {
         None => Some(group),
         Some(best) => {
-            if compare(project, &best.properties.tfm, &group.properties.tfm) > 0 {
+            if compare_frameworks(project, &best.properties.tfm, &group.properties.tfm) > 0 {
                 Some(group)
             } else {
                 Some(best)
@@ -869,14 +778,13 @@ fn find_best_group(
         return Ok(None);
     };
 
-    // The winner must beat every other group *strictly*. NuGet's comparison is
-    // not guaranteed transitive, so anything short of a Condorcet winner leaves
-    // its answer dependent on the order it enumerated the groups.
+    // NuGet keeps the first group in a tie. The comparison needn't be
+    // transitive, so check the winner against every other compatible group.
     for group in &valid {
         if std::ptr::eq(group, best) {
             continue;
         }
-        if compare(project, &best.properties.tfm, &group.properties.tfm) >= 0 {
+        if compare_frameworks(project, &best.properties.tfm, &group.properties.tfm) >= 0 {
             return Err(AssetSelectionDecline::AmbiguousAssetGroup {
                 left: Box::new(best.properties.tfm.clone()),
                 right: Box::new(group.properties.tfm.clone()),
@@ -891,9 +799,7 @@ fn find_best_group(
     Ok(Some(best))
 }
 
-/// The assets of `group` that are *items* of it: those matching one of the
-/// pattern set's path patterns. An asset can belong to a group (it lives under
-/// the folder) without being an item of it (it is not an assembly).
+/// Keep assemblies and `_._` placeholders from the selected group.
 fn group_items<'a>(assets: &[&'a str], group: &Group, patterns: &PatternSet) -> Vec<&'a str> {
     group
         .assets
@@ -908,8 +814,8 @@ fn group_items<'a>(assets: &[&'a str], group: &Group, patterns: &PatternSet) -> 
         .collect()
 }
 
-/// `ManagedCodeConventions.TargetFrameworkName_CompatibilityTest`.
-fn is_criteria_satisfied(criteria: &NuGetFramework, available: &NuGetFramework) -> bool {
+/// Can a project targeting `criteria` use assets targeting `available`?
+fn can_use_assets_for(criteria: &NuGetFramework, available: &NuGetFramework) -> bool {
     // A convention with no framework in the path uses Any, which is compatible
     // with every project — checked before the criteria's own Any-ness, so an
     // Any *criteria* still accepts an Any candidate.
@@ -922,16 +828,17 @@ fn is_criteria_satisfied(criteria: &NuGetFramework, available: &NuGetFramework) 
     NuGetFramework::is_compatible(criteria, available)
 }
 
-/// `ContentPropertyDefinition.Compare`: which of two candidate frameworks the
-/// project should prefer. Negative keeps `left`, positive takes `right`, zero
-/// is a tie.
-///
-/// Coverage wins first — a candidate that *accepts* the other is strictly more
-/// general and so a worse fit — and `FrameworkReducer.GetNearest` breaks the
-/// remaining ties.
-fn compare(project: &NuGetFramework, left: &NuGetFramework, right: &NuGetFramework) -> i32 {
-    let left_covers_right = is_criteria_satisfied(left, right);
-    let right_covers_left = is_criteria_satisfied(right, left);
+/// Compare two groups for `project`. A negative result favours `left`, a
+/// positive one favours `right`, and zero means they tie.
+fn compare_frameworks(
+    project: &NuGetFramework,
+    left: &NuGetFramework,
+    right: &NuGetFramework,
+) -> i32 {
+    // ContentPropertyDefinition.Compare first checks if one candidate can
+    // use the other's assets. FrameworkReducer.GetNearest breaks ties.
+    let left_covers_right = can_use_assets_for(left, right);
+    let right_covers_left = can_use_assets_for(right, left);
     if left_covers_right && !right_covers_left {
         return -1;
     }

@@ -1,15 +1,12 @@
-//! Property tests for `NuGetFramework`, pure Rust side (no oracle). NuGet
-//! fidelity is `framework_diff.rs`'s job; these pin oracle-independent
-//! algebra — the invariants that must hold whatever the tables say, so a
-//! regression is caught even with the oracle unavailable. The domain is the
-//! real-TFM zoo (`FRAMEWORK_ZOO`), sampled by proptest.
+//! Check that parsing, compatibility and framework selection agree with
+//! one another. The tests in `framework_diff.rs` also compare the results
+//! with NuGet.
 
 use crate::common::FRAMEWORK_ZOO;
 use borzoi_nuget::NuGetFramework;
 use proptest::prelude::*;
 
-/// A parseable, *specific* framework drawn from the zoo (the domain over
-/// which compatibility and nearest-match are meaningful).
+/// Choose a concrete target from `FRAMEWORK_ZOO`.
 fn specific_framework() -> impl Strategy<Value = NuGetFramework> {
     proptest::sample::select(FRAMEWORK_ZOO).prop_filter_map("parseable specific framework", |s| {
         NuGetFramework::parse(s)
@@ -18,11 +15,10 @@ fn specific_framework() -> impl Strategy<Value = NuGetFramework> {
     })
 }
 
-/// A specific framework parsed from a *short* TFM (no comma). The long
-/// `FrameworkName` form lets NuGet salvage bogus identifiers ("net8,0" →
-/// framework "net8") that don't round-trip and aren't real frameworks;
-/// excluding commas keeps the round-trip domain to genuine short forms,
-/// which every long form has an equivalent of.
+/// Choose a concrete target written in short form. A long name can
+/// contain an arbitrary identifier that we cannot recover by parsing
+/// the corresponding folder name. For example, NuGet reads `net8,0` as
+/// a framework named `net8`.
 fn short_form_framework() -> impl Strategy<Value = (String, NuGetFramework)> {
     proptest::sample::select(FRAMEWORK_ZOO).prop_filter_map(
         "parseable specific short-form framework",
@@ -39,16 +35,13 @@ fn short_form_framework() -> impl Strategy<Value = (String, NuGetFramework)> {
 }
 
 proptest! {
-    /// Compatibility is reflexive: every specific framework can consume its
-    /// own assets.
+    /// A project can always use a library built for its own target.
     #[test]
     fn compat_is_reflexive(f in specific_framework()) {
         prop_assert!(NuGetFramework::is_compatible(&f, &f));
     }
 
-    /// A short-form framework round-trips through its own
-    /// `GetShortFolderName`: parsing the rendered short name yields an equal
-    /// framework.
+    /// Parsing a framework's short name should recover the same framework.
     #[test]
     fn short_name_round_trips((_s, f) in short_form_framework()) {
         if let Some(short) = f.short_folder_name() {
@@ -58,8 +51,8 @@ proptest! {
         }
     }
 
-    /// Single-candidate nearest is exactly compatibility: `get_nearest(p,
-    /// [c])` picks `c` iff `p` accepts `c`.
+    /// When the package has just one build, choose it if and only if
+    /// the project can use it.
     #[test]
     fn nearest_single_candidate(p in specific_framework(), c in specific_framework()) {
         let got = NuGetFramework::get_nearest(&p, std::slice::from_ref(&c));
@@ -75,11 +68,8 @@ proptest! {
         );
     }
 
-    /// The correctness invariant behind the whole resolver use: whatever
-    /// `get_nearest` returns is always a *compatible* candidate, and it
-    /// returns `Some` exactly when some candidate is compatible. (The
-    /// *choice* among compatibles is what `framework_diff`/`soak` pin; this
-    /// guards the never-pick-an-incompatible-asset property.)
+    /// Choose a compatible candidate whenever one exists. Return `None`
+    /// when none of the candidates is compatible.
     #[test]
     fn nearest_picks_a_compatible_candidate(
         p in specific_framework(),

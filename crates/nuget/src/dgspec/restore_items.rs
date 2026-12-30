@@ -1,55 +1,10 @@
-//! The restore cone's item seam (stage A₁.1 of
-//! `docs/nuget-dgspec-boundary-plan.md`): the dependency-graph spec
-//! `WriteRestoreGraphTask` writes for the `_RestoreGraphEntry` items the
-//! restore targets produce.
+//! Build a dependency graph from the MSBuild items given to NuGet's
+//! `WriteRestoreGraphTask`.
 //!
-//! The task wraps each item, hands the list to `NuGet.Commands`'
-//! `MSBuildRestoreUtility.GetDependencySpec`, adds every restorable project to
-//! `restore` when `RestoreRecursive` is set, and saves the spec. That is
-//! NuGet library code with no MSBuild in it, so it is a function of the
-//! items alone. [`write_restore_graph`] is that function: it returns the
-//! file's text, byte for byte, and the spec [`parse_dgspec`] reads from it,
-//! or declines. `tests/all/restore_items_diff.rs` holds it to
-//! certain-implies-exact against the task's own code, run by the oracle: a
-//! commit's text equals the file NuGet saves. Like [`resolve_dgspec`], it
-//! models NuGet's code, so it commits only for a NuGet on the verified list,
-//! which both differentials grade.
-//!
-//! [`resolve_dgspec`]: super::resolve_dgspec
-//!
-//! Producing the text rather than the spec keeps the model to what the task
-//! does. The writer sorts, drops and groups as it saves (a warning policy
-//! with only `WarningsNotAsErrors` is not written at all; two downloads of
-//! one package become one entry), and what NuGet's reader makes of the
-//! result is already modelled, and graded, by [`parse_dgspec`].
-//!
-//! The model declines rather than reproduce NuGet where NuGet's answer is
-//! not a function of the items:
-//!
-//! - **The host.** NuGet compares project paths case-insensitively on a
-//!   case-insensitive file system and ordinally elsewhere, and sorts them the
-//!   same way. Paths that compare equal one way and not the other, or that
-//!   sort differently, decline. So does a `file:/` source, which NuGet
-//!   completes with two slashes on Windows and three elsewhere, and a list
-//!   of downloads whose order depends on the culture.
-//! - **The environment.** `NUGET_ENABLE_EXPERIMENTAL_MACROS` makes the writer
-//!   abbreviate paths under the user's settings folder.
-//! - **Windows.** Its writer ends lines with CRLF, so every Windows host
-//!   declines, as B₁'s reading of the environment does.
-//!
-//! And, as [`parse_dgspec`] does, it accepts only the vocabulary it models:
-//! - Every item type and metadata name it does not know declines, and so does
-//!   every value it does not model. That includes:
-//!   - a project style other than `PackageReference`;
-//!   - runtime identifiers;
-//!   - `PackageTargetFallback`;
-//!   - a C++/CLI project;
-//!   - a platform-qualified `net5.0`-era framework.
-//! - A value NuGet rejects by throwing fails the task, so it declines too.
-//! - A NUL declines anywhere, a control character wherever it would be
-//!   written, and non-ASCII wherever NuGet compares or sorts ignoring case.
-//!   .NET's case folding beyond ASCII is not worth reproducing for names that
-//!   are ASCII in practice.
+//! The task sorts projects, combines downloads of the same package and
+//! sometimes omits settings. For example, it drops a warning policy that
+//! sets only `WarningsNotAsErrors`. [`write_restore_graph`] returns both
+//! the JSON after those changes and the graph NuGet would read back.
 
 use super::{DependencyGraphSpec, DgSpecDecline, NuGetIdentity, NuGetLogCode, parse_dgspec};
 use crate::{NuGetFramework, NuGetVersion, PackageId, VersionRange};
@@ -59,46 +14,50 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 
-/// One `_RestoreGraphEntry` as `WriteRestoreGraphTask` reads it: the item's
-/// spec and its custom metadata, each value as `ITaskItem.GetMetadata`
-/// returns it (unescaped, untrimmed).
+/// One `_RestoreGraphEntry` item passed to `WriteRestoreGraphTask`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreGraphItem {
+    /// The item's `ITaskItem.ItemSpec` value.
     pub identity: String,
+    /// Custom metadata names and values, including `Type`. Supply each
+    /// value as `ITaskItem.GetMetadata` returns it, unescaped and with
+    /// whitespace preserved.
     pub metadata: Vec<(String, String)>,
 }
 
-/// The file `WriteRestoreGraphTask` would write, and the spec read from it.
+/// Both forms of the same dependency graph. No file has been written.
 #[derive(Debug, Clone)]
 pub struct RestoreGraphFile {
+    /// The JSON that `WriteRestoreGraphTask` would write, byte for byte.
     pub text: String,
+    /// The result of calling [`parse_dgspec`] on [`Self::text`].
     pub spec: DependencyGraphSpec,
 }
 
-/// Why [`write_restore_graph`] makes no claim.
+/// Why Borzoi couldn't reproduce the graph or read it back. Where
+/// present, `item` is the zero-based index in the input slice.
 #[derive(Debug, Clone)]
 pub enum RestoreItemsDecline {
-    /// The task's NuGet is not one the differential has graded.
+    /// Borzoi hasn't verified its output against this NuGet build.
     UnverifiedNuGet { identity: NuGetIdentity },
-    /// An environment variable that moves what the writer writes.
+    /// A variable that can change the output is set.
     Environment { variable: String },
-    /// An item outside the modelled vocabulary: a type or metadata name the
-    /// model does not know, or a name given twice.
+    /// An item type or metadata name is unknown, or the same metadata
+    /// name appears twice on an item.
     Vocabulary { item: usize, detail: String },
-    /// A value NuGet reads that the model does not cover, or one NuGet
-    /// rejects by throwing.
+    /// A metadata value is unsupported or would cause the task to fail.
     Value {
         item: usize,
         name: &'static str,
         value: String,
         detail: &'static str,
     },
-    /// NuGet's answer would depend on the host: its file system's case
-    /// sensitivity, its operating system, or its culture.
+    /// The output can depend on the host's operating system, file system
+    /// or locale.
     HostDependent { detail: String },
-    /// There are no items, for which the task writes no file.
+    /// The input list is empty. In that case NuGet writes no file.
     NoItems,
-    /// The file the task would write is one [`parse_dgspec`] declines.
+    /// Borzoi could reproduce the JSON but [`parse_dgspec`] rejected it.
     Unreadable { decline: DgSpecDecline },
 }
 
@@ -125,7 +84,7 @@ impl fmt::Display for RestoreItemsDecline {
             }
             RestoreItemsDecline::NoItems => write!(f, "no items, so no file is written"),
             RestoreItemsDecline::Unreadable { decline } => {
-                write!(f, "the written spec is not readable: {decline}")
+                write!(f, "Borzoi couldn't parse the generated graph: {decline}")
             }
         }
     }
@@ -139,9 +98,20 @@ type Result<T> = std::result::Result<T, RestoreItemsDecline>;
 /// `$(User)`.
 const MACROS_VARIABLE: &str = "NUGET_ENABLE_EXPERIMENTAL_MACROS";
 
-/// What `WriteRestoreGraphTask` writes for `items`, under `nuget` (the
-/// `NuGet.Commands` the task loads) and the process `environment`, with the
-/// task's `RestoreRecursive` set to `restore_recursive`.
+/// Reproduce the dependency graph for a `PackageReference` restore in
+/// memory. Pass the items in the order the task receives them, the build
+/// of `NuGet.Commands` it loads and its process environment.
+///
+/// Set `restore_recursive` to the task's `RestoreRecursive` value.
+/// For example, suppose a graph contains an app and the library it
+/// references. If only the app has a `RestoreSpec` item, `false` puts
+/// just the app in the list of projects to restore. With `true` that
+/// list includes both projects.
+///
+/// Borzoi declines unsupported inputs, including runtime identifiers and
+/// `PackageTargetFallback`. It also declines on Windows, when
+/// `NUGET_ENABLE_EXPERIMENTAL_MACROS` is set, or when it can't reproduce
+/// the host's sorting or path comparisons.
 pub fn write_restore_graph(
     items: &[RestoreGraphItem],
     restore_recursive: bool,
@@ -159,11 +129,10 @@ pub fn write_restore_graph(
         });
     }
     // On Windows the writer ends lines with CRLF, completes `file:` sources
-    // differently and compares paths ignoring case; as B₁'s reading of the
-    // environment does, the model declines the host outright.
+    // differently and compares paths ignoring case.
     if cfg!(windows) {
         return Err(RestoreItemsDecline::HostDependent {
-            detail: "a Windows host, whose writer output is not modelled".to_owned(),
+            detail: "Borzoi cannot reproduce the JSON NuGet writes on Windows".to_owned(),
         });
     }
     // With no items the task warns and writes no file at all.
@@ -176,6 +145,9 @@ pub fn write_restore_graph(
         .map(|(index, item)| Item::read(index, item))
         .collect::<Result<Vec<_>>>()?;
     let graph = Graph::build(&items, restore_recursive)?;
+    // NuGet saves the graph with DependencyGraphSpec.Save. Parsing the
+    // output here keeps defaults and omissions consistent with reading
+    // a graph that MSBuild has already written.
     let text = graph.write(Culture::of(environment))?;
     let spec =
         parse_dgspec(&text).map_err(|decline| RestoreItemsDecline::Unreadable { decline })?;
@@ -1467,9 +1439,9 @@ where
     Ok(())
 }
 
-/// `VersionComparer.Default.Equals` on optional bounds: NuGet.s identity,
-/// which is finer than `NuGetVersion`.s ordering equality (`1.0--0` and
-/// `1.0-0` compare equal but are distinct versions).
+/// Would NuGet treat these bounds as the same version? For example,
+/// `1.0--0` and `1.0-0` compare equal when sorting but identify different
+/// versions.
 fn same_version(a: Option<&NuGetVersion>, b: Option<&NuGetVersion>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a.eq_strict(b),

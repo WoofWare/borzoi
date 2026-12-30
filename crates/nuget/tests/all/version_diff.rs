@@ -1,19 +1,17 @@
-//! Differential tests: `NuGetVersion` vs the real `NuGet.Versioning` via
-//! `tools/nuget-oracle`. The oracle is the authority on every "what does
-//! NuGet actually do here" corner (whitespace, leading zeros, unicode
-//! digits, Int32 overflow, …) — when this test fails, the Rust side is
-//! wrong by definition.
+//! Compare parsing, ordering and equality with NuGet. Two versions that
+//! sort together can still have distinct identities, so check NuGet's
+//! `Compare` and `Equals` separately.
 //!
-//! Inputs are deterministic (fixed-seed SplitMix64, plus a hand-written
-//! corner list), so a failure reproduces exactly and the oracle batch stays
-//! stable run-to-run; the *random-input* exploration lives in the proptest
-//! file, which doesn't need cross-process reproducibility.
+//! The generated inputs use a fixed seed so a failure reproduces on the
+//! next run. For the versions in `COMPARATOR_POOL` we check every pair.
+//! The tests in `version_properties.rs` check how the results for those
+//! pairs fit together, for example whether the order is transitive.
 
 use crate::common::{COMPARATOR_POOL, Oracle, SplitMix64, gen_version_string};
 use borzoi_nuget::NuGetVersion;
 
-/// Hand-picked corners: every historically-fiddly shape gets a guaranteed
-/// seat regardless of what the generator happens to produce.
+/// Always try these examples, including spaces between components,
+/// leading zeroes, Unicode digits and numbers too large for `Int32`.
 const CORNERS: &[&str] = &[
     "",
     "1",
@@ -203,13 +201,8 @@ fn parse_and_compare_agree_with_oracle() {
     let mut pairs: Vec<(usize, usize)> = (0..n - 1).map(|i| (i, i + 1)).collect();
     pairs.extend((0..n).map(|i| (i, (i * 7 + 13) % n)));
 
-    // Every pair from the comparator pool, exhaustively. `version_properties.rs`
-    // proves *our* comparator is a total order over that pool by checking all
-    // of its triples; pairwise agreement here carries the conclusion across —
-    // a comparator that agrees with a total order on every pair of a set is a
-    // total order on that set. That is the claim the resolver's
-    // `Iterator::max` over candidate versions depends on, and it cannot be
-    // made from the sampled pairs above, which never cover a set exhaustively.
+    // The transitivity test in version_properties.rs checks every triple.
+    // To know NuGet gives the same ordering, compare every pair here.
     let pool: Vec<usize> = COMPARATOR_POOL
         .iter()
         .map(|spelling| {

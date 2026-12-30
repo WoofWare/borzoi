@@ -1,40 +1,22 @@
-//! End-to-end differential oracle for [`resolve_offline`].
+//! Compare the complete package list from [`resolve_offline`] with a
+//! NuGet restore. We give both resolvers the same manifest text for each
+//! package so that they see exactly the same dependencies.
 //!
-//! The per-primitive oracle ops (`parseVersion`, `parseRange`,
-//! `selectDependencyGroup`, …) pin the pieces; this file pins the *whole*
-//! offline resolve against the genuine PackageReference restore engine — the
-//! `restore` op runs a real restore through `RestoreRunner`, once with NuGet's
-//! legacy dependency resolver (`RestoreUseLegacyDependencyResolver`) and once
-//! with the .NET 10 SDK's default `DependencyGraphResolver`. The two engines
-//! disagree on roughly one generated graph in ten. The contract is the
-//! default engine's, the one a dependency-graph spec restores under (the key
-//! that selects the legacy one declines in `dgspec`), and the resolver is
-//! that engine reimplemented; the legacy engine's outcome is recorded in the
-//! census, and pinned on the hand cases that document where the two part.
+//! The `restore` operation runs NuGet's `RestoreRunner` twice. We require
+//! agreement with the .NET 10 SDK's default `DependencyGraphResolver`.
+//! We record results from the legacy resolver too, and test specific
+//! cases where the two disagree.
 //!
-//! The correctness policy (`docs/nuget-restore-plan.md`) is "resolve
-//! identically or degrade": whenever `resolve_offline` returns a closure it
-//! must be *exactly* the closure restore would produce, and otherwise it may
-//! decline. So the load-bearing invariant here is **soundness**:
+//! Whenever we return a package list, the default resolver must succeed
+//! with exactly those packages and versions. If we report a cycle, version
+//! conflict or downgrade, NuGet must report that error. Other reasons
+//! for declining can leave the restore outcome unknown.
 //!
-//!   `resolve_offline` returns `Ok(S)`  ⟹  the default engine succeeds with
-//!                                          the package set `S`.
-//!
-//! A decline is always permitted (we under-resolve, never mis-resolve). The
-//! only declines checked against the oracle are the three that name a restore
-//! error (a cycle, a version conflict, a downgrade), which must be one the
-//! default engine reports. A second, narrower sweep
-//! (`completeness_on_consistent_acyclic_envelope`) additionally requires that
-//! we *do* resolve on the version-consistent, acyclic, fully-committed graphs
-//! that sit squarely inside the current envelope — extending the naive
-//! reachability proptest in `resolver.rs` with case-insensitive identity and
-//! multi-TFM dependency-group selection, now checked against real NuGet — and
-//! `multi_version_graphs_resolve_identically` requires a closure wherever the
-//! default engine writes one over committed, non-floating edges.
-//!
-//! The same nuspec string feeds both sides: the on-disk warm cache that
-//! `resolve_offline` reads and the oracle request, so the two can never
-//! silently disagree about a package's declared dependencies.
+//! Two tests also check that we answer when we should. One uses acyclic
+//! graphs with consistent versions, including differences in package ID
+//! case and packages supporting multiple target frameworks. The other
+//! requires a result whenever NuGet succeeds on the generated graphs with
+//! multiple installed versions and no floating ranges.
 
 use std::collections::BTreeSet;
 use std::fs;

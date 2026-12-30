@@ -1,10 +1,8 @@
-//! A JSON tree that keeps what the dgspec reader must see and `serde_json::Value`
-//! discards: every member of an object, duplicates included, in document order.
+//! Keep every JSON object member in document order, including duplicate keys.
 //!
-//! NuGet's reader treats a repeated key differently depending on where it sits:
-//! a repeated scalar keeps its last value, a repeated dependency name keeps
-//! *both* dependencies. `serde_json::Value` would silently keep one, so the
-//! typed layer could not even see the repetition it must decline on.
+//! NuGet keeps the last value of a repeated scalar but both entries for a
+//! repeated dependency. With `serde_json::Value` the parser would see only
+//! one entry and lose the chance to reject an ambiguous graph.
 
 use std::fmt;
 
@@ -36,7 +34,7 @@ impl Json {
     }
 }
 
-/// The type of a JSON value, for declines that name what was expected or found.
+/// The kind of value the graph parser expected or found at a JSON path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonKind {
     Null,

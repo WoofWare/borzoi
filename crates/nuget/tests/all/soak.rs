@@ -1,39 +1,22 @@
-//! Fresh-seed differential soak: the committed diff tests run a *fixed*
-//! corpus (reproducibility), which means they re-check the same inputs
-//! forever — a clean pass proves nothing about shapes the seed never
-//! produced. This `#[ignore]`d soak reruns the same differential logic
-//! with a fresh seed and 10× volume; run it when touching the parsers:
+//! Check versions, ranges and target frameworks against NuGet with a new
+//! random seed on each run.
 //!
 //! ```sh
 //! cargo test -p borzoi-nuget --test all soak:: -- --ignored --nocapture
 //! ```
 //!
-//! It has caught a real bug the fixed corpus missed (an over-fit
-//! "bracketed dots-zero floats must resolve to 0.0.0" rule, actually the
-//! min>max ordering check wearing a costume — the fixed corpus never
-//! paired a dots-zero star with a large-enough max). On failure it prints
-//! the seed; reproduce with `BORZOI_NUGET_SOAK_SEED=<seed>`.
-//! `BORZOI_NUGET_SOAK_VERSIONS` / `_RANGES` / `_FRAMEWORKS` scale the volume.
+//! To reproduce a failure, set `BORZOI_NUGET_SOAK_SEED` to the printed seed
+//! and repeat the command. The default run generates 100,000 versions,
+//! 70,000 ranges and 20,000 framework names. Override those counts with
+//! `BORZOI_NUGET_SOAK_VERSIONS`, `BORZOI_NUGET_SOAK_RANGES` and
+//! `BORZOI_NUGET_SOAK_FRAMEWORKS`. Use the same counts when replaying a run.
 //!
-//! Checks are the high-signal subset (acceptance, normalised strings,
-//! float behaviour, cmp/eq/satisfies); the fixed-seed tests remain the
-//! field-by-field pin.
-//!
-//! ## Envelope
-//!
-//! Versions and ranges are checked for exact agreement everywhere — their
-//! grammars are total and the fuzzer explores the whole space. Frameworks
-//! are different: NuGet's TFM parser is wildly lenient, salvaging garbage
-//! ("netcoreapp3-.0", "Profile= Client") into specific frameworks that no
-//! real project or package ever produces. So the framework checks assert
-//! *exact fields* only on the **canonical round-trip envelope** (inputs
-//! equal to their own `GetShortFolderName`, minus the platform-grammar
-//! deviation documented in `framework.rs`), and off that envelope require
-//! only that we never invent a *specific* framework from a string NuGet
-//! can't parse. Compatibility and nearest-match are fuzzed over random
-//! pairings/candidate-sets of the **real-TFM zoo** only. The tight,
-//! reviewable real-world contract is the fixed corpus in
-//! `framework_diff.rs`; this soak is the regression guard around it.
+//! For versions and ranges we check whether NuGet accepts each input, how
+//! it prints the result and how it compares values. For frameworks we check
+//! the fields of canonical short names, subject to the platform rules in
+//! `framework.rs`. On other inputs, Borzoi still mustn't identify a specific
+//! framework if NuGet can't parse one. We also check compatibility and the
+//! nearest match using samples of real framework names.
 
 use crate::common::{
     FRAMEWORK_ZOO, Oracle, SplitMix64, gen_framework_string, gen_range_string, gen_version_string,

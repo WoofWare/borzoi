@@ -1,22 +1,17 @@
-//! Property tests for `NuGetVersion`, pure Rust side (no oracle): round
-//! trips, total-order laws, and the deliberate SemVer deviations (metadata-
-//! and case-insensitive equality). The *authority* on NuGet fidelity is the
-//! oracle diff in `version_diff.rs`; these pin the algebra.
+//! Check that package versions sort consistently and survive a round
+//! trip through their normalised spelling. The tests in `version_diff.rs`
+//! compare individual answers with NuGet.
 //!
-//! The algebra is load-bearing beyond the Rust `Ord` contract. The resolver
-//! settles each package at the greatest lower bound of its surviving edges
-//! with `Iterator::max`, and `VersionRange` membership is a pair of bound
-//! comparisons; under a comparator that is merely *mostly* transitive,
-//! `max` returns whichever element the iteration order happened to favour
-//! and a range admits or rejects a version according to how its bounds were
-//! spelled. Both are wrong answers delivered quietly. The
-//! shapes that make a mixed numeric/string rule non-transitive in general —
-//! a label that parses as `Int32` compares numerically, one that overflows
-//! degrades to a string — are exercised deliberately, from
-//! [`crate::common::COMPARATOR_POOL`]; see [`laws_hold_over_every_triple_of_the_pool`]
-//! for the exhaustive check and
-//! [`the_pooled_generator_reaches_the_adversarial_corners`] for the evidence
-//! that the random side reaches them too.
+//! The resolver takes the largest of several minimum version requirements.
+//! If the ordering were inconsistent, visiting dependencies in a different
+//! order could change which package version the resolver chose.
+//!
+//! For example, consider prerelease labels `2`, `10` and `1a`. Comparing two
+//! numbers numerically gives `2 < 10`. If we switched to alphabetical order
+//! whenever one label contained a letter, we would also have `10 < 1a` and
+//! `1a < 2`, completing a cycle. NuGet sorts all numeric labels before text
+//! labels. We check triples that mix the two, including numbers large
+//! enough that NuGet treats them as text.
 
 use crate::common::COMPARATOR_POOL;
 use borzoi_nuget::NuGetVersion;
@@ -26,8 +21,8 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// The structured description of a valid version string: 1–4 numeric parts,
-/// optional release labels, optional metadata.
+/// One to four numbers, optional prerelease labels and optional build
+/// metadata from which to construct a valid version.
 #[derive(Debug, Clone)]
 struct Parts {
     nums: Vec<u32>,
@@ -98,14 +93,14 @@ fn hash_of(v: &NuGetVersion) -> u64 {
 }
 
 proptest! {
-    /// Every structurally-valid string parses.
+    /// Every version built from valid parts should parse.
     #[test]
     fn constructed_strings_parse(p in parts()) {
         parse(&p.render());
     }
 
-    /// parse ∘ normalise is the identity on parsed values, and normalisation
-    /// is idempotent.
+    /// Reparsing the normalised string gives an equal version. Printing it
+    /// again gives the same string.
     #[test]
     fn normalised_round_trip(p in parts()) {
         let v = parse(&p.render());
@@ -126,7 +121,8 @@ proptest! {
         prop_assert_eq!(hash_of(&a), hash_of(&b));
     }
 
-    /// Equality, ordering, and hashing ignore release-label ASCII case.
+    /// Changing the case of prerelease labels leaves comparisons and hashes
+    /// unchanged.
     #[test]
     fn label_case_is_invisible(p in parts()) {
         let upper = Parts {
@@ -143,9 +139,8 @@ proptest! {
         prop_assert_eq!(hash_of(&a), hash_of(&b));
     }
 
-    /// The full law set over triples from the *wide* generator: it reaches
-    /// spellings the small pool never emits, at the cost of relating its
-    /// draws only rarely (which is what the pooled test below is for).
+    /// Check the ordering on three independently generated versions. This
+    /// can reach spellings outside the fixed list of examples.
     #[test]
     fn order_laws(pa in parts(), pb in parts(), pc in parts()) {
         check_laws(&cases([pa.render(), pb.render(), pc.render()]));
@@ -159,9 +154,8 @@ proptest! {
         prop_assert!(parse(&stable.render()) > parse(&pre.render()));
     }
 
-    /// The full law set over a set of versions drawn from the small shared
-    /// pool, so the triples genuinely relate. Every set is checked at every
-    /// pair and every triple, ordered *and* unordered.
+    /// Choose from a small set of numbers and labels so that different
+    /// spellings of a single version often occur in the same test.
     #[test]
     fn order_laws_over_a_pooled_set(spellings in pooled_set(3..=5)) {
         check_laws(&cases(spellings));
@@ -172,9 +166,8 @@ proptest! {
 // The total-order laws
 // ============================================================================
 
-/// One version under test: how it was spelled, what it parsed to, and the
-/// reparse of its normalised string (so normalisation's effect on ordering
-/// is checked by the same pass).
+/// Keep the original spelling for failure reports and reparse the
+/// normalised string so we can compare both versions in the same test.
 struct Case {
     spelling: String,
     version: NuGetVersion,
@@ -196,24 +189,20 @@ fn cases(spellings: impl IntoIterator<Item = String>) -> Vec<Case> {
         .collect()
 }
 
-/// How often [`check_laws`] met each configuration that makes a law say
-/// something. A law whose antecedent is never satisfied is a law that was
-/// never tested, so these are asserted rather than trusted: exactly for the
-/// fixed pool, against floors for the sampled sets.
+/// Count how often the tests can check each rule. For example, checking
+/// that `a < b` and `b < c` imply `a < c` tells us little if the generator
+/// never produces three distinct versions.
 #[derive(Default, Debug, Clone, Copy)]
 struct Coverage {
-    /// Pairs `(a, b)` with `a < b` — antisymmetry's non-trivial side.
+    /// Pairs `(a, b)` with `a < b`.
     ordered_pairs: u64,
     /// Pairs that compare equal despite being spelled differently.
     equal_distinct_spellings: u64,
-    /// Pairs that compare equal but are *not* `eq_strict`, i.e. the pairs on
-    /// which NuGet's own `Compare` and `Equals` disagree.
+    /// Pairs that tie in NuGet's `Compare` but differ under `Equals`.
     equal_but_not_strictly: u64,
-    /// Triples satisfying `<`-transitivity's antecedent, `a < b && b < c`.
+    /// Triples with `a < b` and `b < c`.
     lt_chains: u64,
-    /// Triples satisfying `==`-transitivity's antecedent with at least two
-    /// distinct spellings involved (`a == b && b == c` on three copies of one
-    /// string proves nothing).
+    /// Triples with `a == b` and `b == c` and at least two distinct spellings.
     eq_chains: u64,
 }
 
@@ -227,35 +216,16 @@ impl Coverage {
     }
 }
 
-/// Every total-order law, checked at every pair and every triple of `cases`
-/// (including the diagonal). Panics naming the offending tuple; returns what
-/// the check actually managed to exercise.
+/// Check every pair and triple, including repeated entries. Report the
+/// spellings that break a rule and count how often each rule applies.
 ///
-/// The laws, and why each is worth stating for this type:
-///
-/// - **Reflexivity**, **trichotomy** (exactly one of `<`, `==`, `>`) and
-///   **antisymmetry**. Trichotomy is not free: it is where `PartialOrd`,
-///   `PartialEq` and `Ord` are forced to agree with each other.
-/// - **Transitivity of `<`** — the headline. A comparator that compares two
-///   numeric labels numerically but a numeric against a string one
-///   *by string* would fail here; NuGet instead ranks every numeric label
-///   below every alphanumeric one, uniformly, which is what saves it.
-/// - **Transitivity of `==`**, i.e. equality is an equivalence. Non-obvious
-///   because equality is the conjunction of two different coarsenings:
-///   case-insensitive for string labels, `int.TryParse` value for numeric
-///   ones, so `1.0--0 == 1.0-0` and `1.0-A == 1.0-a`.
-/// - **`Ord`/`Eq` consistency** and **`Hash`/`Eq` consistency**, the two
-///   contracts `BTreeMap` and `HashMap` respectively rely on, plus
-///   **`PartialOrd`/`Ord` consistency** in full (`partial_cmp == Some(cmp)`,
-///   not just agreement about equality — see the assertion for what agreeing
-///   only about equality would let through).
-/// - **Normalisation preserves the order**: reparsing both sides'
-///   `to_normalized_string()` gives the same verdict. Normalisation drops
-///   metadata and a zero revision, so this says the dropped parts really are
-///   invisible to the comparator.
-/// - **`eq_strict` refines `==`** (NuGet's `Equals` implies its `Compare`
-///   agreeing), and is itself an equivalence — it is what the caller keys
-///   "the same version of the same package" on.
+/// - `Ord`, `PartialOrd` and `Eq` must agree. Equal versions must also
+///   have equal hashes so that maps can find them under either spelling.
+/// - Both `<` and `==` must be transitive, even when labels such as `-0`
+///   and `0` or `A` and `a` compare equal.
+/// - Normalising and reparsing both versions must preserve their order.
+/// - `eq_strict` must be reflexive, symmetric and transitive. Versions
+///   that match under `eq_strict` must also compare equal under `==`.
 fn check_laws(cases: &[Case]) -> Coverage {
     let mut cov = Coverage::default();
 
@@ -405,13 +375,11 @@ fn check_laws(cases: &[Case]) -> Coverage {
 // The small shared pool, and the evidence that it reaches the corners
 // ============================================================================
 
-/// Numeric sections, drawn from a handful of spellings so that two draws
-/// collide often. Four of these denote the same version.
+/// The first four spellings all mean `1.0.0`.
 const POOL_NUMS: &[&str] = &["1", "1.0", "1.0.0", "1.0.0.0", "1.0.0.1", "1.0.1", "2.0.0"];
 
-/// Release-label / metadata segments: numeric (including negative and
-/// leading-zero-behind-a-dash spellings), `Int32`-overflowing at both ends,
-/// alphanumeric, and case pairs.
+/// Try signed numbers, values just outside the `Int32` limits and
+/// labels that differ only in case.
 const POOL_LABELS: &[&str] = &[
     "0",
     "-0",
@@ -437,9 +405,8 @@ const POOL_LABELS: &[&str] = &[
     "ALPHA",
 ];
 
-/// A version string built entirely from the pools, so any two draws are
-/// likely to share a numeric section and to differ only in their labels —
-/// the regime in which transitivity has something to say.
+/// Generate versions likely to share their numeric parts so that
+/// comparisons often depend on prerelease labels.
 fn pooled_version() -> impl Strategy<Value = String> {
     (
         prop::sample::select(POOL_NUMS),
@@ -464,10 +431,8 @@ fn pooled_set(size: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = Ve
     proptest::collection::vec(pooled_version(), size)
 }
 
-/// Every triple from [`COMPARATOR_POOL`], exhaustively. Random sampling is
-/// the wrong tool for a rule whose defects live in a handful of specific
-/// label pairs; the pool is 46 entries, so all 97,336 triples cost
-/// milliseconds and there is no seed to get unlucky with.
+/// Check all 97,336 triples from the 46 entries in [`COMPARATOR_POOL`].
+/// This guarantees we test even rare combinations of labels.
 #[test]
 fn laws_hold_over_every_triple_of_the_pool() {
     let cases = cases(COMPARATOR_POOL.iter().map(|s| (*s).to_owned()));
@@ -491,9 +456,8 @@ fn laws_hold_over_every_triple_of_the_pool() {
     );
 }
 
-/// A label as `VersionComparer` keys it, computed independently of the
-/// implementation under test: `Some(n)` when `int.TryParse` would succeed,
-/// `None` when the comparison degrades to a case-insensitive string.
+/// Independently predict whether NuGet will compare the label as a
+/// signed 32-bit number. Return `None` if NuGet will compare it as text.
 fn label_as_int(label: &str) -> Option<i32> {
     let (negative, digits) = match label.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -509,8 +473,7 @@ fn label_as_int(label: &str) -> Option<i32> {
     i32::try_from(if negative { -magnitude } else { magnitude }).ok()
 }
 
-/// Does this label look numeric but overflow `Int32`, so that NuGet compares
-/// it as a string? This is the shape the whole exercise is hunting.
+/// Does the label look like a number outside the `Int32` range?
 fn is_overflowing_numeric(label: &str) -> bool {
     let digits = label.strip_prefix('-').unwrap_or(label);
     !digits.is_empty()
@@ -518,16 +481,13 @@ fn is_overflowing_numeric(label: &str) -> bool {
         && label_as_int(label).is_none()
 }
 
-/// The non-vacuity gate on [`pooled_version`]: sample it and assert that the
-/// corners actually turn up, and that the law checks over the sampled sets
-/// satisfy their antecedents often. A generator that stopped reaching these
-/// would leave `order_laws_over_a_pooled_set` green and meaningless.
-///
-/// Deterministic — a fixed-seed `TestRng`, so this cannot flake; the floors
-/// sit at roughly half the observed values, which is headroom for a proptest
-/// version bump reshuffling the RNG, not a tolerance for randomness.
+/// Check that the generator produces difficult labels and enough chains
+/// of comparisons to test transitivity. Use a fixed seed so the counts
+/// stay stable across runs.
 #[test]
 fn the_pooled_generator_reaches_the_adversarial_corners() {
+    // The thresholds are about half the observed counts, leaving room
+    // for a proptest upgrade to change the sequence of generated inputs.
     const SETS: usize = 5_000;
     const SET_SIZE: usize = 4;
 

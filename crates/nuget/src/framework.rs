@@ -1,13 +1,28 @@
-//! `NuGetFramework`: NuGet's target-framework model — TFM parsing (short
-//! folder names and long `FrameworkName` forms), the compatibility
-//! relation, and nearest-candidate selection. Differentially pinned to
-//! `NuGet.Frameworks` in `tests/all/framework_diff.rs`.
+//! Read target framework names and choose which files a project can use
+//! from a NuGet package.
 //!
-//! Slice 3 of `docs/nuget-restore-plan.md`. Unlike versions and ranges the
-//! interesting risk here is *table completeness* (identifier aliases, the
-//! netstandard support matrix, precedence in `GetNearest`), not grammar
-//! wildness — the diff sweeps the zoo cross-product precisely because the
-//! input population is nearly enumerable.
+//! For example, a package might contain two builds of the same library,
+//! one in `lib/netstandard2.0/` and one in `lib/net7.0/`. A .NET 8 project
+//! can use either build. [`NuGetFramework::get_nearest`] tells you which
+//! one NuGet would choose.
+//!
+//! ```
+//! use borzoi_nuget::NuGetFramework;
+//!
+//! let project = NuGetFramework::parse("net8.0").unwrap();
+//! let candidates = [
+//!     NuGetFramework::parse_folder("netstandard2.0").unwrap(),
+//!     NuGetFramework::parse_folder("net7.0").unwrap(),
+//! ];
+//!
+//! assert!(NuGetFramework::is_compatible(&project, &candidates[0]));
+//! assert!(NuGetFramework::is_compatible(&project, &candidates[1]));
+//! assert_eq!(NuGetFramework::get_nearest(&project, &candidates), Some(1));
+//! ```
+//!
+//! Before resolving packages, check the project's target with
+//! [`NuGetFramework::is_resolver_project_framework`]. For other project
+//! targets, compatibility and selection can differ from NuGet's answers.
 
 use std::fmt;
 
@@ -135,10 +150,11 @@ const PCL_PROFILES: &[(u32, &[&str])] = &[
     (344, &["net45", "sl5", "win8", "wp8", "wpa81"]),
 ];
 
-/// A parsed target framework.
+/// A target framework such as `net8.0` or `net48`.
 ///
-/// Equality is NuGet's full-framework equality: identifier, version,
-/// platform, and profile, all case-insensitively.
+/// Two frameworks compare equal when their identifiers, versions, platforms
+/// (including platform versions) and profiles match. The comparison ignores
+/// ASCII case.
 #[derive(Debug, Clone)]
 pub struct NuGetFramework {
     framework: String,
@@ -147,13 +163,14 @@ pub struct NuGetFramework {
     profile: Option<String>,
 }
 
-/// Why a framework string failed to parse. NuGet almost never throws —
-/// empty and whitespace inputs are the `Unsupported` *framework*, not
-/// errors — but a handful of shapes do (a portable member with a profile,
-/// a long form with no identifier or a malformed key).
+/// An error that would make NuGet's parser throw an exception.
+///
+/// For most unrecognised short names, parsing succeeds and
+/// [`NuGetFramework::is_unsupported`] returns `true`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameworkParseError {
-    /// A shape NuGet's own parser throws on.
+    /// The input is invalid. For example, `.NETFramework,Version=vX` gives
+    /// a letter where NuGet expects a number.
     Invalid,
 }
 
@@ -260,11 +277,10 @@ fn dotted(version: [u32; 4], min_parts: usize) -> String {
         .join(".")
 }
 
-/// Render a .NETFramework-style digit-concat version (`4.5.1` → `451`),
-/// dropping trailing zeros but keeping at least two digits. A component
-/// above 9 can't concat unambiguously — NuGet falls back to dotted form
-/// (`4.50` renders "net4.50", not "net450").
-fn digit_concat(version: [u32; 4]) -> String {
+/// Write one digit per version component, keeping at least the major and
+/// minor versions. For example, `4.5.1` becomes `451`. Keep the dots in
+/// `4.50` because NuGet reads `450` as `4.5.0`.
+fn compact_version(version: [u32; 4]) -> String {
     let mut last = 4;
     while last > 2 && version[last - 1] == 0 {
         last -= 1;
@@ -284,8 +300,25 @@ fn is_zero(version: [u32; 4]) -> bool {
 }
 
 impl NuGetFramework {
-    /// `NuGetFramework.Parse`: accepts short TFMs (`net8.0`) and long
-    /// `FrameworkName` forms (`.NETFramework,Version=v4.7.2`).
+    /// Parse a short target framework name such as `net472` or, if the
+    /// input contains a comma, a long name such as `.NETFramework,Version=v4.7.2`.
+    ///
+    /// An empty string or an unknown short name gives the special
+    /// [`Unsupported`](Self::is_unsupported) framework. Some malformed names
+    /// cause an error. For example, `portable-net45-client` gives an
+    /// error because the member `net45-client` has a profile.
+    ///
+    /// ```
+    /// use borzoi_nuget::NuGetFramework;
+    ///
+    /// let target = NuGetFramework::parse("net8.0-Windows10.0.19041").unwrap();
+    /// assert_eq!(target.framework(), ".NETCoreApp");
+    /// assert_eq!(target.version_string(), "8.0.0.0");
+    /// assert_eq!(target.platform(), Some("Windows"));
+    /// assert_eq!(target.platform_version_string(), "10.0.19041.0");
+    /// let folder = target.short_folder_name().unwrap();
+    /// assert_eq!(folder, "net8.0-windows10.0.19041");
+    /// ```
     pub fn parse(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
         if input.contains(',') {
             parse_long(input)
@@ -294,8 +327,13 @@ impl NuGetFramework {
         }
     }
 
-    /// `NuGetFramework.ParseFolder`: the package-folder-name entry point
-    /// (`lib/net45/`); short forms only.
+    /// Parse a package folder's short name. For example, pass `net45` for
+    /// a library in `lib/net45/`.
+    ///
+    /// A name containing a comma gives [`Unsupported`](Self::is_unsupported).
+    /// For .NET 5 and later, the platform suffix must consist of ASCII
+    /// letters optionally followed by a version, as in `-ios15.0`. We return
+    /// `Unsupported` for other suffixes, even some that NuGet accepts.
     pub fn parse_folder(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
         if input.contains(',') {
             // A comma is never valid in a folder name; NuGet yields
@@ -305,18 +343,24 @@ impl NuGetFramework {
         parse_short(input)
     }
 
-    /// `NuGetFramework.ParseFrameworkName`: the long `FrameworkName` form,
-    /// whatever the input looks like. Restore's content model falls back to
-    /// this after [`Self::parse_folder`], with no comma check, so
-    /// ` .NETFramework` — which [`Self::parse`] reads in the short form, as
-    /// unsupported — is `.NETFramework` at version 0.0 here, and
-    /// `NETFramework` its synonym.
+    /// Read the input as a long name, even if it contains no commas.
+    /// NuGet tries this after [`Self::parse_folder`] fails to recognise
+    /// a folder name.
+    ///
+    /// For example, `" .NETFramework"` gives `.NETFramework` at version
+    /// `0.0.0.0` here. [`Self::parse`] reads it as a short name and returns
+    /// `Unsupported` because of the leading space. The long form preserves
+    /// unknown identifiers and ignores any `Platform=` field.
     pub fn parse_framework_name(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
         parse_long(input)
     }
 
-    /// `GetShortFolderName()`, or `None` where NuGet's own implementation
-    /// throws (some unsupported/agnostic shapes).
+    /// Return the short name NuGet would use for a package folder.
+    /// For example, `.NETFramework,Version=v4.7.2` becomes `net472`.
+    ///
+    /// Return `None` if NuGet cannot form a short name. This happens for
+    /// a portable class library with no profile. The special `Unsupported`
+    /// framework has the short name `unsupported`.
     pub fn short_folder_name(&self) -> Option<String> {
         let fw = self.framework.as_str();
         let v = self.version;
@@ -324,7 +368,7 @@ impl NuGetFramework {
             if is_zero(v) {
                 "net".to_owned()
             } else {
-                format!("net{}", digit_concat(v))
+                format!("net{}", compact_version(v))
             }
         } else if fw.eq_ignore_ascii_case(id::NET_CORE_APP) {
             if v[0] >= 5 {
@@ -352,7 +396,7 @@ impl NuGetFramework {
             let tail = if is_zero(v) {
                 String::new()
             } else {
-                digit_concat(v)
+                compact_version(v)
             };
             // A profile-less portable renders just the version prefix, but
             // only for non-PCL versions (>= 5.0): ".NETPortable,Version=v7.3"
@@ -416,50 +460,50 @@ impl NuGetFramework {
             if is_zero(v) || (v == [5, 0, 0, 0] && self.profile.is_none()) {
                 "dotnet".to_owned()
             } else {
-                format!("dotnet{}", digit_concat(v))
+                format!("dotnet{}", compact_version(v))
             }
         } else if fw.eq_ignore_ascii_case(id::UAP) {
-            format!("uap{}", tail2(v))
+            format!("uap{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::WINDOWS) {
-            format!("win{}", tail1(v))
+            format!("win{}", suffix_min_one_digit(v))
         } else if fw.eq_ignore_ascii_case(id::WINRT) {
-            format!("winrt{}", tail2(v))
+            format!("winrt{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::WINDOWS_PHONE) {
-            format!("wp{}", tail1(v))
+            format!("wp{}", suffix_min_one_digit(v))
         } else if fw.eq_ignore_ascii_case(id::WINDOWS_PHONE_APP) {
             // Two-digit minimum, unlike wp/win ("wpa8" prints "wpa80").
-            format!("wpa{}", tail2(v))
+            format!("wpa{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::SILVERLIGHT) {
-            format!("sl{}", tail1(v))
+            format!("sl{}", suffix_min_one_digit(v))
         } else if fw.eq_ignore_ascii_case(id::MONO_ANDROID) {
-            format!("monoandroid{}", tail2(v))
+            format!("monoandroid{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::MONO_TOUCH) {
-            format!("monotouch{}", tail2(v))
+            format!("monotouch{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::MONO_MAC) {
-            format!("monomac{}", tail2(v))
+            format!("monomac{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::XAMARIN_IOS) {
-            format!("xamarinios{}", tail2(v))
+            format!("xamarinios{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::XAMARIN_MAC) {
-            format!("xamarinmac{}", tail2(v))
+            format!("xamarinmac{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::XAMARIN_TVOS) {
-            format!("xamarintvos{}", tail2(v))
+            format!("xamarintvos{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::XAMARIN_WATCHOS) {
-            format!("xamarinwatchos{}", tail2(v))
+            format!("xamarinwatchos{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::DNX) {
-            format!("dnx{}", tail2(v))
+            format!("dnx{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::DNXCORE) {
-            format!("dnxcore{}", tail2(v))
+            format!("dnxcore{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::ASPNET) {
-            format!("aspnet{}", tail2(v))
+            format!("aspnet{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::ASPNETCORE) {
-            format!("aspnetcore{}", tail2(v))
+            format!("aspnetcore{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::NATIVE) {
-            format!("native{}", tail2(v))
+            format!("native{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::NETCORE) {
-            format!("netcore{}", tail2(v))
+            format!("netcore{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::NETMF) {
             // Digit-concat, two digits minimum ("netmf1" prints "netmf10").
-            format!("netmf{}", tail2(v))
+            format!("netmf{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::NETNANO) {
             format!(
                 "netnano{}",
@@ -470,7 +514,7 @@ impl NuGetFramework {
                 }
             )
         } else if fw.eq_ignore_ascii_case(id::TIZEN) {
-            format!("tizen{}", tail2(v))
+            format!("tizen{}", suffix_min_two_digits(v))
         } else if fw.eq_ignore_ascii_case(id::ANY) {
             "any".to_owned()
         } else if fw.eq_ignore_ascii_case(id::AGNOSTIC) {
@@ -494,7 +538,7 @@ impl NuGetFramework {
                 if is_zero(v) {
                     String::new()
                 } else {
-                    digit_concat(v)
+                    compact_version(v)
                 }
             )
         };
@@ -514,76 +558,84 @@ impl NuGetFramework {
         Some(s)
     }
 
-    /// Canonical identifier (`.NETCoreApp`, …).
+    /// The framework identifier. For example, `net48` belongs to
+    /// `.NETFramework` and `net8.0` belongs to `.NETCoreApp`.
     pub fn framework(&self) -> &str {
         &self.framework
     }
 
-    /// The four-part version, `System.Version.ToString()` style.
+    /// The framework version with four parts, such as `4.7.2.0` for `net472`.
     pub fn version_string(&self) -> String {
         let [a, b, c, d] = self.version;
         format!("{a}.{b}.{c}.{d}")
     }
 
-    /// Platform name for net5.0+ platformed TFMs.
+    /// The platform specified for a .NET 5 or later target, in its original
+    /// case. For example, `net8.0-Windows` gives `Some("Windows")` and
+    /// `net8.0` gives `None`.
     pub fn platform(&self) -> Option<&str> {
         self.platform.as_ref().map(|(name, _)| name.as_str())
     }
 
-    /// Platform version (`0.0.0.0` when no platform).
+    /// The platform version with four parts. Both `net8.0` and `net8.0-ios`
+    /// give `0.0.0.0` because neither specifies a platform version.
     pub fn platform_version_string(&self) -> String {
         let [a, b, c, d] = self.platform.as_ref().map(|(_, v)| *v).unwrap_or([0; 4]);
         format!("{a}.{b}.{c}.{d}")
     }
 
-    /// Profile, if any.
+    /// The framework profile, if any. For example, `net45-client` gives
+    /// `Some("Client")`. NuGet treats `net45-full` as `net45`, with no profile.
     pub fn profile(&self) -> Option<&str> {
         self.profile.as_deref()
     }
 
-    /// A real framework (not Any/Agnostic/Unsupported).
+    /// Is this a concrete target? The special frameworks `Any`, `Agnostic`
+    /// and `Unsupported` all return `false`.
     pub fn is_specific_framework(&self) -> bool {
         !self.is_any()
             && !self.is_unsupported()
             && !self.framework.eq_ignore_ascii_case(id::AGNOSTIC)
     }
 
-    /// The special `Unsupported` framework.
+    /// Did the name resolve to `Unsupported`? Check this even when parsing
+    /// succeeds, for example to detect an unrecognised short name.
     pub fn is_unsupported(&self) -> bool {
         self.framework.eq_ignore_ascii_case(id::UNSUPPORTED)
     }
 
-    /// The special `Any` framework.
+    /// Is this NuGet's special `Any` framework?
     pub fn is_any(&self) -> bool {
         self.framework.eq_ignore_ascii_case(id::ANY)
     }
 
-    /// A portable class library: `.NETPortable` with major version below 5
-    /// (v7.3 portable long-forms exist and are *not* PCLs — oracle-pinned).
+    /// Does NuGet treat this as a portable class library (PCL)?
+    /// Only `.NETPortable` versions below 5 qualify.
     pub fn is_pcl(&self) -> bool {
         self.framework.eq_ignore_ascii_case(id::PORTABLE) && self.version[0] < 5
     }
 
-    /// `DefaultCompatibilityProvider.IsCompatible(project, candidate)`: can
-    /// a project targeting `project` consume assets built for `candidate`?
+    /// Can a project targeting `project` use a library built for `candidate`?
+    ///
+    /// The argument order matters. A `net8.0` project can use a `net7.0`
+    /// library, but a `net7.0` project cannot use a `net8.0` library.
     pub fn is_compatible(project: &NuGetFramework, candidate: &NuGetFramework) -> bool {
         compat::is_compatible(project, candidate)
     }
 
-    /// `FrameworkReducer.GetNearest`: the index of the best candidate for
-    /// `project`, or `None` when nothing is compatible — plus one decline of
-    /// our own: a non-specific project (Any / Agnostic / Unsupported) always
-    /// yields `None`, because the resolver only asks with a concrete TFM and
-    /// NuGet's answers there are unreachable rather than modelled.
+    /// Return the index in `candidates` of the framework NuGet prefers
+    /// for `project`.
+    ///
+    /// Return `None` if no candidate is compatible. We also return `None`
+    /// whenever the project targets `Any`, `Agnostic` or `Unsupported`,
+    /// even if NuGet would pick a candidate.
     pub fn get_nearest(project: &NuGetFramework, candidates: &[NuGetFramework]) -> Option<usize> {
         nearest::get_nearest(project, candidates)
     }
 
-    /// The same reducer without that decline, for callers that have already
-    /// established a concrete project TFM: nuspec dependency- and
-    /// reference-group selection, and the content model's group tie-break
-    /// ([`crate::assets`]). Both entry points run one implementation, so
-    /// neither can drift into ranking assets differently from the other.
+    /// Choose a dependency group, reference group or asset folder after
+    /// the caller has checked that `project` is a specific framework.
+    /// Return the index of the preferred candidate, or `None` if none fit.
     pub(crate) fn get_nearest_reducer(
         project: &NuGetFramework,
         candidates: &[NuGetFramework],
@@ -591,31 +643,27 @@ impl NuGetFramework {
         dependency_group_nearest::get_nearest(project, candidates)
     }
 
-    /// The project frameworks this crate resolves against.
+    /// Can the offline resolver use this framework as the project's target?
     ///
-    /// These are the only frameworks an F# project targets, and — not
-    /// coincidentally — the only ones on which the compatibility relation is
-    /// differentially *exact* in both directions; `framework_exhaustive.rs`
-    /// states that envelope and sweeps the whole canonical space against it.
-    /// Outside them the resolver and asset selection decline rather than risk
-    /// an incompatible pick.
+    /// The resolver accepts `.NETFramework`, `.NETCoreApp` (including .NET 5
+    /// and later) and `.NETStandard`. This restriction applies only to
+    /// the project. The resolver also considers libraries built for other
+    /// frameworks when it chooses a compatible build.
     pub fn is_resolver_project_framework(&self) -> bool {
+        // framework_exhaustive.rs checks our compatibility decisions against
+        // NuGet for these project families, including incompatible libraries.
         matches!(
             self.framework(),
             id::NET_FRAMEWORK | id::NET_CORE_APP | id::NET_STANDARD
         )
     }
 
-    /// `FrameworkConstants.CommonFrameworks.DotNet`: `.NETPlatform` at the
-    /// *empty* version.
-    ///
-    /// Deliberately not reachable through [`Self::parse_folder`], because it is
-    /// not the same thing: the short name `dotnet` **parses** to `.NETPlatform
-    /// 5.0`. The content model's replacement table
-    /// ([`crate::assets`], for the `any` folder) uses the constant rather than
-    /// the parser, so a package holding both `lib/any/` and `lib/dotnet5.0/`
-    /// has two distinct asset groups.
+    /// The `.NETPlatform` framework at version `0.0.0.0` that NuGet assigns
+    /// to `lib/any/`. A package can also supply `lib/dotnet5.0/`, and the
+    /// two folders must remain distinct.
     pub(crate) fn dot_net_platform_empty_version() -> NuGetFramework {
+        // Use FrameworkConstants.CommonFrameworks.DotNet here. Parsing
+        // the short name "dotnet" would give version 5.0.
         NuGetFramework {
             framework: id::DOTNET.to_owned(),
             version: [0; 4],
@@ -624,13 +672,9 @@ impl NuGetFramework {
         }
     }
 
-    /// A framework NuGet's content model could not parse: the raw folder name
-    /// as the identifier, at version 0.0.0.0.
-    ///
-    /// This is the last arm of `ManagedCodeConventions`'
-    /// `TargetFrameworkName_ParserCore` — a `lib/`-child folder whose name is
-    /// neither a folder TFM nor a `FrameworkName` becomes a framework named
-    /// after itself, which is then compatible with nothing.
+    /// Treat an unrecognised folder name as a framework identifier at
+    /// version `0.0.0.0`. Use this when neither the short nor the long
+    /// name parser recognises a folder under `lib/`.
     pub(crate) fn unknown_identifier(name: &str) -> NuGetFramework {
         NuGetFramework {
             framework: name.to_owned(),
@@ -641,9 +685,9 @@ impl NuGetFramework {
     }
 }
 
-/// win8 / win81 style tail: nothing at 0.0, else digit-concat trimmed to
-/// one digit minimum.
-fn tail1(version: [u32; 4]) -> String {
+/// Write the version suffix in `win8` or `win81`. Omit trailing zeroes
+/// and leave the suffix empty for `0.0`.
+fn suffix_min_one_digit(version: [u32; 4]) -> String {
     if is_zero(version) {
         return String::new();
     }
@@ -661,18 +705,18 @@ fn tail1(version: [u32; 4]) -> String {
     s
 }
 
-/// monoandroid90 / dnx451 style tail: nothing at 0.0, else digit-concat
-/// with two digits minimum.
-fn tail2(version: [u32; 4]) -> String {
+/// Write the version suffix in `monoandroid90` or `dnx451`. Keep at least
+/// two digits unless the version is `0.0`, which gives an empty suffix.
+fn suffix_min_two_digits(version: [u32; 4]) -> String {
     if is_zero(version) {
         String::new()
     } else {
-        digit_concat(version)
+        compact_version(version)
     }
 }
 
-/// Short-form parse. Never fails: unrecognised shapes become Unsupported,
-/// matching `NuGetFramework.Parse`.
+/// Parse a short name. Unrecognised names give `Unsupported`, while a
+/// portable library member with a profile can cause an error.
 fn parse_short(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
     // Whitespace anywhere in a short TFM — including the empty string —
     // yields Unsupported ("netStandard2.0- ", " net8.0",
@@ -682,26 +726,15 @@ fn parse_short(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
     }
     let lower = input.to_ascii_lowercase(); // byte-length-preserving
 
-    // Identifier = leading letters/dots; version+suffix = the rest.
-    // Leading dots are stripped before alias lookup (".net5.0" parses as
-    // net5.0, ".netstandard2.0" as netstandard2.0).
+    // Include dots in the identifier so we recognise ".NETStandard".
     let split = lower
         .find(|c: char| !c.is_ascii_alphabetic() && c != '.')
         .unwrap_or(lower.len());
     let (alias, rest) = lower.split_at(split);
 
-    // Portable: "<portable>[<version>]-<list>", where the version is the
-    // digit-concat form ("portable45-…" is v4.5, "portable73-…" is v7.3,
-    // "portable-…" is v0.0). The list is sliced from the *original* input —
-    // profiles are stored verbatim, case included ("portable-Profile7"
-    // keeps "Profile7").
-    // NuGet's identifier table sends every spelling that canonicalises to
-    // `.NETPortable` — the short name `portable`, the synonym
-    // `NETPortable` and the canonical `.NETPortable` itself, `netportable`
-    // among them — through its portable branch, so a member carrying a
-    // profile throws under each of them (".NETPortable-net45-client" as
-    // much as "portable-net45-client"); the generic identifier path below
-    // would read that list as a plain profile instead.
+    // A portable name lists frameworks after a dash. All aliases,
+    // including ".NETPortable", need the same checks on each member.
+    // Keep the original case of profile names such as "Profile7".
     if is_portable_alias(alias) {
         // The version runs to the '-' and may be dotted, not just
         // digit-concat: a component above 9 forces dotted rendering, so
@@ -733,16 +766,9 @@ fn parse_short(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
         None => (rest, None),
     };
 
-    // Bare digits imply "net" ("45" and "4.5" are net45) — but only below
-    // the .NETCoreApp split and above zero: "8.0" and "0" are Unsupported.
-    // With an explicit "net" the split is purely the expanded major
-    // version: >= 5 is .NETCoreApp even from digit expansion ("net931" is
-    // .NETCoreApp 9.3.1), below is .NETFramework.
-    // Implied net covers only the historic MSBuild default set
-    // {2.0, 3.5, 4.0, 4.5} in either spelling ("45", "4.5"); "17", "46",
-    // "451", "8.0" are all Unsupported — oracle-pinned.
-    // …and only in those exact spellings: "450" expands to the same
-    // version as "45" yet is Unsupported.
+    // Only these exact spellings of the historic MSBuild defaults can
+    // omit "net". For example, "45" and "4.5" mean net45, but "450"
+    // gives Unsupported even though it expands to the same version.
     let implied_net = alias.is_empty()
         && matches!(
             version_text,
@@ -810,17 +836,10 @@ fn parse_short(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
 
     if let Some(suffix) = suffix {
         if framework == id::NET_CORE_APP && version[0] >= 5 {
-            // Platform grammar — a DELIBERATE deviation from NuGet.
-            // NuGet's own parser salvages irrational shapes ("+windows-"
-            // is a platform but "windows-" is not; "windows-0" parses but
-            // "windows-1" does not — backtracking artifacts). We accept
-            // exactly the real-world shape: letters, then an optional
-            // digit-led dotted version ("windows", "windows10.0.19041",
-            // "ios15.0"). Anything else is Unsupported here, and the
-            // resolver must decline any package whose folder TFM parses
-            // Unsupported (docs/nuget-restore-plan.md). The differential
-            // tests carve this out by checking the oracle's platform
-            // field against the same letters-only grammar.
+            // NuGet's parser accepts some punctuation in platform names.
+            // For example, it accepts "+windows-" but rejects "windows-".
+            // Limit the name to ASCII letters. The differential tests
+            // check the platform NuGet returns against the same rule.
             let boundary = suffix
                 .find(|c: char| !c.is_ascii_alphabetic())
                 .unwrap_or(suffix.len());
@@ -842,12 +861,8 @@ fn parse_short(input: &str) -> Result<NuGetFramework, FrameworkParseError> {
             let original_name = &input[input.len() - suffix.len()..][..name.len()];
             result.platform = Some((original_name.to_owned(), pv));
         } else {
-            // Pre-net5 profile suffix — original case preserved
-            // ("NET1.0-WINDOWS" reports Profile="WINDOWS"). Charset is
-            // letters/digits/dots/dashes; anything else ("8_0") makes
-            // the whole TFM Unsupported — oracle-pinned.
-            // '+' is fine ("netstandard-2.0+x" has profile "2.0+x");
-            // '_' is not ("net-8_0" is Unsupported) — oracle-pinned.
+            // NuGet accepts '+' in profiles ("netstandard-2.0+x")
+            // and rejects '_' ("net-8_0"). Preserve the original case.
             if suffix.is_empty()
                 || !suffix
                     .bytes()
@@ -1155,9 +1170,10 @@ impl PartialEq for NuGetFramework {
 
 impl Eq for NuGetFramework {}
 
-/// `DefaultCompatibilityProvider` behaviourally: equality, same-identifier
-/// version dominance, the one-way cross-framework table, and the special
-/// Any/Agnostic rules. Every entry oracle-pinned by the zoo cross-product.
+/// Decide which libraries a project can use. For example, the project
+/// can target a newer version of the library's framework or a different
+/// framework that supports it. The tests in `framework_exhaustive.rs`
+/// check both accepted and rejected pairs against NuGet.
 mod compat {
     use super::{NuGetFramework, id};
 
@@ -1679,21 +1695,7 @@ mod compat {
     }
 }
 
-/// `FrameworkReducer.GetNearest`: the nearest candidate a project may consume,
-/// as an index, or `None` when nothing compatible is offered.
-///
-/// One deliberate deviation from NuGet, and only one: a **non-specific
-/// project** (Any / Agnostic / Unsupported) returns `None`. The restore
-/// resolver only ever asks with a concrete project TFM and declines otherwise,
-/// so NuGet's own answers there are unreachable — and they are byzantine
-/// enough that reproducing them would be modelling for its own sake.
-///
-/// Everything else defers to [`dependency_group_nearest`], which mirrors the
-/// reducer's steps. There is no second, coarser ranking: a tie-break invented
-/// to approximate this one is a way to publish a different asset than NuGet
-/// selected, and "both candidates are compatible" does not make that harmless —
-/// two compatible assets are two different DLLs, whose surfaces are what a
-/// consumer goes on to read.
+/// Check that the project has a concrete target before ranking candidates.
 mod nearest {
     use super::NuGetFramework;
 
@@ -1705,13 +1707,9 @@ mod nearest {
     }
 }
 
-/// `FrameworkReducer.GetNearest`, mirroring the reducer's steps.
-///
-/// Everything that ranks frameworks arrives here — dependency groups, whose
-/// selection changes the restore graph, and asset folders, whose selection
-/// changes which DLL is read. Neither can be served by an approximation of the
-/// ranking: a candidate NuGet also deems *compatible* is still the wrong
-/// answer if NuGet would have chosen the other one.
+/// Follow the steps of NuGet's `FrameworkReducer.GetNearest` for both
+/// dependency groups and asset folders. Choosing a different compatible
+/// group can change which packages we restore or which DLL we read.
 mod dependency_group_nearest {
     use std::cmp::Ordering;
 

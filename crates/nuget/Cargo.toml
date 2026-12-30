@@ -6,16 +6,14 @@ license.workspace = true
 
 [dependencies]
 roxmltree.workspace = true
-# The dependency-graph spec is JSON (`dgspec`). `serde_json` tokenises it; the
-# tree it builds is our own, so a repeated key stays visible.
+# Use serde_json to read the restore graph one token at a time so we can
+# detect duplicate keys before building a map.
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-# The resident `nuget-oracle` driver (`BatchChild`) and the bounded one-shot
-# `dotnet build` driver (`BoundedCommand`, re-exported from `borzoi-spawn`),
-# so every wait on a child runs under a deadline and every launch takes the one
-# process-global spawn lock.
+# Keep the NuGet oracle running across requests. The harness also limits
+# how long each request and each `dotnet build` may take.
 borzoi-oracle-harness.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

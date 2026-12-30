@@ -1,29 +1,19 @@
-//! The B₁ differential of `docs/nuget-dgspec-boundary-plan.md` (stage 4):
-//! [`resolve_dgspec`] against NuGet's restore over the same spec (B₀, the
-//! oracle's `restoreDgSpec` op), run by the SDK's own NuGet.
+//! Compare [`resolve_dgspec`] with an offline NuGet restore of the same
+//! dependency graph. Both read the same packages directory. We give Borzoi
+//! the identity of the NuGet build that actually ran, and
+//! [`the_verified_list_is_the_graded_nuget`] checks the list of supported builds.
 //!
-//! The contract is certain-implies-exact:
+//! Whenever Borzoi returns a result, NuGet must restore successfully.
+//! For each target framework, the selected packages and versions must match
+//! NuGet's assets file exactly. Check warning codes for each framework
+//! where Borzoi can predict them. If Borzoi can predict warnings for
+//! every framework, the combined codes must match NuGet's entire log.
 //!
-//!   `resolve_dgspec` commits  ⟹  B₀ succeeds, and each framework's target in
-//!                                 its assets file lists exactly the packages
-//!                                 B₁ resolved for that framework.
-//!
-//! A decline makes no claim. B₀ restores straight from the packages folder the
-//! resolver reads, with no package anywhere else, as `restore.rs`'s offline
-//! restore does: the specs name that folder as `packagesPath` and only empty
-//! or missing folders as sources.
-//!
-//! Every spec here is handed to B₁ with the identity of the NuGet that graded
-//! it, so B₁ commits only because that identity is on the verified list, and
-//! [`the_verified_list_is_the_graded_nuget`] holds the list to exactly the
-//! identity this suite grades.
-//!
-//! The resolver's own graph rules are graded by `resolver_diff.rs` over far
-//! larger graphs. What this file grades is the plumbing from the spec to the
-//! resolver: which fields are modelled, which are inert, and which decline.
-//! So the generator's universes are small and its specs vary every field the
-//! resolver claims is inert, and the sweep requires each such variation to be
-//! graded on a committed spec at least once.
+//! `resolver_diff.rs` checks larger package graphs. Here we vary the
+//! settings in smaller graphs to check which ones affect restore. For each
+//! setting that Borzoi ignores, at least one case must succeed and match
+//! NuGet. In the reports and `docs/nuget-dgspec-boundary-plan.md`, `B₀`
+//! means NuGet's restore and `B₁` means Borzoi's prediction.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -826,8 +816,7 @@ struct RenderCommon<'a> {
 // The comparison
 // ============================================================================
 
-/// `(lower-cased id, normalised version)`, the currency both sides are
-/// compared in.
+/// Package IDs and normalised versions, both lowercased for comparison.
 type PackageSet = BTreeSet<(String, String)>;
 
 fn closure_set(framework: &ResolvedFramework) -> PackageSet {
@@ -848,21 +837,17 @@ fn closure_set(framework: &ResolvedFramework) -> PackageSet {
         .collect()
 }
 
-/// The key both sides' closures are compared under: the framework's short
-/// folder name.
-///
-/// Not the target's name in the assets file, which depends on the file's
-/// version: version 4 names a target by its alias, version 3 by NuGet's
-/// `NuGetFramework.ToString()` (the short folder name from `net5.0` on, the
-/// long name, `.NETStandard,Version=v2.0`, before it). Which version restore
-/// writes moves with the spec's `SdkAnalysisLevel`; the closure does not.
+/// Identify the same framework on both sides by its short folder name.
 fn framework_key(framework: &NuGetFramework) -> String {
+    // Assets file version 4 uses aliases, while version 3 can use long
+    // names such as ".NETStandard,Version=v2.0". SdkAnalysisLevel can
+    // change the format without changing the selected packages.
     framework
         .short_folder_name()
         .expect("a project framework has a short folder name")
 }
 
-/// What B₀ did with one spec.
+/// NuGet's result for one dependency graph.
 #[derive(Debug)]
 struct Restored {
     identity: NuGetIdentity,
@@ -987,25 +972,25 @@ fn restore(oracle: &mut Oracle, text: &str) -> Restored {
     }
 }
 
-/// Both sides' verdicts on one spec.
+/// NuGet's result and Borzoi's prediction for the same graph.
 struct Graded {
     ours: Result<Vec<ResolvedFramework>, DgSpecResolveDecline>,
     theirs: Restored,
 }
 
-/// Restore `packages` and `shape` with B₀, then resolve them with B₁ under
-/// the NuGet B₀ reports, and check certain-implies-exact.
+/// Install the sample packages, then compare the two resolvers using the
+/// same graph and NuGet build.
 fn grade(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
     let dir = tempfile::tempdir().expect("temp dir");
     install(&dir.path().join("gp"), packages);
     let text = shape.render(dir.path());
     let spec = parse_dgspec(&text)
-        .unwrap_or_else(|decline| panic!("the generator left the reader's vocabulary: {decline}"));
+        .unwrap_or_else(|decline| panic!("Borzoi could not parse the generated graph: {decline}"));
     grade_spec(oracle, &text, &spec, &format!("{shape:#?}\n{packages:#?}"))
 }
 
-/// [`grade`] for a spec already rendered (into a directory that holds its
-/// packages folder) and parsed. `description` goes into a failure message.
+/// Compare results for a graph already written and parsed. Include
+/// `description` in any failure message.
 fn grade_spec(
     oracle: &mut Oracle,
     text: &str,
@@ -1015,8 +1000,7 @@ fn grade_spec(
     grade_spec_in(oracle, &DEFAULT_ENVIRONMENT, text, spec, description)
 }
 
-/// The environment an oracle child restores under: this process's, which it
-/// inherits, with `changes` made as the child makes them.
+/// Apply the same environment changes that the NuGet child process sees.
 fn oracle_environment(changes: &[EnvironmentChange<'_>]) -> BTreeMap<OsString, OsString> {
     let mut environment: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     for change in changes {
@@ -1032,17 +1016,13 @@ fn oracle_environment(changes: &[EnvironmentChange<'_>]) -> BTreeMap<OsString, O
     environment
 }
 
-/// The home every oracle here restores under unless a case sets another: a
-/// folder of the suite's own, with no user config (restore writes its default
-/// there).
+/// A home directory for the tests where NuGet can create a default config.
 static SUITE_HOME: LazyLock<tempfile::TempDir> =
     LazyLock::new(|| tempfile::tempdir().expect("temp dir"));
 
-/// The suite's controlled environment, as changes to the one this process
-/// inherited: every variable B₁ has a verdict on removed, and `HOME` at
-/// [`SUITE_HOME`]. Without it, the caller's own home and NuGet variables
-/// decide what every case here grades: a user config outside the admitted
-/// vocabulary declines them all.
+/// Remove the caller's NuGet settings and use [`SUITE_HOME`]. Otherwise,
+/// one unsupported setting in the caller's config could cause Borzoi to
+/// decline every test case.
 static CONTROLLED: LazyLock<Vec<(String, Option<String>)>> = LazyLock::new(|| {
     let mut changes: Vec<(String, Option<String>)> = std::env::vars_os()
         .filter_map(|(name, _)| name.into_string().ok())
@@ -1075,8 +1055,7 @@ fn spawn_oracle() -> Oracle {
 static DEFAULT_ENVIRONMENT: LazyLock<BTreeMap<OsString, OsString>> =
     LazyLock::new(|| oracle_environment(&controlled(&[])));
 
-/// [`grade_spec`] against an oracle restoring under `environment`, which B₁
-/// is handed too.
+/// Like [`grade_spec`], with the same custom environment for both resolvers.
 fn grade_spec_in(
     oracle: &mut Oracle,
     environment: &BTreeMap<OsString, OsString>,
@@ -1087,12 +1066,16 @@ fn grade_spec_in(
     let theirs = restore(oracle, text);
     let ours = resolve_dgspec(&theirs.identity, spec, &project_of(spec), environment);
     if let Ok(frameworks) = &ours {
-        let context = || format!("{description}\nB₀: {theirs:#?}");
-        assert!(theirs.success, "B₁ committed, but B₀ fails:\n{}", context());
+        let context = || format!("{description}\nNuGet: {theirs:#?}");
+        assert!(
+            theirs.success,
+            "Borzoi selected packages for a restore that failed in NuGet:\n{}",
+            context()
+        );
         assert_eq!(
             by_framework(frameworks),
             theirs.targets,
-            "B₁'s closures are not B₀'s:\n{}",
+            "Borzoi and NuGet selected different packages:\n{}",
             context()
         );
         let mut predicted = BTreeSet::new();
@@ -1142,28 +1125,16 @@ fn project_of(spec: &DependencyGraphSpec) -> String {
     project.clone()
 }
 
-/// [`grade`], with the spec also restored by NuGet's legacy dependency
-/// resolver: a closure B₁ commits is the default engine's, and where the
-/// legacy engine writes one too it must be the same. The legacy engine may
-/// fail a graph the default engine resolves (a cycle below a losing version,
-/// NU1108; cousin conflicts it cannot settle, NU1106), which B₁ commits; the
-/// resolver's differential grades what the walk claims about the legacy
-/// engine. The default engine's grading is returned.
-///
-/// A shape with a prune list is graded against the default engine alone, as
-/// stage 5 grades pruning: the legacy engine prunes neither a package's
-/// edges nor a referenced project's the same way, and a spec selects it only
-/// through a key the reader declines. So is a shape that pins transitively,
-/// the entry or a referenced project: the legacy engine keeps a package
-/// pinned above an edge's upper bound, which the default engine drops, and
-/// reads a referenced project's pinning, which the default engine does not.
+/// Compare with NuGet's default resolver. When its legacy resolver also
+/// succeeds, compare the selected packages with that result too, except
+/// in graphs that prune packages or pin transitive dependencies.
 fn grade_both(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
     assert!(!shape.legacy_engine, "the shape selects the engine here");
     let dir = tempfile::tempdir().expect("temp dir");
     install(&dir.path().join("gp"), packages);
     let text = shape.render(dir.path());
     let spec = parse_dgspec(&text)
-        .unwrap_or_else(|decline| panic!("the generator left the reader's vocabulary: {decline}"));
+        .unwrap_or_else(|decline| panic!("Borzoi could not parse the generated graph: {decline}"));
     let description = format!("{shape:#?}\n{packages:#?}");
     let graded = grade_spec(oracle, &text, &spec, &description);
     let prunes = shape
@@ -1181,6 +1152,9 @@ fn grade_both(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
             .projects
             .iter()
             .any(|project| project.cpm && project.transitive_pinning);
+    // The legacy resolver prunes different dependencies. It can also
+    // honour pins in referenced projects or keep a pin above the upper
+    // bound of a dependency. The default resolver ignores those pins.
     if prunes || pins {
         return graded;
     }
@@ -1191,7 +1165,7 @@ fn grade_both(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
         assert_eq!(
             by_framework(frameworks),
             legacy.targets,
-            "B₁'s closures are not the legacy engine's, which resolves:\n{description}\nlegacy: {legacy:#?}"
+            "Borzoi and NuGet's legacy resolver selected different packages:\n{description}\nlegacy: {legacy:#?}"
         );
     }
     graded
@@ -1207,7 +1181,7 @@ fn by_framework(frameworks: &[ResolvedFramework]) -> BTreeMap<String, PackageSet
 fn committed(graded: &Graded) -> BTreeMap<String, PackageSet> {
     match &graded.ours {
         Ok(frameworks) => by_framework(frameworks),
-        Err(decline) => panic!("B₁ declined: {decline}"),
+        Err(decline) => panic!("Borzoi declined: {decline}"),
     }
 }
 
@@ -1338,7 +1312,7 @@ fn config_files_are_held_to_a_closed_vocabulary() {
             Err(DgSpecResolveDecline::Unmodelled { fields }) => {
                 assert_eq!(fields, BTreeSet::from([UnmodelledField::Config]))
             }
-            other => panic!("{config}: B₁ must decline on the config, not {other:?}"),
+            other => panic!("{config}: expected Borzoi to reject the config, got {other:?}"),
         }
     }
 }
@@ -1431,12 +1405,15 @@ fn one_failing_framework_fails_the_project() {
         ),
     ]);
     let graded = grade(&mut oracle, &packages, &shape);
-    assert!(!graded.theirs.success, "B₀ fails on the conflict");
+    assert!(
+        !graded.theirs.success,
+        "NuGet should fail to resolve the conflict"
+    );
     match graded.ours {
         Err(DgSpecResolveDecline::Resolve { target_alias, .. }) => {
             assert_eq!(target_alias, "netstandard2.0")
         }
-        other => panic!("B₁ must decline on netstandard2.0, not {other:?}"),
+        other => panic!("expected Borzoi to reject netstandard2.0, got {other:?}"),
     }
 }
 
@@ -1475,7 +1452,7 @@ fn a_promoted_warning_fails_a_restore_the_resolver_would_commit() {
             Err(DgSpecResolveDecline::PromotedWarning {
                 code: Some(code), ..
             }) => assert_eq!(code.as_str(), "NU1608"),
-            other => panic!("B₁ must decline on the promoted NU1608, not {other:?}"),
+            other => panic!("expected an error for warning NU1608, got {other:?}"),
         }
         shape.warn_as_error.clear();
         shape.all_warnings_as_errors = false;
@@ -2018,7 +1995,7 @@ fn framework_assemblies_shapes_are_graded_at_the_lookup_and_in_the_closure() {
         entry.1 += usize::from(graded.ours.is_ok());
         match (class, &graded.ours) {
             (Class::MustCommit, Err(decline)) => failures.push(format!(
-                "in the domain, but B₁ declined: {decline}\n{rendered}"
+                "in the domain, but Borzoi declined: {decline}\n{rendered}"
             )),
             (Class::MustDecline, Ok(_)) => {
                 failures.push(format!("outside the domain, but B₁ committed\n{rendered}"))
@@ -2341,7 +2318,7 @@ fn a_losing_versions_metadata_is_validated_too() {
         Err(DgSpecResolveDecline::PackageMetadata { package, .. }) => {
             assert_eq!(package.version.to_normalized_string(), "1.0.0")
         }
-        other => panic!("B₁ must decline on C 1.0.0's metadata, not {other:?}"),
+        other => panic!("expected Borzoi to reject metadata for C 1.0.0, got {other:?}"),
     }
 }
 
@@ -5426,7 +5403,7 @@ fn pruning_drops_transitive_edges_at_or_below_the_upper_bound() {
         Err(DgSpecResolveDecline::PromotedWarning {
             code: Some(code), ..
         }) => assert_eq!(code.as_str(), "NU1510"),
-        other => panic!("B₁ must decline on the promoted NU1510, not {other:?}"),
+        other => panic!("expected an error for warning NU1510, got {other:?}"),
     }
 
     // With several frameworks, one of them `net10.0`, restore decides NU1510
@@ -5748,7 +5725,7 @@ fn project_references_resolve_identically() {
         committed(&graded)
             .keys()
             .all(|_| graded.ours.as_ref().is_ok_and(|f| f[0].warnings.is_none())),
-        "B₁ does not predict a framework's warnings past a referenced project's noWarn"
+        "expected no warning prediction when a referenced project sets noWarn"
     );
 
     // On `net10.0` the entry's prune list covering a project reference warns
@@ -6051,7 +6028,7 @@ fn project_reference_declines_are_graded() {
     for (label, shape, class, restores) in &cases {
         let graded = grade_both(&mut oracle, &packages, shape);
         match &graded.ours {
-            Ok(frameworks) => panic!("{label}: B₁ must decline, but committed {frameworks:?}"),
+            Ok(frameworks) => panic!("{label}: expected Borzoi to decline, got {frameworks:?}"),
             Err(decline) => assert_eq!(decline_class(decline), *class, "{label}: {decline}"),
         }
         if let Some(restores) = restores {
@@ -6304,7 +6281,7 @@ fn every_variable_the_verified_nuget_names_has_a_verdict() {
         .collect();
     assert!(
         unread.is_empty(),
-        "NuGet names variables B₁ ignores: {unread:?}"
+        "NuGet names variables that Borzoi ignores: {unread:?}"
     );
     let dead: Vec<&&str> = INERT_ENVIRONMENT_VARIABLES
         .iter()
@@ -6312,7 +6289,7 @@ fn every_variable_the_verified_nuget_names_has_a_verdict() {
         .collect();
     assert!(
         dead.is_empty(),
-        "B₁ admits variables NuGet never names: {dead:?}"
+        "Borzoi accepts variables that NuGet never names: {dead:?}"
     );
 }
 
@@ -7052,9 +7029,9 @@ fn transitive_pinning_is_graded() {
             (Pinned::Declines(class), Err(decline)) => {
                 assert_eq!(decline_class(decline), *class, "{label}: {decline}");
             }
-            (Pinned::Commits(_), Err(decline)) => panic!("{label}: B₁ declined: {decline}"),
+            (Pinned::Commits(_), Err(decline)) => panic!("{label}: Borzoi declined: {decline}"),
             (Pinned::Declines(_), Ok(frameworks)) => {
-                panic!("{label}: B₁ must decline, but committed {frameworks:?}")
+                panic!("{label}: expected Borzoi to decline, got {frameworks:?}")
             }
         }
     }
