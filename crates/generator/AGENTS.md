@@ -117,9 +117,20 @@ crates keep its name, which no project sees.
   anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
   later one would have found (#2299).
-- **A build adds nothing.** `msbuild/WoofWare.Doggerel.targets` is a step that a project may
-  import, and runs the command with the manifest alone. What it says of a project is what the
-  command says.
+- **The MSBuild step only runs `doggerel`.** The step is `msbuild/WoofWare.Doggerel.targets`. A
+  project gets it from the NuGet package `WoofWare.Doggerel` (`package/`), or by importing the
+  file directly. It passes `doggerel` the path of the manifest and nothing else about the
+  project, so building a project generates the same files as running `doggerel` by hand.
+- **The package includes the licence notices of everything linked into `doggerel`.** There are
+  three files:
+  - `package/THIRD-PARTY-NOTICES.txt` covers the crates we depend on. The test
+    `third_party_notices_are_up_to_date` generates the expected text from `cargo tree`, and
+    fails if a change to `Cargo.lock` means the file needs updating.
+  - `COPYRIGHT-library.html` covers the Rust standard library. It comes from the Rust toolchain,
+    and `flake.nix` installs it alongside each program.
+  - `package/COPYRIGHT-musl` covers musl. **No test checks this file**, so check it when you
+    update Rust: it has to match the version of musl that Rust uses, which is set in
+    `src/ci/docker/scripts/musl.sh` in the Rust repository. Rust 1.99.1 uses musl 1.2.5.
 
 ## Changing the format
 
@@ -147,7 +158,9 @@ library's reading of every short text. `generate.rs` holds every output of drawn
 whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
 runs the command on a disk that has each file and directory it looks at in every state of
 `hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
-builds projects that have the MSBuild step with `dotnet`, from a clean checkout.
+uses `dotnet` to build projects that import the MSBuild step directly, starting from a clean
+checkout. `package.rs` does the same for projects that reference the NuGet package, which it
+packs and restores first.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all generator::
