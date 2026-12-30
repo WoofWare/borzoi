@@ -544,3 +544,31 @@ fn a_language_version_refusal_names_the_condition_it_rests_on() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A project that has a target of its own is read at the same language version as one that
+/// doesn't. The F# compiler in SDK 10 reads both at F# 10, where `#elif` is an error (FS3350).
+#[test]
+fn a_target_does_not_change_the_language_version() {
+    for target in ["", "<Target Name=\"Mine\" />"] {
+        let root = scratch_dir("sdk-target-langversion");
+        let fsproj = root.join("App.fsproj");
+        std::fs::write(
+            &fsproj,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0\
+                 </TargetFramework></PropertyGroup><ItemGroup><Compile Include=\"A.fs\" />\
+                 </ItemGroup>{target}</Project>"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("A.fs"), "module A\n").unwrap();
+        let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+        let version = workspace.lang_version_for_project(&fsproj);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(
+            version,
+            borzoi_cst::language_version::LanguageVersion::V10_0,
+            "{target:?}"
+        );
+    }
+}

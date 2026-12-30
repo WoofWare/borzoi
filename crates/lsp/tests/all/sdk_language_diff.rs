@@ -28,6 +28,8 @@
 //! plumbing: a project pinned to each installed SDK by `global.json` evaluates
 //! to that SDK's compiler, and the workspace, the `.fsproj` diagnostics and the
 //! fold read its `<LangVersion>` as that compiler does.
+//! [`an_unknown_compiler_is_guessed_to_be_the_sdks_own`] checks the same for a
+//! project that might replace its compiler, where the reading is only a guess.
 //!
 //! Requires the devshell's `$DOTNET_ROOT`.
 
@@ -43,6 +45,7 @@ use borzoi::sdk_language::{
     FEATURE_SWITCHES, LangVersionDoubt, LangVersionReading, LangVersionSelection, ProjectCompiler,
     RefusalKind, SdkLanguageFacts, VERSION_NEUTRAL_SWITCHES,
 };
+use borzoi::uri::UriExt as _;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::SdkVersion;
 use borzoi_spawn::BoundedCommand;
@@ -659,6 +662,143 @@ fn a_project_reads_langversion_with_its_sdks_compiler() {
     assert!(
         graded > 0,
         "no installed SDK has a row to check the plumbing with"
+    );
+}
+
+/// The messages of the FS3350 errors the server reports for the file at `path`,
+/// under `env`.
+fn served_unavailable_features(path: &Path, env: &SdkDiscoveryEnv) -> Vec<String> {
+    let mut state = crate::common::state();
+    state.workspace = crate::common::workspace(env.clone());
+    let params = lsp_types::DocumentDiagnosticParams {
+        text_document: lsp_types::TextDocumentIdentifier {
+            uri: lsp_types::Uri::from_file_path(path).unwrap(),
+        },
+        identifier: None,
+        previous_result_id: None,
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    let (result, _) = borzoi::handlers::diagnostic::handle(&mut state, params);
+    let lsp_types::DocumentDiagnosticReportResult::Report(
+        lsp_types::DocumentDiagnosticReport::Full(report),
+    ) = result
+    else {
+        panic!("a first pull is answered in full: {result:?}");
+    };
+    report
+        .full_document_diagnostic_report
+        .items
+        .into_iter()
+        .map(|d| d.message)
+        .filter(|message| message.contains("is not available in F#"))
+        .collect()
+}
+
+/// A project with a target of its own might run any compiler, so the server
+/// names none. It still reads `<LangVersion>` as the compiler of the project's
+/// SDK does: the error it reports for `#elif` is the one that compiler reports.
+/// What only a known compiler can establish is withheld: a refusal (FS3880,
+/// FS0246), and any floor above the oldest version.
+///
+/// A compiler that has no `#elif` feature (SDK 10.0.1xx's) builds this file at
+/// its default version, so there the project is read as the pinned compiler
+/// reads it, which reports nothing at that version either.
+#[test]
+fn an_unknown_compiler_is_guessed_to_be_the_sdks_own() {
+    const ELIF: &str = "module A\n#if ONE\nlet a = 1\n#elif TWO\nlet a = 2\n#endif\n";
+    let (_, env, _) = environments().remove(0);
+    let mut reported_by_default = 0;
+    let mut refused = 0;
+    let mut without_elif = 0;
+    for compiler in graded_compilers() {
+        for lang in [
+            None,
+            Some("default"),
+            Some("latest"),
+            Some("latestmajor"),
+            Some("7.0"),
+            Some("10.0"),
+            Some("11.0"),
+            Some("preview"),
+            Some("12.0"),
+        ] {
+            let at = format!("SDK {}, LangVersion {lang:?}", compiler.sdk);
+            let dir = tempfile::tempdir().unwrap();
+            let fsproj = pinned_project(dir.path(), &compiler.sdk, lang, ELIF);
+            let text = host_fs::read_to_string(&fsproj)
+                .unwrap()
+                .replace("</Project>", r#"<Target Name="Mine" /></Project>"#);
+            std::fs::write(&fsproj, &text).unwrap();
+            let file = dir.path().join("A.fs");
+
+            let mut workspace = crate::common::workspace(env.clone());
+            assert_eq!(workspace.compiler_sdk_for_project(&fsproj), None, "{at}");
+            assert_eq!(
+                workspace.compiler_floor_for_project(&fsproj),
+                LanguageVersion::MIN,
+                "{at}"
+            );
+            let selection = workspace.lang_version_selection(&fsproj);
+            assert_eq!(selection.refusal, None, "{at}");
+            let project_diagnostics = borzoi::fsproj_diagnostics::diagnostics_for(
+                &text,
+                &fsproj,
+                &env,
+                &workspace.build_properties(),
+            );
+            assert!(
+                project_diagnostics.iter().all(|d| d.code.is_none()),
+                "{at}: {project_diagnostics:#?}"
+            );
+
+            let compile = |lang| {
+                let mut args = lang_arg(lang);
+                args.push("--parseonly".into());
+                args.push(file.as_os_str().to_owned());
+                run(&compiler, &args, false)
+            };
+            if !has_error(&compile(Some("10.0")), "FS3350") {
+                without_elif += 1;
+                assert_eq!(
+                    selection.version,
+                    lang.and_then(LanguageVersion::from_lang_version_text)
+                        .unwrap_or(LanguageVersion::DEFAULT),
+                    "{at}"
+                );
+                if lang.is_none() {
+                    let output = compile(lang);
+                    assert_eq!(errors(&output), Vec::<&str>::new(), "{at}");
+                    let ours = served_unavailable_features(&file, &env);
+                    assert_eq!(ours, Vec::<String>::new(), "{at}");
+                }
+                continue;
+            }
+
+            let output = compile(lang);
+            if has_error(&output, "FS3880") || has_error(&output, "FS0246") {
+                refused += 1;
+                continue;
+            }
+            let theirs: Vec<&str> = errors(&output)
+                .into_iter()
+                .filter_map(|line| Some(line.split_once("error FS3350: ")?.1.trim()))
+                .collect();
+            let ours = served_unavailable_features(&file, &env);
+            assert_eq!(ours, theirs, "{at}:\n{output}");
+            if lang.is_none() && !ours.is_empty() {
+                reported_by_default += 1;
+            }
+        }
+    }
+    assert!(
+        reported_by_default > 0,
+        "no installed graded SDK defaults to a version without `#elif`"
+    );
+    assert!(refused > 0, "no `<LangVersion>` here is refused");
+    assert!(
+        without_elif > 0,
+        "every installed graded SDK's compiler has `#elif`: drop the case for one that lacks it"
     );
 }
 

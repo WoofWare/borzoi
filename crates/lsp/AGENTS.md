@@ -107,8 +107,16 @@ document the evaluation entered outside the SDK's version directory defines a
 compiler selector or runs build code of its own (a target or task), whatever
 its condition (`ParsedProject::foreign_definitions`; the install's workload
 manifests, `ParsedProject::workload_definitions`, are held to the selectors
-alone), and the walk hid nothing (`ParsedProject::hidden_content`). The same
-test derives the selector set from each SDK's own F# files, accounts for
+alone), and the walk hid nothing (`ParsedProject::hidden_content`). Where the
+compiler can't be named, the files still parse at the version the SDK's own
+compiler would read, if that SDK has a row and its compiler knows every version
+the pinned one does: that compiler is much the likeliest. (SDK 10.0.1xx's doesn't:
+it has no `#elif` feature, so it never reports FS3350 for one, and the pinned
+compiler's reading is kept there.)
+It is a guess, so no refusal (FS3880, FS0246) is reported and the floor is the
+oldest version. The accepted cost is that a project which really does use a newer
+compiler may be shown an FS3350 its build doesn't report (#2440).
+`sdk_language_diff` derives the selector set from each SDK's own F# files, accounts for
 every variable the `Fsc` task's assembly names, and checks real MSBuild runs
 the compiler named. Routes the evaluation cannot see stay unmodelled, as the
 rest of the LSP already assumes its own compiler: an SDK-performed import a

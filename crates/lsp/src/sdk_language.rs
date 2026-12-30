@@ -13,8 +13,21 @@
 //! # Limits
 //!
 //! [`SdkLanguageFacts::for_sdk`] covers the SDK feature bands tested against their
-//! own compilers. For an unknown compiler, use the pinned compiler's interpretation
-//! for parsing and withhold diagnostics about versions the build would reject.
+//! own compilers. For any other SDK, use the pinned compiler's interpretation for
+//! parsing.
+//!
+//! If a project might replace its compiler, [`project_compiler`] returns `None`. A
+//! package that adds a target to the build is enough for that, and few such packages
+//! touch the compiler. So we parse at the version the SDK's own compiler would use,
+//! but we treat it as a guess: we don't report that the build would reject the
+//! version, and [`checked_floor`] rules no version out. If the project really does use
+//! a newer compiler, we may report that a feature is unavailable (FS3350) when its
+//! build accepts it.
+//!
+//! We only make that guess if the SDK's compiler knows every version the pinned
+//! compiler does. An older compiler doesn't report FS3350 for a feature it has never
+//! heard of: the one in SDK 10.0.112 skips an `#elif` in a dead branch, and the build
+//! succeeds. For such an SDK, use the pinned compiler's interpretation.
 //!
 //! Project settings can select a different compiler or switch individual features
 //! such as strict indentation. When evaluation reveals one of these possibilities,
@@ -706,50 +719,49 @@ pub struct LangVersionSelection {
 
 impl LangVersionSelection {
     /// Interpret the project's language version using its compiler. If we don't know
-    /// that compiler's rules, use the compiler pinned by Borzoi.
+    /// which compiler that is, guess that it's the one in the project's SDK, and report
+    /// no refusal. If we don't know that compiler's rules, or we're guessing and it's
+    /// too old to know every version (see the module documentation), use the compiler
+    /// pinned by Borzoi.
     pub fn of(parsed: &ParsedProject, compiler: Option<&ProjectCompiler>) -> LangVersionSelection {
         let text = parsed.lang_version.as_deref();
-        let Some((compiler, facts)) =
-            compiler.and_then(|c| SdkLanguageFacts::for_sdk(&c.sdk).map(|f| (c, f)))
-        else {
+        let named = text.and_then(LanguageVersion::from_lang_version_text);
+        let facts = match compiler {
+            Some(compiler) => SdkLanguageFacts::for_sdk(&compiler.sdk),
+            None => parsed
+                .resolved_sdk_root
+                .as_deref()
+                .and_then(entry_sdk_version)
+                .and_then(|sdk| SdkLanguageFacts::for_sdk(&sdk))
+                .filter(|facts| facts.newest >= LanguageVersion::DEFAULT),
+        };
+        let Some(facts) = facts else {
             return LangVersionSelection {
-                version: text
-                    .map_or(Some(LanguageVersion::DEFAULT), |text| {
-                        LanguageVersion::from_lang_version_text(text)
-                    })
-                    .unwrap_or(LanguageVersion::DEFAULT),
+                version: named.unwrap_or(LanguageVersion::DEFAULT),
                 refusal: None,
             };
         };
-        let refusal = |kind| {
-            Some(LangVersionRefusal {
+        let (version, refused) = match facts.reading(text) {
+            LangVersionReading::Checks(version) => (version, None),
+            LangVersionReading::OutOfSupport(version) => (
+                version,
+                Some(RefusalKind::OutOfSupport { floor: facts.floor }),
+            ),
+            LangVersionReading::Unrecognised => (
+                named.unwrap_or(facts.default),
+                Some(RefusalKind::Unrecognised),
+            ),
+        };
+        let refusal = compiler.zip(refused).and_then(|(compiler, kind)| {
+            let lifted =
+                compiler.support_check_skipped && matches!(kind, RefusalKind::OutOfSupport { .. });
+            (!lifted).then(|| LangVersionRefusal {
                 sdk: compiler.sdk.clone(),
                 text: text.unwrap_or_default().to_string(),
                 kind,
             })
-        };
-        match facts.reading(text) {
-            LangVersionReading::Checks(version) => LangVersionSelection {
-                version,
-                refusal: None,
-            },
-            LangVersionReading::OutOfSupport(version) if compiler.support_check_skipped => {
-                LangVersionSelection {
-                    version,
-                    refusal: None,
-                }
-            }
-            LangVersionReading::OutOfSupport(version) => LangVersionSelection {
-                version,
-                refusal: refusal(RefusalKind::OutOfSupport { floor: facts.floor }),
-            },
-            LangVersionReading::Unrecognised => LangVersionSelection {
-                version: text
-                    .and_then(LanguageVersion::from_lang_version_text)
-                    .unwrap_or(facts.default),
-                refusal: refusal(RefusalKind::Unrecognised),
-            },
-        }
+        });
+        LangVersionSelection { version, refusal }
     }
 }
 
@@ -1585,6 +1597,95 @@ mod tests {
                 .map(|r| r.kind),
             Some(RefusalKind::Unrecognised)
         );
+    }
+
+    /// Spellings that cover each arm of [`SdkLanguageFacts::reading`] for every
+    /// row.
+    const SPELLINGS: [Option<&str>; 11] = [
+        None,
+        Some("default"),
+        Some("Latest"),
+        Some("LATESTMAJOR"),
+        Some("preview"),
+        Some("4.6"),
+        Some("7"),
+        Some("10.0"),
+        Some("11.0"),
+        Some("12.0"),
+        Some("bogus"),
+    ];
+
+    /// Where something outside the SDK may choose the compiler, the version is
+    /// the one the SDK's own compiler would read, and nothing is refused.
+    #[test]
+    fn an_unknown_compiler_is_guessed_from_the_sdks_row() {
+        for version in ["10.0.400", "10.0.401"] {
+            let known = ProjectCompiler {
+                sdk: sdk(version),
+                support_check_skipped: false,
+            };
+            let mut with_target = on_sdk(version);
+            with_target
+                .foreign_definitions
+                .targets
+                .entry("mine".to_string())
+                .or_default()
+                .insert("/w/App.fsproj".into());
+            let mut with_hidden_content = on_sdk(version);
+            with_hidden_content.hidden_content = Some(an_import_not_entered());
+            for mut parsed in [with_target, with_hidden_content] {
+                for spelling in SPELLINGS {
+                    parsed.lang_version = spelling.map(str::to_string);
+                    let compiler = project_compiler(&parsed, &HashMap::new(), &HashMap::new());
+                    assert_eq!(compiler, None);
+                    assert_eq!(
+                        LangVersionSelection::of(&parsed, None),
+                        LangVersionSelection {
+                            version: LangVersionSelection::of(&parsed, Some(&known)).version,
+                            refusal: None,
+                        },
+                        "SDK {version}, {spelling:?}"
+                    );
+                    assert_eq!(checked_floor(&parsed, None), LanguageVersion::MIN);
+                }
+            }
+        }
+    }
+
+    /// With no row to guess from, or a row whose compiler doesn't know F# 11
+    /// (10.0.1xx), the reading is the pinned compiler's.
+    #[test]
+    fn an_unknown_compiler_gets_the_pinned_reading_without_a_usable_row() {
+        let elsewhere = {
+            let mut parsed = on_sdk("10.0.401");
+            parsed.resolved_sdk_root = Some("/home/u/.nuget/packages/my.sdk/10.0.401/Sdk".into());
+            parsed
+        };
+        for mut parsed in [
+            on_sdk("10.0.100"),
+            on_sdk("10.0.112"),
+            on_sdk("9.0.100"),
+            on_sdk("11.0.100"),
+            on_sdk("10.0.100-rc.2.25502.107"),
+            elsewhere,
+            evaluate(""),
+        ] {
+            for spelling in SPELLINGS {
+                parsed.lang_version = spelling.map(str::to_string);
+                assert_eq!(
+                    LangVersionSelection::of(&parsed, None),
+                    LangVersionSelection {
+                        version: spelling
+                            .and_then(LanguageVersion::from_lang_version_text)
+                            .unwrap_or(LanguageVersion::DEFAULT),
+                        refusal: None,
+                    },
+                    "{:?}, {spelling:?}",
+                    parsed.resolved_sdk_root
+                );
+                assert_eq!(checked_floor(&parsed, None), LanguageVersion::MIN);
+            }
+        }
     }
 
     /// The task's own environment reads choose the compiler too.
