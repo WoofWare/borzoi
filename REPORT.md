@@ -1,7 +1,29 @@
 # #2463: `OtherFlags` with a switch that starts with a slash
 
-- **Branch:** `claude/slash-switches-2463`, one commit, `0da4257bd`, on `origin/main` `7ffdad020`.
-- **Status:** pushed, ready for review.
+- **Branch:** `claude/slash-switches-2463`, one commit, `04152bfb8`, on `origin/main` `9c524b022`.
+- **Status:** pushed, ready for Codex's second round. All three findings of the first are fixed.
+
+## Codex's first round
+
+1. **Cost.** If MSBuild may read the flags in two ways, `other_flags` now gives the arguments of both, one after the other, and doesn't merge them. If the two are the same, it gives one. All three readers only ask if any or all of the arguments are what they look for, so it doesn't matter that some come twice. 10,000 references with a backslash take 79 ms in a debug build, both readings included, and the cost grows with the number of flags, not its square.
+2. **The probe for indentation** proved nothing, as Codex said. It now gives the compiler its references and compares each message's severity as well as its code. The file gives FS0058 as an error, with and without our switches. `--strict-indentation-` makes it a warning. If I put that switch on our list, the test fails.
+   - **It also hid something:** SDK 11's compiler doesn't have `--strict-indentation` at all (FS0243). The test says so now, and wants at least one compiler that can be made less strict.
+3. **`boundaries.tsv`** has a row for `fsc_arguments_diff.rs`.
+
+## `--checked`: a wrong answer, but not in ordinary projects
+
+I built four projects, looked at the code that came out, and asked the server about `+`, `*`, `-`, `(+)` and `int`:
+
+| Project | What the build does | What we say |
+|---|---|---|
+| nothing set | no overflow checks | `Operators.(+)`, right |
+| `CheckForOverflowUnderflow=true` | **no overflow checks** | `Operators.(+)`, right |
+| `OtherFlags` with `--checked` or `--checked+` | overflow checks | `Operators.(+)`, `prim-types.fs` line 4595. **Wrong:** it's `Operators.Checked.(+)` |
+
+- **`CheckForOverflowUnderflow` does nothing in F#.** No file of the F# targets in the devshell's SDKs reads it. So only someone who writes the switch into `OtherFlags` is affected.
+- The description and go-to-definition are wrong for every operator and conversion that `Operators.Checked` has. The type that we show is much the same.
+- **Not in this change.** I ran this on this branch. It doesn't touch how names are found, so I expect the same of `main`.
+- **For an issue:** the simplest way out is to decline those names where `OtherFlags` holds `--checked`, which `other_flags` can now tell.
 
 ## Where the answers were lost
 
@@ -36,17 +58,17 @@ About 60 values through real builds and 90 through the option parser. It found t
 2. **`sub\A.fs //d:X`**, where `sub` is a directory. MSBuild takes the value for a path and turns `//` into `/`. We now give the arguments of both readings. A unit test covers this; no real build in the repository does.
 
 **It also looked at each switch on our lists.** None changes the language version or a feature. Two that were there before change something else, and I left them alone. Each is worth an issue:
-- `--checked` opens `Operators.Checked`, so `+` is another function;
-- `--codepage:28591` changes how the source files are decoded.
+- `--checked` opens `Operators.Checked`, so `+` is another function (see above);
+- `--codepage:28591` changes how the source files are decoded. That's #2515.
 
 **Harmless switches that we still refuse** include `--ignorelinedirectives`, `--noconditionalerasure`, `--nodebugdata` and `--alwayscallvirt`. I added two of the likelier ones (`-i`, `--parallelreferenceresolution`).
 
-**Mutations:** eleven, each caught.
+**Mutations:** thirteen, each caught.
 
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy, all unit tests of `borzoi-msbuild` (1,687) and `borzoi` (1,263), and 29 integration tests that concern compiler arguments, symbols and the language version. All passed.
+**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, all unit tests of `borzoi-msbuild` (1,692) and `borzoi` (1,265), the 29 integration tests that concern compiler arguments, symbols and the language version, and the hostile library's tests, which check `boundaries.tsv`. All passed.
 
-**On `0b57798`, the same change before the last rebase:** every test of both crates, the documentation tests and strict docs, all passed. `borzoi-msbuild`'s sweeps passed too, but for `definitions-soak`, which I stopped.
+**On `0b57798`, an earlier version:** every test of both crates, the documentation tests, and `borzoi-msbuild`'s sweeps but for `definitions-soak`, which I stopped.
 
-**Left to CI:** `definitions-soak`, `borzoi`'s sweeps, `project-corpus-gate.sh`, and the full integration suites and strict docs on the rebased commit. Codex not run.
+**Left to CI:** the other integration tests of both crates on this commit, the corpus sweeps, `project-corpus-gate.sh`, and strict docs of `borzoi`.
