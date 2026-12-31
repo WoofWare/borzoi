@@ -80,6 +80,36 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// For each F# assembly whose signature data we read (and each synthetic
+    /// one), the modules it declares and the names it mentions. Used by
+    /// [`Self::a_module_may_take_the_path`].
+    module_owners: Vec<ModuleOwner>,
+    /// We couldn't read some assembly's index or its signature data, so we
+    /// don't know which modules it declares. (Unlike [`Self::unknowable`], an
+    /// assembly-level `AutoOpen` that names nothing we can see doesn't set
+    /// this.)
+    modules_unknowable: bool,
+    /// How many string tables [`Self::a_module_may_take_the_path`] has scanned.
+    #[cfg(test)]
+    scans: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// The answers that [`ExistenceSet::a_module_may_take_the_path`] has given,
+/// keyed by the pair of names it was asked about: a module name and the next
+/// segment's name.
+pub(crate) type ModuleHeadMemo = HashMap<(String, String), bool>;
+
+/// One assembly's modules and names, for
+/// [`ExistenceSet::a_module_may_take_the_path`].
+#[derive(Debug, Clone, Default)]
+struct ModuleOwner {
+    /// Every name that source could use for a module the assembly declares,
+    /// at any depth and any accessibility ([`module_spellings`]).
+    modules: HashSet<String>,
+    /// Every name the assembly mentions: its signature data's string table
+    /// (shared with the index), or, for a synthetic assembly, the names of
+    /// its entities, members and union cases.
+    strings: std::sync::Arc<[String]>,
 }
 
 /// Where one possible extension is declared.
@@ -92,6 +122,59 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+}
+
+/// A synthetic assembly's [`ModuleOwner`], while we add its entities.
+#[derive(Default)]
+struct SyntheticOwner {
+    modules: HashSet<String>,
+    strings: Vec<String>,
+}
+
+impl SyntheticOwner {
+    /// `entity`, and everything under it.
+    fn add_entity(&mut self, entity: &Entity) {
+        if entity.kind == EntityKind::Module {
+            self.modules.extend(module_spellings(&entity.name));
+            if let Some(source) = &entity.source_name {
+                self.modules.extend(module_spellings(source));
+            }
+        }
+        self.strings.push(entity.name.clone());
+        self.strings.extend(entity.source_name.clone());
+        for member in &entity.members {
+            self.strings.push(match member {
+                borzoi_assembly::Member::Method(m) => {
+                    m.source_name.clone().unwrap_or_else(|| m.name.clone())
+                }
+                borzoi_assembly::Member::Field(f) => f.name.clone(),
+                borzoi_assembly::Member::Property(p) => p.name.clone(),
+                borzoi_assembly::Member::Event(e) => e.name.clone(),
+            });
+            if let borzoi_assembly::Member::Method(m) = member {
+                self.strings.push(m.name.clone());
+            }
+        }
+        if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+            self.strings.extend(cases.iter().map(|c| c.name.clone()));
+        }
+        for nested in &entity.nested_types {
+            self.add_entity(nested);
+        }
+    }
+}
+
+/// The names that source could use for a module whose logical or compiled
+/// name is `name`: the name itself, and the name without one `Module`
+/// suffix. (F# adds that suffix for `[<CompilationRepresentation(ModuleSuffix)>]`,
+/// or when a type has the module's name.) We look up a path's segment
+/// exactly as the user wrote it.
+fn module_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(name.to_string()).chain(
+        name.strip_suffix("Module")
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_string),
+    )
 }
 
 /// The accessor spellings an F# property or event compiles to.
@@ -115,13 +198,22 @@ impl ExistenceSet {
     pub(crate) fn add(&mut self, input: &ExistenceInput, roots: &[Entity]) {
         match input {
             ExistenceInput::Read(index) => self.add_index(index),
-            ExistenceInput::Unread => self.unknowable = true,
+            ExistenceInput::Unread => {
+                self.unknowable = true;
+                self.modules_unknowable = true;
+            }
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
+                let mut owner = SyntheticOwner::default();
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
                     self.add_entity(&namespace, &namespace, root);
+                    owner.add_entity(root);
                 }
+                self.module_owners.push(ModuleOwner {
+                    modules: owner.modules,
+                    strings: owner.strings.into(),
+                });
             }
         }
     }
@@ -142,6 +234,54 @@ impl ExistenceSet {
     /// Every assembly-level auto-open path ([`Self::add_auto_open_base`]).
     pub(crate) fn auto_open_bases(&self) -> &[Vec<String>] {
         &self.auto_open_bases
+    }
+
+    /// Whether a referenced F# assembly may declare a **module** that F# would
+    /// use for the dotted path `path` instead of a type of the file (#1996).
+    ///
+    /// In an expression, F# looks for modules of the head's name before
+    /// types of it (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`). We can't always tell which modules are in scope
+    /// (#2223), so we don't check scope at all. The answer is yes if, for any
+    /// segment but the last, some assembly declares a module that source
+    /// could call by that segment as written ([`module_spellings`]), at any
+    /// depth and any accessibility, and the next segment's name occurs in
+    /// that assembly's string table. We match it as part of an entry, because
+    /// an active pattern is one entry (`|Even|Odd|`) and compiled names have
+    /// prefixes. The answer is also yes if we couldn't read some assembly.
+    ///
+    /// `memo` keeps each answer for a pair of names, so we scan a string
+    /// table once per pair in a file, however often the file writes it.
+    pub(crate) fn a_module_may_take_the_path(
+        &self,
+        path: &[&str],
+        memo: &mut ModuleHeadMemo,
+    ) -> bool {
+        if self.modules_unknowable {
+            return true;
+        }
+        path.windows(2).any(|pair| {
+            let (module, next) = (pair[0], pair[1]);
+            if let Some(&answer) = memo.get(&(module.to_string(), next.to_string())) {
+                return answer;
+            }
+            let answer = self.module_owners.iter().any(|owner| {
+                owner.modules.contains(module) && {
+                    #[cfg(test)]
+                    self.scans
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    owner.strings.iter().any(|s| s.contains(next))
+                }
+            });
+            memo.insert((module.to_string(), next.to_string()), answer);
+            answer
+        })
+    }
+
+    /// How many string tables [`Self::a_module_may_take_the_path`] has scanned.
+    #[cfg(test)]
+    pub(crate) fn scans(&self) -> usize {
+        self.scans.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
@@ -190,8 +330,22 @@ impl ExistenceSet {
         }
         match &index.pickle {
             PickleLayer::NotFSharp => {}
-            PickleLayer::Unreadable(_) => self.unknowable = true,
+            PickleLayer::Unreadable(_) => {
+                self.unknowable = true;
+                self.modules_unknowable = true;
+            }
             PickleLayer::Read(rows) => {
+                self.module_owners.push(ModuleOwner {
+                    modules: rows
+                        .iter()
+                        .filter(|row| row.kind == PickledEntityKind::Module)
+                        .flat_map(|row| {
+                            module_spellings(&row.logical_name)
+                                .chain(module_spellings(&row.compiled_name))
+                        })
+                        .collect(),
+                    strings: std::sync::Arc::clone(&index.pickle_strings),
+                });
                 for row in rows {
                     let namespace = canonical_path(&row.namespace);
                     if row.kind == PickledEntityKind::Namespace {
@@ -448,6 +602,7 @@ mod tests {
                 nested,
             ]),
             extensions: Vec::new(),
+            pickle_strings: Default::default(),
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);

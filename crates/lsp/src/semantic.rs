@@ -10255,6 +10255,7 @@ mod tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                pickle_strings: Default::default(),
             })
         }
         fn assembly_refs(&self) -> Vec<AssemblyIdentity> {

@@ -528,6 +528,7 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
             names: strings(&["f"]),
             instance: Some(false),
         }],
+        pickle_strings: Default::default(),
     };
     let fcs = [crate::common::assembly_entities::FcsExtensionMember {
         namespace: strings(&["N", "a.b"]),
@@ -554,6 +555,7 @@ fn a_marked_assembly_cannot_skip_its_pickle_comparison() {
         il: vec![],
         pickle: PickleLayer::NotFSharp,
         extensions: vec![],
+        pickle_strings: Default::default(),
     };
     assert_eq!(pickle_ours(&index, false), Ok(None));
     assert!(pickle_ours(&index, true).is_err());

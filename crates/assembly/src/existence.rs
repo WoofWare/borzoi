@@ -39,6 +39,13 @@ pub struct ExistenceIndex {
     /// Possible extension members from both sources. If [`Self::pickle`] is
     /// [`PickleLayer::Unreadable`], this list covers only .NET metadata.
     pub extensions: Vec<ExtensionRow>,
+    /// The string table of the host's F# signature data. F# writes there the
+    /// name of every value, member, type and union case that the assembly
+    /// declares. Empty unless the pickle is [`PickleLayer::Read`]. It isn't a
+    /// row of the index, and no oracle checks it: we only ask whether a name
+    /// occurs in it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pickle_strings: std::sync::Arc<[String]>,
 }
 
 /// Which layer of the index a row comes from.

@@ -1,5 +1,6 @@
 //! Resolution of dotted paths into referenced assemblies.
 
+use super::id_text;
 use crate::FcsRange as _;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
@@ -194,6 +195,21 @@ impl<'a> Resolver<'a> {
             }),
             owns_path: false,
         }
+    }
+
+    /// Whether a referenced assembly may declare a **module** that F# would
+    /// use for this path instead of a type of the file (#1996). In an
+    /// expression, F# looks for modules of the head's name before types.
+    /// We answer from the existence index alone
+    /// ([`ExistenceSet::a_module_may_take_the_path`](crate::assembly_env::existence::ExistenceSet)),
+    /// without checking scope. (A reference that we didn't read at all is
+    /// handled by the incomplete-assembly rules instead.)
+    pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
+        let written: Vec<_> = segments.iter().map(id_text).collect();
+        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
+        self.assemblies
+            .existence()
+            .a_module_may_take_the_path(&written, &mut self.module_head_memo.borrow_mut())
     }
 
     /// The one owner a reading may commit, or `None` when the owners are
