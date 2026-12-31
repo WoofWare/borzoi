@@ -1,0 +1,328 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all prefix_op_after_close_grid::
+$"a" space-after .! (x)	we-accept
+$"a" space-after .! 1	we-accept
+$"a" space-after .! x	we-accept
+$"a" space-before .! (x)	we-accept
+$"a" space-before .! 1	we-accept
+$"a" space-before .! x	we-accept
+$"a" spaced .! (x)	we-accept
+$"a" spaced .! 1	we-accept
+$"a" spaced .! x	we-accept
+$"a" tight .! (x)	we-accept
+$"a" tight .! 1	we-accept
+$"a" tight .! x	we-accept
+$"{p}" space-after .! (x)	we-accept
+$"{p}" space-after .! 1	we-accept
+$"{p}" space-after .! x	we-accept
+$"{p}" space-before .! (x)	we-accept
+$"{p}" space-before .! 1	we-accept
+$"{p}" space-before .! x	we-accept
+$"{p}" spaced .! (x)	we-accept
+$"{p}" spaced .! 1	we-accept
+$"{p}" spaced .! x	we-accept
+$"{p}" tight .! (x)	we-accept
+$"{p}" tight .! 1	we-accept
+$"{p}" tight .! x	we-accept
+(p) space-after .! (x)	we-accept
+(p) space-after .! 1	we-accept
+(p) space-after .! x	we-accept
+(p) space-before .! (x)	we-accept
+(p) space-before .! 1	we-accept
+(p) space-before .! x	we-accept
+(p) spaced .! (x)	we-accept
+(p) spaced .! 1	we-accept
+(p) spaced .! x	we-accept
+(p) tight .! (x)	we-accept
+(p) tight .! 1	we-accept
+(p) tight .! x	we-accept
+1.0<m> space-after .! (x)	tree
+1.0<m> space-after .! 1	tree
+1.0<m> space-after .! x	tree
+1.0<m> space-after : (x)	we-reject
+1.0<m> space-after : 1	we-reject
+1.0<m> space-after : x	we-reject
+1.0<m> space-after :> (x)	tree
+1.0<m> space-after :> 1	tree
+1.0<m> space-after :> x	tree
+1.0<m> space-after :? (x)	tree
+1.0<m> space-after :? 1	tree
+1.0<m> space-after :? x	tree
+1.0<m> space-after :?> (x)	tree
+1.0<m> space-after :?> 1	tree
+1.0<m> space-after :?> x	tree
+1.0<m> space-after > (x)	we-reject
+1.0<m> space-after > 1	we-reject
+1.0<m> space-after > x	we-reject
+1.0<m> space-before .! (x)	we-accept
+1.0<m> space-before .! 1	we-accept
+1.0<m> space-before .! x	we-accept
+1.0<m> spaced .! (x)	we-accept
+1.0<m> spaced .! 1	we-accept
+1.0<m> spaced .! x	we-accept
+1.0<m> tight .! (x)	tree
+1.0<m> tight .! 1	tree
+1.0<m> tight .! x	tree
+1.0<m> tight : 1	we-reject
+1.0<m> tight : x	we-reject
+1.0<m> tight :> (x)	tree
+1.0<m> tight :> 1	tree
+1.0<m> tight :> x	tree
+1.0<m> tight :? (x)	tree
+1.0<m> tight :? 1	tree
+1.0<m> tight :? x	tree
+1.0<m> tight :?> (x)	tree
+1.0<m> tight :?> 1	tree
+1.0<m> tight :?> x	tree
+1.0<m> tight > 1	we-reject
+1.0<m> tight > x	we-reject
+f<int> space-after .! (x)	tree
+f<int> space-after .! 1	tree
+f<int> space-after .! x	tree
+f<int> space-after : (x)	we-reject
+f<int> space-after : 1	we-reject
+f<int> space-after : x	we-reject
+f<int> space-after :> (x)	tree
+f<int> space-after :> 1	tree
+f<int> space-after :> x	tree
+f<int> space-after :? (x)	tree
+f<int> space-after :? 1	tree
+f<int> space-after :? x	tree
+f<int> space-after :?> (x)	tree
+f<int> space-after :?> 1	tree
+f<int> space-after :?> x	tree
+f<int> space-after > (x)	we-reject
+f<int> space-after > 1	we-reject
+f<int> space-after > x	we-reject
+f<int> space-before .! (x)	we-accept
+f<int> space-before .! 1	we-accept
+f<int> space-before .! x	we-accept
+f<int> spaced .! (x)	we-accept
+f<int> spaced .! 1	we-accept
+f<int> spaced .! x	we-accept
+f<int> tight .! (x)	tree
+f<int> tight .! 1	tree
+f<int> tight .! x	tree
+f<int> tight : 1	we-reject
+f<int> tight : x	we-reject
+f<int> tight :> (x)	tree
+f<int> tight :> 1	tree
+f<int> tight :> x	tree
+f<int> tight :? (x)	tree
+f<int> tight :? 1	tree
+f<int> tight :? x	tree
+f<int> tight :?> (x)	tree
+f<int> tight :?> 1	tree
+f<int> tight :?> x	tree
+f<int> tight > 1	we-reject
+f<int> tight > x	we-reject
+p space-after ! (x)	we-accept
+p space-after ! 1	we-accept
+p space-after ! x	we-accept
+p space-after != (x)	we-accept
+p space-after != 1	we-accept
+p space-after != x	we-accept
+p space-after .! (x)	we-accept
+p space-after .! 1	we-accept
+p space-after .! x	we-accept
+p space-before .! (x)	we-accept
+p space-before .! 1	we-accept
+p space-before .! x	we-accept
+p spaced .! (x)	we-accept
+p spaced .! 1	we-accept
+p spaced .! x	we-accept
+p tight ! (x)	we-accept
+p tight ! 1	we-accept
+p tight ! x	we-accept
+p tight != (x)	we-accept
+p tight != 1	we-accept
+p tight != x	we-accept
+p tight .! (x)	we-accept
+p tight .! 1	we-accept
+p tight .! x	we-accept
+repaired '\999' space-after % (x)	we-accept
+repaired '\999' space-after % 1	we-accept
+repaired '\999' space-after % x	we-accept
+repaired '\999' space-after %% (x)	we-accept
+repaired '\999' space-after %% 1	we-accept
+repaired '\999' space-after %% x	we-accept
+repaired '\999' space-after && (x)	we-accept
+repaired '\999' space-after && 1	we-accept
+repaired '\999' space-after && x	we-accept
+repaired '\999' space-after + (x)	we-accept
+repaired '\999' space-after + 1	we-accept
+repaired '\999' space-after + x	we-accept
+repaired '\999' space-after +. (x)	we-accept
+repaired '\999' space-after +. 1	we-accept
+repaired '\999' space-after +. x	we-accept
+repaired '\999' space-after - (x)	we-accept
+repaired '\999' space-after - 1	we-accept
+repaired '\999' space-after - x	we-accept
+repaired '\999' space-after -. (x)	we-accept
+repaired '\999' space-after -. 1	we-accept
+repaired '\999' space-after -. x	we-accept
+repaired '\999' space-before % (x)	we-accept
+repaired '\999' space-before % 1	we-accept
+repaired '\999' space-before % x	we-accept
+repaired '\999' space-before %% (x)	we-accept
+repaired '\999' space-before %% 1	we-accept
+repaired '\999' space-before %% x	we-accept
+repaired '\999' space-before & (x)	we-accept
+repaired '\999' space-before & 1	we-accept
+repaired '\999' space-before & x	we-accept
+repaired '\999' space-before && (x)	we-accept
+repaired '\999' space-before && 1	we-accept
+repaired '\999' space-before && x	we-accept
+repaired '\999' space-before + (x)	we-accept
+repaired '\999' space-before + 1	we-accept
+repaired '\999' space-before + x	we-accept
+repaired '\999' space-before +. (x)	we-accept
+repaired '\999' space-before +. 1	we-accept
+repaired '\999' space-before +. x	we-accept
+repaired '\999' space-before - (x)	we-accept
+repaired '\999' space-before - 1	we-accept
+repaired '\999' space-before - x	we-accept
+repaired '\999' space-before -. (x)	we-accept
+repaired '\999' space-before -. 1	we-accept
+repaired '\999' space-before -. x	we-accept
+repaired '\999' spaced % (x)	we-accept
+repaired '\999' spaced % 1	we-accept
+repaired '\999' spaced % x	we-accept
+repaired '\999' spaced %% (x)	we-accept
+repaired '\999' spaced %% 1	we-accept
+repaired '\999' spaced %% x	we-accept
+repaired '\999' spaced && (x)	we-accept
+repaired '\999' spaced && 1	we-accept
+repaired '\999' spaced && x	we-accept
+repaired '\999' spaced + (x)	we-accept
+repaired '\999' spaced + 1	we-accept
+repaired '\999' spaced + x	we-accept
+repaired '\999' spaced +. (x)	we-accept
+repaired '\999' spaced +. 1	we-accept
+repaired '\999' spaced +. x	we-accept
+repaired '\999' spaced - (x)	we-accept
+repaired '\999' spaced - 1	we-accept
+repaired '\999' spaced - x	we-accept
+repaired '\999' spaced -. (x)	we-accept
+repaired '\999' spaced -. 1	we-accept
+repaired '\999' spaced -. x	we-accept
+repaired '\999' tight % (x)	we-accept
+repaired '\999' tight % 1	we-accept
+repaired '\999' tight % x	we-accept
+repaired '\999' tight %% (x)	we-accept
+repaired '\999' tight %% 1	we-accept
+repaired '\999' tight %% x	we-accept
+repaired '\999' tight && (x)	we-accept
+repaired '\999' tight && 1	we-accept
+repaired '\999' tight && x	we-accept
+repaired '\999' tight + (x)	we-accept
+repaired '\999' tight + 1	we-accept
+repaired '\999' tight + x	we-accept
+repaired '\999' tight +. (x)	we-accept
+repaired '\999' tight +. 1	we-accept
+repaired '\999' tight +. x	we-accept
+repaired '\999' tight - (x)	we-accept
+repaired '\999' tight - 1	we-accept
+repaired '\999' tight - x	we-accept
+repaired '\999' tight -. (x)	we-accept
+repaired '\999' tight -. 1	we-accept
+repaired '\999' tight -. x	we-accept
+repaired ` tight % (x)	prefix
+repaired ` tight % 1	prefix
+repaired ` tight % x	prefix
+repaired ` tight %% (x)	prefix
+repaired ` tight %% 1	prefix
+repaired ` tight %% x	prefix
+repaired ` tight & (x)	prefix
+repaired ` tight & 1	prefix
+repaired ` tight & x	prefix
+repaired ` tight && (x)	prefix
+repaired ` tight && 1	prefix
+repaired ` tight && x	prefix
+repaired ` tight + (x)	prefix
+repaired ` tight + 1	prefix
+repaired ` tight + x	prefix
+repaired ` tight +. (x)	prefix
+repaired ` tight +. 1	prefix
+repaired ` tight +. x	prefix
+repaired ` tight - (x)	prefix
+repaired ` tight - 1	prefix
+repaired ` tight - x	prefix
+repaired ` tight -. (x)	prefix
+repaired ` tight -. 1	prefix
+repaired ` tight -. x	prefix
+repaired x! space-after % (x)	we-accept
+repaired x! space-after % 1	we-accept
+repaired x! space-after % x	we-accept
+repaired x! space-after %% (x)	we-accept
+repaired x! space-after %% 1	we-accept
+repaired x! space-after %% x	we-accept
+repaired x! space-after & (x)	we-accept
+repaired x! space-after & 1	we-accept
+repaired x! space-after & x	we-accept
+repaired x! space-after && (x)	we-accept
+repaired x! space-after && 1	we-accept
+repaired x! space-after && x	we-accept
+repaired x! space-after + (x)	we-accept
+repaired x! space-after + 1	we-accept
+repaired x! space-after + x	we-accept
+repaired x! space-after +. (x)	we-accept
+repaired x! space-after +. 1	we-accept
+repaired x! space-after +. x	we-accept
+repaired x! space-after - (x)	we-accept
+repaired x! space-after - 1	we-accept
+repaired x! space-after - x	we-accept
+repaired x! space-after -. (x)	we-accept
+repaired x! space-after -. 1	we-accept
+repaired x! space-after -. x	we-accept
+repaired x! space-before + 1	we-accept
+repaired x! space-before - 1	we-accept
+repaired x! tight % (x)	we-accept
+repaired x! tight % 1	we-accept
+repaired x! tight % x	we-accept
+repaired x! tight %% (x)	we-accept
+repaired x! tight %% 1	we-accept
+repaired x! tight %% x	we-accept
+repaired x! tight & (x)	we-accept
+repaired x! tight & 1	we-accept
+repaired x! tight & x	we-accept
+repaired x! tight && (x)	we-accept
+repaired x! tight && 1	we-accept
+repaired x! tight && x	we-accept
+repaired x! tight + (x)	we-accept
+repaired x! tight + 1	we-accept
+repaired x! tight + x	we-accept
+repaired x! tight +. (x)	we-accept
+repaired x! tight +. 1	we-accept
+repaired x! tight +. x	we-accept
+repaired x! tight - (x)	we-accept
+repaired x! tight - 1	we-accept
+repaired x! tight - x	we-accept
+repaired x! tight -. (x)	we-accept
+repaired x! tight -. 1	we-accept
+repaired x! tight -. x	we-accept
+repaired x# tight % (x)	prefix
+repaired x# tight % 1	prefix
+repaired x# tight % x	prefix
+repaired x# tight %% (x)	prefix
+repaired x# tight %% 1	prefix
+repaired x# tight %% x	prefix
+repaired x# tight & (x)	prefix
+repaired x# tight & 1	prefix
+repaired x# tight & x	prefix
+repaired x# tight && (x)	prefix
+repaired x# tight && 1	prefix
+repaired x# tight && x	prefix
+repaired x# tight + (x)	prefix
+repaired x# tight + 1	prefix
+repaired x# tight + x	prefix
+repaired x# tight +. (x)	prefix
+repaired x# tight +. 1	prefix
+repaired x# tight +. x	prefix
+repaired x# tight - (x)	prefix
+repaired x# tight - 1	prefix
+repaired x# tight - x	prefix
+repaired x# tight -. (x)	prefix
+repaired x# tight -. 1	prefix
+repaired x# tight -. x	prefix

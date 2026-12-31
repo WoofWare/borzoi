@@ -24,24 +24,14 @@
 //!
 //! # When it folds
 //!
-//! FCS's guard is `nextTokenIsAdjacent && not (prevWasAtomicEnd &&
-//! lastTokenPos == startOfThisToken)`:
-//! - **adjacent-right** — the literal begins exactly where the op ends (no
-//!   intervening trivia). Checked by byte span against the next filtered
-//!   token. So `-1` folds but spaced `- 1` does not.
-//! - **non-adjacent-left** — the op is *not* glued to the right edge of a
-//!   preceding atomic-expression-end token. Computed against the **raw**
-//!   stream, because a LexFilter-swallowed `)`/`}` is gone from the filtered
-//!   stream (so `(x)-1` would otherwise look non-adjacent-left and wrongly
-//!   fold). So `f-1`/`x-1` stay infix, but `f -1`, `1 +2`, `(-1)`,
-//!   `return -1` fold.
+//! When FCS reads the sign as a prefix operator (`ADJACENT_PREFIX_OP`): it
+//! touches the token after it, and it doesn't follow the end of an atomic
+//! expression that it touches too. The lex filter decides that, as FCS's
+//! does, and records it ([`crate::lexfilter::FilterRun::adjacent_prefix_ops`]),
+//! so this pass reads its answer. So `f-1`/`x-1` stay infix, but `f -1`,
+//! `1 +2`, `(-1)`, `return -1` and `f<int>-1` fold.
 
 use super::*;
-use crate::lexer::Span;
-// FCS's `isAtomicExprEndToken` lives in the lex-filter (its FCS home,
-// `LexFilter.fs:394`); the offside `ADJACENT_PREFIX_OP` rule and this sign-fold
-// pass share the one definition.
-use crate::lexfilter::is_atomic_expr_end;
 
 /// Whether a sign folds into filtered token `i`: FCS's fold set. Unsigned
 /// suffixed ints (suffix contains `u`/`U`) and every non-numeric kind do not
@@ -72,32 +62,11 @@ fn folds_into(filtered: &FilteredTokens<'_>, i: usize) -> bool {
     }
 }
 
-/// FCS's `prevWasAtomicEnd && lastTokenPos == startOfThisToken`: `true` when
-/// the token immediately to the left of the op (in the **raw** stream, which
-/// still carries any LexFilter-swallowed `)`/`}`) is an atomic-expr-end token
-/// glued to the op's start. When `true`, the op is infix and must *not* fold.
-fn glued_to_atomic_end(raw_tokens: &RawTokens<'_>, op_span: &Span) -> bool {
-    // `raw_tokens` is position-sorted and non-overlapping, so binary-search to
-    // the first token ending *after* the op rather than scanning from the end —
-    // keeping the whole fold pass ~linear even in files dense with signed
-    // literals (`[| -1; -2; … |]`). The predecessors are then the short
-    // trailing trivia run before `pp`, walked backward to the first
-    // significant token.
-    let pp = raw_tokens.count_ending_by(op_span.start);
-    let prev = raw_tokens.items(..pp).rev().find_map(|(res, s)| match res {
-        Ok(tt) => raw_significant(tt).map(|t| (t, s.end)),
-        Err(_) => None,
-    });
-    match prev {
-        Some((tok, end)) => end == op_span.start && is_atomic_expr_end(&tok),
-        None => false,
-    }
-}
-
 /// Whether the op at filtered index `i` folds with the literal at `i + 1`.
 /// The merged token is the literal's kind spanning both, whose text is the
-/// sign and the digits.
-fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize) -> bool {
+/// sign and the digits. `adjacent_prefix_ops` is
+/// [`crate::lexfilter::FilterRun::adjacent_prefix_ops`].
+fn folds_at(adjacent_prefix_ops: &[u32], filtered: &FilteredTokens<'_>, i: usize) -> bool {
     if i + 1 >= filtered.len() {
         return false;
     }
@@ -117,8 +86,8 @@ fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize)
     if !folds_into(filtered, i + 1) {
         return false;
     }
-    // Non-adjacent-left, against the raw stream.
-    !glued_to_atomic_end(raw_tokens, &op_span)
+    u32::try_from(op_span.start)
+        .is_ok_and(|start| adjacent_prefix_ops.binary_search(&start).is_ok())
 }
 
 /// Fold every adjacent `±literal` pair in `filtered` into a single signed
@@ -131,7 +100,7 @@ fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize)
 /// prefix/infix/`ADJACENT_PREFIX_OP` handling. Returns the merged tokens' spans, in
 /// source order.
 pub(super) fn fold_adjacent_signs(
-    raw_tokens: &RawTokens<'_>,
+    adjacent_prefix_ops: &[u32],
     filtered: &mut FilteredTokens<'_>,
 ) -> Vec<Range<usize>> {
     // In-place left-compaction: a fold merges two tokens into one, so the
@@ -142,7 +111,7 @@ pub(super) fn fold_adjacent_signs(
     let mut write = 0;
     let mut merged_spans = Vec::new();
     while read < filtered.len() {
-        if folds_at(raw_tokens, filtered, read) {
+        if folds_at(adjacent_prefix_ops, filtered, read) {
             let merged = filtered.span(read).start..filtered.span(read + 1).end;
             filtered.set(write, filtered.kind(read + 1), merged.clone());
             merged_spans.push(merged);

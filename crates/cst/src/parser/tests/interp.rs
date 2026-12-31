@@ -82,6 +82,30 @@ fn byte_interp_with_fill_emits_error() {
     assert_lossless(source, &parse);
 }
 
+/// `$"abc"B+g()` and `$"""abc"""B+g()`: the byte array that FCS repairs the
+/// string into ends an atomic expression, so the `+` glued to it is an
+/// addition, not a prefix on `g()`. FCS reports FS3377 and nothing else.
+/// (`prefix_op_after_close_grid` holds every form to FCS's reading of the
+/// operator.)
+#[test]
+fn plus_after_byte_interp_is_an_addition() {
+    for source in ["$\"abc\"B+g()\n", "$\"\"\"abc\"\"\"B+g()\n"] {
+        let parse = parse(source);
+        let messages: Vec<&str> = parse.errors.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["a byte string may not be interpolated"],
+            "on {source:?}"
+        );
+        let tree = debug_tree(&parse.root);
+        assert!(
+            tree.contains("INFIX_APP_EXPR@0.."),
+            "expected an addition in {source:?}:\n{tree}"
+        );
+        assert_lossless(source, &parse);
+    }
+}
+
 /// `let $"abc"B = 1` — bare byte-interp in *pattern* position. FCS
 /// downgrades the token to `BYTEARRAY` at the lexer and parses it
 /// through the shared `constant` production, yielding
