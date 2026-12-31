@@ -299,12 +299,11 @@ type T with
 }
 
 #[test]
-fn optional_extension_member_body_is_left_unwalked() {
+fn optional_extension_member_body_binds_what_is_around_it() {
     // The shape of WoofWare.Incremental's `InternalObserverInvariant.fs`: an
     // optional extension of a generic type, in an `[<AutoOpen>]` module, whose
-    // static member calls a module function of the same module. It is outside
-    // the subset whose scope is proven (a generic target, declared in another
-    // container), so its bodies are opaque regions that record nothing.
+    // static member calls a module function of the same module. Its members see
+    // nothing of the type, which another container declares.
     let src = "\
 namespace N
 
@@ -320,23 +319,50 @@ module internal ObsInvariant =
         member this.Self (u : int) : int = (if check this then u else u)
 ";
     let rf = resolve(src);
-    for (context, ident) in [
-        ("(check t)", "check"),
-        ("(check t)", "t"),
-        ("check this", "this"),
-        ("then u else", "u"),
+    let check = ident_at(src, "private check", "check");
+    for (context, ident, binder) in [
+        ("(check t)", "check", check),
+        ("(check t)", "t", ident_at(src, "(t : 'a Obs)", "t")),
+        ("check this", "check", check),
+        ("check this", "this", ident_at(src, "this.Self", "this")),
+        ("then u else", "u", ident_at(src, "(u : int)", "u")),
     ] {
-        let at = ident_at(src, context, ident);
-        assert_eq!(
-            rf.resolution_at(at),
-            None,
-            "`{ident}` in `{context}` was resolved"
-        );
-        assert!(
-            rf.in_opaque_region(at),
-            "`{ident}` in `{context}` is outside every opaque region"
-        );
+        assert_binds(&rf, ident_at(src, context, ident), binder, context);
     }
+}
+
+/// Where the parser had to guess, the extension's module may declare the type
+/// after all, with a case of the name.
+#[test]
+fn an_extensions_members_are_left_alone_in_a_file_that_does_not_parse() {
+    let answered = |broken: &str| {
+        let src = format!(
+            "\
+module M
+module Earlier =
+    type T() = class end
+let value = 1
+module Later =
+    open Earlier
+{broken}
+    type T with
+        member this.Get () : int = value
+"
+        );
+        let parsed = parse(&src);
+        assert_eq!(parsed.errors.is_empty(), broken.is_empty());
+        let recovery = SyntaxRecovery::of(&parsed);
+        let rf = resolve_file(
+            &ImplFile::cast(parsed.root).expect("impl file"),
+            &ProjectItems::default(),
+            &AssemblyEnv::default(),
+            &recovery,
+        );
+        rf.resolution_at(ident_at(&src, "int = value", "value"))
+            .is_some()
+    };
+    assert!(answered(""));
+    assert!(!answered("    let ) = 2"));
 }
 
 // --- static contexts do not see the instance scope (D5 soundness) ---

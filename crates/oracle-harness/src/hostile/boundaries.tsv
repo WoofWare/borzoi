@@ -533,6 +533,7 @@ crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of b
 crates/sema/tests/all/tier_order_diff.rs	pending	3
 crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
+crates/sema/tests/all/type_extension_body_grid.rs	not-applicable	a closed table of extended types (a library's, an earlier file's, another module's and the same module's, of each kind, generic or not) crossed with the kinds of member an extension can declare, every name in the members held to FCS; which names the extended type brings in is the dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/type_name_env_grid.rs	pending	3
 crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
 crates/sema/tests/all/types_census.rs	pending	3
