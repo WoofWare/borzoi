@@ -252,12 +252,18 @@ struct EntityLine<'a> {
     extension: bool,
 }
 
-/// The decoded rows name exactly the entities FCS's view lists, and exactly the
-/// extension members among the values that FCS reads.
+/// The decoded rows name exactly the entities FCS's view lists, with every name that F#
+/// finds in one, and exactly the extension members among the values that FCS reads.
 fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
     if let Some(why) = entity_disagreement(&rows.entities, &found.entities) {
         panic!("{name}: the decoded signature is not FCS's view of it {why}");
     }
+    let names = crate::assembly_entities_diff::compare_names(&rows.entities, &found.entities);
+    assert!(
+        names.failures.is_empty(),
+        "{name}: the decoded signature lacks names that F# finds\n{}",
+        names.failures.join("\n")
+    );
     let failures = crate::assembly_entities_diff::pickle_extension_failures(
         &rows.extensions,
         &found.extension_members,
@@ -377,6 +383,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         public: true,
         auto_open: false,
         extension: false,
+        union_cases: Vec::new(),
+        members: Vec::new(),
     };
     let theirs = FcsEntity {
         namespace,
@@ -387,6 +395,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         access: FcsAccess::Public,
         auto_open: false,
         extension: false,
+        union_cases: Vec::new(),
+        members: Vec::new(),
     };
     (ours, theirs)
 }

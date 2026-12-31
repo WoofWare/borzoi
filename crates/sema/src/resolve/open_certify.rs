@@ -182,6 +182,7 @@ mod tests {
             il: rows,
             pickle: PickleLayer::NotFSharp,
             extensions: Vec::new(),
+            may_have_unlisted_types: false,
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);

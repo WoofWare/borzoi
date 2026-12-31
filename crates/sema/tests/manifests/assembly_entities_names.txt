@@ -1,0 +1,16 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all the_existence_index_is_what_both_readers_report
+FSharp.Compiler.Service.dll	F# finds 26706 names; 1133 more here; 6 may be hidden only here
+FSharp.Core.dll	F# finds 2496 names; 67 more here; 0 may be hidden only here
+SemaActivePatternFixture.dll	F# finds 10 names; 0 more here; 0 may be hidden only here
+SemaAttributeAliasFixture.dll	F# finds 0 names; 0 more here; 0 may be hidden only here
+SemaAutoOpenFixture.dll	F# finds 256 names; 35 more here; 0 may be hidden only here
+SemaExistenceFixture.dll	F# finds 114 names; 32 more here; 3 may be hidden only here
+SemaExtUniverseFixture.dll	F# finds 9 names; 0 more here; 0 may be hidden only here
+SemaFSharpAbbrevFixture.dll	F# finds 208 names; 57 more here; 0 may be hidden only here
+SemaMeasureFixture.dll	F# finds 957 names; 191 more here; 0 may be hidden only here
+SemaModuleValueFixture.dll	F# finds 278 names; 48 more here; 0 may be hidden only here
+SemaRqaUnionFixture.dll	F# finds 37 names; 10 more here; 0 may be hidden only here
+SemaTypeProviderFixture.dll	F# finds 1 names; 0 more here; 0 may be hidden only here
+SemaUnionCaseAutoOpenFixture.dll	F# finds 47 names; 13 more here; 0 may be hidden only here
