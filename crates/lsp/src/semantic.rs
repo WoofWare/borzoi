@@ -808,6 +808,15 @@ impl SemanticState {
         }
     }
 
+    /// Permission to run a C# project's own build targets and compiler
+    /// (`crate::csharp_compiler`): there only while C# project references are
+    /// turned on ([`Self::set_csharp_project_references_enabled`]), which the
+    /// server never does.
+    pub fn csharp_compiler_permit(&self) -> Option<crate::csharp_compiler::Permit> {
+        self.csharp_project_references_enabled
+            .then(crate::csharp_compiler::Permit::new)
+    }
+
     /// Something an open buffer's semantic tokens may read changed: a source
     /// buffer was opened, edited or closed, or a watch event reported a
     /// source or a project file changed. The caches need nothing (each
