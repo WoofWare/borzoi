@@ -1055,8 +1055,7 @@ impl<'src> Parser<'src> {
         // whether the group parsed cleanly, decide whether the declaration
         // takes it (`close_module_let_block`).
         self.last_binding_owns_close = false;
-        let errors_before = self.errors.len();
-        let in_place_before = self.in_place_recoveries;
+        let errors_before = self.error_mark();
         self.parse_let_head_and_bindings();
         let owns_block = self.last_binding_owns_close;
         // A closer the lex filter's outer wrapper swallowed (a stray `)` or
@@ -1072,8 +1071,7 @@ impl<'src> Parser<'src> {
                         && !self.filtered_stream_carries(span.start)
                 });
         // Errors for constructs recovered in place leave the binding clean.
-        let clean = self.errors.len() - errors_before == self.in_place_recoveries - in_place_before
-            && !swallowed_pending;
+        let clean = !self.errors_added_since(errors_before) && !swallowed_pending;
         // Classify from the binding terminator — the first filtered token past
         // the final binding's RHS-close `Virtual::BlockEnd` run (the cursor sits
         // at that `BlockEnd`; a recovered RHS leaves it elsewhere → `None` → a
@@ -1403,7 +1401,7 @@ impl<'src> Parser<'src> {
         // Head keyword, optional `rec`, first binding, and any `and`-chain (with
         // FCS error 576 for a non-recursive chain). Shared with the module-level
         // `parse_let_decl_at` / `parse_module_let`.
-        let errors_before = self.errors.len();
+        let errors_before = self.error_mark();
         self.parse_let_head_and_bindings();
 
         // Close the final binding (RHS `BlockEnd` + optional `in` + `DeclEnd`),
@@ -1424,7 +1422,7 @@ impl<'src> Parser<'src> {
         // sees the token past it.
         let terminated = self.close_binder_binding();
         let closed = self.at_swallowed_seq_closer();
-        let bindings_parsed = self.errors.len() == errors_before;
+        let bindings_parsed = !self.errors_added_since(errors_before);
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -2804,7 +2802,7 @@ impl<'src> Parser<'src> {
         // statement, so the CE arm gathers any further statements from here.
         let body_cp = self.builder.checkpoint();
         let body_pos = self.filtered.pos();
-        let errors_before = self.errors.len();
+        let errors_before = self.error_mark();
         // Parse the source candidate at exactly `appExpr` level — FCS's
         // `recdExprCore: appExpr WITH …` only admits an `appExpr` source, so the
         // record-vs-CE decision turns on whether a `with` sits *directly* after
@@ -2867,7 +2865,7 @@ impl<'src> Parser<'src> {
             // (`seq { f x = let y }`); this adds nothing there. The brace
             // parses as it would without the error, so the error is an
             // in-place one and leaves the enclosing binding clean.
-            if self.errors.len() == errors_before
+            if !self.errors_added_since(errors_before)
                 && let Some(span) = field_binding_equals
             {
                 self.push_in_place_recovery_error(ParseError {
@@ -4583,6 +4581,18 @@ impl<'src> Parser<'src> {
                 }
             }
         } else {
+            // FCS's `operatorName: PREFIX_OP` reports FS1208 over a name that
+            // `IsValidPrefixOperatorDefinitionName` refuses (`(~++)`).
+            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+                && is_prefix_op_text(text)
+                && !is_valid_prefix_operator_definition_name(text)
+            {
+                let span = span.clone();
+                self.push_in_place_recovery_error(ParseError {
+                    message: "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.".to_string(),
+                    span,
+                });
+            }
             self.bump_into(SyntaxKind::IDENT_TOK);
         }
         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);

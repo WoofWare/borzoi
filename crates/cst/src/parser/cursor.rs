@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// How many of the parser's errors were not recovered in place, at some
+/// point ([`Parser::error_mark`]). The count is private to this module, so
+/// a rule can ask only [`Parser::errors_added_since`].
+#[derive(Clone, Copy)]
+pub(super) struct ErrorMark(usize);
+
 impl<'src> Parser<'src> {
     pub(super) fn new(
         source: &'src str,
@@ -392,6 +398,21 @@ impl<'src> Parser<'src> {
     pub(super) fn push_in_place_recovery_error(&mut self, error: ParseError) {
         self.errors.push(error);
         self.in_place_recoveries += 1;
+    }
+
+    /// Where the errors stand now, for [`Self::errors_added_since`]. Every
+    /// rule that asks whether a part of it failed goes through the pair, so
+    /// that none counts the errors recovered in place by accident.
+    pub(super) fn error_mark(&self) -> ErrorMark {
+        ErrorMark(self.errors.len() - self.in_place_recoveries)
+    }
+
+    /// Whether an error has been recorded since `mark`, other than one for a
+    /// construct FCS recovers in place
+    /// ([`Self::push_in_place_recovery_error`]): such an error leaves the
+    /// rule around it as clean as FCS's.
+    pub(super) fn errors_added_since(&self, mark: ErrorMark) -> bool {
+        self.errors.len() - self.in_place_recoveries != mark.0
     }
 
     pub(super) fn push_missing_operand_error_with(&mut self, message: &str) {
