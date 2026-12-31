@@ -14,6 +14,7 @@ use std::path::Path;
 use crate::diagnostics::FileDiagnostics;
 use crate::pull::{diagnostic_result_id, document_report};
 use crate::server::{Diagnosed, State, grouped_for_uri_linked, path_extension};
+use crate::vfs::{DocumentText, Encoding};
 use crate::workspace::ShownBuffers;
 
 /// One file's pull-diagnostic outcome, independent of the (document vs
@@ -77,7 +78,9 @@ pub(crate) fn diagnose_file(
         clippy::disallowed_methods,
         reason = "the diagnostics are this text's own parse or evaluation, and read no fold"
     )]
-    let Some(text) = state.docs.document_text(uri) else {
+    let read = state.docs.document_text(uri);
+    let known = read.filter(|read| is_known(state, uri, linking_project, read.encoding));
+    let Some(DocumentText { text, .. }) = known else {
         return FileOutcome::Full {
             groups: Vec::new(),
             result_id: None,
@@ -175,6 +178,28 @@ pub fn handle(
 /// Wrap a report as a `Full` document-diagnostic response.
 fn full(report: RelatedFullDocumentDiagnosticReport) -> DocumentDiagnosticReportResult {
     DocumentDiagnosticReportResult::Report(DocumentDiagnosticReport::Full(report))
+}
+
+/// Whether we take the text of the file at `uri` for the one its build reads. If we find no
+/// project for the file, one elsewhere may link to it and set a code page. Then we take it to
+/// be UTF-8 if it can be.
+fn is_known(
+    state: &mut State,
+    uri: &Uri,
+    linking_project: Option<&Path>,
+    encoding: Encoding,
+) -> bool {
+    if encoding == Encoding::Certain {
+        return true;
+    }
+    let Ok(path) = uri.to_file_path() else {
+        return true;
+    };
+    let linked = linking_project.and_then(|project| state.workspace.linked_owner(&path, project));
+    match linked.or_else(|| state.workspace.member_owner(&path)) {
+        Some(project) => !state.workspace.may_pass_codepage(&project),
+        None => encoding == Encoding::Utf8,
+    }
 }
 
 /// Whether `uri` names an F# source file (`.fs`/`.fsi`/`.fsx`) — the only kind

@@ -643,8 +643,9 @@ fn definition_place(answer: &DefinitionAnswer, state: &State, root: &Path) -> Op
             let end = location.range.end;
             let line = path
                 .and_then(|path| state.docs.text_of(&path))
-                .and_then(|text| {
-                    text.lines()
+                .and_then(|read| {
+                    read.text
+                        .lines()
                         .nth(start.line as usize)
                         .map(|line| line.trim_end().to_string())
                 })

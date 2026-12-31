@@ -38,11 +38,21 @@
 //! This analysis can't see every way to replace the compiler. A project may steer an
 //! SDK import through `NuGetBuildTasksPackTargets`, or pass arguments in
 //! `Directory.Build.rsp` or on the command line. These are outside the model.
+//!
+//! [`may_pass_codepage`] looks for a `--codepage` in the values of `CodePage` and
+//! `OtherFlags`, and in whether a target writes to either. It makes no claim about a build
+//! that smuggles the switch in through another property: a line break in
+//! `DefineConstants`, say, starts a new argument. Nor does it about a target that writes one
+//! of these properties, or one that chooses the compiler, by a computed name. Packages such as
+//! Nerdbank.GitVersioning compute the names of the properties they write, so to suspect each
+//! of them would leave most projects that use one without answers.
 
 use std::collections::HashMap;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_msbuild::{InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause};
+use borzoi_msbuild::{
+    AutoResponseFile, InexactUnset, ParsedProject, PropertyRead, SdkVersion, UntrustedCause,
+};
 
 /// The language versions an SDK's F# compiler accepts and the defaults it uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,22 +549,10 @@ pub fn project_compiler(
     environment: &HashMap<String, String>,
     globals: &HashMap<String, String>,
 ) -> Option<ProjectCompiler> {
-    let is_selector = |name: &str| {
-        COMPILER_SELECTORS
-            .iter()
-            .any(|selector| name.eq_ignore_ascii_case(selector))
-    };
-    let set_in_environment = environment.iter().any(|(name, value)| {
-        !value.is_empty()
-            && ((!name.eq_ignore_ascii_case("DOTNET_HOST_PATH") && is_selector(name))
-                || COMPILER_ENVIRONMENT
-                    .iter()
-                    .any(|variable| name.eq_ignore_ascii_case(variable)))
-    });
     let set_globally = globals
         .keys()
-        .any(|name| is_selector(name) || name.to_ascii_lowercase().ends_with(TARGET_GRAPH_SUFFIX));
-    if set_in_environment
+        .any(|name| name.to_ascii_lowercase().ends_with(TARGET_GRAPH_SUFFIX));
+    if selects_compiler_outside(environment, globals)
         || set_globally
         || parsed.hidden_content.is_some()
         || !parsed.sdk_files_imported_from_outside.is_empty()
@@ -849,6 +847,72 @@ pub fn lang_version_value_doubt(parsed: &ParsedProject) -> Option<UntrustedCause
         ));
     }
     None
+}
+
+/// Might the build pass a `--codepage` other than UTF-8's? It says how the compiler reads a
+/// source file that has no byte-order mark. If one may be passed, we only know the text of a
+/// file that is all ASCII or has UTF-8's mark.
+///
+/// It passes `$(CodePage)` and `$(OtherFlags)`. So may whatever else hands the compiler its
+/// arguments: a replaced `CoreCompile` target or `Fsc` task, another compiler, or a response
+/// file of MSBuild's. What the walk didn't enter may do any of this. The module's limits
+/// say which builds aren't covered.
+pub fn may_pass_codepage(
+    parsed: &ParsedProject,
+    environment: &HashMap<String, String>,
+    globals: &HashMap<String, String>,
+) -> bool {
+    const UTF8: &str = "65001";
+    let named = match parsed.property("CodePage") {
+        PropertyRead::Value(value) => !["", UTF8].contains(&value.trim()),
+        _ => evaluated_value_doubt(parsed, "CodePage").is_some(),
+    };
+    let flags = parsed.other_flags.as_deref().unwrap_or_default();
+    // A response file (`@`) may hold any switch, and a quote may splice one together.
+    let in_flags = evaluated_value_doubt(parsed, "OtherFlags").is_some()
+        || flags.contains(['@', '"'])
+        || flags.split_whitespace().any(|flag| {
+            flag.to_ascii_lowercase().contains("codepage") && flag != "--codepage:65001"
+        });
+    let definitions = [&parsed.foreign_definitions, &parsed.workload_definitions];
+    named
+        || in_flags
+        || matches!(parsed.auto_response_file, AutoResponseFile::Present(_))
+        || parsed.hidden_content.is_some()
+        || !parsed.sdk_files_imported_from_outside.is_empty()
+        || selects_compiler_outside(environment, globals)
+        || definitions.iter().any(|defined| {
+            let names = |name: &str| {
+                let mut named = defined.properties.keys();
+                named.any(|named| named.trim().eq_ignore_ascii_case(name))
+            };
+            COMPILER_SELECTORS.iter().any(|name| names(name))
+                || defined.defines_target(COMPILE_TARGET)
+                || defined.defines_task(COMPILE_TASK)
+                || defined.names_property_at_build_time("CodePage")
+                || defined.names_property_at_build_time("OtherFlags")
+        })
+}
+
+fn is_selector(name: &str) -> bool {
+    COMPILER_SELECTORS
+        .iter()
+        .any(|selector| name.eq_ignore_ascii_case(selector))
+}
+
+/// Whether the environment, or a global property, chooses the compiler.
+fn selects_compiler_outside(
+    environment: &HashMap<String, String>,
+    globals: &HashMap<String, String>,
+) -> bool {
+    let set_in_environment = environment.iter().any(|(name, value)| {
+        !value.is_empty()
+            && ((!name.eq_ignore_ascii_case("DOTNET_HOST_PATH") && is_selector(name))
+                || COMPILER_ENVIRONMENT
+                    .iter()
+                    .any(|variable| name.eq_ignore_ascii_case(variable)))
+    });
+    set_in_environment || globals.keys().any(|name| is_selector(name))
 }
 
 /// Why the evaluation's read of `name` may not be the value the build
