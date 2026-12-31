@@ -3541,6 +3541,41 @@ pub fn ensure_module_head_corpus_built() -> &'static Path {
     })
 }
 
+/// Build the two libraries of `library_type_and_module_grid`
+/// (`tests/fixtures/type_and_module_env` and `type_and_module_other_env`) from
+/// `sources` once per test binary and return their `.dll` paths.
+pub fn ensure_type_and_module_fixtures_built(
+    sources: impl FnOnce() -> (String, String),
+) -> (&'static Path, &'static Path) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    let (library, other) = BUILT.get_or_init(|| {
+        let (library, other) = sources();
+        let mut builds = lock_fixture_builds();
+        let mut build = |directory: &str, assembly: &str, source: &str| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(directory);
+            std::fs::write(project.join("Generated.fs"), source)
+                .expect("write a type-and-module Generated.fs");
+            builds.dotnet_build(&project, "dotnet build type-and-module fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join(format!("{assembly}.dll"))
+        };
+        (
+            build("type_and_module_env", "SemaTypeAndModuleFixture", &library),
+            build(
+                "type_and_module_other_env",
+                "SemaTypeAndModuleOtherFixture",
+                &other,
+            ),
+        )
+    });
+    (library, other)
+}
+
 /// Build `tools/fcs-dump` once (thread-safe) and return the path to the
 /// produced `.dll`. Only the first caller pays the `dotnet build` cost.
 /// Honours `BORZOI_FCS_DUMP` via [`fcs_dump_command`] — that path

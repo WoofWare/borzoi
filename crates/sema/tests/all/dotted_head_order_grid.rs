@@ -12,8 +12,7 @@
 //! commit to another provider than FCS's, or where FCS binds nothing, names
 //! the issue it is a symptom of ([`issue`]). Both columns are about `Leaf`
 //! only: what we record on the head `H` is not graded, so a `deferred` line
-//! may still carry a wrong record on the head (an opened module that lacks
-//! `Leaf`, applied as a partial reading).
+//! may still carry a wrong record on the head.
 //!
 //! Some things fail the test outright, whatever the manifest says: a
 //! declaration FCS rejects (every file but the probe files must check

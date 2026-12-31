@@ -147,16 +147,16 @@ impl<'a> Resolver<'a> {
             any_rooting = true;
             match self.rooting_at(&names, segments, base, k, &candidates) {
                 // A position that cannot be *named* — a merged rooting, an
-                // opaque abbreviation, a project shadow — decides the reading
-                // where it sits, because rooting *shorter* over it would commit
-                // exactly where FCS's own lookup is undecidable for us. Unless
-                // a **longer** position already owned the path: that one is
-                // higher priority, and an undecidable candidate below it never
-                // gets a say.
+                // opaque abbreviation, a type that may have an extension —
+                // decides the whole path. What it holds may be F#'s answer,
+                // whatever a shorter or a longer position owns: between two
+                // libraries, F# goes by the order of the references.
                 Err(verdict) => {
-                    if owners.is_empty() {
-                        return verdict;
-                    }
+                    return if owners.is_empty() {
+                        verdict
+                    } else {
+                        AssemblyPath::ContestedRooting
+                    };
                 }
                 Ok(reading) => {
                     owners.extend(reading.owners);
@@ -273,18 +273,24 @@ impl<'a> Resolver<'a> {
             partial: None,
         };
         for &candidate in candidates {
+            let is_module = self.assemblies.is_authoritative_module(candidate);
             match self.rooting_reading(names, segments, base, k, candidate) {
                 // A reading that stops on a non-value owns nothing: FCS's
                 // expression-position lookup wants a value, and a module — or a
                 // record, union, interface, enum — is not one. Demoting it to a
                 // partial here, rather than letting the candidate order decide,
                 // is what keeps such an entity from capturing a path that a
-                // shorter rooting or another candidate really supplies.
+                // shorter rooting or another candidate really supplies. F#
+                // gives up a module that ends so, and we then name nothing.
                 AssemblyPath::Resolved { payload, .. }
                     if self.reading_stops_on_a_non_value(segments, &payload) =>
                 {
                     if reading.partial.is_none() {
-                        reading.partial = Some(payload);
+                        reading.partial = Some(if is_module {
+                            Self::deferred_records(segments)
+                        } else {
+                            payload
+                        });
                     }
                 }
                 AssemblyPath::Resolved {
@@ -326,6 +332,29 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
+        }
+        // Through a namespace that the path writes, F# looks at the types of
+        // the name before the module, extension members included. We don't see
+        // which of those are in scope, so a type beside the module may have
+        // the next name if any extension does (#2475).
+        let modules = candidates
+            .iter()
+            .filter(|&&h| self.assemblies.is_authoritative_module(h))
+            .count();
+        let a_type_may_go_first = k > base
+            && modules > 0
+            && modules < candidates.len()
+            && names.get(k + 1).is_some_and(|next| {
+                self.assemblies
+                    .existence()
+                    .extension_named_anywhere(next, true)
+            });
+        let a_type_owns = reading
+            .owners
+            .iter()
+            .any(|owner| !self.assemblies.is_authoritative_module(owner.handle));
+        if a_type_may_go_first && !a_type_owns {
+            return Err(AssemblyPath::ContestedRooting);
         }
         Ok(reading)
     }
@@ -781,6 +810,17 @@ impl<'a> Resolver<'a> {
                         {
                             return AssemblyPath::AbbreviationOpaque;
                         }
+                        // …or a module's generic type, which F# reads on into.
+                        // It gives the module up if the type hasn't the next
+                        // name, or if the path ends at a static class (#2206).
+                        if self.assemblies.is_authoritative_module(parent)
+                            && self
+                                .assemblies
+                                .public_generic_types_in(parent, &names[i])
+                                .any(|h| i + 1 < n || self.assemblies.is_static_class(h))
+                        {
+                            return Self::owned_deferral(segments);
+                        }
                         recs.push((src.fcs_range(), deferred));
                         i += 1;
                         break;
@@ -801,6 +841,15 @@ impl<'a> Resolver<'a> {
                         // to a lower reading and diverge from FCS.
                         if via_alias {
                             return AssemblyPath::Occupied(DeclineCause::AliasOwnedTail);
+                        }
+                        // F# takes a module only if it has the rest of the path,
+                        // so this isn't what the names up to here are: a type
+                        // of one of them can have the tail in a way we don't
+                        // see, such as an extension member (#2475).
+                        if self.assemblies.is_authoritative_module(parent) {
+                            for (_, record) in &mut recs {
+                                *record = deferred;
+                            }
                         }
                         owns_path = false;
                         break;
@@ -875,17 +924,18 @@ impl<'a> Resolver<'a> {
     /// be a wrong target.
     fn owned_deferral(segments: &[SyntaxToken]) -> AssemblyPath<Vec<(TextRange, Resolution)>> {
         AssemblyPath::Resolved {
-            payload: segments
-                .iter()
-                .map(|seg| {
-                    (
-                        seg.fcs_range(),
-                        Resolution::Deferred(DeferredReason::QualifiedAccess),
-                    )
-                })
-                .collect(),
+            payload: Self::deferred_records(segments),
             owns_path: true,
         }
+    }
+
+    /// The records of a path of which we name nothing.
+    fn deferred_records(segments: &[SyntaxToken]) -> Vec<(TextRange, Resolution)> {
+        let deferred = Resolution::Deferred(DeferredReason::QualifiedAccess);
+        segments
+            .iter()
+            .map(|seg| (seg.fcs_range(), deferred))
+            .collect()
     }
 
     /// How a path segment that names a **union case** of `parent` resolves, or
