@@ -2,7 +2,8 @@
 
   <!-- Fixture for the existence index differential
        (`assembly_entities_diff`): every entity kind F# declares, at every
-       accessibility, so the index is held to FCS and to
+       accessibility, and every kind of value, member, field and union case
+       in them, so the index is held to FCS and to
        System.Reflection.Metadata on what name resolution's view filters
        out. -->
   <PropertyGroup>
@@ -16,6 +17,8 @@
 
   <ItemGroup>
     <Compile Include="Fixture.fs" />
+    <Compile Include="Twice.fsi" />
+    <Compile Include="Twice.fs" />
   </ItemGroup>
 
 </Project>

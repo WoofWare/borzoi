@@ -3,11 +3,13 @@
 //!
 //! - Its `TypeDef` layer against `System.Reflection.Metadata`'s walk of the
 //!   same table: every row, at every visibility, with its `AutoOpen` and
-//!   `Extension` markers and whether some attribute's owner is unreadable.
+//!   `Extension` markers and whether some attribute's owner is unreadable. The
+//!   same walk checks whether the assembly may hold a type provider.
 //! - Its pickle layer against FCS's view of the assembly
 //!   (`FSharpAssembly.Contents`), which reads the same pickle: every
-//!   non-namespace entity, at every accessibility, by kind. FCS reads a
-//!   referenced assembly's `internal` as `private`, so accessibility is
+//!   non-namespace entity, at every accessibility, by kind, and the name of
+//!   every value, member, field and union case that F# finds in one. FCS reads
+//!   a referenced assembly's `internal` as `private`, so accessibility is
 //!   compared as public or not. FCS lists no namespace as an entity, so the
 //!   index's namespace fragments are not compared.
 //!
@@ -32,7 +34,7 @@ use crate::common::{
     ensure_existence_fixture_built, ensure_ext_universe_fixture_built, ensure_fsharp_core_dll,
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
     ensure_module_value_fixture_built, ensure_rqa_union_fixture_built, ensure_system_runtime_dll,
-    ensure_union_case_autoopen_fixture_built, fixture_file,
+    ensure_type_provider_fixture_built, ensure_union_case_autoopen_fixture_built, fixture_file,
 };
 
 /// One comparable line per `TypeDef` row of `index`.
@@ -124,6 +126,52 @@ fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
                 e.access == FcsAccess::Public,
                 e.auto_open,
                 e.extension
+            )
+        })
+        .collect()
+}
+
+/// One comparable line per name in the entity called `entity`, of its union
+/// cases `cases` and its `members`, each with whether it is public. Names are
+/// quoted, because F# lets one contain anything that would separate two.
+fn name_lines<'a>(
+    (namespace, enclosing, entity): (&[String], &[String], &str),
+    cases: impl Iterator<Item = (&'a str, bool)>,
+    members: impl Iterator<Item = (&'a str, bool)>,
+) -> Vec<String> {
+    let line = |what: &str, (name, public): (&str, bool)| {
+        format!("{namespace:?} {enclosing:?} {entity:?} has the {what} {name:?}, public={public}")
+    };
+    cases
+        .map(|name| line("union case", name))
+        .chain(members.map(|name| line("member", name)))
+        .collect()
+}
+
+/// The names in every entity of `index`'s pickle, one line each.
+fn names_ours(index: &ExistenceIndex) -> Vec<String> {
+    let PickleLayer::Read(rows) = &index.pickle else {
+        return Vec::new();
+    };
+    rows.iter()
+        .flat_map(|r| {
+            name_lines(
+                (&r.namespace, &r.enclosing, &r.logical_name),
+                r.union_cases.iter().map(|n| (n.name.as_str(), n.public)),
+                r.members.iter().map(|n| (n.name.as_str(), n.public)),
+            )
+        })
+        .collect()
+}
+
+fn names_theirs(entities: &AssemblyEntities) -> Vec<String> {
+    let entities = entities.fcs.entities.iter();
+    entities
+        .flat_map(|e| {
+            name_lines(
+                (&e.namespace, &e.enclosing, &e.logical_name),
+                e.union_cases.iter().map(|n| (n.name.as_str(), n.public)),
+                e.members.iter().map(|n| (n.name.as_str(), n.public)),
             )
         })
         .collect()
@@ -249,15 +297,22 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// How a comparison went: what differs, and how much the oracle had of each
+/// kind.
+#[derive(Default)]
+struct Compared {
+    failures: Vec<String>,
+    il_rows: usize,
+    pickle_rows: usize,
+    names: usize,
+    extension_rows: usize,
+}
+
 /// Compare `graded` and `fsharp_fixtures` with the oracle and count the rows
 /// of each layer. The latter must carry an F# marker. `support` is referenced
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
-fn compare(
-    graded: &[PathBuf],
-    fsharp_fixtures: &[PathBuf],
-    support: &[PathBuf],
-) -> (Vec<String>, usize, usize, usize) {
+fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf]) -> Compared {
     let anchor = fixture_file(
         "assembly_entities_diff_anchor",
         "module Anchor\nlet x = 1\n",
@@ -269,8 +324,8 @@ fn compare(
         .map(PathBuf::as_path)
         .collect();
     let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
-    let mut failures = Vec::new();
-    let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
+    let mut found = Compared::default();
+    let failures = &mut found.failures;
     for (i, entities) in report.assemblies[..graded.len() + fsharp_fixtures.len()]
         .iter()
         .enumerate()
@@ -290,8 +345,12 @@ fn compare(
                 "{file}: expected an F# fixture"
             );
         }
+        let ours = index.may_have_a_type_provider;
+        if ours != entities.il.may_have_a_type_provider {
+            failures.push(format!("{file}: may hold a type provider: {ours} by ours"));
+        }
         let (ours, theirs) = (il_ours(&index), il_theirs(entities));
-        il_rows += theirs.len();
+        found.il_rows += theirs.len();
         let moved = excess(&ours, &theirs, 20);
         if !moved.is_empty() {
             failures.push(format!(
@@ -300,7 +359,7 @@ fn compare(
             ));
         }
         let (ours_ext, theirs_ext) = (il_extensions_ours(&index), il_extensions_theirs(entities));
-        extension_rows += theirs_ext.len();
+        found.extension_rows += theirs_ext.len();
         let moved: Vec<String> = ours_ext
             .symmetric_difference(&theirs_ext)
             .take(20)
@@ -337,8 +396,8 @@ fn compare(
                     ));
                 }
                 let theirs = pickle_theirs(entities);
-                pickle_rows += theirs.len();
-                extension_rows += entities.fcs.extension_members.len();
+                found.pickle_rows += theirs.len();
+                found.extension_rows += entities.fcs.extension_members.len();
                 let moved =
                     pickle_extension_failures(&index, &entities.fcs.extension_members, true);
                 if !moved.is_empty() {
@@ -354,15 +413,24 @@ fn compare(
                         moved.join("\n")
                     ));
                 }
+                let theirs = names_theirs(entities);
+                found.names += theirs.len();
+                let moved = excess(&names_ours(&index), &theirs, 20);
+                if !moved.is_empty() {
+                    failures.push(format!(
+                        "{file}: the names in its entities differ\n{}",
+                        moved.join("\n")
+                    ));
+                }
             }
         }
     }
-    (failures, il_rows, pickle_rows, extension_rows)
+    found
 }
 
-/// The reference pack, FSharp.Core and the F# fixtures: the pickles hold
-/// every kind of entity at every accessibility, and the reference pack every
-/// shape of `TypeDef` the compilers write. `MemberRefAttr.dll` adds an
+/// The reference pack, FSharp.Core, the F# compiler and the F# fixtures: the
+/// pickles hold every kind of entity at every accessibility, and the reference
+/// pack every shape of `TypeDef` the compilers write. `MemberRefAttr.dll` adds an
 /// attribute constructor no compiler here writes, a `MemberRef` on a local
 /// `TypeDef`.
 #[test]
@@ -378,7 +446,10 @@ fn the_existence_index_is_what_both_readers_report() {
         .collect();
     dlls.sort();
     dlls.push(ensure_memberref_attr_dll_built().to_path_buf());
-    let mut fsharp = vec![ensure_fsharp_core_dll()];
+    let fsharp_core = ensure_fsharp_core_dll();
+    // Its signature files declare much that no fixture does, such as one value twice.
+    let compiler = fsharp_core.with_file_name("FSharp.Compiler.Service.dll");
+    let mut fsharp = vec![fsharp_core, compiler];
     for fixture in [
         ensure_existence_fixture_built(),
         ensure_abbrev_fixture_built(),
@@ -390,13 +461,20 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_ext_universe_fixture_built(),
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
+        ensure_type_provider_fixture_built(),
     ] {
         fsharp.push(fixture.to_path_buf());
     }
-    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &fsharp, &[]);
+    let Compared {
+        failures,
+        il_rows,
+        pickle_rows,
+        names,
+        extension_rows,
+    } = compare(&dlls, &fsharp, &[]);
     eprintln!(
-        "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
-         {extension_rows} extension members compared",
+        "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities, {names} names in \
+         them and {extension_rows} extension members compared",
         dlls.len() + fsharp.len()
     );
     assert!(
@@ -474,7 +552,7 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     .chain(["fsharp.core".to_string()])
     .collect();
     let mut failures = Vec::new();
-    let (mut compared, mut il_rows, mut pickle_rows) = (0, 0, 0);
+    let (mut compared, mut il_rows, mut pickle_rows, mut names) = (0, 0, 0, 0);
     for dll in &dlls {
         let bytes = std::fs::read(dll).expect("read");
         let Ok(assembly) = Ecma335Assembly::parse(&bytes) else {
@@ -490,14 +568,16 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
             .filter_map(|name| by_name.get(&name).cloned())
             .filter(|p| p != dll)
             .collect();
-        let (f, i, p, _) = compare(std::slice::from_ref(dll), &[], &support);
-        failures.extend(f);
+        let one = compare(std::slice::from_ref(dll), &[], &support);
+        failures.extend(one.failures);
         compared += 1;
-        il_rows += i;
-        pickle_rows += p;
+        il_rows += one.il_rows;
+        pickle_rows += one.pickle_rows;
+        names += one.names;
     }
     eprintln!(
-        "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities compared"
+        "{compared} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
+         {names} names in them compared"
     );
     assert!(
         compared >= min,
@@ -528,6 +608,7 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
             names: strings(&["f"]),
             instance: Some(false),
         }],
+        may_have_a_type_provider: false,
     };
     let fcs = [crate::common::assembly_entities::FcsExtensionMember {
         namespace: strings(&["N", "a.b"]),
@@ -554,6 +635,7 @@ fn a_marked_assembly_cannot_skip_its_pickle_comparison() {
         il: vec![],
         pickle: PickleLayer::NotFSharp,
         extensions: vec![],
+        may_have_a_type_provider: false,
     };
     assert_eq!(pickle_ours(&index, false), Ok(None));
     assert!(pickle_ours(&index, true).is_err());

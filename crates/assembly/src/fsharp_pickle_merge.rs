@@ -4687,8 +4687,8 @@ mod tests {
         PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
         PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
         PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
-        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
-        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
+        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVRef, PickledVal,
+        PickledValReprInfo, PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5424,6 +5424,33 @@ mod tests {
         // unlinked node cannot give, so the existence rows decline.
         let err = crate::existence::pickled_rows(&ccu).unwrap_err();
         assert!(err.contains("no declaration links"), "{err}");
+    }
+
+    /// The existence rows say what F# finds in a type, so they decline if the
+    /// type doesn't list as many members of a name as the pickle declares.
+    #[test]
+    fn a_type_that_miscounts_its_members_has_no_existence_rows() {
+        let rows_if_it_declares = |name: &str, times: usize| {
+            let mut member = ext_test_val(None, 0, Some(true));
+            member.logical_name = name.to_string();
+            member
+                .member_info
+                .as_mut()
+                .expect("a member")
+                .apparent_parent = PickledTcRef::Local(1);
+            let mut listing = make_entity("T", PickledTyconRepr::NoRepr, type_modul_typ());
+            listing.tcaug.adhoc = vec![("Listed".to_string(), PickledVRef::Local(0))];
+            let mut contents = module_with_vals((0..times as u32).collect());
+            contents.entities = vec![1];
+            let root = make_entity("Library", PickledTyconRepr::NoRepr, contents);
+            let members = vec![member; times];
+            crate::existence::pickled_rows(&make_ccu(vec![root, listing], members, 0))
+        };
+        assert!(rows_if_it_declares("Listed", 1).is_ok());
+        for (name, times) in [("Other", 1), ("Listed", 2)] {
+            let error = rows_if_it_declares(name, times).unwrap_err();
+            assert!(error.contains("doesn't list as many members"), "{error}");
+        }
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {

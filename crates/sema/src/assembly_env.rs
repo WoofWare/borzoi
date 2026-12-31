@@ -8049,6 +8049,7 @@ pub(crate) mod from_views_tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                may_have_a_type_provider: false,
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -8132,6 +8133,7 @@ pub(crate) mod from_views_tests {
                 il: Vec::new(),
                 pickle: borzoi_assembly::PickleLayer::Unreadable("a synthetic view".to_string()),
                 extensions: Vec::new(),
+                may_have_a_type_provider: false,
             })
         }
         fn identity(&self) -> &AssemblyIdentity {
@@ -9495,6 +9497,7 @@ pub(crate) mod from_views_tests {
             il: Vec::new(),
             pickle: borzoi_assembly::PickleLayer::NotFSharp,
             extensions: Vec::new(),
+            may_have_a_type_provider: false,
         });
         input.manifest_identity = None;
         input.auto_opens = vec!["N.M".to_string()];

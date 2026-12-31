@@ -1,6 +1,8 @@
 // Emit MemberRefAttr.dll: a type `Probe.Marked` whose custom attribute's
 // constructor is a MemberRef whose parent is a *local* TypeDef
-// (`Microsoft.FSharp.Core.AutoOpenAttribute`, declared in this assembly).
+// (`Microsoft.FSharp.Core.AutoOpenAttribute`, declared in this assembly), and
+// an assembly-level attribute whose type is `TypeProviderAssemblyAttribute`
+// with its whole namespace moved into its name.
 open System
 open System.Reflection
 open System.Reflection.Metadata
@@ -72,6 +74,27 @@ let property = mb.AddProperty(PropertyAttributes.None, str "P", propertySig)
 mb.AddPropertyMap(marked, property) |> ignore
 mb.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, getP)
 mb.AddCustomAttribute(property, extensionCtor, attrBlob) |> ignore
+
+// F# goes by the attribute's whole name, whichever part of it is the namespace, so
+// it takes this for a type provider's assembly. The design-time assembly that the
+// attribute names doesn't exist.
+let fsharpCore =
+    mb.AddAssemblyReference(
+        str "FSharp.Core", Version(10, 0, 0, 0), StringHandle(),
+        mb.GetOrAddBlob([| 0xb0uy; 0x3fuy; 0x5fuy; 0x7fuy; 0x11uy; 0xd5uy; 0x0auy; 0x3auy |]), enum 0, BlobHandle())
+let provider = mb.AddTypeReference(fsharpCore, StringHandle(), str "Microsoft.FSharp.Core.CompilerServices.TypeProviderAssemblyAttribute")
+let stringCtorSig =
+    let b = BlobBuilder()
+    BlobEncoder(b).MethodSignature(isInstanceMethod = true)
+        .Parameters(1, (fun r -> r.Void()), (fun p -> p.AddParameter().Type().String()))
+    mb.GetOrAddBlob b
+let designTime =
+    let b = BlobBuilder()
+    b.WriteUInt16 1us
+    b.WriteSerializedString "No.Such.DesignTime"
+    b.WriteUInt16 0us
+    mb.GetOrAddBlob b
+mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, mb.AddMemberReference(provider, str ".ctor", stringCtorSig), designTime) |> ignore
 
 let pe = ManagedPEBuilder(PEHeaderBuilder(imageCharacteristics = Characteristics.Dll), MetadataRootBuilder(mb), BlobBuilder())
 let blob = BlobBuilder()
