@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/main/src/NerdBank.GitVersioning/version.schema.json",
+  "version": "0.2",
+  "publicReleaseRefSpec": [
+    "^refs/heads/main$"
+  ],
+  "pathFilters": [
+    "./",
+    ":/Cargo.lock",
+    ":/Cargo.toml",
+    ":/LICENCE_fsharp.md",
+    ":/LICENSE-APACHE",
+    ":/LICENSE-MIT",
+    ":/crates/cst/Cargo.toml",
+    ":/crates/cst/src",
+    ":/crates/generator/Cargo.toml",
+    ":/crates/generator/command/Cargo.toml",
+    ":/crates/generator/command/msbuild/WoofWare.Doggerel.targets",
+    ":/crates/generator/command/src",
+    ":/crates/generator/src",
+    ":/crates/print-wire/Cargo.toml",
+    ":/crates/print-wire/src",
+    ":/crates/print/Cargo.toml",
+    ":/crates/print/src",
+    ":/crates/syntax-wire/Cargo.toml",
+    ":/crates/syntax-wire/src",
+    ":/flake.lock",
+    ":/flake.nix"
+  ],
+  "cloudBuild": {
+    "setVersionVariables": false
+  }
+}
