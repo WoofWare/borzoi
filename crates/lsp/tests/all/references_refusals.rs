@@ -352,7 +352,16 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("not analysed", UsesUnknown::NotAnalysed),
         ("possible label", UsesUnknown::PossibleLabel),
         ("unusual type name", UsesUnknown::UnusualTypeName),
+        ("may be used elsewhere", UsesUnknown::MayBeUsedElsewhere),
     ]
+}
+
+/// The name a manifest line gives [`UsesUnknown::NameWrittenElsewhere`], whose
+/// message names a line, and whether `message` is one.
+fn name_written_elsewhere(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::NameWrittenElsewhere { line: 98765 }.refusal();
+    let (before, after) = any.split_once("98765").expect("the message names the line");
+    (message.starts_with(before) && message.ends_with(after)).then_some("name written elsewhere")
 }
 
 impl ReferencesClass {
@@ -386,9 +395,10 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map(|(name, _)| ReferencesClass::Refused(name))
-                            .or_else(|| unresolved_spelling(&message).map(ReferencesClass::Refused))
-                            .unwrap_or(ReferencesClass::RefusedOtherwise)
+                            .map(|(name, _)| name)
+                            .or_else(|| name_written_elsewhere(&message))
+                            .or_else(|| unresolved_spelling(&message))
+                            .map_or(ReferencesClass::RefusedOtherwise, ReferencesClass::Refused)
                     }
                 }
             }
@@ -709,23 +719,34 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         ),
         "hover shows only the literal's type"
     );
-    // Undecided `#if` symbols, an unused public value in the project that
-    // does not evaluate, and `Inner` in the signature file, the last two
-    // with the declaration left out.
+    // Undecided `#if` symbols.
     let (undecided, _) = empty_beside(Situation::UndecidedDefines, at("let used", 4), true);
     assert_eq!(
         undecided,
         ReferencesClass::Refused("undecided defines"),
         "undecided #if symbols"
     );
-    let (unused, _) = empty_beside(Situation::NotEvaluating, at("unusedPublic", 0), false);
-    assert_eq!(unused, ReferencesClass::Empty, "unusedPublic");
+    // An unused public value: another file may use it, so its empty list is
+    // refused, both in a project the folds serve and in one that does not
+    // evaluate; so is `Inner`'s in the signature file.
+    for situation in [Situation::NoDotnetRoot, Situation::NotEvaluating] {
+        let (unused, _) = empty_beside(situation, at("unusedPublic", 0), false);
+        assert_eq!(
+            unused,
+            ReferencesClass::Refused("may be used elsewhere"),
+            "unusedPublic, {situation:?}"
+        );
+    }
     let inner = answers(
         Situation::Signature,
         "Sig.fsi",
         SIGNATURE.find("Inner").unwrap(),
     );
-    assert_eq!(inner.without_declaration, ReferencesClass::Empty, "Inner");
+    assert_eq!(
+        inner.without_declaration,
+        ReferencesClass::Refused("may be used elsewhere"),
+        "Inner"
+    );
     // Every refusal is hover's reason or one of the handler's own.
     for (situation, cursors) in &by_situation {
         for (file, byte, a) in cursors {
@@ -773,7 +794,9 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
     // or gives hover's explanation of why there is no definition, hover is
     // silent, shows only an expression's type or explains, and definition
     // finds nothing. A possible label's sentence says only that
-    // find-references can't tell, and hover and definition may know the name.
+    // find-references can't tell, and the search's (a symbol that may be used
+    // elsewhere, a name written again) that it found no use but can't say
+    // there is none: beside each, hover and definition may know the name.
     let mut contradicted = Vec::new();
     let mut unknown_beside = 0;
     let mut labels_known = 0;
@@ -786,7 +809,10 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
                             labels_known += 1;
                         }
                     }
-                    ReferencesClass::Refused(_) | ReferencesClass::RefusedWithHoversReason => {
+                    ReferencesClass::Refused(
+                        "no name" | "no text" | "undecided defines" | "not analysed",
+                    )
+                    | ReferencesClass::RefusedWithHoversReason => {
                         unknown_beside += 1;
                         if a.definition || a.hover == HoverClass::Describes {
                             contradicted.push(format!("{situation:?}, {file} at {byte}: {a:?}"));

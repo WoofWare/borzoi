@@ -834,24 +834,11 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
 
-/// What the handler answers at `line`, `character` of `file`, in a project of
-/// `files` that compiles them in order.
-fn answer_in(
-    files: &[(&str, &str)],
-    file: usize,
-    line: u32,
-    character: u32,
-    include_declaration: bool,
-) -> Result<Vec<Location>, references::UsesUnknown> {
+/// A one-project world: `project` as the project file, and `files` (name,
+/// text) on disk and open, in a fresh state.
+fn project_state(project: &str, files: &[(&str, &str)]) -> (TempDir, State, Vec<Uri>) {
     let tmp = TempDir::new().unwrap();
-    let items: String = files
-        .iter()
-        .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
-        .collect();
-    write(
-        &tmp.path().join("P.fsproj"),
-        &format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
-    );
+    write(&tmp.path().join("P.fsproj"), project);
     let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
     let mut uris = Vec::new();
     for (name, text) in files {
@@ -861,6 +848,556 @@ fn answer_in(
         state.docs.insert(uri.clone(), (*text).to_string());
         uris.push(uri);
     }
+    (tmp, state, uris)
+}
+
+/// A project that evaluates, compiling `items` in order.
+fn plain_project(items: &[&str]) -> String {
+    let items: String = items
+        .iter()
+        .map(|item| format!("<Compile Include=\"{item}\" />"))
+        .collect();
+    format!("<Project><ItemGroup>{items}</ItemGroup></Project>")
+}
+
+/// What the handler answers at `line`, `character` of `file`, asked without
+/// the declaration, in a project of `files` that compiles them in order.
+fn answer_in_project(
+    files: &[(&str, &str)],
+    file: usize,
+    line: u32,
+    character: u32,
+) -> Result<Vec<Location>, references::UsesUnknown> {
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    let (_tmp, mut state, uris) = project_state(&plain_project(&names), files);
+    references::handle(&mut state, params(&uris[file], line, character, false))
+}
+
+/// The kinds of symbol the empty list is given for, each declared as `limit`
+/// with no use, in a file of a project without a signature: a local value, a
+/// local function, a parameter of each, a lambda's parameter, a match's
+/// variable, a module function's parameter, and a `private` module value, the
+/// first of a tuple's names declared `private`, and a `private` function.
+#[test]
+fn an_unused_symbol_only_its_file_can_use_answers_the_empty_list() {
+    for (what, text, line, character) in [
+        (
+            "a local value",
+            "module Q\nlet f () =\n    let limit = 2\n    ()\n",
+            2,
+            8,
+        ),
+        (
+            "a local function",
+            "module Q\nlet f () =\n    let limit () = 2\n    ()\n",
+            2,
+            8,
+        ),
+        (
+            "a local function's parameter",
+            "module Q\nlet f () =\n    let g limit = 2\n    g\n",
+            2,
+            10,
+        ),
+        (
+            "a lambda's parameter",
+            "module Q\nlet f = fun limit -> 2\n",
+            1,
+            12,
+        ),
+        (
+            "a match's variable",
+            "module Q\nlet f x =\n    match x with\n    | Some limit -> 1\n    | None -> 0\n",
+            3,
+            11,
+        ),
+        (
+            "a module function's parameter",
+            "module Q\nlet f limit = 2\n",
+            1,
+            6,
+        ),
+        (
+            "a private value",
+            "module Q\nlet private limit = 2\n",
+            1,
+            12,
+        ),
+        (
+            "a private function",
+            "module Q\nlet private limit x = x\n",
+            1,
+            12,
+        ),
+        (
+            "the first of a private tuple",
+            "module Q\nlet private limit, other = 1, 2\n",
+            1,
+            12,
+        ),
+        (
+            "a private value in a nested module",
+            "module Q\nmodule N =\n    let private limit = 2\n",
+            2,
+            16,
+        ),
+    ] {
+        assert_eq!(
+            answer_in_project(&[("Lib.fs", text)], 0, line, character),
+            Ok(Vec::new()),
+            "{what}"
+        );
+    }
+}
+
+/// Every other symbol with no use found gets no empty list, as something
+/// outside its file, or another build, might use it: a public or internal
+/// module value, the second of a tuple whose first is `private`, a class's
+/// `let`, a member's and a constructor's parameter (another file can name
+/// them, `T.M(limit = 1)`), an object expression's member's parameter, a
+/// type, and an active pattern's case.
+#[test]
+fn an_unused_symbol_another_file_can_use_refuses_the_empty_list() {
+    for (what, text, line, character) in [
+        ("a public value", "module Q\nlet limit = 2\n", 1, 4),
+        (
+            "an internal value",
+            "module Q\nlet internal limit = 2\n",
+            1,
+            13,
+        ),
+        (
+            "the second of a private tuple",
+            "module Q\nlet private other, limit = 1, 2\n",
+            1,
+            19,
+        ),
+        (
+            "a class's let",
+            "module Q\ntype C() =\n    let limit = 2\n    member _.X = 1\n",
+            2,
+            8,
+        ),
+        (
+            "a member's parameter",
+            "module Q\ntype C =\n    static member M(limit: int) = 1\n",
+            2,
+            20,
+        ),
+        (
+            "a constructor's parameter",
+            "module Q\ntype C(limit: int) =\n    member _.X = 1\n",
+            1,
+            7,
+        ),
+        (
+            "an object expression's parameter",
+            "module Q\nlet o = { new System.IComparable with member _.CompareTo limit = 0 }\n",
+            1,
+            58,
+        ),
+        ("a type", "module Q\ntype Limit = int\n", 1, 5),
+        (
+            "an active pattern's case",
+            "module Q\nlet (|Limit|_|) n = if n > 1 then Some () else None\n",
+            1,
+            6,
+        ),
+    ] {
+        assert_eq!(
+            answer_in_project(&[("Lib.fs", text)], 0, line, character),
+            Err(references::UsesUnknown::MayBeUsedElsewhere),
+            "{what}"
+        );
+    }
+}
+
+/// An `extern`'s parameter isn't identified at all, so hover's reason
+/// answers there, and it gets no empty list.
+#[test]
+fn an_externs_parameter_gives_no_empty_list() {
+    let answer = answer_in_project(
+        &[("Lib.fs", "module Q\nextern int k(int limit)\n")],
+        0,
+        1,
+        17,
+    );
+    assert!(answer.is_err(), "{answer:?}");
+}
+
+/// A type constructed only through an explicit `new` gets no empty list,
+/// even when `private`: F# treats the constructor and the type as one symbol
+/// when it looks for uses, so `T 3` is a use of `T` (#2483). The refusal
+/// names the call, which the analyzer leaves unresolved, rather than saying
+/// only that the type may be used elsewhere.
+#[test]
+fn a_type_constructed_through_new_gives_no_empty_list() {
+    for (what, text) in [
+        (
+            "a struct",
+            "module Q\n[<Struct>]\ntype private T =\n    val Next : int\n    new (next) = { Next = next }\nlet e = T 3\n",
+        ),
+        (
+            "a class with two constructors",
+            "module Q\ntype private T =\n    val Next : int\n    new (next) = { Next = next }\n    new () = { Next = 0 }\nlet e = T ()\n",
+        ),
+    ] {
+        let line = text
+            .lines()
+            .position(|l| l.contains("type private T"))
+            .unwrap() as u32;
+        match answer_in_project(&[("Lib.fs", text)], 0, line, 13) {
+            Err(references::UsesUnknown::UnresolvedSpelling { document, line }) => {
+                assert!(
+                    document.ends_with("Lib.fs") && line == 6,
+                    "{what}: {document}:{line}"
+                );
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+}
+
+/// In `Scaled limit q`, where `Scaled` is a parameterized active pattern,
+/// `limit` is an expression: here a use of `A.limit`, which FCS reports.
+/// Every declaration in an argument of a pattern that applies a head to two
+/// or more arguments gets no empty list: in a lambda's or a local
+/// function's parameter, a local `let`, a `match` through `[<AutoOpen>]`,
+/// and a file analysed alone.
+#[test]
+fn a_parameterized_active_patterns_argument_gives_no_empty_list() {
+    let a = "module A\nlet (|Scaled|) k n = n * k\nlet (|Between|_|) lo hi n = if lo <= n && n <= hi then Some n else None\nlet limit = 3\nlet ceiling = 9\n";
+    for (what, b, line, character) in [
+        (
+            "a lambda",
+            "module B\nopen A\nlet h = fun (Scaled limit q) -> q\n",
+            2,
+            20,
+        ),
+        (
+            "a local function",
+            "module B\nopen A\nlet h () =\n    let g (Scaled limit q) = q\n    g 4\n",
+            3,
+            18,
+        ),
+        (
+            "two arguments",
+            "module B\nopen A\nlet h = fun (Between 0 ceiling q) -> q\n",
+            2,
+            23,
+        ),
+        (
+            "a local let",
+            "module B\nopen A\nlet f () =\n    let (Scaled limit q) = 5\n    q\n",
+            3,
+            16,
+        ),
+        (
+            "a match",
+            "module B\nopen A\nlet h x =\n    match x with\n    | Scaled limit q -> q\n",
+            4,
+            13,
+        ),
+    ] {
+        let answer = answer_in_project(&[("A.fs", a), ("B.fs", b)], 1, line, character);
+        assert_ne!(answer, Ok(Vec::new()), "{what}");
+    }
+    // Alone: the head may be any file's.
+    let b = "module B\nopen A\nlet h x =\n    match x with\n    | Scaled limit q -> q\n";
+    let (_tmp, mut state, uris) = project_state(
+        "<Project><Import Project=\"missing.props\" /><ItemGroup><Compile Include=\"B.fs\" /></ItemGroup></Project>",
+        &[("B.fs", b)],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 4, 13, false));
+    assert_ne!(answer, Ok(Vec::new()), "alone");
+    // A pattern of one argument binds it: `Some limit` still gets one.
+    assert_eq!(
+        answer_in_project(
+            &[(
+                "Lib.fs",
+                "module Q\nlet f x =\n    match x with\n    | Some limit -> 1\n    | None -> 0\n"
+            )],
+            0,
+            3,
+            11
+        ),
+        Ok(Vec::new())
+    );
+}
+
+/// A file paired with a signature gives no empty list for a module
+/// function's parameter or a `private` value, but does for a local, which no
+/// signature can name.
+#[test]
+fn a_file_with_a_signature_answers_the_empty_list_only_for_a_local() {
+    let files = [
+        ("Q.fsi", "module Q\nval f: int -> int\n"),
+        (
+            "Q.fs",
+            "module Q\nlet f limit =\n    let other = 2\n    1\nlet private hidden = 3\n",
+        ),
+    ];
+    for (line, character, expected) in [
+        (1, 6, Err(references::UsesUnknown::MayBeUsedElsewhere)),
+        (4, 12, Err(references::UsesUnknown::MayBeUsedElsewhere)),
+        (2, 8, Ok(Vec::new())),
+    ] {
+        assert_eq!(
+            answer_in_project(&files, 1, line, character),
+            expected,
+            "{line}:{character}"
+        );
+    }
+}
+
+/// A file that holds `#if` anywhere, even in a comment, gives no empty list:
+/// another build's defines could make the same name a public value.
+#[test]
+fn a_file_with_a_conditional_gives_no_empty_list() {
+    let text = "module Q\nlet f () =\n    let limit = 2\n    ()\n// #if is only a comment here\n";
+    assert_eq!(
+        answer_in_project(&[("Lib.fs", text)], 0, 2, 8),
+        Err(references::UsesUnknown::MayBeUsedElsewhere)
+    );
+}
+
+/// The compiler writes some names itself, so a symbol named one of them gets
+/// no empty list: `failwith`, which an `extern` without `DllImport` calls, a
+/// segment of a path the checker builds (`System`, `Some`, `GetArraySlice`),
+/// and a numeric literal's members. Nor does one declared in backticks or
+/// as an operator.
+#[test]
+fn a_name_the_compiler_writes_gives_no_empty_list() {
+    for (what, text, line, character) in [
+        (
+            "failwith",
+            "module Q\nlet private failwith (s: string) = 0\n",
+            1,
+            12,
+        ),
+        (
+            "System",
+            "module Q\nlet f () =\n    let System = 1\n    ()\n",
+            2,
+            8,
+        ),
+        (
+            "Some",
+            "module Q\nlet f () =\n    let Some = 1\n    ()\n",
+            2,
+            8,
+        ),
+        (
+            "a slice",
+            "module Q\nlet private GetArraySlice x = x\n",
+            1,
+            12,
+        ),
+        (
+            "FromOne",
+            "module Q\nmodule NumericLiteralN =\n    let private FromOne () = 1\n",
+            2,
+            16,
+        ),
+        (
+            "NumericLiteralN",
+            "module Q\nlet f () =\n    let NumericLiteralN = 1\n    ()\n",
+            2,
+            8,
+        ),
+        (
+            "backticks",
+            "module Q\nlet f () =\n    let ``limit`` = 1\n    ()\n",
+            2,
+            10,
+        ),
+        (
+            "an operator",
+            "module Q\nlet private (~-.) (x: float) = x\n",
+            1,
+            14,
+        ),
+    ] {
+        assert_eq!(
+            answer_in_project(&[("Lib.fs", text)], 0, line, character),
+            Err(references::UsesUnknown::MayBeUsedElsewhere),
+            "{what}"
+        );
+    }
+}
+
+/// A name written again anywhere in the file, even where no use is recorded
+/// (`limit` in `not (limit = 2)`, where `not` is not known to be a function,
+/// so `limit` may be a named argument; `π` between two `+`; a backticked
+/// ``` ``limit`` ```; the label of a mistyped case field), keeps the empty
+/// list from being given, and the answer names the line.
+#[test]
+fn a_name_written_again_refuses_the_empty_list() {
+    for (what, text, line, character, at) in [
+        (
+            "an undecided use",
+            "module Q\nlet private limit = 2\nlet r = not (limit = 2)\n",
+            1,
+            12,
+            3,
+        ),
+        (
+            "π",
+            "module Q\nlet f () =\n    let π = 10\n    1+π+1\n",
+            2,
+            8,
+            4,
+        ),
+        (
+            "in backticks",
+            "module Q\nlet private limit = 2\nlet r = not (``limit`` = 2)\n",
+            1,
+            12,
+            3,
+        ),
+        (
+            "a mistyped field label",
+            "module M\ntype Shape = Circle of r: float\nlet private radius = 1.0\nlet c = Circle(radius = 2.0)\n",
+            2,
+            12,
+            4,
+        ),
+        (
+            "in a comment",
+            "module Q\nlet f () =\n    let limit = 2\n    ()\n// limit\n",
+            2,
+            8,
+            5,
+        ),
+    ] {
+        assert_eq!(
+            answer_in_project(&[("Lib.fs", text)], 0, line, character),
+            Err(references::UsesUnknown::NameWrittenElsewhere { line: at }),
+            "{what}"
+        );
+    }
+}
+
+/// The line is counted as the client counts lines, a carriage return alone
+/// ending one too: each line end of the file, spelled every way the server
+/// reads one.
+#[test]
+fn a_name_written_again_is_named_by_the_clients_line() {
+    for end in ["\n", "\r\n", "\r"] {
+        let text =
+            format!("module Q{end}let private limit = 2{end}{end}let r = not (limit = 2){end}");
+        assert_eq!(
+            answer_in_project(&[("Lib.fs", &text)], 0, 1, 12),
+            Err(references::UsesUnknown::NameWrittenElsewhere { line: 4 }),
+            "line ends {end:?}"
+        );
+    }
+    // A carriage return alone, after a `\r\n`.
+    let text = "module Q\nlet private limit = 2\r\n\rlet r = not (limit = 2)\n";
+    assert_eq!(
+        answer_in_project(&[("Lib.fs", text)], 0, 1, 12),
+        Err(references::UsesUnknown::NameWrittenElsewhere { line: 4 })
+    );
+}
+
+/// Inside a token that spans many lines (the `ERROR` token parser recovery
+/// drains the rest of a file into, after 300 nested parentheses on line 3),
+/// the name is placed on the line it's on, 54, not the line the token starts
+/// on.
+#[test]
+fn a_name_in_recovered_text_is_named_by_its_own_line() {
+    let filler: String = (0..50).map(|i| format!("let f{i} = {i}\n")).collect();
+    let text = format!(
+        "module B\nlet private limit = 2\nlet r = {}1{}\n{filler}let a = limit\n",
+        "(".repeat(300),
+        ")".repeat(300)
+    );
+    assert_eq!(
+        answer_in_project(&[("B.fs", &text)], 0, 1, 12),
+        Err(references::UsesUnknown::NameWrittenElsewhere { line: 54 })
+    );
+}
+
+/// A file analysed alone (here in a project that doesn't evaluate, as an
+/// import is missing) gives an empty list for a local, which nothing outside
+/// its file can use whatever the project, but not for a `private` value or a
+/// module function's parameter, as we don't know whether a signature pairs
+/// with the file.
+#[test]
+fn a_file_analysed_alone_answers_the_empty_list_only_for_a_local() {
+    let text = "module Q\nlet f limit =\n    let other = 2\n    1\nlet private hidden = 3\n";
+    let (_tmp, mut state, uris) = project_state(
+        "<Project><Import Project=\"missing.props\" /><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        &[("Lib.fs", text)],
+    );
+    for (line, character, expected) in [
+        (1, 6, Err(references::UsesUnknown::MayBeUsedElsewhere)),
+        (4, 12, Err(references::UsesUnknown::MayBeUsedElsewhere)),
+        (2, 8, Ok(Vec::new())),
+    ] {
+        assert_eq!(
+            references::handle(&mut state, params(&uris[0], line, character, false)),
+            expected,
+            "{line}:{character}"
+        );
+    }
+}
+
+/// A file analysed alone whose tree depends on the language version (an
+/// interpolated string opened by `$$"""`, which F# 8 reads differently) gives
+/// no empty list, as we don't know which version builds it.
+#[test]
+fn a_file_analysed_alone_whose_tree_depends_on_the_version_gives_no_empty_list() {
+    let text = "module Q\nlet f () =\n    let limit = 2\n    $$\"\"\"{{1}}\"\"\"\n";
+    let (_tmp, mut state, uris) = project_state(
+        "<Project><Import Project=\"missing.props\" /><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        &[("Lib.fs", text)],
+    );
+    assert_eq!(
+        references::handle(&mut state, params(&uris[0], 2, 8, false)),
+        Err(references::UsesUnknown::MayBeUsedElsewhere)
+    );
+}
+
+/// In a dot-lambda's method call (`_.Substring(startIndex = …)`) the left of
+/// the `=` may be the method's parameter, as FCS reads it: it is no use of the
+/// module value `startIndex`, so the binder's list is not given as one.
+#[test]
+fn a_dot_lambda_methods_named_argument_is_not_a_use() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module M\nlet startIndex = 1\nlet f (xs: string list) = xs |> List.map _.Substring(startIndex = startIndex)\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 6, false));
+    // The value side, after the `=`, is the one use.
+    let starts: Vec<Position> = answer
+        .expect("the value side is listed")
+        .iter()
+        .map(|l| l.range.start)
+        .collect();
+    assert_eq!(
+        starts,
+        vec![Position {
+            line: 2,
+            character: 66
+        }]
+    );
+}
+
+/// What the handler answers at `line`, `character` of `file`, in a project of
+/// `files` that compiles them in order.
+fn answer_in(
+    files: &[(&str, &str)],
+    file: usize,
+    line: u32,
+    character: u32,
+    include_declaration: bool,
+) -> Result<Vec<Location>, references::UsesUnknown> {
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    let (_tmp, mut state, uris) = project_state(&plain_project(&names), files);
     references::handle(
         &mut state,
         params(&uris[file], line, character, include_declaration),

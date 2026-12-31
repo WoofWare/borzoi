@@ -271,6 +271,9 @@ pub fn project_corpus_manifest(
 /// handler, the cursor position tested, the outcome and the expectation.
 /// Group unexpected hover types by symbol and list the positions that
 /// produced each result.
+/// List each use F# reports of a value, a parameter or a pattern's local
+/// that isn't written as its declaration's name, under `name premise`
+/// ([`crate::name_premise`]).
 ///
 /// If another project owns the file, record the skip. If FCS couldn't
 /// check the modified copy, record that separately with any diagnostics.
@@ -360,6 +363,37 @@ fn add_handler_entries(
         items.push((
             format!("{record} hover-type {variant}"),
             format!("{class} {verdict} at {}", probes.join(",")),
+        ));
+    }
+    for exception in &handlers.premise_exceptions {
+        let file = file_key(root, &record.project, project, &exception.file)?;
+        let (declared_in, start, end) = &exception.declaration;
+        let declared_at = plain.get(declared_in.as_path()).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a declaration in {}, which is not a source of {}",
+                declared_in.display(),
+                record.project.display()
+            ))
+        })?;
+        let used_at = plain.get(exception.file.as_path()).ok_or_else(|| {
+            ManifestError::Entry(format!(
+                "a use in {}, which is not a source of {}",
+                exception.file.display(),
+                record.project.display()
+            ))
+        })?;
+        items.push((
+            format!(
+                "{file}:{} {:?} name premise",
+                span(used_at, exception.range),
+                exception.name
+            ),
+            format!(
+                "written {:?} for the declaration at {}:{}",
+                exception.written,
+                file_key(root, &record.project, project, declared_in)?,
+                span(declared_at, (*start, *end))
+            ),
         ));
     }
     for path in &handlers.owned_elsewhere {

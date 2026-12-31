@@ -9,6 +9,11 @@
 //! Only count it as a reference to a value when we can rule out a label. If we can't
 //! identify the cursor's symbol, [`UsesUnknown`] explains why. The server reports
 //! `RequestFailed` so clients can distinguish a failed search from an empty result.
+//!
+//! An empty list says the symbol has no uses, so we give one only for a symbol
+//! that nothing outside its own file can use, and only when its name appears
+//! nowhere else in that file (`unused_in_own_file`). Otherwise we say that we
+//! found no uses but can't be sure there are none.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -17,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
+use borzoi_cst::syntax::{
+    AppExpr, AstNode, Expr, ImplFile, Pat, SyntaxKind, SyntaxNode, SyntaxToken,
+};
 use borzoi_sema::{Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
 use lsp_types::{Location, ReferenceParams, Uri};
 
@@ -71,6 +78,14 @@ pub enum UsesUnknown {
     /// with `op_`, which F# can also write in other ways (an operator for
     /// `op_`) that find-references doesn't look for.
     UnusualTypeName,
+    /// We found no uses, but this symbol is one that another file, or another
+    /// build of this file, might use, so we can't tell that it has none
+    /// (`unused_in_own_file`).
+    MayBeUsedElsewhere,
+    /// We found no uses, but the symbol's name also appears on `line`
+    /// (counted from 1) of its own file, and we don't check what it means
+    /// there.
+    NameWrittenElsewhere { line: usize },
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -116,6 +131,19 @@ impl UsesUnknown {
                                              ways, which find-references doesn't look for. \
                                              This doesn't mean the type has no uses."
                 .to_string(),
+            UsesUnknown::MayBeUsedElsewhere => "Find-references found no uses, but it only \
+                                                says that a symbol is unused when nothing \
+                                                outside its own file can use it: a local, a \
+                                                parameter of a `let` function or a lambda, or \
+                                                a `private` module value in a file without a \
+                                                signature, declared in a file without `#if`. \
+                                                This symbol may have uses it can't see."
+                .to_string(),
+            UsesUnknown::NameWrittenElsewhere { line } => format!(
+                "Find-references found no uses, but this symbol's name also appears on line \
+                 {line} of its file, and find-references doesn't check what it means there. \
+                 So it can't tell whether the symbol is unused."
+            ),
         }
     }
 }
@@ -490,7 +518,32 @@ fn project_references(
             }
         }
     }
-    let scan = Ok(scan);
+    // An empty list says there are no uses, so it needs the proof. A list
+    // already refused for a place left unresolved keeps that reason.
+    let scan = if scan.locations.is_empty() && scan.incomplete.is_none() {
+        match target_def(&fold.resolved, target_res, idx) {
+            Some((file_idx, def)) => {
+                let file = &fold.parses.files()[file_idx];
+                // F# pairs a signature with the implementation of the same
+                // qualified name.
+                let has_signature = fold
+                    .parses
+                    .files()
+                    .iter()
+                    .any(|other| other.file.as_impl().is_none() && other.qnof == file.qnof);
+                unused_in_own_file(
+                    file.file.syntax(),
+                    &fold.parses.texts()[file_idx],
+                    def,
+                    Analysed::InProject { has_signature },
+                )
+                .map(|()| scan)
+            }
+            None => Err(UsesUnknown::MayBeUsedElsewhere),
+        }
+    } else {
+        Ok(scan)
+    };
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
@@ -500,6 +553,328 @@ fn project_references(
     }))
 }
 
+/// How the file that declares a target was analysed.
+#[derive(Debug, Clone, Copy)]
+enum Analysed {
+    /// As a Compile item of a project; `has_signature` says whether a
+    /// signature file pairs with it.
+    InProject { has_signature: bool },
+    /// On its own, so we don't know whether a signature pairs with it.
+    Alone,
+}
+
+/// The names a use can take without the source writing them, so that a
+/// symbol of one of these names may be used where its name doesn't appear.
+/// F#'s compiler writes these names itself when it turns some syntax into
+/// ordinary code:
+///
+/// - `failwith`, the body of an `extern` without `DllImport` (`pars.fsy`);
+/// - each segment of a qualified path the checker builds
+///   (`CheckExpressions.fs`, `CheckComputationExpressions.fs`): an optional
+///   argument's `Microsoft.FSharp.Core.Some` and `None`, an index or slice's
+///   `Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicFunctions.GetArray…`
+///   and `Microsoft.FSharp.Core.Operators.OperatorIntrinsics.GetArraySlice…`
+///   ([`written_by_the_compiler`] matches those by prefix), an interpolated
+///   string's `System.String.Format` and
+///   `System.Globalization.CultureInfo.InvariantCulture`, `assert`'s
+///   `System.Diagnostics.Debug.Assert`, and a nullable operator's
+///   `global.System.Nullable`. Every segment counts: a module abbreviation
+///   or a value of that name could stand at any of them;
+/// - a numeric literal's `NumericLiteralQ.FromOne` and the like.
+///
+/// The compiler's other names are binders it declares itself (`_arg1`,
+/// `v`, `interpHole`), which shadow any of the user's, or members it looks
+/// up on a value (a computation expression's `Bind`), or names of types.
+const WRITTEN_BY_THE_COMPILER: [&str; 25] = [
+    "failwith",
+    "Microsoft",
+    "FSharp",
+    "Core",
+    "Some",
+    "None",
+    "LanguagePrimitives",
+    "IntrinsicFunctions",
+    "Operators",
+    "OperatorIntrinsics",
+    "System",
+    "String",
+    "Format",
+    "Globalization",
+    "CultureInfo",
+    "InvariantCulture",
+    "Diagnostics",
+    "Debug",
+    "Assert",
+    "Nullable",
+    "FromZero",
+    "FromOne",
+    "FromInt32",
+    "FromInt64",
+    "FromString",
+];
+
+/// Check whether F#'s compiler may write `name` without the source writing
+/// it ([`WRITTEN_BY_THE_COMPILER`]).
+fn written_by_the_compiler(name: &str) -> bool {
+    WRITTEN_BY_THE_COMPILER.contains(&name)
+        || ["NumericLiteral", "GetArray", "SetArray", "GetString"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+/// Decide whether an empty list is the right answer for `def`, declared in
+/// the file whose tree is `root` and text `text`, when we found no
+/// uses. It is only when nothing outside that file can use the symbol, and
+/// its name appears nowhere else in the file. All of these must hold:
+///
+/// - The file holds no `#if`. Every conditional section starts with that text
+///   (`lex.fsl`), so without it every build of the file compiles the same
+///   code. (With it, another build's defines could make the same name a
+///   public value.)
+/// - The symbol is a value, a parameter or a pattern's local, declared by one
+///   identifier without backticks, whose name the compiler never writes
+///   itself ([`written_by_the_compiler`]), and is one of:
+///   - declared inside an expression: a local value or function, a pattern's
+///     variable, or a parameter of a local function or a lambda. Not one
+///     inside a member, which an object expression declares (a member's
+///     parameter can be named from another file, as `T.M(x = 1)`);
+///   - in a file of a project with no signature: a parameter of a module's
+///     `let` function, or a module value or function written `private`. A
+///     class's `let` isn't one of these.
+///
+///   A file analysed on its own gets neither of the second kind, as we don't
+///   know whether a signature pairs with it.
+/// - The name's text appears nowhere in the file but at the declaration
+///   ([`written_elsewhere`]): not in a comment, a string, inactive code or a
+///   longer word. Every use of these symbols is an identifier written as the
+///   name (`corpus-diff`'s `name_premise` checks that against FCS), so it
+///   contains the name's text.
+fn unused_in_own_file(
+    root: &SyntaxNode,
+    text: &str,
+    def: &Def,
+    analysed: Analysed,
+) -> Result<(), UsesUnknown> {
+    let unsure = Err(UsesUnknown::MayBeUsedElsewhere);
+    match def.kind {
+        DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal => {}
+        DefKind::Type
+        | DefKind::UnionCase
+        | DefKind::ExceptionCase
+        | DefKind::ActivePattern
+        | DefKind::ActivePatternCase
+        | DefKind::EnumCase
+        | DefKind::Member
+        | DefKind::TypeParam => return unsure,
+    }
+    if text.contains("#if") {
+        return unsure;
+    }
+    let Some(token) = root
+        .token_at_offset(def.range.start())
+        .find(|token| token.kind() == SyntaxKind::IDENT_TOK && token.fcs_range() == def.range)
+    else {
+        return unsure;
+    };
+    // The declaration's own text. A declaration in backticks starts with a
+    // backtick, so it isn't a plain name.
+    let name = token.text();
+    if !is_plain_name(name) || written_by_the_compiler(name) {
+        return unsure;
+    }
+    if in_a_patterns_argument(&token) {
+        return unsure;
+    }
+    match scope_of(&token) {
+        Scope::Expression => {}
+        Scope::ModuleLet => {
+            let Analysed::InProject {
+                has_signature: false,
+            } = analysed
+            else {
+                return unsure;
+            };
+            if def.kind != DefKind::Parameter && !names_a_private_binding(&token) {
+                return unsure;
+            }
+        }
+        Scope::Other => return unsure,
+    }
+    match written_elsewhere(text, name, usize::from(def.range.start())) {
+        Some(at) => Err(UsesUnknown::NameWrittenElsewhere {
+            line: offset_to_position(text, at).line as usize + 1,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Check whether the declaration `token` stands in an argument of a pattern
+/// that applies a head to two or more arguments (`Scaled limit q`). Such a
+/// head is a parameterized active pattern, and each argument but the last is
+/// an expression, so `limit` may be a use of a value declared elsewhere,
+/// however the resolver records it. A `let`'s function head (`let f x y`)
+/// is a pattern of this shape too, and declares its arguments, unless its
+/// head starts with an upper-case letter and may name an active pattern.
+fn in_a_patterns_argument(token: &SyntaxToken) -> bool {
+    let mut inner = None::<SyntaxNode>;
+    for node in token.parent_ancestors() {
+        if Expr::can_cast(node.kind()) || node.kind() == SyntaxKind::MATCH_CLAUSE {
+            return false;
+        }
+        if node.kind() == SyntaxKind::LONG_IDENT_PAT {
+            // The declaration is in an argument, not in the head.
+            let in_argument = inner
+                .as_ref()
+                .is_some_and(|child| child.kind() != SyntaxKind::LONG_IDENT);
+            let arguments = node
+                .children()
+                .filter(|child| Pat::can_cast(child.kind()))
+                .count();
+            let function_head = node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::BINDING)
+                && node
+                    .children()
+                    .find(|child| child.kind() == SyntaxKind::LONG_IDENT)
+                    .and_then(|head| head.first_token())
+                    .is_some_and(|head| !head.text().starts_with(char::is_uppercase));
+            if in_argument && arguments >= 2 && !function_head {
+                return true;
+            }
+        }
+        inner = Some(node);
+    }
+    false
+}
+
+/// Where a declaration stands, as [`unused_in_own_file`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Inside an expression, and not inside a member there.
+    Expression,
+    /// In a module's `let` (a `LET_DECL`), not inside an expression.
+    ModuleLet,
+    /// Anywhere else: in a member, a constructor, a class's `let`, an
+    /// `extern` or a type.
+    Other,
+}
+
+/// Find where the declaration `token` stands: the first of an expression, a
+/// module's `let` or anything else that encloses it.
+fn scope_of(token: &SyntaxToken) -> Scope {
+    for node in token.parent_ancestors() {
+        if Expr::can_cast(node.kind()) {
+            return Scope::Expression;
+        }
+        match node.kind() {
+            SyntaxKind::LET_DECL => return Scope::ModuleLet,
+            SyntaxKind::MEMBER_DEFN
+            | SyntaxKind::IMPLICIT_CTOR
+            | SyntaxKind::GET_SET_MEMBER
+            | SyntaxKind::GET_SET_ACCESSOR
+            | SyntaxKind::MEMBER_LET_BINDINGS
+            | SyntaxKind::EXTERN_DECL
+            | SyntaxKind::TYPE_DEFN
+            | SyntaxKind::NESTED_MODULE_DECL
+            | SyntaxKind::MODULE_OR_NAMESPACE => return Scope::Other,
+            _ => {}
+        }
+    }
+    Scope::Other
+}
+
+/// Check whether the declaration `token` is the name a binding declares
+/// `private`: its pattern (`f` in `private f x`, or `a` in `private a, b`) is
+/// the binding's head, or an element of a tuple that is, and `private`
+/// stands right before it.
+fn names_a_private_binding(token: &SyntaxToken) -> bool {
+    let Some(parent) = token.parent() else {
+        return false;
+    };
+    let pattern = match parent.kind() {
+        SyntaxKind::NAMED_PAT => parent,
+        SyntaxKind::LONG_IDENT => {
+            let one_segment = parent
+                .children_with_tokens()
+                .filter(|element| element.kind() == SyntaxKind::IDENT_TOK)
+                .count()
+                == 1;
+            match parent.parent() {
+                Some(head) if one_segment && head.kind() == SyntaxKind::LONG_IDENT_PAT => head,
+                _ => return false,
+            }
+        }
+        _ => return false,
+    };
+    let in_head = pattern.parent().is_some_and(|container| {
+        container.kind() == SyntaxKind::BINDING
+            || (container.kind() == SyntaxKind::TUPLE_PAT
+                && container
+                    .parent()
+                    .is_some_and(|binding| binding.kind() == SyntaxKind::BINDING))
+    });
+    let mut before = pattern.prev_sibling_or_token();
+    while before
+        .as_ref()
+        .is_some_and(|element| element.kind().is_trivia())
+    {
+        before = before.and_then(|element| element.prev_sibling_or_token());
+    }
+    in_head
+        && before.is_some_and(|element| {
+            element.kind() == SyntaxKind::ACCESS_TOK
+                && element
+                    .as_token()
+                    .is_some_and(|access| access.text() == "private")
+        })
+}
+
+/// Find the first place in `text` where `name`'s text appears, other than
+/// `own` (the declaration's place).
+///
+/// `name` is the whole text of an identifier, so every character of it can
+/// continue an identifier, while the character after the declaration can't
+/// (the lexer ended the identifier there). So no match can start inside the
+/// declaration and run past its end, and it's safe to search on from the
+/// declaration's end. A match that starts before the declaration, whether
+/// it overlaps it or not, is found first.
+fn written_elsewhere(text: &str, name: &str, own: usize) -> Option<usize> {
+    let first = text.find(name)?;
+    if first != own {
+        return Some(first);
+    }
+    let after = first + name.len();
+    text[after..].find(name).map(|at| after + at)
+}
+
+/// Find the declaration of `target_res` (the target at a cursor in file
+/// `cursor`), and the file it is in.
+fn target_def(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    match target_res {
+        Resolution::Local(id) => Some((cursor, resolved.file(cursor).def(id))),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => resolved.item_def(target_res),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => None,
+    }
+}
+
+/// Check that `name`, a declaration's own text, is a plain name: it starts
+/// with a letter or `_` (not a backtick), and isn't an operator's compiled
+/// name (`op_…`).
+fn is_plain_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !name.starts_with("op_")
+}
+
 /// The declaration of `target_res` (the target at a cursor in file `cursor`),
 /// and the file it's in, if it's a type declared in the project.
 fn type_declared_at(
@@ -507,18 +882,7 @@ fn type_declared_at(
     target_res: Resolution,
     cursor: usize,
 ) -> Option<(usize, &Def)> {
-    let (file, def) = match target_res {
-        Resolution::Local(id) => (cursor, resolved.file(cursor).def(id)),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
-            resolved.item_def(target_res)?
-        }
-        Resolution::Entity(_)
-        | Resolution::Member { .. }
-        | Resolution::UnionCase { .. }
-        | Resolution::Deferred(_)
-        | Resolution::Unresolved => return None,
-    };
-    (def.kind == DefKind::Type).then_some((file, def))
+    target_def(resolved, target_res, cursor).filter(|(_, def)| def.kind == DefKind::Type)
 }
 
 /// The keys F# looks a type declared as `declared` up by
@@ -922,6 +1286,8 @@ fn single_file_references(
     let Some(parse) = source.parse() else {
         return unknown("parse_error", UsesUnknown::NotAnalysed);
     };
+    // Whether another language version would read the file into another tree.
+    let version_matters = parse.shape_depends_on_language_version;
     let Some(file) = ImplFile::cast(parse.root.clone()) else {
         return unknown("unsupported_file", UsesUnknown::NotAnalysed);
     };
@@ -1008,7 +1374,7 @@ fn single_file_references(
     let scan = if matches!(keys, Some(None)) {
         Err(UsesUnknown::UnusualTypeName)
     } else {
-        Ok(ReferenceScan {
+        let scan = ReferenceScan {
             locations: out,
             files_scanned,
             resolutions_scanned,
@@ -1020,7 +1386,23 @@ fn single_file_references(
                     line: offset_to_position(text, at).line as usize + 1,
                 }),
             spelling_tokens_visited: found.map_or(0, |found| found.tokens_visited),
-        })
+        };
+        // An empty list says there are no uses, so it needs the proof. We
+        // don't know which language version builds a file analysed alone, so
+        // its tree must be the same at every version. A list already refused
+        // for a place left unresolved keeps that reason.
+        if !scan.locations.is_empty() || scan.incomplete.is_some() {
+            Ok(scan)
+        } else if version_matters {
+            Err(UsesUnknown::MayBeUsedElsewhere)
+        } else {
+            match resolved.resolved_def(target_res) {
+                Some(def) => {
+                    unused_in_own_file(file.syntax(), text, def, Analysed::Alone).map(|()| scan)
+                }
+                None => Err(UsesUnknown::MayBeUsedElsewhere),
+            }
+        }
     };
     ReferencesAnswer {
         mode: "single_file",
@@ -1544,8 +1926,10 @@ mod tests {
     /// files' items, where a call has a label, and none where none does.
     /// Asked from `F0.fs`'s `g`, so the scan reads every file.
     /// In [`chain`], from `F1.fs`'s `x`: the left of `g (x = true)` is listed
-    /// where `g` is `F0.fs`'s own export, and left out, as before, where it
-    /// is exported through `F0.fsi`, whose def the map does not follow.
+    /// where `g` is `F0.fs`'s own export, and left out where it is exported
+    /// through `F0.fsi`, whose def the map does not follow. There it's `x`'s
+    /// only use, and `x` is a public value another file may use, so we give
+    /// no empty list.
     #[test]
     fn a_head_exported_through_a_signature_is_not_proved() {
         for signatures in [false, true] {
@@ -1557,7 +1941,12 @@ mod tests {
                 line: 2,
                 character: 4,
             };
-            let locations = handle(&mut state, params).unwrap();
+            let answer = handle(&mut state, params);
+            if signatures {
+                assert_eq!(answer, Err(UsesUnknown::MayBeUsedElsewhere));
+                continue;
+            }
+            let locations = answer.unwrap();
             let label = Position {
                 line: 3,
                 character: 11,
@@ -1754,4 +2143,43 @@ mod tests {
     /// The identifiers [`a_types_check_visits_each_identifier_once`] visits
     /// for 800 declarations.
     const VISITED_800: i64 = 810;
+
+    /// [`written_elsewhere`] finds the same first place as trying every
+    /// start. We check every text of up to seven characters from `a`, `B`, a
+    /// space and a quote, for names that overlap themselves, with the
+    /// declaration at each place where the name stands as a whole token.
+    #[test]
+    fn the_first_other_place_is_that_of_a_search_of_every_start() {
+        let alphabet = ['a', 'B', ' ', '"'];
+        let goes_on = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let mut texts = vec![String::new()];
+        let mut checked = 0;
+        for _ in 0..7 {
+            texts = texts
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            for text in &texts {
+                for name in ["a", "BB", "aa", "aBa", "aaa"] {
+                    let starts: Vec<usize> = (0..text.len())
+                        .filter(|&i| text[i..].starts_with(name))
+                        .collect();
+                    let whole = |&i: &usize| {
+                        !text[..i].chars().next_back().is_some_and(goes_on)
+                            && !text[i + name.len()..].chars().next().is_some_and(goes_on)
+                    };
+                    for own in starts.iter().copied().filter(whole) {
+                        let expected = starts.iter().copied().find(|&i| i != own);
+                        assert_eq!(
+                            written_elsewhere(text, name, own),
+                            expected,
+                            "{text:?} {name:?} {own:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 15_000, "{checked}");
+    }
 }
