@@ -1,7 +1,7 @@
 # #1254 step 3: find the symbol sets from the texts, under a limit
 
-Branch: `claude/find-the-symbol-sets-1254`, one commit (d21f3bf1) on step 1
-(`claude/folds-by-symbols-1254`, 5ad9a25a). It's next up for Codex, as round 4.
+Branch: `claude/find-the-symbol-sets-1254`, one commit (c8fffe5d) on today's
+`origin/main` (ba7d25dd), where step 1 now is (#2505). Ready for round 5.
 
 This is the independent review's design (`claude/cloud-notes-1254`,
 `VERDICT.md`). It replaces the closure search and its counted budget from
@@ -74,15 +74,38 @@ the review's measurement, and about 17 s with my larger files. So I kept
   under another set 60, too many 112, `#elif` 207.
 - `a_file_holds_at_most_its_bound_of_parses` (the memo).
 
+## Codex round 4
+
+Nothing wrong with the rule or its answers. Three findings, about cost and
+coverage, each now fixed:
+
+1. **The scan didn't check the request's `Watch`.** It now checks it before
+   each file (`symbol_sets` takes the `Watch`; `undecided_symbols` and
+   `build_parses` pass it on). Test: `a_scan_stops_at_its_checkpoint_and_scans_a_text_once`
+   cancels the request at each checkpoint in turn, through a `tracing`
+   subscriber on `inbox.checkpoint`. The scan stops there, having scanned
+   exactly the files before it. Undo check: without the checkpoint it fails.
+2. **Unchanged files were scanned again on each request.** Each file's names
+   are now kept beside the text they came from (`ScannedNames`, one entry per
+   file, replaced when its text changes), and reused while the VFS gives the
+   same text. Test: `a_second_request_scans_no_unchanged_file` scans 2 files,
+   then 0 on a repeat, then 1 after an edit. Undo check: without the reuse,
+   both tests fail.
+3. **The coverage count** now compares the names the first set read with
+   those any set read: 50 projects of 256 had a name read only under another
+   set.
+
 ## Checks
 
-- Passed on d21f3bf1: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on c8fffe5d: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; featureless Clippy for
-  `borzoi-cst`; strict rustdoc for `borzoi` and for `borzoi-cst` (with and
-  without features); the `symbol_sets`, `parses` and `project_deferral` unit
-  tests.
+  `borzoi-cst`; strict rustdoc for `borzoi`; the `symbol_sets` tests and the
+  undo checks above. On d21f3bf1, also strict rustdoc for `borzoi-cst`, and
+  the `parses` and `project_deferral` unit tests.
 - Running: the whole of `cargo test -p borzoi`, `-p borzoi-cst` and
-  `-p borzoi-oracle-harness`, and the `lsp` sweeps. I'll add the results.
+  `-p borzoi-oracle-harness`, and the `lsp` sweeps. The first run was stopped
+  when the disk filled up, from two targets building at once. I cleared their
+  incremental caches and started it again. I'll add the results.
   The scan is new code in `borzoi-cst` and changes nothing the parser does,
   so I don't expect the `cst` sweeps' manifests to move. I haven't run them.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
