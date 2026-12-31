@@ -77,11 +77,15 @@ impl Contribution {
 }
 
 /// The active `rec` block's contributions ([`OpenScope::rec_block`](super::open_scope::OpenScope::rec_block)):
-/// everything it declares, and the part its nested modules declare.
+/// everything it declares, the part its nested modules declare, and the part
+/// its own `let`s and `extern`s declare.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct RecBlock {
     pub(super) all: Contribution,
     pub(super) modules: Contribution,
+    /// Unlike the others, without what the enclosing blocks declare: those
+    /// are behind every name of this one.
+    pub(super) values: Contribution,
 }
 
 /// What one file's declarations contribute to later files through routes the
@@ -921,13 +925,20 @@ impl Resolver<'_> {
         let all = self.decls_contribution(decls.iter().cloned());
         let modules = self.decls_contribution(
             decls
+                .iter()
+                .filter(|d| matches!(d, ModuleDecl::NestedModule(_)))
+                .cloned(),
+        );
+        let values = self.decls_contribution(
+            decls
                 .into_iter()
-                .filter(|d| matches!(d, ModuleDecl::NestedModule(_))),
+                .filter(|d| matches!(d, ModuleDecl::Let(_) | ModuleDecl::Extern(_))),
         );
         self.push_contribution(&all, pos);
         let mut active = self.scope.rec_block.take().unwrap_or_default();
         active.all.merge(&all);
         active.modules.merge(&modules);
+        active.values = values;
         self.scope.rec_block = Some(active);
     }
 
@@ -956,6 +967,32 @@ impl Resolver<'_> {
             };
             self.push_contribution(&named, pos);
         }
+    }
+
+    /// After `decl`, a type, an exception or a module of a `rec` block: FCS
+    /// adds the block's values after all of those, so a value outranks a name
+    /// that `decl` just pushed, wherever in the block it is.
+    pub(super) fn reassert_rec_values(&mut self, decl: &ModuleDecl, pos: u32) {
+        let Some(block) = &self.scope.rec_block else {
+            return;
+        };
+        if block.values.is_empty() {
+            return;
+        }
+        let pushed = self.decls_contribution(std::iter::once(decl.clone()));
+        let contested = |values: &BTreeSet<String>| -> BTreeSet<String> {
+            values
+                .iter()
+                .filter(|name| pushed.names.contains(*name) || pushed.values.contains(*name))
+                .cloned()
+                .collect()
+        };
+        let contested = Contribution {
+            names: contested(&block.values.names),
+            values: contested(&block.values.values),
+            unlisted: false,
+        };
+        self.push_contribution(&contested, pos);
     }
 
     /// After a fold reached project module `path` — an `open` of it, its own

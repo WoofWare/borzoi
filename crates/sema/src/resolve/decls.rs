@@ -857,8 +857,10 @@ impl<'a> Resolver<'a> {
                 }
                 // In a `rec` block, the block's modules enter after its types,
                 // ahead of every member body: their `[<AutoOpen>]` contents
-                // outrank the cases just pushed.
-                self.reassert_rec_modules(u32::from(types.syntax().text_range().end()));
+                // outrank the cases just pushed. Its values enter after both.
+                let end = u32::from(types.syntax().text_range().end());
+                self.reassert_rec_modules(end);
+                self.reassert_rec_values(decl, end);
                 // 3. Now every name in the group is in scope, resolve the uses:
                 //    an augmentation's head (`type T with …`) is a *use* of an
                 //    existing type — resolve it against the table (a genuine
@@ -1888,6 +1890,12 @@ impl<'a> Resolver<'a> {
         }
         if matches!(decl, ModuleDecl::Types(_) | ModuleDecl::Exception(_)) {
             self.reassert_rec_modules(u32::from(decl.syntax().text_range().end()));
+        }
+        if matches!(
+            decl,
+            ModuleDecl::Types(_) | ModuleDecl::Exception(_) | ModuleDecl::NestedModule(_)
+        ) {
+            self.reassert_rec_values(decl, u32::from(decl.syntax().text_range().end()));
         }
     }
 

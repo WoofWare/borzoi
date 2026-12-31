@@ -718,7 +718,13 @@ const CONSTRUCTS: &[Construct] = &[
     Construct {
         id: "extension_member_param",
         fcs: "SynMemberDefn.Member of an optional extension",
-        template: "type System.String with\n    member _.M(«x»: int) = ignore USE\n",
+        template: "module Elsewhere =\n    type T() = class end\ntype Elsewhere.T with\n    member _.M(«x»: int) = ignore USE\n",
+        status: Status::Interned,
+    },
+    Construct {
+        id: "extension_member_param_unmatched",
+        fcs: "SynMemberDefn.Member of an optional extension whose header the walk can't match to a type",
+        template: "type global.System.String with\n    member _.M(«x»: int) = ignore USE\n",
         status: Status::Opaque,
     },
     Construct {
