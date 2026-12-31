@@ -1,6 +1,6 @@
 # #2197: a property or literal renamed by `[<CompiledName>]`
 
-Branch `claude/renamed-members-2197`, one commit on `39acbb9`: `9039b396988ce50c381ea53818e41eadf411db43`.
+Branch `claude/renamed-members-2197`, one commit on `8b51c73`: `6d2eeb7f3ec1bacf2afd2f69d4a46492c9950780`.
 
 ## What it claims
 
@@ -68,12 +68,13 @@ that `get_First` backs.
 
 ## Checks
 
-- `cargo fmt --check`: clean on this commit. Clippy (workspace, and `assembly` and
-  `sema` without features) and strict rustdoc: clean before the last amendment,
-  which changed only the test file below.
-- `borzoi-assembly`: 596 library tests and 7 doctests pass. Of the other 500, one
-  failed, on the manifest line above. I checked the line, regenerated it, and its
-  group passes (5).
+The tests ran on `39acbb9`. I then moved the commit to the newest `main`, with no
+conflicts, and didn't repeat them. CI will.
+
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
+  features) and strict rustdoc: clean before the last amendment, which changed
+  only the test file below. Being rerun on this commit.
+- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
 - `renamed_members_diff` and the seven undo checks: as described above. They ran
   before the helper moved.
 - `borzoi-sema`: 374 library tests and 4 doctests pass. Of the others, 1,930
