@@ -398,6 +398,10 @@ pub struct Deferral {
     capability: DeferredCapability,
     stage: DeclineStage,
     causes: Causes,
+    /// Whether go-to-definition and hover still answer the project over every
+    /// symbol set its build may use ([`SymbolSetsVerdict::Tried`]), so that
+    /// the sentence says what is lost without them.
+    answered_over_symbol_sets: bool,
 }
 
 impl Deferral {
@@ -410,6 +414,7 @@ impl Deferral {
             capability,
             stage,
             causes: Causes::from_rendered(causes),
+            answered_over_symbol_sets: false,
         }
     }
 
@@ -428,28 +433,77 @@ impl Deferral {
     /// The sentence the client sees for this feature. Compare these sentences
     /// separately so a change to one feature doesn't repeat warnings about another.
     pub fn clause(&self) -> String {
-        format!(
-            "{} — {}.",
-            self.capability.consequence(),
-            self.causes.render()
-        )
+        let consequence = if self.answered_over_symbol_sets {
+            "go-to-definition and hover answer only where every way the build may define its \
+             `#if` names agrees; find-references, completion, document and workspace symbols, \
+             semantic tokens and diagnostics fall back to single-file analysis and won't see \
+             other files in this project or its referenced assemblies"
+        } else {
+            self.capability.consequence()
+        };
+        format!("{} — {}.", consequence, self.causes.render())
     }
 }
 
-/// Whether a project whose files read names only the build decides
-/// ([`FoldRefusal::UndecidedSymbols`]) is read under every symbol set its
-/// build may use: the rule of `semantic::symbol_sets`, a function of the
-/// project's evaluation and texts alone.
+/// What reading a project under every symbol set its build may use came to,
+/// where its files read names only the build decides
+/// ([`FoldRefusal::UndecidedSymbols`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SymbolSetsVerdict {
-    /// Every way of giving these names values is tried.
-    Tried { names: Vec<String> },
+    /// Go-to-definition and hover try every way of giving these names values,
+    /// and answer where all of them agree.
+    ///
+    /// `version_doubted` says the project's language version is in doubt, so
+    /// a file that reads differently at another version the build may use
+    /// stops every set's fold, as it stops the project's own.
+    Tried {
+        names: Vec<String>,
+        version_doubted: bool,
+    },
     /// The files mention more such names than the most a project may for its
     /// sets to be tried: these.
     TooMany { names: Vec<String> },
     /// The project has too many files to read each once for every way of
     /// giving these names values.
     TooDear { names: Vec<String>, files: usize },
+}
+
+impl SymbolSetsVerdict {
+    /// What it means for the user, as the end of a sentence.
+    fn phrase(&self) -> String {
+        match self {
+            SymbolSetsVerdict::Tried {
+                names,
+                version_doubted,
+            } => format!(
+                "go-to-definition and hover still answer where all {} ways the build may \
+                 define {} agree, and the whole project can be read under each{}",
+                1 << names.len(),
+                names.join(", "),
+                if *version_doubted {
+                    ", which a file that reads differently at another language version the \
+                     build may use prevents"
+                } else {
+                    ""
+                },
+            ),
+            SymbolSetsVerdict::TooMany { names } => format!(
+                "the project's files read {} such names ({}), more than the {} for which \
+                 go-to-definition and hover try every way the build may define them",
+                names.len(),
+                names.join(", "),
+                crate::semantic::MOST_UNDECIDED_NAMES,
+            ),
+            SymbolSetsVerdict::TooDear { names, files } => format!(
+                "the build may define {} in {} ways, too many for go-to-definition and hover \
+                 to read the project's {files} files once for each (at most {} files, or four \
+                 times the project's)",
+                names.join(", "),
+                1 << names.len(),
+                crate::semantic::MOST_FILES_READ,
+            ),
+        }
+    }
 }
 
 /// Why we couldn't analyse the files in compilation order even though we could
@@ -481,10 +535,8 @@ pub enum FoldRefusal {
     /// It explains why the build may still define the ones in `names`. If it is
     /// absent, [`deferrals`] explains why we don't know the project's symbols.
     ///
-    /// `sets` says whether the project is read under every symbol set its
-    /// build may use (#1254), worked out with the refusal from the project's
-    /// evaluation and texts; `None` where its own defines are unknown, so no
-    /// set can give a name a value.
+    /// `sets` is what reading the project under every symbol set its build may
+    /// use came to, once a request has tried it (#1254).
     UndecidedSymbols {
         file: PathBuf,
         names: Vec<String>,
@@ -497,14 +549,14 @@ pub enum FoldRefusal {
 }
 
 impl FoldRefusal {
-    /// The names whose every set of values is tried, if this refusal is one
-    /// they are tried for.
+    /// The names whose every set of values definition and hover try, if this
+    /// refusal is one they try them for.
     pub(crate) fn names_tried(&self) -> Option<&[String]> {
         match self {
             FoldRefusal::UndecidedSymbols {
                 sets: Some(sets), ..
             } => match &**sets {
-                SymbolSetsVerdict::Tried { names } => Some(names),
+                SymbolSetsVerdict::Tried { names, .. } => Some(names),
                 SymbolSetsVerdict::TooMany { .. } | SymbolSetsVerdict::TooDear { .. } => None,
             },
             _ => None,
@@ -537,16 +589,21 @@ impl FoldRefusal {
                 lang_version_doubt_phrase(cause)
             )),
             FoldRefusal::UndecidedSymbols {
-                file, names, added, ..
+                file,
+                names,
+                added,
+                sets,
             } => {
                 let why = added
                     .as_ref()
                     .map(|added| format!(", because {}", build_added_phrase(added)));
+                let sets = sets.as_ref().map(|sets| format!("; {}", sets.phrase()));
                 Some(format!(
-                    "{}'s `#if` directives read {}, which the build may define or not{}",
+                    "{}'s `#if` directives read {}, which the build may define or not{}{}",
                     file.display(),
                     names.join(", "),
                     why.unwrap_or_default(),
+                    sets.unwrap_or_default(),
                 ))
             }
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
@@ -731,11 +788,16 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
             _ => &[],
         };
-        out.push(Deferral::new(
+        let mut deferral = Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
             std::iter::once(cause).chain(why.iter().map(render_define_cause)),
-        ));
+        );
+        deferral.answered_over_symbol_sets = matches!(
+            fold,
+            FoldOutcome::Refused(refusal) if refusal.names_tried().is_some()
+        );
+        out.push(deferral);
     }
 
     if eval.drops_reference_edges() {

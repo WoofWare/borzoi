@@ -38,11 +38,12 @@ use crate::handlers::{
     smallest_resolution_at,
 };
 use crate::position::position_to_offset;
-use crate::semantic::{FileResolution, LocatedFile, SemanticState};
+use crate::semantic::{FileResolution, LocatedFile, RequestEnv, SemanticState};
 use crate::server::State;
 use crate::workspace::Workspace;
 
 /// A go-to-definition response or a download needed before the server can reply.
+#[derive(Debug)]
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -54,7 +55,7 @@ pub enum DefinitionOutcome {
 
 /// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
 /// the reply. If downloads are unavailable, try [`url_location`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFetch {
     pub url: String,
     pub dest: PathBuf,
@@ -64,7 +65,8 @@ pub struct PendingFetch {
 
 /// A resolved referenced-assembly definition: an immediately-available location,
 /// or a cold remote source the shell must fetch.
-enum Located {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Located {
     Ready(Location),
     Deferred(PendingFetch),
 }
@@ -206,7 +208,17 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(ProjectDefinition::NotServed);
+        // Where the project is refused only for names its build may add, the
+        // answer every one of its symbol sets gives, if they all give one.
+        return Ok(
+            match super::symbol_sets::over_symbol_sets(state, &path, uri, None, byte, watch)?
+                .as_ref()
+                .and_then(super::symbol_sets::SetAnswers::definition)
+            {
+                Some(located) => ProjectDefinition::Served(Some(located.clone())),
+                None => ProjectDefinition::NotServed,
+            },
+        );
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
@@ -215,7 +227,7 @@ fn project_definition(
     else {
         return Ok(ProjectDefinition::NotServed);
     };
-    let answer = fold_definition(state, &located, &resolution, uri, byte, watch)?;
+    let answer = fold_definition(state, &located, &resolution, uri, byte, watch, None)?;
     Ok(match answer {
         // A `.fsi` Compile slot is inert in the folds, which is not a decline.
         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
@@ -227,13 +239,14 @@ fn project_definition(
 /// they declined the name there, recorded nothing, or named a symbol with no
 /// source to go to. A referenced-assembly source not yet cached resolves to
 /// [`Located::Deferred`] for the shell to fetch.
-fn fold_definition(
+pub(super) fn fold_definition(
     state: &mut State,
     located: &LocatedFile,
     resolution: &FileResolution,
     uri: &Uri,
     byte: usize,
     watch: &Watch,
+    shared: Option<&mut RequestEnv>,
 ) -> Result<Option<Located>, Superseded> {
     let State {
         semantic,
@@ -265,7 +278,11 @@ fn fold_definition(
             // Inference folds the prefix in Compile order (a receiver may be
             // an earlier file's value) and is cached per project.
             let inferred = match located.file().file.as_impl() {
-                Some(_) => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                Some(_) => match shared {
+                    Some(shared) => semantic
+                        .file_inference_over_sets(located, workspace, docs, watch, shared)?,
+                    None => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                },
                 None => None,
             };
             // The file's inference, paired with the env it ran against.

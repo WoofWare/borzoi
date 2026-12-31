@@ -80,9 +80,14 @@ pub fn handle_watched(
         // before this one nor the project's assemblies, so a name it resolves
         // where the folds declined is one it resolved by not looking.
         Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
-        // No project serves the file, or it is a signature item, which the
-        // folds leave inert.
-        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+        // A signature item, which the folds leave inert.
+        Some(_) => single_file_hover(state, &uri, &text, byte),
+        // No project's own fold serves the file. Where its project is refused
+        // only for names its build may add, every symbol set's fold may agree.
+        None => match hover_over_symbol_sets(state, &uri, &text, byte, watch)? {
+            Some(hover) => Some(hover),
+            None => single_file_hover(state, &uri, &text, byte),
+        },
     };
     if let Some(hover) = described {
         return Ok(Some(hover));
@@ -100,9 +105,9 @@ pub fn handle_watched(
 
 /// What a project hover reads: the cursor's file located in its project, and
 /// the prefix up to it resolved and inferred, with the env both ran against.
-struct FilePrefix {
-    located: LocatedFile,
-    inference: FileInference,
+pub(super) struct FilePrefix {
+    pub(super) located: LocatedFile,
+    pub(super) inference: FileInference,
 }
 
 impl FilePrefix {
@@ -146,6 +151,43 @@ fn file_prefix(
     };
     Ok(Some(FilePrefix { located, inference }))
 }
+
+/// The hover of the project's fold under each symbol set its build may use,
+/// where the project is refused under its evaluation's own symbols only
+/// because its files read names the evaluation leaves undecided (#1254).
+///
+/// It is decided from go-to-definition first, off the same folds
+/// ([`super::symbol_sets`]). Where every set leads it to the same place, the
+/// name is the same declaration under every set: the hover is every set's
+/// where they all give the same, and otherwise says that what hover shows of
+/// the name, such as its type, depends on which of the names the build
+/// defines. It never says the name has no definition. Where no set has a
+/// definition at the cursor, the hover is every set's where they all give the
+/// same one, its text and range alike. Otherwise, the sets find different
+/// declarations, and the hover is `None`: the caller then answers as for a
+/// refused project.
+fn hover_over_symbol_sets(
+    state: &mut State,
+    uri: &lsp_types::Uri,
+    text: &str,
+    byte: usize,
+    watch: &Watch,
+) -> Result<Option<Hover>, Superseded> {
+    let Ok(path) = uri.to_file_path() else {
+        return Ok(None);
+    };
+    let Some(answers) =
+        super::symbol_sets::over_symbol_sets(state, &path, uri, Some(text), byte, watch)?
+    else {
+        return Ok(None);
+    };
+    Ok(answers.hover_decision())
+}
+
+/// The heading of a hover that says what it shows depends on the build's
+/// symbols: the hover of a name that every symbol set finds the same
+/// declaration of, where the sets' hovers differ.
+pub const DEPENDS_ON_SYMBOLS: &str = "**Depends on the build's `#if` symbols**";
 
 /// Whether a position was classified against a real evaluated project. Lets
 /// [`definition_unavailable_hover`] fall back to single-file classification
@@ -309,7 +351,12 @@ fn unavailable_hover(
 
 /// Project-level hover: the cursor's file is in a fully-evaluated project,
 /// so we can resolve cross-file `Item`s and assembly entities too.
-fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize) -> Option<Hover> {
+pub(super) fn project_hover(
+    state: &mut State,
+    prefix: &FilePrefix,
+    text: &str,
+    byte: usize,
+) -> Option<Hover> {
     let FilePrefix { located, inference } = prefix;
     let State {
         semantic,

@@ -240,7 +240,7 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
     }
     let (names, sets) = match verdict(&mut sema, &mut ws, &docs, &proj) {
         None => (BTreeSet::new(), vec![SymbolSet::served()]),
-        Some(SymbolSetsVerdict::Tried { names }) => {
+        Some(SymbolSetsVerdict::Tried { names, .. }) => {
             let sets = every_set(&names);
             (names.into_iter().collect::<BTreeSet<_>>(), sets)
         }
@@ -531,7 +531,7 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
         });
         let mut scanned = ScannedNames::default();
         let found = tracing::subscriber::with_default(Arc::clone(&subscriber), || {
-            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch)
+            symbol_sets(&paths, &decided, &docs, &mut scanned, &watch, false)
         });
         assert!(found.is_err(), "stopped at checkpoint {at}");
         assert_eq!(
@@ -542,9 +542,23 @@ fn a_scan_stops_at_its_checkpoint_and_scans_a_text_once() {
     }
     let mut scanned = ScannedNames::default();
     let watch = Watch::unwatched();
-    let first = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let first = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        &docs,
+        &mut scanned,
+        &watch,
+        false,
+    ));
     assert_eq!(scanned.scanned(), paths.len() as u64);
-    let again = never_superseded(symbol_sets(&paths, &decided, &docs, &mut scanned, &watch));
+    let again = never_superseded(symbol_sets(
+        &paths,
+        &decided,
+        &docs,
+        &mut scanned,
+        &watch,
+        false,
+    ));
     assert_eq!(again, first);
     assert_eq!(
         scanned.scanned(),
@@ -592,18 +606,19 @@ fn a_renamed_symbol_drops_its_sets_folds() {
             uri.clone(),
             format!("#if NET{}_0\nlet a = 1\n#endif\n", i + 20),
         );
-        let Some(SymbolSetsVerdict::Tried { names }) = verdict(&mut sema, &mut ws, &docs, &proj)
+        let Some(SymbolSetsVerdict::Tried { names, .. }) =
+            verdict(&mut sema, &mut ws, &docs, &proj)
         else {
             panic!("tried")
         };
         for set in every_set(&names) {
             never_superseded(sema.resolved_prefix_in(
-                &proj,
-                &set,
+                &FoldKey::new(&proj, &set),
                 usize::MAX,
                 &mut ws,
                 &docs,
                 &Watch::unwatched(),
+                None,
             ));
         }
         let held = |keys: Vec<&FoldKey>| {
