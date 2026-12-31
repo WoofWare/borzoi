@@ -111,8 +111,7 @@ everything in `cst` again:
 
 On earlier bases, with the same change:
 - The `parser-corpus-diff` sweep on `066dfe0`: passed, 4 of 4, and moved only
-  the three lines above. It's running again on `6aaa6c4`, and I'll change this
-  report if it fails.
+  the three lines above. It passes on `6aaa6c4` too.
 - The panic sweeps, built as CI builds them: 6 passed.
 - The server's 96 diagnostics tests passed, with the changed input.
 - Clippy on the workspace, Clippy on `cst` without features, and both
