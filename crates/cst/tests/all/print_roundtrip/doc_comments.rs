@@ -593,7 +593,7 @@ fn comments<'a>(
 /// Why the tree has no place for a comment, from the cases that it is inside.
 fn no_place(inside: &[&str]) -> &'static str {
     match inside {
-        [.., "LetOrUse", "SynBinding"] => "on a `let` in an expression",
+        [.., "LetOrUse", "SynBinding"] => "on a `let` or `use` in an expression",
         [.., "ObjExpr", "Member", "SynBinding"] => {
             "on a member of an object expression in an expression (F# ignores it)"
         }

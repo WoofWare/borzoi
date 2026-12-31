@@ -114,7 +114,7 @@ type-check, it also checks that F# gives each comment to the right declaration, 
 comment is left without one (FS3520). The corpus round trip keeps the doc comments of each
 declaration that it keeps: F# must read the same lines on the same declaration of the printing.
 The manifest line of a file with comments says how many were kept, and why any others were lost.
-The tree has nowhere to put a comment on a `let` inside an expression, or on a field of a union
+The tree has nowhere to put a comment on a `let` or `use` inside an expression, or on a field of a union
 case or an exception, although F# shows both (#2448). It has nowhere to put one on a type extension
 either, but F# ignores those. The round trip doesn't check which symbols of a corpus file F#
 documents (#2447).
