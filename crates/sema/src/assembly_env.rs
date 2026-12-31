@@ -4245,6 +4245,16 @@ impl AssemblyEnv {
         }
     }
 
+    /// Is this a class with no instance constructor at all, public or not?
+    pub fn is_static_class(&self, handle: EntityHandle) -> bool {
+        let e = self.entity(handle);
+        e.kind == EntityKind::Class
+            && !e
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Method(mm) if mm.is_constructor && !mm.is_static))
+    }
+
     /// Is this a class with instance constructors but no public one? If so, F#
     /// can find the class and reject the construction without trying another
     /// meaning of the path.
@@ -6206,6 +6216,23 @@ impl AssemblyEnv {
                 let e = self.entity(c);
                 e.source_name.as_deref().unwrap_or(&e.name) == name
             }
+        })
+    }
+
+    /// The public generic types in `handle` that are called `name`, with any
+    /// number of type parameters. A lookup for a non-generic nested type misses
+    /// them.
+    pub fn public_generic_types_in<'a>(
+        &'a self,
+        handle: EntityHandle,
+        name: &'a str,
+    ) -> impl Iterator<Item = EntityHandle> + 'a {
+        self.children(handle).iter().copied().filter(move |&c| {
+            let entity = self.entity(c);
+            self.is_public(c)
+                && entity.kind != EntityKind::Module
+                && !entity.generic_parameters.is_empty()
+                && entity.source_name.as_deref().unwrap_or(&entity.name) == name
         })
     }
 

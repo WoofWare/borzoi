@@ -98,6 +98,7 @@ mod infer_suffix_irrelevance;
 mod infer_type_budget;
 mod infer_union_case_diff;
 mod interning_order;
+mod library_type_and_module_grid;
 mod manifest_autoopen_surface_diff;
 mod measured_builds;
 mod member_hiding_diff;

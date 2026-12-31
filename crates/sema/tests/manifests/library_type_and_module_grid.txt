@@ -1,0 +1,1059 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all library_type_and_module_grid::
+type Auto Extension, module Auto GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Auto Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Enclosing Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module First Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Extension, module Second Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Auto Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Enclosing Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module First Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Inherited, module Second Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Auto Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Enclosing Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module First Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto Nothing, module Second Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Auto Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Enclosing Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module First Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto StaticMember, module Second Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Auto Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Enclosing Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module First Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second GenericClass, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second UnionCase, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second UnionCase, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Value, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Auto UnionCase, module Second Value, Two	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Extension, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Enclosing Extension, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Enclosing Extension, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module First Value, Three	fcs=M head=M leaf=M
+type Enclosing Extension, module First Value, Two	fcs=M head=M leaf=M
+type Enclosing Extension, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Extension, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Extension, module Second Value, Three	fcs=M head=M leaf=M
+type Enclosing Extension, module Second Value, Two	fcs=M head=M leaf=M
+type Enclosing Inherited, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Enclosing Inherited, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Enclosing Inherited, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module First Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module First Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module First Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module First PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module First PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module First Value, Three	fcs=M head=M leaf=M
+type Enclosing Inherited, module First Value, Two	fcs=M head=M leaf=M
+type Enclosing Inherited, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Inherited, module Second Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Second Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Second Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Second PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Second PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Enclosing Inherited, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Inherited, module Second Value, Three	fcs=M head=M leaf=M
+type Enclosing Inherited, module Second Value, Two	fcs=M head=M leaf=M
+type Enclosing Nothing, module Auto GenericClass, Three	fcs=- head=T leaf=deferred:no-claim
+type Enclosing Nothing, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Auto Module, Two	fcs=- head=T leaf=deferred:no-claim
+type Enclosing Nothing, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Enclosing Nothing, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Enclosing Nothing, module First GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module First Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module First Value, Three	fcs=M head=M leaf=M
+type Enclosing Nothing, module First Value, Two	fcs=M head=M leaf=M
+type Enclosing Nothing, module Second GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module Second Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing Nothing, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing Nothing, module Second Value, Three	fcs=M head=M leaf=M
+type Enclosing Nothing, module Second Value, Two	fcs=M head=M leaf=M
+type Enclosing StaticMember, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Auto Module, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto Nothing, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto Nothing, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing StaticMember, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing Module, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Enclosing StaticMember, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Enclosing StaticMember, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module First Module, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module First Nothing, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module First Nothing, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module First PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module First PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module First Value, Three	fcs=M head=M leaf=M
+type Enclosing StaticMember, module First Value, Two	fcs=M head=M leaf=M
+type Enclosing StaticMember, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing StaticMember, module Second Module, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Second Nothing, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Second Nothing, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing StaticMember, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing StaticMember, module Second Value, Three	fcs=M head=M leaf=M
+type Enclosing StaticMember, module Second Value, Two	fcs=M head=M leaf=M
+type Enclosing UnionCase, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Auto Module, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto Nothing, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto Nothing, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Enclosing UnionCase, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing Module, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Enclosing UnionCase, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Enclosing UnionCase, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module First Module, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module First Nothing, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module First Nothing, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module First PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module First PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module First Value, Three	fcs=M head=M leaf=M
+type Enclosing UnionCase, module First Value, Two	fcs=M head=M leaf=M
+type Enclosing UnionCase, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Enclosing UnionCase, module Second Module, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Second Nothing, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Second Nothing, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type Enclosing UnionCase, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Enclosing UnionCase, module Second Value, Three	fcs=M head=M leaf=M
+type Enclosing UnionCase, module Second Value, Two	fcs=M head=M leaf=M
+type First Extension, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Extension, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Enclosing Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Enclosing Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Enclosing Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Enclosing PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Enclosing PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Extension, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Enclosing Value, Three	fcs=M head=M leaf=M
+type First Extension, module Enclosing Value, Two	fcs=M head=M leaf=M
+type First Extension, module First GenericClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module First GenericStaticClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First Module, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First Nothing, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First PrivateValue, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module First UnionCase, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module First Value, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Extension, module First Value, Three	fcs=M head=M leaf=M
+type First Extension, module First Value, Two	fcs=M head=M leaf=M
+type First Extension, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Extension, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Extension, module Second Value, Three	fcs=M head=M leaf=M
+type First Extension, module Second Value, Two	fcs=M head=M leaf=M
+type First Inherited, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Inherited, module First GenericClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Inherited, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module First GenericStaticClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Inherited, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module First Module, Qualified	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module First Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First Nothing, Qualified	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First PrivateValue, Qualified	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module First UnionCase, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Inherited, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module First Value, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Inherited, module First Value, Three	fcs=M head=M leaf=M
+type First Inherited, module First Value, Two	fcs=M head=M leaf=M
+type First Inherited, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Inherited, module Second Module, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Second Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Second Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Second PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Second PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type First Inherited, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Inherited, module Second Value, Three	fcs=M head=M leaf=M
+type First Inherited, module Second Value, Two	fcs=M head=M leaf=M
+type First Nothing, module Auto GenericClass, Three	fcs=- head=T leaf=deferred:no-claim
+type First Nothing, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Auto Module, Two	fcs=- head=T leaf=deferred:no-claim
+type First Nothing, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type First Nothing, module Enclosing GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Enclosing Module, Two	fcs=- head=T leaf=deferred:no-claim
+type First Nothing, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Enclosing Value, Three	fcs=M head=M leaf=M
+type First Nothing, module Enclosing Value, Two	fcs=M head=M leaf=M
+type First Nothing, module First GenericClass, Qualified	fcs=M head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Nothing, module First GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module First Module, Qualified	fcs=- head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Nothing, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module First Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module First UnionCase, Qualified	fcs=M head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Nothing, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module First Value, Qualified	fcs=M head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First Nothing, module First Value, Three	fcs=M head=M leaf=M
+type First Nothing, module First Value, Two	fcs=M head=M leaf=M
+type First Nothing, module Second GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module Second Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type First Nothing, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First Nothing, module Second Value, Three	fcs=M head=M leaf=M
+type First Nothing, module Second Value, Two	fcs=M head=M leaf=M
+type First StaticMember, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type First StaticMember, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type First StaticMember, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type First StaticMember, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Auto Module, Two	fcs=T head=T leaf=T
+type First StaticMember, module Auto Nothing, Three	fcs=T head=T leaf=T
+type First StaticMember, module Auto Nothing, Two	fcs=T head=T leaf=T
+type First StaticMember, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type First StaticMember, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type First StaticMember, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing GenericClass, Three	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing Module, Two	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type First StaticMember, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First StaticMember, module First GenericClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First StaticMember, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module First GenericStaticClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First StaticMember, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module First Module, Qualified	fcs=T head=T leaf=T
+type First StaticMember, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module First Module, Two	fcs=T head=T leaf=T
+type First StaticMember, module First Nothing, Qualified	fcs=T head=T leaf=T
+type First StaticMember, module First Nothing, Three	fcs=T head=T leaf=T
+type First StaticMember, module First Nothing, Two	fcs=T head=T leaf=T
+type First StaticMember, module First PrivateValue, Qualified	fcs=T head=T leaf=T
+type First StaticMember, module First PrivateValue, Three	fcs=T head=T leaf=T
+type First StaticMember, module First PrivateValue, Two	fcs=T head=T leaf=T
+type First StaticMember, module First UnionCase, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First StaticMember, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module First Value, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First StaticMember, module First Value, Three	fcs=M head=M leaf=M
+type First StaticMember, module First Value, Two	fcs=M head=M leaf=M
+type First StaticMember, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First StaticMember, module Second Module, Two	fcs=T head=T leaf=T
+type First StaticMember, module Second Nothing, Three	fcs=T head=T leaf=T
+type First StaticMember, module Second Nothing, Two	fcs=T head=T leaf=T
+type First StaticMember, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type First StaticMember, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type First StaticMember, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First StaticMember, module Second Value, Three	fcs=M head=M leaf=M
+type First StaticMember, module Second Value, Two	fcs=M head=M leaf=M
+type First UnionCase, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type First UnionCase, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type First UnionCase, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type First UnionCase, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Auto Module, Two	fcs=T head=T leaf=T
+type First UnionCase, module Auto Nothing, Three	fcs=T head=T leaf=T
+type First UnionCase, module Auto Nothing, Two	fcs=T head=T leaf=T
+type First UnionCase, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type First UnionCase, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type First UnionCase, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing GenericClass, Three	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing Module, Two	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type First UnionCase, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type First UnionCase, module First GenericClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First UnionCase, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module First GenericStaticClass, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First UnionCase, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module First Module, Qualified	fcs=T head=T leaf=T
+type First UnionCase, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module First Module, Two	fcs=T head=T leaf=T
+type First UnionCase, module First Nothing, Qualified	fcs=T head=T leaf=T
+type First UnionCase, module First Nothing, Three	fcs=T head=T leaf=T
+type First UnionCase, module First Nothing, Two	fcs=T head=T leaf=T
+type First UnionCase, module First PrivateValue, Qualified	fcs=T head=T leaf=T
+type First UnionCase, module First PrivateValue, Three	fcs=T head=T leaf=T
+type First UnionCase, module First PrivateValue, Two	fcs=T head=T leaf=T
+type First UnionCase, module First UnionCase, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First UnionCase, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module First Value, Qualified	fcs=T head=deferred:no-claim leaf=deferred:contested_rooting@root
+type First UnionCase, module First Value, Three	fcs=M head=M leaf=M
+type First UnionCase, module First Value, Two	fcs=M head=M leaf=M
+type First UnionCase, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type First UnionCase, module Second Module, Two	fcs=T head=T leaf=T
+type First UnionCase, module Second Nothing, Three	fcs=T head=T leaf=T
+type First UnionCase, module Second Nothing, Two	fcs=T head=T leaf=T
+type First UnionCase, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type First UnionCase, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type First UnionCase, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type First UnionCase, module Second Value, Three	fcs=M head=M leaf=M
+type First UnionCase, module Second Value, Two	fcs=M head=M leaf=M
+type Second Extension, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Extension, module Enclosing GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Enclosing GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Enclosing GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Enclosing Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Enclosing Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Enclosing Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Enclosing PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Enclosing PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Second Extension, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Second Extension, module First GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module First GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module First GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module First Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module First Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module First Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module First PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module First PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Extension, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module First Value, Three	fcs=M head=M leaf=M
+type Second Extension, module First Value, Two	fcs=M head=M leaf=M
+type Second Extension, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second Module, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second Nothing, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second Nothing, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second PrivateValue, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second PrivateValue, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Extension, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Extension, module Second Value, Three	fcs=M head=M leaf=M
+type Second Extension, module Second Value, Two	fcs=M head=M leaf=M
+type Second Inherited, module Auto GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Auto GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Auto Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module First GenericClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module First GenericStaticClass, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First GenericStaticClass, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Inherited, module First Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module First UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module First UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module First Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module First Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Inherited, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Inherited, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Inherited, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Inherited, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second Inherited, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Inherited, module Second Module, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Second Nothing, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Second Nothing, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Second PrivateValue, Three	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Second PrivateValue, Two	fcs=T head=T leaf=deferred:no-claim
+type Second Inherited, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Inherited, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Inherited, module Second Value, Three	fcs=M head=M leaf=M
+type Second Inherited, module Second Value, Two	fcs=M head=M leaf=M
+type Second Nothing, module Auto GenericClass, Three	fcs=- head=T leaf=deferred:no-claim
+type Second Nothing, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Auto Module, Two	fcs=- head=T leaf=deferred:no-claim
+type Second Nothing, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=deferred:no-claim
+type Second Nothing, module Enclosing GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module Enclosing GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Enclosing Module, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Enclosing Module, Two	fcs=- head=T leaf=deferred:no-claim
+type Second Nothing, module Enclosing UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Enclosing UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Enclosing Value, Three	fcs=M head=M leaf=M
+type Second Nothing, module Enclosing Value, Two	fcs=M head=M leaf=M
+type Second Nothing, module First GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module First GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module First Module, Two	fcs=- head=T leaf=deferred:no-claim
+type Second Nothing, module First UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module First UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module First Value, Three	fcs=M head=M leaf=M
+type Second Nothing, module First Value, Two	fcs=M head=M leaf=M
+type Second Nothing, module Second GenericClass, Three	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module Second Module, Two	fcs=- head=deferred:no-claim leaf=deferred:no-claim
+type Second Nothing, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second Nothing, module Second Value, Three	fcs=M head=M leaf=M
+type Second Nothing, module Second Value, Two	fcs=M head=M leaf=M
+type Second StaticMember, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Auto Module, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Auto Nothing, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Auto Nothing, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing GenericClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing Module, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module First GenericClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module First GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module First GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second StaticMember, module First GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second StaticMember, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second StaticMember, module First Module, Two	fcs=T head=T leaf=T
+type Second StaticMember, module First Nothing, Three	fcs=T head=T leaf=T
+type Second StaticMember, module First Nothing, Two	fcs=T head=T leaf=T
+type Second StaticMember, module First PrivateValue, Three	fcs=T head=T leaf=T
+type Second StaticMember, module First PrivateValue, Two	fcs=T head=T leaf=T
+type Second StaticMember, module First UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module First UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module First Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module First Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second StaticMember, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second StaticMember, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second StaticMember, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second StaticMember, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second StaticMember, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second StaticMember, module Second Module, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Second Nothing, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Second Nothing, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type Second StaticMember, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type Second StaticMember, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second StaticMember, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second StaticMember, module Second Value, Three	fcs=M head=M leaf=M
+type Second StaticMember, module Second Value, Two	fcs=M head=M leaf=M
+type Second UnionCase, module Auto GenericClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Auto GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Auto GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Auto GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Auto Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Auto Module, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Auto Nothing, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Auto Nothing, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Auto PrivateValue, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Auto PrivateValue, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Auto UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Auto UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Auto Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Auto Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing GenericClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing Module, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing Module, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing Nothing, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing Nothing, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing PrivateValue, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing PrivateValue, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Enclosing UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Enclosing Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module First GenericClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module First GenericClass, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module First GenericStaticClass, Three	fcs=T head=T leaf=T
+type Second UnionCase, module First GenericStaticClass, Two	fcs=T head=T leaf=T
+type Second UnionCase, module First Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second UnionCase, module First Module, Two	fcs=T head=T leaf=T
+type Second UnionCase, module First Nothing, Three	fcs=T head=T leaf=T
+type Second UnionCase, module First Nothing, Two	fcs=T head=T leaf=T
+type Second UnionCase, module First PrivateValue, Three	fcs=T head=T leaf=T
+type Second UnionCase, module First PrivateValue, Two	fcs=T head=T leaf=T
+type Second UnionCase, module First UnionCase, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module First UnionCase, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module First Value, Three	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module First Value, Two	fcs=M head=T wrong=#2109 leaf=T wrong=#2109
+type Second UnionCase, module Second GenericClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second UnionCase, module Second GenericClass, Two	fcs=M head=M leaf=deferred:no-claim
+type Second UnionCase, module Second GenericStaticClass, Three	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second UnionCase, module Second GenericStaticClass, Two	fcs=T head=deferred:no-claim leaf=deferred:no-claim
+type Second UnionCase, module Second Module, Three	fcs=M head=deferred:no-claim leaf=deferred:no-claim
+type Second UnionCase, module Second Module, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Second Nothing, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Second Nothing, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Second PrivateValue, Three	fcs=T head=T leaf=T
+type Second UnionCase, module Second PrivateValue, Two	fcs=T head=T leaf=T
+type Second UnionCase, module Second UnionCase, Three	fcs=M head=M leaf=deferred:no-claim
+type Second UnionCase, module Second UnionCase, Two	fcs=M head=M leaf=deferred:no-claim
+type Second UnionCase, module Second Value, Three	fcs=M head=M leaf=M
+type Second UnionCase, module Second Value, Two	fcs=M head=M leaf=M
