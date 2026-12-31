@@ -39,7 +39,7 @@ pub enum ExistenceInput {
 }
 
 /// One entity directly inside a namespace or another entity.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Child {
     /// The canonical name.
     name: String,
@@ -54,7 +54,7 @@ struct Child {
 
 /// Everything the referenced assemblies declare, at every accessibility, as
 /// the extension gate's existence questions read it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExistenceSet {
     /// Every prefix of every namespace and of every entity's path.
     prefixes: HashSet<Vec<String>>,
@@ -80,10 +80,131 @@ pub struct ExistenceSet {
     synthetic: bool,
     /// Some assembly's declarations are unknown.
     unknowable: bool,
+    /// For each F# assembly whose signature data we read (and each synthetic
+    /// one), the modules it declares and the names it mentions. Used by
+    /// [`Self::a_module_may_take_the_path`].
+    module_owners: Vec<ModuleOwner>,
+    /// How many string tables [`Self::a_module_may_take_the_path`] has scanned.
+    #[cfg(test)]
+    scans: ScanCount,
+}
+
+/// A count of string-table scans, shared by the clones of one set. Two sets
+/// are equal whatever their counts.
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+struct ScanCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(test)]
+impl PartialEq for ScanCount {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+impl Eq for ScanCount {}
+
+/// The answers that [`ExistenceSet::a_module_may_take_the_path`] has given,
+/// keyed by the pair of names it was asked about: a module name and the next
+/// segment's name.
+pub(crate) type ModuleHeadMemo = HashMap<(String, String), bool>;
+
+/// One assembly's modules and names, for
+/// [`ExistenceSet::a_module_may_take_the_path`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ModuleOwner {
+    /// Every name that source could use for a module the assembly declares,
+    /// at any depth and any accessibility ([`module_spellings`]).
+    modules: HashSet<String>,
+    /// Every name the assembly mentions: its signature data's string table
+    /// (shared with the index), or, for a synthetic assembly, the names of
+    /// its entities, members and union cases.
+    strings: std::sync::Arc<[String]>,
+    /// The pieces of [`Self::strings`], built the first time we're asked.
+    pieces: Pieces,
+}
+
+/// Every run of one to four bytes in some string of a table, so that we can
+/// tell that a name occurs in no string without reading the table
+/// ([`Pieces::may_occur`]). Built when first asked for, and shared by the
+/// clones of a set; two are equal whatever they hold, because they are made
+/// from the strings beside them.
+#[derive(Debug, Clone, Default)]
+struct Pieces(std::sync::Arc<std::sync::OnceLock<HashSet<u64>>>);
+
+impl PartialEq for Pieces {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Pieces {}
+
+/// A run of one to four bytes as one number: the bytes, then the length
+/// above them, so that runs of different lengths never meet.
+fn piece(bytes: &[u8]) -> u64 {
+    debug_assert!((1..=4).contains(&bytes.len()));
+    let mut out = 0u64;
+    for &b in bytes {
+        out = (out << 8) | u64::from(b);
+    }
+    out | ((bytes.len() as u64) << 32)
+}
+
+impl Pieces {
+    /// The pieces of `strings`, built on the first call.
+    fn of(&self, strings: &[String]) -> &HashSet<u64> {
+        self.0.get_or_init(|| {
+            let mut out = HashSet::default();
+            for s in strings {
+                let b = s.as_bytes();
+                for start in 0..b.len() {
+                    for len in 1..=4.min(b.len() - start) {
+                        out.insert(piece(&b[start..start + len]));
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Whether `name` may occur in one of `strings`. A name of up to four
+    /// bytes occurs exactly when it is one of the pieces. A longer one can
+    /// occur only if each of its four-byte runs is a piece, since each of
+    /// them is a run of the string it occurs in; then the caller still
+    /// searches.
+    fn may_occur(&self, strings: &[String], name: &str) -> Occurs {
+        let b = name.as_bytes();
+        if b.is_empty() {
+            return Occurs::Maybe;
+        }
+        let pieces = self.of(strings);
+        if b.len() <= 4 {
+            return if pieces.contains(&piece(b)) {
+                Occurs::Yes
+            } else {
+                Occurs::No
+            };
+        }
+        if b.windows(4).all(|w| pieces.contains(&piece(w))) {
+            Occurs::Maybe
+        } else {
+            Occurs::No
+        }
+    }
+}
+
+/// What [`Pieces::may_occur`] knows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Occurs {
+    Yes,
+    No,
+    Maybe,
 }
 
 /// Where one possible extension is declared.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ExtensionSite {
     /// The declaring entity's namespace, canonical.
     namespace: Vec<String>,
@@ -92,6 +213,59 @@ struct ExtensionSite {
     /// `Some(true)` for an instance extension, `Some(false)` for a static
     /// one, `None` when either.
     instance: Option<bool>,
+}
+
+/// A synthetic assembly's [`ModuleOwner`], while we add its entities.
+#[derive(Default)]
+struct SyntheticOwner {
+    modules: HashSet<String>,
+    strings: Vec<String>,
+}
+
+impl SyntheticOwner {
+    /// `entity`, and everything under it.
+    fn add_entity(&mut self, entity: &Entity) {
+        if entity.kind == EntityKind::Module {
+            self.modules.extend(module_spellings(&entity.name));
+            if let Some(source) = &entity.source_name {
+                self.modules.extend(module_spellings(source));
+            }
+        }
+        self.strings.push(entity.name.clone());
+        self.strings.extend(entity.source_name.clone());
+        for member in &entity.members {
+            self.strings.push(match member {
+                borzoi_assembly::Member::Method(m) => {
+                    m.source_name.clone().unwrap_or_else(|| m.name.clone())
+                }
+                borzoi_assembly::Member::Field(f) => f.name.clone(),
+                borzoi_assembly::Member::Property(p) => p.name.clone(),
+                borzoi_assembly::Member::Event(e) => e.name.clone(),
+            });
+            if let borzoi_assembly::Member::Method(m) = member {
+                self.strings.push(m.name.clone());
+            }
+        }
+        if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+            self.strings.extend(cases.iter().map(|c| c.name.clone()));
+        }
+        for nested in &entity.nested_types {
+            self.add_entity(nested);
+        }
+    }
+}
+
+/// The names that source could use for a module whose logical or compiled
+/// name is `name`: the name itself, and the name without one `Module`
+/// suffix. (F# adds that suffix for `[<CompilationRepresentation(ModuleSuffix)>]`,
+/// or when a type has the module's name.) We look up a path's segment
+/// exactly as the user wrote it.
+fn module_spellings(name: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(name.to_string()).chain(
+        name.strip_suffix("Module")
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_string),
+    )
 }
 
 /// The accessor spellings an F# property or event compiles to.
@@ -118,10 +292,17 @@ impl ExistenceSet {
             ExistenceInput::Unread => self.unknowable = true,
             ExistenceInput::Synthetic => {
                 self.synthetic = true;
+                let mut owner = SyntheticOwner::default();
                 for root in roots {
                     let namespace = canonical_path(&root.namespace);
                     self.add_entity(&namespace, &namespace, root);
+                    owner.add_entity(root);
                 }
+                self.module_owners.push(ModuleOwner {
+                    modules: owner.modules,
+                    strings: owner.strings.into(),
+                    pieces: Pieces::default(),
+                });
             }
         }
     }
@@ -142,6 +323,66 @@ impl ExistenceSet {
     /// Every assembly-level auto-open path ([`Self::add_auto_open_base`]).
     pub(crate) fn auto_open_bases(&self) -> &[Vec<String>] {
         &self.auto_open_bases
+    }
+
+    /// Whether a referenced F# assembly may declare a **module** that F# would
+    /// use for the dotted path `path` instead of a type of the file (#1996).
+    ///
+    /// In an expression, F# looks for modules of the head's name before
+    /// types of it (`ResolveExprLongIdentPrim`: `moduleSearch`, then
+    /// `tyconSearch`). We can't always tell which modules are in scope
+    /// (#2223), so we don't check scope at all. The answer is yes if, for any
+    /// segment but the last, some assembly declares a module that source
+    /// could call by that segment as written ([`module_spellings`]), at any
+    /// depth and any accessibility, and the next segment's name occurs in
+    /// that assembly's string table. We match it as part of an entry, because
+    /// an active pattern is one entry (`|Even|Odd|`) and compiled names have
+    /// prefixes.
+    ///
+    /// Only assemblies whose signature data we read count. If we didn't
+    /// read an assembly, or couldn't read its index or its signature data,
+    /// we don't know which modules it declares, and we still answer with the
+    /// file's own type, as we did before this check (#2460).
+    ///
+    /// `memo` keeps each answer for a pair of names, so we ask about a pair
+    /// once in a file, however often the file writes it. Before searching a
+    /// string table we ask its pieces ([`Pieces::may_occur`]), which settle
+    /// most names without a search, and every name that no string holds a
+    /// four-byte run of.
+    pub(crate) fn a_module_may_take_the_path(
+        &self,
+        path: &[&str],
+        memo: &mut ModuleHeadMemo,
+    ) -> bool {
+        path.windows(2).any(|pair| {
+            let (module, next) = (pair[0], pair[1]);
+            if let Some(&answer) = memo.get(&(module.to_string(), next.to_string())) {
+                return answer;
+            }
+            let answer = self.module_owners.iter().any(|owner| {
+                owner.modules.contains(module) && {
+                    match owner.pieces.may_occur(&owner.strings, next) {
+                        Occurs::Yes => true,
+                        Occurs::No => false,
+                        Occurs::Maybe => {
+                            #[cfg(test)]
+                            self.scans
+                                .0
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            owner.strings.iter().any(|s| s.contains(next))
+                        }
+                    }
+                }
+            });
+            memo.insert((module.to_string(), next.to_string()), answer);
+            answer
+        })
+    }
+
+    /// How many string tables [`Self::a_module_may_take_the_path`] has scanned.
+    #[cfg(test)]
+    pub(crate) fn scans(&self) -> usize {
+        self.scans.0.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn add_path(&mut self, path: Vec<String>, child: Option<Child>) {
@@ -191,7 +432,19 @@ impl ExistenceSet {
         match &index.pickle {
             PickleLayer::NotFSharp => {}
             PickleLayer::Unreadable(_) => self.unknowable = true,
-            PickleLayer::Read(rows) => {
+            PickleLayer::Read { rows, strings } => {
+                self.module_owners.push(ModuleOwner {
+                    modules: rows
+                        .iter()
+                        .filter(|row| row.kind == PickledEntityKind::Module)
+                        .flat_map(|row| {
+                            module_spellings(&row.logical_name)
+                                .chain(module_spellings(&row.compiled_name))
+                        })
+                        .collect(),
+                    strings: std::sync::Arc::clone(strings),
+                    pieces: Pieces::default(),
+                });
                 for row in rows {
                     let namespace = canonical_path(&row.namespace);
                     if row.kind == PickledEntityKind::Namespace {
@@ -392,7 +645,7 @@ impl ExistenceSet {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExistenceInput, ExistenceSet};
+    use super::{ExistenceInput, ExistenceSet, Occurs, Pieces};
     use borzoi_assembly::{
         ExistenceIndex, IlTypeRow, IlVisibility, PickleLayer, PickledEntityKind, PickledEntityRow,
     };
@@ -442,11 +695,14 @@ mod tests {
                 il("A", &["MModule", "Inner"], "Hidden", false),
                 il("A.N", &[], "Only`1", false),
             ],
-            pickle: PickleLayer::Read(vec![
-                pickled("", "B", PickledEntityKind::Namespace),
-                alias,
-                nested,
-            ]),
+            pickle: PickleLayer::Read {
+                rows: vec![
+                    pickled("", "B", PickledEntityKind::Namespace),
+                    alias,
+                    nested,
+                ],
+                strings: Default::default(),
+            },
             extensions: Vec::new(),
         };
         let mut set = ExistenceSet::default();
@@ -525,5 +781,25 @@ mod tests {
         assert!(!set.names_namespaces_only(&segs("A.N")));
         assert!(set.lends_a_short_name_under(&segs("A"), "Anything"));
         assert!(set.lends_extensions_through_an_abbreviation(&segs("A")));
+    }
+
+    proptest::proptest! {
+        /// The pieces agree with a search of the strings: a name of up to
+        /// four bytes occurs exactly when they say so, and they never say
+        /// that a longer name that some string holds is absent. The
+        /// alphabet is small so that names often occur.
+        #[test]
+        fn the_pieces_never_miss_a_name_the_search_finds(
+            strings in proptest::collection::vec("[abcé|`_]{0,9}", 0..6),
+            name in "[abcé|`_]{1,7}",
+        ) {
+            let pieces = Pieces::default();
+            let found = strings.iter().any(|s| s.contains(name.as_str()));
+            match pieces.may_occur(&strings, &name) {
+                Occurs::Yes => proptest::prop_assert!(found),
+                Occurs::No => proptest::prop_assert!(!found),
+                Occurs::Maybe => proptest::prop_assert!(name.len() > 4),
+            }
+        }
     }
 }

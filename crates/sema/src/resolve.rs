@@ -2323,6 +2323,7 @@ impl<'a> Resolver<'a> {
             index: indexes::Indexes::default(),
             labels: labels::LabelTable::default(),
             out: output::Output::default(),
+            module_head_memo: std::cell::RefCell::default(),
         }
     }
 

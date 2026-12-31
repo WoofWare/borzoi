@@ -3288,6 +3288,12 @@ pub enum DeclineCause {
     /// An explicit `open` introduces an assembly declaration that competes for
     /// the `Type` in a `Type.Case` pattern.
     AssemblyCaseHeadContends,
+    /// A referenced F# assembly declares a module with the name of one of the
+    /// path's segments (any but the last), and mentions the next segment's
+    /// name. In an expression, F# looks for a module of the head's name before
+    /// a type of it, so that module may take the path. We don't check whether
+    /// the module is in scope (#1996).
+    AssemblyModuleHeadContends,
     /// At least one referenced assembly couldn't be read. See
     /// [`DeferredReason::IncompleteAssemblies`].
     IncompleteAssemblies,
@@ -3404,6 +3410,7 @@ impl DeclineCause {
         DeclineCause::SignatureScreened,
         DeclineCause::SameFileCaseShadow,
         DeclineCause::AssemblyCaseHeadContends,
+        DeclineCause::AssemblyModuleHeadContends,
         DeclineCause::IncompleteAssemblies,
         DeclineCause::OpenBarrierStaled,
         DeclineCause::AssemblyCaseUntargeted,
@@ -3475,6 +3482,7 @@ impl DeclineCause {
             DeclineCause::SignatureScreened => "signature_screened",
             DeclineCause::SameFileCaseShadow => "same_file_case_shadow",
             DeclineCause::AssemblyCaseHeadContends => "assembly_case_head_contends",
+            DeclineCause::AssemblyModuleHeadContends => "assembly_module_head_contends",
             DeclineCause::IncompleteAssemblies => "incomplete_assemblies",
             DeclineCause::OpenBarrierStaled => "open_barrier_staled",
             DeclineCause::AssemblyCaseUntargeted => "assembly_case_untargeted",
