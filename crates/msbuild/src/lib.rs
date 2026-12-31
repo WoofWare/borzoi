@@ -511,6 +511,8 @@ pub struct ParsedProject {
     /// one that reads only the items present (a cycle through captured edges,
     /// a missing target of a captured reference) may still use them.
     pub(crate) project_references_incomplete: bool,
+    /// See [`Self::assembly_references()`].
+    pub(crate) assembly_references: Verdict<AssemblyReferences, AssemblyReferencesUnknown>,
     /// Direct package dependencies in document order. An `Update` applies
     /// to every earlier `Include` with the same ID, ignoring case. An update
     /// without a match adds nothing. Check [`Self::package_references_uncertain`]
@@ -781,6 +783,9 @@ pub struct ForeignDefinitions {
     /// Item types: every element directly inside an `<ItemGroup>`, wherever
     /// the group sits, and every task `<Output ItemName="…">`.
     pub items: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Item types that targets can add to, remove from or update when the
+    /// build runs.
+    pub build_time_items: BTreeMap<String, BTreeSet<PathBuf>>,
     /// Item types with default metadata in an `ItemDefinitionGroup`.
     /// A default by itself doesn't add anything to [`Self::items`].
     pub item_definitions: BTreeMap<String, BTreeSet<PathBuf>>,
@@ -1032,6 +1037,26 @@ impl ForeignDefinitions {
         Self::matches(&self.items, name, |key, name| key == name)
     }
 
+    /// Whether a document outside the SDK may change items of type `name` at
+    /// build time, from a target.
+    pub fn changes_item_at_build_time(&self, name: &str) -> bool {
+        Self::matches(&self.build_time_items, name, |key, name| key == name)
+    }
+
+    /// Whether a document outside the SDK may give items of type `name`
+    /// default metadata.
+    pub fn defines_item_defaults(&self, name: &str) -> bool {
+        Self::matches(&self.item_definitions, name, |key, name| key == name)
+    }
+
+    /// Does a file name this property explicitly, ignoring case? Use
+    /// [`Self::defines_property`] to include computed or escaped names.
+    pub fn names_property(&self, name: &str) -> bool {
+        self.properties
+            .keys()
+            .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
+    }
+
     /// Whether a document outside the SDK may define item metadata `name`.
     pub fn defines_metadata(&self, name: &str) -> bool {
         Self::matches(&self.item_metadata, name, |key, name| key == name)
@@ -1205,6 +1230,9 @@ impl ForeignDefinitions {
             (Within::PropertyGroup, _) => Some(tag),
             (Within::ItemGroup, _) => {
                 record(&mut self.items, Some(tag));
+                if in_target {
+                    record(&mut self.build_time_items, Some(tag));
+                }
                 None
             }
             (Within::ItemDefinitionGroup, _) => {
@@ -1218,6 +1246,7 @@ impl ForeignDefinitions {
             // An output may name both, one of them blank.
             (_, "Output") => {
                 record(&mut self.items, attribute("ItemName"));
+                record(&mut self.build_time_items, attribute("ItemName"));
                 attribute("PropertyName")
             }
             (_, "Target") => {
@@ -1251,6 +1280,44 @@ pub enum ProjectReferencesUnknown<'a> {
         /// The references you can rely on.
         retained: &'a [ResolvedItem],
     },
+}
+
+/// A `<Reference>` item, which names an assembly for the compiler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyReference {
+    /// The item's name: an assembly's name, or the path of a DLL. On Unix every
+    /// backslash is a slash.
+    pub identity: String,
+    /// The item's metadata, such as `hintpath`, by lowercase name. On Unix every
+    /// backslash in a value that MSBuild may read as a path is a slash.
+    pub metadata: BTreeMap<String, String>,
+    /// Whether [`Self::metadata`] is everything the item has. If not, the item
+    /// may have another name, or another value for one that's missing.
+    pub metadata_certain: bool,
+}
+
+/// Every `<Reference>` item, and what a build uses to find their files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyReferences {
+    /// The items in evaluation order.
+    pub items: Vec<AssemblyReference>,
+    /// Every file that the project's `Content` and `None` items may name. A
+    /// build looks for a DLL among these before it reads a `HintPath`. The list
+    /// can hold files that the project then removes. `None` if there may be
+    /// others.
+    pub candidate_files: Option<Vec<String>>,
+}
+
+/// Why [`ParsedProject::assembly_references()`] couldn't give the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyReferencesUnknown {
+    /// The build may have other `<Reference>` items than the evaluator found.
+    List,
+    /// Something outside the SDK has a say in the references beyond the
+    /// evaluated items. This names it: a property that the build reads as it
+    /// looks for them, such as `AssemblySearchPaths`, or an item type that the
+    /// SDK makes them from, such as `ReferencePath`.
+    ChangedBy(&'static str),
 }
 
 /// What the evaluator found, including results it couldn't verify. Use this
@@ -1312,6 +1379,20 @@ impl ParsedProject {
             })
         } else {
             Verdict::Certain(&self.project_references)
+        }
+    }
+
+    /// Read the `<Reference>` items in evaluation order, before any targets run.
+    /// `Certain` gives the complete evaluated list, and says that nothing but
+    /// the SDK decides what a build makes of it. It includes the items that a
+    /// package's build files add, such as the .NET Standard assemblies.
+    ///
+    /// An item only names an assembly. The build then decides which file that
+    /// is, if any, and whether the file replaces another reference.
+    pub fn assembly_references(&self) -> Verdict<&AssemblyReferences, AssemblyReferencesUnknown> {
+        match &self.assembly_references {
+            Verdict::Certain(references) => Verdict::Certain(references),
+            Verdict::Unknown(why) => Verdict::Unknown(*why),
         }
     }
 

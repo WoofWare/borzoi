@@ -637,6 +637,11 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
     );
     names("item", &ours.items, &theirs.items);
     names(
+        "build-time item",
+        &ours.build_time_items,
+        &theirs.build_time_items,
+    );
+    names(
         "item definition",
         &ours.item_definitions,
         &theirs.item_definitions,
@@ -661,7 +666,7 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
         }
     }
     // A reader asks by name, so each query answers to what MSBuild holds.
-    let queries: [(&str, &[String], Query<'_>); 8] = [
+    let queries: [(&str, &[String], Query<'_>); 11] = [
         ("defines_property", &theirs.properties, &|n| {
             ours.defines_property(n)
         }),
@@ -676,6 +681,17 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
             &|n| ours.names_property_at_build_time(n),
         ),
         ("defines_item", &theirs.items, &|n| ours.defines_item(n)),
+        (
+            "changes_item_at_build_time",
+            &theirs.build_time_items,
+            &|n| ours.changes_item_at_build_time(n),
+        ),
+        ("defines_item_defaults", &theirs.item_definitions, &|n| {
+            ours.defines_item_defaults(n)
+        }),
+        ("names_property", &theirs.properties, &|n| {
+            ours.names_property(n)
+        }),
         ("names_item", &theirs.items, &|n| ours.names_item(n)),
         ("defines_metadata", &theirs.metadata, &|n| {
             ours.defines_metadata(n)
@@ -737,6 +753,7 @@ const REACHES: &[(&str, Reaches)] = &[
         !d.build_time_properties.is_empty()
     }),
     ("item", |d| !d.items.is_empty()),
+    ("build-time item", |d| !d.build_time_items.is_empty()),
     ("item definition", |d| !d.item_definitions.is_empty()),
     ("metadatum", |d| !d.metadata.is_empty()),
     ("attribute metadatum", |d| !d.attribute_metadata.is_empty()),

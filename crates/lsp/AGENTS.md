@@ -123,6 +123,16 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A project's own `<Reference>` items are resolved in
+`crates/lsp/src/assembly_references.rs`, for one plain shape: a plain name with a
+`HintPath`, or a plain name alone, in a project where only the SDK decides what a
+build makes of it. Anything else marks the project's references incomplete.
+Who defined a setting or an item is what's asked, not what its value came to, so
+a finding that needs one more setting is a missing name on a list that
+`reference_items_msbuild_diff` reads from the SDK's own files. That test holds
+the DLLs to real builds, in order. Known gaps: `-r:` in `OtherFlags`; a task
+output that writes a property whose name is worked out during the build; and the
+package build files of an unrestored project (#1029).
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

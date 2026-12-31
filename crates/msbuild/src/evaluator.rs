@@ -46,6 +46,7 @@ use super::{
     SdkPaths, SdkResolution, SdkResolveError, SdkResolver,
 };
 
+mod assembly_references;
 mod directory_build;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod executor;
@@ -1009,6 +1010,11 @@ struct State<'r> {
     /// copy into `evaluated_items`. A later exact `@(Type)` reference must not
     /// treat a missing captured list as confidently empty.
     untracked_item_lists: HashSet<String>,
+    /// The files that the project's `Content` and `None` items may name.
+    candidate_files: assembly_references::CandidateFiles,
+    /// A property that decides a build's references, and that the caller or the
+    /// environment gives the build.
+    reference_property_given: Option<&'static str>,
     /// Package-metadata defaults declared by `<ItemDefinitionGroup>` for
     /// helper item types. These do not change helper identities, but they can
     /// supply metadata to helper items that a later `<PackageReference
@@ -1019,7 +1025,6 @@ struct State<'r> {
     /// that may apply has a condition or value the walk cannot decide. Applied
     /// to the exact rows of items declared directly ([`EvaluatedItem`]'s
     /// `definitions_applied`).
-    #[cfg(any(test, feature = "test-support"))]
     item_definition_values: HashMap<String, HashMap<String, Option<String>>>,
     diagnostics: Vec<Diagnostic>,
     /// Whether `<Import>` elements should be followed by reading the
@@ -1392,27 +1397,27 @@ struct EvaluatedItem {
     /// as uncertain.
     metadata: HashMap<String, Option<String>>,
     /// Every metadatum, exactly as MSBuild evaluates it (untrimmed), for a
-    /// reader of the item table itself ([`reads`]). `None` where that value
+    /// reader of the item table itself (the `reads` module). `None` where that value
     /// cannot be known: a body holding more than text and comments, or a value
     /// MSBuild's Unix path fixup may rewrite, depending on its working
-    /// directory. The dependency capture keeps its own reading of those.
-    ///
-    /// The read census is that reader today, and only the differential tests
-    /// run it, so this and `metadata_complete` exist only in their build.
-    #[cfg(any(test, feature = "test-support"))]
+    /// directory. The dependency capture keeps its own reading of those, and
+    /// [`Self::path_metadata`] a path's.
     exact_metadata: HashMap<String, Option<String>>,
     /// Whether `exact_metadata` names every metadatum the item carries. False
     /// for an item copied from a type whose metadata this crate models
     /// elsewhere (`@(ProjectReference)`), where a name it lacks is unknown
     /// rather than absent.
-    #[cfg(any(test, feature = "test-support"))]
     metadata_complete: bool,
     /// Whether `exact_metadata` already holds the item type's definition
     /// defaults: true for an item declared directly, false for a copy
     /// (`@(Other)`), whose definitions stay uncertain.
-    #[cfg(any(test, feature = "test-support"))]
     definitions_applied: bool,
     metadata_uncertainties: Vec<HelperMetadataUncertainty>,
+    /// The metadata whose value MSBuild's Unix path fixup may rewrite, each
+    /// with every backslash made a slash. Whether or not the fixup ran, a task
+    /// that takes the value as a file's path on Unix opens this one, since it
+    /// makes the same change itself. `exact_metadata` has `None` for these.
+    path_metadata: HashMap<String, String>,
 }
 
 impl EvaluatedItem {
@@ -1773,8 +1778,11 @@ impl<'r> State<'r> {
             evaluated_items: HashMap::new(),
             tainted_item_lists: HashSet::new(),
             untracked_item_lists: HashSet::new(),
+            candidate_files: Default::default(),
+            reference_property_given: assembly_references::first_reference_property(
+                extra_properties.keys().chain(environment.keys()),
+            ),
             helper_item_definition_defaults: HashMap::new(),
-            #[cfg(any(test, feature = "test-support"))]
             item_definition_values: HashMap::new(),
             diagnostics: Vec::new(),
             follow_imports,
@@ -2239,6 +2247,7 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let assembly_references = self.assembly_references();
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2294,9 +2303,10 @@ impl<'r> State<'r> {
             evaluated_items: _,
             tainted_item_lists: _,
             untracked_item_lists: _,
+            candidate_files: _,
+            reference_property_given: _,
             helper_item_definition_defaults: _,
-            #[cfg(any(test, feature = "test-support"))]
-                item_definition_values: _,
+            item_definition_values: _,
             diagnostics,
             follow_imports: _,
             imports_seen: _,
@@ -2603,6 +2613,7 @@ impl<'r> State<'r> {
             project_references,
             project_references_uncertain,
             project_references_incomplete: project_reference_includes_hidden,
+            assembly_references,
             package_references,
             package_versions,
             global_package_references,

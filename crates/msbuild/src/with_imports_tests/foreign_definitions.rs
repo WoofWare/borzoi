@@ -327,6 +327,45 @@ fn a_user_import_named_like_a_workload_manifest_is_foreign() {
     assert!(result.workload_definitions.targets.is_empty());
 }
 
+/// A workload that changes the references is as good as a project that does:
+/// the SDK alone has to decide them.
+#[test]
+fn a_workload_that_changes_references_is_doubted() {
+    use crate::AssemblyReferencesUnknown;
+    let known = |target: &str| {
+        let tmp = TempDir::new().unwrap();
+        let sdk = canonical_sdk(
+            tmp.path(),
+            "<Project/>",
+            r#"<Project><Import Project="WorkloadManifest.targets" Sdk="Work" /></Project>"#,
+            &[],
+        );
+        let manifests = tmp.path().join("dotnet/sdk-manifests/10.0.100/mine");
+        let targets = write_at(
+            &manifests,
+            "WorkloadManifest.targets",
+            &format!("<Project><Target Name=\"T\">{target}</Target></Project>"),
+        );
+        let resolver = move |name: &str| match name {
+            "Work" => Ok(SdkResolution::from(SdkPaths {
+                root: manifests.clone(),
+                props: targets.clone(),
+                targets: targets.clone(),
+            })),
+            _ => sdk(name),
+        };
+        let project = write_at(tmp.path(), "Demo.fsproj", r#"<Project Sdk="MySdk" />"#);
+        let parsed = parse_file_with_sdk_env(&project, resolver, HashMap::new(), HashMap::new());
+        assert_eq!(names(&parsed.workload_definitions.targets), ["t"]);
+        parsed.assembly_references().map(|_| ())
+    };
+    assert_eq!(known(""), Verdict::Certain(()));
+    assert_eq!(
+        known("<ItemGroup><Reference Remove=\"A\" /></ItemGroup>"),
+        Verdict::Unknown(AssemblyReferencesUnknown::ChangedBy("Reference"))
+    );
+}
+
 /// A file of the SDK that a project imports itself is recorded; the SDK's
 /// own `Sdk.props`/`Sdk.targets`, reached through the `Sdk` attribute, and the
 /// files the SDK imports are not.

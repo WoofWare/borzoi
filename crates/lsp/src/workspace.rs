@@ -43,7 +43,7 @@ use crate::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use crate::sdk_language::LangVersionSelection;
 use crate::semantic::ProjectId;
 use crate::tfm_policy::{self, caller_owns_target_framework, seed_target_framework_global};
-use borzoi_msbuild::ItemMetadataValue;
+use borzoi_msbuild::{AssemblyReferences, AssemblyReferencesUnknown, ItemMetadataValue};
 use borzoi_verdict::Verdict;
 
 const COMPILED: &str = "COMPILED";
@@ -2703,6 +2703,64 @@ impl Workspace {
         )
     }
 
+    /// The `<Reference>` items of the build that the project at `path` is
+    /// served as. Record what they were read from in `observer`.
+    pub(crate) fn assembly_references(
+        &self,
+        path: &Path,
+        observer: &DatedObserver,
+    ) -> Verdict<AssemblyReferences, AssemblyReferencesUnknown> {
+        let fresh;
+        let evaluated = match self.confirmed_evaluation(path, observer) {
+            Some(confirmed) => confirmed,
+            None => {
+                let evaluation = evaluate_project(
+                    path,
+                    &self.env,
+                    &self.extra_build_properties,
+                    &self.evaluated,
+                    &self.documents,
+                    observer.began(),
+                );
+                observer.absorb((evaluation.reads, ReadCounts::default()));
+                fresh = evaluation.evaluated;
+                fresh.as_ref()
+            }
+        };
+        match evaluated {
+            // Where the evaluation isn't the served build's, neither are its
+            // items.
+            Some(evaluated)
+                if !evaluated.tfm_untrusted
+                    && !evaluated.not_an_inner_build
+                    && !evaluated.inner_build_discarded =>
+            {
+                evaluated.parsed.assembly_references().map(Clone::clone)
+            }
+            _ => Verdict::Unknown(AssemblyReferencesUnknown::List),
+        }
+    }
+
+    /// The cached evaluation of the project at `path`, when this generation has
+    /// confirmed it and it is of exactly this spelling. Record its reads in
+    /// `observer`. The inner `None` is an evaluation that failed.
+    fn confirmed_evaluation(
+        &self,
+        path: &Path,
+        observer: &DatedObserver,
+    ) -> Option<Option<&EvaluatedProject>> {
+        let generation = self.checker.generation();
+        let id = ProjectId::new(path);
+        self.projects
+            .get(&id)
+            .filter(|cached| generation.is_some() && cached.validated_in == generation)
+            .filter(|_| id.as_path() == path)
+            .inspect(|cached| {
+                observer.absorb((cached.reads.reads().clone(), ReadCounts::default()));
+            })
+            .map(|cached| cached.evaluated.as_ref())
+    }
+
     fn project_graph_impl(
         &self,
         entry: &Path,
@@ -2715,21 +2773,9 @@ impl Workspace {
         // through an already-normalised edge target. Compare normalised so an
         // entry spelled with `.`/`..` still recognises itself.
         let entry_key = lexically_normalize(entry);
-        // The entry's own cached evaluation, when this generation has
-        // confirmed it and it is of exactly this spelling: the walk's
-        // seedless evaluation of the entry is the same computation, so it
-        // reads the cache rather than evaluating again.
-        let generation = self.checker.generation();
-        let entry_id = ProjectId::new(entry);
-        let confirmed_entry = self
-            .projects
-            .get(&entry_id)
-            .filter(|cached| generation.is_some() && cached.validated_in == generation)
-            .filter(|_| entry_id.as_path() == entry)
-            .inspect(|cached| {
-                observer.absorb((cached.reads.reads().clone(), ReadCounts::default()));
-            })
-            .map(|cached| cached.evaluated.as_ref());
+        // The walk's seedless evaluation of the entry is the computation the
+        // cache holds, so it reads the cache rather than evaluating again.
+        let confirmed_entry = self.confirmed_evaluation(entry, observer);
         build_graph(entry, |path| {
             // The map's keys are canonicalised; graph paths are only
             // lexically normalised. A path that fails to canonicalise (not

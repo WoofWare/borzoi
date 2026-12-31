@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use super::assembly_references::note_candidate_files;
 use super::*;
 use crate::document::{ParsedDocument, element_name, every_child};
 use crate::glob::SpecFragment;
@@ -945,6 +946,7 @@ impl UndecidedChooseItems {
         }
         for item_type in &self.helper_item_types {
             state.taint_item_list(item_type);
+            state.candidate_files.may_gain(item_type);
         }
     }
 }
@@ -1334,6 +1336,9 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
     // The item's own condition gates the operation. A cleanly-false Remove or
     // Update is not an item-list uncertainty; MSBuild ignores it entirely.
     let (gate, condition_tainted) = evaluate_item_condition_silent_with_sdk_taint(node, state);
+    if condition_tainted || !matches!(gate, CondGate::Skip) {
+        note_candidate_files(node, state);
+    }
     if condition_tainted {
         if has_update || remove.is_some() {
             state.invalidate_item_list(item_type);
@@ -1395,7 +1400,6 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
                 match excluded.excludes(&item.identity, &state.entry_project_dir) {
                     Some(true) => {}
                     Some(false) => {
-                        #[allow(unused_mut)]
                         let mut copy = item.with_metadata_applied(&metadata);
                         // A copy takes this type's definitions beneath what it
                         // carries from its source (the source's own definitions
@@ -1403,7 +1407,6 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
                         // default for a name H gives no value, and H's where both
                         // define one. A source whose definitions are not known
                         // (a `@(ProjectReference)` copy) leaves them uncertain.
-                        #[cfg(any(test, feature = "test-support"))]
                         if copy.definitions_applied {
                             copy.exact_metadata =
                                 with_definitions(state, item_type, &copy.exact_metadata);
@@ -1435,13 +1438,11 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
                 #[cfg(any(test, feature = "test-support"))]
                 escaped_identity: Some(fragment.to_owned()),
                 metadata: metadata.values.clone(),
-                #[cfg(any(test, feature = "test-support"))]
                 exact_metadata: with_definitions(state, item_type, &metadata.exact),
-                #[cfg(any(test, feature = "test-support"))]
                 metadata_complete: true,
-                #[cfg(any(test, feature = "test-support"))]
                 definitions_applied: true,
                 metadata_uncertainties: metadata.uncertainties.clone(),
+                path_metadata: metadata.paths.clone(),
             }),
             None => state.taint_item_list(item_type),
         }
@@ -1731,16 +1732,14 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
                 // the package metadata a helper item records: a consumer
                 // reading one through the copy must treat it as unknown.
                 metadata: HashMap::new(),
-                #[cfg(any(test, feature = "test-support"))]
                 exact_metadata: HashMap::new(),
-                #[cfg(any(test, feature = "test-support"))]
                 metadata_complete: false,
-                #[cfg(any(test, feature = "test-support"))]
                 definitions_applied: false,
                 metadata_uncertainties: PACKAGE_METADATA_NAMES
                     .iter()
                     .map(|name| HelperMetadataUncertainty::new(name, "@(ProjectReference)"))
                     .collect(),
+                path_metadata: HashMap::new(),
             })
         })
         .collect()
@@ -3747,6 +3746,8 @@ struct GenericItemMetadata {
     values: HashMap<String, Option<String>>,
     /// Every name, exact; see [`EvaluatedItem`]'s `exact_metadata`.
     exact: HashMap<String, Option<String>>,
+    /// What a path's fixup may rewrite; see [`EvaluatedItem`]'s `path_metadata`.
+    paths: HashMap<String, String>,
     uncertainties: Vec<HelperMetadataUncertainty>,
 }
 
@@ -3763,6 +3764,7 @@ impl EvaluatedItem {
             metadata_uncertainties: Vec::new(),
             metadata_complete: true,
             definitions_applied: false,
+            path_metadata: HashMap::new(),
         }
     }
 
@@ -3788,7 +3790,9 @@ impl EvaluatedItem {
             .extend(update.metadata_uncertainties.iter().cloned());
         for (name, value) in &update.exact_metadata {
             self.exact_metadata.insert(name.clone(), value.clone());
+            self.path_metadata.remove(name);
         }
+        self.path_metadata.extend(update.path_metadata.clone());
         for uncertainty in &update.metadata_uncertainties {
             self.exact_metadata.remove(&item_key(&uncertainty.name));
         }
@@ -3811,13 +3815,13 @@ impl EvaluatedItem {
         for (name, value) in &metadata.values {
             self.metadata.insert(name.clone(), value.clone());
         }
-        #[cfg(any(test, feature = "test-support"))]
         for (name, value) in &metadata.exact {
             self.exact_metadata.insert(name.clone(), value.clone());
+            self.path_metadata.remove(name);
         }
+        self.path_metadata.extend(metadata.paths.clone());
         for uncertainty in &metadata.uncertainties {
             self.metadata.remove(&item_key(&uncertainty.name));
-            #[cfg(any(test, feature = "test-support"))]
             self.exact_metadata.remove(&item_key(&uncertainty.name));
         }
         self
@@ -3828,6 +3832,7 @@ impl EvaluatedItem {
 struct GenericItemMetadataBuilder {
     values: HashMap<String, Option<String>>,
     exact: HashMap<String, Option<String>>,
+    paths: HashMap<String, String>,
     uncertainties: HashMap<String, HelperMetadataUncertainty>,
 }
 
@@ -3838,6 +3843,7 @@ impl GenericItemMetadataBuilder {
         GenericItemMetadata {
             values: self.values,
             exact: self.exact,
+            paths: self.paths,
             uncertainties,
         }
     }
@@ -3948,6 +3954,7 @@ fn read_generic_metadata_child(
                 }
                 None => {
                     metadata.values.remove(&item_key(name));
+                    metadata.paths.remove(&item_key(name));
                     mark_generic_metadata_uncertain(name, "", &mut metadata.uncertainties);
                 }
             }
@@ -3975,6 +3982,7 @@ fn set_generic_metadata_value(
     let forget = |metadata: &mut GenericItemMetadataBuilder, value: &str| {
         metadata.values.remove(&key);
         metadata.exact.remove(&key);
+        metadata.paths.remove(&key);
         mark_generic_metadata_uncertain(name, value, &mut metadata.uncertainties);
     };
     let (normalised, exact, rewritable) = if raw.is_empty() {
@@ -4000,6 +4008,13 @@ fn set_generic_metadata_value(
             path_fixup::worlds(full).is_some(),
         )
     };
+    if read_exact && rewritable {
+        metadata
+            .paths
+            .insert(key.clone(), path_fixup::fix_file_path(&exact));
+    } else {
+        metadata.paths.remove(&key);
+    }
     let exact = (read_exact && !rewritable).then_some(exact);
     // The dependency capture reads a copied item's package metadata from
     // `values`, trimmed. Where that is not MSBuild's value (padding, a value
@@ -4687,6 +4702,7 @@ impl ItemListsGatedByGroupCondition {
     fn apply(self, state: &mut State<'_>) {
         for item_type in self.helper_item_types {
             state.taint_item_list(&item_type);
+            state.candidate_files.may_gain(&item_type);
         }
         for item_type in self.modelled_item_types {
             state.mark_untracked_item_list(item_type);
@@ -4762,7 +4778,6 @@ fn record_helper_item_definition_defaults(node: Node<'_, '_>, state: &mut State<
         for metadata in names {
             state.record_helper_item_definition_default(&item_type, &metadata.name);
         }
-        #[cfg(any(test, feature = "test-support"))]
         record_item_definition_values(node, child, &item_type, state);
     }
 }
@@ -4774,7 +4789,6 @@ fn record_helper_item_definition_defaults(node: Node<'_, '_>, state: &mut State<
 /// not apply, so each name it sets becomes unknown; a metadatum whose value
 /// or condition it cannot decide is unknown too. Read quietly: no dependency
 /// consumer reads these values.
-#[cfg(any(test, feature = "test-support"))]
 fn record_item_definition_values(
     group: Node<'_, '_>,
     child: Node<'_, '_>,
@@ -4804,7 +4818,6 @@ fn record_item_definition_values(
 
 /// `exact` (an item's own metadata) over `item_type`'s definition defaults:
 /// the exact metadata of an item declared directly.
-#[cfg(any(test, feature = "test-support"))]
 fn with_definitions(
     state: &State<'_>,
     item_type: &str,
