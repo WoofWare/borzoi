@@ -1,8 +1,7 @@
 # #1254 step 3: find the symbol sets from the texts, under a limit
 
-Branch: `claude/find-the-symbol-sets-1254`, one commit (c8fffe5d) on today's
-`origin/main` (ba7d25dd), where step 1 now is (#2505). Ready for round 5.
-
+Branch: `claude/find-the-symbol-sets-1254`, one commit (60fc0245) on
+`origin/main` 648a77b9, amended from your 63c97587. Ready for round 7.
 This is the independent review's design (`claude/cloud-notes-1254`,
 `VERDICT.md`). It replaces the closure search and its counted budget from
 rounds 1 to 3 with a limit decided from the texts before any file is parsed.
@@ -73,6 +72,28 @@ the review's measurement, and about 17 s with my larger files. So I kept
   as under the real symbols. Reached: none 3, tried 141, a name read only
   under another set 60, too many 112, `#elif` 207.
 - `a_file_holds_at_most_its_bound_of_parses` (the memo).
+
+## Codex round 6
+
+Two findings, neither a wrong answer, both fixed in 60fc0245.
+
+1. **The bound of 33 parses is per cache, not per file.** Each project's own
+   fold keeps the parse it read, so a file that 34 projects link under
+   different defines has 34 parses alive, as on main. I corrected the claim
+   rather than the code: the comment on `MOST_VARIANTS`, the plan and the
+   commit now say that the sets of one project add at most 32 parses of a file
+   to the caches, and that each project's own fold keeps its own besides.
+2. **`keep_only_sets` went through six maps on every served fold.** A set,
+   `projects_with_sets`, now records each project that may hold folds under
+   another set. It is recorded in `parses_in`, where every such fold starts,
+   and cleared when a sweep keeps no sets. `keep_only_sets` returns at once
+   for a project not in it. Test: `a_project_without_sets_drops_none_and_looks_at_none`.
+   Refolding a project with no undecided names, beside one with folds under
+   its sets, looks through nothing; refolding the other looks through once.
+   Undo check: without the early return, the test fails.
+
+Passed on 60fc0245: `cargo fmt --check`, workspace Clippy, strict rustdoc for
+`borzoi`, the `symbol_sets` and `parses` unit tests (20), and the undo check.
 
 ## Codex round 4
 
