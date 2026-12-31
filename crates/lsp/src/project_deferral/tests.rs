@@ -656,6 +656,7 @@ fn message_for_undecided_foo(parsed: &ParsedProject, served: Served<'_>) -> Stri
         file: PathBuf::from("/w/A.fs"),
         names: vec!["FOO".to_string()],
         added: None,
+        sets: None,
     };
     let ds = deferrals(evaluated_as(parsed, served), FoldOutcome::Refused(&refusal));
     deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
@@ -671,6 +672,7 @@ fn the_message_says_what_else_may_define_a_symbol() {
             file: PathBuf::from("/w/A.fs"),
             names: vec!["NET8_0".to_string()],
             added: Some(added),
+            sets: None,
         };
         let parsed = certain_project();
         let ds = deferrals(
