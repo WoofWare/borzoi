@@ -512,6 +512,7 @@ fn outcome_label(outcome: ItemOutcome) -> String {
             SetAside::NoOracleDeclaration => "no-oracle-declaration",
             SetAside::AmbiguousOracleRange => "ambiguous-oracle-range",
             SetAside::ShadowedConstructorUse => "shadowed-constructor",
+            SetAside::UnsettledOverload => "unsettled-overload",
         }
         .to_string(),
         ItemOutcome::UnoracledDefinition => "unoracled-definition".to_string(),

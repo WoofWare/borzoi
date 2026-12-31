@@ -1,11 +1,13 @@
 //! Compare name resolution and type inference with the F# compiler service
 //! (FCS). These helpers require the `test-support` feature.
 //!
-//! Use [`assembly_answer_agrees`] to compare a reference into an assembly. Use
+//! Use [`grade_assembly_answer`] to compare a reference into an assembly. Use
 //! [`binder_completeness`] to check for declarations the resolver missed,
 //! including ones that could hide another declaration of the same name.
 
-use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
+use borzoi_assembly::doc_id::{TypeDocName, member_doc_id, member_doc_ids, type_doc_name};
+
+use crate::{AssemblyEnv, EntityHandle, GateInput, MemberIndex, Resolution, ResolvedFile};
 
 /// Which name the resolver found at the start of a member declaration. See
 /// [`member_head_name`].
@@ -329,12 +331,104 @@ pub struct AssemblyDecl {
     /// The declaring path supplied by FCS, if available. See
     /// [`DeclaringEntity`].
     pub structural: Option<StructuralName>,
+    /// The documentation ID FCS gives a value or member, such as
+    /// `M:System.String.Substring(System.Int32)`. It's all that tells one
+    /// overload from another.
+    pub xml_doc_sig: Option<String>,
 }
 
-/// Does `res` refer to the assembly declaration FCS reported? Check the kind,
+/// How our answer for a reference into an assembly compares with FCS's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyGrade {
+    /// Both name one declaration.
+    Agrees,
+    /// They name two declarations, or two overloads of one member.
+    Differs,
+    /// Both name one member, but nothing says whether they mean one overload:
+    /// FCS gave no documentation ID, or an ID that several overloads share, or
+    /// one that we can't match with any overload.
+    UnsettledOverload,
+}
+
+/// Compare `res` with the assembly declaration FCS reported: the name, as
+/// [`assembly_answer_names_it`] does, and then the overload.
+pub fn grade_assembly_answer(
+    env: &AssemblyEnv,
+    res: Resolution,
+    expected: &AssemblyDecl,
+) -> AssemblyGrade {
+    if !assembly_answer_names_it(env, res, expected) {
+        return AssemblyGrade::Differs;
+    }
+    match res {
+        // Only values, functions, methods, properties and events have IDs.
+        Resolution::Member { parent, idx } if expected.kind.as_deref() == Some("member") => {
+            grade_overload(env, parent, idx, expected.xml_doc_sig.as_deref())
+        }
+        _ => AssemblyGrade::Agrees,
+    }
+}
+
+/// Whether the member at `idx` of `parent` is the overload whose documentation
+/// ID FCS gives as `signature`, given that its name is right.
+fn grade_overload(
+    env: &AssemblyEnv,
+    parent: EntityHandle,
+    idx: MemberIndex,
+    signature: Option<&str>,
+) -> AssemblyGrade {
+    let (Some(signature), Some(declaring)) = (signature, doc_name(env, parent)) else {
+        return AssemblyGrade::UnsettledOverload;
+    };
+    let has_it = |idx: MemberIndex| {
+        member_doc_ids(&declaring, env.member_at(parent, idx))
+            .iter()
+            // We add a conversion's return type to its ID, and FCS doesn't.
+            .any(|id| id.split('~').next() == Some(signature))
+    };
+    let name = env.member_display_name(parent, idx);
+    let another_has_it = env.member_indices(parent).any(|other| {
+        other != idx && env.member_display_name(parent, other) == name && has_it(other)
+    });
+    match (has_it(idx), another_has_it) {
+        (true, false) => AssemblyGrade::Agrees,
+        (false, true) => AssemblyGrade::Differs,
+        (true, true) | (false, false) => AssemblyGrade::UnsettledOverload,
+    }
+}
+
+/// The name of `handle` in the documentation IDs of its members, if the
+/// environment can say.
+fn doc_name(env: &AssemblyEnv, handle: EntityHandle) -> Option<TypeDocName> {
+    let dialect = env.doc_id_dialect(handle)?;
+    let mut name: Option<TypeDocName> = None;
+    for link in env.enclosing_chain_from_root(handle)? {
+        name = Some(type_doc_name(env.entity(link), name.as_ref(), dialect)?);
+    }
+    name
+}
+
+/// The documentation ID of the assembly member that `res` refers to, which
+/// tells it from the other overloads of its name.
+pub fn assembly_member_id(env: &AssemblyEnv, res: Resolution) -> Option<String> {
+    let Resolution::Member { parent, idx } = res else {
+        return None;
+    };
+    Some(member_doc_id(
+        &doc_name(env, parent)?,
+        env.member_at(parent, idx),
+    ))
+}
+
+/// Does `res` name the assembly declaration FCS reported? Check the kind,
 /// assembly and full name together. Returns `false` for any resolution outside
-/// a referenced assembly.
-pub fn assembly_answer_agrees(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) -> bool {
+/// a referenced assembly. Overloads share a name, so this doesn't tell them
+/// apart: [`grade_assembly_answer`] does.
+pub fn assembly_answer_names_it(
+    env: &AssemblyEnv,
+    res: Resolution,
+    expected: &AssemblyDecl,
+) -> bool {
     match res {
         Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. } => {
             let actual = assembly_resolution_decl(env, res);
@@ -402,6 +496,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
                 full_name: env.entity_full_name(handle),
                 leaf: Some(entity_leaf(env, handle).to_string()),
                 structural: None,
+                xml_doc_sig: None,
             }
         }
         Resolution::UnionCase { union, case } => AssemblyDecl {
@@ -415,6 +510,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
             ),
             leaf: Some(env.union_case_name(union, case).to_string()),
             structural: None,
+            xml_doc_sig: None,
         },
         Resolution::Member { parent, idx } => {
             let entity = env.entity(parent);
@@ -429,6 +525,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
                 ),
                 leaf: Some(env.member_display_name(parent, idx).to_string()),
                 structural: None,
+                xml_doc_sig: None,
             }
         }
         Resolution::Local(_)

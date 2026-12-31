@@ -1482,6 +1482,8 @@ struct CensusIdentity {
     is_constructor: bool,
     #[serde(rename = "LogicalName", default)]
     logical_name: Option<String>,
+    #[serde(rename = "XmlDocSig", default)]
+    xml_doc_sig: Option<String>,
 }
 
 /// One segment of a [`CensusIdentity`]'s declaring path: a compiled name and
@@ -1496,7 +1498,7 @@ struct CensusDeclaringSegment {
 
 impl CensusUse {
     /// The declaration FCS names for this use in the currency
-    /// [`borzoi_sema::test_support::assembly_answer_agrees`] compares against,
+    /// [`borzoi_sema::test_support::grade_assembly_answer`] compares against,
     /// or `None` unless FCS reported both an assembly and a full name. The
     /// full name is taken to the logical domain ([`logical_full_name`]), as
     /// every name on our side is.
@@ -1514,6 +1516,7 @@ impl CensusUse {
                 id.logical_name.as_deref(),
             ),
             kind: id.symbol_kind.clone(),
+            xml_doc_sig: id.xml_doc_sig.clone(),
             is_constructor: id.is_constructor,
             structural: id
                 .declaring_path

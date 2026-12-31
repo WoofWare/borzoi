@@ -41,8 +41,11 @@
 //! * an **assembly-target** use is one whose symbol FCS identifies as declared
 //!   in one of those referenced assemblies. Committing to an assembly
 //!   `Entity`/`Member`/`UnionCase` that FCS's identity names
-//!   ([`assembly_answer_agrees`], the comparator the whole-project gate uses
-//!   too) is a **match**; declining is an **assembly-gap**; any other answer —
+//!   ([`grade_assembly_answer`], the comparator the whole-project gate uses
+//!   too) is a **match**; declining is an **assembly-gap**; naming the right
+//!   member where nothing says whether it's the right overload is an
+//!   **unsettled-overload**, which is listed and counts as neither; any other
+//!   answer — another overload,
 //!   a different assembly declaration, an in-file binder (a local that leaked
 //!   out of its scope and captured `string`), `Unresolved` — is a
 //!   **divergence**, gated by the same assertion;
@@ -158,7 +161,8 @@ use borzoi_sema::test_support::binder_completeness::{
     commits_behind_unmodelled_binders, unmodelled_binders,
 };
 use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_answer_agrees, assembly_resolution_decl, canonical_assembly,
+    AssemblyDecl, AssemblyGrade, assembly_member_id, assembly_resolution_decl, canonical_assembly,
+    grade_assembly_answer,
 };
 use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file};
 use std::collections::{BTreeSet, HashMap};
@@ -205,6 +209,8 @@ struct Tally {
     assembly_matches: usize,
     /// Assembly-target uses we declined.
     assembly_gaps: usize,
+    /// Right member, and nothing says whether it's the right overload.
+    assembly_unsettled: usize,
     /// Uses FCS declared in another file but named by no identity in a
     /// referenced assembly, every bucket, each checked to be one we did not
     /// commit an answer for.
@@ -319,12 +325,13 @@ fn resolution_matches_fcs_over_corpus() {
         tally.unmodelled_binders,
     );
     eprintln!(
-        "resolve-diff: {} assembly-target uses graded ({} match | {} gaps) | {} \
+        "resolve-diff: {} assembly-target uses graded ({} match | {} gaps | {} unsettled overloads) | {} \
          external uses graded | {} left to a same-range in-file record | {} \
          ambiguous ranges | {} with no FCS declaration",
         tally.assembly_graded,
         tally.assembly_matches,
         tally.assembly_gaps,
+        tally.assembly_unsettled,
         tally.external_graded,
         tally.external_shared_range,
         tally.external_ambiguous,
@@ -632,7 +639,9 @@ fn compare_file(root: &Path, file: &FileCensus, references: &OracleReferences, t
             Resolution::EarlierFileType { .. } => "earlier-file".to_string(),
             Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. } => {
                 let decl = assembly_resolution_decl(&references.env, res);
-                format!("assembly {} {}", decl.assembly, decl.full_name)
+                let id = assembly_member_id(&references.env, res);
+                let id = id.map_or(String::new(), |id| format!(" {id}"));
+                format!("assembly {} {}{id}", decl.assembly, decl.full_name)
             }
             Resolution::Deferred(_) => unreachable!("a decline is not an answer"),
         };
@@ -656,20 +665,32 @@ fn compare_file(root: &Path, file: &FileCensus, references: &OracleReferences, t
             // claims the target.
             OutOfFile::Assembly(expected) => {
                 tally.assembly_graded += 1;
+                let res = match res {
+                    None | Some(Resolution::Deferred(_)) => None,
+                    Some(res) => {
+                        Some((res, grade_assembly_answer(&references.env, res, &expected)))
+                    }
+                };
                 match res {
-                    None | Some(Resolution::Deferred(_)) => {
+                    None => {
                         tally.assembly_gaps += 1;
                         assembly_listed += 1;
                         tally.manifest.push((key, "assembly-gap".to_string()));
                     }
-                    Some(res) if assembly_answer_agrees(&references.env, res, &expected) => {
+                    Some((_, AssemblyGrade::UnsettledOverload)) => {
+                        tally.assembly_unsettled += 1;
+                        assembly_listed += 1;
+                        tally.manifest.push((key, "unsettled-overload".to_string()));
+                    }
+                    Some((_, AssemblyGrade::Agrees)) => {
                         tally.assembly_matches += 1;
                         assembly_matched += 1;
                     }
-                    Some(res) => {
+                    Some((res, AssemblyGrade::Differs)) => {
                         assembly_listed += 1;
+                        let id = expected.xml_doc_sig.as_deref().unwrap_or("");
                         diverge(
-                            format!("assembly {} {}", expected.assembly, expected.full_name),
+                            format!("assembly {} {} {id}", expected.assembly, expected.full_name),
                             ours(res),
                             "assembly-target",
                         );

@@ -860,6 +860,7 @@ pub(crate) fn agrees(
     // The record must be of our answer's sort, since a full name cannot tell
     // a type from its companion module, and name it identifier by identifier.
     let decl = || AssemblyDecl {
+        xml_doc_sig: None,
         assembly: u.assembly.clone().unwrap_or_default(),
         full_name: u.full_name.clone().unwrap_or_default(),
         leaf: u.leaf.clone(),

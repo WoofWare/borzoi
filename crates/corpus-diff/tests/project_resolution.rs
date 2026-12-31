@@ -1236,6 +1236,7 @@ fn comparison_reports_skipped_oracle_categories() {
             no_oracle_declaration: 1,
             ambiguous_oracle_range: 0,
             shadowed_constructor_use: 0,
+            unsettled_overload: 0,
         }
     );
     assert_eq!(comparison.divergences, Vec::new());
@@ -2178,6 +2179,7 @@ fn assert_ledger_accounts_for_counts(loaded: &LoadedProject, comparison: &Compar
         (s.no_oracle_declaration, SetAside::NoOracleDeclaration),
         (s.ambiguous_oracle_range, SetAside::AmbiguousOracleRange),
         (s.shadowed_constructor_use, SetAside::ShadowedConstructorUse),
+        (s.unsettled_overload, SetAside::UnsettledOverload),
     ] {
         assert_eq!(count, of(&set_aside(kind)), "{kind:?}");
     }

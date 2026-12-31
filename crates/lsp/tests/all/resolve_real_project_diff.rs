@@ -562,6 +562,7 @@ fn project_resolution_matches_fcs() {
                         // leaf, and a rendered name must also sit under as
                         // many identifiers as ours.
                         let decl = AssemblyDecl {
+                            xml_doc_sig: None,
                             assembly: asm.clone(),
                             full_name: full.clone(),
                             leaf: u.leaf.clone(),

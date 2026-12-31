@@ -48,9 +48,9 @@ use borzoi_sema::test_support::inference_demand::{
     inference_demand_closures, whole_prefix_facts_divergence,
 };
 use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees_for, assembly_names_agree,
-    assembly_resolution_decl, certified_expected as certified_structural, exact_leaf, kind_admits,
-    logical_full_name,
+    AssemblyDecl, AssemblyGrade, assembly_full_name_agrees_for, assembly_member_id,
+    assembly_names_agree, assembly_resolution_decl, certified_expected as certified_structural,
+    exact_leaf, grade_assembly_answer, kind_admits, logical_full_name,
 };
 use borzoi_sema::{
     AssemblyEnv, ContributorKind, DeclineCause, Def, DeferredReason, InferredFile, InferredProject,
@@ -1931,6 +1931,7 @@ impl Comparison {
                     SetAside::NoOracleDeclaration => &mut skipped.no_oracle_declaration,
                     SetAside::AmbiguousOracleRange => &mut skipped.ambiguous_oracle_range,
                     SetAside::ShadowedConstructorUse => &mut skipped.shadowed_constructor_use,
+                    SetAside::UnsettledOverload => &mut skipped.unsettled_overload,
                 } += 1;
             }
             ItemOutcome::UnoracledDefinition => self.unoracled_definitions += 1,
@@ -1999,6 +2000,9 @@ pub struct SkippedUses {
     /// Constructor calls where a separate record names the type at the same
     /// position. We check the name. See [`ProjectUse::is_constructor`].
     pub shadowed_constructor_use: usize,
+    /// Members where our answer has the right name and nothing says whether it
+    /// is the right overload. See [`AssemblyGrade::UnsettledOverload`].
+    pub unsettled_overload: usize,
 }
 
 impl SkippedUses {
@@ -2012,6 +2016,7 @@ impl SkippedUses {
             + self.no_oracle_declaration
             + self.ambiguous_oracle_range
             + self.shadowed_constructor_use
+            + self.unsettled_overload
     }
 
     fn add_assign(&mut self, other: &Self) {
@@ -2023,6 +2028,7 @@ impl SkippedUses {
         self.no_oracle_declaration += other.no_oracle_declaration;
         self.ambiguous_oracle_range += other.ambiguous_oracle_range;
         self.shadowed_constructor_use += other.shadowed_constructor_use;
+        self.unsettled_overload += other.unsettled_overload;
     }
 }
 
@@ -2068,6 +2074,7 @@ pub enum SetAside {
     NoOracleDeclaration,
     AmbiguousOracleRange,
     ShadowedConstructorUse,
+    UnsettledOverload,
 }
 
 /// The result for one occurrence, including any reason we couldn't compare it.
@@ -2461,7 +2468,7 @@ impl CorpusSummary {
             out,
             "project-corpus-diff skipped uses: {} definitions | {} empty ranges | {} compiler-generated | \
              {} missing an assembly or symbol name | {} declarations outside the project | {} missing declarations | \
-             {} ambiguous FCS ranges | {} constructor records with a separate type record | {} total\n\
+             {} ambiguous FCS ranges | {} constructor records with a separate type record | {} unsettled overloads | {} total\n\
              project-corpus-diff bindings missing from FCS records: {} definitions | {} repeated names in or-patterns\n\
              project-corpus-diff FCS bindings Borzoi did not recognise: {}",
             self.skipped_uses.definitions,
@@ -2472,6 +2479,7 @@ impl CorpusSummary {
             self.skipped_uses.no_oracle_declaration,
             self.skipped_uses.ambiguous_oracle_range,
             self.skipped_uses.shadowed_constructor_use,
+            self.skipped_uses.unsettled_overload,
             self.skipped_uses.total(),
             self.unoracled_definitions,
             self.unoracled_or_pattern_aliases,
@@ -3593,6 +3601,7 @@ struct CorpusSkippedUsesCounts {
     no_oracle_declaration: usize,
     ambiguous_oracle_range: usize,
     shadowed_constructor_use: usize,
+    unsettled_overload: usize,
     total: usize,
 }
 
@@ -3677,6 +3686,7 @@ pub fn render_generator_summary(
                 no_oracle_declaration: summary.skipped_uses.no_oracle_declaration,
                 ambiguous_oracle_range: summary.skipped_uses.ambiguous_oracle_range,
                 shadowed_constructor_use: summary.skipped_uses.shadowed_constructor_use,
+                unsettled_overload: summary.skipped_uses.unsettled_overload,
                 total: summary.skipped_uses.total(),
             },
             unoracled_definitions: summary.unoracled_definitions,
@@ -4323,10 +4333,13 @@ fn grade_use(
             };
         }
         ServedAnswer::Committed(res, surface) => {
-            if served_answer_agrees(loaded, file_idx, res, &expected) {
-                return ItemOutcome::Match(graded, surface);
+            match grade_served_answer(loaded, file_idx, res, &expected) {
+                AssemblyGrade::Agrees => return ItemOutcome::Match(graded, surface),
+                AssemblyGrade::UnsettledOverload => {
+                    return ItemOutcome::SetAside(SetAside::UnsettledOverload);
+                }
+                AssemblyGrade::Differs => res,
             }
-            res
         }
     };
     match expected {
@@ -4360,9 +4373,12 @@ fn grade_use(
                 | Resolution::Member { .. }
                 | Resolution::UnionCase { .. } => {
                     let actual = assembly_resolution_decl(&loaded.assembly_env, res);
+                    let id = assembly_member_id(&loaded.assembly_env, res);
                     format!(
-                        "assembly {} full_name {}",
-                        actual.assembly, actual.full_name
+                        "assembly {} full_name {}{}",
+                        actual.assembly,
+                        actual.full_name,
+                        id.map_or(String::new(), |id| format!(" {id}"))
                     )
                 }
                 other => format!("{other:?}"),
@@ -4374,14 +4390,15 @@ fn grade_use(
 }
 
 /// Does the LSP answer identify the declaration that FCS reported? Compare
-/// the definition site for project code and the symbol for assembly code.
-fn served_answer_agrees(
+/// the definition site for project code, and the symbol and its overload for
+/// assembly code.
+fn grade_served_answer(
     loaded: &LoadedProject,
     file_idx: usize,
     res: Resolution,
     expected: &Result<&DeclSite, AssemblyDecl>,
-) -> bool {
-    match (res, expected) {
+) -> AssemblyGrade {
+    let agrees = match (res, expected) {
         (
             Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. },
             Ok(expected),
@@ -4392,7 +4409,7 @@ fn served_answer_agrees(
         (
             Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. },
             Err(expected),
-        ) => assembly_answer_agrees(&loaded.assembly_env, res, expected),
+        ) => return grade_assembly_answer(&loaded.assembly_env, res, expected),
         (
             Resolution::Local(_)
             | Resolution::Item(_)
@@ -4404,6 +4421,11 @@ fn served_answer_agrees(
             | Resolution::Unresolved,
             Ok(_) | Err(_),
         ) => false,
+    };
+    if agrees {
+        AssemblyGrade::Agrees
+    } else {
+        AssemblyGrade::Differs
     }
 }
 
@@ -4496,6 +4518,7 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
         (Some(assembly), Some(full_name)) => Some(AssemblyDecl {
             assembly: assembly.clone(),
             kind: use_.symbol_kind.clone(),
+            xml_doc_sig: use_.xml_doc_sig.clone(),
             is_constructor: use_.is_constructor,
             // Our names are logical (`op_Addition`), FCS's rendering is not
             // (`Operators.(+)`): compare in our domain.
@@ -4734,8 +4757,7 @@ fn assembly_resolution_confirms_decl(
     // An exact name names the record's own declaration, so the record must be
     // of our answer's sort ([`kind_admits`]) and name it identifier by
     // identifier ([`assembly_full_name_agrees_for`]).
-    let exact = kind_admits(env, res, expected)
-        && assembly_full_name_agrees_for(env, res, &actual.full_name, expected);
+    let exact = grade_assembly_answer(env, res, expected) != AssemblyGrade::Differs;
     // The prefix rule: FCS naming a declaration *below* the entity we
     // resolved, whatever its sort. The oracle's rendered name and the
     // structural one it certifies are both candidates, since the rendering is
@@ -6080,6 +6102,7 @@ mod tests {
         is_constructor: bool,
     ) -> AssemblyDecl {
         AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor,
@@ -6336,6 +6359,7 @@ mod tests {
         let ours = assembly_resolution_decl(&env, res).full_name;
         assert_eq!(ours, "Demo.Outer.Inner");
         let ctor = AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: true,
@@ -6376,6 +6400,7 @@ mod tests {
         let ours = assembly_resolution_decl(&env, res).full_name;
         assert_eq!(ours, "Demo.SourceHolder.Case");
         let case = AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: false,
@@ -6415,6 +6440,7 @@ mod tests {
         let ours = assembly_resolution_decl(&env, res);
         assert_eq!(ours.full_name, "Demo.Holder.Case");
         let record = |kind: &str| AssemblyDecl {
+            xml_doc_sig: None,
             kind: Some(kind.to_string()),
             ..oracle_decl("Demo.Holder<_>.Case", &[("Holder`1", 1)], "Case", false)
         };
@@ -6477,6 +6503,7 @@ mod tests {
                 leaf_arity: None,
             });
             let record = AssemblyDecl {
+                xml_doc_sig: None,
                 assembly: "Demo".to_string(),
                 kind: kind.map(str::to_string),
                 is_constructor,
@@ -6486,7 +6513,7 @@ mod tests {
             };
             let want = admitted.contains(&(kind, is_constructor));
             assert_eq!(
-                assembly_answer_agrees(env, res, &record),
+                assembly_answer_names_it(env, res, &record),
                 want,
                 "{ours} against {kind:?} (constructor: {is_constructor})"
             );
@@ -6619,6 +6646,7 @@ mod tests {
         let module = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
         for kind in ["member", "field", "type"] {
             let below = AssemblyDecl {
+                xml_doc_sig: None,
                 assembly: "Demo".to_string(),
                 kind: Some(kind.to_string()),
                 is_constructor: false,
@@ -6630,7 +6658,7 @@ mod tests {
                 assembly_resolution_confirms_decl(&env, module, &below),
                 "{kind}"
             );
-            assert!(!assembly_answer_agrees(&env, module, &below), "{kind}");
+            assert!(!assembly_answer_names_it(&env, module, &below), "{kind}");
         }
     }
 
@@ -6703,6 +6731,7 @@ mod tests {
             .expect("Demo.Outer.Inner");
         let res = Resolution::Entity(inner);
         let nested = |leaf_arity: usize| AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("type".to_string()),
             is_constructor: false,
@@ -6780,6 +6809,7 @@ mod tests {
     /// declaring path and the display leaf.
     fn member_record(rendered: &str, path: &[(&str, usize)], leaf: &str) -> AssemblyDecl {
         AssemblyDecl {
+            xml_doc_sig: None,
             kind: Some("member".to_string()),
             ..oracle_decl(rendered, path, leaf, false)
         }
@@ -6812,9 +6842,9 @@ mod tests {
             (quoted, &quoted_record, &plain_record),
             (plain, &plain_record, &quoted_record),
         ] {
-            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_answer_names_it(&env, res, own), "{own:?}");
             assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
-            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(!assembly_answer_names_it(&env, res, other), "{other:?}");
             assert!(
                 !assembly_resolution_confirms_decl(&env, res, other),
                 "{other:?}"
@@ -6850,9 +6880,9 @@ mod tests {
             (value(nested), &nested_record, &dotted_record),
             (value(dotted), &dotted_record, &nested_record),
         ] {
-            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_answer_names_it(&env, res, own), "{own:?}");
             assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
-            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(!assembly_answer_names_it(&env, res, other), "{other:?}");
             assert!(
                 !assembly_resolution_confirms_decl(&env, res, other),
                 "{other:?}"
@@ -6882,9 +6912,9 @@ mod tests {
             (value("A", "B.f"), &quoted_record, &dotted_record),
             (value("A.B", "f"), &dotted_record, &quoted_record),
         ] {
-            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_answer_names_it(&env, res, own), "{own:?}");
             assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
-            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(!assembly_answer_names_it(&env, res, other), "{other:?}");
             assert!(
                 !assembly_resolution_confirms_decl(&env, res, other),
                 "{other:?}"
@@ -6915,14 +6945,14 @@ mod tests {
         // A rendering no name of ours matches, so that only the structural
         // route is asked.
         let quoted_record = member_record("Demo.C<>.``Nested.f``", &[("C", 0)], "``Nested.f``");
-        assert!(!assembly_answer_agrees(&env, res, &quoted_record));
+        assert!(!assembly_answer_names_it(&env, res, &quoted_record));
         assert!(!assembly_resolution_confirms_decl(
             &env,
             res,
             &quoted_record
         ));
         let own_record = member_record("Demo.C<>.Nested.f", &[("C", 0), ("Nested", 0)], "f");
-        assert!(assembly_answer_agrees(&env, res, &own_record));
+        assert!(assembly_answer_names_it(&env, res, &own_record));
         assert!(assembly_resolution_confirms_decl(&env, res, &own_record));
     }
 
@@ -6952,7 +6982,10 @@ mod tests {
         };
         for display in ["not", "``not``"] {
             let not = record("Demo.Operators.``not``", display, Some("not"));
-            assert!(assembly_answer_agrees(&env, value("not"), &not), "{not:?}");
+            assert!(
+                assembly_answer_names_it(&env, value("not"), &not),
+                "{not:?}"
+            );
             assert!(
                 assembly_resolution_confirms_decl(&env, value("not"), &not),
                 "{not:?}"
@@ -6960,7 +6993,7 @@ mod tests {
         }
         let plus = record("Demo.Operators.(+)", "(+)", Some("op_Addition"));
         assert_eq!(plus.full_name, "Demo.Operators.op_Addition");
-        assert!(assembly_answer_agrees(&env, value("op_Addition"), &plus));
+        assert!(assembly_answer_names_it(&env, value("op_Addition"), &plus));
         assert!(assembly_resolution_confirms_decl(
             &env,
             value("op_Addition"),
@@ -6985,7 +7018,10 @@ mod tests {
             // Through an abbreviation: `ResizeArray()` names `List<'T>`.
             (generic, ctor("Demo.Holder", &[("Holder`1", 1)], "Box")),
         ] {
-            assert!(assembly_answer_agrees(&holder, res, &record), "{record:?}");
+            assert!(
+                assembly_answer_names_it(&holder, res, &record),
+                "{record:?}"
+            );
             assert!(
                 assembly_resolution_confirms_decl(&holder, res, &record),
                 "{record:?}"
@@ -7060,7 +7096,7 @@ mod tests {
         ];
         for (i, (res, _)) in answers.iter().enumerate() {
             for (j, (_, record)) in answers.iter().enumerate() {
-                let agrees = assembly_answer_agrees(&env, *res, record);
+                let agrees = assembly_answer_names_it(&env, *res, record);
                 assert_eq!(agrees, i == j, "{res:?} against {record:?}");
                 let confirms = assembly_resolution_confirms_decl(&env, *res, record);
                 assert_eq!(confirms, i == j, "{res:?} against {record:?}");
@@ -7086,6 +7122,7 @@ mod tests {
             idx: env.member(parent, "field name").expect("R.field name"),
         };
         let record = AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("field".to_string()),
             is_constructor: false,
@@ -7101,7 +7138,7 @@ mod tests {
                 leaf_arity: None,
             }),
         };
-        assert!(assembly_answer_agrees(&env, res, &record));
+        assert!(assembly_answer_names_it(&env, res, &record));
         assert!(assembly_resolution_confirms_decl(&env, res, &record));
     }
 
@@ -7113,11 +7150,12 @@ mod tests {
         let (res, _) = fixture_member(&env, "Holder", 0, false, "Empty");
         let named = member_record("Demo.Holder.Empty", &[("Holder", 0)], "Empty");
         let unnamed = AssemblyDecl {
+            xml_doc_sig: None,
             leaf: None,
             ..named.clone()
         };
-        assert!(assembly_answer_agrees(&env, res, &named));
-        assert!(!assembly_answer_agrees(&env, res, &unnamed));
+        assert!(assembly_answer_names_it(&env, res, &named));
+        assert!(!assembly_answer_names_it(&env, res, &unnamed));
     }
 
     /// A use with no declaring entity — a bare type, or an oracle that reported
@@ -7127,6 +7165,7 @@ mod tests {
         let env = marker_fixture_env();
         let (res, ours) = fixture_member(&env, "Holder", 1, false, "Empty");
         let bare = AssemblyDecl {
+            xml_doc_sig: None,
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: false,
@@ -7210,6 +7249,7 @@ mod tests {
             let our_name = assembly_resolution_decl(&env, res).full_name;
 
             let expected = AssemblyDecl {
+                xml_doc_sig: None,
                 assembly: "Demo".to_string(),
                 kind: Some("member".to_string()),
                 is_constructor: false,
@@ -7656,6 +7696,7 @@ mod tests {
                 no_oracle_declaration: 4,
                 ambiguous_oracle_range: 2,
                 shadowed_constructor_use: 3,
+                unsettled_overload: 6,
             },
             unoracled_definitions: 0,
             unoracled_or_pattern_aliases: 0,
@@ -7672,6 +7713,7 @@ mod tests {
                 range: (30, 35),
                 name: "Value".to_string(),
                 expected: AssemblyDecl {
+                    xml_doc_sig: None,
                     assembly: "Synthetic.Assembly".to_string(),
                     kind: None,
                     is_constructor: false,
