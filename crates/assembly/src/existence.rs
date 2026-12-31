@@ -69,7 +69,8 @@ pub struct ExtensionRow {
     pub names: Vec<String>,
     /// `Some(true)` for an F# instance extension and `Some(false)` for a
     /// static one. C#-style extensions and all rows from the .NET table
-    /// have `None`. A static .NET method can be called as an instance method.
+    /// have `None`: in metadata they are static methods, but F# only calls them
+    /// as instance methods.
     pub instance: Option<bool>,
 }
 

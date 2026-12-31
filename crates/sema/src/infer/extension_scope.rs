@@ -350,7 +350,7 @@ mod tests {
         fn joins(&self, name: &str, is_static: bool) -> bool {
             let spellings = spellings(name);
             self.names.iter().any(|n| spellings.iter().any(|s| s == n))
-                && self.instance.is_none_or(|i| i != is_static)
+                && self.instance.unwrap_or(true) != is_static
         }
 
         /// Whether `path` in a scope brings it: the namespace itself, or a

@@ -168,9 +168,10 @@ struct ExtensionSite {
     namespace: Vec<String>,
     /// The namespace followed by the declaring entity and its enclosers.
     container: Vec<String>,
-    /// `Some(true)` for an instance extension, `Some(false)` for a static
-    /// one, `None` when either.
-    instance: Option<bool>,
+    /// Whether F# finds it through the name of the type that it extends. That is
+    /// so only of an F# `static member`: a C#-style extension is a static
+    /// method, but F# calls it as an instance one alone.
+    is_static: bool,
 }
 
 /// A synthetic assembly's [`ModuleOwner`], while we add its entities.
@@ -339,7 +340,7 @@ impl ExistenceSet {
                     .push(ExtensionSite {
                         namespace: namespace.clone(),
                         container: container.clone(),
-                        instance: row.instance,
+                        is_static: row.instance == Some(false),
                     });
             }
         }
@@ -540,7 +541,7 @@ impl ExistenceSet {
             .iter()
             .filter_map(|s| self.extensions.get(s))
             .flatten()
-            .filter(|site| site.instance.is_none_or(|instance| instance != is_static))
+            .filter(|site| site.is_static == is_static)
             .collect()
     }
 

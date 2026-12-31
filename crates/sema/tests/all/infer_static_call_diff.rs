@@ -23,6 +23,7 @@ use borzoi_sema::FcsRange as _;
 use std::collections::HashMap;
 
 use crate::common::{ensure_system_runtime_dll, fixture_file, invoke_fcs_dump, parse_fcs_types};
+use crate::unmodelled_contributor_grid::env_of;
 use borzoi_assembly::{Ecma335Assembly, EcmaView, UnionCases};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -97,6 +98,12 @@ fn assert_sound(src: &str) -> usize {
         &borzoi_sema::PrecedingTypes::default(),
     );
 
+    assert_agrees(src, &env, &inferred)
+}
+
+/// Assert that FCS gives every type of `inferred`, which is of `src`, at the same range.
+/// Returns how many there are.
+fn assert_agrees(src: &str, env: &AssemblyEnv, inferred: &InferredFile) -> usize {
     let path = fixture_file("static_call_diff", src);
     let json = invoke_fcs_dump("types", &path);
     let fcs = parse_fcs_types(&json, src);
@@ -108,12 +115,12 @@ fn assert_sound(src: &str) -> usize {
         let fcs_ty = fcs.get(&(start, end)).unwrap_or_else(|| {
             panic!(
                 "we typed {start}..{end} as {} but FCS has no node there\nsrc={src:?}\nfcs keys={:?}",
-                ty.render(&env),
+                ty.render(env),
                 fcs.keys().collect::<Vec<_>>()
             )
         });
         assert_eq!(
-            &ty.render(&env),
+            &ty.render(env),
             fcs_ty,
             "type mismatch at {start}..{end} in {src:?}"
         );
@@ -1053,6 +1060,21 @@ fn module_function_application_declines_the_static_path() {
         None,
         "no member resolution is invented for a module function"
     );
+}
+
+/// `System.MemoryExtensions` has a C#-style extension method `IsWhiteSpace`. F# never finds one
+/// of those through a type's name, so after `open System`, `Char.IsWhiteSpace` is still
+/// `Char`'s own.
+#[test]
+fn a_csharp_style_extension_joins_no_static_call() {
+    let src = "module M\nopen System\nlet b = Char.IsWhiteSpace 'a'\n";
+    let runtime = ensure_system_runtime_dll();
+    let memory = runtime.parent().expect("ref dir").join("System.Memory.dll");
+    let env = env_of(&[&runtime, &memory]);
+    let inferred = infer_with(&env, src);
+    let called = inferred.member_resolution_at(ident_range(src, "IsWhiteSpace"));
+    assert!(called.is_some(), "`Char.IsWhiteSpace` is not answered");
+    assert_agrees(src, &env, &inferred);
 }
 
 #[test]
