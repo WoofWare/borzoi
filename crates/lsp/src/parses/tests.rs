@@ -269,8 +269,8 @@ fn run(lookups: &[Lookup], exercised: &mut Exercised) -> Result<(), TestCaseErro
         }
         // The memo holds one parse per file and inputs, no more.
         for parses in memo.files.values() {
-            for (i, a) in parses.iter().enumerate() {
-                for b in &parses[i + 1..] {
+            for (i, (_, a)) in parses.iter().enumerate() {
+                for (_, b) in &parses[i + 1..] {
                     prop_assert!(
                         !a.has_inputs(b.file_kind, &b.symbols, b.lang),
                         "two parses under the same inputs"
@@ -328,6 +328,48 @@ fn the_generator_reaches_every_kind_of_lookup() {
             && e.agreeing_hits > 0,
         "{e:?}"
     );
+}
+
+/// The memo holds at most [`MOST_VARIANTS`] parses of a file. Parsed under
+/// one more symbol set than that, it forgets the parse used longest ago:
+/// that of the first set, unless it was used again since.
+#[test]
+fn a_file_holds_at_most_its_bound_of_parses() {
+    let mut memo = ParseMemo::default();
+    let text: Arc<str> = Arc::from("#if X\nlet a = 1\n#endif\n");
+    let path = Path::new("/w/A.fs");
+    let set = |i: usize| HashSet::from(["X".to_string(), format!("N{i}")]);
+    let holds = |memo: &ParseMemo, i: usize| {
+        memo.files
+            .get(&path_dedup_key(path))
+            .is_some_and(|held| held.iter().any(|(_, parse)| parse.symbols == set(i)))
+    };
+    for i in 0..MOST_VARIANTS {
+        memo.parse(
+            Some(path),
+            &text,
+            FileKind::Impl,
+            &set(i),
+            LanguageVersion::DEFAULT,
+        );
+    }
+    // The first set is used again, so the second is now the oldest.
+    memo.parse(
+        Some(path),
+        &text,
+        FileKind::Impl,
+        &set(0),
+        LanguageVersion::DEFAULT,
+    );
+    memo.parse(
+        Some(path),
+        &text,
+        FileKind::Impl,
+        &set(MOST_VARIANTS),
+        LanguageVersion::DEFAULT,
+    );
+    assert_eq!(memo.held(path), MOST_VARIANTS);
+    assert!(holds(&memo, 0) && !holds(&memo, 1) && holds(&memo, MOST_VARIANTS));
 }
 
 /// The counts are per generation: beginning one forgets the last one's, and

@@ -66,6 +66,7 @@ mod package_swap_tests;
 mod project_id_tests;
 #[cfg(all(test, unix))]
 mod stale_build_tests;
+mod symbol_sets;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -340,6 +341,9 @@ struct CachedParse {
     /// The allocation of `parse`'s text the `Vfs` last handed out, so that the
     /// next comparison with it is a pointer test.
     text: Arc<str>,
+    /// When a build last used this variant ([`SemanticState::parse_uses`]):
+    /// past [`MOST_VARIANTS`](crate::parses::MOST_VARIANTS) of a file, the one used longest ago goes.
+    last_use: u64,
     /// The reusable parsed file — impl or signature, per the path's extension
     /// (a syntax handle onto `parse`'s tree; a hit clones it — an `Arc` bump,
     /// not a re-parse).
@@ -479,6 +483,8 @@ pub struct SemanticState {
     /// table holds one variant per path and distinct settings tuple the
     /// session has folded.
     file_parses: HashMap<PathBuf, Vec<CachedParse>>,
+    /// What stamps a use of a [`CachedParse`], counted up by each.
+    parse_uses: u64,
     /// Per-project flattened name index over referenced-assembly entities,
     /// keyed by the **full value-input set** `build_assembly_env` reads: the
     /// [`ProjectId`] *and* the canonicalised `dotnet_root` it was
@@ -2058,6 +2064,28 @@ impl SemanticState {
         }))
     }
 
+    /// Drop every fold of `project` under a symbol set other than the served
+    /// one and those that the fold under the served one, `served`, says to
+    /// try, before any of those is folded. So a project holds the folds of
+    /// one bounded group of sets at a time ([`symbol_sets::symbol_sets`]).
+    fn keep_only_sets<T>(&mut self, project: &ProjectId, served: &Result<T, FoldRefusal>) {
+        let kept = match served {
+            Err(refusal) => refusal.names_tried(),
+            Ok(_) => None,
+        };
+        let keep = |key: &FoldKey| {
+            key.project != *project
+                || key.symbols == SymbolSet::served()
+                || kept.is_some_and(|names| key.symbols.values().keys().eq(names))
+        };
+        self.project_parses.retain(|key, _| keep(key));
+        self.resolved_projects.retain(|key, _| keep(key));
+        self.inferred_projects.retain(|key, _| keep(key));
+        self.prev_resolved.retain(|key, _| keep(key));
+        self.observed_fold_refusals.retain(|key, _| keep(key));
+        self.superseded.retain(|key, _| keep(key));
+    }
+
     /// Drop `env`, and every fold against it, once its tables are past
     /// [`Self::name_table_cap`]. The next request then builds a fresh env,
     /// whose fold is cold through the existing [`Arc::ptr_eq`] checks.
@@ -2486,11 +2514,15 @@ impl SemanticState {
                 docs,
                 &mut self.parses,
                 &mut self.file_parses,
+                &mut self.parse_uses,
                 watch,
             )?
             .map(|parses| (parses, inputs)),
             Err(refusal) => Err(refusal),
         };
+        if key.symbols == SymbolSet::served() {
+            self.keep_only_sets(&key.project, &outcome);
+        }
         match &outcome {
             Ok(_) => {
                 // A refusal recovering changes every open buffer's tokens
@@ -2706,6 +2738,8 @@ fn undecided_symbols(
     file: &Path,
     parse: Option<&borzoi_cst::parser::Parse>,
     decided: &DecidedSymbols,
+    project_files: &[PathBuf],
+    docs: &Vfs,
 ) -> Option<FoldRefusal> {
     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
     if decided.decides(queried) {
@@ -2723,6 +2757,7 @@ fn undecided_symbols(
             DecidedSymbols::AllButAdded { added, .. } => Some(added.clone()),
             DecidedSymbols::Every | DecidedSymbols::Only(_) => None,
         },
+        sets: symbol_sets::symbol_sets(project_files, decided, docs).map(Box::new),
     })
 }
 
@@ -2739,6 +2774,7 @@ fn build_parses(
     docs: &Vfs,
     parses: &mut ParseMemo,
     file_parses: &mut HashMap<PathBuf, Vec<CachedParse>>,
+    uses: &mut u64,
     watch: &Watch,
 ) -> Result<Result<ProjectParses, FoldRefusal>, Superseded> {
     let _span = tracing::info_span!("build_parses", project = %project.display()).entered();
@@ -2814,13 +2850,17 @@ fn build_parses(
                         && (Arc::ptr_eq(&c.text, &text) || *c.text == *text)
                 })
                 .map(|c| {
+                    *uses += 1;
+                    c.last_use = *uses;
                     c.text = Arc::clone(&text);
                     (c.file.clone(), c.recovery.clone(), Arc::clone(&c.parse))
                 })
         }) {
             let (source_file, recovery, source) = hit;
             // The variant may be another project's, whose verdict decides more.
-            if let Some(refusal) = undecided_symbols(&include, source.parse(), decided) {
+            if let Some(refusal) =
+                undecided_symbols(&include, source.parse(), decided, includes, docs)
+            {
                 return Ok(Err(refusal));
             }
             files.push(source_file);
@@ -2846,7 +2886,7 @@ fn build_parses(
         // gate below refuses the file unless it has the same tree at every
         // version the build may check at, and a tree holds the directives that
         // ask.
-        if let Some(refusal) = undecided_symbols(&include, Some(parse), decided) {
+        if let Some(refusal) = undecided_symbols(&include, Some(parse), decided, includes, docs) {
             tracing::info!(
                 project = %project.display(),
                 file = %include.display(),
@@ -2978,11 +3018,13 @@ fn build_parses(
         // if present (a new text after an edit — no growth on repeated edits),
         // else append (a linked file under another project's settings — kept
         // alongside so neither project's build thrashes the other's).
+        *uses += 1;
         let variant = CachedParse {
             parse: Arc::clone(&source),
             guessed_from,
             off_ladder: off_ladder.is_some(),
             text: Arc::clone(&text),
+            last_use: *uses,
             file: source_file.clone(),
             recovery: recovery.clone(),
         };
@@ -2997,6 +3039,7 @@ fn build_parses(
             *slot = variant;
         } else {
             variants.push(variant);
+            crate::parses::evict_oldest(variants, |variant| variant.last_use);
         }
         files.push(source_file);
         paths.push(include);
