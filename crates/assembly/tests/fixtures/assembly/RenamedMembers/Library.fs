@@ -1,8 +1,8 @@
 // Fixture for the F#-kind property candidates `project_fsharp_members` keeps
 // on records, exceptions and unions: `[<CompiledName>]` renames an IL
 // *property* but not its accessors, so two renamed properties can trade IL
-// names. Not diffed against fcs-dump: the projection refuses the renamed
-// properties (it has no source name to give them), where FCS surfaces them.
+// names, and two can share one. Not diffed against fcs-dump, whose `entities`
+// spells a property by its F# name alone.
 namespace RenamedMembersNs
 
 /// A record whose member properties trade IL names, beside a plain one.
@@ -35,6 +35,19 @@ type Swapped =
     member r.Sunk
         with set (_: int) = ()
 
+    /// Compiled as the IL property `Moved`, with accessors `get_Stay` and
+    /// `set_Stay`: both name another.
+    [<CompiledName("Moved")>]
+    member r.Stay
+        with get () = r.V
+        and set (_: int) = ()
+
+/// A record some of whose member properties share an IL property.
+type Sharing =
+    { V: int }
+
+    member r.Beside = r.V
+
     /// Not renamed: the getter `get_Mixed` of the IL property `Mixed`.
     member r.Mixed = r.V
 
@@ -55,12 +68,17 @@ type Swapped =
     member r.Flipped
         with set (_: int) = ()
 
-    /// Compiled as the IL property `Moved`, with accessors `get_Stay` and
-    /// `set_Stay`: both name another.
-    [<CompiledName("Moved")>]
-    member r.Stay
-        with get () = r.V
-        and set (_: int) = ()
+/// A class two of whose properties share an IL property.
+type SharingClass(v: int) =
+    new() = SharingClass 1
+
+    [<CompiledName("Shared")>]
+    member _.Read = v
+
+    [<CompiledName("Shared")>]
+    member _.AlsoRead = string v
+
+    member _.Beside(x: int) = x
 
 /// A union with a renamed member property.
 type Coin =

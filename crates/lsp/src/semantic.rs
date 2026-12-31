@@ -10305,6 +10305,7 @@ mod tests {
             base_type: None,
             interfaces: vec![],
             members: vec![],
+            members_withheld: false,
             skipped_members: vec![],
             method_def_tokens: vec![],
             is_sealed: false,

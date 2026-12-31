@@ -781,6 +781,12 @@ impl<'a> Resolver<'a> {
                         {
                             return AssemblyPath::AbbreviationOpaque;
                         }
+                        // Where the type's members are withheld, it may well
+                        // have none of the name. FCS then reads the whole path
+                        // elsewhere, the type's own name included.
+                        if self.assemblies.withholds_members(parent) {
+                            return Self::owned_deferral(segments);
+                        }
                         recs.push((src.fcs_range(), deferred));
                         i += 1;
                         break;

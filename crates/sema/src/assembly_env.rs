@@ -4833,6 +4833,7 @@ impl AssemblyEnv {
                             || (e.kind == EntityKind::Module && name.contains('.'))
                     };
                     if node.extensions_unknowable
+                        || e.members_withheld && e.is_extension_container
                         || (e.skipped_members.iter().any(|m| may_extend(&m.name))
                             && self.has_authoritative_fsharp_signature(EntityHandle::new(i)))
                     {
@@ -4872,7 +4873,10 @@ impl AssemblyEnv {
                 return out;
             }
             let e = self.entity(current);
-            if e.kind == EntityKind::Interface || !e.skipped_members.is_empty() {
+            if e.kind == EntityKind::Interface
+                || e.members_withheld
+                || !e.skipped_members.is_empty()
+            {
                 out.unlisted = true;
                 return out;
             }
@@ -5416,7 +5420,7 @@ impl AssemblyEnv {
         }) {
             return true;
         }
-        if !entity.skipped_members.is_empty() {
+        if entity.members_withheld || !entity.skipped_members.is_empty() {
             return true;
         }
         if !is_static
@@ -6935,18 +6939,28 @@ impl AssemblyEnv {
         Some(Some((level, MemberIndex::new(idx), ty)))
     }
 
+    /// Whether `handle`, or a type that it may inherit from, has members that
+    /// the reader doesn't give ([`Entity::members_withheld`]). Where the base
+    /// types can't be followed, that is any type at all.
+    pub(crate) fn withholds_members(&self, handle: EntityHandle) -> bool {
+        match self.base_chain(handle) {
+            BaseChain::Complete(chain) | BaseChain::ObjectCapped(chain) => chain
+                .iter()
+                .chain([&handle])
+                .any(|&level| self.entity(level).members_withheld),
+            BaseChain::Incomplete => self.nodes.iter().any(|node| node.entity.members_withheld),
+        }
+    }
+
     /// Whether `level` records an **undecodable** member of `name` in
     /// [`Entity::skipped_members`] — a member the reader dropped because it could not
     /// decode its signature. Such a member could hide or overload the name, so a walk
     /// that sees only the decoded `members` (where it looks absent) must defer rather
-    /// than resolve a base member. Matched on the IL name (a skipped member carries no
-    /// decoded source name); an undecodable member that *also* carries a
+    /// than resolve a base member. Matched on the name that the skip records, which for a
+    /// method is the IL one: an undecodable method that *also* carries a
     /// `[<CompiledName>]` rename is the vanishingly rare miss.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
-        self.entity(level)
-            .skipped_members
-            .iter()
-            .any(|skipped| skipped.name == name)
+        self.entity(level).may_have_skipped(name)
     }
 
     /// Find one public, non-generic instance method. Returns its declaring
@@ -7368,7 +7382,7 @@ impl AssemblyEnv {
             let e = self.entity(level);
             !self.namespace_has_dropped_type(&e.namespace)
                 && !e.members.iter().any(|m| member_name(m) == name)
-                && !e.skipped_members.iter().any(|m| m.name == name)
+                && !e.may_have_skipped(name)
                 && !self.children(level).iter().any(|&child| {
                     let c = self.entity(child);
                     c.name == name || c.source_name.as_deref() == Some(name)
@@ -7642,15 +7656,16 @@ impl AssemblyEnv {
 
 /// The **F# source name** a member is referenced by, across the four kinds.
 /// For a method this is its `CompilationSourceName` (`printfn`) when the IL
-/// renamed it (`PrintFormatLine`), else the IL name; the other kinds have no
-/// such attribute, so their IL name *is* the source name. Matching on the
+/// renamed it (`PrintFormatLine`), else the IL name; a renamed property's
+/// accessors have its name, and the F# signature a renamed literal's. An event
+/// keeps its own. Matching on the
 /// source name is correct, not merely additive: once F# sets `[<CompiledName>]`
 /// the compiled name is not a legal source identifier.
 pub(crate) fn member_name(member: &Member) -> &str {
     match member {
         Member::Method(m) => m.source_name.as_deref().unwrap_or(&m.name),
-        Member::Field(f) => &f.name,
-        Member::Property(p) => &p.name,
+        Member::Field(f) => f.source_name.as_deref().unwrap_or(&f.name),
+        Member::Property(p) => p.source_name.as_deref().unwrap_or(&p.name),
         Member::Event(e) => &e.name,
     }
 }
@@ -8326,6 +8341,7 @@ pub(crate) mod from_views_tests {
             base_type: None,
             interfaces: vec![],
             members: vec![],
+            members_withheld: false,
             skipped_members: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
@@ -8712,6 +8728,7 @@ pub(crate) mod from_views_tests {
     /// A public readable non-indexer instance property `name : System.Int32`.
     fn int_prop(name: &str) -> Member {
         Member::Property(Property {
+            source_name: None,
             name: name.to_string(),
             access: Access::Public,
             ty: TypeRef::Primitive(Primitive::I4),
@@ -8893,6 +8910,7 @@ pub(crate) mod from_views_tests {
             (
                 "dropped member",
                 Entity {
+                    members_withheld: false,
                     skipped_members: vec![skipped("Hidden")],
                     ..class("B", Some(object.clone()), vec![])
                 },
@@ -8935,6 +8953,7 @@ pub(crate) mod from_views_tests {
                 augmentation("AsyncBuilder.Op", "extended"),
                 op_method("intrinsic", Some(N::Named("notAnExtension".to_string()))),
             ],
+            members_withheld: false,
             skipped_members: skips,
             ..module_entity("Lib", &["Lib"], "Ext")
         };

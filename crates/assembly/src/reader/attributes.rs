@@ -184,8 +184,13 @@ impl Image {
     /// Find the type that declares the attribute's constructor. Use this
     /// to select attributes by name before decoding their arguments.
     pub(crate) fn attribute_owning_type(&self, raw: &RawAttribute) -> Result<TypeName, AttrError> {
+        self.ctor_owning_type(raw.ctor)
+    }
+
+    /// The attribute type that declares this constructor.
+    pub(crate) fn ctor_owning_type(&self, ctor: MemberHandle) -> Result<TypeName, AttrError> {
         // We checked these indices when reading the corresponding rows.
-        match raw.ctor {
+        match ctor {
             MemberHandle::MethodDef(TypeDefId(td), _) => {
                 Ok(self.type_defs[td as usize].name.clone())
             }

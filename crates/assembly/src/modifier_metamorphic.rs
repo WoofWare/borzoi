@@ -283,6 +283,7 @@ fn decorate_image(image: &mut Image, modifier: CustomMod, scope: Scope) {
     let Image {
         assembly: _,
         assembly_attributes: _,
+        module_attribute_ctors: _,
         references: _,
         type_defs,
         top_level: _,
@@ -436,6 +437,7 @@ fn decorate_method(m: &mut Method, modifier: CustomMod) {
         is_final: _,
         is_new_slot: _,
         is_hide_by_sig: _,
+        is_special_name: _,
         is_rt_special_name: _,
         generic_params,
         signature,

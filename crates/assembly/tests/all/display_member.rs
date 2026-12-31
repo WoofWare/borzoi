@@ -61,6 +61,7 @@ fn entity(name: &str, kind: EntityKind, typars: &[&str]) -> Entity {
         base_type: None,
         interfaces: vec![],
         members: vec![],
+        members_withheld: false,
         skipped_members: vec![],
         method_def_tokens: vec![],
         is_sealed: false,
@@ -211,6 +212,7 @@ fn method(name: &str, signature: MethodSignature) -> MethodLike {
 
 fn field(name: &str, ty: TypeRef) -> Field {
     Field {
+        source_name: None,
         name: name.to_string(),
         access: Access::Public,
         ty,
@@ -228,6 +230,7 @@ fn field(name: &str, ty: TypeRef) -> Field {
 
 fn property(name: &str, ty: TypeRef, has_getter: bool, has_setter: bool) -> Property {
     Property {
+        source_name: None,
         name: name.to_string(),
         access: Access::Public,
         ty,

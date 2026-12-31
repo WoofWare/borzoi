@@ -100,6 +100,7 @@ fn synthetic_entity(
         base_type: None,
         interfaces: vec![],
         members: vec![],
+        members_withheld: false,
         skipped_members: vec![],
         method_def_tokens: vec![],
         nested_types: vec![],

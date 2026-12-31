@@ -252,7 +252,9 @@ fn computed_member_doc_id(decl: &TypeDocName, member: &Member) -> String {
                     .join(",");
                 format!("({inner})")
             };
-            format!("P:{}.{}{args}", decl.full, escape_member_name(&p.name))
+            // The compiler renames a property and not its documentation ID.
+            let name = p.source_name.as_ref().unwrap_or(&p.name);
+            format!("P:{}.{}{args}", decl.full, escape_member_name(name))
         }
         Member::Event(e) => format!("E:{}.{}", decl.full, escape_member_name(&e.name)),
     }
@@ -835,6 +837,7 @@ mod tests {
             base_type: None,
             interfaces: Vec::new(),
             members: Vec::new(),
+            members_withheld: false,
             skipped_members: Vec::new(),
             method_def_tokens: Vec::new(),
             is_sealed: false,
@@ -982,6 +985,7 @@ mod tests {
 
     fn field(name: &str, ty: TypeRef) -> Member {
         Member::Field(Field {
+            source_name: None,
             name: name.into(),
             access: Access::Public,
             ty,
@@ -999,6 +1003,7 @@ mod tests {
 
     fn property(name: &str, ty: TypeRef, index_params: Vec<TypeRef>) -> Member {
         Member::Property(Property {
+            source_name: None,
             name: name.into(),
             access: Access::Public,
             ty,
@@ -1752,6 +1757,18 @@ mod tests {
         let m = Member::Method(m);
         assert_eq!(member_doc_id(&d, &m), recorded);
         assert_eq!(member_doc_ids(&d, &m), vec![recorded.to_string()]);
+    }
+
+    /// fsc writes a property's ID with the name in the source, which
+    /// `[<CompiledName>]` doesn't change.
+    #[test]
+    fn a_renamed_propertys_id_has_its_fsharp_name() {
+        let d = decl(&["N"], "T", 0);
+        let Member::Property(mut p) = property("Alias", prim(Primitive::I4), vec![]) else {
+            unreachable!("property() builds a Member::Property")
+        };
+        p.source_name = Some("Prop".into());
+        assert_eq!(member_doc_id(&d, &Member::Property(p)), "P:N.T.Prop");
     }
 
     #[test]

@@ -40,6 +40,10 @@ fn parse_matches_piecewise_reads() {
             image.assembly_attributes, types.assembly_attributes,
             "assembly_attributes in {label}"
         );
+        assert_eq!(
+            image.module_attribute_ctors, types.module_attribute_ctors,
+            "module_attribute_ctors in {label}"
+        );
 
         // The fixtures are real assemblies: each names an `Assembly` row and at
         // least the `<Module>` pseudo-type, so the read is never vacuous.

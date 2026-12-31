@@ -1285,10 +1285,12 @@ fn may_name(implemented: &ImplementedMember, im: &Member) -> bool {
 
 /// Whether `handle` dropped a member named `name` while projecting.
 fn has_skipped(env: &AssemblyEnv, handle: EntityHandle, name: &str) -> bool {
-    env.entity(handle)
-        .skipped_members
-        .iter()
-        .any(|s| s.name == name || s.name.ends_with(&format!("_{name}")))
+    let entity = env.entity(handle);
+    entity.may_have_skipped(name)
+        || entity
+            .skipped_members
+            .iter()
+            .any(|s| s.name.ends_with(&format!("_{name}")))
 }
 
 /// Whether `handle` has a nested type named `name`.
@@ -1701,7 +1703,7 @@ fn interface_candidate(
     // A dropped member may be an explicit implementation of the member in
     // question, which takes it from any implicit one; its record need not
     // spell that member's name.
-    if !env.entity(parent).skipped_members.is_empty() {
+    if env.entity(parent).members_withheld || !env.entity(parent).skipped_members.is_empty() {
         return Undecidable::Shadowed.into();
     }
     for iface in &interfaces {

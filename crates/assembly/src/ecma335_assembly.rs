@@ -79,6 +79,9 @@ pub struct Ecma335Assembly {
     /// Whether the assembly has an `FSharpInterfaceDataVersionAttribute`.
     /// Without it, FCS reads only the IL (see [`FSharpReading::Il`]).
     fsharp_marker: bool,
+    /// Whether this is a reference assembly, which leaves out what other
+    /// assemblies can't use (`[<ReferenceAssembly>]`).
+    is_reference_assembly: bool,
 }
 
 impl Ecma335Assembly {
@@ -112,11 +115,21 @@ impl Ecma335Assembly {
             image,
             identity,
             fsharp_marker: false,
+            is_reference_assembly: false,
         };
         // An undecodable marker fails every enumeration anyway
         // (`fsharp_resources`); here it reads as present, the reading that
         // honours fsc's IL markers.
         asm.fsharp_marker = !matches!(asm.fsharp_interface_data_version(), Ok(None));
+        // fsc puts the mark on the module, and other compilers on the assembly.
+        let on_assembly = asm.image.assembly_attributes.iter().map(|raw| raw.ctor);
+        let on_module = asm.image.module_attribute_ctors.iter().copied();
+        asm.is_reference_assembly = on_assembly.chain(on_module).any(|ctor| {
+            asm.image.ctor_owning_type(ctor).is_ok_and(|owning| {
+                owning.namespace == "System.Runtime.CompilerServices"
+                    && owning.name == "ReferenceAssemblyAttribute"
+            })
+        });
         Ok(asm)
     }
 
@@ -597,6 +610,7 @@ impl Ecma335Assembly {
         if !records_settled {
             crate::fsharp_pickle_merge::settle_record_properties(&mut out, None)?;
         }
+        out.iter_mut().for_each(withhold_members);
         Ok((
             out,
             AssemblyProjectionSkips {
@@ -1013,6 +1027,7 @@ impl Ecma335Assembly {
             self.project_il_members(td, type_context)?
         };
         self.record_hidden_extensions(td, &mut projected);
+        let members_withheld = kind != EntityKind::Module && self.properties_may_share(td);
         let ProjectedMembers {
             kept: members,
             skipped: skipped_members,
@@ -1111,6 +1126,7 @@ impl Ecma335Assembly {
             // unreadable signature) rather than propagating — recorded so the
             // rest of the type stays usable.
             skipped_members,
+            members_withheld,
             is_readonly: self.has_attribute(
                 &td.attributes,
                 "System.Runtime.CompilerServices",
@@ -2872,7 +2888,7 @@ impl Ecma335Assembly {
         }
         for p in &td.properties {
             out.push_or_skip(
-                &p.name,
+                self.fsharp_property_name(td, p),
                 self.project_property(td, p, type_context)
                     .map(Member::Property),
             );
@@ -3399,6 +3415,7 @@ impl Ecma335Assembly {
             .map_err(|e| sig_error(e, "field type"))?;
         let (ty, nullability, mods) = self.walk_byref_position(sig, &f.attributes, type_context)?;
         Ok(Field {
+            source_name: None,
             name: f.name.clone(),
             access: project_member_access(f.accessibility)?,
             ty,
@@ -3579,8 +3596,10 @@ impl Ecma335Assembly {
             .flat_map(|a| self.project_unclassified(a))
             .collect();
 
+        let fsharp_name = self.fsharp_property_name(td, p);
         Ok(Property {
             name: p.name.clone(),
+            source_name: (fsharp_name != p.name).then(|| fsharp_name.to_string()),
             access,
             ty,
             parameters,
@@ -3615,6 +3634,95 @@ impl Ecma335Assembly {
                     .as_ref()
                     .is_some_and(|s| s.drops_optional_modifier),
         })
+    }
+
+    /// What F# code calls the property `p` of `td`.
+    ///
+    /// `[<CompiledName>]` renames a property and leaves its accessors: `member
+    /// _.Prop` compiled as `Alias` has the getter `get_Prop`. On an accessor it
+    /// renames the property all the same.
+    fn fsharp_property_name<'a>(&self, td: &'a TypeDef, p: &'a RawProperty) -> &'a str {
+        p.getter
+            .into_iter()
+            .chain(p.setter)
+            .filter(|_| self.fsharp_marker)
+            .find_map(|id| property_of_accessor(&td.methods[id.0 as usize].name))
+            .unwrap_or(&p.name)
+    }
+
+    /// Whether two F# properties of `td` compile to one, or may.
+    ///
+    /// The compiled property has the type and the attributes of whichever comes
+    /// first in the source, which the metadata doesn't say. The second can have
+    /// lost its accessor altogether. Rather than work out what can be trusted,
+    /// the reader gives no member of such a type
+    /// ([`Entity::members_withheld`]).
+    fn properties_may_share(&self, td: &TypeDef) -> bool {
+        if !self.fsharp_marker {
+            return false;
+        }
+        let accessors = accessor_ids(td);
+        // The compiled property has one getter and one setter. Where both F#
+        // properties can be read, or both be set, the second's accessor belongs
+        // to no property. The compiler marks every accessor, and no other method
+        // that can have such a name. It gives a private one no property.
+        let one_left_out = td.methods.iter().enumerate().any(|(i, m)| {
+            m.is_special_name
+                && property_of_accessor(&m.name).is_some()
+                && !accessors.contains(&(i as u32))
+                && !matches!(m.accessibility, Ok(MemberAccess::Private))
+        });
+        one_left_out
+            || td.properties.iter().any(|p| {
+                let accessor =
+                    |id: Option<crate::reader::MethodId>| id.map(|id| &td.methods[id.0 as usize]);
+                let (getter, setter) = (accessor(p.getter), accessor(p.setter));
+                let name = |m: Option<&Method>| property_of_accessor(&m?.name).map(str::to_string);
+                let two_names = match (name(getter), name(setter)) {
+                    (Some(read), Some(set)) => read != set,
+                    _ => false,
+                };
+                // A reference assembly leaves out a property that others can't
+                // use. Nothing shows that a renamed one shared with it. One that
+                // isn't renamed can still have its type.
+                let renamed = self.fsharp_property_name(td, p) != p.name;
+                two_names
+                    || renamed && self.is_reference_assembly
+                    || !self.has_the_type_of_its_accessors(p, getter, setter)
+            })
+    }
+
+    /// Whether the getter of `p` returns its type, and the setter takes it. A
+    /// signature that doesn't decode is no evidence against it.
+    fn has_the_type_of_its_accessors(
+        &self,
+        p: &RawProperty,
+        getter: Option<&Method>,
+        setter: Option<&Method>,
+    ) -> bool {
+        let Ok(own) = &p.signature else {
+            return true;
+        };
+        // F# writes the property's type for `nativeptr<byte>` as a native
+        // integer, and the accessors' as a pointer.
+        let agrees = |given: &TypeSig| {
+            *given == own.ty
+                || own.ty == TypeSig::Primitive(SigPrimitive::IntPtr)
+                    && matches!(given, TypeSig::Ptr(_))
+        };
+        let read = getter.and_then(|g| g.signature.as_ref().ok());
+        let set = setter.and_then(|s| s.signature.as_ref().ok());
+        read.is_none_or(|g| match &g.return_type {
+            RetType::Type(given) => agrees(&given.ty),
+            // The getter of a `unit` property returns nothing.
+            RetType::Void(_) => matches!(
+                self.project_type_ref(own),
+                Ok(TypeRef::Named { namespace, name, .. })
+                    if name == "Unit" && namespace.iter().eq(["Microsoft", "FSharp", "Core"])
+            ),
+        }) && set
+            .and_then(|s| s.parameters.last())
+            .is_none_or(|value| agrees(&value.ty.ty))
     }
 
     /// Project one `Event`. Accessibility is the least-restrictive of add/remove
@@ -3962,23 +4070,15 @@ impl Ecma335Assembly {
                 if in_module && !f.is_literal && !decimal_literal {
                     return Ok(None);
                 }
-                // …but a `[<CompiledName>]`-RENAMED literal must not reach a consumer
-                // under its *compiled* name (review round 12). A renamed **method** is
-                // safe: `IlxGen.fs` strips `CompiledNameAttribute` and emits
-                // `CompilationSourceNameAttribute` carrying the F# name, which the
-                // projector reads into `Method::source_name`. The literal-**field** path
-                // does neither — it preserves every attribute on the field itself and adds
-                // no source name — and `Field` has no `source_name` to hold one.
-                //
-                // On the authoritative path the pickle's `logical_name` supplies the F#
-                // name (and `rebuild_module_member_list` records a skip where it cannot),
-                // but on the IL-heuristic path — no usable host pickle, e.g. a multi-CCU
-                // `fsc --standalone` image — nothing does. The surviving
-                // `CompiledNameAttribute` is exactly the uncertainty marker: it says the
-                // F# name is *not* the IL name without saying what it is. Refuse the
-                // field, which records it as a skip: a name we cannot spell must be
-                // *visibly* absent (so an `open` turns conservative), never present and
-                // wrong. Keeping it would resolve `M.Renamed`, which F# does not expose.
+                // …but a renamed literal must not reach a consumer under its
+                // *compiled* name (review round 12). The pickle has its F# name
+                // (`rebuild_module_member_list`). Without a usable one, as in a
+                // multi-CCU `fsc --standalone` image, nothing does: the field
+                // keeps its `CompiledNameAttribute`, which says that the F# name
+                // is another without saying what. Refuse the field, which
+                // records it as a skip: a name we cannot spell must be
+                // *visibly* absent (so an `open` turns conservative), never
+                // present and wrong.
                 if in_module
                     && il_heuristic
                     && self.has_attribute(
@@ -3991,7 +4091,7 @@ impl Ecma335Assembly {
                         detail: format!(
                             "`[<CompiledName>]`-renamed `[<Literal>]` field `{}`: its F# name is \
                              recoverable only from the signature pickle, which is not \
-                             authoritative here, and `Field` carries no source name",
+                             authoritative here",
                             f.name
                         ),
                     });
@@ -4002,6 +4102,12 @@ impl Ecma335Assembly {
         }
 
         for p in &td.properties {
+            // The pickle has a module's names (see the method loop above).
+            let name = if in_module {
+                p.name.as_str()
+            } else {
+                self.fsharp_property_name(td, p)
+            };
             let projected = (|| -> Result<Option<Member>, ImportError> {
                 // Same refusal as the IL path (`project_property`): a property
                 // carrying an `Other`-semantics accessor is dropped and
@@ -4068,34 +4174,6 @@ impl Ecma335Assembly {
                     kind,
                     EntityKind::Union | EntityKind::Record | EntityKind::Exception
                 ) {
-                    // The pickle vouches for a candidate by its accessor's name
-                    // (`get_P`), which is the member's F# name; a
-                    // `[<CompiledName>]` renames the IL *property* but not its
-                    // accessors. A property whose accessor names another one —
-                    // `member First` compiled as property `Second` beside
-                    // `member Second` compiled as `First` — would be vouched
-                    // for under the wrong name and type, and `Property`
-                    // carries no source name to say which, so it is refused
-                    // (recorded as a skip): visibly absent, never present and
-                    // wrong.
-                    let accessor_names_property =
-                        |accessor: Option<crate::reader::MethodId>, prefix: &str| {
-                            accessor.is_none_or(|m| {
-                                td.methods[m.0 as usize].name.strip_prefix(prefix)
-                                    == Some(p.name.as_str())
-                            })
-                        };
-                    if !accessor_names_property(p.getter, "get_")
-                        || !accessor_names_property(p.setter, "set_")
-                    {
-                        return Err(ImportError::UnsupportedEcmaLayout {
-                            detail: format!(
-                                "F# property `{}` is `[<CompiledName>]`-renamed: its accessors \
-                                 carry its F# name, which the projection cannot represent",
-                                p.name
-                            ),
-                        });
-                    }
                     return Ok(Some(Member::Property(self.project_property(
                         td,
                         p,
@@ -4104,7 +4182,7 @@ impl Ecma335Assembly {
                 }
                 Ok(None)
             })();
-            out.push_or_skip_opt(&p.name, projected);
+            out.push_or_skip_opt(name, projected);
         }
         // Events: dropped wholesale — FCS's F#-entity path surfaces none. The
         // one exception is an event carrying an `Other`-semantics accessor:
@@ -4336,6 +4414,7 @@ impl Ecma335Assembly {
         };
 
         Ok(Field {
+            source_name: None,
             name: p.name.clone(),
             access,
             ty,
@@ -4417,6 +4496,24 @@ fn reject_other_accessors(
             "non-standard (Other) method-semantics accessor on {owner_kind} `{owner_name}`"
         ),
     })
+}
+
+/// Drop the members of each type whose members are withheld
+/// ([`Entity::members_withheld`]), once every pass that reads them is done.
+/// Its constructors stay: they are as they would be in any other type.
+fn withhold_members(entity: &mut Entity) {
+    if entity.members_withheld {
+        entity
+            .members
+            .retain(|m| matches!(m, Member::Method(m) if m.is_constructor));
+    }
+    entity.nested_types.iter_mut().for_each(withhold_members);
+}
+
+/// `Prop`, for the accessor `get_Prop` or `set_Prop`.
+fn property_of_accessor(name: &str) -> Option<&str> {
+    name.strip_prefix("get_")
+        .or_else(|| name.strip_prefix("set_"))
 }
 
 /// The set of method indices (`MethodId` offsets into `td.methods`) that serve
@@ -5297,8 +5394,8 @@ mod tests {
     /// A renamed *method* is safe: fsc strips `CompiledNameAttribute` and emits
     /// `CompilationSourceNameAttribute` carrying the F# name, which the projector reads
     /// into `Method::source_name`. The literal-*field* path in `IlxGen.fs` does neither —
-    /// it preserves the attributes on the field itself and adds no source name — and
-    /// `Field` has no `source_name` to carry one anyway. So on the authoritative path the
+    /// it preserves the attributes on the field itself and adds no source name. So on the
+    /// authoritative path the
     /// pickle's `logical_name` recovers the F# name (and `rebuild_module_member_list`
     /// records a skip when it cannot), but on the **IL-heuristic** path (no usable host
     /// pickle — a multi-CCU `fsc --standalone` image) nothing does.
@@ -6155,6 +6252,7 @@ mod tests {
             is_virtual: false,
             is_final: false,
             is_rt_special_name: false,
+            is_special_name: false,
             is_new_slot: false,
             is_hide_by_sig: false,
             generic_params: vec![],

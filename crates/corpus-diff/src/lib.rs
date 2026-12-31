@@ -5992,6 +5992,7 @@ mod tests {
             base_type: None,
             interfaces: vec![],
             members: fields.iter().map(|f| static_field(f)).collect(),
+            members_withheld: false,
             skipped_members: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],
@@ -6043,6 +6044,7 @@ mod tests {
 
     fn static_field(name: &str) -> borzoi_assembly::Member {
         borzoi_assembly::Member::Field(borzoi_assembly::Field {
+            source_name: None,
             name: name.to_string(),
             access: borzoi_assembly::Access::Public,
             ty: borzoi_assembly::TypeRef::Primitive(borzoi_assembly::Primitive::I4),

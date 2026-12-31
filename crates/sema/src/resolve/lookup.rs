@@ -420,7 +420,9 @@ impl<'a> Resolver<'a> {
         beside.values.extend(assembly.names.iter().cloned());
         // A dropped member, or a dropped type, may be an extension of any
         // name.
-        beside.unlisted |= assembly.unlisted || self.assemblies.dropped_any_type();
+        beside.unlisted |= assembly.unlisted
+            || self.assemblies.dropped_any_type()
+            || self.assemblies.withholds_members(handle);
         for statics in [
             &self.preceding.extension_statics,
             &self.prescan.extension_statics,
@@ -7937,15 +7939,18 @@ pub(super) fn type_static_entries(
         .collect();
     // The members the projection dropped are statics FCS still opens, by
     // names the entries above do not list. An accessor's IL name carries
-    // its property's.
-    let dropped = assemblies.entity(handle).skipped_members.iter().map(|m| {
-        let name = m.name.as_str();
-        ["get_", "set_", "add_", "remove_"]
-            .iter()
-            .find_map(|p| name.strip_prefix(p))
-            .unwrap_or(name)
-            .to_string()
-    });
+    // its property's, and a member can also be called `get_Prop` outright.
+    let dropped = assemblies
+        .entity(handle)
+        .skipped_members
+        .iter()
+        .flat_map(|m| {
+            let name = m.name.as_str();
+            let own = ["get_", "set_", "add_", "remove_"]
+                .iter()
+                .find_map(|p| name.strip_prefix(p));
+            own.into_iter().chain([name]).map(str::to_string)
+        });
     let dropped = Contribution {
         values: dropped.collect(),
         ..Contribution::default()
