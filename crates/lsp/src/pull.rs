@@ -42,7 +42,7 @@ pub fn diagnostic_result_id(
     // `AllButAdded`.
     let decided = match &file_symbols.decided {
         crate::workspace::DecidedSymbols::Every => (None, None),
-        crate::workspace::DecidedSymbols::AllButAdded { added, defined: _ } => (Some(added), None),
+        crate::workspace::DecidedSymbols::AllButAdded { added, .. } => (Some(added), None),
         crate::workspace::DecidedSymbols::Only(names) => (None, Some(sorted(names))),
     };
     let hash_with = |salt: u8| {
@@ -386,6 +386,7 @@ mod tests {
                     &borzoi_msbuild::PropertyRead::Value(platform.to_string()),
                 ),
                 defined: syms(&["COMPILED", "FOO"]).symbols,
+                ruled_out: Default::default(),
             },
             ..syms(&["COMPILED", "FOO"])
         };

@@ -89,6 +89,9 @@ pub enum DecidedSymbols {
         added: BuildAddedSymbols,
         /// The symbols that we know are defined.
         defined: HashSet<String>,
+        /// Symbols that the build may define, but that we were told to treat
+        /// as undefined ([`Workspace::with_assumed_symbols`]).
+        ruled_out: HashSet<String>,
     },
     /// We can rely only on the implicit symbols listed here. Project evaluation
     /// couldn't establish the remaining definitions.
@@ -112,9 +115,11 @@ impl DecidedSymbols {
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::AllButAdded { added, defined } => {
-                defined.contains(name) || !added.may_add(name)
-            }
+            DecidedSymbols::AllButAdded {
+                added,
+                defined,
+                ruled_out,
+            } => defined.contains(name) || ruled_out.contains(name) || !added.may_add(name),
             DecidedSymbols::Only(decided) => decided.contains(name),
         }
     }
@@ -219,6 +224,9 @@ pub struct Workspace {
     /// harness. These override the LSP's default `Configuration`/`Platform`
     /// seeds and are cached with the workspace instance.
     extra_build_properties: HashMap<String, String>,
+    /// Values for symbols that the build may add
+    /// ([`Self::with_assumed_symbols`]). Empty in the language server.
+    assumed_symbols: BTreeMap<String, bool>,
 }
 
 /// A project's evaluation plus the .NET install root the SDK resolver
@@ -1430,7 +1438,20 @@ impl Workspace {
             next_evaluation: Cell::new(0),
             env,
             extra_build_properties,
+            assumed_symbols: BTreeMap::new(),
         }
+    }
+
+    /// Treat each name in `values` as defined (`true`) or undefined (`false`),
+    /// where the project's evaluation leaves it undecided: the project doesn't
+    /// define it, and the build may add it. Names that the evaluation decides
+    /// keep their values, and so does every project whose defines are unknown.
+    ///
+    /// This is for measuring #1254, which reads a project once under each
+    /// possible set of symbols. The language server never sets it.
+    pub fn with_assumed_symbols(mut self, values: BTreeMap<String, bool>) -> Self {
+        self.assumed_symbols = values;
+        self
     }
 
     /// Stop the search for an owning project after checking `ceiling`. A test can set
@@ -2278,9 +2299,24 @@ impl Workspace {
                 ..
             } => {
                 symbols.extend(defines.iter().cloned());
+                let added = parsed.build_added_symbols();
+                // An assumption fills in only a name that we can't decide: one
+                // that the project doesn't define and the build may add.
+                let mut ruled_out = HashSet::new();
+                for (name, defined) in &self.assumed_symbols {
+                    if symbols.contains(name) || !added.may_add(name) {
+                        continue;
+                    }
+                    if *defined {
+                        symbols.insert(name.clone());
+                    } else {
+                        ruled_out.insert(name.clone());
+                    }
+                }
                 DecidedSymbols::AllButAdded {
-                    added: parsed.build_added_symbols(),
+                    added,
                     defined: symbols.clone(),
+                    ruled_out,
                 }
             }
             ProjectEvaluation::Evaluated {

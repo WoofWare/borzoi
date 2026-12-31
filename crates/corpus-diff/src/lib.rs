@@ -68,6 +68,7 @@ pub mod manifest;
 pub mod perturb;
 pub mod served_compilation;
 pub mod utf16;
+pub mod worlds;
 
 // The LSP's single-project test and this runner use the same representation
 // of the enclosing types of a declaration.
@@ -327,10 +328,35 @@ pub fn load_lsp_project_with_options(
     project: &Path,
     options: &LoadOptions,
 ) -> Result<LoadedProject, LoadSkip> {
-    let mut workspace = workspace_with(
+    let workspace = workspace_with(
         options.build_properties.clone(),
         options.hostfxr_helper.clone(),
     );
+    load_lsp_project_in(project, options, workspace)
+}
+
+/// Load a project as [`load_lsp_project_with_options`] does, but treat each
+/// name in `assumed` as defined or not where the build may add it and the
+/// project doesn't define it ([`Workspace::with_assumed_symbols`]). For
+/// reading a project under each possible set of symbols (#1254).
+pub fn load_lsp_project_assuming(
+    project: &Path,
+    options: &LoadOptions,
+    assumed: BTreeMap<String, bool>,
+) -> Result<LoadedProject, LoadSkip> {
+    let workspace = workspace_with(
+        options.build_properties.clone(),
+        options.hostfxr_helper.clone(),
+    )
+    .with_assumed_symbols(assumed);
+    load_lsp_project_in(project, options, workspace)
+}
+
+fn load_lsp_project_in(
+    project: &Path,
+    options: &LoadOptions,
+    mut workspace: Workspace,
+) -> Result<LoadedProject, LoadSkip> {
     let mut semantic = corpus_semantic_state();
     let docs = borzoi::vfs::Vfs::new();
 
