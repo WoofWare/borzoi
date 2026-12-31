@@ -437,6 +437,10 @@ impl<'a> Resolver<'a> {
     /// sides). A `[<RequireQualifiedAccess>]` union contributes none: FCS adds
     /// a referenced type's cases only when it is not RQA.
     ///
+    /// A union whose cases aren't accessible brings their names in all the same.
+    /// A use of one is an error, so the entry only takes answers away
+    /// ([`OpenedApShape::Withheld`]). A union that the signature hides brings none.
+    ///
     /// A union whose cases cannot be listed — or that is not one we may act on
     /// ([`AssemblyEnv::union_case_index`](crate::AssemblyEnv::union_case_index))
     /// — hides names that may shadow any earlier case, so the open is treated
@@ -446,34 +450,43 @@ impl<'a> Resolver<'a> {
         if entity.kind != EntityKind::Union || entity.is_require_qualified_access {
             return;
         }
-        let cases: Option<Vec<(String, Resolution)>> = match &entity.union_cases {
-            UnionCases::Known(cases) => cases
-                .iter()
-                .map(|c| {
-                    self.assemblies
-                        .union_case_index(handle, &c.name)
-                        .map(|case| {
-                            (
-                                c.name.clone(),
-                                Resolution::UnionCase {
-                                    union: handle,
-                                    case,
-                                },
-                            )
-                        })
-                })
-                .collect(),
-            UnionCases::Unknowable => None,
-        };
+        let cases: Option<Vec<(String, Result<Resolution, DeclineCause>)>> =
+            match &entity.union_cases {
+                UnionCases::Known(cases) => cases
+                    .iter()
+                    .map(|c| {
+                        self.assemblies
+                            .union_case_index(handle, &c.name)
+                            .map(|case| {
+                                let union = handle;
+                                (c.name.clone(), Ok(Resolution::UnionCase { union, case }))
+                            })
+                    })
+                    .collect(),
+                UnionCases::Private(cases) => Some(
+                    cases
+                        .iter()
+                        .map(|c| (c.name.clone(), Err(DeclineCause::AssemblyCaseInaccessible)))
+                        .collect(),
+                ),
+                UnionCases::Hidden => Some(Vec::new()),
+                UnionCases::Unknowable => None,
+            };
         let Some(cases) = cases else {
             self.scope.opacity.raise_value();
             self.scope.open_generation += 1;
             return;
         };
         let generation = self.scope.open_generation;
-        let entries = cases.into_iter().map(|(name, res)| {
-            let mut entry =
-                ScopeEntry::opened(self.assemblies.names(), &name, res, generation, open_pos);
+        let names = self.assemblies.names();
+        let entries = cases.into_iter().map(|(name, answer)| {
+            let mut entry = match answer {
+                Ok(res) => ScopeEntry::opened(names, &name, res, generation, open_pos),
+                Err(cause) => ScopeEntry {
+                    opened_ap_shape: OpenedApShape::Withheld,
+                    ..ScopeEntry::opened_declined(names, &name, cause, generation, open_pos)
+                },
+            };
             entry.opened_case = true;
             entry
         });
@@ -847,6 +860,13 @@ impl<'a> Resolver<'a> {
                 .map(|e| e.name.as_str())
                 .chain(s.contestant_names.iter().map(String::as_str))
         }));
+        // The names of the group's active patterns.
+        let tags: HashSet<&str> = surfaces
+            .iter()
+            .flat_map(|s| &s.entries)
+            .filter(|e| e.ap_shape.is_some())
+            .map(|e| e.name.as_str())
+            .collect();
         let mut entries: Vec<ScopeEntry> = Vec::new();
         for s in &surfaces {
             for e in &s.entries {
@@ -896,16 +916,21 @@ impl<'a> Resolver<'a> {
                 // An assembly active-pattern tag carries its demangled recognizer
                 // shape (Stage 3b): its `Deferred` resolution has no identity to
                 // key the shape on, so the applied-head split reads it from here.
-                // But a **demoted** entry defers precisely because which
-                // constructor occupies the name is unknown — a residue-bearing
-                // open could hide a shadowing case, or two assemblies could
-                // contribute a same-named union case / differently-shaped
-                // recognizer that FCS binds by reference order — so its shape is
-                // untrustworthy and must not drive the split (certain-implies-exact).
-                entry.opened_ap_shape = match (e.ap_shape, demoted) {
-                    (None, _) => OpenedApShape::NotATag,
-                    (Some(_), true) => OpenedApShape::Withheld,
-                    (Some(shape), false) => OpenedApShape::Known(shape),
+                // The shape is only good while the tag certainly holds the name.
+                // Of two entries of one name in different surfaces, F# finds one
+                // by the order of the references. If either is a tag, neither
+                // says how arguments split. A private case never does.
+                let private = matches!(
+                    e.target,
+                    OpenFoldTarget::Opaque(DeclineCause::AssemblyCaseInaccessible)
+                );
+                let withheld = private
+                    || demoted && e.ap_shape.is_some()
+                    || collided.contains(&e.name) && tags.contains(e.name.as_str());
+                entry.opened_ap_shape = match e.ap_shape {
+                    _ if withheld => OpenedApShape::Withheld,
+                    Some(shape) => OpenedApShape::Known(shape),
+                    None => OpenedApShape::NotATag,
                 };
                 entries.push(entry);
             }
@@ -3588,6 +3613,12 @@ impl<'a> Resolver<'a> {
                     && self.scope.pattern_suppressed_case_ids.contains(&id)
                 {
                     return Err(None);
+                }
+                // This or an active pattern has the name, by an order that isn't
+                // held here, or a private case does. A value leaves the active
+                // pattern in charge of a pattern.
+                if entry.opened_ap_shape == OpenedApShape::Withheld {
+                    return Ok(entry);
                 }
                 // An opened *assembly* case — a folded union case, exception
                 // constructor, or active-pattern tag ([`ScopeEntry::opened_case`]).

@@ -11,6 +11,10 @@
 //!   compared as public or not. FCS lists no namespace as an entity, so the
 //!   index's namespace fragments are not compared.
 //!
+//! The projection's union cases ([`union_case_failures`]) are held to FCS's as
+//! well: their names and order, whether another assembly can use them, and
+//! whether the signature hides that the type is a union.
+//!
 //! Both comparisons are exact multisets: a row either side lacks is a
 //! failure, whichever side lacks it. An F# assembly whose pickle the index
 //! cannot read fails too, for the assemblies here, whose pickles are all
@@ -20,18 +24,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, ExistenceIndex, IndexLayer, PickleLayer, PickledEntityKind,
+    Ecma335Assembly, EcmaView, Entity, EntityKind, ExistenceIndex, IndexLayer, PickleLayer,
+    PickledEntityKind, UnionCase, UnionCases,
 };
 
 use crate::common::assembly_entities::{
-    AssemblyEntities, ExtensionStyle, FcsAccess, invoke_fcs_dump_assembly_entities,
+    AssemblyEntities, ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind,
+    invoke_fcs_dump_assembly_entities,
 };
 use crate::common::{
     ensure_abbrev_fixture_built, ensure_active_pattern_fixture_built,
     ensure_attribute_alias_fixture_built, ensure_autoopen_fixture_built,
     ensure_existence_fixture_built, ensure_ext_universe_fixture_built, ensure_fsharp_core_dll,
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
-    ensure_module_value_fixture_built, ensure_rqa_union_fixture_built, ensure_system_runtime_dll,
+    ensure_module_value_fixture_built, ensure_rqa_union_fixture_built,
+    ensure_static_link_fixture_built, ensure_system_runtime_dll,
     ensure_union_case_autoopen_fixture_built, fixture_file,
 };
 
@@ -225,6 +232,157 @@ pub(crate) fn pickle_extension_failures(
     failures
 }
 
+/// How [`union_case_failures`] graded the unions of an assembly.
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct UnionCensus {
+    public: usize,
+    private: usize,
+    /// The signature hides what the type is.
+    hidden: usize,
+    /// The reader says that it doesn't know the cases.
+    unread: usize,
+    /// Unions to FCS that the projection has no row for.
+    missing: Vec<String>,
+    /// Unions to us that FCS doesn't list, whose cases the reader says that it
+    /// doesn't know. A library that was statically linked in has some.
+    unlisted: usize,
+}
+
+impl UnionCensus {
+    fn add(&mut self, other: UnionCensus) {
+        self.public += other.public;
+        self.private += other.private;
+        self.hidden += other.hidden;
+        self.unread += other.unread;
+        self.missing.extend(other.missing);
+        self.unlisted += other.unlisted;
+    }
+}
+
+/// Every type whose cases the projection `ours` and FCS disagree about, and
+/// every union of `ours` that FCS doesn't list and the reader claims to know
+/// the cases of: nothing confirms such a claim.
+fn union_case_failures(ours: &[Entity], theirs: &[FcsEntity]) -> (Vec<String>, UnionCensus) {
+    // An abbreviation isn't in the IL, so its compiled name can be another
+    // declaration's. No other two declarations have one place.
+    type Place = (Vec<String>, Vec<String>, bool);
+    fn walk<'a>(
+        namespace: &[String],
+        chain: &[String],
+        rows: &'a [Entity],
+        out: &mut BTreeMap<Place, Vec<&'a Entity>>,
+    ) {
+        for row in rows {
+            let namespace = match chain.is_empty() {
+                true => &row.namespace,
+                false => namespace,
+            };
+            let mut chain = chain.to_vec();
+            chain.push(row.compiled_name().unwrap_or(&row.name).to_owned());
+            walk(namespace, &chain, &row.nested_types, out);
+            let abbreviation = row.kind == EntityKind::Abbreviation;
+            out.entry((namespace.to_vec(), chain, abbreviation))
+                .or_default()
+                .push(row);
+        }
+    }
+    let mut projected = BTreeMap::new();
+    walk(&[], &[], ours, &mut projected);
+    // FCS places a declaration by its enclosers' logical names, and the
+    // projection by their compiled ones.
+    let compiled: BTreeMap<(&[String], Vec<&str>), &str> = theirs
+        .iter()
+        .map(|e| {
+            let chain = e.enclosing.iter().chain([&e.logical_name]);
+            let place = (
+                e.namespace.as_slice(),
+                chain.map(String::as_str).collect::<Vec<_>>(),
+            );
+            (place, e.compiled_name.as_str())
+        })
+        .collect();
+    let mut failures = Vec::new();
+    let mut census = UnionCensus::default();
+    for e in theirs {
+        let mut chain: Vec<String> = (1..=e.enclosing.len())
+            .map(|n| {
+                let enclosing = e.enclosing[..n].iter().map(String::as_str).collect();
+                compiled[&(e.namespace.as_slice(), enclosing)].to_owned()
+            })
+            .collect();
+        chain.push(e.compiled_name.clone());
+        let abbreviation = e.kind == FcsEntityKind::Abbreviation;
+        let place = (e.namespace.clone(), chain, abbreviation);
+        let rows = projected.remove(&place).unwrap_or_default();
+        let theirs: Option<Vec<(&str, bool)>> = e
+            .union_cases
+            .as_ref()
+            .map(|cases| cases.iter().map(|c| (c.name.as_str(), c.public)).collect());
+        if rows.is_empty() && theirs.is_some() {
+            census.missing.push(format!("{place:?}"));
+        }
+        for row in rows {
+            if row.kind != EntityKind::Union {
+                if theirs.is_some() {
+                    failures.push(format!(
+                        "  {place:?} is a union to FCS and {:?} to us",
+                        row.kind
+                    ));
+                }
+                continue;
+            }
+            let named = |cases: &[UnionCase], public: bool| -> Vec<(String, bool)> {
+                cases.iter().map(|c| (c.name.clone(), public)).collect()
+            };
+            let ours = match &row.union_cases {
+                UnionCases::Known(cases) => {
+                    census.public += 1;
+                    Some(named(cases, true))
+                }
+                UnionCases::Private(cases) => {
+                    census.private += 1;
+                    Some(named(cases, false))
+                }
+                UnionCases::Hidden => {
+                    census.hidden += 1;
+                    if !e.opaque {
+                        failures.push(format!("  {place:?} is hidden to us, and not to FCS"));
+                    }
+                    None
+                }
+                UnionCases::Unknowable => {
+                    census.unread += 1;
+                    continue;
+                }
+            };
+            let ours: Option<Vec<(&str, bool)>> = ours.as_ref().map(|cases| {
+                cases
+                    .iter()
+                    .map(|(name, public)| (name.as_str(), *public))
+                    .collect()
+            });
+            if ours != theirs {
+                failures.push(format!(
+                    "  the cases of {place:?} are {theirs:?} to FCS and {ours:?} to us"
+                ));
+            }
+        }
+    }
+    for (place, rows) in projected {
+        for row in rows.iter().filter(|row| row.kind == EntityKind::Union) {
+            if row.union_cases == UnionCases::Unknowable {
+                census.unlisted += 1;
+            } else {
+                failures.push(format!(
+                    "  {place:?} isn't one of FCS's types, and its cases are {:?} to us",
+                    row.union_cases
+                ));
+            }
+        }
+    }
+    (failures, census)
+}
+
 /// The lines one side has more often than the other, each with how many
 /// more, at most `limit` of them.
 fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
@@ -249,15 +407,20 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// What [`compare`] found.
+struct Compared {
+    failures: Vec<String>,
+    il_rows: usize,
+    pickle_rows: usize,
+    extension_rows: usize,
+    unions: UnionCensus,
+}
+
 /// Compare `graded` and `fsharp_fixtures` with the oracle and count the rows
 /// of each layer. The latter must carry an F# marker. `support` is referenced
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
-fn compare(
-    graded: &[PathBuf],
-    fsharp_fixtures: &[PathBuf],
-    support: &[PathBuf],
-) -> (Vec<String>, usize, usize, usize) {
+fn compare(graded: &[PathBuf], fsharp_fixtures: &[PathBuf], support: &[PathBuf]) -> Compared {
     let anchor = fixture_file(
         "assembly_entities_diff_anchor",
         "module Anchor\nlet x = 1\n",
@@ -271,14 +434,16 @@ fn compare(
     let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
+    let mut unions = UnionCensus::default();
     for (i, entities) in report.assemblies[..graded.len() + fsharp_fixtures.len()]
         .iter()
         .enumerate()
     {
         let file = &entities.file;
         let bytes = std::fs::read(file).expect("read the assembly");
-        let index = Ecma335Assembly::parse(&bytes)
-            .and_then(|a| a.existence_index())
+        let assembly = Ecma335Assembly::parse(&bytes).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let index = assembly
+            .existence_index()
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         if let Some(error) = &entities.il.error {
             failures.push(format!("{file}: the IL oracle failed: {error}"));
@@ -316,6 +481,25 @@ fn compare(
         if !moved.is_empty() {
             failures.push(format!(
                 "{file}: the TypeDef layer's extension methods differ\n{}",
+                moved.join("\n")
+            ));
+        }
+        // F# reads an assembly without a signature through its IL, and finds no
+        // union in it.
+        let is_fsharp = pickle_ours(&index, entities.il.has_fsharp_marker) != Ok(None);
+        let listed = match is_fsharp {
+            true => entities.fcs.entities.as_slice(),
+            false => &[],
+        };
+        let projected = assembly
+            .enumerate_type_defs()
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let (mut moved, one) = union_case_failures(&projected, listed);
+        unions.add(one);
+        moved.truncate(20);
+        if !moved.is_empty() {
+            failures.push(format!(
+                "{file}: the projection's union cases differ\n{}",
                 moved.join("\n")
             ));
         }
@@ -357,7 +541,13 @@ fn compare(
             }
         }
     }
-    (failures, il_rows, pickle_rows, extension_rows)
+    Compared {
+        failures,
+        il_rows,
+        pickle_rows,
+        extension_rows,
+        unions,
+    }
 }
 
 /// The reference pack, FSharp.Core and the F# fixtures: the pickles hold
@@ -390,10 +580,17 @@ fn the_existence_index_is_what_both_readers_report() {
         ensure_ext_universe_fixture_built(),
         ensure_union_case_autoopen_fixture_built(),
         ensure_rqa_union_fixture_built(),
+        crate::private_case_open_grid::fixture(),
     ] {
         fsharp.push(fixture.to_path_buf());
     }
-    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &fsharp, &[]);
+    let Compared {
+        failures,
+        il_rows,
+        pickle_rows,
+        extension_rows,
+        unions,
+    } = compare(&dlls, &fsharp, &[]);
     eprintln!(
         "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
          {extension_rows} extension members compared",
@@ -413,6 +610,52 @@ fn the_existence_index_is_what_both_readers_report() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+    // The reader doesn't know the cases of a union with a unit of measure for
+    // a parameter, or with an abbreviation at its compiled name. They are pinned with the rest, so that a change is noticed.
+    // The unlisted ones are FSharp.Core's, which its signature files leave out.
+    assert_eq!(
+        unions,
+        UnionCensus {
+            public: 182,
+            private: 167,
+            hidden: 37,
+            unread: 3,
+            missing: Vec::new(),
+            unlisted: 15,
+        }
+    );
+}
+
+/// The DLL of a library with another one linked into it holds the types of
+/// both, and the reader reads the first one's signature alone. So it knows the
+/// cases of that library's unions and says that it doesn't know the other's,
+/// though some of those are at a name that the first library uses too.
+#[test]
+fn a_statically_linked_librarys_unions_are_not_read_as_the_hosts() {
+    let dll = ensure_static_link_fixture_built();
+    let anchor = fixture_file("static_link_anchor", "module Anchor\nlet x = 1\n");
+    let report = invoke_fcs_dump_assembly_entities(&anchor, &[dll]);
+    let [entities] = report.assemblies.as_slice() else {
+        panic!("one assembly, not {}", report.assemblies.len());
+    };
+    assert_eq!(entities.fcs.error, None);
+    assert_eq!(entities.fcs.read_errors, Vec::<String>::new());
+    let bytes = std::fs::read(dll).expect("read the assembly");
+    let assembly = Ecma335Assembly::parse(&bytes).expect("parse the assembly");
+    let projected = assembly.enumerate_type_defs().expect("project the types");
+    let (failures, census) = union_case_failures(&projected, &entities.fcs.entities);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(
+        census,
+        UnionCensus {
+            public: 4,
+            private: 3,
+            hidden: 3,
+            unread: 0,
+            missing: Vec::new(),
+            unlisted: 9,
+        }
     );
 }
 
@@ -475,6 +718,7 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     .collect();
     let mut failures = Vec::new();
     let (mut compared, mut il_rows, mut pickle_rows) = (0, 0, 0);
+    let mut unions = UnionCensus::default();
     for dll in &dlls {
         let bytes = std::fs::read(dll).expect("read");
         let Ok(assembly) = Ecma335Assembly::parse(&bytes) else {
@@ -490,14 +734,16 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
             .filter_map(|name| by_name.get(&name).cloned())
             .filter(|p| p != dll)
             .collect();
-        let (f, i, p, _) = compare(std::slice::from_ref(dll), &[], &support);
-        failures.extend(f);
+        let one = compare(std::slice::from_ref(dll), &[], &support);
+        failures.extend(one.failures);
         compared += 1;
-        il_rows += i;
-        pickle_rows += p;
+        il_rows += one.il_rows;
+        pickle_rows += one.pickle_rows;
+        unions.add(one.unions);
     }
     eprintln!(
-        "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities compared"
+        "{compared} assemblies: {il_rows} TypeDef rows and {pickle_rows} pickled entities \
+         compared; {unions:?}"
     );
     assert!(
         compared >= min,

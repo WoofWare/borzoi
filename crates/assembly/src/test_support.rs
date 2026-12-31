@@ -21,7 +21,7 @@ use crate::{
     AbbreviationTarget, Access, AssemblyProjectionSkips, CompilerFeatureRequired, DefaultMember,
     EcmaView, Entity, EntityKind, Event, Experimental, ImportError, Member, MethodLike,
     MethodSignature, Nullability, NullableType, Obsolete, ParamDefault, Parameter, Primitive,
-    Property, TypeParameter, TypeRef, UnionCases, Variance,
+    Property, TypeParameter, TypeRef, Variance,
 };
 use serde::Deserialize;
 
@@ -310,10 +310,10 @@ fn normalise_entity(e: &Entity) -> NormalisedEntity {
             .iter()
             .map(format_compiler_feature_required)
             .collect(),
-        union_cases: match &e.union_cases {
-            UnionCases::Known(cases) => Some(cases.iter().map(|c| c.name.clone()).collect()),
-            UnionCases::Unknowable => None,
-        },
+        union_cases: e
+            .union_cases
+            .accessible()
+            .map(|cases| cases.iter().map(|c| c.name.clone()).collect()),
     }
 }
 
