@@ -1186,104 +1186,29 @@ impl<'src> Parser<'src> {
         self.filtered.advance();
     }
 
-    /// FCS LexFilter rule at `SyntaxTree/LexFilter.fs:2694`: when the
-    /// current operator is `MINUS | PLUS_MINUS_OP "+"/"+."/"-." |
-    /// PERCENT_OP "%"/"%%" | AMP | AMP_AMP`, AND it's adjacent to the
-    /// next token (no whitespace between), AND it has a *gap* from the
-    /// preceding token (whitespace OR was not at an atomic end — the
-    /// rule is `not (prevWasAtomicEnd && lastTokenPos == startOfThis)`),
-    /// the token is rewritten to `ADJACENT_PREFIX_OP` and the
-    /// integer-literal branch may even fold the sign into the literal.
+    /// Whether the operator at the cursor is a prefix operator here (FCS's
+    /// `ADJACENT_PREFIX_OP`, `LexFilter.fs:2708`), and so starts an operand
+    /// rather than joining two: one of `-`, `+`, `+.`, `-.`, `%`, `%%`, `&` and
+    /// `&&`, touching the token after it, and not touching the end of an
+    /// atomic expression before it. So `f -1` and `1 +2` apply to a prefix
+    /// operand, `f - 1` and `f-1` are infix, and so is `(x)-1`; but
+    /// `f<int>-x` and `$"{p}"-x` apply to `-x`, because neither the `>` that
+    /// closes a type application nor the end of an interpolated string ends
+    /// an atomic expression, and the `-` that the lex filter split off `>-`
+    /// is a prefix operator just as a whole one is.
     ///
-    /// For phase 3.4 we just need to *avoid* eating these as infix —
-    /// phase 3.5 will add the prefix-form parsing. We bail before the
-    /// Pratt climber takes them.
-    ///
-    /// Concrete examples:
-    /// * `f -1`  — gap-left `-`, no-gap-right → prefix → bail.
-    /// * `1 +2`  — gap-left `+`, no-gap-right → prefix → bail.
-    /// * `f - 1` — gap on both sides → still infix → don't bail.
-    /// * `f-1`   — no gap on either side → still infix → don't bail.
-    ///   (FCS keeps this as plain `MINUS`, infix.)
-    /// * `(-1)`  — `-` is the *first* token of the paren body, no LHS
-    ///   atomic end → still hits the prefix rule. Phase 3.4 won't see
-    ///   this case anyway (no LHS to attach infix to).
+    /// The lex filter decides this as FCS's does, for its own offside rules,
+    /// and records it ([`crate::lexfilter::FilterRun::adjacent_prefix_ops`]);
+    /// this reads that record.
     pub(super) fn op_is_adjacent_prefix(&self) -> bool {
-        let (res, op_span) = self.peek().expect("caller already peeked an op");
-        let tok = match res {
-            Ok(FilteredToken::Raw(t)) => t,
-            _ => return false,
-        };
-        // FCS's exact eligible set (`LexFilter.fs:2694`). Single `-`
-        // lexes as `Op("-")` (we have no dedicated MINUS variant); `&` is
-        // `Token::Amp`, `&&` is `Token::AmpAmp`. Other PLUS_MINUS_OP
-        // shapes (`-_op`, `-/`, etc.) are explicitly excluded by FCS's
-        // match-arm carve-out and don't get rewritten. Note that
-        // `Token::Amp` reaches this predicate only from arg-position
-        // checks ([`Parser::at_app_continuation`]) — `Token::Amp` is
-        // *not* a Pratt infix (no `declExpr AMP declExpr` rule in FCS),
-        // so [`Parser::peek_infix_continuation`] never reaches this
-        // function with an `&`.
-        let eligible = match tok {
-            Token::Op(text) => matches!(*text, "-" | "+" | "+." | "-." | "%" | "%%"),
-            Token::Amp | Token::AmpAmp => true,
-            _ => false,
-        };
-        if !eligible {
-            return false;
-        }
-        // Adjacent-right: the next *real* raw token after the op (skip
-        // trivia: whitespace, newlines, comments) must start exactly at
-        // `op_span.end`. Find the op's raw token first, then walk
-        // forward.
-        // Binary-search to the op's raw token (raw spans are sorted and
-        // contiguous) rather than scanning from index 0. This predicate runs
-        // once per infix operator during Pratt parsing, and `op_span.start`
-        // advances monotonically through the file, so a from-zero `.position()`
-        // is O(position) per call — O(n²) over a long operator chain. Spans
-        // are unique by start, so the only candidate for an exact match is the
-        // first token starting at-or-after `op_span.start`; require the exact
-        // span the old `.position()` did (rejecting a split's sub-range).
-        let cand = self.raw_tokens.count_starting_before(op_span.start);
-        let op_raw_idx = self
-            .raw_tokens
-            .get(cand)
-            .filter(|(_, span)| span.start == op_span.start && span.end == op_span.end)
-            .map(|_| cand);
-        let Some(idx) = op_raw_idx else {
+        // A sign folded into a literal starts where its operator did.
+        let Some((Ok(FilteredToken::Raw(Token::Op(_) | Token::Amp | Token::AmpAmp)), op_span)) =
+            self.peek()
+        else {
             return false;
         };
-        let next_real_start = self
-            .raw_tokens
-            .items(idx + 1..)
-            .find_map(|(res, span)| match res {
-                Ok(t) if raw_is_trivia(&t) => None,
-                Ok(_) | Err(_) => Some(span.start),
-            });
-        let adjacent_right = matches!(next_real_start, Some(start) if start == op_span.end);
-        if !adjacent_right {
-            return false;
-        }
-        // Non-adjacent-left: there is whitespace (or any trivia) before
-        // the op, OR no previous real token. FCS phrases this as
-        // `not (prevWasAtomicEnd && lastTokenPos == startOfThisToken)`
-        // — a non-atomic previous would also satisfy it, but phase 3.4
-        // only gets here after parsing an LHS expression atom, so any
-        // real preceding raw token is at an atomic boundary. Reduces to
-        // "gap before the op, or no preceding real token."
-        let prev_real_end = self
-            .raw_tokens
-            .items(..idx)
-            .rev()
-            .find_map(|(res, span)| match res {
-                Ok(t) if raw_is_trivia(&t) => None,
-                Ok(_) => Some(span.end),
-                Err(_) => None,
-            });
-        match prev_real_end {
-            Some(end) => end < op_span.start,
-            None => true,
-        }
+        u32::try_from(op_span.start)
+            .is_ok_and(|start| self.adjacent_prefix_ops.binary_search(&start).is_ok())
     }
 
     /// Whether the significant raw token before the cursor opens a bracket

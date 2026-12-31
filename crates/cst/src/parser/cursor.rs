@@ -30,6 +30,7 @@ impl<'src> Parser<'src> {
             raw_tokens,
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
+            adjacent_prefix_ops: Vec::new(),
             block_depth_prefix,
             raw_consumed_end: 0,
             in_member_head: false,
