@@ -1,0 +1,463 @@
+//! `moved_type_parameter::undo` held to F#'s compiler: each way that a type's
+//! member can fill a slot, crossed with each shape of its parameters. After the
+//! undoing, FCS must place every use of the type's `'K` in the type's header.
+//! Where F# doesn't move it, the records must be as FCS gave them.
+
+use std::fmt::Write as _;
+
+use borzoi_corpus_diff::moved_type_parameter::undo;
+use borzoi_corpus_diff::{DeclSite, FileUses, ProjectUse, UseDecl};
+use borzoi_cst::syntax::SyntaxNode;
+
+use super::*;
+
+/// The slot's type, the parameters of the member that fills it, and whether
+/// one of them is annotated with just `'K`, where F# checks it on its own.
+const SHAPES: [(&str, &str, bool); 19] = [
+    ("'K -> int", "a", false),
+    ("'K -> int", "(a: 'K)", true),
+    ("'K -> int", "((a: 'K))", true),
+    (
+        "'K -> int",
+        "([<System.ComponentModel.Description \"x\">] a: 'K)",
+        true,
+    ),
+    ("'K -> int", "(_: 'K)", true),
+    ("'K -> int", "((a: 'K): 'K)", true),
+    ("'K -> int", "((a: 'K) as b)", false),
+    ("'K * 'K -> int", "(a, b)", false),
+    ("'K * 'K -> int", "(a: 'K, b)", true),
+    ("'K * 'K -> int", "(a, b: 'K)", true),
+    ("'K * 'K -> int", "(a: 'K, b: 'K)", true),
+    ("'K * 'K -> int", "((a: 'K), (b: 'K))", true),
+    ("'K -> 'K -> int", "(a: 'K) b", true),
+    ("'K -> 'K -> int", "(a: 'K) (b: 'K)", true),
+    ("'K list -> int", "(a: 'K list)", false),
+    ("'K list * 'K -> int", "(a: 'K list, b: 'K)", true),
+    ("('K * 'K) * 'K -> int", "((a: 'K, b: 'K), c)", false),
+    ("('K * 'K) * 'K -> int", "((a: 'K, b), (c: 'K))", true),
+    ("?a: 'K -> int", "(?a: 'K)", false),
+];
+
+/// What the member belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    ClassInterface,
+    RecordInterface,
+    UnionInterface,
+    StructInterface,
+    Override,
+    Default,
+    /// Fills no slot.
+    OrdinaryMember,
+    /// F# moves the `let`'s own `'K`, which isn't undone (#1857).
+    ObjectExpression,
+    /// The same in a member, whose type's `'K` it uses.
+    ObjectInMember,
+    /// F# places it in the original type's header, so it isn't undone.
+    Augmentation,
+}
+
+const OWNERS: [Owner; 10] = [
+    Owner::ClassInterface,
+    Owner::RecordInterface,
+    Owner::UnionInterface,
+    Owner::StructInterface,
+    Owner::Override,
+    Owner::Default,
+    Owner::OrdinaryMember,
+    Owner::ObjectExpression,
+    Owner::ObjectInMember,
+    Owner::Augmentation,
+];
+
+/// One cell's source: the slot, and the member that fills it. The body uses
+/// `'K` too.
+fn cell(n: usize, owner: Owner, slot: &str, params: &str) -> String {
+    let body = "(ignore (Unchecked.defaultof<'K>); 0)";
+    let interface = format!("type I{n}<'K> =\n    abstract M : {slot}\n");
+    // Another member uses `'K`, which F# leaves alone.
+    let after = "    member _.After(z: 'K list) = z\n";
+    let implementation =
+        format!("    interface I{n}<'K> with\n        member _.M {params} = {body}\n{after}");
+    match owner {
+        Owner::ClassInterface => format!("{interface}type T{n}<'K>() =\n{implementation}"),
+        Owner::RecordInterface => {
+            format!("{interface}type T{n}<'K> =\n    {{ F{n} : 'K list }}\n{implementation}")
+        }
+        Owner::UnionInterface => {
+            format!("{interface}type T{n}<'K> =\n    | C{n} of 'K list\n{implementation}")
+        }
+        Owner::StructInterface => {
+            format!("{interface}[<Struct>]\ntype T{n}<'K>(z: 'K list) =\n{implementation}")
+        }
+        Owner::Override => format!(
+            "[<AbstractClass>]\ntype B{n}<'K>() =\n    abstract M : {slot}\n\
+             type T{n}<'K>() =\n    inherit B{n}<'K>()\n    override _.M {params} = {body}\n{after}"
+        ),
+        Owner::Default => format!(
+            "type T{n}<'K>() =\n    abstract M : {slot}\n    default _.M {params} = {body}\n{after}"
+        ),
+        Owner::OrdinaryMember => {
+            format!("type T{n}<'K>() =\n    member _.M {params} = {body}\n")
+        }
+        Owner::ObjectExpression => format!(
+            "{interface}let t{n}<'K> () : I{n}<'K> =\n    {{ new I{n}<'K> with\n        member _.M {params} = {body} }}\n"
+        ),
+        Owner::ObjectInMember => format!(
+            "{interface}type T{n}<'K>() =\n    member _.O() : I{n}<'K> =\n        {{ new I{n}<'K> with\n            override _.M {params} = {body} }}\n"
+        ),
+        Owner::Augmentation => format!(
+            "type T{n}<'K>() =\n    abstract M : {slot}\ntype T{n}<'K> with\n    default _.M {params} = {body}\n"
+        ),
+    }
+}
+
+/// A property, of which F# moves the `'K` in one accessor alone.
+const PROPERTY: &str = "type IP<'K> =
+    abstract P : 'K with get, set
+type TP<'K>(z: 'K) =
+    interface IP<'K> with
+        member _.P with get () : 'K = z and set (v: 'K) = ignore (Unchecked.defaultof<'K>)
+";
+
+/// More properties, and members and types with two type parameters.
+const REST: &str = "
+type P<'K> =
+    abstract Prop : 'K with get, set
+    abstract Item : 'K -> 'K with get, set
+type TQ<'K>(z: 'K) =
+    interface P<'K> with
+        member _.Prop with get () : 'K = z and set (v: 'K) = ignore (Unchecked.defaultof<'K>)
+        member _.Item with get (i: 'K) : 'K = i and set (i: 'K) (v: 'K) = ()
+type G<'K> =
+    abstract M<'B> : 'B -> 'K -> int
+type TG<'K>() =
+    interface G<'K> with
+        member _.M<'B> (b: 'B) (a: 'K) = (ignore (Unchecked.defaultof<'B>); 0)
+type E<'K, 'V>() =
+    interface System.Collections.Generic.IEqualityComparer<'K> with
+        member _.Equals(x: 'K, y: 'K) = (ignore (Unchecked.defaultof<'V>); false)
+        member _.GetHashCode(x: 'K) = 0
+    interface System.IEquatable<'V> with
+        member _.Equals(v: 'V) = (ignore (Unchecked.defaultof<'K>); false)
+";
+
+fn is_type_parameter(u: &ProjectUse) -> bool {
+    u.symbol_kind.as_deref() == Some("genericparameter")
+}
+
+fn place(u: &ProjectUse) -> (usize, usize) {
+    match &u.decl {
+        UseDecl::InProject(d) => (d.start, d.end),
+        other => panic!("a type parameter of this file, not {other:?}"),
+    }
+}
+
+/// Makes one record differ from what FCS gave.
+type Doctor = fn(&mut ProjectUse);
+
+fn change_decl(u: &mut ProjectUse, change: fn(&mut DeclSite)) {
+    match &mut u.decl {
+        UseDecl::InProject(d) => change(d),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn a_moved_type_parameter_is_put_back_exactly_where_fsharp_moves_it() {
+    let mut source = String::from("module Grid\n");
+    // Each cell's text, with where it starts and ends.
+    let mut cells = Vec::new();
+    for owner in OWNERS {
+        for (slot, params, bare) in SHAPES {
+            let start = source.len();
+            write!(source, "{}", cell(cells.len(), owner, slot, params)).unwrap();
+            cells.push((owner, params, bare, start..source.len()));
+        }
+    }
+    let start = source.len();
+    source.push_str(PROPERTY);
+    cells.push((
+        Owner::ClassInterface,
+        "get () and set (v: 'K)",
+        true,
+        start..source.len(),
+    ));
+    let rest = source.len();
+    source.push_str(REST);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Grid.fsproj");
+    write(
+        &project,
+        "<Project><ItemGroup><Compile Include=\"Grid.fs\" /></ItemGroup></Project>",
+    );
+    write(&tmp.path().join("Grid.fs"), &source);
+    let loaded = load_lsp_project(&project).expect("the LSP serves this project");
+    let json = UsesProjectOracle::for_fixtures()
+        .uses_project(&loaded)
+        .expect("FCS answers");
+    let sources = [(
+        loaded.parses.paths()[0].clone(),
+        Arc::clone(&loaded.parses.texts()[0]),
+    )];
+    let raw = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    let errors: Vec<_> = raw[0].error_diagnostics().collect();
+    assert!(errors.is_empty(), "F# accepts every cell: {errors:#?}");
+    let root: &SyntaxNode = loaded.parses.files()[0].file.syntax();
+    let mut fixed: Vec<FileUses> = raw.clone();
+    undo(&mut fixed, &[root]);
+
+    // Where the type that owns the member declares `'K`: at its `T…<'K>`.
+    let header = |text: &str, from: usize| {
+        let at = text
+            .find("T")
+            .map(|t| text[t..].find("<'K").unwrap() + t)
+            .unwrap();
+        (from + at + 1, from + at + 3)
+    };
+    let mut moved_cells = 0;
+    for (owner, params, bare, span) in &cells {
+        let text = &source[span.clone()];
+        let within =
+            |u: &&ProjectUse| is_type_parameter(u) && span.start <= u.start && u.end <= span.end;
+        let before: Vec<&ProjectUse> = raw[0].uses.iter().filter(within).collect();
+        let after: Vec<&ProjectUse> = fixed[0].uses.iter().filter(within).collect();
+        let context = format!("{owner:?} {params}\n{text}");
+        assert_eq!(before.len(), after.len(), "{context}");
+        let changed = before.iter().zip(&after).any(|(b, a)| b != a);
+        let fills = !matches!(
+            owner,
+            Owner::OrdinaryMember
+                | Owner::ObjectExpression
+                | Owner::ObjectInMember
+                | Owner::Augmentation
+        );
+        assert_eq!(
+            changed,
+            fills && *bare,
+            "moved by F#, and put back: {context}"
+        );
+        if !fills {
+            continue;
+        }
+        moved_cells += usize::from(changed);
+        // Every `'K` from the type's header on is the type's own.
+        let own = text.rfind("type T").unwrap() + span.start;
+        let declared = header(&source[own..span.end], own);
+        for u in after.iter().filter(|u| u.start >= own) {
+            assert_eq!(place(u), declared, "{:?}: {context}", u.start..u.end);
+        }
+    }
+    assert_eq!(
+        moved_cells,
+        6 * SHAPES.iter().filter(|(_, _, bare)| *bare).count() + 1
+    );
+
+    // Nothing else is accepted. Say that FCS put each moved `'K` at any other
+    // `'K` of its cell instead: the record must stay as it is.
+    let moved_spans: Vec<_> = cells
+        .iter()
+        .map(|(.., span)| span.clone())
+        .filter(|span| {
+            let mut both = raw[0].uses.iter().zip(&fixed[0].uses);
+            both.any(|(raw, fixed)| span.contains(&raw.start) && raw != fixed)
+        })
+        .collect();
+    let mut doctored_records = 0;
+    for nth in 0.. {
+        let mut doctored = fixed.clone();
+        let mut any = false;
+        for (.., span) in &cells {
+            let places: Vec<usize> = source[span.clone()]
+                .match_indices("'K")
+                .map(|(at, _)| span.start + at)
+                .collect();
+            for (i, u) in raw[0].uses.iter().enumerate() {
+                if !is_type_parameter(u) || !span.contains(&u.start) {
+                    continue;
+                }
+                // Of a cell with a move, only what it moved: another record
+                // can be given the place that is right for these. Of the
+                // others, all but the declarations, without which nothing is
+                // undone.
+                let alone = if moved_spans.contains(span) {
+                    u == &fixed[0].uses[i]
+                } else {
+                    u.start == place(u).0
+                };
+                if alone {
+                    continue;
+                }
+                let Some(&other) = places.iter().filter(|p| **p != place(u).0).nth(nth) else {
+                    continue;
+                };
+                let UseDecl::InProject(d) = &mut doctored[0].uses[i].decl else {
+                    unreachable!("{u:?}")
+                };
+                (d.start, d.end) = (other, other + 2);
+                any = true;
+                doctored_records += 1;
+            }
+        }
+        if !any {
+            break;
+        }
+        let mut undone = doctored.clone();
+        undo(&mut undone, &[root]);
+        for span in cells.iter().map(|(.., span)| span) {
+            for (was, is) in doctored[0].uses.iter().zip(&undone[0].uses) {
+                if span.contains(&was.start) {
+                    assert_eq!(was, is, "{}", &source[span.clone()]);
+                }
+            }
+        }
+    }
+    assert!(doctored_records > 1000, "{doctored_records}");
+
+    // Nor is the right place accepted for a record that differs in one thing.
+    let changes: [(&str, Doctor); 5] = [
+        ("another kind of symbol", |u| {
+            u.symbol_kind = Some("type".to_string());
+        }),
+        ("another name", |u| u.name = "Z".to_string()),
+        ("starting earlier", |u| change_decl(u, |d| d.start -= 1)),
+        ("ending later", |u| change_decl(u, |d| d.end += 1)),
+        ("in another file", |u| {
+            change_decl(u, |d| d.file = PathBuf::from("/elsewhere/Grid.fs"));
+        }),
+    ];
+    let is_moved = |i: usize| raw[0].uses[i] != fixed[0].uses[i];
+    for (what, change) in changes {
+        let mut doctored = raw.clone();
+        for (i, u) in doctored[0].uses.iter_mut().enumerate() {
+            if is_moved(i) {
+                change(u);
+            }
+        }
+        let mut undone = doctored.clone();
+        undo(&mut undone, &[root]);
+        assert_eq!(undone[0].uses, doctored[0].uses, "{what}");
+    }
+    // Nor for one outside the member that moves it.
+    let mut doctored = raw.clone();
+    let mut outside = 0;
+    for (.., span) in &cells {
+        let here: Vec<usize> = (0..raw[0].uses.len())
+            .filter(|&i| is_type_parameter(&raw[0].uses[i]) && span.contains(&raw[0].uses[i].start))
+            .collect();
+        let Some(&moved) = here.iter().find(|&&i| is_moved(i)) else {
+            continue;
+        };
+        let header = place(&fixed[0].uses[moved]);
+        for &i in &here {
+            let u = &raw[0].uses[i];
+            // Without the header's own record, nothing would be undone.
+            if !is_moved(i) && (u.start, u.end) != header {
+                doctored[0].uses[i].decl = raw[0].uses[moved].decl.clone();
+                outside += 1;
+            }
+        }
+    }
+    assert!(outside > 100, "{outside}");
+    let mut undone = doctored.clone();
+    undo(&mut undone, &[root]);
+    for i in 0..raw[0].uses.len() {
+        if is_moved(i) {
+            assert_eq!(undone[0].uses[i], fixed[0].uses[i]);
+        } else {
+            assert_eq!(undone[0].uses[i], doctored[0].uses[i]);
+        }
+    }
+    // Nor where FCS has no declaration in the header.
+    let headers: Vec<(usize, usize)> = (0..raw[0].uses.len())
+        .filter(|&i| is_moved(i))
+        .map(|i| place(&fixed[0].uses[i]))
+        .collect();
+    let mut doctored = raw.clone();
+    for u in &mut doctored[0].uses {
+        if headers.contains(&(u.start, u.end)) {
+            u.decl = UseDecl::Unlocated;
+        }
+    }
+    let mut undone = doctored.clone();
+    undo(&mut undone, &[root]);
+    assert_eq!(undone[0].uses, doctored[0].uses);
+
+    // The properties and the rest: every place is one in a header.
+    let declarations: Vec<(usize, usize)> = source[rest..]
+        .match_indices(['<', ','])
+        .filter_map(|(at, _)| {
+            let line = source[..rest + at].rfind('\n').unwrap() + 1;
+            let head = source[line..].starts_with("type ")
+                || source[line..rest + at].ends_with("_.M")
+                || source[line..rest + at].ends_with("abstract M");
+            let quote = rest + at + source[rest + at..].find('\'')?;
+            head.then_some((quote, quote + 2))
+        })
+        .collect();
+    let mut seen = 0;
+    for u in fixed[0]
+        .uses
+        .iter()
+        .filter(|u| is_type_parameter(u) && u.start >= rest)
+    {
+        assert!(
+            declarations.contains(&place(u)),
+            "{:?} {:?} at {:?}",
+            u.name,
+            &source[u.start..u.end],
+            place(u)
+        );
+        seen += 1;
+    }
+    assert!(seen > 30, "the rest holds type parameters: {seen}");
+
+    // And our own answers agree with what is left, but for the object
+    // expressions, which F# moves and nothing puts back.
+    let comparison = compare(&loaded, &fixed);
+    let objects = cells
+        .iter()
+        .find(|(owner, ..)| *owner == Owner::ObjectExpression)
+        .unwrap()
+        .3
+        .start..rest;
+    let wrong: Vec<_> = comparison
+        .divergences
+        .iter()
+        .filter(|d| !objects.contains(&d.range.0))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(
+        !compare(&loaded, &raw)
+            .divergences
+            .iter()
+            .all(|d| objects.contains(&d.range.0)),
+        "without the undoing, they'd disagree"
+    );
+}
+
+/// The runner undoes the moves in what FCS says of a project's own text and of
+/// the edited copy that the handlers are asked about.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn a_moved_type_parameter_is_no_divergence_for_the_names_or_the_handlers() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("P.fsproj");
+    write(
+        &project,
+        "<Project><ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+    );
+    write(&tmp.path().join("A.fs"), &format!("module A\n\n{PROPERTY}"));
+    let run = run_handler_fixtures(vec![project]);
+    assert_eq!(run.divergence_details, Vec::<String>::new());
+    let [record] = &run.projects[..] else {
+        panic!("one project");
+    };
+    let ProjectVerdict::Comparable { handlers, .. } = &record.verdict else {
+        panic!("not comparable: {:?}", record.verdict);
+    };
+    assert_eq!(handlers.perturbed_skip, None);
+}
