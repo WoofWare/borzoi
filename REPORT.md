@@ -1,8 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (45486bfb),
-on step 3 (2ad8f65d, on today's main). Round 2's findings are fixed; ready for
-round 3. This restarts
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (224e1f96),
+on step 3 (2ad8f65d). Round 3's findings are fixed; ready for round 4. The
+pull request's text is the first section. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
 alone).
@@ -63,6 +63,91 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Text for the pull request
+
+> **Answer go-to-definition over every symbol set (#1254)**
+>
+> A project whose files read `#if` names that its build may add (`NET8_0`,
+> `TRACE`, `NULLABLE`, `NETSTANDARD2_0`, …) is refused by its own fold, because
+> borzoi can't know which branch the build reads. Today go-to-definition there
+> falls back to analysing one file alone, which declines any file that reads such
+> a name.
+>
+> With this change, where step 3's rule says the project's sets are tried (at most
+> 5 names, and sets × files at most 1,024), go-to-definition folds the project
+> under every set of values for those names. It answers only where every set gives
+> the same location:
+> - **No answer, and no single-file fallback,** where a set declines, gives
+>   another location, or skips the code at the cursor, and on an `#if`, `#elif`,
+>   `#else` or `#endif` line.
+> - **The fallback, as before,** where the sets aren't tried, the file is a
+>   signature file or not compiled, or a set can't be read. That covers a set
+>   refused for another reason, or one whose references failed for a moment,
+>   which the next request tries again.
+>
+> Hover isn't answered over the sets. In an implementation file where they are
+> tried, it no longer says "No definition available", since go-to-definition may
+> answer there. The project's message says that go-to-definition sees other files
+> only where every way the build may define the names agrees.
+>
+> **What it's worth.**
+> - **FSharp.Control.AsyncSeq** (two files, `NETSTANDARD` and `NET`) goes from
+>   **0 to 5,941 answered positions**. 1,169 of them point into the other file,
+>   and each equals the answer of a server told each of the four assignments.
+> - **Of the 71 projects** in the count with an undecided name, **56 are tried**
+>   with the SDKs they pin (27 with only SDK 10 installed: the other 39 pin an
+>   SDK that machine lacked). The rest are refused before the sets: files a Paket
+>   restore or a build step would fetch (5), the language version (4),
+>   `DefineConstants` written by a target (2), past the limit (1), no verdict on
+>   the sets (1), no longer reading an undecided name (1), gone (1).
+> - **No right answer is lost** on the projects measured (Elmish: 520 answers
+>   before and after; AsyncSeq: none before).
+>
+> **How it's checked.**
+> - Generated projects: every definition equals a server told the real symbols
+>   (`Workspace::with_assumed_symbols`) and FCS under them (`symbol_sets_fcs`).
+>   None is given on a directive's line, and hover never says there is none
+>   where definition answers.
+> - A server that was edited, interrupted at a generated checkpoint, or asked
+>   twice answers as a fresh one does (`symbol_sets_states`).
+> - At every character, against every assignment:
+>   - a path split by an `#if`, whose answered and declined positions are pinned
+>     exactly;
+>   - a module two files declare;
+>   - a twin module.
+> - Unit tests:
+>   - `project_definition`'s three results;
+>   - a transient reference failure, which resolves once and answers on the
+>     next request;
+>   - a signature or uncompiled file, which reads no set;
+>   - hover's explanation outside the sets.
+> - Two fresh subagents drove the server over 69 hand-written shapes and 600
+>   generated projects and found no wrong answer.
+>
+> This restarts `claude/parked-definition-over-symbol-sets-1254` (definition and
+> hover, 5 Codex rounds) as definition alone, after an independent review. It
+> took 4 rounds. Hover over the sets is its own later step (4c in the plan).
+
+## Codex round 3
+
+Three findings, fixed in 224e1f96.
+
+1. **The `#if` line of a split path.** `LocatedFile::reads` now also refuses a
+   position on an `#if`, `#elif`, `#else` or `#endif` token, so the cursor on
+   `NET8_0` gets nothing. The generated grid holds a new property: no answer on
+   a line that starts with `#` (793 such positions in refused projects). Undo
+   check: without the directive kinds, the split-path test fails. The grid
+   alone doesn't catch it.
+2. **The split-path test** now asserts the exact positions, in both forms.
+   - **Answered:** the declarations of `a` and `b`, and the end of the `A.`
+     line.
+   - **Declined:** every position from `#if` to `#endif`, where the told
+     servers answer.
+   - **Neither:** the head `A`, which no server answers, told or not.
+3. **The sibling-fold lookups** in `resolved_prefix_in` and the inference ask
+   `projects_with_sets` before looking through all folds. This only changes
+   the cost: the answers are the same, so it has no test of its own.
 
 ## Codex round 2
 
@@ -245,12 +330,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 45486bfb: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 224e1f96: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 45486bfb: the whole of `cargo test -p borzoi`,
+- Running on 224e1f96: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
