@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use super::declared::{Access, Cause, Entity, Hides, Kind, Mark, Name, Value};
 use super::environment::{Entries, Entry, Environment, Table};
+use super::walk::GLOBAL;
 
 /// Where a path stands, with what is read there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,11 +118,11 @@ impl Meaning {
     }
 }
 
-/// What `path` means at a place with this environment. `global` may be its first
-/// name, and has no place in the answer.
+/// What `path` means at a place with this environment. [`GLOBAL`] may be its
+/// first name, and has no place in the answer.
 pub fn look_up(environment: &Environment, path: &[Name], position: Position) -> Answer {
     let (root, path) = match path {
-        [global, rest @ ..] if &**global == "global" && !rest.is_empty() => (true, rest),
+        [global, rest @ ..] if &**global == GLOBAL && !rest.is_empty() => (true, rest),
         _ => (false, path),
     };
     let mut search = Search {
@@ -659,11 +660,20 @@ impl Entity {
         }
     }
 
+    /// Whether it's another name for a tuple.
+    pub fn is_of_tuple(self: &Rc<Self>) -> bool {
+        let of = self.abbreviated().ok().flatten();
+        of.is_some_and(|e| matches!(*e.kind.borrow(), Kind::AbbreviatesTuple { .. }))
+    }
+
     /// Whether an expression may stand for its constructor.
     fn has_constructor(self: &Rc<Self>) -> Result<bool, Mark> {
         let Some(of) = self.abbreviated()? else {
             return Ok(false);
         };
+        if let Kind::AbbreviatesTuple { .. } = *of.kind.borrow() {
+            return Ok(true);
+        }
         of.constructor.ok_or_else(|| Mark {
             cause: Cause::NotCopied,
             hides: Hides::Constructor,

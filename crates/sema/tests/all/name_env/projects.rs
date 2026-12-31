@@ -277,33 +277,7 @@ impl Writer {
                     self.may_fail(depth, &format!("open {path}"));
                 }
                 14..17 => self.probe(depth, in_module),
-                17..21 => {
-                    let name = self.name();
-                    if taken.values.insert(name.into()) {
-                        if self.rng.one_in(4) {
-                            self.line(depth, "[<Literal>]");
-                        }
-                        let private = self.private();
-                        self.line(depth, &format!("let {private}{name} = 1"));
-                        self.declare(name, &[]);
-                    }
-                }
-                21 => {
-                    let cases = self.several();
-                    let (name, private) = (cases.join("|"), self.private());
-                    if taken.values.insert(name.clone()) {
-                        let (last, others) = cases.split_last().unwrap();
-                        let others = others.iter().enumerate();
-                        let others: String = others
-                            .map(|(i, c)| format!("if q = {i} then {c} else "))
-                            .collect();
-                        self.line(
-                            depth,
-                            &format!("let {private}(|{name}|) q = {others}{last}"),
-                        );
-                        self.declare(last, &[]);
-                    }
-                }
+                17..22 => self.values(depth, taken),
                 _ => {
                     let (name, path) = (self.name(), self.path());
                     self.may_fail(depth, &format!("module {name} = {path}"));
@@ -311,6 +285,43 @@ impl Writer {
             }
         }
         self.probe(depth, in_module);
+    }
+
+    /// One or two values or active patterns, which may be recursive.
+    fn values(&mut self, depth: usize, taken: &mut Taken) {
+        let mut keyword = if self.rng.one_in(3) { "let rec" } else { "let" };
+        let two = keyword == "let rec" && self.rng.one_in(2);
+        for _ in 0..=usize::from(two) {
+            let private = self.private();
+            if self.rng.one_in(4) {
+                let cases = self.several();
+                let name = cases.join("|");
+                if taken.values.insert(name.clone()) {
+                    let (last, others) = cases.split_last().unwrap();
+                    let others = others.iter().enumerate();
+                    let others: String = others
+                        .map(|(i, c)| format!("if q = {i} then {c} else "))
+                        .collect();
+                    let line = format!("{keyword} {private}(|{name}|) q = {others}{last}");
+                    self.line(depth, &line);
+                    self.declare(last, &[]);
+                    keyword = "and";
+                }
+            } else {
+                let name = self.name();
+                if taken.values.insert(name.into()) {
+                    let literal = if self.rng.one_in(4) {
+                        "[<Literal>] "
+                    } else {
+                        ""
+                    };
+                    let line = format!("{keyword} {literal}{private}{name} = 1");
+                    self.line(depth, &line);
+                    self.declare(name, &[]);
+                    keyword = "and";
+                }
+            }
+        }
     }
 
     /// One of the forms that the model doesn't follow yet.
@@ -374,7 +385,7 @@ impl Writer {
             };
             // The representation may be private where the type isn't.
             let hidden = self.private();
-            let body = match self.rng.below(14) {
+            let body = match self.rng.below(18) {
                 0..3 => "() = class end".to_owned(),
                 3 => " = class end".into(),
                 4 => " = interface end".into(),
@@ -403,8 +414,17 @@ impl Writer {
                 }
                 other => {
                     arity = 0;
-                    let function = other == 12 && self.rng.one_in(2);
-                    format!(" = {}", if function { "int -> int" } else { self.name() })
+                    let of = self.name();
+                    let of = match other {
+                        12 => "delegate of int -> int",
+                        13 => "struct end",
+                        14 => self
+                            .rng
+                            .pick(&["int -> int", "int * int", "(struct (int * int))"]),
+                        15 if taken.types.contains(&(of.to_owned(), 1)) => &format!("{of}<int>"),
+                        _ => of,
+                    };
+                    format!(" = {of}")
                 }
             };
             if taken.earlier_modules.contains(name) || !taken.types.insert((name.into(), arity)) {

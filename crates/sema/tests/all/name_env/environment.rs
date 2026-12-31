@@ -11,8 +11,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::declared::{Access, Cause, Entity, Hides, Mark, Name, Value};
+use super::walk::GLOBAL;
 
-/// One of F#'s tables (the fields of `NameResolutionEnv`, NameResolution.fs:408).
+/// One of F#'s tables (the fields of `NameResolutionEnv`, NameResolution.fs:405).
 /// The two that go by a name and a number of type parameters have the newest of
 /// each number that [`Table::Types`] has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,7 +217,7 @@ impl Environment {
     /// (`ResolveLongIdentAsModuleOrNamespace`, 2847).
     pub fn modules_at(&self, path: &[Name]) -> (Vec<Rc<Entity>>, Option<Mark>) {
         let (table, path) = match path {
-            [global, rest @ ..] if &**global == "global" => (Table::RootModules, rest),
+            [global, rest @ ..] if &**global == GLOBAL => (Table::RootModules, rest),
             path => (Table::Modules, path),
         };
         let Some((first, rest)) = path.split_first() else {
@@ -328,7 +329,8 @@ impl Environment {
 fn hides(mark: &Mark, table: Table, name: &str) -> bool {
     match table {
         Table::Unqualified => {
-            mark.may_hide(name, Hides::Items) || mark.may_hide(name, Hides::Constructor)
+            let kinds = [Hides::Items, Hides::Expressions, Hides::Constructor];
+            kinds.iter().any(|kind| mark.may_hide(name, *kind))
         }
         Table::Pattern => mark.may_hide(name, Hides::Items),
         _ => mark.may_hide(name, Hides::Anything),

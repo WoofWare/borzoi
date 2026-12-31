@@ -3,8 +3,10 @@
 //! namespace and the environment, and each `open` opens what is there to open.
 //!
 //! What is walked so far is declarations: namespaces, modules, `open`s, module
-//! abbreviations, types, exceptions and values. A form that isn't copied yet
-//! (listed at [`Walk::not_copied`]'s callers) leaves a mark in its place.
+//! abbreviations, types, exceptions and values. A form that isn't copied yet (see
+//! the callers of [`Walk::not_copied`]) leaves a mark in its place, and so does
+//! each name that an expression may bind. Signature files aren't read at all, so
+//! this is only for projects without any.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,9 +18,7 @@ use super::declared::*;
 use super::environment::{Entry, Environment, Table};
 use crate::common::name_tables::Place;
 
-/// The environment in which F# looks names up in a stretch of a file, but for
-/// what is bound inside an expression or a member there (a parameter, a local
-/// `let`), which this doesn't follow.
+/// The environment in which F# looks names up in a stretch of a file.
 #[derive(Debug)]
 pub struct Site {
     pub range: TextRange,
@@ -39,8 +39,7 @@ struct Attributes {
     literal: bool,
     is_struct: bool,
     measure: bool,
-    /// The project has a type of one of the names that this reads, so which
-    /// attribute it is isn't known here.
+    /// One of them may be any of these by another name.
     unknown: bool,
 }
 
@@ -79,8 +78,14 @@ pub fn walk_project(files: &[(PathBuf, ImplFile)], in_no_library: &[&str]) -> Ve
     sites
 }
 
+/// The keyword `global` as a name, which a quoted one isn't (`MangledGlobalName`).
+pub const GLOBAL: &str = "`global`";
+
 fn text(token: &SyntaxToken) -> Name {
     let text = token.text();
+    if text == "global" {
+        return GLOBAL.into();
+    }
     let quoted = text.strip_prefix("``").and_then(|t| t.strip_suffix("``"));
     quoted.unwrap_or(text).into()
 }
@@ -128,20 +133,75 @@ impl Walk<'_> {
             name,
         };
         into.contents.borrow_mut().marks.push(mark.clone());
+        self.unknown_site(node);
+        self.environment.add_unknown(mark);
+    }
+
+    /// There's no telling what anything is in `node`.
+    fn unknown_site(&mut self, node: &SyntaxNode) {
         let outside = self.environment.clone();
         self.environment.add_unknown(Mark {
+            cause: Cause::NotCopied,
+            hides: Hides::Anything,
             name: None,
-            ..mark.clone()
         });
         self.site(node);
         self.environment = outside;
-        self.environment.add_unknown(mark);
+    }
+
+    /// A site at `node`, which is `whole` or part of it. The names that `whole` may
+    /// bind for some of itself aren't known there: those of patterns and loops, but
+    /// for `head`, which is declared outside. Nor is anything in a computation
+    /// expression, whose builder may have operations of any name.
+    fn site_of_expression(
+        &mut self,
+        node: &SyntaxNode,
+        whole: &SyntaxNode,
+        head: Option<&SyntaxNode>,
+    ) {
+        let outside = self.environment.clone();
+        let bind = |walk: &mut Self, tokens: &mut dyn Iterator<Item = SyntaxToken>, hides| {
+            for token in tokens {
+                walk.environment.add_unknown(Mark {
+                    cause: Cause::NotCopied,
+                    hides,
+                    name: Some(text(&token)),
+                });
+            }
+        };
+        for inner in whole.descendants().filter(|n| Some(n) != head) {
+            let pattern = Pat::cast(inner.clone());
+            let active = match &pattern {
+                Some(Pat::Named(p)) => p.active_pat_name(),
+                Some(Pat::LongIdent(p)) => p.active_pat_name(),
+                _ => None,
+            };
+            if let Some(active) = active {
+                bind(self, &mut active.case_tokens(), Hides::Items);
+            } else if let Some(Pat::LongIdent(p)) = &pattern {
+                let names: Vec<SyntaxToken> = p.head().iter().flat_map(|h| h.idents()).collect();
+                if let [name] = names.as_slice() {
+                    bind(self, &mut [name.clone()].into_iter(), Hides::Expressions);
+                }
+            } else if pattern.is_some() || matches!(Expr::cast(inner.clone()), Some(Expr::For(_))) {
+                let mut tokens = inner.children_with_tokens().filter_map(|t| t.into_token());
+                bind(self, &mut tokens, Hides::Expressions);
+            }
+        }
+        self.site(node);
+        let computations = node.descendants();
+        for inner in
+            computations.filter(|n| matches!(Expr::cast(n.clone()), Some(Expr::Computation(_))))
+        {
+            self.unknown_site(&inner);
+        }
+        self.environment = outside;
     }
 
     // ---- files -------------------------------------------------------------
 
     /// Each part of the file in turn (`NamespaceFragment`,
-    /// CheckDeclarations.fs:5903). Then what all of them declare joins the
+    /// CheckDeclarations.fs:5895). Then what all of them declare joins the
     /// environment of the later files (ParseAndCheckInputs.fs:1123).
     fn file(&mut self, file: &ImplFile) {
         let nowhere = self.place_at(TextRange::empty(0.into()));
@@ -165,10 +225,11 @@ impl Walk<'_> {
             let mut path: Vec<(Name, Place)> = tokens
                 .iter()
                 .map(|t| (text(t), self.place(t)))
-                .filter(|(n, _)| &**n != "global")
+                .filter(|(n, _)| &**n != GLOBAL)
                 .collect();
             let module = match part.kind() {
-                ModuleOrNamespaceKind::Anon => Some((self.implicit_name(), nowhere.clone())),
+                // It has to be the last, so nothing names it.
+                ModuleOrNamespaceKind::Anon => Some(("(the file)".into(), nowhere.clone())),
                 ModuleOrNamespaceKind::NamedModule => path.pop(),
                 _ => None,
             };
@@ -225,18 +286,6 @@ impl Walk<'_> {
         self.environment.add_root(&whole);
     }
 
-    /// The name of the module that a file without one is.
-    fn implicit_name(&self) -> Name {
-        let stem = self
-            .file
-            .file_stem()
-            .expect("a file has a name")
-            .to_string_lossy();
-        let mut chars = stem.chars();
-        let first = chars.next().into_iter().flat_map(char::to_uppercase);
-        first.chain(chars).collect::<String>().into()
-    }
-
     // ---- declarations ---------------------------------------------------------
 
     /// `TcModuleOrNamespaceElementsNonMutRec`, CheckDeclarations.fs:5976.
@@ -252,7 +301,11 @@ impl Walk<'_> {
                 ModuleDecl::NestedModule(module) => self.module(into, &module),
                 ModuleDecl::Let(bindings) => self.values(into, &bindings),
                 ModuleDecl::Extern(function) => self.not_copied(into, function.syntax(), None),
-                ModuleDecl::Expr(_) | ModuleDecl::Attributes(_) | ModuleDecl::HashDirective(_) => {}
+                ModuleDecl::Expr(expression) => {
+                    let node = expression.syntax();
+                    self.site_of_expression(node, node, None);
+                }
+                ModuleDecl::Attributes(_) | ModuleDecl::HashDirective(_) => {}
             }
         }
     }
@@ -334,6 +387,9 @@ impl Walk<'_> {
         });
         into.contents.borrow_mut().entities.push(entity.clone());
         self.environment.add_type(&entity);
+        for member in exception.members() {
+            self.unknown_site(member.syntax());
+        }
     }
 
     // ---- values ---------------------------------------------------------------
@@ -347,48 +403,73 @@ impl Walk<'_> {
             if own.unknown || before_all.unknown {
                 return self.not_copied(into, declaration.syntax(), None);
             }
-            let Some(value) = self.value(into, &binding, literal) else {
+            let Some((value, head)) = self.value(into, &binding, literal) else {
                 return self.not_copied(into, declaration.syntax(), None);
             };
-            values.push((Rc::new(value), binding));
+            values.push((value.map(Rc::new), binding, head));
         }
-        let outside = self.environment.clone();
         if declaration.is_rec() {
-            // The first is added last (`AddLocalVals` folds back).
-            for (value, _) in values.iter().rev() {
+            // Attributes and types are read before the names are there, and some
+            // of them again after.
+            self.unknown_site(declaration.syntax());
+            // The first is added last, and it stays so (`AddLocalVals` folds back).
+            for value in values
+                .iter()
+                .rev()
+                .filter_map(|(value, _, _)| value.as_ref())
+            {
                 self.environment.add_value(value);
             }
         }
         let around = self.environment.clone();
-        for (value, binding) in &values {
-            if !value.cases.is_empty() {
+        for (value, binding, head) in &values {
+            if !declaration.is_rec() {
+                self.site_of_expression(binding.syntax(), binding.syntax(), Some(head));
+            }
+            if let Some(value) = value.as_ref().filter(|v| !v.cases.is_empty()) {
                 self.environment.add_active_pattern_results(&value.cases);
             }
-            self.site(binding.syntax());
+            if let Some(body) = binding.expr() {
+                self.site_of_expression(body.syntax(), binding.syntax(), Some(head));
+            }
             self.environment = around.clone();
         }
-        self.environment = outside;
-        for (value, _) in values {
+        for value in values.into_iter().filter_map(|(value, _, _)| value) {
             into.contents.borrow_mut().values.push(value.clone());
-            self.environment.add_value(&value);
+            if !declaration.is_rec() {
+                self.environment.add_value(&value);
+            }
         }
     }
 
-    /// The value of a binding that declares one name, or `None` for a pattern.
-    fn value(&self, into: &Entity, binding: &Binding, literal: bool) -> Option<Value> {
+    /// The value of a binding that declares one name, or none for one that
+    /// declares nothing, and the part of its pattern that says so. `None` for a
+    /// pattern that isn't followed.
+    fn value(
+        &self,
+        into: &Entity,
+        binding: &Binding,
+        literal: bool,
+    ) -> Option<(Option<Value>, SyntaxNode)> {
         let mut pattern = binding.pat()?;
-        while let Pat::Typed(typed) = &pattern {
-            pattern = typed.pat()?;
+        loop {
+            pattern = match &pattern {
+                Pat::Typed(typed) => typed.pat()?,
+                Pat::Paren(inner) => inner.inner()?,
+                _ => break,
+            };
         }
+        let head = pattern.syntax().clone();
         let (name, active) = match &pattern {
+            Pat::Wildcard(_) | Pat::Const(_) => return Some((None, head)),
             Pat::Named(named) => (named.ident(), named.active_pat_name()),
             Pat::LongIdent(applied) => {
-                let mut head = applied
+                let mut names = applied
                     .head()
                     .into_iter()
                     .flat_map(|h| h.idents().collect::<Vec<_>>());
                 (
-                    head.next().filter(|_| head.next().is_none()),
+                    names.next().filter(|_| names.next().is_none()),
                     applied.active_pat_name(),
                 )
             }
@@ -404,68 +485,83 @@ impl Walk<'_> {
         };
         if let Some(active) = active {
             let range = active.name_range()?;
-            let cases: Vec<Name> = active
-                .case_tokens()
-                .map(|t| text(&t))
-                .filter(|n| &**n != "_")
-                .collect();
-            return Some(Value {
-                name: format!("|{}|", cases.join("|")).into(),
+            let mut cases: Vec<Name> = active.case_tokens().map(|t| text(&t)).collect();
+            let name = format!("|{}|", cases.join("|")).into();
+            cases.retain(|case| &**case != "_");
+            let value = Value {
+                name,
                 place: self.place_at(range),
                 access,
                 literal: false,
                 cases,
-            });
+            };
+            return Some((Some(value), head));
         }
         let token = name?;
-        Some(Value {
+        let value = Value {
             name: text(&token),
             place: self.place(&token),
             access,
             literal,
             cases: Vec::new(),
-        })
+        };
+        Some((Some(value), head))
     }
 
     // ---- types ------------------------------------------------------------------
 
-    /// `type ... and ...` (`TcMutRecDefns_Phase1`, 4300).
+    /// `type ... and ...` (`TcMutRecDefns_Phase1`, 4342).
     fn types(&mut self, into: &Rc<Entity>, declaration: &TypeDefnsDecl) {
         let definitions: Vec<TypeDefn> = declaration.defns().collect();
         let mut group = Vec::new();
         let mut extensions = false;
-        let named = |d: &TypeDefn| d.long_id().and_then(|l| names(&l).pop());
-        if definitions
-            .iter()
-            .filter_map(named)
-            .any(|n| Attributes::default().flag(&n).is_some())
-        {
-            // An attribute in the group may be that type.
-            return self.not_copied(into, declaration.syntax(), None);
-        }
         for definition in &definitions {
+            let name = definition.long_id().and_then(|l| names(&l).pop());
+            let names_attribute = |name: &Name| {
+                let mut uses = definitions
+                    .iter()
+                    .flat_map(|d| d.attributes().collect::<Vec<_>>());
+                let short = |name: &str| name.strip_suffix("Attribute").unwrap_or(name).to_owned();
+                uses.any(|l| {
+                    l.attributes()
+                        .filter_map(|a| a.type_name())
+                        .any(|p| names(&p).last().is_some_and(|n| short(n) == short(name)))
+                })
+            };
+            if name.as_ref().is_some_and(names_attribute) {
+                // An attribute in the group may be that type.
+                return self.not_copied(into, declaration.syntax(), None);
+            }
+            let is_augmentation = matches!(
+                definition.repr(),
+                Some(TypeDefnRepr::ObjectModel(o)) if o.is_augmentation()
+            );
+            if is_augmentation {
+                // It adds no name to these tables.
+                extensions = true;
+                self.unknown_site(definition.syntax());
+                continue;
+            }
             match self.type_entity(into, definition) {
                 Some(entity) => group.push((entity, definition)),
-                // An extension adds no name to these tables.
-                None if definition.repr().is_none() && definition.members().next().is_some() => {
-                    extensions = true;
-                }
                 // `[<Measure>] type m`, or an error.
                 None if definition.repr().is_none() && definitions.len() == 1 => {
-                    return self.not_copied(into, declaration.syntax(), named(definition));
+                    return self.not_copied(into, declaration.syntax(), name);
                 }
                 None => return self.not_copied(into, declaration.syntax(), None),
             }
         }
+        let is_struct = |d: &TypeDefn| self.attributes(d.attributes()).is_struct;
+        let is_struct: Vec<bool> = group.iter().map(|(_, d)| is_struct(d)).collect();
         let outside = self.environment.clone();
         // What each abbreviation stands for is told with the group in scope.
         for (entity, _) in &group {
             self.environment.add_type(entity);
         }
         let mut marks = Vec::new();
-        for (entity, definition) in &group {
+        for ((entity, definition), is_struct) in group.iter().zip(is_struct) {
             if let Some(TypeDefnRepr::Abbrev(abbreviation)) = definition.repr() {
-                marks.extend(self.settle(entity, &abbreviation));
+                marks.extend(self.settle(entity, &abbreviation, is_struct));
             }
         }
         // While the definitions and their attributes are checked there are only the
@@ -498,9 +594,15 @@ impl Walk<'_> {
         }
         self.environment = outside;
         for (_, definition) in &group {
-            // Its type parameters are read before its name is there.
+            // Its type parameters are read before its name is there, but not what
+            // constrains them.
             if let Some(parameters) = definition.typar_decls() {
-                self.site(parameters.syntax());
+                let plain = |p: TyparDecl| p.attributes().next().is_none();
+                if parameters.constraint_clause().is_none() && parameters.typars().all(plain) {
+                    self.site(parameters.syntax());
+                } else {
+                    self.unknown_site(parameters.syntax());
+                }
             }
         }
         let mut contents = into.contents.borrow_mut();
@@ -530,11 +632,7 @@ impl Walk<'_> {
             .into_iter();
         let token = path.next().filter(|_| path.next().is_none())?;
         // `[<AutoOpen>]` on a type opens its static members.
-        if attributes.unknown
-            || attributes.measure
-            || attributes.auto_open
-            || matches!(&representation, TypeDefnRepr::ObjectModel(o) if o.is_augmentation())
-        {
+        if attributes.unknown || attributes.measure || attributes.auto_open {
             return None;
         }
         let of_struct = |is_struct| {
@@ -627,7 +725,12 @@ impl Walk<'_> {
     /// `type W = X`: another name for `X`, or a union with the one case `X`
     /// where there's no such type, or that is `W` itself
     /// (`TyconCoreAbbrevThatIsReallyAUnion`, 2637).
-    fn settle(&mut self, entity: &Rc<Entity>, abbreviation: &TypeAbbrev) -> Option<Mark> {
+    fn settle(
+        &mut self,
+        entity: &Rc<Entity>,
+        abbreviation: &TypeAbbrev,
+        is_struct: bool,
+    ) -> Option<Mark> {
         let mut target = abbreviation.ty();
         while let Some(Type::Paren(inner)) = &target {
             target = inner.inner();
@@ -640,9 +743,8 @@ impl Walk<'_> {
             },
             Some(Type::Fun(_)) => return None,
             Some(Type::Tuple(tuple)) => {
-                if tuple.is_struct() {
-                    *entity.kind.borrow_mut() = Kind::Constructed;
-                }
+                let is_struct = tuple.is_struct();
+                *entity.kind.borrow_mut() = Kind::AbbreviatesTuple { is_struct };
                 return None;
             }
             _ => (None, 0),
@@ -674,13 +776,19 @@ impl Walk<'_> {
         let may_be_a_case = matches!(target, Some(Type::LongIdent(_)));
         let of_itself = may_be_a_case && *name == entity.name;
         let kind = match (found, types.mark) {
-            (Some(found), _) if !of_itself => Kind::Abbreviation(found.clone()),
+            (Some(found), _) if !of_itself && !found.stands_for(entity) => {
+                Kind::Abbreviation(found.clone())
+            }
             (_, mark) if may_be_a_case && (of_itself || mark.is_none()) => {
                 entity.cases.borrow_mut().push(Named {
                     name: name.clone(),
                     place: self.place(&token.expect("one name has a token")),
                 });
-                Kind::Plain
+                if is_struct {
+                    Kind::Constructed
+                } else {
+                    Kind::Plain
+                }
             }
             (_, mark) => {
                 let cause = mark.map_or(Cause::NotCopied, |m| m.cause);
@@ -701,25 +809,42 @@ impl Walk<'_> {
     // ---- attributes ---------------------------------------------------------------
 
     /// F# looks an attribute's type up like any other, `XAttribute` before `X`.
-    /// No library is read here, so one of these names is taken for FSharp.Core's
-    /// unless the project has a type that it could be.
+    /// One whose name nothing in the project has is taken for FSharp.Core's, or for
+    /// another library's that says nothing of names.
     fn attributes(&self, lists: impl Iterator<Item = AttributeList>) -> Attributes {
         let mut out = Attributes::default();
         for attribute in lists.flat_map(|l| l.attributes().collect::<Vec<_>>()) {
-            let Some(last) = attribute.type_name().and_then(|p| names(&p).pop()) else {
+            let Some(path) = attribute.type_name().map(|p| names(&p)) else {
                 continue;
             };
-            let Some(flag) = out.flag(&last) else {
+            let Some((name, on)) = path.split_last() else {
                 continue;
             };
-            *flag = true;
-            let short = last.strip_suffix("Attribute").unwrap_or(&last);
-            // A type of the project that has the name leaves a mark (`types`).
-            let maybe_ours = |name: &str| {
-                let mark = self.environment.entries(Table::Types, name).mark;
-                mark.is_some_and(|m| m.cause != Cause::Library)
-            };
-            out.unknown |= maybe_ours(short) || maybe_ours(&format!("{short}Attribute"));
+            let of_library = |mark: &Mark| mark.cause == Cause::Library;
+            if !on.is_empty() {
+                // Through the project's modules it may be anything.
+                let (found, mark) = self.environment.modules_at(on);
+                out.unknown |= !found.is_empty() || mark.is_some_and(|m| !of_library(&m));
+            }
+            let candidates = [format!("{name}Attribute"), name.to_string()];
+            let mut types = candidates
+                .iter()
+                .map(|n| self.environment.entries(Table::Types, n));
+            let decided = types
+                .find(|t| !t.known.is_empty() || t.mark.as_ref().is_some_and(|m| !of_library(m)));
+            match decided.filter(|_| on.is_empty()) {
+                Some(types) => {
+                    // One of the project's own says nothing, unless it's another
+                    // name for one that does.
+                    let own = |e: &Entry| matches!(e, Entry::Entity(e) if !e.is_abbreviation());
+                    out.unknown |= !types.known.first().is_some_and(own);
+                }
+                None => {
+                    if let Some(flag) = out.flag(name) {
+                        *flag = true;
+                    }
+                }
+            }
         }
         out
     }

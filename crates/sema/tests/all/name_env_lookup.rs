@@ -16,6 +16,7 @@ use crate::common::{DeclSite, env_usize_or};
 use crate::name_env::declared::{Kind, Name};
 use crate::name_env::lookup::{Meaning, Position, look_up};
 use crate::name_env::projects::{Checked, Forms, PROBES, check, project, whole_text};
+use crate::name_env::walk::GLOBAL;
 
 /// A path in the text of a file.
 struct Path<'a> {
@@ -115,9 +116,13 @@ fn compare(file: &Checked, counts: &mut Counts) -> Option<String> {
     for (number, line) in file.text.split_inclusive('\n').enumerate() {
         let line_number = u32::try_from(number + 1).unwrap();
         if let Some(path) = path_in(line, start) {
-            let names: Vec<Name> = path.names.iter().map(|n| Name::from(*n)).collect();
+            let names: Vec<Name> = path
+                .names
+                .iter()
+                .map(|n| Name::from(if *n == "global" { GLOBAL } else { n }))
+                .collect();
             let answer = look_up(file.environment(path.start), &names, path.position);
-            let global = usize::from(names[0].as_ref() == "global");
+            let global = usize::from(names[0].as_ref() == GLOBAL);
             let kind = match path.position {
                 Position::Expression => "expression",
                 Position::Pattern => "pattern",
@@ -149,9 +154,13 @@ fn compare(file: &Checked, counts: &mut Counts) -> Option<String> {
                     Ok(Some(meaning)) => {
                         let ours = places(meaning, name);
                         let namespace = matches!(meaning, Meaning::On(e) if matches!(*e.kind.borrow(), Kind::Namespace));
+                        // A tuple's constructor is a library's.
+                        let of_tuple =
+                            matches!(meaning, Meaning::Constructor(e) if e.is_of_tuple());
                         let is = |u: &&crate::common::NormalisedProjectUse| {
                             // A namespace may be declared in many places.
                             let same = namespace && u.kind.as_deref() == Some("namespace");
+                            let same = same || of_tuple && u.decl.is_none();
                             let here = |d: &DeclSite| ours.iter().any(|p| p.is(d));
                             same || u.decl.as_ref().is_some_and(here)
                         };

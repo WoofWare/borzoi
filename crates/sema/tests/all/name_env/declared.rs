@@ -27,6 +27,8 @@ pub enum Hides {
     Constructor,
     /// What is named in expressions and patterns.
     Items,
+    /// What is named in expressions alone, like a local value.
+    Expressions,
     /// Members of a type, extensions included.
     Members,
 }
@@ -67,7 +69,11 @@ pub enum Kind {
     Exception,
     /// Another name for a type of the project.
     Abbreviation(Rc<Entity>),
-    /// Another name for a function or a tuple.
+    /// Another name for a tuple.
+    AbbreviatesTuple {
+        is_struct: bool,
+    },
+    /// Another name for a function, or for a type parameter.
     AbbreviatesNoClass,
     /// Another name for something that isn't known.
     AbbreviatesUnknown(Mark),
@@ -139,6 +145,22 @@ impl Entity {
         matches!(*self.kind.borrow(), Kind::Exception)
     }
 
+    pub fn is_abbreviation(&self) -> bool {
+        matches!(
+            *self.kind.borrow(),
+            Kind::Abbreviation(_)
+                | Kind::AbbreviatesTuple { .. }
+                | Kind::AbbreviatesNoClass
+                | Kind::AbbreviatesUnknown(_)
+        )
+    }
+
+    /// Whether it's another name for `other`, or that itself.
+    pub fn stands_for(&self, other: &Entity) -> bool {
+        std::ptr::eq(self, other)
+            || matches!(&*self.kind.borrow(), Kind::Abbreviation(of) if of.stands_for(other))
+    }
+
     /// Whether it goes in the table of expressions for its constructor, or the
     /// mark that keeps that from being known.
     pub fn constructed(&self) -> Result<bool, Mark> {
@@ -151,6 +173,7 @@ impl Entity {
             | Kind::Plain
             | Kind::Exception
             | Kind::AbbreviatesNoClass => Ok(false),
+            Kind::AbbreviatesTuple { is_struct } => Ok(*is_struct),
         }
     }
 
