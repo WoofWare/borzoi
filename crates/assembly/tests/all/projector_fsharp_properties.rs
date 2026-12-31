@@ -1,10 +1,10 @@
 //! Check which properties F# exposes on records, exceptions and unions.
 //!
 //! For example, two properties can swap their compiled names using
-//! `[<CompiledName>]`. The compiler keeps the original accessor names.
-//! Matching by accessor name alone could then give a property the other
-//! property's type. We expect the reader to skip the ambiguous property
-//! and report why.
+//! `[<CompiledName>]`. The compiler keeps the original accessor names, and
+//! the reader takes each property's F# name from those. Two properties can
+//! also compile to one, with an accessor of each. We expect the reader to
+//! give neither, and to record that it couldn't read them.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member};
 
@@ -17,17 +17,24 @@ fn entity<'a>(types: &'a [Entity], name: &str) -> &'a Entity {
         .unwrap_or_else(|| panic!("no entity {name}"))
 }
 
-fn property_names(e: &Entity) -> Vec<&str> {
-    let mut names: Vec<&str> = e
+/// Each property's F# name with its compiled one, and whether it can be read
+/// and set.
+fn properties(e: &Entity) -> Vec<(&str, &str, bool, bool)> {
+    let mut found: Vec<_> = e
         .members
         .iter()
         .filter_map(|m| match m {
-            Member::Property(p) => Some(p.name.as_str()),
+            Member::Property(p) => Some((
+                p.source_name.as_ref().unwrap_or(&p.name).as_str(),
+                p.name.as_str(),
+                p.has_getter,
+                p.has_setter,
+            )),
             _ => None,
         })
         .collect();
-    names.sort();
-    names
+    found.sort();
+    found
 }
 
 fn skipped_names(e: &Entity) -> Vec<&str> {
@@ -37,34 +44,36 @@ fn skipped_names(e: &Entity) -> Vec<&str> {
 }
 
 #[test]
-fn renamed_record_and_union_properties_are_refused_not_swapped() {
+fn renamed_record_and_union_properties_have_their_fsharp_names() {
     let bytes = std::fs::read(ensure_renamed_members_built()).expect("read RenamedMembers.dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse RenamedMembers.dll");
     let types = view
         .enumerate_type_defs()
         .expect("enumerate RenamedMembers");
 
-    // Every way an accessor can name a property otherwise, each refused:
-    // `First` and `Second` trade IL names through their getters, their only
-    // accessors; `Drain` (the F# `Sink`) is named otherwise by its setter, its
-    // only accessor; `Mixed` has a getter that names it and a setter
-    // (`set_Other`) that does not; `Flipped` has a setter that names it and a
-    // getter (`get_Flop`) that does not; and both of `Moved`'s accessors
-    // (`get_Stay`, `set_Stay`) name another. `Plain` (a getter), `Sunk` (a
-    // setter) and `Both` (a getter and a setter) name themselves, and the
-    // pickle vouches for each through the accessor it has, so they are kept.
     let swapped = entity(&types, "Swapped");
-    assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
+    assert_eq!(
+        properties(swapped),
+        [
+            ("Both", "Both", true, true),
+            ("First", "Second", true, false),
+            ("Plain", "Plain", true, false),
+            ("Second", "First", true, false),
+            ("Sink", "Drain", false, true),
+            ("Stay", "Moved", true, true),
+            ("Sunk", "Sunk", false, true),
+        ]
+    );
     assert_eq!(
         skipped_names(swapped),
-        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
+        ["Flipped", "Flop", "Mixed", "Other"]
     );
 
     let coin = entity(&types, "Coin");
     assert!(
-        !property_names(coin).contains(&"Other") && !property_names(coin).contains(&"Renamed"),
+        properties(coin).contains(&("Renamed", "Other", true, false)),
         "{:?}",
-        property_names(coin)
+        properties(coin)
     );
-    assert_eq!(skipped_names(coin), vec!["Other"]);
+    assert_eq!(skipped_names(coin), Vec::<&str>::new());
 }

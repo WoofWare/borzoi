@@ -1349,6 +1349,7 @@ mod tests {
 
     fn field(is_required: bool) -> Member {
         Member::Field(Field {
+            source_name: None,
             name: "F".to_string(),
             access: Access::Public,
             ty: TypeRef::Primitive(Primitive::I4),
@@ -1366,6 +1367,7 @@ mod tests {
 
     fn property(is_required: bool) -> Member {
         Member::Property(Property {
+            source_name: None,
             name: "P".to_string(),
             access: Access::Public,
             ty: TypeRef::Primitive(Primitive::I4),

@@ -436,6 +436,7 @@ fn decorate_method(m: &mut Method, modifier: CustomMod) {
         is_final: _,
         is_new_slot: _,
         is_hide_by_sig: _,
+        is_special_name: _,
         is_rt_special_name: _,
         generic_params,
         signature,

@@ -290,15 +290,18 @@ pub fn format_member_untyped(member: &Member, owner: &Entity) -> String {
                 _ => format!("{} {name}", method_keyword(m, owner)),
             }
         }
-        Member::Field(f) => format!("{}{}", field_prefix(f), format_fsharp_name(&f.name)),
+        Member::Field(f) => format!("{}{}", field_prefix(f), format_fsharp_name(field_name(f))),
         Member::Property(p) if module => {
             let mutable = if p.has_setter { "mutable " } else { "" };
-            format!("val {mutable}{}", format_fsharp_value_name(&p.name))
+            format!(
+                "val {mutable}{}",
+                format_fsharp_value_name(property_name(p))
+            )
         }
         Member::Property(p) => format!(
             "{} {}{}",
             property_keyword(p),
-            format_fsharp_name(&p.name),
+            format_fsharp_name(property_name(p)),
             property_accessors(p)
         ),
         Member::Event(e) => format!(
@@ -708,12 +711,22 @@ fn owner_name_with_typars(owner: &Entity) -> String {
     format!("{name}{}", format_typar_list(&owner.generic_parameters))
 }
 
+/// What F# code calls a field.
+fn field_name(f: &Field) -> &str {
+    f.source_name.as_deref().unwrap_or(&f.name)
+}
+
+/// What F# code calls a property.
+fn property_name(p: &Property) -> &str {
+    p.source_name.as_deref().unwrap_or(&p.name)
+}
+
 fn format_field(f: &Field, owner: &Entity) -> String {
     let scope = TyparScope::new(&owner.generic_parameters, &[]);
     format!(
         "{}{}: {}",
         field_prefix(f),
-        format_fsharp_name(&f.name),
+        format_fsharp_name(field_name(f)),
         format_nullable_type(
             &NullableType {
                 ty: f.ty.clone(),
@@ -786,7 +799,10 @@ fn format_property(p: &Property, owner: &Entity) -> String {
     // it back as the `val` it was written as, not `member … with get`.
     if owner.kind == EntityKind::Module {
         let mutable = if p.has_setter { "mutable " } else { "" };
-        return format!("val {mutable}{}: {ty}", format_fsharp_value_name(&p.name));
+        return format!(
+            "val {mutable}{}: {ty}",
+            format_fsharp_value_name(property_name(p))
+        );
     }
 
     let keyword = property_keyword(p);
@@ -796,12 +812,15 @@ fn format_property(p: &Property, owner: &Entity) -> String {
     // Multiple indices tuple with `*` (`x: int * y: int -> 'T`). An ordinary
     // property has no index dimension and renders `member Name: T`.
     if p.parameters.is_empty() {
-        format!("{keyword} {}: {ty}{accessors}", format_fsharp_name(&p.name))
+        format!(
+            "{keyword} {}: {ty}{accessors}",
+            format_fsharp_name(property_name(p))
+        )
     } else {
         let indices = format_index_params(&p.parameters, &scope);
         format!(
             "{keyword} {}: {indices} -> {ty}{accessors}",
-            format_fsharp_name(&p.name)
+            format_fsharp_name(property_name(p))
         )
     }
 }

@@ -1444,6 +1444,11 @@ pub struct Parameter {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Field {
     pub name: String,
+    /// The name to match in F# source when it differs from [`Self::name`], for
+    /// a module's literal that `[<CompiledName>]` renames. If the field is
+    /// `None`, use [`Self::name`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub source_name: Option<String>,
     pub access: Access,
     pub ty: TypeRef,
     pub is_static: bool,
@@ -1494,6 +1499,12 @@ pub struct IndexParameter {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Property {
     pub name: String,
+    /// The name to match in F# source when it differs from [`Self::name`]. For
+    /// example, `[<CompiledName("Alias")>] member _.Prop = 1` compiles to a
+    /// property `Alias` with the getter `get_Prop`. If the field is `None`, use
+    /// [`Self::name`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub source_name: Option<String>,
     pub access: Access,
     pub ty: TypeRef,
     /// The index parameters in declaration order, taken from the getter or, if
