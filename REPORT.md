@@ -1,0 +1,85 @@
+# 2502-oracle: tell FCS the project's assembly name
+
+**Commit:** `e419c20b9` on `claude/fcs-dump-assembly-name-2502`. It's one commit on `origin/main` `ba7d25dde`.
+
+## What it claims
+
+`fcs-dump`'s project checks now name the checked assembly as the build does. A library's `InternalsVisibleTo` then counts for F# in our comparisons.
+
+- `uses-project-batch` and `xmldoc-batch` take an `assemblyName` field. The one-shot `uses-project` takes `BORZOI_FCS_ASSEMBLY_NAME`. `fcs-dump` passes it to F# as `-o:<dir>/<name>.dll`, which is where fsc takes the name from (`DecideNames`, CompilerConfig.fs). It refuses a name with a control character, `/` or `\`, and any name that doesn't come back from that file name.
+- `Workspace::assembly_name_for_project` gives the name the build gives: `$(TargetName)` (which defaults to `$(AssemblyName)`). It does so only where `TargetExt` is `.dll`, `.exe` or unset, and `OtherFlags` holds no `-o`, `--out` or `@`. Otherwise it gives `None`.
+- These send that name:
+  - the whole-project comparison (`UsesProjectOracle`, so the `resolution` gate);
+  - `resolve_real_project_diff`;
+  - the XML-doc corpus check.
+- A project whose name the loader can't be sure of is skipped, as `load assembly-name-uncertain`.
+
+It doesn't claim to fix our wrong answer. That's the next branch (`2502`).
+
+## How I know
+
+- **The issue's program, built for real** (`friend_assembly.rs`):
+  - It builds through MSBuild, loads through the server's path, and FCS checks it through `uses_project`.
+  - The comparison now has exactly one assembly divergence, at `C1`: F# says `B.Whole.C1`, and we say `A.Early.C1`.
+  - The app's source is `Program.fs`. With `App.fs`, FCS's default name would happen to be `App`, and the test would pass without the change. My first undo check caught that.
+- **The name against a real build** (`served_compilation_diff`):
+  - The compared compilation has a fifth dimension: the assembly name, read from fsc's own `-o:`.
+  - New fixtures cover an `AssemblyName` and a `TargetName` that differs from it.
+  - A `TargetExt` of `.Plugin.dll` makes fsc name the assembly `P.Plugin`, and the loader now skips that project.
+- **Every name we send is the one F# checks under** (`project_check_records`, new census `project_check_assembly_names=value+name`):
+  - Every hostile value and file-name spelling is tried, as an assembly name, against both oracles.
+  - Each name is either refused by both, or is the `Assembly` of every one of the project's own uses.
+  - Refused: control characters, `/`, `\`, padded and blank values, and some dot names. Everything else is named as sent.
+- **The wire census** (`fcs_dump_wire`): its good requests now hold `assemblyName`. Leaving the field out keeps the answer, since the default is the last file's stem. It passes, and its manifest is unchanged.
+
+**Undo checks**, each separately; every one fails as it should:
+- Dropping the field from corpus-diff's request: the friend test fails ("we bind `C1` wrongly: []").
+- `fcs-dump` ignoring the name: the friend test fails.
+- The loader using the project-file stem: two served-compilation fixtures fail with `AssemblyName { served, built }`.
+- The loader ignoring `TargetExt`: the skip test fails.
+
+## Does any line of `project_corpus.txt` move?
+
+No. I ran `project-corpus-gate.sh resolution` with `BORZOI_UPDATE_MANIFESTS=1`, twice:
+- 6 projects, all comparable, none skipped;
+- 0 divergences;
+- 15,176 entries, written back identical.
+
+No project in the pinned corpus is a friend of a library it references, so nothing there had a wrong answer hidden. The `xml-doc-source` step also passes, and its manifest (`xml_doc_source_projects.txt`) doesn't move.
+
+## The subagent
+
+It got the diff and the issue. It found two things, both fixed in this commit:
+1. **`TargetExt` was ignored.** It built the issue's program with `InternalsVisibleTo("App.Plugin")` and `<TargetExt>.Plugin.dll</TargetExt>`:
+   - F# binds the internal case;
+   - we told FCS `App`, and both sides agreed on the wrong answer.
+
+   The name now needs `TargetExt` to be `.dll`, `.exe` or unset, and there's a fixture for it. It also noted that an `--out:` in `OtherFlags` changes the name (that build then fails), so `OtherFlags` with an output switch or `@` is declined too.
+2. **The XML-doc corpus check sent no name.** It does now.
+
+What held up, against real builds:
+- `AssemblyName` or `TargetName` set in `Directory.Build.targets`, a `Foo.dll` name, escaped and `;` names, and a multi-targeting TFM-gated name: we give the real build's name in each.
+- No name reaches `-o:` as anything but one path.
+- The name FCS reports for the project's own symbols is the one `AddNonLocalCcu` matches `InternalsVisibleTo` against, so the census's check is sound.
+
+## Checks
+
+On the final tree (before rebasing onto `ba7d25dde`, which rebased cleanly), all of these pass:
+- `cargo fmt --check`;
+- workspace clippy `-D warnings`;
+- featureless clippy for cst, assembly, msbuild and sema;
+- strict rustdoc for `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`;
+- `cargo test -p borzoi-oracle-harness`;
+- `cargo test -p borzoi-corpus-diff --features surface-reference`: 105, 49 and 6 passed, plus the new ignored wire census;
+- `cargo test -p borzoi`: 1,263 and 824 passed, in the first full run.
+  - The second full run had 1 failure in lsp and 7 in corpus-diff. All came from fixtures with no SDK, whose `TargetExt` is unset and which I had refused.
+  - I fixed that (unset counts as the default), then reran corpus-diff's suite, `xml_doc_source_diff::project::` and `project_check_records::`. All pass.
+- `project-corpus-gate.sh resolution xml-doc-source`: both pass, and no manifest moves.
+
+**Left to CI:** the other corpus-gate steps, the other crates' suites, and a full `cargo test -p borzoi` after the last fix.
+
+## Not checked
+
+- **`xmldoc-batch` applying the name.** Its records carry no assembly, so nothing shows that it does. It shares `assemblyNameArgs` with `uses-project-batch`, which is checked.
+- **The `TreatAsLocalProperty` and untrusted-TFM paths of the name.** The subagent couldn't reach them: its fixture was skipped for uncertain items first. The name comes from the same evaluation as the items and defines we send.
+- **Sema and lsp fixture callers.** The many `invoke_fcs_dump_project_with_refs` callers in sema and lsp tests still send no name. They check generated fixtures, not real projects.
