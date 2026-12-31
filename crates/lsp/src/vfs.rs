@@ -158,15 +158,26 @@ enum DiskEntry {
         /// The text without a leading byte-order mark, or why the bytes are
         /// no text (they are not UTF-8).
         text: Result<Arc<str>, Failure>,
-        /// Whether the bytes began with a byte-order mark, which `text` has
-        /// dropped.
-        bom: bool,
+        /// How the bytes hold `text`.
+        bytes: Bytes,
     },
     /// A `stat` or an open found nothing at the path, failing so.
     Absent(Failure),
     /// The file could not be stamped or read for another reason (a
     /// permission, a directory), failing so. Re-read in every generation.
     Failed(Failure),
+}
+
+/// How the bytes of a [`DiskEntry`] hold its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bytes {
+    /// As UTF-8.
+    Utf8,
+    /// As UTF-8 after a byte-order mark, which the text has dropped.
+    Marked,
+    /// They aren't UTF-8, and the text, if there is one, is the F# compiler's reading of them
+    /// ([`crate::disk_text::with_stray_bytes`]). To MSBuild they are no text.
+    Stray,
 }
 
 /// What the disk held for one path, and what stands for its still holding
@@ -222,14 +233,13 @@ impl DiskEntry {
         match self {
             DiskEntry::Present {
                 text: Ok(text),
-                bom: false,
+                bytes,
                 ..
-            } => Ok(TextDigest::of(text)),
-            DiskEntry::Present {
-                text: Ok(text),
-                bom: true,
-                ..
-            } => Ok(TextDigest::of(&format!("\u{feff}{text}"))),
+            } => match bytes {
+                Bytes::Utf8 => Ok(TextDigest::of(text)),
+                Bytes::Marked => Ok(TextDigest::of(&format!("\u{feff}{text}"))),
+                Bytes::Stray => Err(borzoi_msbuild::observed::not_utf8()),
+            },
             DiskEntry::Present {
                 text: Err(failure), ..
             }
@@ -237,6 +247,16 @@ impl DiskEntry {
             | DiskEntry::Failed(failure) => Err(failure.clone()),
         }
     }
+}
+
+/// Does the F# compiler read this file as source, going by its name?
+fn is_fsharp_source(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|extension| {
+        ["fs", "fsi", "fsx", "fsscript"]
+            .iter()
+            .any(|source| extension.eq_ignore_ascii_case(source))
+    })
 }
 
 /// Cached file contents and metadata. Reads within a dispatch step can
@@ -276,8 +296,9 @@ impl<D: Disk> DiskCache<D> {
     }
 
     /// `path`'s text on disk without a leading byte-order mark; `None` if it
-    /// is absent, unreadable or not UTF-8. Within a generation, the same
-    /// answer every time.
+    /// is absent, unreadable or not UTF-8, but for an F# source that has a text
+    /// all the same ([`crate::disk_text::with_stray_bytes`]). Within a
+    /// generation, the same answer every time.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.with_entry(path, DiskEntry::text)
     }
@@ -373,10 +394,16 @@ impl<D: Disk> DiskCache<D> {
         self.counts.set(counts);
         match self.disk.read(path) {
             Ok((stamp, bytes)) => {
-                let text = borzoi_msbuild::observed::text_answer(Ok(bytes));
-                let bom = text
-                    .as_deref()
-                    .is_ok_and(|text| text.starts_with('\u{feff}'));
+                let (text, bytes) = match String::from_utf8(bytes) {
+                    Ok(text) if text.starts_with('\u{feff}') => (Some(text), Bytes::Marked),
+                    Ok(text) => (Some(text), Bytes::Utf8),
+                    Err(error) => {
+                        let text = is_fsharp_source(path)
+                            .then(|| crate::disk_text::with_stray_bytes(error.as_bytes()));
+                        (text.flatten(), Bytes::Stray)
+                    }
+                };
+                let text = text.ok_or_else(borzoi_msbuild::observed::not_utf8);
                 let text = text.map(|text| {
                     let text = crate::disk_text::without_bom(text);
                     match old {
@@ -388,7 +415,7 @@ impl<D: Disk> DiskCache<D> {
                     stamp,
                     taken: now,
                     text,
-                    bom,
+                    bytes,
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -662,8 +689,9 @@ impl<D: Disk> Vfs<D> {
     }
 
     /// Read the file from disk and strip any leading byte-order mark. Return `None`
-    /// if it is missing, unreadable or invalid UTF-8. Repeated reads in one
-    /// generation share the answer.
+    /// if it is missing, unreadable or invalid UTF-8, but for an F# source with
+    /// [stray bytes](crate::disk_text::with_stray_bytes) in its comments and strings.
+    /// Repeated reads in one generation share the answer.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.disk.disk_text(path)
     }
