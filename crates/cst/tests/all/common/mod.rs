@@ -1104,6 +1104,40 @@ pub fn fcs_all_diagnostics(
         .collect()
 }
 
+/// The conditional directives that an `fcs-dump ast` record lists: the name of each one's
+/// case in F# (`If`, `Elif`, `Else` or `EndIf`), and the byte where it ends. The place
+/// where F# says that one starts leaves out the spaces before it.
+pub fn fcs_conditional_directives(json: &str, source: &str) -> Vec<(String, usize)> {
+    fn find<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        match value {
+            serde_json::Value::Object(fields) => fields
+                .get(key)
+                .or_else(|| fields.values().find_map(|value| find(value, key))),
+            serde_json::Value::Array(items) => items.iter().find_map(|value| find(value, key)),
+            _ => None,
+        }
+    }
+    let dump: serde_json::Value = serde_json::from_str(json).expect("fcs-dump ast record");
+    let line_index = LineIndex::new(source);
+    find(&dump, "ConditionalDirectives")
+        .and_then(serde_json::Value::as_array)
+        .expect("a list of directives")
+        .iter()
+        .map(|directive| {
+            let case = directive["Case"].as_str().expect("a case").to_string();
+            let end = &directive["Fields"]
+                .as_array()
+                .and_then(|fields| fields.last())
+                .expect("a range")["End"];
+            let number = |name: &str| {
+                let n = end[name].as_u64().expect("a position");
+                u32::try_from(n).expect("a small number")
+            };
+            (case, line_index.offset(number("Line"), number("Col")))
+        })
+        .collect()
+}
+
 /// [`parse_fcs_dump`] for a `tokens-lexfilter-internal-batch` record: the
 /// stream FCS's parser reads, put in the vocabulary our filter's output is
 /// named in.
