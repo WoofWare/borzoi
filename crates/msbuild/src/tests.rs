@@ -1938,18 +1938,60 @@ fn compile_update_with_include_emits_diagnostic_and_skips_item() {
 }
 
 #[test]
-fn compile_remove_emits_diagnostic_and_skips_item() {
-    let src = r#"<Project>
-  <ItemGroup>
-    <Compile Remove="Skip.fs" />
-  </ItemGroup>
-</Project>"#;
-    let p = parse(src);
-    assert!(p.items.is_empty());
-    assert!(matches!(
-        p.diagnostics[0].kind,
-        DiagnosticKind::UnsupportedItemOperation { .. }
-    ));
+fn a_compile_remove_before_any_item_does_nothing() {
+    // Whatever it names, and whether or not we can tell if it runs: that's how
+    // the web SDK's own `Remove`s go.
+    let undecided = "Condition=\"$([MSBuild]::Add(1, 1)) == 2\"";
+    for remove in [
+        r#"<Compile Remove="A.fs" />"#.to_owned(),
+        r#"<CompileBefore Remove="A.fs" /><CompileAfter Remove="A.fs" />"#.to_owned(),
+        r#"<Compile Remove="wwwroot\**;**/%2a?.fs;@(H->'%(X)');$(RoslynTargetsPath)" />"#
+            .to_owned(),
+        format!(r#"<Compile Remove="A.fs" {undecided} />"#),
+        format!(r#"</ItemGroup><ItemGroup {undecided}><Compile Remove="A.fs" />"#),
+    ] {
+        let p = parse(&format!(
+            r#"<Project><ItemGroup>{remove}</ItemGroup><ItemGroup><Compile Include="A.fs" /></ItemGroup></Project>"#
+        ));
+        assert!(!p.items_uncertain, "{remove}: {:?}", p.diagnostics);
+        assert_eq!(paths(&p.items), [Path::new("/repo/proj/A.fs")], "{remove}");
+    }
+}
+
+#[test]
+fn a_compile_remove_after_something_leaves_the_items_uncertain() {
+    // Something is an item, or anything that may have added one.
+    let undecided = "Condition=\"$([MSBuild]::Add(1, 1)) == 2\"";
+    let a = r#"<Compile Include="A.fs" />"#;
+    for before in [
+        a.to_owned(),
+        r#"<CompileAfter Include="A.fs" />"#.to_owned(),
+        r#"<Compile Include="A.fs" CompileOrder="Nowhere" />"#.to_owned(),
+        format!(r#"<Compile Include="A.fs" {undecided} />"#),
+        r#"<Compile Include="*.fs" />"#.to_owned(),
+        r#"<Compile Include="@(H->'%(X)')" />"#.to_owned(),
+        r#"<Compile Update="A.fs" CompileOrder="CompileFirst" Include="B.fs" />"#.to_owned(),
+        format!("</ItemGroup><ItemGroup {undecided}>{a}</ItemGroup><ItemGroup>"),
+        format!(
+            "</ItemGroup><Choose><When {undecided}><ItemGroup>{a}</ItemGroup></When></Choose><ItemGroup>"
+        ),
+        r#"</ItemGroup><Import Project="missing.props" /><ItemGroup>"#.to_owned(),
+        format!(r#"</ItemGroup><Import Project="other.props" {undecided} /><ItemGroup>"#),
+    ] {
+        for remove in ["A.fs", "B.fs"] {
+            let p = parse(&format!(
+                r#"<Project><ItemGroup>{before}<Compile Remove="{remove}" /></ItemGroup></Project>"#
+            ));
+            assert!(p.items_uncertain, "{before} less {remove}");
+        }
+    }
+    // Neither is a `Remove` with something else on it plain enough.
+    for more in [r#"MatchOnMetadata="Link""#, r#"Include="A.fs""#] {
+        let p = parse(&format!(
+            r#"<Project><ItemGroup><Compile Remove="B.fs" {more} /></ItemGroup></Project>"#
+        ));
+        assert!(p.items_uncertain, "{more}");
+    }
 }
 
 #[test]
