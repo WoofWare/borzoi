@@ -11,8 +11,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use borzoi_generator::{
-    MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Output, Refusal, Stopped, TABLE_ELEMENT_BYTES,
-    Table, VERSION_EXPORT, Value, run,
+    Input, MAX_FUEL, MAX_INPUT_BYTES, MAX_MEMORY, Module, NotAGenerator, Output, Refusal, Request,
+    Stopped, TABLE_ELEMENT_BYTES, Table, VERSION_EXPORT, Value, run,
 };
 use borzoi_generator_fixture::{Plan, step};
 use borzoi_oracle_harness::BoundedCommand;
@@ -104,6 +104,38 @@ fn a_module_gives_a_deep_file() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A module written with the author's library has room for the longest file there may be. All
+/// the answers are in its memory at once, so it is stopped if there are too many long ones.
+#[test]
+fn a_module_has_room_for_the_longest_file() {
+    let plan = Plan {
+        asks: Vec::new(),
+        rounds: vec![1],
+        again: false,
+        nested: 0,
+        rest: Value::Boolean(false),
+    };
+    // The generator reads its whole input, and does nothing with an answer it didn't ask for.
+    let input = |files: usize| {
+        let answers = (0..files).map(|i| {
+            let input = i.to_string();
+            (Request::FileBytes { input }, vec![b'x'; MAX_INPUT_BYTES])
+        });
+        let input = Input {
+            parameters: plan.parameters(),
+            answers: answers.collect(),
+        };
+        input.write()
+    };
+    let none = FIXTURE.step(&input(0));
+    assert!(matches!(
+        none.as_deref().map(Output::read),
+        Ok(Ok(Output::Done(_)))
+    ));
+    assert_eq!(FIXTURE.step(&input(1)), none);
+    assert_eq!(FIXTURE.step(&input(2)), Err(Stopped::Memory));
 }
 
 fn load(text: &str) -> Result<Module, NotAGenerator> {

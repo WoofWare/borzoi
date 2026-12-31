@@ -3,7 +3,8 @@
 //!
 //! There is only one version so far, so the older ones here are made up. Version 103 is the real
 //! format, and the only one that the host and [`run`](super::run) know. Version 102 has no lists in
-//! its parameters. Version 101 can also only ask for the tree of a file as F# 9.0, by another name.
+//! its parameters. Version 101 can also only ask for the tree of a file as F# 9.0, by another name,
+//! and not for a file's bytes.
 //! A generator of version 101 is run through both steps, and must do what the same generator does
 //! without them.
 
@@ -21,6 +22,7 @@ use super::schema::{self, DOCUMENT, Schema, Value, decode, decode_as};
 use super::variants_in;
 
 const LIST: &str = "  | list items:[Value]\n";
+const FILE_BYTES: &str = "  | file-bytes input:string\n";
 const SYNTAX_TREE: &str = "  | syntax-tree input:string language:Language\n";
 
 fn without(document: &str, line: &str, instead: &str) -> String {
@@ -30,7 +32,7 @@ fn without(document: &str, line: &str, instead: &str) -> String {
 
 static FORMAT_102: LazyLock<Schema> = LazyLock::new(|| Schema::parse(&without(DOCUMENT, LIST, "")));
 static FORMAT_101: LazyLock<Schema> = LazyLock::new(|| {
-    let document = without(DOCUMENT, LIST, "");
+    let document = without(&without(DOCUMENT, LIST, ""), FILE_BYTES, "");
     Schema::parse(&without(&document, SYNTAX_TREE, "  | tree input:string\n"))
 });
 
@@ -91,13 +93,18 @@ fn requests(value: Value, change: Change<'_>) -> Result<Value, String> {
             Value::List(items.collect::<Result<_, _>>()?)
         }
         Value::Record(of) => Value::Record(fields(of)?),
-        Value::Variant(name, of) if matches!(&*name, "syntax-tree" | "tree") => change(&name, of)?,
+        Value::Variant(name, of) if matches!(&*name, "syntax-tree" | "file-bytes" | "tree") => {
+            change(&name, of)?
+        }
         Value::Variant(name, of) => Value::Variant(name, fields(of)?),
         other => other,
     })
 }
 
-fn to_101(_: &str, mut fields: Vec<(String, Value)>) -> Result<Value, String> {
+fn to_101(kind: &str, mut fields: Vec<(String, Value)>) -> Result<Value, String> {
+    if kind == "file-bytes" {
+        return Err("it has the bytes of a file".to_owned());
+    }
     let (_, language) = fields.pop().expect("a language");
     match language.variant() {
         "9.0" => Ok(Value::Variant("tree".to_owned(), fields)),
@@ -138,7 +145,7 @@ proptest! {
     #[test]
     fn a_generator_of_an_older_version_does_the_same(plan in plan()) {
         let asks = plan.asks.into_iter().map(|ask| {
-            let Request::SyntaxTree { input, .. } = ask;
+            let (Request::SyntaxTree { input, .. } | Request::FileBytes { input }) = ask;
             Request::SyntaxTree { input, language: Language::V9_0 }
         });
         let plan = Plan { asks: asks.collect(), ..plan };
@@ -161,15 +168,21 @@ proptest! {
 /// between which it was lost. The generator isn't called if it is the input.
 #[test]
 fn what_has_no_form_in_an_older_version_is_an_error() {
-    let request = Request::SyntaxTree {
+    let with = |request| {
+        let input = Input {
+            parameters: Table::new(),
+            answers: [(request, Vec::new())].into(),
+        };
+        call(101, &STEPS, &input.write(), |_| panic!("it is called"))
+    };
+    let input = "a.fs".to_owned();
+    let bytes = with(Request::FileBytes { input });
+    let why = untranslatable("input", 102, 101, "it has the bytes of a file");
+    assert_eq!(bytes, Err(why));
+    let given = with(Request::SyntaxTree {
         input: "a.fs".to_owned(),
         language: Language::V11_0,
-    };
-    let input = Input {
-        parameters: Table::new(),
-        answers: [(request, Vec::new())].into(),
-    };
-    let given = call(101, &STEPS, &input.write(), |_| panic!("it is called"));
+    });
     let why = untranslatable("input", 102, 101, "it has a syntax tree of F# 11.0");
     assert_eq!(given, Err(why.clone()));
     assert_eq!(

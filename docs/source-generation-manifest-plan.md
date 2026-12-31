@@ -29,9 +29,9 @@ item of the project names.
   check), the declared files by the names that the generator has for them, and what each
   conditional compilation symbol is. A request for a file that is not declared ends the
   run, naming it.
-- **There is one kind of request:** the syntax tree of an F# file, at a language version
-  that the generator chooses. Planned kinds are a file's bytes (#1762) and typed
-  information about the project (#1763).
+- **There are two kinds of request:** the syntax tree of an F# file, at a language version
+  that the generator chooses, and the bytes of any file (#1762). Another kind is planned, for
+  typed information about the project (#1763).
 - **A generator returns a tree and not text.** borzoi prints it. The tree has no
   comments. The printer is meant to be plainly correct and not readable. This is what
   `RemoveOptions` gives for WoofWare.Myriad's own example:

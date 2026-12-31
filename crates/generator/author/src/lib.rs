@@ -1,6 +1,6 @@
 //! Write an F# source generator in Rust (WoofWare/borzoi#1744).
 //!
-//! Your generator takes the parameters and input trees in [`Given`] and
+//! Your generator takes the parameters and input files in [`Given`] and
 //! builds an [`ImplFile`]. Use [`step`] to handle requests for input files
 //! and [`export!`] to make your generator available to a WebAssembly host.
 //!
@@ -13,6 +13,11 @@
 //! 2. If the host can parse `Types.fs`, it calls your function again from
 //!    the beginning. This time [`Given::syntax_tree`] returns the tree and
 //!    your function continues past the `?`.
+//!
+//! If an input isn't F#, ask for its contents instead. For example, a project
+//! might declare `api.json` as an input named `schema`. Write
+//! `let json = given.file_bytes("schema")?;` to get its bytes, and then parse
+//! them however you like.
 //!
 //! Each call includes all the answers so far. Your generator must give the
 //! same result for the same input, so keep no state between calls.
@@ -119,6 +124,32 @@ impl Given {
             None => Err(Stop::Ask(request)),
             Some(answer) => v11::File::read(answer)
                 .map_err(|error| Stop::Refuse(format!("the syntax tree of {input:?}: {error}"))),
+        }
+    }
+
+    /// Returns the contents of an input file, which can be of any kind. These
+    /// are exactly the bytes on disk, so a text file may start with a byte-order
+    /// mark, have Windows line endings, or not be UTF-8. If the input is another
+    /// generated file, they are the text that was just generated for it.
+    ///
+    /// Pass the exact input name declared by the project. For example, if
+    /// the manifest maps `schema` to `api.json`, pass `"schema"`.
+    ///
+    /// The host's limit is 64 MiB for one file. All the answers of a run are also
+    /// in the generator's memory at once, and a WebAssembly generator has 256 MiB.
+    /// [`step`] uses twice the size of the answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Stop::Ask`] if the host hasn't supplied the bytes yet.
+    /// Propagate it with `?` so [`step`] can respond to the host.
+    pub fn file_bytes(&self, input: &str) -> Result<&[u8], Stop> {
+        let request = Request::FileBytes {
+            input: input.to_owned(),
+        };
+        match self.input.answers.get(&request) {
+            None => Err(Stop::Ask(request)),
+            Some(answer) => Ok(answer),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Running a generator (`borzoi_generator::run`), over the small closed language of
-//! generators of `borzoi-generator-fixture` ([`Plan`]): each asks for the syntax trees of
-//! some files in some order, and gives a file made from what it asks for and the answers.
+//! generators of `borzoi-generator-fixture` ([`Plan`]): each asks for the syntax trees and the
+//! bytes of some files in some order, and gives a file made from what it asks for and the answers.
 //!
 //! What a run must give is computed from the declared files with no generator and no
 //! loop ([`expected`]), so it is one value however the generator cuts its requests
@@ -15,8 +15,8 @@ use borzoi_cst::directives::preprocess;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generator::{
-    COMPILED, Declared, Input, Language, MAX_ROUNDS, MAX_SOURCE_BYTES, Malformed, Output, Refusal,
-    Request, SourceFile, Stopped, Table, Value, run,
+    COMPILED, Declared, Input, InputFile, Language, MAX_INPUT_BYTES, MAX_ROUNDS, Malformed, Output,
+    Refusal, Request, Stopped, Table, Value, run,
 };
 use borzoi_generator_fixture::{Plan, file_of, step};
 use borzoi_print::names::{Ident, LongIdent};
@@ -33,12 +33,21 @@ fn tree_of(input: &str, language: Language) -> Request {
     Request::SyntaxTree { input, language }
 }
 
+fn bytes_of(input: &str) -> Request {
+    let input = input.to_owned();
+    Request::FileBytes { input }
+}
+
+/// An F# file.
+fn source(text: impl Into<Vec<u8>>, kind: FileKind) -> InputFile {
+    InputFile {
+        contents: text.into(),
+        kind: Some(kind),
+    }
+}
+
 /// The files the tests declare, and `n` more that are alike.
 pub fn declared(n: usize) -> Declared {
-    let file = |text: &str, kind| SourceFile {
-        text: text.to_owned(),
-        kind,
-    };
     let mut files = BTreeMap::from(
         [
             ("a.fs", "module A\nlet x = 1\n", FileKind::Impl),
@@ -56,9 +65,22 @@ pub fn declared(n: usize) -> Declared {
             ("open.fs", "let x = (1\n", FileKind::Impl),
             ("endif.fs", "let x = 1\n#endif\n", FileKind::Impl),
         ]
-        .map(|(input, text, kind)| (input.to_owned(), file(text, kind))),
+        .map(|(input, text, kind)| (input.to_owned(), source(text, kind))),
     );
-    files.extend((0..n).map(|i| (format!("{i}.fs"), file("let x = 1\n", FileKind::Impl))));
+    // F# by its name, and not UTF-8.
+    let latin = source(b"let x = \"\xe9\"\n", FileKind::Impl);
+    files.insert("latin.fs".to_owned(), latin);
+    // What reads a file as text might lose the byte-order mark, the ends of the lines or the NUL.
+    for (input, contents) in [
+        ("api.json", &b"{ \"a\": 1 }\n"[..]),
+        ("empty", b""),
+        ("raw.bin", b"\xef\xbb\xbf\r\n\0\xff\r"),
+    ] {
+        let contents = contents.to_vec();
+        let kind = None;
+        files.insert(input.to_owned(), InputFile { contents, kind });
+    }
+    files.extend((0..n).map(|i| (format!("{i}.fs"), source("let x = 1\n", FileKind::Impl))));
     Declared {
         files,
         symbols: BTreeMap::from([("SYMBOL".to_owned(), true)]),
@@ -75,6 +97,10 @@ const PATHS: &[&str] = &[
     "null.fs",
     "open.fs",
     "endif.fs",
+    "latin.fs",
+    "api.json",
+    "empty",
+    "raw.bin",
     "./a.fs",
     "A.fs",
     "",
@@ -86,21 +112,39 @@ fn native(input: &[u8]) -> Result<Vec<u8>, Stopped> {
     Ok(step(input))
 }
 
-/// What the generator `plan` must give: the file, or the first that it asks for which has
-/// no answer and whether that is because it is not declared.
-pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, bool)> {
+/// Why a request has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unanswered {
+    Undeclared,
+    NotFSharp,
+    NotUtf8,
+    Unparsed,
+}
+
+/// What the generator `plan` must give: the file, or the first of its requests that has no
+/// answer, and why.
+pub fn expected(plan: &Plan, declared: &Declared) -> Result<File, (Request, Unanswered)> {
     let answer = |ask: &Request| {
-        let Request::SyntaxTree { input, language } = ask;
-        let file = declared.files.get(input).ok_or((ask.clone(), true))?;
+        let (input, language) = match ask {
+            Request::SyntaxTree { input, language } => (input, Some(language)),
+            Request::FileBytes { input } => (input, None),
+        };
+        let file = declared.files.get(input).ok_or(Unanswered::Undeclared)?;
+        let Some(language) = language else {
+            return Ok(file.contents.clone());
+        };
         let options = ParseOptions {
-            file_kind: file.kind,
+            file_kind: file.kind.ok_or(Unanswered::NotFSharp)?,
             symbols: &HashSet::from(["SYMBOL".to_owned()]),
             lang: LanguageVersion::from_lang_version_text(language.name()).expect("a version"),
         };
-        let parse = parse_with_options(&file.text, options);
-        borzoi_syntax_wire::write(&parse).map_err(|_| (ask.clone(), false))
+        let text = std::str::from_utf8(&file.contents).map_err(|_| Unanswered::NotUtf8)?;
+        let parse = parse_with_options(text, options);
+        borzoi_syntax_wire::write(&parse).map_err(|_| Unanswered::Unparsed)
     };
-    let answers: Vec<Vec<u8>> = plan.asks.iter().map(answer).collect::<Result<_, _>>()?;
+    let answers = plan.asks.iter();
+    let answers = answers.map(|ask| answer(ask).map_err(|why| (ask.clone(), why)));
+    let answers: Vec<Vec<u8>> = answers.collect::<Result<_, _>>()?;
     let subject = plan.subject();
     let parts = once_and(&subject, &answers);
     Ok(File::V9_0(file_of(parts, plan.nested)))
@@ -130,14 +174,18 @@ fn relisted(input: &[u8], by: usize) -> Vec<u8> {
 }
 
 pub fn plan() -> impl Strategy<Value = Plan> {
+    let language = || prop::sample::select(&Language::ALL[..]);
+    // With no language, the file's bytes are asked for.
     let ask = (
         prop::sample::select(PATHS),
-        prop::sample::select(&Language::ALL[..]),
+        prop_oneof![language().prop_map(Some), Just(None)],
     );
-    // Most plans are of files that every version can read, or hardly any would end in
-    // a file.
-    let good = (0..4_usize).prop_map(|i| PATHS[i]);
-    let good = (good, prop::sample::select(&Language::ALL[..]));
+    // Most plans have an answer to each request, or hardly any would end in a file. Every
+    // version can read the first four files.
+    let good = prop_oneof![
+        (0..4_usize, language()).prop_map(|(i, language)| (PATHS[i], Some(language))),
+        (0..11_usize).prop_map(|i| (PATHS[i], None)),
+    ];
     let asks = prop_oneof![
         prop::collection::vec(good, 0..8),
         prop::collection::vec(ask, 0..8),
@@ -148,7 +196,10 @@ pub fn plan() -> impl Strategy<Value = Plan> {
         |(asks, rounds, again, nested, rest)| Plan {
             asks: asks
                 .into_iter()
-                .map(|(input, l)| tree_of(input, l))
+                .map(|(input, language)| match language {
+                    Some(language) => tree_of(input, language),
+                    None => bytes_of(input),
+                })
                 .collect(),
             rounds,
             again,
@@ -171,16 +222,30 @@ proptest! {
     ) {
         let declared = declared(0);
         let step = |input: &[u8]| native(&relisted(input, by));
-        match (run(step, plan.parameters(), &declared), expected(&plan, &declared)) {
-            (Ok(file), Ok(wanted)) => prop_assert_eq!(file, wanted),
-            (Err(Refusal::Undeclared(input)), Err((Request::SyntaxTree { input: wanted, .. }, true))) => {
-                prop_assert_eq!(input, wanted);
+        let wanted = expected(&plan, &declared);
+        let refusal = match run(step, plan.parameters(), &declared) {
+            Ok(file) => {
+                prop_assert_eq!(Ok(file), wanted);
+                return Ok(());
             }
-            (Err(Refusal::Unparsed { input, language, errors }), Err((wanted, false))) => {
-                prop_assert_eq!(tree_of(&input, language), wanted);
+            Err(refusal) => refusal,
+        };
+        let Err((ask, why)) = wanted else {
+            return Err(TestCaseError::fail(format!("{refusal:?}, and not a file")));
+        };
+        let (Request::SyntaxTree { input, .. } | Request::FileBytes { input }) = &ask;
+        let input = input.clone();
+        match refusal {
+            Refusal::Unparsed { input, language, errors } => {
+                prop_assert_eq!((tree_of(&input, language), Unanswered::Unparsed), (ask, why));
                 prop_assert!(errors.parser.len() + errors.preprocessor.len() > 0);
             }
-            (got, wanted) => prop_assert!(false, "{got:?}, and not {wanted:?}"),
+            refusal => prop_assert_eq!(refusal, match why {
+                Unanswered::Undeclared => Refusal::Undeclared(input),
+                Unanswered::NotFSharp => Refusal::NotFSharp(input),
+                Unanswered::NotUtf8 => Refusal::NotUtf8(input),
+                Unanswered::Unparsed => return Err(TestCaseError::fail("it does not parse")),
+            }),
         }
     }
 
@@ -283,29 +348,33 @@ proptest! {
 
     /// No symbol is assumed. What is refused is exactly the symbols that the file's conditions
     /// ask about and that have no value; and a tree that is given is the tree whatever those
-    /// with none are.
+    /// with none are. The file's bytes are given whatever it asks about.
     #[test]
     fn a_tree_does_not_depend_on_a_symbol_with_no_value(
         text in conditional_file(),
         assigned in prop::array::uniform3(any::<Option<bool>>()),
     ) {
-        let answer = |assigned: [Option<bool>; 3]| {
+        let answer_to = |ask: Request, assigned: [Option<bool>; 3]| {
             let values = SYMBOLS.into_iter().zip(assigned);
             let symbols = values.filter_map(|(name, value)| Some((name.to_owned(), value?)));
-            let file = SourceFile { text: text.clone(), kind: FileKind::Impl };
+            let file = source(text.clone(), FileKind::Impl);
             let declared = Declared {
                 files: BTreeMap::from([("a.fs".to_owned(), file)]),
                 symbols: symbols.collect(),
             };
             let plan = Plan {
-                asks: vec![tree_of("a.fs", Language::V9_0)],
+                asks: vec![ask],
                 rounds: vec![1],
                 again: false,
                 nested: 0,
                 rest: Value::Boolean(false),
             };
-            run(native, plan.parameters(), &declared)
+            (run(native, plan.parameters(), &declared), plan.subject())
         };
+        let answer = |assigned| answer_to(tree_of("a.fs", Language::V9_0), assigned).0;
+        let (bytes, subject) = answer_to(bytes_of("a.fs"), assigned);
+        let of_bytes = file_of([&subject, text.as_bytes()], 0);
+        prop_assert_eq!(bytes, Ok(File::V9_0(of_bytes)));
         // Each way to give the symbols with no value one.
         let completed = (0..8_usize).filter_map(|bits| {
             let values = std::array::from_fn(|i| Some(bits & (1 << i) != 0));
@@ -344,10 +413,7 @@ proptest! {
 #[test]
 fn a_symbol_with_no_value_is_refused_by_name() {
     let ask = |text: &str, symbols: &[(&str, bool)]| {
-        let file = SourceFile {
-            text: text.to_owned(),
-            kind: FileKind::Impl,
-        };
+        let file = source(text, FileKind::Impl);
         let symbols = symbols
             .iter()
             .map(|(name, value)| ((*name).to_owned(), *value));
@@ -386,7 +452,7 @@ fn the_plans_drawn_end_in_every_way() {
     use proptest::strategy::ValueTree;
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-    for _ in 0..200 {
+    for _ in 0..400 {
         let plan = plan().new_tree(&mut runner).unwrap().current();
         let mut calls = 0;
         let counted = |input: &[u8]| {
@@ -397,14 +463,20 @@ fn the_plans_drawn_end_in_every_way() {
             Ok(_) => "a file",
             Err(Refusal::Undeclared(_)) => "undeclared",
             Err(Refusal::Unparsed { .. }) => "unparsed",
+            Err(Refusal::NotFSharp(_)) => "not F#",
+            Err(Refusal::NotUtf8(_)) => "not UTF-8",
             Err(other) => panic!("{other}"),
         };
         *seen.entry(end).or_default() += 1;
         if end == "a file" && calls > 2 {
             *seen.entry("a file after rounds").or_default() += 1;
         }
+        let kind = |ask: &Request| matches!(ask, Request::FileBytes { .. });
+        if end == "a file" && plan.asks.iter().any(kind) && !plan.asks.iter().all(kind) {
+            *seen.entry("a file from trees and bytes").or_default() += 1;
+        }
     }
-    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen.len(), 7, "{seen:?}");
 }
 
 /// Runs `step` and gives the refusal, and how many times it was called.
@@ -424,14 +496,21 @@ fn refused(mut step: impl FnMut(usize, &Input) -> Output, declared: &Declared) -
 fn a_generator_that_never_finishes_is_refused() {
     assert!(DOCUMENT.contains(&format!("after the {MAX_ROUNDS}th call")));
 
-    let same = |_, _: &Input| Output::Need(tree_of("a.fs", Language::V9_0), Vec::new());
-    assert_eq!(refused(same, &declared(0)), (Refusal::NothingNew, 2));
+    for ask in [tree_of("a.fs", Language::V9_0), bytes_of("a.fs")] {
+        let same = |_, _: &Input| Output::Need(ask.clone(), Vec::new());
+        assert_eq!(refused(same, &declared(0)), (Refusal::NothingNew, 2));
+    }
 
-    // A few more things to ask for than there are rounds.
-    let declared = declared(MAX_ROUNDS / Language::ALL.len() + 1);
+    // A few more things to ask for than there are rounds: each file's tree at every version,
+    // and its bytes.
+    let of_each = Language::ALL.len() + 1;
+    let declared = declared(MAX_ROUNDS / of_each + 1);
     let nth = |n: usize| {
-        let language = Language::ALL[n % Language::ALL.len()];
-        tree_of(&format!("{}.fs", n / Language::ALL.len()), language)
+        let input = format!("{}.fs", n / of_each);
+        match Language::ALL.get(n % of_each) {
+            Some(language) => tree_of(&input, *language),
+            None => bytes_of(&input),
+        }
     };
     let new = |call, _: &Input| Output::Need(nth(call - 1), Vec::new());
     assert_eq!(
@@ -475,9 +554,9 @@ fn an_unknown_kind_ends_the_run() {
     let known: &[u8] = b"\x0bsyntax-tree\x04a.fs\x039.0";
     for (bytes, ty, name) in [
         (
-            message_of(&[b"\x04need\x02", known, b"\x0afile-bytes\x04a.fs"]),
+            message_of(&[b"\x04need\x02", known, b"\x07type-of\x04a.fs"]),
             "Request",
-            "file-bytes",
+            "type-of",
         ),
         (message_of(&[b"\x05defer\x00"]), "Result", "defer"),
     ] {
@@ -521,6 +600,14 @@ fn a_refusal_says_why() {
     );
     let undeclared = asks("./a.fs", Language::V9_0);
     assert!(undeclared.contains("\"./a.fs\""), "{undeclared}");
+    let bytes = says(Output::Need(bytes_of("./a.fs"), Vec::new()));
+    assert_eq!(bytes, undeclared);
+    for (input, is_not) in [("api.json", "an F# file"), ("latin.fs", "UTF-8")] {
+        assert_eq!(
+            asks(input, Language::V9_0),
+            format!("the generator requested the syntax tree of {input:?}, which is not {is_not}")
+        );
+    }
     for (input, language, name) in [
         ("null.fs", Language::V8_0, "8.0"),
         ("open.fs", Language::V11_0, "11.0"),
@@ -535,14 +622,13 @@ fn a_refusal_says_why() {
     }
 }
 
-/// The parser takes no file of any length, nor a tree of any height: past either there is
-/// a refusal, on the stack that [`run`] asks for.
+/// No file longer than the bound is given, whichever way it is asked for, and the refusal names
+/// it. Nor does the parser take a tree of any height, on the stack that [`run`] asks for.
 #[test]
-fn a_source_the_parser_does_not_take_is_refused() {
-    let ends = |text: String| {
-        let ask = tree_of("big.fs", Language::V9_0);
-        let kind = FileKind::Impl;
-        let files = BTreeMap::from([("big.fs".to_owned(), SourceFile { text, kind })]);
+fn a_file_that_is_too_long_or_too_deep_is_refused() {
+    let ends_for = |ask: Request, text: String| {
+        let file = source(text, FileKind::Impl);
+        let files = BTreeMap::from([("big.fs".to_owned(), file)]);
         let symbols = BTreeMap::from([("A".to_owned(), false)]);
         let declared = Declared { files, symbols };
         let on_its_stack = move || refused(|_, _| Output::Need(ask.clone(), Vec::new()), &declared);
@@ -553,11 +639,17 @@ fn a_source_the_parser_does_not_take_is_refused() {
             .join()
             .unwrap()
     };
-    let megabytes = MAX_SOURCE_BYTES >> 20;
+    let tree = || tree_of("big.fs", Language::V9_0);
+    let ends = |text| ends_for(tree(), text);
+    let megabytes = MAX_INPUT_BYTES >> 20;
     assert!(DOCUMENT.contains(&format!("longer than {megabytes} MiB")));
-    let (long, _) = ends(" ".repeat(MAX_SOURCE_BYTES + 1));
-    assert_eq!(long, Refusal::TooLong("big.fs".to_owned()));
-    assert!(long.to_string().contains("\"big.fs\""), "{long}");
+    for ask in [tree(), bytes_of("big.fs")] {
+        let (long, _) = ends_for(ask, " ".repeat(MAX_INPUT_BYTES + 1));
+        assert_eq!(long, Refusal::TooLong("big.fs".to_owned()));
+        assert!(long.to_string().contains("\"big.fs\""), "{long}");
+    }
+    let (longest, calls) = ends_for(bytes_of("big.fs"), " ".repeat(MAX_INPUT_BYTES));
+    assert_eq!((longest, calls), (Refusal::NothingNew, 2));
 
     let nested = 20_000;
     let (tall, _) = ends(format!(

@@ -65,6 +65,48 @@ fn an_input_is_asked_for_until_it_is_given() {
     assert!(why.starts_with("the syntax tree of \"b.fs\": "), "{why}");
 }
 
+/// A file's bytes are asked for as a tree is, and are given as they are. They are another answer
+/// than the tree of the same input.
+#[test]
+fn a_files_bytes_are_asked_for_until_they_are_given() {
+    let generate = |given: &Given| {
+        let bytes = given.file_bytes("a")?;
+        given.syntax_tree("a")?;
+        Err::<ImplFile<V11_0>, _>(Stop::Refuse(format!("{bytes:?}")))
+    };
+    let answered = |answers: &[(Request, &[u8])]| {
+        let answers = answers.iter();
+        let answers = answers.map(|(request, answer)| (request.clone(), answer.to_vec()));
+        let input = Input {
+            parameters: Table::new(),
+            answers: answers.collect(),
+        };
+        Output::read(&step(&input.write(), generate)).expect("an output")
+    };
+    let input = "a".to_owned();
+    let bytes = Request::FileBytes {
+        input: input.clone(),
+    };
+    let language = Language::V11_0;
+    let tree = Request::SyntaxTree { input, language };
+    let options = ParseOptions {
+        file_kind: FileKind::Impl,
+        symbols: &HashSet::new(),
+        lang: LanguageVersion::V11_0,
+    };
+    let wire = borzoi_syntax_wire::write(&parse_with_options("", options)).unwrap();
+    let ask = |request: &Request| Output::Need(request.clone(), Vec::new());
+    assert_eq!(answered(&[]), ask(&bytes));
+    assert_eq!(answered(&[(tree.clone(), &wire)]), ask(&bytes));
+    let contents: &[u8] = &[0xef, 0xbb, 0xbf, 0, 0xff, b'\r', b'\n'];
+    for contents in [contents, b""] {
+        let given = (bytes.clone(), contents);
+        assert_eq!(answered(std::slice::from_ref(&given)), ask(&tree));
+        let both = answered(&[given, (tree.clone(), &wire)]);
+        assert_eq!(both, Output::Refuse(format!("{contents:?}")));
+    }
+}
+
 /// Bytes that are no input are answered with a refusal, and so is a file one level too deep
 /// for the wire.
 #[test]
