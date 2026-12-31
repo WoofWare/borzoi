@@ -1,6 +1,6 @@
 # #2197: a property or literal renamed by `[<CompiledName>]`
 
-Branch `claude/renamed-members-2197`, one commit on `ce1e07c`: `044de4db3d784189126048cb0bc652a6c8bd564e`.
+Branch `claude/renamed-members-2197`, one commit on `272198a`: `fa43378b5b45c9355741d89eee49a76f097b9e05`.
 
 ## What it claims
 
@@ -20,28 +20,26 @@ Branch `claude/renamed-members-2197`, one commit on `ce1e07c`: `044de4db3d784189
 A property's accessors keep its F# name (`get_Prop`), and the F# signature has a
 literal's. An event keeps its F# name when it is renamed, so it needed nothing.
 
-## The findings of round 2
+## The findings of round 3
 
-1. **A wrong type from a reference assembly.** Fixed as you wrote it: an F# property
-   whose type isn't what its getter returns and its setter takes is marked as unread.
-   (A getter of `unit` returns nothing, which counts as agreeing.) `signature_agrees`
-   itself was too strict, since it also compares index parameters, and
-   `FSharpOption.IsNone` has a static getter that takes the instance.
-   My exception is out too. Where two properties compile to one, both are unread.
-   If both can be read, the metadata doesn't say which property lost the second
-   getter. So every property of that type with a getter is unread, static and
-   instance apart, or with a setter if it is a setter that's left over. None of the
-   191 DLLs has such a type.
-   The tests now grade the reference assembly that the build makes, beside the
-   library itself. It has your `Hidden`/`Reads` pair.
-2. **`projector_fsharp_properties`.** `756c257` had that change already; the round
-   may have run on the commit before it. The group passes on this commit.
-3. **The sweep.** `fcs-dump` has a new request, `metadata-members`, which lists every
-   property, field and event of the metadata tables with .NET's own reader. F# gives
-   a property's accessor, and the tables say which property has that accessor, so the
-   sweep needs nothing from our reader to find a rename. The fixture test pins all of
-   them: 26 that agree and 14 unread, `SharedLiterals`, `Merged` and `Taken.Q` among
-   them.
+1. **`DocIdsFs.txt`** is as on `main` again, so this branch moves no manifest. The whole
+   `borzoi-assembly` suite passes on this commit.
+2. **Reference assemblies.** Every property whose F# name isn't its compiled name is
+   unread in one. fsc puts `[<ReferenceAssembly>]` on the *module*, not on the assembly,
+   although its own comment says the assembly (`ilwrite.fs`). Our reader didn't keep the
+   module's attributes, so it now keeps which ones they are.
+   **The comparison of types has to stay, and in reference assemblies.** The new rule
+   doesn't cover a property that isn't renamed. In the fixture, a private `Hidden: int` is
+   renamed to `Open`, and `Open: float` is public. In the reference assembly `Open` has
+   the type `int`, and only the comparison sees it. The test fails without it.
+
+## Where two properties compile to one
+
+Both are unread. If both can be read, the metadata doesn't say which property lost the
+second getter, so every property of that type with a getter is unread (static and
+instance apart), or with a setter if it is a setter that's left over. None of the 191
+DLLs has such a type. The tests grade the reference assembly that the build makes,
+beside the library itself.
 
 ## What it doesn't claim
 
@@ -51,9 +49,9 @@ literal's. An event keeps its F# name when it is renamed, so it needed nothing.
   and gives none. A rule for it takes more than one line, so I left it.
 - An inherited static (`Derived.Prop`) gets no answer, renamed or not, as before.
 - Two literals of one compiled name get no answer.
-- One thing a reference assembly can hide: if the property that was left out has the
-  *same* type as the one that remains, its `[<Obsolete>]` is still on the compiled
-  property, and nothing shows that it isn't the other's.
+- **A property that isn't renamed can still have a wrong `[<Obsolete>]` in a reference
+  assembly,** if a private property of the same type was renamed to its name. `main` has
+  that too, and nothing in such a DLL shows it.
 
 ## How I know
 
@@ -72,22 +70,17 @@ Undoing each part fails the tests: the type check, `unit`, the pair, the propert
 beside a leftover getter, the leftover getter's own name, the `SpecialName` flag,
 and the literal's name.
 
-## A manifest that moved
-
-One line of `doc_id_fsharp/DocIdsFs.txt`, `SharedName.First`, from a miss to a
-hit: the documentation that the compiler wrote for `First` now finds the property
-that `get_First` backs.
-
 ## Checks
 
-- `cargo fmt --check`, and `projector_fsharp_properties`: pass on this commit. So do
-  the new tests, the sweep over packages and the undo checks, on the same code but
-  for one simplification at the end.
-- **Not finished:** Clippy, strict rustdoc, and the whole `borzoi-assembly` and
-  `borzoi-sema` suites. They are running now, and I'll update this report.
+All on this commit:
+
+- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
+- `cargo fmt --check`, the new tests, the sweep over packages, the dump of 191 DLLs, and
+  `fsharp_member_diff`: pass.
+- **Not finished:** Clippy, strict rustdoc, the whole `borzoi-sema` suite and the project
+  gate's first step. They are running now, and I'll update this report.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's steps after
-  the first, which I'm running too.
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
 
 ## Not checked
 
