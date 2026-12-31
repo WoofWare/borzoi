@@ -123,6 +123,13 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A project's own `<Reference>` items are resolved in
+`crates/lsp/src/assembly_references.rs`, for a few plain shapes; any other marks
+the project's references incomplete. `reference_items_msbuild_diff` holds both
+halves to real builds. Known gaps: `-r:` in `OtherFlags`; items that a project's
+own target adds; an `<ItemDefinitionGroup>` or changed search paths in a project
+with no `Reference` items, which a build can apply to the framework's own; and
+the package build files of an unrestored project (#1029).
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files

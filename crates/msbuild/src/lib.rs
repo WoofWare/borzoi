@@ -511,6 +511,8 @@ pub struct ParsedProject {
     /// one that reads only the items present (a cycle through captured edges,
     /// a missing target of a captured reference) may still use them.
     pub(crate) project_references_incomplete: bool,
+    /// See [`Self::assembly_references()`].
+    pub(crate) assembly_references: Verdict<AssemblyReferences, AssemblyReferencesUnknown>,
     /// Direct package dependencies in document order. An `Update` applies
     /// to every earlier `Include` with the same ID, ignoring case. An update
     /// without a match adds nothing. Check [`Self::package_references_uncertain`]
@@ -1253,6 +1255,45 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// A `<Reference>` item, which names an assembly for the compiler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyReference {
+    /// The item's name: an assembly's name, or the path of a DLL. On Unix every
+    /// backslash is a slash.
+    pub identity: String,
+    /// The item's metadata, such as `hintpath`, by lowercase name. On Unix every
+    /// backslash in a value that MSBuild may read as a path is a slash.
+    pub metadata: BTreeMap<String, String>,
+    /// Whether [`Self::metadata`] is everything the item has. If not, the item
+    /// may have another name, or another value for one that's missing.
+    pub metadata_certain: bool,
+}
+
+/// Every `<Reference>` item, and what a build uses to find their files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblyReferences {
+    /// The items in evaluation order.
+    pub items: Vec<AssemblyReference>,
+    /// Every file that the project's `Content` and `None` items may name. A
+    /// build looks for a DLL among these before it reads a `HintPath`. The list
+    /// can hold files that the project then removes. `None` if there may be
+    /// others.
+    pub candidate_files: Option<Vec<String>>,
+    /// Whether a build looks for references where the .NET SDK has it look. If
+    /// not, the project has set `AssemblySearchPaths`, or may have.
+    pub looked_for_as_usual: bool,
+}
+
+/// Why [`ParsedProject::assembly_references()`] couldn't give the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyReferencesUnknown {
+    /// The build may have other `<Reference>` items than the evaluator found.
+    List,
+    /// A build may pass more references to the compiler, from items of this
+    /// type, such as `ReferencePath`, or from the property of this name.
+    CompilerItems(&'static str),
+}
+
 /// What the evaluator found, including results it couldn't verify. Use this
 /// for a tentative display. To make a decision, check the verdicts from
 /// [`ParsedProject::define_constants()`] and [`ParsedProject::project_references()`].
@@ -1312,6 +1353,19 @@ impl ParsedProject {
             })
         } else {
             Verdict::Certain(&self.project_references)
+        }
+    }
+
+    /// Read the `<Reference>` items in evaluation order, before any targets run.
+    /// `Certain` gives the complete evaluated list. It includes the items that
+    /// a package's build files add, such as the .NET Standard assemblies.
+    ///
+    /// An item only names an assembly. The build then decides which file that
+    /// is, if any, and whether the file replaces another reference.
+    pub fn assembly_references(&self) -> Verdict<&AssemblyReferences, AssemblyReferencesUnknown> {
+        match &self.assembly_references {
+            Verdict::Certain(references) => Verdict::Certain(references),
+            Verdict::Unknown(why) => Verdict::Unknown(*why),
         }
     }
 
