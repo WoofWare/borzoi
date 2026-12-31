@@ -11,7 +11,7 @@ use crate::disk::{Disk, Kind};
 use crate::generate::{Contents, Failure, generate};
 use crate::manifest::{Malformed, Manifest};
 use crate::packages::{PackageError, Packages};
-use crate::path::{OutputName, Shown, Source};
+use crate::path::{OutputDirectory, OutputName, Shown, Source};
 
 /// A problem Doggerel found while generating, checking or writing a project's files.
 #[derive(Debug)]
@@ -22,11 +22,17 @@ pub enum Error {
     NotUtf8,
     /// Doggerel couldn't parse or validate the manifest.
     Malformed(Malformed),
-    /// A file, symlink or other entry occupies the output directory's path.
+    /// A file, symlink or other entry occupies the path of the output directory,
+    /// or of a directory that leads to it.
     NoDirectory(PathBuf),
-    /// The filesystem recognises the output directory, but its name on disk
-    /// differs from the spelling in the manifest.
-    OtherSpelling(PathBuf),
+    /// The filesystem recognises the output directory, or a directory that leads
+    /// to it, but its name on disk differs from the spelling in the manifest.
+    OtherSpelling {
+        /// The directory's path, as spelt in the manifest.
+        path: PathBuf,
+        /// Whether this is the output directory itself.
+        is_output: bool,
+    },
     /// The manifest path resolves to a file inside the output directory.
     ManifestInside(PathBuf),
     /// An input or generator path resolves to an entry inside the output directory.
@@ -44,7 +50,7 @@ pub enum Error {
     Missing(String),
     /// A file on disk differs from the one Doggerel generated.
     Differs(String),
-    /// Doggerel couldn't create the output directory or write a file.
+    /// Doggerel couldn't create a directory or write a file.
     Write(PathBuf, io::Error),
 }
 
@@ -59,10 +65,15 @@ impl fmt::Display for Error {
                 "there is no directory at {}. A file or symlink blocks the output directory",
                 Shown(path)
             ),
-            Error::OtherSpelling(path) => write!(
+            Error::OtherSpelling { path, is_output } => write!(
                 f,
-                "the output directory {} has a different spelling on disk. \
+                "the {} {} has a different spelling on disk. \
                  Make the name on disk match the manifest exactly",
+                if *is_output {
+                    "output directory"
+                } else {
+                    "directory"
+                },
                 Shown(path)
             ),
             Error::ManifestInside(file) => write!(
@@ -100,8 +111,8 @@ impl fmt::Display for Error {
 
 /// The files Doggerel needs to write and any problems that prevent it from writing them.
 pub struct Plan {
-    /// The directory for all generated files.
-    directory: PathBuf,
+    /// The directory for all generated files, and the ones that lead to it. See [`directories`].
+    directories: Vec<PathBuf>,
     /// Unexpected entries and outputs blocked by directories, symlinks or special
     /// files. Call [`Plan::write`] only if this list is empty.
     pub in_the_way: Vec<Error>,
@@ -149,11 +160,13 @@ impl Plan {
         // "." to list the current directory.
         let root = path.parent().filter(|root| !root.as_os_str().is_empty());
         let root = root.unwrap_or(Path::new("."));
-        let directory = root.join(manifest.directory().as_str());
-        let mut present = Present::look(disk, root, &manifest).map_err(|error| vec![error])?;
+        let directories = directories(root, manifest.directory());
+        let directory = directories.last().expect("the root is there");
+        let mut present =
+            Present::look(disk, &directories, &manifest).map_err(|error| vec![error])?;
 
         // A symlink could put the manifest itself at a path we're about to replace.
-        match disk.inside(path, &directory) {
+        match disk.inside(path, directory) {
             Ok(None) => {}
             Ok(Some(real)) => return Err(vec![Error::ManifestInside(real)]),
             Err(error) => return Err(vec![Error::Read(path.to_owned(), error)]),
@@ -170,7 +183,7 @@ impl Plan {
                 Source::Package(name) => {
                     let packages = match &packages {
                         Some(packages) => packages,
-                        None => match Packages::of(disk, path, &directory) {
+                        None => match Packages::of(disk, path, directory) {
                             Ok(found) => packages.insert(Some(found)),
                             Err(error) => {
                                 packages = Some(None);
@@ -186,7 +199,7 @@ impl Plan {
                 }
             };
             let read_error = |error| Some(Error::Read(path.clone(), error));
-            if let Some(real) = disk.inside(&path, &directory).map_err(read_error)? {
+            if let Some(real) = disk.inside(&path, directory).map_err(read_error)? {
                 return Err(Some(Error::Inside(source.clone(), real)));
             }
             disk.read(&path).map_err(read_error)
@@ -218,7 +231,7 @@ impl Plan {
             });
         }
         Ok(Plan {
-            directory,
+            directories,
             in_the_way: present.in_the_way,
             changes,
         })
@@ -237,21 +250,37 @@ impl Plan {
         if self.changes.is_empty() {
             return (written, None);
         }
-        if let Err(error) = disk.make_directory(&self.directory) {
-            return (written, Some(Error::Write(self.directory.clone(), error)));
+        // The first is the manifest's own directory.
+        for directory in &self.directories[1..] {
+            if let Err(error) = disk.make_directory(directory) {
+                return (written, Some(Error::Write(directory.clone(), error)));
+            }
         }
+        let directory = self.directories.last().expect("the root is there");
         for Change {
             name, shown, text, ..
         } in &self.changes
         {
-            if let Err(error) = disk.replace(&self.directory, name.as_str(), text) {
-                let path = self.directory.join(name.as_str());
+            if let Err(error) = disk.replace(directory, name.as_str(), text) {
+                let path = directory.join(name.as_str());
                 return (written, Some(Error::Write(path, error)));
             }
             written.push(shown.as_str());
         }
         (written, None)
     }
+}
+
+/// The directory that contains the manifest, followed by each directory on the way to the output
+/// directory, which is the last. For `obj/Generated`, these are `root`, `root/obj` and
+/// `root/obj/Generated`.
+fn directories(root: &Path, output: &OutputDirectory) -> Vec<PathBuf> {
+    let mut directories = vec![root.to_owned()];
+    for name in output.components() {
+        let parent = directories.last().expect("the root is there");
+        directories.push(parent.join(name));
+    }
+    directories
 }
 
 fn read_manifest(disk: &Disk<'_>, path: &Path) -> Result<Manifest, Error> {
@@ -272,10 +301,17 @@ struct Present {
 }
 
 impl Present {
-    /// Reads the outputs for a manifest in `root`. A missing output directory
-    /// counts as empty. Entries whose names start with a dot are ignored.
-    fn look(disk: &Disk<'_>, root: &Path, manifest: &Manifest) -> Result<Present, Error> {
-        let directory = root.join(manifest.directory().as_str());
+    /// Reads the outputs of `manifest`. A missing output directory counts as empty. Entries whose
+    /// names start with a dot are ignored.
+    ///
+    /// `directories` is what [`directories`] returns. Only the last belongs to Doggerel. The others,
+    /// such as `obj`, can contain files that other programs are using, so we ignore everything in
+    /// them except for the next directory.
+    fn look(
+        disk: &Disk<'_>,
+        directories: &[PathBuf],
+        manifest: &Manifest,
+    ) -> Result<Present, Error> {
         let read_error = |path: &Path| {
             let path = path.to_owned();
             move |error| Error::Read(path, error)
@@ -284,29 +320,35 @@ impl Present {
             outputs: BTreeMap::new(),
             in_the_way: Vec::new(),
         };
-        // Check whether the directory exists before listing its parent.
-        // If we listed the parent first and a second Doggerel run then
-        // created the directory, we'd find it on disk but miss its name
-        // in the listing and wrongly report a spelling mismatch.
-        let kind = disk.kind(&directory).map_err(read_error(&directory))?;
-        // Even if we need to create the directory, check that we can list
-        // its parent. Otherwise a subsequent --check would fail.
-        let names_in_root = disk.names(root).map_err(read_error(root))?;
-        match kind {
-            None => return Ok(present),
-            Some(Kind::Directory) => {}
-            Some(Kind::File | Kind::Other) => return Err(Error::NoDirectory(directory)),
-        }
-        if !names_in_root
-            .iter()
-            .any(|name| name == manifest.directory().as_str())
-        {
-            return Err(Error::OtherSpelling(directory));
+        let directory = directories.last().expect("the root is there");
+        for (parent, child) in directories.iter().zip(&directories[1..]) {
+            // Check whether each directory exists before listing its parent.
+            // If we listed the parent first and a second Doggerel run then
+            // created the directory, we'd find it on disk but miss its name
+            // in the listing and wrongly report a spelling mismatch.
+            let kind = disk.kind(child).map_err(read_error(child))?;
+            // Even if we need to create the directory, check that we can list
+            // its parent. Otherwise a subsequent --check would fail.
+            let names = disk.names(parent).map_err(read_error(parent))?;
+            match kind {
+                // Any directories inside this one are missing too. If another run
+                // creates them before we do, it gives them the same permissions
+                // and spelling, so there's nothing more to check.
+                None => return Ok(present),
+                Some(Kind::Directory) => {}
+                Some(Kind::File | Kind::Other) => return Err(Error::NoDirectory(child.clone())),
+            }
+            if !names.iter().any(|name| Some(&**name) == child.file_name()) {
+                return Err(Error::OtherSpelling {
+                    path: child.clone(),
+                    is_output: child == directory,
+                });
+            }
         }
         // Another run may write an output between listing it and reading
         // it. Doggerel replaces files atomically and never removes outputs,
         // so we can read either complete version.
-        for name in disk.names(&directory).map_err(read_error(&directory))? {
+        for name in disk.names(directory).map_err(read_error(directory))? {
             if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }

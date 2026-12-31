@@ -95,7 +95,7 @@ This much is built, and `docs/generator-manifest.md` is the format.
 | Key | Meaning |
 | --- | --- |
 | `version` | The manifest's format. Any other is refused |
-| `directory` | Where every output is. Nothing else may be in it |
+| `directory` | Where every output is, such as `Generated` or `obj/Generated`. Nothing else may be in it |
 | `symbols` | What each conditional compilation symbol is taken to be |
 | `file` | An output, by its name in `directory` |
 | `generator` | The module, by path or as part of a NuGet package (#2307) |
@@ -151,7 +151,8 @@ pins its borzoi, and upgrades it with a commit that generates again.
 
 ### Committing
 
-It is not in the manifest: a project that does not commit has `directory` in `.gitignore`.
+It is not in the manifest: a project that does not commit has `directory` in `.gitignore`, or puts
+it in `obj`, which is usually there already.
 
 | | Committed | Not committed |
 | --- | --- | --- |

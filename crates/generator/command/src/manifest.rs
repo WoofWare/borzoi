@@ -10,7 +10,7 @@ use serde::de::IgnoredAny;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::path::{BadPath, OutputName, PackageName, Source, SourcePath};
+use crate::path::{BadPath, OutputDirectory, OutputName, PackageName, Source, SourcePath};
 
 /// The manifest format version that Doggerel supports.
 const VERSION: i64 = 1;
@@ -24,7 +24,7 @@ const COMPILED: &str = "COMPILED";
 /// visit the files in dependency order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
-    directory: OutputName,
+    directory: OutputDirectory,
     symbols: BTreeMap<String, bool>,
     outputs: Vec<Output>,
 }
@@ -241,7 +241,7 @@ fn parse_path<T>(
 impl Manifest {
     /// Parses and validates a TOML manifest without accessing the filesystem.
     ///
-    /// An input path that starts with the exact output directory name and a
+    /// An input path that starts with the exact output directory and a
     /// slash must name a declared output. For example, if the directory is
     /// `Gen`, Doggerel treats `Gen/Types.fs` as a dependency on the generated
     /// file `Types.fs`. It treats `gen/Types.fs` as a source path.
@@ -264,7 +264,7 @@ impl Manifest {
         }
         let mut parameters = check_tables(text)?.into_iter();
         let written: Written = toml::from_str(text).map_err(toml)?;
-        let directory = parse_path("directory", written.directory, OutputName::directory)?;
+        let directory = parse_path("directory", written.directory, OutputDirectory::new)?;
         if written.symbols.contains_key(COMPILED) {
             return Err(Malformed::GivesCompiled);
         }
@@ -338,9 +338,9 @@ impl Manifest {
         })
     }
 
-    /// The name of the directory reserved for generated files. This directory
-    /// sits beside the manifest.
-    pub fn directory(&self) -> &OutputName {
+    /// The directory reserved for generated files, relative to the directory
+    /// containing the manifest.
+    pub fn directory(&self) -> &OutputDirectory {
         &self.directory
     }
 
@@ -468,9 +468,12 @@ fn parameter(value: &DeValue<'_>, depth: usize) -> Result<Value, Unsupported> {
     })
 }
 
-/// Returns the part of `path` after the directory name and slash, or `None`
+/// Returns the part of `path` after the directory and a slash, or `None`
 /// if the prefix doesn't match exactly.
-fn strip_output_directory<'a>(directory: &OutputName, path: &'a SourcePath) -> Option<&'a str> {
+fn strip_output_directory<'a>(
+    directory: &OutputDirectory,
+    path: &'a SourcePath,
+) -> Option<&'a str> {
     let rest = path.as_str().strip_prefix(directory.as_str())?;
     rest.strip_prefix('/')
 }

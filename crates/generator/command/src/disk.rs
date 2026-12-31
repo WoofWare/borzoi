@@ -120,7 +120,8 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// Creates the output directory with read, write and search permissions for its owner.
+    /// Creates the directory at `path` with read, write and search permissions for its owner. Its
+    /// parent must already exist.
     ///
     /// Treats `AlreadyExists` as success without checking the existing entry's
     /// type or changing its permissions.

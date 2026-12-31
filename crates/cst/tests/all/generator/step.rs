@@ -43,6 +43,8 @@ const COMMAND_THAT_MAY_NOT_BE_RUN: &[u8] = b"#!/bin/sh\nexit 0\n";
 struct Library {
     root: TempDir,
     name: String,
+    /// Where the project has its generated file, relative to it.
+    directory: &'static str,
 }
 
 impl Library {
@@ -51,10 +53,15 @@ impl Library {
     }
 
     fn named(name: &str, frameworks: &str) -> Library {
+        Library::generating_into("Generated", name, frameworks)
+    }
+
+    fn generating_into(directory: &'static str, name: &str, frameworks: &str) -> Library {
         let root = tempfile::tempdir().unwrap();
         let library = Library {
             root,
             name: name.to_owned(),
+            directory,
         };
         // It says each time that it is run, and is the command.
         let command = format!(
@@ -73,7 +80,7 @@ impl Library {
         let project = format!(
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}\
              <DoggerelCommand>{}</DoggerelCommand></PropertyGroup>\n<ItemGroup>\
-             <Compile Include=\"R.fs\" /><Compile Include=\"Generated/Record.fs\" />\
+             <Compile Include=\"R.fs\" /><Compile Include=\"{directory}/Record.fs\" />\
              <Compile Include=\"Use.fs\" /></ItemGroup>\n<Import Project=\"{}\" />\n</Project>\n",
             command.display(),
             written(library.path(STEP_FILE).to_str().unwrap())
@@ -81,8 +88,11 @@ impl Library {
         library.put(&format!("P/{name}.fsproj"), project.as_bytes());
         library.put(
             &format!("P/{name}.fsproj.doggerel.toml"),
-            b"version = 1\ndirectory = \"Generated\"\n\n[[output]]\nfile = \"Record.fs\"\n\
-              generator = \"g.wasm\"\n\n[output.inputs]\nsource = \"R.fs\"\n",
+            format!(
+                "version = 1\ndirectory = \"{directory}\"\n\n[[output]]\nfile = \"Record.fs\"\n\
+                 generator = \"g.wasm\"\n\n[output.inputs]\nsource = \"R.fs\"\n"
+            )
+            .as_bytes(),
         );
         library.put("P/g.wasm", &GENERATOR);
         library.put("P/R.fs", INPUT.as_bytes());
@@ -114,7 +124,8 @@ impl Library {
     }
 
     fn generated(&self) -> Option<String> {
-        fs::read_to_string(self.path("P/Generated/Record.fs")).ok()
+        let directory = self.path("P").join(self.directory);
+        fs::read_to_string(directory.join("Record.fs")).ok()
     }
 
     /// How often the command has been run since this was last asked.
@@ -179,8 +190,7 @@ pub fn succeeds(verb: &str, project: &Path, arguments: &[&str]) {
 /// A clean checkout builds, and the command is run for each framework that is built. A build
 /// with nothing changed compiles nothing, and one after a change to the input compiles what is
 /// generated from it.
-fn builds(frameworks: &str, arguments: &[&str], built: usize) {
-    let library = Library::new(frameworks);
+fn builds(library: &Library, arguments: &[&str], built: usize) {
     succeeds("build", &library.project(), arguments);
     assert_eq!(library.runs(), built);
     let first = library.generated().expect("it is generated");
@@ -212,18 +222,40 @@ fn builds(frameworks: &str, arguments: &[&str], built: usize) {
 
 #[test]
 fn one_framework_builds() {
-    builds(ONE, &[], 1);
+    builds(&Library::new(ONE), &[], 1);
 }
 
 #[test]
 fn several_frameworks_build() {
-    builds(THREE, &[], 3);
+    builds(&Library::new(THREE), &[], 3);
+}
+
+/// The generated file may be in `obj`, where the build has its own files. A check then passes, and
+/// `dotnet clean` leaves the file there, so the check still does.
+#[test]
+fn a_build_can_generate_into_obj() {
+    for (frameworks, built) in [(ONE, 1), (THREE, 3)] {
+        let library = Library::generating_into("obj/Generated", "P", frameworks);
+        builds(&library, &[], built);
+        let generated = library.generated();
+        succeeds("build", &library.project(), &["-t:DoggerelCheck"]);
+        succeeds("clean", &library.project(), &[]);
+        assert_eq!(library.compiled(), []);
+        assert_eq!(library.generated(), generated);
+        succeeds("build", &library.project(), &["-t:DoggerelCheck"]);
+        succeeds("build", &library.project(), &[]);
+        assert_eq!(library.compiled().len(), built);
+        // Someone may also delete `obj`, which is the same as a clean checkout.
+        fs::remove_dir_all(library.path("P/obj")).unwrap();
+        succeeds("build", &library.project(), &[]);
+        assert_eq!(library.generated(), generated);
+    }
 }
 
 /// This does not go by the build of them all.
 #[test]
 fn one_of_several_frameworks_builds() {
-    builds(THREE, &["-f", "net6.0"], 1);
+    builds(&Library::new(THREE), &["-f", "net6.0"], 1);
 }
 
 /// MSBuild may be told to refuse a project that builds another which it does not refer to.
@@ -279,18 +311,20 @@ fn two_builds_at_once_both_generate() {
 /// finds the files too.
 #[test]
 fn a_design_time_build_generates() {
-    let library = Library::new(ONE);
-    succeeds("restore", &library.project(), &[]);
-    let arguments = [
-        "-t:Compile",
-        "-p:DesignTimeBuild=true",
-        "-p:SkipCompilerExecution=true",
-        "-p:ProvideCommandLineArgs=true",
-    ];
-    succeeds("msbuild", &library.project(), &arguments);
-    assert_eq!(library.runs(), 1);
-    assert!(library.generated().is_some());
-    assert_eq!(library.compiled(), []);
+    for directory in ["Generated", "obj/Generated"] {
+        let library = Library::generating_into(directory, "P", ONE);
+        succeeds("restore", &library.project(), &[]);
+        let arguments = [
+            "-t:Compile",
+            "-p:DesignTimeBuild=true",
+            "-p:SkipCompilerExecution=true",
+            "-p:ProvideCommandLineArgs=true",
+        ];
+        succeeds("msbuild", &library.project(), &arguments);
+        assert_eq!(library.runs(), 1);
+        assert!(library.generated().is_some());
+        assert_eq!(library.compiled(), []);
+    }
 }
 
 /// What the command refuses is an error of the build, in the command's words, and the compiler
