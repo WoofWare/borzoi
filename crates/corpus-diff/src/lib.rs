@@ -1167,6 +1167,12 @@ pub struct ProjectUse {
     /// parameter called `_arg1` for a function that takes a tuple apart.
     pub is_compiler_generated: bool,
     pub decl: UseDecl,
+    /// F#'s own links for this record's symbol: where it is declared in a
+    /// signature file (`SignatureLocation`), and where in an implementation
+    /// file (`ImplementationLocation`). If the symbol has no partner, both
+    /// are its own declaration.
+    pub signature: UseDecl,
+    pub implementation: UseDecl,
     /// How FCS classifies the symbol, if known. Possible values are
     /// `member`, `type`, `module`, `namespace`, `unioncase`, `field`,
     /// `activepatterncase` and `genericparameter`.
@@ -1434,6 +1440,10 @@ struct RawUse {
     is_from_definition: bool,
     #[serde(rename = "DeclRange")]
     decl_range: Option<FcsRange>,
+    #[serde(rename = "SignatureRange", default)]
+    signature_range: Option<FcsRange>,
+    #[serde(rename = "ImplementationRange", default)]
+    implementation_range: Option<FcsRange>,
     #[serde(rename = "Assembly", default)]
     assembly: Option<String>,
     #[serde(rename = "FullName", default)]
@@ -1506,7 +1516,7 @@ pub fn parse_project_uses(
                 .uses
                 .into_iter()
                 .map(|u| {
-                    let decl = match u.decl_range {
+                    let located = |range: &Option<FcsRange>| match range {
                         None => UseDecl::Unlocated,
                         Some(d) if FCS_PSEUDO_FILES.contains(&d.file.as_str()) => {
                             UseDecl::Unlocated
@@ -1527,6 +1537,9 @@ pub fn parse_project_uses(
                             None => UseDecl::OutsideProject(PathBuf::from(&d.file)),
                         },
                     };
+                    let decl = located(&u.decl_range);
+                    let signature = located(&u.signature_range);
+                    let implementation = located(&u.implementation_range);
                     Ok(ProjectUse {
                         name: u.symbol_name,
                         logical_name: u.logical_name,
@@ -1538,6 +1551,8 @@ pub fn parse_project_uses(
                         is_compiler_generated: u.is_compiler_generated.unwrap_or(false),
                         symbol_kind: u.symbol_kind,
                         decl,
+                        signature,
+                        implementation,
                         assembly: u.assembly,
                         full_name: u.full_name,
                         generic_arity: u.generic_arity,
@@ -3052,7 +3067,7 @@ fn compare_project_handlers(
         .iter()
         .map(|path| handler_diff::sample_key(&loaded.project, path))
         .collect();
-    let report = handler_diff::compare_handlers(
+    let mut report = handler_diff::compare_handlers(
         loaded.parses.paths(),
         loaded.parses.texts(),
         &owned,
@@ -3062,6 +3077,16 @@ fn compare_project_handlers(
         comparison,
         &perturbed,
         &start_server,
+    );
+    handler_diff::whole_lists::check(
+        loaded.parses.paths(),
+        loaded.parses.texts(),
+        loaded.parses.files(),
+        &owned,
+        fcs,
+        &start_server,
+        &mut report.divergences,
+        &mut report.whole_lists,
     );
     // Keep timings out of the report so repeated runs have the same output.
     eprintln!(
