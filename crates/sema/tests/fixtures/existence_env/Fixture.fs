@@ -102,3 +102,14 @@ namespace global
 type GlobalHolder =
     [<System.Runtime.CompilerServices.Extension; CompiledName("Physical")>]
     static member Equals(s: string, i: int) = 0
+
+// Unions with a unit of measure for a parameter, whose cases our reader doesn't
+// know.
+namespace Existence.Measured
+
+type Open<[<Measure>] 'u> =
+    | OpenCase of float<'u>
+
+type Closed<[<Measure>] 'u> =
+    private
+    | ClosedCase of float<'u>

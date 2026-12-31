@@ -5655,6 +5655,27 @@ let rec private collectTopLevelEntities (entities: System.Collections.Generic.IL
                 yield projectEntity e
     }
 
+/// The referenced assembly that `file`, an absolute path, holds.
+///
+/// A file that another F# library was linked into (`--staticlink`) is several
+/// assemblies to FCS, one for each signature in it. The one that goes by the
+/// file's own assembly name is the one asked for.
+let private referencedAssemblyOf (context: FSharpProjectContext) (file: string) : FSharpAssembly option =
+    // FCS normalises paths, but not their case on every platform we run on.
+    let fromFile =
+        context.GetReferencedAssemblies()
+        |> List.filter (fun a ->
+            match a.FileName with
+            | Some f -> String.Equals(Path.GetFullPath f, file, StringComparison.OrdinalIgnoreCase)
+            | None -> false)
+    match fromFile with
+    | []
+    | [ _ ] -> List.tryHead fromFile
+    | several ->
+        match System.Reflection.AssemblyName.GetAssemblyName(file).Name with
+        | null -> None
+        | own -> several |> List.tryFind (fun a -> a.SimpleName = own)
+
 let private dumpEntities (dllAbsolute: string) =
     // Build minimal FSharpProjectOptions by feeding a synthetic .fsx that
     // does `#r "<dll>"`. ParseAndCheckProject forces FCS to import the
@@ -5721,19 +5742,7 @@ let private dumpEntities (dllAbsolute: string) =
         checker.ParseAndCheckProject(opts, userOpName = "fcs-dump-entities")
         |> Async.RunSynchronously
 
-    // Match referenced assemblies by file name. FCS normalises paths
-    // internally but case-insensitive compare on the absolute path is the
-    // robust choice on all three host platforms we care about.
-    let target =
-        projResults.ProjectContext.GetReferencedAssemblies()
-        |> List.tryFind (fun a ->
-            match a.FileName with
-            | Some f ->
-                String.Equals(
-                    Path.GetFullPath f,
-                    Path.GetFullPath dllAbsolute,
-                    System.StringComparison.OrdinalIgnoreCase)
-            | None -> false)
+    let target = referencedAssemblyOf projResults.ProjectContext (Path.GetFullPath dllAbsolute)
 
     match target with
     | None ->
@@ -9925,6 +9934,9 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
         else
             [||]
 
+/// One case of a union, and whether another assembly can use it.
+type private AssemblyUnionCase = { Name: string; Public: bool }
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
 /// entity of a referenced assembly, at every accessibility.
 type private AssemblyEntityRow =
@@ -9935,7 +9947,12 @@ type private AssemblyEntityRow =
       Kind: string
       Access: string
       AutoOpen: bool
-      Extension: bool }
+      Extension: bool
+      /// The signature doesn't say what the type is.
+      Opaque: bool
+      /// A union's cases in declaration order, whoever may use them, and null
+      /// for anything else.
+      UnionCases: AssemblyUnionCase[] | null }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -10139,8 +10156,15 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext ->
+                let opaque = read "IsOpaque" (fun () -> e.IsOpaque)
+                let unionCases: (AssemblyUnionCase[] | null) option =
+                    read "UnionCases" (fun () ->
+                        if e.IsFSharpUnion then
+                            [| for c in e.UnionCases -> { Name = c.Name; Public = c.Accessibility.IsPublic } |]
+                        else
+                            null)
+                match ownNs, name, compiledName, kind, access, autoOpen, extension, opaque, unionCases with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext, Some hidden, Some cases ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10149,7 +10173,9 @@ let rec private collectAssemblyEntityRows
                           Kind = k
                           Access = a
                           AutoOpen = ao
-                          Extension = ext }
+                          Extension = ext
+                          Opaque = hidden
+                          UnionCases = cases }
                 | _ -> ()
                 match ownNs, name, read "IsFSharpAbbreviation" (fun () -> e.IsFSharpAbbreviation) with
                 | Some namespc, Some n, Some false ->
@@ -10364,13 +10390,7 @@ let private assemblyEntitiesOf (checkResults: FSharpCheckFileResults) (file: str
     let absolute = Path.GetFullPath file
     let fcs =
         try
-            let target =
-                checkResults.ProjectContext.GetReferencedAssemblies()
-                |> List.tryFind (fun a ->
-                    match a.FileName with
-                    | Some f -> String.Equals(Path.GetFullPath f, absolute, StringComparison.OrdinalIgnoreCase)
-                    | None -> false)
-            match target with
+            match referencedAssemblyOf checkResults.ProjectContext absolute with
             | None ->
                 {| Seen = false
                    Error = (null: string | null)
