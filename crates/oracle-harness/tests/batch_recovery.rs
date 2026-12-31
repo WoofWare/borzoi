@@ -261,14 +261,13 @@ fn finish_kills_a_child_that_outlives_its_grace() {
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
     let pid = child.request("a").trim().parse::<u32>().unwrap();
     let alive = || {
-        borzoi_spawn::status_serialised(
-            Command::new("kill")
-                .arg("-0")
-                .arg(pid.to_string())
-                .stderr(std::process::Stdio::null()),
-        )
-        .expect("kill runs")
-        .success()
+        let mut kill = Command::new("kill");
+        kill.arg("-0")
+            .arg(pid.to_string())
+            .stderr(std::process::Stdio::null());
+        borzoi_spawn::status_serialised(kill)
+            .expect("kill runs")
+            .success()
     };
     assert!(alive());
     let start = std::time::Instant::now();
