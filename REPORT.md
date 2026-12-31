@@ -2,36 +2,31 @@
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fourth review.** Branch `claude/glued-words-in-inactive-branches-2453`, one commit, `7c44bea96`, on `main` at `39acbb98b`.
+**Ready for its fifth review.** Branch `claude/glued-words-in-inactive-branches-2453`, one commit, `0bb706f02`, on `main` at `39acbb98b`.
 
-## Since the independent review
+## Since the fourth review
 
-**1. Errors in conditions.** We report a bad condition at any depth. The unit test that said F# doesn't is now `a_bad_condition_in_a_nested_branch_is_reported`.
+**1 and 2. After a misplaced `#else` or `#endif`,** we now look for a directive at each `#` on the rest of the line. It's the function that reads the start of a line, and what it finds is treated the same way, line mappings included. `#nowarn` and `#warnon` keep their own handler. It took one flag in place of the old position, and about 20 lines.
 
-I checked that this rejects no valid file: 29,995 random conditions in nested branches. F# accepts 11,623, and so do we. It rejects 18,372, and we now reject 17,958 of those. The other 414 have a form feed or a vertical tab in the condition, which we take for a space. `main` does that in active code too.
+**3. The list of directives** is only kept if you ask for it, with `FullTriviaDriver::with_conditional_directives`. The test does, and nothing else.
 
-**2. The end of the line is a step of its own.** The rule for `#else` and `#endif` takes the word, the spaces and a comment. We look at the rest of the line only if the directive belongs there. A line of 8,000 repeated words now takes under 0.15 s. `a_line_of_misplaced_directives_is_scanned_once` counts the bytes that we look at.
-
-**3. One FS1171 for each directive,** which follows from 2. For `#endif X` and a carriage return, F# also reports the carriage return itself as an unexpected character. We don't, as in all ordinary code.
-
-**4. The random test,** `we_read_random_runs_of_directives_as_fcs_does`: 10,000 draws of one to five lines from a fixed seed, with the missing `#endif`s added. It compares F#'s list of directives, the verdict, the tokens, and the errors in both directions up to F#'s first failure. It takes about 15 seconds. In half of the draws no line has a mistake, because F# would otherwise reject nearly all of them.
-
-The list also goes into the grid for inactive branches, so that one now sees an `#elif` that we miss. To get our side of the list, I added `FullTriviaDriver::conditional_directives`, which is public.
-
-**Each fix has a test that fails without it.** I undid them one at a time:
+**The random test's words** now include comments and line mappings. It also draws lines of two directives, with spaces, a comment, code, a string or a `#` between them. Before the fix, it failed. **Run once with ten times the draws, 100,000, it finds no difference from F#.** `BORZOI_DIRECTIVE_DRAWS` sets the number.
 
 | undone | what fails |
 |---|---|
-| nested conditions | the unit test and the random test |
-| one FS1171 | `extra_text_before_a_lone_carriage_return_is_one_error` and the random test |
-| the end of the line | `a_line_of_misplaced_directives_is_scanned_once` |
-| (missing an `#elif` with a tab) | the random test and the inactive-branch grid |
+| looking further along the line | the random test |
+| line mappings there | the random test |
+| the list only on request | `directives_are_listed_only_on_request` |
+
+One thing in the test is looser: once F#'s parser has failed, it no longer says that an `#if` is open, so the test doesn't compare that error then.
+
+**Please hold the review of `mid-line-directives`.** It already had 1 and 2, as it looks at every `#` in active code. But the two change the same lines, so I've put it on top of this commit. The new version goes up when its tests have run, within about an hour.
 
 ## The figures
 
-197,640 files, the same as before:
+197,640 files, the same as before. These are unchanged since round 4:
 
-| F# | `main` | now | last time | this time |
+| F# | `main` | now | round 3 | rounds 4 and 5 |
 |---|---|---|---|---|
 | accepts | accepts | **rejects** | 0 | **0** |
 | accepts | rejects | accepts | 1,985 | 1,985 |
@@ -40,15 +35,11 @@ The list also goes into the grid for inactive branches, so that one now sees an 
 
 All 37 have a carriage return without a line feed: in ordinary code, or after a `#nowarn` or `#warnon` (#2106).
 
-**Declarations,** 122,550 files, nearly all broken: 5,815 get one back and 369 lose one, as last time. 334 of the losses have a carriage return, and 35 have ` #elseX` or ` #endifX` in active code. `directive_run_grid` stays at 1,927 lines.
+**Declarations,** 122,550 files, nearly all broken: 5,815 get one back and 369 lose one. That's from round 4, and I didn't run it again. 334 of the losses have a carriage return, and 35 have ` #elseX` or ` #endifX` in active code. `directive_run_grid` stays at 1,927 lines.
 
 ## The subagent
 
-It had the code and the issue, and compared 368,858 files with F#. It found no valid file newly rejected, no wrong FS1171, no error out of order and no panic. Its other results:
-
-- **Three comments weren't true,** and I corrected them. One matters: the unit tests' reference walks don't check that directives are read right, as they use the driver's own state. Only the comparisons with F# do.
-- `#endif # 3`: F# applies the line mapping, and we report an error at the second `#`. F# rejects the file too.
-- 766 invalid files are newly accepted. In nearly all, a carriage return from its generator is what F# rejects, and `main` accepts smaller files with the same errors.
+It saw the version of round 4, and compared 368,858 files with F#. It found no valid file newly rejected, no wrong FS1171, no error out of order and no panic. It had also seen that `#endif # 3` loses its line mapping. I listed that instead of fixing it, and your second finding is the same thing. This round's change had no subagent of its own: the 100,000 random draws are the check on it.
 
 ## Where it's still weak
 
@@ -66,16 +57,13 @@ On the pushed commit:
 | check | result |
 |---|---|
 | `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
-| `borzoi-cst`: unit tests | 1,378 pass |
+| `borzoi-cst`: unit tests | 1,379 pass |
 | `borzoi-cst`: all other tests, with `directive_run_grid` | 4,352 pass |
 | the directive property tests, 200,000 cases each | pass |
-| `borzoi` (the server) | 2,094 pass |
-| the generator, the printer and the oracle harness | 376 pass |
 
 The change moves one manifest, `directive_run_grid`, and an ordinary test holds it.
 
 ## Left to CI
 
-- **The corpus sweeps.** `borzoi-cst`'s passed on the version before this one, but not on this commit. My runs were cut off twice: by a two-hour limit, and by a machine short of memory. In the second, one sweep failed because F# took over 120 seconds on its largest file. The sweeps that had finished before those cuts passed.
-- `borzoi-sema`'s tests, the sweeps of `sema` and `lsp`, and the project gate.
-- macOS.
+- The corpus sweeps, and the tests of the other crates. The server, the generator and the printer passed with round 4's version.
+- The project gate, and macOS.
