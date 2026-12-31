@@ -32,6 +32,7 @@ use borzoi_sema::{
 use crate::assembly_cache::{
     AssemblyCache, ComputedFrom, DoubtedDlls, EntryUse, Served, SettledStamp,
 };
+use crate::assembly_references::ReferenceItems;
 use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
@@ -1094,6 +1095,7 @@ impl SemanticState {
         let graph =
             workspace.project_graph_with_producer_tfms(project, &recovered_ref_tfms, observer);
         let ref_targets = graph_ref_targets(&graph, project, observer.observer());
+        let reference_items = workspace.assembly_references(project, observer);
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
@@ -1107,10 +1109,41 @@ impl SemanticState {
                 workspace.env(),
             ),
             &ref_targets,
+            &reference_items,
             &recovered_ref_tfms,
             restore_env,
             observer.observer(),
         )
+    }
+
+    /// [`Self::reference_dlls_for_project`], and why each reference that could
+    /// not be read wasn't. With no reason given, the list is the build's.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reference_dlls_and_doubts_for_project(
+        &mut self,
+        project: &Path,
+        dotnet_root: Option<&Path>,
+        target_framework: &ServedTfm,
+        workspace: &Workspace,
+    ) -> (Vec<PathBuf>, Vec<String>) {
+        let observer = workspace.reads_begin();
+        let set = self.reference_set_for_project(
+            project,
+            dotnet_root,
+            target_framework,
+            workspace,
+            &observer,
+        );
+        let doubts = set
+            .unread()
+            .map(|(_, why)| why.to_owned())
+            .chain(
+                set.no_build_found()
+                    .map(|p| format!("not built: {}", p.display())),
+            )
+            .chain(set.declined.map(|why| format!("{why:?}")))
+            .collect();
+        (set.dlls, doubts)
     }
 
     /// Find the project's reference DLLs and record what we read to select them.
@@ -3394,7 +3427,8 @@ struct ReportedShortfall {
 /// ([`crate::handlers::definition_availability`]). An unread entry names a
 /// project reference that could not be read, or a project, the entry itself
 /// among them, whose own reference list, or what one of its references
-/// contributes, is in doubt ([`graph_doubt_edges`]); each says why.
+/// contributes, is in doubt ([`graph_doubt_edges`]), or the entry for its
+/// `<Reference>` items ([`crate::assembly_references`]); each says why.
 fn report_reference_shortfall(
     (project, dotnet_root, target_framework): &(ProjectId, Option<PathBuf>, ServedTfm),
     refs: &ReferenceSet,
@@ -3981,6 +4015,7 @@ fn resolve_reference_dlls(
     target_framework: &ServedTfm,
     sidecar: CsharpReferences<'_>,
     ref_targets: &GraphRefTargets,
+    reference_items: &ReferenceItems,
     recovered_ref_tfms: &BTreeMap<PathBuf, String>,
     restore_env: Option<&SdkDiscoveryEnv>,
     observer: &Observer,
@@ -4159,18 +4194,37 @@ fn resolve_reference_dlls(
             "including C# project-reference metadata DLLs in the assembly env"
         );
     }
-    let dlls: Vec<PathBuf> = resolved
+    let libraries: Vec<PathBuf> = resolved
         .package_dlls
         .into_iter()
         .chain(resolved.framework_dlls)
+        .collect();
+    // The entry's own `<Reference>` items. Those of a project it references
+    // stay with that project: MSBuild hands the compiler what an entry
+    // references, and not what its references do.
+    let (own_dlls, own_doubt) = match reference_items.added(&libraries, observer) {
+        Ok(dlls) => (dlls, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    let doubts = usize::from(own_doubt.is_some());
+    let dlls: Vec<PathBuf> = libraries
+        .into_iter()
         .chain(ref_dlls)
         .chain(csharp_ref_dlls)
+        .chain(own_dlls)
         .collect();
 
     let edges: Vec<ReferenceEdge> = fsharp_edges
         .into_iter()
         .chain(csharp_edges)
         .chain(graph_doubt_edges(ref_targets))
+        .chain(own_doubt.map(|why| ReferenceEdge {
+            project: project.to_path_buf(),
+            outcome: ReferenceOutcome::Unread {
+                why,
+                transient: false,
+            },
+        }))
         .collect();
     // Conservation: every edge the graph walk *retained* is accounted for, so a
     // reference that contributed nothing is recorded as missing rather than
@@ -4189,7 +4243,8 @@ fn resolve_reference_dlls(
         ref_targets.fsharp.len()
             + ref_targets.csharp.len()
             + ref_targets.suppressed.len()
-            + ref_targets.incomplete.len(),
+            + ref_targets.incomplete.len()
+            + doubts,
         "every retained project-reference edge, and every node whose edges were \
          suppressed or may contribute less than the build references, must yield \
          exactly one outcome"
@@ -9294,6 +9349,7 @@ mod tests {
                 tfm,
                 CsharpReferences::Disabled,
                 &GraphRefTargets::default(),
+                &ReferenceItems::none(),
                 &BTreeMap::new(),
                 None,
                 &Unobserved::Harness.msbuild_observer(),
@@ -9449,6 +9505,7 @@ mod tests {
             &ServedTfm::NoneDeclared,
             CsharpReferences::Disabled,
             &GraphRefTargets::default(),
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             Some(&restore_env),
             &Unobserved::Harness.msbuild_observer(),
@@ -9479,6 +9536,7 @@ mod tests {
                 env: &sidecar_env,
             },
             &targets,
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             None,
             &Unobserved::Harness.msbuild_observer(),
@@ -9495,6 +9553,7 @@ mod tests {
             &ServedTfm::NoneDeclared,
             CsharpReferences::Disabled,
             &targets,
+            &ReferenceItems::none(),
             &BTreeMap::new(),
             None,
             &Unobserved::Harness.msbuild_observer(),

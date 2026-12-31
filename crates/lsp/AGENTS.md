@@ -123,6 +123,18 @@ rest of the LSP already assumes its own compiler: an SDK-performed import a
 project property steers (`NuGetBuildTasksPackTargets`), and response files
 (`Directory.Build.rsp`); the boundary is stated in `sdk_language.rs`'s module
 docs, so a review finding of that kind is known and out of scope.
+A project with a `<Reference>` item of its own is one whose references we don't
+know, so its env is incomplete (`crates/lsp/src/assembly_references.rs`). That
+is on purpose: what a build makes of such an item depends on the whole project,
+down to where its project references put their output and which names its other
+references open. Two packages' items are resolved, those of `NETStandard.Library`
+and of NUnit's adapter, while nothing outside the SDK defines a property or an
+item that a build makes the compiler's references from.
+`reference_items_msbuild_diff` reads those names from the SDK's own files. Known
+gaps: `-r:` in `OtherFlags`; the properties that those are computed from, such
+as `AssemblySearchPath_UseHintPathFromItem`, with NUnit's runner on; a task
+output that writes a property whose name is worked out during the build; and the
+package build files of an unrestored project (#1029).
 A referenced F# library is left out of its consumer's env once a saved
 source has changed since its build (`crates/lsp/src/built_from.rs`). What
 that promises: in any generation that begins after the library's files
