@@ -1,9 +1,9 @@
 # #2197, restarted: no answer for a renamed property or literal
 
-Branch `claude/renamed-members-get-no-answer-2197`, one commit on `9c524b0`: `c79b60a29d6b58025a3d8d84e7bb38db5fa162aa`.
+Branch `claude/renamed-members-get-no-answer-2197`, one commit on `ee4d067`: `c2b1b094b002ace2872d8dd9e65c182acf218989`.
 
 This restarts `claude/renamed-members-2197` (parked as `claude/parked-renamed-members-2197`),
-which took five Codex rounds. This one has had none.
+which took five Codex rounds. This one has had one.
 
 ## What it claims
 
@@ -17,6 +17,23 @@ which took five Codex rounds. This one has had none.
 signature file hides, **or lists without its `[<CompiledName>]`**, can still lend its type or
 `[<Obsolete>]` to a visible one of its compiled name. The second half is new, and `main` has it
 too. Please put it into the issue that you filed.
+
+## The findings of round 1
+
+3. **The grid's qualifiers,** first, as you asked. Every part of a path is compared with F# now,
+   and a name where F# has none counts as wrong. That covers `N1.T1`, `T1<int>`, the types in
+   annotations, and what an `open` names. **No wrong qualifier turned up.** borzoi never answers
+   for `N1.T1.O` when two opened namespaces have a module `N1`, so I added uses by the whole
+   path (`New.N1.T1.O`), where it does.
+1. **Answers lost for nothing.** An attribute that gives a property its own name doesn't count,
+   and neither does an extension property. The grid has a property `V` compiled to `V`, and a `W`
+   whose name an extension property compiles to. Both must be answered.
+2. **Speed.** The environment builds the set of renamed names once. `may_have_renamed` asks it
+   first, so a name that nothing renames costs one lookup, and a base that can't be followed
+   costs no more. `a_renamed_name_is_found_without_reading_every_type` pins the types read at
+   the type and its base types, beside 1,000 others.
+
+Undoing each of these fails a test.
 
 ## How
 
@@ -75,10 +92,10 @@ reference assembly:
 
 | | uses | wrong here, DLL and reference | wrong on `main` |
 |---|---|---|---|
-| properties | 19,176 | 0 and 0 | 4,024 and 4,112 of 17,898 |
+| properties | 21,358 | 0 and 0 | 4,024 and 4,112 of 17,898 |
 | literals | 990 | 0 and 0 | 134 and 134 |
 
-I measured `main` before I added the types in modules.
+I measured `main` before I added the types in modules and what round 1 asked for.
 
 Undoing each of the fifteen parts fails a test. That includes the detection as a whole, each of
 its conditions, the signature's names, the F# name of a literal, the path, base types known and
@@ -100,9 +117,7 @@ What moved in the tests is the two that the verdict named:
 Costs that no package shows:
 
 - A property that isn't renamed gets no answer if another one of the same library, even a
-  private or an extension property or an event, has its name as a compiled name. The last
-  two can't in fact share one. I left the rule without those exceptions, since each is one
-  more thing to be wrong about.
+  private one or an event, has its name as a compiled name. An event can't in fact share one.
 - `static member val P` with a `[<CompiledName>]` had a right answer on `main`.
 - `T2.Prop`, where an older *module* `T2` has `Prop` and a newer type `T2` renames its own.
 
@@ -112,8 +127,8 @@ All on this commit:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
-- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- The grid, `borzoi-sema`'s 377 library tests, and its 276 others with "member" in their
+- `borzoi-assembly`: all pass (596 library, 501 others, 7 doctests).
+- The grid, `borzoi-sema`'s 378 library tests, and its 276 others with "member" in their
   names: pass.
 - The dump of 191 DLLs: as described above.
 - **Not finished:** the rest of the `borzoi-sema` suite and the project gate's first step. They
@@ -122,7 +137,12 @@ All on this commit:
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
   `sema` and `lsp` sweeps, and the gate's other steps.
 
-The undo checks and `main`'s counts are from before the last rebase.
+The earlier undo checks and `main`'s counts are from before the last rebases.
+
+## For whoever merges
+
+It conflicts with part 1 of #108 in lists that both add a line to, and where both build test data.
+Whichever lands second, I'll rebase it.
 
 ## Not checked
 
