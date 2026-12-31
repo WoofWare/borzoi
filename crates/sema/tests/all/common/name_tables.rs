@@ -104,6 +104,9 @@ pub struct Lookup {
 pub struct FileTables {
     pub uses: FileUses,
     pub lookups: Vec<Lookup>,
+    /// The line of each error in the file, for a program that means to have
+    /// some. Errors in no file are in [`FileUses::errors`] alone.
+    pub error_lines: Vec<u32>,
 }
 
 /// Which of the tables to print. All of them at every lookup is a great deal.
@@ -161,9 +164,23 @@ fn pool() -> &'static BatchPool {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawAnswer {
+    files: Vec<RawFile>,
     lookups: Vec<RawLookup>,
     names: Vec<String>,
     entries: Vec<RawEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawFile {
+    diagnostics: Vec<RawDiagnostic>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawDiagnostic {
+    severity: String,
+    range: FcsRange,
 }
 
 #[derive(Deserialize)]
@@ -230,9 +247,16 @@ fn decode(answer: &str, sources: &[(PathBuf, String)]) -> Vec<FileTables> {
     };
     let mut files: Vec<FileTables> = parse_fcs_uses_project(answer, sources)
         .into_iter()
-        .map(|uses| FileTables {
+        .zip(&raw.files)
+        .map(|(uses, file)| FileTables {
             uses,
             lookups: Vec::new(),
+            error_lines: file
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == "Error")
+                .map(|d| d.range.start.line)
+                .collect(),
         })
         .collect();
     for lookup in &raw.lookups {
