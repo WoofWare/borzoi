@@ -1,0 +1,118 @@
+diff --git a/crates/cst/src/parser/classify.rs b/crates/cst/src/parser/classify.rs
+index 688e6e77b..392b384b9 100644
+--- a/crates/cst/src/parser/classify.rs
++++ b/crates/cst/src/parser/classify.rs
+@@ -947,6 +947,39 @@ pub(super) fn ident_text_leads_uppercase(text: &str) -> bool {
+         .is_some_and(|&(first, _)| first <= unit)
+ }
+ 
++/// `PrettyNaming.IsValidPrefixOperatorUse` (`PrettyNaming.fs:624`): the
++/// operator spellings valid before an operand. FCS reports FS1208 at a prefix
++/// application of any other.
++pub(super) fn is_valid_prefix_operator_use(text: &str) -> bool {
++    matches!(
++        text,
++        "?+" | "?-" | "+" | "-" | "+." | "-." | "%" | "%%" | "&" | "&&"
++    ) || text.starts_with('!')
++        || is_tilde_only(text)
++}
++
++/// `PrettyNaming.IsValidPrefixOperatorDefinitionName` (`PrettyNaming.fs:641`):
++/// the `PREFIX_OP` spellings valid as a parenthesised operator name. FCS's
++/// `operatorName: PREFIX_OP` reports FS1208 at any other.
++pub(super) fn is_valid_prefix_operator_definition_name(text: &str) -> bool {
++    match text.as_bytes().first() {
++        Some(b'~') => {
++            is_tilde_only(text)
++                || matches!(
++                    text,
++                    "~?+" | "~?-" | "~+" | "~-" | "~+." | "~-." | "~%" | "~%%" | "~&" | "~&&"
++                )
++        }
++        Some(b'!') => text != "!=",
++        _ => false,
++    }
++}
++
++/// `PrettyNaming.isTildeOnlyString`, on a non-empty text.
++fn is_tilde_only(text: &str) -> bool {
++    !text.is_empty() && text.bytes().all(|b| b == b'~')
++}
++
+ /// `true` if `text` is a `PREFIX_OP` per `lex.fsl:986`
+ /// (`ignored_op_char* '!' op_char*` or `ignored_op_char* '~' op_char*`).
+ /// The `[.$?]*` leading run is *ignored* for classification (same as
+diff --git a/crates/cst/src/parser/expr_atom.rs b/crates/cst/src/parser/expr_atom.rs
+index 4d8d751fc..822a1db98 100644
+--- a/crates/cst/src/parser/expr_atom.rs
++++ b/crates/cst/src/parser/expr_atom.rs
+@@ -4574,6 +4574,16 @@ impl<'src> Parser<'src> {
+                 }
+             }
+         } else {
++            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
++                && is_prefix_op_text(text)
++                && !is_valid_prefix_operator_definition_name(text)
++            {
++                let span = span.clone();
++                self.push_in_place_recovery_error(ParseError {
++                    message: "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.".to_string(),
++                    span,
++                });
++            }
+             self.bump_into(SyntaxKind::IDENT_TOK);
+         }
+         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);
+diff --git a/crates/cst/src/parser/expr_op.rs b/crates/cst/src/parser/expr_op.rs
+index 2053b90e6..50e2af435 100644
+--- a/crates/cst/src/parser/expr_op.rs
++++ b/crates/cst/src/parser/expr_op.rs
+@@ -1578,8 +1578,17 @@ impl<'src> Parser<'src> {
+     /// Returns the operand's [`EndsInAdjacentApp`] flag, which FCS's
+     /// production passes on (`!f(x)` ends in an adjacent application).
+     pub(super) fn parse_prefix_op_app(&mut self) -> EndsInAdjacentApp {
++        let invalid = match self.peek() {
++            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) => {
++                !is_valid_prefix_operator_use(text)
++            }
++            _ => unreachable!("parse_prefix_op_app called off a PREFIX_OP"),
++        };
+         let cp = self.builder.checkpoint();
+         self.emit_prefix_op_as_long_ident();
++        let crosses_closer = self.at_swallowed_seq_closer();
++        let start = self.peek().map(|(_, span)| span.start);
++        let before = self.errors.len() - self.in_place_recoveries;
+         let ends = if self.peek_starts_atomic_expr() {
+             self.parse_atomic_expr_flagged()
+         } else {
+@@ -1588,6 +1597,17 @@ impl<'src> Parser<'src> {
+         };
+         self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
+         self.builder.finish_node();
++        if invalid
++            && !crosses_closer
++            && self.errors.len() - self.in_place_recoveries == before
++            && let Some(start) = start
++        {
++            let span = start..self.raw_consumed_end.max(start);
++            self.push_in_place_recovery_error(ParseError {
++                message: "Invalid prefix operator".to_string(),
++                span,
++            });
++        }
+         ends
+     }
+ }
+diff --git a/crates/cst/src/parser/mod.rs b/crates/cst/src/parser/mod.rs
+index 1ccf84f34..4a97ae5d2 100644
+--- a/crates/cst/src/parser/mod.rs
++++ b/crates/cst/src/parser/mod.rs
+@@ -147,7 +147,7 @@ mod warn_directives;
+ use crate::syntax::Checkpoint;
+ use classify::{
+     byte_interp_lit_kind, classify_op_text, ident_text_leads_uppercase, ident_token_text,
+-    int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text,
++    int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text, is_valid_prefix_operator_definition_name, is_valid_prefix_operator_use,
+     raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
+     raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
+     raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,
