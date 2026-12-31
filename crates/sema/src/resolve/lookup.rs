@@ -10,6 +10,7 @@ use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
     EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    StaticLookup,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -3299,6 +3300,49 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether F# may take the path `written` into a referenced assembly's
+    /// module instead of the project's (#2476). F# tries the modules of the
+    /// head's name in the order that they came into scope, newest first, and
+    /// takes the first that has the next name. We don't work out that order:
+    /// any library's module counts that an `open` or the enclosing namespace
+    /// brings in, wherever the project's stands. One that is in scope from the
+    /// start of the file, at the root or in FSharp.Core, is older than all of
+    /// the project's.
+    fn a_library_module_may_have(&self, written: &[String]) -> bool {
+        self.scope
+            .assembly_open_prefixes
+            .iter()
+            .map(|open| open.path.as_slice())
+            .chain([self.enclosing_namespace()])
+            .filter(|namespace| !namespace.is_empty())
+            .any(|namespace| self.library_module_under_may_have(namespace, written))
+    }
+
+    /// Whether opening `namespace` brings in a referenced assembly's module
+    /// that may have the path `written`: one directly in it, or in an
+    /// `[<AutoOpen>]` module that it folds.
+    fn library_module_under_may_have(&self, namespace: &[String], written: &[String]) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        std::iter::once(namespace)
+            .chain(
+                self.assemblies
+                    .auto_open_module_paths_in_namespace(namespace)
+                    .iter()
+                    .map(Vec::as_slice),
+            )
+            .any(|container| {
+                let mut path = container.to_vec();
+                path.push(head.clone());
+                self.opened_assembly_modules(&path)
+                    .into_iter()
+                    .any(|module| {
+                        self.assemblies.static_lookup(module, next) != StaticLookup::Absent
+                    })
+            })
+    }
+
     /// Every declaration of a member at `path` (container + name) the walk
     /// knows of: earlier files' ([`ProjectItems::member_decl_files`](super::model::ProjectItems::member_decl_files))
     /// and this file's so far ([`Indexes::member_decl_counts`](crate::resolve::indexes::Indexes::member_decl_counts)), accessible or
@@ -4146,6 +4190,15 @@ impl<'a> Resolver<'a> {
                     let whole =
                         TextRange::new(first.fcs_range().start(), value_seg.fcs_range().end());
                     match found {
+                        QualifiedMember::Bound(_)
+                            if !rooted && self.a_library_module_may_have(&written_path) =>
+                        {
+                            self.defer_with_cause(
+                                whole,
+                                segments,
+                                DeclineSite::pre_walk(DeclineCause::LibraryModuleInScope),
+                            );
+                        }
                         QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
                         _ => self.defer_with_cause(
                             whole,

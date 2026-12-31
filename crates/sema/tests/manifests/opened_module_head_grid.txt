@@ -13,13 +13,13 @@ HAaBm	fcs=M ours=deferred:project_path_shadow@root
 HAaBmL	fcs=M ours=deferred:no-claim
 HAaBt	fcs=T ours=deferred:project_path_shadow@root
 HAaBtL	fcs=T ours=deferred:no-claim
-HAalAb	fcs=T ours=T
+HAalAb	fcs=T ours=deferred:library_module_in_scope@pre_walk
 HAalAbL	fcs=T ours=deferred:no-claim
 HAalAm	fcs=M ours=deferred:project_path_shadow@root
 HAalAmL	fcs=M ours=deferred:no-claim
 HAalAt	fcs=T ours=T
 HAalAtL	fcs=T ours=deferred:no-claim
-HAalBb	fcs=M ours=T wrong (alias-then-open)
+HAalBb	fcs=M ours=deferred:library_module_in_scope@pre_walk
 HAalBbL	fcs=M ours=deferred:no-claim
 HAalBm	fcs=M ours=deferred:project_path_shadow@root
 HAalBmL	fcs=M ours=deferred:no-claim
@@ -189,13 +189,13 @@ HEaBm	fcs=M ours=deferred:project_path_shadow@root
 HEaBmL	fcs=M ours=deferred:no-claim
 HEaBt	fcs=T ours=deferred:project_path_shadow@root
 HEaBtL	fcs=T ours=deferred:no-claim
-HEalAb	fcs=T ours=T
+HEalAb	fcs=T ours=deferred:library_module_in_scope@pre_walk
 HEalAbL	fcs=T ours=deferred:no-claim
 HEalAm	fcs=M ours=deferred:project_path_shadow@root
 HEalAmL	fcs=M ours=deferred:no-claim
 HEalAt	fcs=T ours=T
 HEalAtL	fcs=T ours=deferred:no-claim
-HEalBb	fcs=T ours=T
+HEalBb	fcs=T ours=deferred:library_module_in_scope@pre_walk
 HEalBbL	fcs=T ours=deferred:no-claim
 HEalBm	fcs=M ours=deferred:project_path_shadow@root
 HEalBmL	fcs=M ours=deferred:no-claim
@@ -405,13 +405,13 @@ HNaBm	fcs=M ours=deferred:project_path_shadow@root
 HNaBmL	fcs=M ours=deferred:no-claim
 HNaBt	fcs=T ours=deferred:project_path_shadow@root
 HNaBtL	fcs=T ours=deferred:no-claim
-HNalAb	fcs=T ours=T
+HNalAb	fcs=T ours=deferred:library_module_in_scope@pre_walk
 HNalAbL	fcs=T ours=deferred:no-claim
 HNalAm	fcs=M ours=deferred:project_path_shadow@root
 HNalAmL	fcs=M ours=deferred:no-claim
 HNalAt	fcs=T ours=T
 HNalAtL	fcs=T ours=deferred:no-claim
-HNalBb	fcs=M ours=T wrong (alias-then-open)
+HNalBb	fcs=M ours=deferred:library_module_in_scope@pre_walk
 HNalBbL	fcs=M ours=deferred:no-claim
 HNalBm	fcs=M ours=deferred:project_path_shadow@root
 HNalBmL	fcs=M ours=deferred:no-claim
@@ -543,7 +543,7 @@ HOaBmXPt	fcs=M+err ours=deferred:project_type_shadow@pre_walk
 HOaBt	fcs=T ours=deferred:project_path_shadow@root
 HOaBtL	fcs=T ours=deferred:no-claim
 HOaBtPt	fcs=err ours=deferred:project_type_shadow@pre_walk
-HOalAb	fcs=T ours=T
+HOalAb	fcs=T ours=deferred:library_module_in_scope@pre_walk
 HOalAbAbPt	fcs=err ours=-
 HOalAbApPt	fcs=err ours=-
 HOalAbCPt	fcs=err ours=-
@@ -582,7 +582,7 @@ HOalAmXPt	fcs=M+err ours=-
 HOalAt	fcs=T ours=T
 HOalAtL	fcs=T ours=deferred:no-claim
 HOalAtPt	fcs=err ours=-
-HOalBb	fcs=M ours=T wrong (alias-then-open)
+HOalBb	fcs=M ours=deferred:library_module_in_scope@pre_walk
 HOalBbAbPt	fcs=err ours=-
 HOalBbApPt	fcs=M+err ours=-
 HOalBbCPt	fcs=err ours=-

@@ -2324,8 +2324,9 @@ fn dotted_module_private_header_exports_to_its_namespace() {
 /// The assembly half (probes mp8/mp9/mp11, all diagnostics-clean): from
 /// outside the namespace the inaccessible private module never shadows the
 /// merged assembly — a name it exports (`shown`) and one it doesn't (`bar`)
-/// both bind the RefLib member cleanly. From inside, the accessible project
-/// export wins over the assembly. Top-level dotted header — the shape whose
+/// both bind the RefLib member cleanly. From inside, FCS takes the accessible
+/// project export over the assembly. We decline there: a library's module of
+/// the name is in scope, and we don't order the two (#2476). Top-level dotted header — the shape whose
 /// assembly fall-through sema models (see the sibling namespace-direct pin
 /// below).
 #[test]
@@ -2347,12 +2348,17 @@ fn module_private_drops_to_the_colliding_assembly_member() {
     ];
     let env = reflib_env();
     let proj = resolve_project_files(&project(&files), &env);
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_def_ident(
-        &proj,
+        &alone,
         &files,
-        res_at(&proj, &files, 2, "Shared.shown"),
+        res_at(&alone, &files, 2, "Shared.shown"),
         0,
         "shown",
+        "inside reading of the private module without the assembly",
+    );
+    assert_uncommitted(
+        res_at(&proj, &files, 2, "Shared.shown"),
         "inside reading of the private module past the assembly collision",
     );
     for path in ["ProbeNs.Shared.shown", "ProbeNs.Shared.bar"] {
@@ -2368,7 +2374,8 @@ fn module_private_drops_to_the_colliding_assembly_member() {
 /// ([`nested_module_paths`]'s proper-prefix defer-shadow — sema does not
 /// model nested-module members, a pre-existing class independent of this
 /// slice). Deferral is sound; a *project* commit would be wrong, which is
-/// what this pins. The accessible inside reading commits either way.
+/// what this pins. The inside reading declines beside the assembly's module,
+/// as above, and commits without it.
 #[test]
 fn namespace_direct_module_private_collision_defers_but_never_commits() {
     let files = [
@@ -2390,12 +2397,17 @@ fn namespace_direct_module_private_collision_defers_but_never_commits() {
         ),
     ];
     let proj = resolve_project_files(&project(&files), &reflib_env());
+    let alone = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_def_ident(
-        &proj,
+        &alone,
         &files,
-        res_at(&proj, &files, 2, "Shared.shown"),
+        res_at(&alone, &files, 2, "Shared.shown"),
         0,
         "shown",
+        "inside reading of the namespace-direct private module without the assembly",
+    );
+    assert_uncommitted(
+        res_at(&proj, &files, 2, "Shared.shown"),
         "inside reading of the namespace-direct private module",
     );
     for needle in ["ProbeNs.Shared.shown", "ProbeNs.Shared.bar"] {
@@ -2735,7 +2747,8 @@ fn sig_accessibility_agrees_with_fcs() {
             fcs_must_not_declare: vec![],
         },
         // The assembly collision (probed, diagnostics-clean): the sibling
-        // binds the `.fsi` past the collision; the outside readings bind
+        // binds the `.fsi` past the collision, where we decline (#2476), so
+        // the count is 0; the outside readings bind
         // RefLib (`shown` and the never-mentioned `bar` alike) — assembly
         // commits, which the count ignores and the wrong-commit checks
         // guard.
@@ -2754,7 +2767,7 @@ fn sig_accessibility_agrees_with_fcs() {
                 ),
             ],
             refs: vec![ensure_reflib_built()],
-            expected_cross_file: 1,
+            expected_cross_file: 0,
             fcs_must_not_declare: vec![],
         },
         // The open-fold half (probed op1, diagnostics-clean): after an
