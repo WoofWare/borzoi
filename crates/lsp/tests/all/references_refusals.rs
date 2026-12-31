@@ -328,6 +328,20 @@ enum ReferencesClass {
     RefusedOtherwise,
 }
 
+/// The name a manifest line gives [`UsesUnknown::UnresolvedSpelling`], whose
+/// message names a place, and whether `message` is one.
+fn unresolved_spelling(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::UnresolvedSpelling {
+        document: "F".to_string(),
+        line: 98765,
+    }
+    .refusal();
+    let (before, after) = any
+        .split_once("F:98765")
+        .expect("the message names the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("unresolved spelling")
+}
+
 /// The handler's own reasons, beside hover's, by the name a manifest line
 /// gives them.
 fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
@@ -371,9 +385,9 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
-                                ReferencesClass::Refused(name)
-                            })
+                            .map(|(name, _)| ReferencesClass::Refused(name))
+                            .or_else(|| unresolved_spelling(&message).map(ReferencesClass::Refused))
+                            .unwrap_or(ReferencesClass::RefusedOtherwise)
                     }
                 }
             }
