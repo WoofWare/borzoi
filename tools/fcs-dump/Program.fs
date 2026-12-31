@@ -6199,7 +6199,35 @@ let private symbolIdentity (u: FSharpSymbolUse) =
 /// simple name and the symbol's full name (`null` when FCS cannot produce
 /// them). The latter two let the consumer match an assembly resolution without
 /// a usable in-file declaration range.
-let private projectSymbolUse (u: FSharpSymbolUse) =
+/// A numbering of the symbols one request's answer names, by F#'s own
+/// equality (`IsEffectivelySameAs`, by which `GetUsesOfSymbol` filters), kept
+/// in buckets by `GetEffectivelySameAsHash`. Each request makes its own, so it
+/// numbers from 1 and its numbers depend on nothing a resident child answered
+/// before. The result gives the numbers of the symbols `s` is equal to, giving
+/// it a new one if it equals none. Usually there is one. F#'s equality isn't
+/// transitive (a constructor group equals both its type and the constructor's
+/// own value, which don't equal each other), so a symbol can equal two
+/// numbered ones, and then it has both numbers.
+let private newSymbolNumbering () : FSharpSymbol -> int list =
+    let buckets = System.Collections.Generic.Dictionary<int, ResizeArray<FSharpSymbol * int>>()
+    let mutable last = 0
+    fun (s: FSharpSymbol) ->
+        let h = s.GetEffectivelySameAsHash()
+        let bucket =
+            match buckets.TryGetValue h with
+            | true, b -> b
+            | false, _ ->
+                let b = ResizeArray()
+                buckets.[h] <- b
+                b
+        match bucket |> Seq.filter (fun (o, _) -> o.IsEffectivelySameAs s) |> List.ofSeq with
+        | [] ->
+            last <- last + 1
+            bucket.Add(s, last)
+            [ last ]
+        | equal -> equal |> List.map snd
+
+let private projectSymbolUse (numbering: FSharpSymbol -> int list) (u: FSharpSymbolUse) =
     let declRange : objnull =
         match u.Symbol.DeclarationLocation with
         | Some r -> box r
@@ -6267,6 +6295,7 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
        Range = u.Range
        IsFromDefinition = u.IsFromDefinition
        DeclRange = declRange
+       SymbolNumbers = numbering u.Symbol
        Assembly = identity.Assembly
        FullName = identity.FullName
        SymbolKind = identity.SymbolKind
@@ -6434,7 +6463,7 @@ let private dumpUses (absolute: string) =
 
     let uses =
         checkResults.GetAllUsesOfAllSymbolsInFile()
-        |> Seq.map projectSymbolUse
+        |> Seq.map (projectSymbolUse (newSymbolNumbering ()))
         |> Seq.toArray
 
     let payload = {| Uses = uses |}
@@ -7697,7 +7726,7 @@ let private usesProjectFiles
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-uses-project" (projectSymbolUse (newSymbolNumbering ())) paths inputsMayChange
 
 let private dumpUsesProject () =
     let paths =
@@ -8356,7 +8385,7 @@ let private respondGraphCheck (checker: FSharpChecker) (root: JsonElement) =
     // The records come from the whole-project check ([`projectCheckRecords`]),
     // the check FCS's compile agrees with; `Diagnostics` is every diagnostic
     // of that check, those in no file included.
-    let records = projectCheckRecords projectSymbolUse checkedResults graph.Check.Sources
+    let records = projectCheckRecords (projectSymbolUse (newSymbolNumbering ())) checkedResults graph.Check.Sources
     {| Files = records.Files
        Diagnostics = checkedResults.Diagnostics |> Array.map projectDiagnostic
        Referenced = referenced |}
@@ -9498,8 +9527,8 @@ let private signatureOf (v: FSharpMemberOrFunctionOrValue) : string =
                 v.LogicalName
 
 /// A `Uses` record of `checkCurrencies`.
-let private currencyUse (u: FSharpSymbolUse) =
-    let p = projectSymbolUse u
+let private currencyUse (numbering: FSharpSymbol -> int list) (u: FSharpSymbolUse) =
+    let p = projectSymbolUse numbering u
     // The logical name of a value FCS made that holds a position.
     let positioned : string option =
         match p.LogicalName with
@@ -9899,6 +9928,7 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
               Calls = ResizeArray()
               Documentation = ResizeArray() }
         let uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.toArray
+        let currencyUse = currencyUse (newSymbolNumbering ())
         List.iter (addDeclarationCurrencies (definedSlots uses) tree) declarations
         for u in uses do
             tree.Documentation.AddRange(documented u.Symbol (box (currencyUse u)))
@@ -10869,7 +10899,7 @@ let private fileBatchCore () =
                 | "uses" ->
                     let uses =
                         checkResults.GetAllUsesOfAllSymbolsInFile()
-                        |> Seq.map projectSymbolUse
+                        |> Seq.map (projectSymbolUse (newSymbolNumbering ()))
                         |> Seq.toArray
                     JsonSerializer.Serialize({| Uses = uses |}, compact)
                 | "attrs" ->

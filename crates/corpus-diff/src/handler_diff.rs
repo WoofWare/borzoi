@@ -82,6 +82,7 @@ use crate::{
 };
 
 pub mod hover_type;
+pub mod whole_lists;
 
 pub use hover_type::{
     HoverType, HoverTypeCensus, SymbolClass, TypeVerdict, ValueLabel, Withheld, parse_canonical,
@@ -360,6 +361,8 @@ pub struct HandlerReport {
     pub owned_elsewhere: Vec<PathBuf>,
     /// How many FCS records we selected in each file for a full check.
     pub selected: BTreeMap<PathBuf, Selected>,
+    /// What came of each symbol's whole list ([`whole_lists`]).
+    pub whole_lists: whole_lists::WholeLists,
 }
 
 /// Counts used to check that each run selects the same number of records in
@@ -1919,6 +1922,7 @@ mod tests {
                     "End": { "Line": 1, "Col": start + "Substring".len() },
                 },
                 "IsFromDefinition": false,
+                "SymbolNumbers": [1],
                 "DeclRange": null,
                 "Assembly": "System.Runtime",
                 "FullName": "System.String.Substring",
@@ -1999,6 +2003,8 @@ mod tests {
             end: 5,
             is_from_definition: false,
             is_compiler_generated: false,
+            symbol: 0,
+            other_symbols: Vec::new(),
             decl: UseDecl::Unlocated,
             symbol_kind: None,
             assembly: None,
@@ -2036,6 +2042,8 @@ mod tests {
             end: text.len(),
             is_from_definition: false,
             is_compiler_generated: false,
+            symbol: 0,
+            other_symbols: Vec::new(),
             decl: UseDecl::Unlocated,
             symbol_kind: Some(kind.to_string()),
             assembly: Some("System.Runtime".to_string()),

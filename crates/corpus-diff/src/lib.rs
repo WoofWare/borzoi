@@ -1167,6 +1167,13 @@ pub struct ProjectUse {
     /// parameter called `_arg1` for a function that takes a tuple apart.
     pub is_compiler_generated: bool,
     pub decl: UseDecl,
+    /// Which symbol of the project this record is of, numbered by F#'s own
+    /// equality (`IsEffectivelySameAs`, by which `GetUsesOfSymbol` filters).
+    pub symbol: u32,
+    /// The other numbered symbols F# also calls the same as this record's,
+    /// which is possible as that equality isn't transitive (a constructor
+    /// group equals its type and the constructor's value). Usually empty.
+    pub other_symbols: Vec<u32>,
     /// How FCS classifies the symbol, if known. Possible values are
     /// `member`, `type`, `module`, `namespace`, `unioncase`, `field`,
     /// `activepatterncase` and `genericparameter`.
@@ -1434,6 +1441,8 @@ struct RawUse {
     is_from_definition: bool,
     #[serde(rename = "DeclRange")]
     decl_range: Option<FcsRange>,
+    #[serde(rename = "SymbolNumbers")]
+    symbols: Vec<u32>,
     #[serde(rename = "Assembly", default)]
     assembly: Option<String>,
     #[serde(rename = "FullName", default)]
@@ -1478,12 +1487,15 @@ pub fn parse_project_uses(
     sources: &[(PathBuf, Arc<str>)],
 ) -> Result<Vec<FileUses>, ParseProjectUsesError> {
     let dump: ProjectUsesDump = serde_json::from_str(json).map_err(ParseProjectUsesError::Json)?;
-    let by_path: HashMap<PathBuf, (&Path, &str)> = sources
+    // Build each source's line index once: every record reads three ranges.
+    let by_path: HashMap<PathBuf, (&Path, LineIndex)> = sources
         .iter()
-        .map(|(p, src)| (path_key(p), (p.as_path(), src.as_ref())))
+        .map(|(p, src)| (path_key(p), (p.as_path(), LineIndex::new(src))))
         .collect();
-    let lookup = |fcs_path: &str| -> Option<(&Path, &str)> {
-        by_path.get(&path_key(Path::new(fcs_path))).copied()
+    let lookup = |fcs_path: &str| -> Option<(&Path, &LineIndex)> {
+        by_path
+            .get(&path_key(Path::new(fcs_path)))
+            .map(|(path, index)| (*path, index))
     };
 
     let in_no_file: Arc<[FcsDiagnostic]> = dump
@@ -1494,9 +1506,8 @@ pub fn parse_project_uses(
     dump.files
         .into_iter()
         .map(|f| {
-            let (path, src) = lookup(&f.path)
+            let (path, idx) = lookup(&f.path)
                 .ok_or_else(|| ParseProjectUsesError::UnknownFile(PathBuf::from(&f.path)))?;
-            let idx = LineIndex::new(src);
             let diagnostics = f
                 .diagnostics
                 .into_iter()
@@ -1506,20 +1517,17 @@ pub fn parse_project_uses(
                 .uses
                 .into_iter()
                 .map(|u| {
-                    let decl = match u.decl_range {
+                    let located = |range: &Option<FcsRange>| match range {
                         None => UseDecl::Unlocated,
                         Some(d) if FCS_PSEUDO_FILES.contains(&d.file.as_str()) => {
                             UseDecl::Unlocated
                         }
                         Some(d) => match lookup(&d.file) {
-                            Some((dpath, dsrc)) => {
-                                let didx = LineIndex::new(dsrc);
-                                UseDecl::InProject(DeclSite {
-                                    file: dpath.to_path_buf(),
-                                    start: didx.offset(d.start.line, d.start.col),
-                                    end: didx.offset(d.end.line, d.end.col),
-                                })
-                            }
+                            Some((dpath, didx)) => UseDecl::InProject(DeclSite {
+                                file: dpath.to_path_buf(),
+                                start: didx.offset(d.start.line, d.start.col),
+                                end: didx.offset(d.end.line, d.end.col),
+                            }),
                             // Not a file we loaded, so its line/col cannot be
                             // turned into an offset — and must not be, since
                             // indexing our own source at them would invent a
@@ -1527,6 +1535,16 @@ pub fn parse_project_uses(
                             None => UseDecl::OutsideProject(PathBuf::from(&d.file)),
                         },
                     };
+                    let decl = located(&u.decl_range);
+                    let Some((&symbol, others)) = u.symbols.split_first() else {
+                        return Err(ParseProjectUsesError::Json(
+                            <serde_json::Error as serde::de::Error>::custom(format!(
+                                "a record of {} has no symbol number",
+                                u.symbol_name
+                            )),
+                        ));
+                    };
+                    let other_symbols = others.to_vec();
                     Ok(ProjectUse {
                         name: u.symbol_name,
                         logical_name: u.logical_name,
@@ -1538,6 +1556,8 @@ pub fn parse_project_uses(
                         is_compiler_generated: u.is_compiler_generated.unwrap_or(false),
                         symbol_kind: u.symbol_kind,
                         decl,
+                        symbol,
+                        other_symbols,
                         assembly: u.assembly,
                         full_name: u.full_name,
                         generic_arity: u.generic_arity,
@@ -3052,7 +3072,7 @@ fn compare_project_handlers(
         .iter()
         .map(|path| handler_diff::sample_key(&loaded.project, path))
         .collect();
-    let report = handler_diff::compare_handlers(
+    let mut report = handler_diff::compare_handlers(
         loaded.parses.paths(),
         loaded.parses.texts(),
         &owned,
@@ -3062,6 +3082,16 @@ fn compare_project_handlers(
         comparison,
         &perturbed,
         &start_server,
+    );
+    handler_diff::whole_lists::check(
+        loaded.parses.paths(),
+        loaded.parses.texts(),
+        loaded.parses.files(),
+        &owned,
+        fcs,
+        &start_server,
+        &mut report.divergences,
+        &mut report.whole_lists,
     );
     // Keep timings out of the report so repeated runs have the same output.
     eprintln!(
@@ -5845,6 +5875,7 @@ mod tests {
           "SymbolName": "x",
           "Range": {{ "File": "{}", "Start": {{ "Line": 2, "Col": 10 }}, "End": {{ "Line": 2, "Col": 11 }} }},
           "IsFromDefinition": false,
+          "SymbolNumbers": [1],
           "DeclRange": {{ "File": "{}", "Start": {{ "Line": 2, "Col": 4 }}, "End": {{ "Line": 2, "Col": 5 }} }},
           "Assembly": null,
           "FullName": null
@@ -5887,6 +5918,7 @@ mod tests {
           "SymbolName": "x",
           "Range": {{ "File": "{}", "Start": {{ "Line": 3, "Col": 8 }}, "End": {{ "Line": 3, "Col": 9 }} }},
           "IsFromDefinition": false,
+          "SymbolNumbers": [1],
           "DeclRange": {{ "File": "{}", "Start": {{ "Line": 2, "Col": 4 }}, "End": {{ "Line": 2, "Col": 5 }} }},
           "Assembly": null,
           "FullName": null
@@ -7300,6 +7332,7 @@ mod tests {
           "SymbolName": "A",
           "Range": {{ "File": "{0}", "Start": {{ "Line": 1, "Col": 7 }}, "End": {{ "Line": 1, "Col": 8 }} }},
           "IsFromDefinition": true,
+          "SymbolNumbers": [1],
           "DeclRange": {{ "File": "{0}", "Start": {{ "Line": 1, "Col": 7 }}, "End": {{ "Line": 1, "Col": 8 }} }},
           "Assembly": null,
           "FullName": null
@@ -7343,6 +7376,7 @@ mod tests {
           "SymbolName": "x",
           "Range": {{ "File": "{}", "Start": {{ "Line": 3, "Col": 8 }}, "End": {{ "Line": 3, "Col": 9 }} }},
           "IsFromDefinition": false,
+          "SymbolNumbers": [1],
           "DeclRange": {{ "File": "{}", "Start": {{ "Line": 2, "Col": 4 }}, "End": {{ "Line": 2, "Col": 5 }} }},
           "Assembly": null,
           "FullName": null
