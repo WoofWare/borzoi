@@ -1,6 +1,6 @@
 # #108, part 1: count a library's pattern's parameters by its type
 
-Branch `claude/library-active-patterns-108`, one commit on `066dfe0`: `bff774b0e11cb5fa77ab6eed8220cda8ed779e0d`.
+Branch `claude/library-active-patterns-108`, one commit on `ba7d25d`: `3449b9b31edc219d676d1ed4ba4d9134c8aa1586`.
 
 Patterns that a library opens itself are part 2, on a branch of their own.
 
@@ -24,9 +24,7 @@ project's, whose count is a guess. A project's own patterns are untouched.
    closed, though. `CheckValAttributes` reads four attributes and only two can be
    errors: `Obsolete(_, true)` and `CompilerMessage(IsError = true)`. `TcVal` adds
    `RequiresExplicitTypeArguments`. Those three stop the split, on the pattern or
-   (the first two) on a module around it, and so does a signature that we couldn't
-   read. The grid has seven attributes, harmless ones too, and one that only the
-   signature file has.
+   (the first two) on a module around it, and so does a signature that we couldn't read.
 3. **The number of arguments.** `LibraryPattern::split` is
    `TcPatLongIdentActivePatternCase`: a partial pattern that returns `bool` takes
    exactly its parameters, one that returns a `unit option` may leave out the result,
@@ -36,22 +34,44 @@ project's, whose count is a guess. A project's own patterns are untouched.
 
 The sweep lists a DLL that we can't read as a failure now. There are none.
 
+## What the subagent found
+
+A fresh subagent attacked the version with your three conditions, with about 14,000 names in
+14 libraries. It found two kinds of wrong answer that `main` doesn't give. Both are fixed and
+in the grid, and so is a third that `main` has too.
+
+- **A pattern that is a value, with `[<Obsolete(_, true)>]`.** The compiler puts the attribute
+  on the property, and we read the getter. It now comes from the F# signature, where F# reads
+  it (`ReadValFacts::obsolete`). That also settles an attribute that only the
+  implementation has: F# accepts the use, and so do we.
+- **A module's own `let` under a head that has no answer now,** as in `let (Same f r) = 1`.
+  `f` became a new value of the module, for other files too. Names that are parameters if F#
+  accepts the use at all aren't declared any more, and get no answer.
+- **A parameter that isn't an expression,** such as `(a :: b)` or `_`: F# drops the whole
+  clause (FS0723). `converts_to_expression` is F#'s own short list.
+
+I replayed all its programs on the fix: 1,374 names that `main` gets wrong are right or without
+an answer, 79 more get a right one, and none is wrong that wasn't. (One differs in a program that
+doesn't type-check.)
+
+**What it costs:** 228 of those names lose a right answer. They are contrived: a pattern whose
+result is a type parameter (`Same f r`, `Fail1 a`), one that shares its compiled name with a
+function, and one in an `[<AutoOpen>]` module marked `Obsolete(_, true)`. Also the names under a
+project's own pattern where a library's has the same name and takes a parameter.
+
 ## How I know
 
-`library_active_patterns_diff`: 6,945 names, none wrong but the two below. It crosses
-the definitions with seven ways to reach them, one argument too few and too many, five
-kinds of pattern with seven attributes, and shared compiled names.
+`library_active_patterns_diff`: 7,723 names, none wrong but the two below. It crosses
+the definitions with seven ways to reach them, one argument too few and too many, seven
+kinds of pattern with seven attributes, 21 kinds of argument, and shared compiled names.
 
 Over 99 F# libraries, 21,369 counts agree, each matched to its own declaration, and
 none is wrong. 57 rows weren't compared: 41 are functions that share a compiled name
-(#2171), and 16 are values that the reader doesn't have as public methods. All 648
-public patterns in those packages have a signature that we can read, so none is lost to
-that condition.
+(#2171), and 16 are values that the reader doesn't have as public methods.
 
-Undoing each part fails the tests: the shared name (3 names), the attributes (29), a
-module's attributes (3), too many arguments of a pattern that always matches (12), of
-one that returns `bool` (4), of any other (520) and of one with several cases (3), the
-left-out `unit` (324), and the hidden patterns (954).
+Undoing each part fails the tests. For the new ones: the attribute's source (6 names), the
+`let` (422), the argument (25), `voption` (9), the attributes of the modules around (3), the
+shared name (3).
 
 ## Known wrong, pinned in the test
 
@@ -65,6 +85,19 @@ arguments, as you're filing. Two names in the test.
 - Patterns that a library opens itself are as wrong here as on `main`.
 - A name that is applied inside an argument, as in `Above (Foo 3) x`, is still read as a
   pattern (#2168).
+- **Two patterns of one shape that share a compiled name** have no F# name in the reader, so
+  `a` in `SA a x` is still read as new, as on `main`. #2171 gives them names.
+
+## Older wrong answers that the subagent found
+
+It ran them on `main` too. Each is worth an issue:
+
+- `let! Tot b y = …` without parentheses in a computation expression: `b` is read as new, and
+  F# reads the outer value.
+- `module PA = Lib.P`, then `open PA`: in `Above a x`, `a` is read as new.
+- A parameter called `(|Above|_|)`: borzoi takes the project's opened `Above` instead.
+- In a `module rec`, a project's own pattern used before its definition has its parameter read
+  as new.
 
 ## For whoever merges
 
@@ -75,18 +108,19 @@ update them. I'll do it when I rebase #2171.
 
 ## Checks
 
-- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
-  features) and strict rustdoc: clean.
+All on this commit, but where it says otherwise:
+
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
+  strict rustdoc: clean.
 - `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- `borzoi-sema`: the 374 library tests and the 90 others with "active pattern" in their
-  names pass. **Not finished:** the rest of the suite. I'll run it next and update this
-  report.
-- The whole-project gate's first step (`resolution`): passes, and its manifest doesn't
-  move.
-- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
+- The new tests and the sweep over packages: pass.
+- `borzoi-sema`: the whole suite passed on the version before the subagent's findings (374
+  library, 1,932 others, 4 doctests). I'm running it again on this one, with the project gate's
+  first step, and will update this report.
+- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
+  `sema` and `lsp` sweeps, and the gate's other steps.
 
 ## Not checked
 
-- No subagent has reviewed this version. One reviewed the first.
+- The subagent reviewed the version before its own findings were fixed, and nobody has since.
 - `cst`, `msbuild`, `nuget` and `print` tests: nothing they use changed.
