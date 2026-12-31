@@ -1,6 +1,10 @@
 # The copied name environment over random projects: report
 
-31 December 2026. Branch `claude/name-table-projects`, one commit, on top of `claude/name-table-module`: `76a3bfdac4895c4a993bbf882232303553210bc3`. Tests only.
+31 December 2026. Branch `claude/name-table-projects`, one commit, on top of `claude/name-table-module`: `7a6153375458f09d8bc636874d4acc2266270d8f`. Tests only.
+
+**Moved.** The branch is now based on `main` at `648a77b90`. Its change is line for line what it was as `76a3bfdac`. Alone on the new base, it passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The other checks below ran before the move; the last branch's report has the full ones for the stack.
+
+**Known to be wrong here, and fixed further up the stack.** An active pattern that a class binds for itself (`claude/name-table-libraries`); and, in `claude/name-table-programs`, measures among an abbreviation's parameters, operators by their spelling, exceptions that open themselves, and two declarations of one name.
 
 ## In short
 
