@@ -1,0 +1,446 @@
+diff --git a/crates/assembly/src/ecma335_assembly.rs b/crates/assembly/src/ecma335_assembly.rs
+index 7935ddc32..069fffb32 100644
+--- a/crates/assembly/src/ecma335_assembly.rs
++++ b/crates/assembly/src/ecma335_assembly.rs
+@@ -33,7 +33,7 @@ use crate::reader::{
+     TypeSig, Variance as RawVariance, parse,
+ };
+ use crate::view::{EcmaView, FSharpResource};
+-use std::collections::HashSet;
++use std::collections::{BTreeSet, HashSet};
+ 
+ /// The F# pickle format version this reader understands
+ /// (`FSharpBinaryMetadataFormatRevision` = `"2.0.0.0"`, compared as
+@@ -546,6 +546,7 @@ impl Ecma335Assembly {
+                     // unions stay empty (= unknowable, bounded by
+                     // `fsharp_abbreviations_unknowable`).
+                     crate::fsharp_pickle_merge::apply_union_cases(&mut out, &ccu, &join)?;
++                    crate::fsharp_pickle_merge::refuse_renamed_properties(&mut out, &ccu)?;
+                     if authoritative {
+                         // Record and exception member properties, vouched for
+                         // by the pickle's published member list.
+@@ -915,6 +916,15 @@ struct ProjectedMembers {
+ }
+ 
+ impl ProjectedMembers {
++    /// Drop every property that has one of `names`, and record each name as
++    /// skipped, whether or not a property has it.
++    fn refuse_properties(&mut self, names: &BTreeSet<String>) {
++        self.kept
++            .retain(|m| !matches!(m, Member::Property(p) if names.contains(&p.name)));
++        self.skipped
++            .extend(names.iter().map(|name| crate::renamed_member(name)));
++    }
++
+     /// Record the outcome of projecting one member: keep it on `Ok`, or drop it
+     /// — storing its `name` and the error's `Display` — on `Err`. The error is
+     /// deliberately *not* propagated: that is what localizes the failure to this
+@@ -1013,6 +1023,9 @@ impl Ecma335Assembly {
+             self.project_il_members(td, type_context)?
+         };
+         self.record_hidden_extensions(td, &mut projected);
++        if self.fsharp_marker && kind != EntityKind::Module {
++            projected.refuse_properties(&renamed_property_names(td));
++        }
+         let ProjectedMembers {
+             kept: members,
+             skipped: skipped_members,
+@@ -4068,34 +4081,6 @@ impl Ecma335Assembly {
+                     kind,
+                     EntityKind::Union | EntityKind::Record | EntityKind::Exception
+                 ) {
+-                    // The pickle vouches for a candidate by its accessor's name
+-                    // (`get_P`), which is the member's F# name; a
+-                    // `[<CompiledName>]` renames the IL *property* but not its
+-                    // accessors. A property whose accessor names another one —
+-                    // `member First` compiled as property `Second` beside
+-                    // `member Second` compiled as `First` — would be vouched
+-                    // for under the wrong name and type, and `Property`
+-                    // carries no source name to say which, so it is refused
+-                    // (recorded as a skip): visibly absent, never present and
+-                    // wrong.
+-                    let accessor_names_property =
+-                        |accessor: Option<crate::reader::MethodId>, prefix: &str| {
+-                            accessor.is_none_or(|m| {
+-                                td.methods[m.0 as usize].name.strip_prefix(prefix)
+-                                    == Some(p.name.as_str())
+-                            })
+-                        };
+-                    if !accessor_names_property(p.getter, "get_")
+-                        || !accessor_names_property(p.setter, "set_")
+-                    {
+-                        return Err(ImportError::UnsupportedEcmaLayout {
+-                            detail: format!(
+-                                "F# property `{}` is `[<CompiledName>]`-renamed: its accessors \
+-                                 carry its F# name, which the projection cannot represent",
+-                                p.name
+-                            ),
+-                        });
+-                    }
+                     return Ok(Some(Member::Property(self.project_property(
+                         td,
+                         p,
+@@ -4419,6 +4404,39 @@ fn reject_other_accessors(
+     })
+ }
+ 
++/// Every name, F#'s and the compiled one, of the properties of an F# type that
++/// `[<CompiledName>]` renames.
++///
++/// The attribute renames a property and leaves its accessors: `member _.Prop`
++/// compiled as `Alias` has the getter `get_Prop`. Where two F# properties
++/// compile to one, the second can lose its accessor's place in it, and then the
++/// accessor belongs to no property. A private accessor never has one.
++fn renamed_property_names(td: &TypeDef) -> BTreeSet<String> {
++    let own_name = |m: &Method| {
++        m.name
++            .strip_prefix("get_")
++            .or_else(|| m.name.strip_prefix("set_"))
++            .map(str::to_string)
++    };
++    let accessors = accessor_ids(td);
++    let left_out = td.methods.iter().enumerate().filter(|(i, m)| {
++        m.is_special_name
++            && !accessors.contains(&(*i as u32))
++            && !matches!(m.accessibility, Ok(MemberAccess::Private))
++    });
++    let mut names: BTreeSet<String> = left_out.filter_map(|(_, m)| own_name(m)).collect();
++    for p in &td.properties {
++        for accessor in p.getter.into_iter().chain(p.setter) {
++            if let Some(name) = own_name(&td.methods[accessor.0 as usize])
++                && name != p.name
++            {
++                names.extend([name, p.name.clone()]);
++            }
++        }
++    }
++    names
++}
++
+ /// The set of method indices (`MethodId` offsets into `td.methods`) that serve
+ /// as property/event accessors (getter/setter/add/remove/raise). The reader
+ /// keeps these in `td.methods`; both member paths exclude them so they surface
+@@ -6155,6 +6173,7 @@ mod tests {
+             is_virtual: false,
+             is_final: false,
+             is_rt_special_name: false,
++            is_special_name: false,
+             is_new_slot: false,
+             is_hide_by_sig: false,
+             generic_params: vec![],
+diff --git a/crates/assembly/src/fsharp_pickle_merge.rs b/crates/assembly/src/fsharp_pickle_merge.rs
+index 0de695597..5d1702501 100644
+--- a/crates/assembly/src/fsharp_pickle_merge.rs
++++ b/crates/assembly/src/fsharp_pickle_merge.rs
+@@ -28,7 +28,7 @@ use crate::pickle_join::{
+     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
+     RowPath, visit_rows_mut,
+ };
+-use std::collections::HashMap;
++use std::collections::{BTreeSet, HashMap};
+ 
+ /// The `ValFlags.IsExtensionMember` bit. FCS tests it as
+ /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
+@@ -570,6 +570,76 @@ pub(crate) fn apply_extension_member_index(
+     Ok(())
+ }
+ 
++/// Drop each property whose name is the compiled name of a renamed property
++/// anywhere in the assembly, and record it as skipped.
++///
++/// Two properties that compile to one have the type and attributes of whichever
++/// comes first in the source. A reference assembly leaves out the accessors
++/// that others can't use, so the metadata doesn't show that the first was there.
++/// The signature does, except for a property that a signature file hides.
++pub(crate) fn refuse_renamed_properties(
++    entities: &mut [Entity],
++    pickled: &PickledCcu,
++) -> Result<(), ImportError> {
++    fn refuse(entity: &mut Entity, compiled: &BTreeSet<&str>) {
++        if entity.kind != EntityKind::Module {
++            let mut names = BTreeSet::new();
++            entity.members.retain(|m| match m {
++                Member::Property(p) if compiled.contains(p.name.as_str()) => {
++                    names.insert(p.name.clone());
++                    false
++                }
++                _ => true,
++            });
++            entity
++                .skipped_members
++                .extend(names.iter().map(|name| crate::renamed_member(name)));
++        }
++        for nested in &mut entity.nested_types {
++            refuse(nested, compiled);
++        }
++    }
++    let mut compiled = BTreeSet::new();
++    let mut path = Vec::new();
++    let mut vals = Vec::new();
++    walk_entity_tree(
++        pickled,
++        pickled.root_entity,
++        true,
++        &[],
++        &[],
++        &mut path,
++        &mut |_, entity, _, _, _| {
++            vals.extend(entity.module_type.vals.iter().copied());
++            Ok(())
++        },
++    )?;
++    for stamp in vals {
++        let v = pickled.tables.vals.get(stamp)?;
++        let is_property = v.member_info.as_ref().is_some_and(|info| {
++            matches!(
++                info.flags.kind,
++                PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
++            )
++        });
++        if is_property
++            && let Some(attr) = pickled_attribute(
++                pickled,
++                &v.attribs,
++                &["Microsoft", "FSharp", "Core", "CompiledNameAttribute"],
++            )
++            && let Some(Some(PickledConst::String(name))) =
++                attr.args_unnamed.first().map(pickled_attribute_const)
++        {
++            compiled.insert(name.as_str());
++        }
++    }
++    if !compiled.is_empty() {
++        entities.iter_mut().for_each(|e| refuse(e, &compiled));
++    }
++    Ok(())
++}
++
+ /// Keep exactly those of a union's candidate properties the host pickle
+ /// **publishes**, dropping the rest.
+ ///
+@@ -1786,28 +1856,28 @@ fn rebuild_module_member_list(
+                 .iter()
+                 .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
+             match claimed {
+-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
+-                // literal cannot be surfaced under its F# name — record it as a skip
+-                // (which makes the consumer conservative) rather than surface it under
+-                // the wrong one.
+-                Some(i)
+-                    if v.compiled_name
+-                        .as_deref()
+-                        .is_none_or(|c| c == v.logical_name) =>
+-                {
++                // A literal that `[<CompiledName>]` renames has no answer under
++                // either name. F# lets no other literal of the module have the
++                // compiled name as its own (FS0037).
++                Some(i) if v.logical_name == name => {
+                     let Some(field) = pool[i].take() else {
+                         unreachable!("position only selects occupied literal Field slots");
+                     };
+                     members.push(field);
+                 }
+-                _ => ecma.skipped_members.push(SkippedMember {
+-                    name: name.to_string(),
+-                    reason: format!(
+-                        "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
+-                         (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
+-                        v.logical_name
+-                    ),
+-                }),
++                _ => {
++                    let names = BTreeSet::from([name, v.logical_name.as_str()]);
++                    ecma.skipped_members
++                        .extend(names.into_iter().map(|name| SkippedMember {
++                            name: name.to_string(),
++                            reason: format!(
++                                "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
++                                 (absent, or renamed by \
++                                 `[<CompiledName>]`)",
++                                v.logical_name
++                            ),
++                        }));
++                }
+             }
+             continue;
+         }
+diff --git a/crates/assembly/src/lib.rs b/crates/assembly/src/lib.rs
+index f759f1aec..979e4b7db 100644
+--- a/crates/assembly/src/lib.rs
++++ b/crates/assembly/src/lib.rs
+@@ -101,3 +101,12 @@ pub use view::{EcmaView, FSharpResource, ResourceKind};
+ fn temp_root_holds_no_searched_file() {
+     borzoi_oracle_harness::temp_root::assert_clean();
+ }
++
++/// The record of a name that a member renamed by `[<CompiledName>]` has, in F#
++/// or in the metadata.
++pub(crate) fn renamed_member(name: &str) -> SkippedMember {
++    SkippedMember {
++        name: name.to_string(),
++        reason: "`[<CompiledName>]` renames a property, and this is one of its names".to_string(),
++    }
++}
+diff --git a/crates/assembly/src/modifier_metamorphic.rs b/crates/assembly/src/modifier_metamorphic.rs
+index e4f378a1a..70aa39bd5 100644
+--- a/crates/assembly/src/modifier_metamorphic.rs
++++ b/crates/assembly/src/modifier_metamorphic.rs
+@@ -437,6 +437,7 @@ fn decorate_method(m: &mut Method, modifier: CustomMod) {
+         is_new_slot: _,
+         is_hide_by_sig: _,
+         is_rt_special_name: _,
++        is_special_name: _,
+         generic_params,
+         signature,
+         attributes: _,
+diff --git a/crates/assembly/src/reader/members.rs b/crates/assembly/src/reader/members.rs
+index 001995fc7..101fcd55a 100644
+--- a/crates/assembly/src/reader/members.rs
++++ b/crates/assembly/src/reader/members.rs
+@@ -42,6 +42,7 @@ const METHOD_VIRTUAL: u32 = 0x0040;
+ const METHOD_HIDE_BY_SIG: u32 = 0x0080;
+ const METHOD_NEW_SLOT: u32 = 0x0100;
+ const METHOD_ABSTRACT: u32 = 0x0400;
++const METHOD_SPECIAL_NAME: u32 = 0x0800;
+ const METHOD_RT_SPECIAL_NAME: u32 = 0x1000;
+ 
+ /// FieldAttributes (§II.23.1.5).
+@@ -1701,6 +1702,7 @@ fn build_method(
+         is_final: flags & METHOD_FINAL != 0,
+         is_new_slot: flags & METHOD_NEW_SLOT != 0,
+         is_hide_by_sig: flags & METHOD_HIDE_BY_SIG != 0,
++        is_special_name: flags & METHOD_SPECIAL_NAME != 0,
+         is_rt_special_name: flags & METHOD_RT_SPECIAL_NAME != 0,
+         generic_params,
+         signature,
+diff --git a/crates/assembly/src/reader/model.rs b/crates/assembly/src/reader/model.rs
+index c17f6c356..35fc7de54 100644
+--- a/crates/assembly/src/reader/model.rs
++++ b/crates/assembly/src/reader/model.rs
+@@ -297,6 +297,9 @@ pub(crate) struct Method {
+     /// it on a constructor (a `.ctor`/`.cctor` name alone is reserved but not
+     /// sufficient), so consumers pair it with the name to recognise one.
+     pub(crate) is_rt_special_name: bool,
++    /// `specialname` (`MethodAttributes` 0x0800), which a compiler puts on an
++    /// accessor or an operator, and not on an ordinary method of such a name.
++    pub(crate) is_special_name: bool,
+     /// Method-owned generic parameters (the `GenericParam` rows whose owner is
+     /// this `MethodDef`), in `Number` order.
+     pub(crate) generic_params: Vec<GenericParam>,
+@@ -726,6 +729,7 @@ impl HeldBlobs for Method {
+             is_new_slot: _,
+             is_hide_by_sig: _,
+             is_rt_special_name: _,
++            is_special_name: _,
+             generic_params,
+             signature,
+             attributes,
+diff --git a/crates/assembly/tests/all/projector_fsharp_properties.rs b/crates/assembly/tests/all/projector_fsharp_properties.rs
+index f78a59a6b..b0b14e5bd 100644
+--- a/crates/assembly/tests/all/projector_fsharp_properties.rs
++++ b/crates/assembly/tests/all/projector_fsharp_properties.rs
+@@ -57,7 +57,10 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
+     assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
+     assert_eq!(
+         skipped_names(swapped),
+-        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
++        vec![
++            "Drain", "First", "Flipped", "Flop", "Mixed", "Moved", "Other", "Second", "Sink",
++            "Stay"
++        ]
+     );
+ 
+     let coin = entity(&types, "Coin");
+@@ -66,5 +69,5 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
+         "{:?}",
+         property_names(coin)
+     );
+-    assert_eq!(skipped_names(coin), vec!["Other"]);
++    assert_eq!(skipped_names(coin), vec!["Other", "Renamed"]);
+ }
+diff --git a/crates/sema/src/assembly_env.rs b/crates/sema/src/assembly_env.rs
+index 710f137e0..00e14fa73 100644
+--- a/crates/sema/src/assembly_env.rs
++++ b/crates/sema/src/assembly_env.rs
+@@ -6949,6 +6949,18 @@ impl AssemblyEnv {
+             .any(|skipped| skipped.name == name)
+     }
+ 
++    /// Whether `handle`, or a type that it is known to inherit from, has a
++    /// skipped member of the name.
++    pub(crate) fn skips_member(&self, handle: EntityHandle, name: &str) -> bool {
++        self.has_skipped_member(handle, name)
++            || match self.base_chain(handle) {
++                BaseChain::Complete(chain) | BaseChain::ObjectCapped(chain) => chain
++                    .into_iter()
++                    .any(|level| self.has_skipped_member(level, name)),
++                BaseChain::Incomplete => false,
++            }
++    }
++
+     /// Find one public, non-generic instance method. Returns its declaring
+     /// type, member index, return type and parameter count. Constructors and
+     /// overload sets give `None`. To handle overloads, use
+diff --git a/crates/sema/src/assembly_env/existence.rs b/crates/sema/src/assembly_env/existence.rs
+index 0888c64bd..4d97d265d 100644
+--- a/crates/sema/src/assembly_env/existence.rs
++++ b/crates/sema/src/assembly_env/existence.rs
+@@ -204,6 +204,8 @@ impl SyntheticOwner {
+                 self.strings.push(m.name.clone());
+             }
+         }
++        self.strings
++            .extend(entity.skipped_members.iter().map(|m| m.name.clone()));
+         if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+             self.strings.extend(cases.iter().map(|c| c.name.clone()));
+         }
+diff --git a/crates/sema/src/resolve/assembly.rs b/crates/sema/src/resolve/assembly.rs
+index 67ec2110c..aae4d350b 100644
+--- a/crates/sema/src/resolve/assembly.rs
++++ b/crates/sema/src/resolve/assembly.rs
+@@ -781,6 +781,13 @@ impl<'a> Resolver<'a> {
+                         {
+                             return AssemblyPath::AbbreviationOpaque;
+                         }
++                        // F# may not find a skipped member: it can be private,
++                        // or the name may be one that only the metadata has.
++                        // FCS then reads the whole path elsewhere, the parent's
++                        // own name included.
++                        if self.assemblies.skips_member(parent, &names[i]) {
++                            return Self::owned_deferral(segments);
++                        }
+                         recs.push((src.fcs_range(), deferred));
+                         i += 1;
+                         break;
+diff --git a/crates/sema/src/resolve/lookup.rs b/crates/sema/src/resolve/lookup.rs
+index a393904b3..a8f31091e 100644
+--- a/crates/sema/src/resolve/lookup.rs
++++ b/crates/sema/src/resolve/lookup.rs
+@@ -7937,15 +7937,18 @@ pub(super) fn type_static_entries(
+         .collect();
+     // The members the projection dropped are statics FCS still opens, by
+     // names the entries above do not list. An accessor's IL name carries
+-    // its property's.
+-    let dropped = assemblies.entity(handle).skipped_members.iter().map(|m| {
+-        let name = m.name.as_str();
+-        ["get_", "set_", "add_", "remove_"]
+-            .iter()
+-            .find_map(|p| name.strip_prefix(p))
+-            .unwrap_or(name)
+-            .to_string()
+-    });
++    // its property's, and a member can also be called `get_Prop` outright.
++    let dropped = assemblies
++        .entity(handle)
++        .skipped_members
++        .iter()
++        .flat_map(|m| {
++            let name = m.name.as_str();
++            let own = ["get_", "set_", "add_", "remove_"]
++                .iter()
++                .find_map(|p| name.strip_prefix(p));
++            own.into_iter().chain([name]).map(str::to_string)
++        });
+     let dropped = Contribution {
+         values: dropped.collect(),
+         ..Contribution::default()

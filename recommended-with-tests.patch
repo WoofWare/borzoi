@@ -1,0 +1,2164 @@
+diff --git a/crates/assembly/src/ecma335_assembly.rs b/crates/assembly/src/ecma335_assembly.rs
+index 7935ddc32..069fffb32 100644
+--- a/crates/assembly/src/ecma335_assembly.rs
++++ b/crates/assembly/src/ecma335_assembly.rs
+@@ -33,7 +33,7 @@ use crate::reader::{
+     TypeSig, Variance as RawVariance, parse,
+ };
+ use crate::view::{EcmaView, FSharpResource};
+-use std::collections::HashSet;
++use std::collections::{BTreeSet, HashSet};
+ 
+ /// The F# pickle format version this reader understands
+ /// (`FSharpBinaryMetadataFormatRevision` = `"2.0.0.0"`, compared as
+@@ -546,6 +546,7 @@ impl Ecma335Assembly {
+                     // unions stay empty (= unknowable, bounded by
+                     // `fsharp_abbreviations_unknowable`).
+                     crate::fsharp_pickle_merge::apply_union_cases(&mut out, &ccu, &join)?;
++                    crate::fsharp_pickle_merge::refuse_renamed_properties(&mut out, &ccu)?;
+                     if authoritative {
+                         // Record and exception member properties, vouched for
+                         // by the pickle's published member list.
+@@ -915,6 +916,15 @@ struct ProjectedMembers {
+ }
+ 
+ impl ProjectedMembers {
++    /// Drop every property that has one of `names`, and record each name as
++    /// skipped, whether or not a property has it.
++    fn refuse_properties(&mut self, names: &BTreeSet<String>) {
++        self.kept
++            .retain(|m| !matches!(m, Member::Property(p) if names.contains(&p.name)));
++        self.skipped
++            .extend(names.iter().map(|name| crate::renamed_member(name)));
++    }
++
+     /// Record the outcome of projecting one member: keep it on `Ok`, or drop it
+     /// — storing its `name` and the error's `Display` — on `Err`. The error is
+     /// deliberately *not* propagated: that is what localizes the failure to this
+@@ -1013,6 +1023,9 @@ impl Ecma335Assembly {
+             self.project_il_members(td, type_context)?
+         };
+         self.record_hidden_extensions(td, &mut projected);
++        if self.fsharp_marker && kind != EntityKind::Module {
++            projected.refuse_properties(&renamed_property_names(td));
++        }
+         let ProjectedMembers {
+             kept: members,
+             skipped: skipped_members,
+@@ -4068,34 +4081,6 @@ impl Ecma335Assembly {
+                     kind,
+                     EntityKind::Union | EntityKind::Record | EntityKind::Exception
+                 ) {
+-                    // The pickle vouches for a candidate by its accessor's name
+-                    // (`get_P`), which is the member's F# name; a
+-                    // `[<CompiledName>]` renames the IL *property* but not its
+-                    // accessors. A property whose accessor names another one —
+-                    // `member First` compiled as property `Second` beside
+-                    // `member Second` compiled as `First` — would be vouched
+-                    // for under the wrong name and type, and `Property`
+-                    // carries no source name to say which, so it is refused
+-                    // (recorded as a skip): visibly absent, never present and
+-                    // wrong.
+-                    let accessor_names_property =
+-                        |accessor: Option<crate::reader::MethodId>, prefix: &str| {
+-                            accessor.is_none_or(|m| {
+-                                td.methods[m.0 as usize].name.strip_prefix(prefix)
+-                                    == Some(p.name.as_str())
+-                            })
+-                        };
+-                    if !accessor_names_property(p.getter, "get_")
+-                        || !accessor_names_property(p.setter, "set_")
+-                    {
+-                        return Err(ImportError::UnsupportedEcmaLayout {
+-                            detail: format!(
+-                                "F# property `{}` is `[<CompiledName>]`-renamed: its accessors \
+-                                 carry its F# name, which the projection cannot represent",
+-                                p.name
+-                            ),
+-                        });
+-                    }
+                     return Ok(Some(Member::Property(self.project_property(
+                         td,
+                         p,
+@@ -4419,6 +4404,39 @@ fn reject_other_accessors(
+     })
+ }
+ 
++/// Every name, F#'s and the compiled one, of the properties of an F# type that
++/// `[<CompiledName>]` renames.
++///
++/// The attribute renames a property and leaves its accessors: `member _.Prop`
++/// compiled as `Alias` has the getter `get_Prop`. Where two F# properties
++/// compile to one, the second can lose its accessor's place in it, and then the
++/// accessor belongs to no property. A private accessor never has one.
++fn renamed_property_names(td: &TypeDef) -> BTreeSet<String> {
++    let own_name = |m: &Method| {
++        m.name
++            .strip_prefix("get_")
++            .or_else(|| m.name.strip_prefix("set_"))
++            .map(str::to_string)
++    };
++    let accessors = accessor_ids(td);
++    let left_out = td.methods.iter().enumerate().filter(|(i, m)| {
++        m.is_special_name
++            && !accessors.contains(&(*i as u32))
++            && !matches!(m.accessibility, Ok(MemberAccess::Private))
++    });
++    let mut names: BTreeSet<String> = left_out.filter_map(|(_, m)| own_name(m)).collect();
++    for p in &td.properties {
++        for accessor in p.getter.into_iter().chain(p.setter) {
++            if let Some(name) = own_name(&td.methods[accessor.0 as usize])
++                && name != p.name
++            {
++                names.extend([name, p.name.clone()]);
++            }
++        }
++    }
++    names
++}
++
+ /// The set of method indices (`MethodId` offsets into `td.methods`) that serve
+ /// as property/event accessors (getter/setter/add/remove/raise). The reader
+ /// keeps these in `td.methods`; both member paths exclude them so they surface
+@@ -6155,6 +6173,7 @@ mod tests {
+             is_virtual: false,
+             is_final: false,
+             is_rt_special_name: false,
++            is_special_name: false,
+             is_new_slot: false,
+             is_hide_by_sig: false,
+             generic_params: vec![],
+diff --git a/crates/assembly/src/fsharp_pickle_merge.rs b/crates/assembly/src/fsharp_pickle_merge.rs
+index 0de695597..5d1702501 100644
+--- a/crates/assembly/src/fsharp_pickle_merge.rs
++++ b/crates/assembly/src/fsharp_pickle_merge.rs
+@@ -28,7 +28,7 @@ use crate::pickle_join::{
+     Container, ContainerRows, ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE, JoinVerdict, PickleJoin,
+     RowPath, visit_rows_mut,
+ };
+-use std::collections::HashMap;
++use std::collections::{BTreeSet, HashMap};
+ 
+ /// The `ValFlags.IsExtensionMember` bit. FCS tests it as
+ /// `(flags &&& 0b00000000000100000000L) <> 0L` (`TypedTree.fs:192`); the
+@@ -570,6 +570,76 @@ pub(crate) fn apply_extension_member_index(
+     Ok(())
+ }
+ 
++/// Drop each property whose name is the compiled name of a renamed property
++/// anywhere in the assembly, and record it as skipped.
++///
++/// Two properties that compile to one have the type and attributes of whichever
++/// comes first in the source. A reference assembly leaves out the accessors
++/// that others can't use, so the metadata doesn't show that the first was there.
++/// The signature does, except for a property that a signature file hides.
++pub(crate) fn refuse_renamed_properties(
++    entities: &mut [Entity],
++    pickled: &PickledCcu,
++) -> Result<(), ImportError> {
++    fn refuse(entity: &mut Entity, compiled: &BTreeSet<&str>) {
++        if entity.kind != EntityKind::Module {
++            let mut names = BTreeSet::new();
++            entity.members.retain(|m| match m {
++                Member::Property(p) if compiled.contains(p.name.as_str()) => {
++                    names.insert(p.name.clone());
++                    false
++                }
++                _ => true,
++            });
++            entity
++                .skipped_members
++                .extend(names.iter().map(|name| crate::renamed_member(name)));
++        }
++        for nested in &mut entity.nested_types {
++            refuse(nested, compiled);
++        }
++    }
++    let mut compiled = BTreeSet::new();
++    let mut path = Vec::new();
++    let mut vals = Vec::new();
++    walk_entity_tree(
++        pickled,
++        pickled.root_entity,
++        true,
++        &[],
++        &[],
++        &mut path,
++        &mut |_, entity, _, _, _| {
++            vals.extend(entity.module_type.vals.iter().copied());
++            Ok(())
++        },
++    )?;
++    for stamp in vals {
++        let v = pickled.tables.vals.get(stamp)?;
++        let is_property = v.member_info.as_ref().is_some_and(|info| {
++            matches!(
++                info.flags.kind,
++                PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
++            )
++        });
++        if is_property
++            && let Some(attr) = pickled_attribute(
++                pickled,
++                &v.attribs,
++                &["Microsoft", "FSharp", "Core", "CompiledNameAttribute"],
++            )
++            && let Some(Some(PickledConst::String(name))) =
++                attr.args_unnamed.first().map(pickled_attribute_const)
++        {
++            compiled.insert(name.as_str());
++        }
++    }
++    if !compiled.is_empty() {
++        entities.iter_mut().for_each(|e| refuse(e, &compiled));
++    }
++    Ok(())
++}
++
+ /// Keep exactly those of a union's candidate properties the host pickle
+ /// **publishes**, dropping the rest.
+ ///
+@@ -1786,28 +1856,28 @@ fn rebuild_module_member_list(
+                 .iter()
+                 .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
+             match claimed {
+-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
+-                // literal cannot be surfaced under its F# name — record it as a skip
+-                // (which makes the consumer conservative) rather than surface it under
+-                // the wrong one.
+-                Some(i)
+-                    if v.compiled_name
+-                        .as_deref()
+-                        .is_none_or(|c| c == v.logical_name) =>
+-                {
++                // A literal that `[<CompiledName>]` renames has no answer under
++                // either name. F# lets no other literal of the module have the
++                // compiled name as its own (FS0037).
++                Some(i) if v.logical_name == name => {
+                     let Some(field) = pool[i].take() else {
+                         unreachable!("position only selects occupied literal Field slots");
+                     };
+                     members.push(field);
+                 }
+-                _ => ecma.skipped_members.push(SkippedMember {
+-                    name: name.to_string(),
+-                    reason: format!(
+-                        "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
+-                         (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
+-                        v.logical_name
+-                    ),
+-                }),
++                _ => {
++                    let names = BTreeSet::from([name, v.logical_name.as_str()]);
++                    ecma.skipped_members
++                        .extend(names.into_iter().map(|name| SkippedMember {
++                            name: name.to_string(),
++                            reason: format!(
++                                "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
++                                 (absent, or renamed by \
++                                 `[<CompiledName>]`)",
++                                v.logical_name
++                            ),
++                        }));
++                }
+             }
+             continue;
+         }
+diff --git a/crates/assembly/src/lib.rs b/crates/assembly/src/lib.rs
+index f759f1aec..979e4b7db 100644
+--- a/crates/assembly/src/lib.rs
++++ b/crates/assembly/src/lib.rs
+@@ -101,3 +101,12 @@ pub use view::{EcmaView, FSharpResource, ResourceKind};
+ fn temp_root_holds_no_searched_file() {
+     borzoi_oracle_harness::temp_root::assert_clean();
+ }
++
++/// The record of a name that a member renamed by `[<CompiledName>]` has, in F#
++/// or in the metadata.
++pub(crate) fn renamed_member(name: &str) -> SkippedMember {
++    SkippedMember {
++        name: name.to_string(),
++        reason: "`[<CompiledName>]` renames a property, and this is one of its names".to_string(),
++    }
++}
+diff --git a/crates/assembly/src/modifier_metamorphic.rs b/crates/assembly/src/modifier_metamorphic.rs
+index e4f378a1a..70aa39bd5 100644
+--- a/crates/assembly/src/modifier_metamorphic.rs
++++ b/crates/assembly/src/modifier_metamorphic.rs
+@@ -437,6 +437,7 @@ fn decorate_method(m: &mut Method, modifier: CustomMod) {
+         is_new_slot: _,
+         is_hide_by_sig: _,
+         is_rt_special_name: _,
++        is_special_name: _,
+         generic_params,
+         signature,
+         attributes: _,
+diff --git a/crates/assembly/src/reader/members.rs b/crates/assembly/src/reader/members.rs
+index 001995fc7..101fcd55a 100644
+--- a/crates/assembly/src/reader/members.rs
++++ b/crates/assembly/src/reader/members.rs
+@@ -42,6 +42,7 @@ const METHOD_VIRTUAL: u32 = 0x0040;
+ const METHOD_HIDE_BY_SIG: u32 = 0x0080;
+ const METHOD_NEW_SLOT: u32 = 0x0100;
+ const METHOD_ABSTRACT: u32 = 0x0400;
++const METHOD_SPECIAL_NAME: u32 = 0x0800;
+ const METHOD_RT_SPECIAL_NAME: u32 = 0x1000;
+ 
+ /// FieldAttributes (§II.23.1.5).
+@@ -1701,6 +1702,7 @@ fn build_method(
+         is_final: flags & METHOD_FINAL != 0,
+         is_new_slot: flags & METHOD_NEW_SLOT != 0,
+         is_hide_by_sig: flags & METHOD_HIDE_BY_SIG != 0,
++        is_special_name: flags & METHOD_SPECIAL_NAME != 0,
+         is_rt_special_name: flags & METHOD_RT_SPECIAL_NAME != 0,
+         generic_params,
+         signature,
+diff --git a/crates/assembly/src/reader/model.rs b/crates/assembly/src/reader/model.rs
+index c17f6c356..35fc7de54 100644
+--- a/crates/assembly/src/reader/model.rs
++++ b/crates/assembly/src/reader/model.rs
+@@ -297,6 +297,9 @@ pub(crate) struct Method {
+     /// it on a constructor (a `.ctor`/`.cctor` name alone is reserved but not
+     /// sufficient), so consumers pair it with the name to recognise one.
+     pub(crate) is_rt_special_name: bool,
++    /// `specialname` (`MethodAttributes` 0x0800), which a compiler puts on an
++    /// accessor or an operator, and not on an ordinary method of such a name.
++    pub(crate) is_special_name: bool,
+     /// Method-owned generic parameters (the `GenericParam` rows whose owner is
+     /// this `MethodDef`), in `Number` order.
+     pub(crate) generic_params: Vec<GenericParam>,
+@@ -726,6 +729,7 @@ impl HeldBlobs for Method {
+             is_new_slot: _,
+             is_hide_by_sig: _,
+             is_rt_special_name: _,
++            is_special_name: _,
+             generic_params,
+             signature,
+             attributes,
+diff --git a/crates/assembly/tests/all/projector_fsharp_properties.rs b/crates/assembly/tests/all/projector_fsharp_properties.rs
+index f78a59a6b..b0b14e5bd 100644
+--- a/crates/assembly/tests/all/projector_fsharp_properties.rs
++++ b/crates/assembly/tests/all/projector_fsharp_properties.rs
+@@ -57,7 +57,10 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
+     assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
+     assert_eq!(
+         skipped_names(swapped),
+-        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
++        vec![
++            "Drain", "First", "Flipped", "Flop", "Mixed", "Moved", "Other", "Second", "Sink",
++            "Stay"
++        ]
+     );
+ 
+     let coin = entity(&types, "Coin");
+@@ -66,5 +69,5 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
+         "{:?}",
+         property_names(coin)
+     );
+-    assert_eq!(skipped_names(coin), vec!["Other"]);
++    assert_eq!(skipped_names(coin), vec!["Other", "Renamed"]);
+ }
+diff --git a/crates/sema/src/assembly_env.rs b/crates/sema/src/assembly_env.rs
+index 710f137e0..00e14fa73 100644
+--- a/crates/sema/src/assembly_env.rs
++++ b/crates/sema/src/assembly_env.rs
+@@ -6949,6 +6949,18 @@ impl AssemblyEnv {
+             .any(|skipped| skipped.name == name)
+     }
+ 
++    /// Whether `handle`, or a type that it is known to inherit from, has a
++    /// skipped member of the name.
++    pub(crate) fn skips_member(&self, handle: EntityHandle, name: &str) -> bool {
++        self.has_skipped_member(handle, name)
++            || match self.base_chain(handle) {
++                BaseChain::Complete(chain) | BaseChain::ObjectCapped(chain) => chain
++                    .into_iter()
++                    .any(|level| self.has_skipped_member(level, name)),
++                BaseChain::Incomplete => false,
++            }
++    }
++
+     /// Find one public, non-generic instance method. Returns its declaring
+     /// type, member index, return type and parameter count. Constructors and
+     /// overload sets give `None`. To handle overloads, use
+diff --git a/crates/sema/src/assembly_env/existence.rs b/crates/sema/src/assembly_env/existence.rs
+index 0888c64bd..4d97d265d 100644
+--- a/crates/sema/src/assembly_env/existence.rs
++++ b/crates/sema/src/assembly_env/existence.rs
+@@ -204,6 +204,8 @@ impl SyntheticOwner {
+                 self.strings.push(m.name.clone());
+             }
+         }
++        self.strings
++            .extend(entity.skipped_members.iter().map(|m| m.name.clone()));
+         if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {
+             self.strings.extend(cases.iter().map(|c| c.name.clone()));
+         }
+diff --git a/crates/sema/src/resolve/assembly.rs b/crates/sema/src/resolve/assembly.rs
+index 67ec2110c..aae4d350b 100644
+--- a/crates/sema/src/resolve/assembly.rs
++++ b/crates/sema/src/resolve/assembly.rs
+@@ -781,6 +781,13 @@ impl<'a> Resolver<'a> {
+                         {
+                             return AssemblyPath::AbbreviationOpaque;
+                         }
++                        // F# may not find a skipped member: it can be private,
++                        // or the name may be one that only the metadata has.
++                        // FCS then reads the whole path elsewhere, the parent's
++                        // own name included.
++                        if self.assemblies.skips_member(parent, &names[i]) {
++                            return Self::owned_deferral(segments);
++                        }
+                         recs.push((src.fcs_range(), deferred));
+                         i += 1;
+                         break;
+diff --git a/crates/sema/src/resolve/lookup.rs b/crates/sema/src/resolve/lookup.rs
+index a393904b3..a8f31091e 100644
+--- a/crates/sema/src/resolve/lookup.rs
++++ b/crates/sema/src/resolve/lookup.rs
+@@ -7937,15 +7937,18 @@ pub(super) fn type_static_entries(
+         .collect();
+     // The members the projection dropped are statics FCS still opens, by
+     // names the entries above do not list. An accessor's IL name carries
+-    // its property's.
+-    let dropped = assemblies.entity(handle).skipped_members.iter().map(|m| {
+-        let name = m.name.as_str();
+-        ["get_", "set_", "add_", "remove_"]
+-            .iter()
+-            .find_map(|p| name.strip_prefix(p))
+-            .unwrap_or(name)
+-            .to_string()
+-    });
++    // its property's, and a member can also be called `get_Prop` outright.
++    let dropped = assemblies
++        .entity(handle)
++        .skipped_members
++        .iter()
++        .flat_map(|m| {
++            let name = m.name.as_str();
++            let own = ["get_", "set_", "add_", "remove_"]
++                .iter()
++                .find_map(|p| name.strip_prefix(p));
++            own.into_iter().chain([name]).map(str::to_string)
++        });
+     let dropped = Contribution {
+         values: dropped.collect(),
+         ..Contribution::default()
+diff --git a/crates/sema/tests/all/common/mod.rs b/crates/sema/tests/all/common/mod.rs
+index 51ae66a5e..678cfd0ba 100644
+--- a/crates/sema/tests/all/common/mod.rs
++++ b/crates/sema/tests/all/common/mod.rs
+@@ -32,6 +32,7 @@ pub mod referenced;
+ pub mod scope_gen;
+ pub mod static_overload_corpus;
+ pub mod tier_corpus;
++pub mod type_writer;
+ pub mod use_grade;
+ 
+ use std::collections::{BTreeSet, HashMap};
+@@ -243,6 +244,53 @@ pub fn invoke_fcs_dump_extension_members(anchor: &Path, dll: &Path) -> Vec<FcsEx
+         .members
+ }
+ 
++/// A value, function or member that a referenced library declares, as F# sees
++/// it (`fcs-dump`'s `library-members` kind).
++#[derive(Debug, Clone, serde::Deserialize)]
++#[serde(rename_all = "PascalCase")]
++pub struct FcsLibraryMember {
++    /// The compiled names of the namespaces, modules and types around it, with
++    /// the suffix that counts type parameters.
++    pub path: Vec<String>,
++    /// `value` (a module's value or function), `literal`, `method`,
++    /// `property`, `accessor` or `event`.
++    pub kind: String,
++    /// The name that F# code uses.
++    pub name: String,
++    pub compiled_name: String,
++    pub is_instance: bool,
++    pub is_extension: bool,
++    pub is_public: bool,
++    /// Where it is declared, as `file:line:column`.
++    pub declared: String,
++    /// Its F# type, with every abbreviation expanded.
++    #[serde(rename = "Type")]
++    pub ty: String,
++    /// How many arguments the type of a module's value or function takes, one
++    /// after another. `None` for a member.
++    pub takes: Option<usize>,
++}
++
++/// Every value, function and member that `dll` declares, as F# reads them
++/// where `anchor` (any source file) references it beside `others`. An error is
++/// F#'s message for a library that it can't read.
++pub fn try_fcs_library_members(
++    anchor: &Path,
++    dll: &Path,
++    others: &[&Path],
++) -> Result<Vec<FcsLibraryMember>, String> {
++    let refs: Vec<&Path> = std::iter::once(dll).chain(others.iter().copied()).collect();
++    let line = try_invoke_fcs_dump_with_refs("library-members", anchor, &refs)?;
++    #[derive(serde::Deserialize)]
++    struct Reply {
++        #[serde(rename = "Members")]
++        members: Vec<FcsLibraryMember>,
++    }
++    Ok(serde_json::from_str::<Reply>(&line)
++        .expect("fcs-dump library-members JSON shape")
++        .members)
++}
++
+ /// [`invoke_fcs_dump_types_project`], with `refs` (extra `.dll`s) referenced
+ /// by the project.
+ pub fn invoke_fcs_dump_types_project_with_refs(
+@@ -3161,6 +3209,26 @@ pub fn module_value_fixture_env() -> &'static borzoi_sema::AssemblyEnv {
+     })
+ }
+ 
++/// Build the library of renamed properties and literals
++/// (`tests/fixtures/renamed_members_env`, `RenamedMembers.dll`) once per test
++/// binary and return the path of its `.dll`.
++pub fn ensure_renamed_members_built() -> &'static Path {
++    static BUILT: OnceLock<PathBuf> = OnceLock::new();
++    BUILT
++        .get_or_init(|| {
++            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++                .join("tests/fixtures/renamed_members_env");
++            let mut builds = lock_fixture_builds();
++            builds.dotnet_build(&project, "dotnet build the library of renamed members");
++            project
++                .join("bin")
++                .join("Release")
++                .join("net10.0")
++                .join("RenamedMembers.dll")
++        })
++        .as_path()
++}
++
+ /// Build the **constraint** fixture (`tests/fixtures/constrained_env`,
+ /// `SemaConstrainedFixture.dll`) once per test binary and return its `.dll`
+ /// path.
+diff --git a/crates/sema/tests/all/common/type_writer.rs b/crates/sema/tests/all/common/type_writer.rs
+new file mode 100644
+index 000000000..09721eb3a
+--- /dev/null
++++ b/crates/sema/tests/all/common/type_writer.rs
+@@ -0,0 +1,177 @@
++//! Writes the F# types of a library's members from their compiled signatures,
++//! as `fcs-dump`'s `library-members` writes F#'s own, for tests that compare
++//! the two.
++//!
++//! A type that the signature doesn't say (a unit of measure, an anonymous
++//! record) comes out as something F# never writes.
++
++use borzoi_assembly::{ArgGroups, MethodLike, Primitive, TypeRef};
++
++/// Writes the F# type of a module's value from its compiled signature, as
++/// `fcs-dump` writes F#'s own (`renderTypeCanonical`).
++#[derive(Default)]
++pub struct TypeWriter {
++    /// The type parameters seen so far, which are named in that order.
++    parameters: Vec<u16>,
++}
++
++/// How tightly a type holds together, from a function's to a name's.
++#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++pub enum Binding {
++    Function,
++    Tuple,
++    Name,
++}
++
++impl TypeWriter {
++    pub fn write(&mut self, ty: &TypeRef, inside: Binding) -> String {
++        let (text, binding) = match ty {
++            TypeRef::Primitive(p) => (primitive(*p).to_string(), Binding::Name),
++            TypeRef::Var { index, .. } => {
++                let at = self
++                    .parameters
++                    .iter()
++                    .position(|p| p == index)
++                    .unwrap_or_else(|| {
++                        self.parameters.push(*index);
++                        self.parameters.len() - 1
++                    });
++                let letter = char::from(b'a' + u8::try_from(at).expect("few type parameters"));
++                (format!("'{letter}"), Binding::Name)
++            }
++            TypeRef::Named {
++                namespace,
++                name,
++                type_args,
++                ..
++            } => {
++                let path = format!("{}.{}", namespace.join("."), name.replace('/', "."));
++                let elements = tuple_elements(ty);
++                match (path.as_str(), type_args.as_slice()) {
++                    ("System.Tuple", _) if elements.len() > 1 => {
++                        let elements: Vec<String> = elements
++                            .into_iter()
++                            .map(|e| self.write(e, Binding::Name))
++                            .collect();
++                        (elements.join(" * "), Binding::Tuple)
++                    }
++                    ("System.ValueTuple", _) if elements.len() > 1 => {
++                        let elements: Vec<String> = elements
++                            .into_iter()
++                            .map(|e| self.write(e, Binding::Name))
++                            .collect();
++                        (format!("struct ({})", elements.join(" * ")), Binding::Name)
++                    }
++                    ("Microsoft.FSharp.Core.FSharpFunc", [from, to]) => {
++                        let from = self.write(&from.ty, Binding::Tuple);
++                        let to = self.write(&to.ty, Binding::Function);
++                        (format!("{from} -> {to}"), Binding::Function)
++                    }
++                    (path, []) => (path.to_string(), Binding::Name),
++                    (path, args) => {
++                        let args: Vec<String> = args
++                            .iter()
++                            .map(|a| self.write(&a.ty, Binding::Function))
++                            .collect();
++                        (format!("{path}<{}>", args.join(", ")), Binding::Name)
++                    }
++                }
++            }
++            TypeRef::Array { element, rank, .. } => {
++                let element = self.write(&element.ty, Binding::Name);
++                let commas = ",".repeat(usize::from(*rank) - 1);
++                (format!("{element}[{commas}]"), Binding::Name)
++            }
++            other => (format!("{other:?}"), Binding::Name),
++        };
++        if binding < inside {
++            format!("({text})")
++        } else {
++            text
++        }
++    }
++}
++
++/// The elements of the F# tuple that `ty` compiles from, or none if F# has no
++/// tuple for it (`System.Tuple<int>`). The eighth argument of a longer one is a
++/// tuple of the rest.
++fn tuple_elements(ty: &TypeRef) -> Vec<&TypeRef> {
++    fn collect<'a>(ty: &'a TypeRef, family: &str, out: &mut Vec<&'a TypeRef>) -> bool {
++        let TypeRef::Named {
++            namespace,
++            name,
++            type_args,
++            ..
++        } = ty
++        else {
++            return false;
++        };
++        if namespace.iter().ne(["System"]) || name != family {
++            return false;
++        }
++        let (own, rest) = type_args.split_at(type_args.len().min(7));
++        out.extend(own.iter().map(|a| &a.ty));
++        rest.iter().all(|rest| collect(&rest.ty, family, out))
++    }
++    ["Tuple", "ValueTuple"]
++        .into_iter()
++        .find_map(|family| {
++            let mut out = Vec::new();
++            (collect(ty, family, &mut out) && out.len() > 1).then_some(out)
++        })
++        .unwrap_or_default()
++}
++
++fn primitive(p: Primitive) -> &'static str {
++    match p {
++        Primitive::Void => "Microsoft.FSharp.Core.Unit",
++        Primitive::Bool => "System.Boolean",
++        Primitive::Char => "System.Char",
++        Primitive::I1 => "System.SByte",
++        Primitive::U1 => "System.Byte",
++        Primitive::I2 => "System.Int16",
++        Primitive::U2 => "System.UInt16",
++        Primitive::I4 => "System.Int32",
++        Primitive::U4 => "System.UInt32",
++        Primitive::I8 => "System.Int64",
++        Primitive::U8 => "System.UInt64",
++        Primitive::R4 => "System.Single",
++        Primitive::R8 => "System.Double",
++        Primitive::String => "System.String",
++        Primitive::Object => "System.Object",
++        Primitive::IntPtr => "System.IntPtr",
++        Primitive::UIntPtr => "System.UIntPtr",
++    }
++}
++
++/// The F# type of a module's value, or `None` where the reader doesn't know
++/// how its arguments are grouped.
++pub fn fsharp_type(m: &MethodLike) -> Option<String> {
++    let ArgGroups::Read(groups) = &m.arg_groups else {
++        return None;
++    };
++    let parameters: Vec<&TypeRef> = m.signature.parameters.iter().map(|p| &p.ty).collect();
++    let split = groups.split(&parameters)?;
++    let mut writer = TypeWriter::default();
++    let mut out = String::new();
++    if let Some(receiver) = split.receiver {
++        out.push_str(&writer.write(receiver, Binding::Tuple));
++        out.push_str(" -> ");
++    }
++    for group in split.groups {
++        match group {
++            [] => out.push_str("Microsoft.FSharp.Core.Unit"),
++            [one] => out.push_str(&writer.write(one, Binding::Tuple)),
++            many => {
++                let many: Vec<String> = many
++                    .iter()
++                    .map(|ty| writer.write(ty, Binding::Name))
++                    .collect();
++                out.push_str(&many.join(" * "));
++            }
++        }
++        out.push_str(" -> ");
++    }
++    out.push_str(&writer.write(&m.signature.return_type, Binding::Function));
++    Some(out)
++}
+diff --git a/crates/sema/tests/all/main.rs b/crates/sema/tests/all/main.rs
+index 1d970485d..b83488ad0 100644
+--- a/crates/sema/tests/all/main.rs
++++ b/crates/sema/tests/all/main.rs
+@@ -118,6 +118,7 @@ mod overloads_oracle;
+ mod project_half_matrix;
+ mod record_label_gen_diff;
+ mod referenced_oracle;
++mod renamed_members_diff;
+ mod reopened_namespace_grid;
+ mod resolve_active_patterns;
+ mod resolve_assembly;
+diff --git a/crates/sema/tests/all/renamed_members_diff.rs b/crates/sema/tests/all/renamed_members_diff.rs
+new file mode 100644
+index 000000000..411bc6856
+--- /dev/null
++++ b/crates/sema/tests/all/renamed_members_diff.rs
+@@ -0,0 +1,837 @@
++//! Properties and literals of a library that `[<CompiledName>]` renames,
++//! compared with F#.
++//!
++//! F# code goes on using the name in the source, which the compiled property
++//! or field doesn't have. Two members can also swap names, so that each name is
++//! in the metadata and is another member's. The tests therefore compare what
++//! tells the members apart: their types.
++//!
++//! - [`each_name_has_its_own_type`] compares every property and literal of the
++//!   library (`tests/fixtures/renamed_members_env`).
++//! - [`each_use_goes_to_the_member_that_fsharp_names`] uses the names, F#'s and
++//!   the compiled ones. Some of the types and modules hide an older one that has
++//!   the same names, and one inherits from a type that has them.
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::{Path, PathBuf};
++
++use borzoi_assembly::{Access, Ecma335Assembly, EcmaView, Entity, EntityKind, Member};
++use borzoi_cst::parser::parse;
++use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
++use borzoi_sema::{
++    AssemblyEnv, PrecedingTypes, ProjectItems, Resolution, SyntaxRecovery, infer_file, resolve_file,
++};
++
++use crate::common::type_writer::{Binding, TypeWriter};
++use crate::common::{
++    FcsLibraryMember, ensure_renamed_members_built, ensure_system_runtime_dll, fixture_file,
++    fsharp_core_bytes, invoke_fcs_dump_with_refs, parse_fcs_uses, try_fcs_library_members,
++    try_invoke_fcs_dump_with_refs,
++};
++
++/// Visit `entity` and what is in it. The types in a union are the compiler's,
++/// one for each case, and F# doesn't list them.
++fn walk<'a>(entity: &'a Entity, path: &[String], each: &mut impl FnMut(&[String], &'a Entity)) {
++    let mut path = path.to_vec();
++    // With the suffix that counts type parameters, so that `T` and `T<'a>` are
++    // two.
++    path.push(
++        entity
++            .metadata_name
++            .as_ref()
++            .unwrap_or(&entity.name)
++            .clone(),
++    );
++    each(&path, entity);
++    if entity.kind == EntityKind::Union {
++        return;
++    }
++    for nested in &entity.nested_types {
++        walk(nested, &path, each);
++    }
++}
++
++/// The types of the public properties and literals, by the type or module and
++/// the F# name. An indexer has the type of what it gives back.
++type Types = BTreeMap<(String, String), BTreeSet<String>>;
++
++/// What the reader has of a library.
++#[derive(Default)]
++struct Read {
++    types: Types,
++    /// The names that it says it couldn't read.
++    skipped: BTreeSet<(String, String)>,
++}
++
++impl Read {
++    fn is_unread(&self, name: &(String, String)) -> bool {
++        self.skipped.contains(name)
++    }
++}
++
++fn ours(dll: &Path) -> Read {
++    let bytes = std::fs::read(dll).expect("read the library");
++    let view = Ecma335Assembly::parse(&bytes).expect("parse the library");
++    let mut out = Read::default();
++    for entity in &view
++        .enumerate_type_defs()
++        .expect("read the library's types")
++    {
++        walk(entity, &entity.namespace, &mut |path, e| {
++            let path = path.join(".");
++            for s in &e.skipped_members {
++                out.skipped.insert((path.clone(), s.name.clone()));
++            }
++            for m in &e.members {
++                let (name, ty, access) = match m {
++                    // A record's or an exception's field, and an enum's case.
++                    Member::Field(f) if e.kind == EntityKind::Module => (&f.name, &f.ty, f.access),
++                    Member::Property(p) => (&p.name, &p.ty, p.access),
++                    _ => continue,
++                };
++                if access == Access::Public {
++                    let key = (path.clone(), name.clone());
++                    out.types
++                        .entry(key)
++                        .or_default()
++                        .insert(TypeWriter::default().write(ty, Binding::Function));
++                }
++            }
++        });
++    }
++    out
++}
++
++/// F#'s public properties and literals.
++fn fsharps_members(dll: &Path, others: &[&Path]) -> Result<Vec<FcsLibraryMember>, String> {
++    let anchor = fixture_file("renamed_members_anchor", "module Anchor\n");
++    let mut members = try_fcs_library_members(&anchor, dll, others)?;
++    members.retain(|m| {
++        m.is_public && !m.is_extension && matches!(m.kind.as_str(), "property" | "literal")
++    });
++    Ok(members)
++}
++
++fn key(m: &FcsLibraryMember) -> (String, String) {
++    (m.path.join("."), m.name.clone())
++}
++
++fn types_of(members: &[FcsLibraryMember]) -> Types {
++    let mut out = Types::new();
++    for m in members {
++        out.entry(key(m)).or_default().insert(m.ty.clone());
++    }
++    out
++}
++
++/// A row of the metadata tables (`fcs-dump`'s `metadata-members` kind).
++#[derive(serde::Deserialize)]
++#[serde(rename_all = "PascalCase")]
++struct MetadataMember {
++    path: Vec<String>,
++    kind: String,
++    name: String,
++    accessors: Vec<String>,
++}
++
++/// The members of `fsharps` that have another name in the metadata of `dll`,
++/// which .NET's own reader reads. F# gives a property's accessor for its
++/// compiled name, and the tables have the property that the accessor is of.
++fn renamed<'a>(dll: &Path, fsharps: &'a [FcsLibraryMember]) -> Vec<&'a FcsLibraryMember> {
++    #[derive(serde::Deserialize)]
++    #[serde(rename_all = "PascalCase")]
++    struct Reply {
++        members: Vec<MetadataMember>,
++    }
++    let anchor = fixture_file("renamed_members_anchor", "module Anchor\n");
++    let reply = try_invoke_fcs_dump_with_refs("metadata-members", &anchor, &[dll])
++        .expect("read the metadata tables");
++    let reply: Reply = serde_json::from_str(&reply).expect("the shape of metadata-members");
++    let mut properties: BTreeMap<(&[String], &str), BTreeSet<&str>> = BTreeMap::new();
++    let mut events = BTreeSet::new();
++    for m in &reply.members {
++        match m.kind.as_str() {
++            "property" => {
++                for accessor in &m.accessors {
++                    properties
++                        .entry((&m.path, accessor))
++                        .or_default()
++                        .insert(&m.name);
++                }
++            }
++            "event" => {
++                events.insert((m.path.as_slice(), m.name.as_str()));
++            }
++            _ => {}
++        }
++    }
++    fsharps
++        .iter()
++        .filter(|m| match m.kind.as_str() {
++            "literal" => m.compiled_name != m.name,
++            _ => match properties.get(&(m.path.as_slice(), m.compiled_name.as_str())) {
++                Some(names) => names.iter().any(|name| *name != m.name),
++                // F# reads a `CLIEvent` as a property. Any other accessor
++                // without a property lost its own to another's.
++                None => !events.contains(&(m.path.as_slice(), m.name.as_str())),
++            },
++        })
++        .collect()
++}
++
++/// What the reader makes of each renamed member of a library: whether it has
++/// F#'s type under F#'s name, or says that it couldn't read it. Anything else
++/// is an error.
++fn grade_renamed(
++    dll: &Path,
++    ours: &Read,
++    fsharps: &[FcsLibraryMember],
++) -> BTreeMap<(String, String), Result<&'static str, String>> {
++    let types = types_of(fsharps);
++    renamed(dll, fsharps)
++        .into_iter()
++        .map(|m| {
++            let name = key(m);
++            let theirs = &types[&name];
++            let grade = match ours.types.get(&name) {
++                Some(ours) if ours == theirs => Ok("agrees"),
++                None if ours.is_unread(&name) => Ok("unread"),
++                ours => Err(format!("ours {ours:?}, F#'s {theirs:?}")),
++            };
++            (name, grade)
++        })
++        .collect()
++}
++
++/// The library, and the reference assembly that the build makes of it, which
++/// leaves out what other assemblies can't use.
++fn dlls() -> [PathBuf; 2] {
++    let dll = ensure_renamed_members_built();
++    let project = dll
++        .ancestors()
++        .find(|dir| dir.join("Library.fs").exists())
++        .expect("the project's folder");
++    let reference = project.join("obj/Release/net10.0/ref/RenamedMembers.dll");
++    [dll.to_path_buf(), reference]
++}
++
++#[test]
++fn each_name_has_its_own_type() {
++    for dll in dlls() {
++        let ours = ours(&dll);
++        let members = fsharps_members(&dll, &[]).expect("F# reads the library");
++        let mut fsharps = types_of(&members);
++        assert!(fsharps.len() >= 40, "only {} members", fsharps.len());
++        let grades = grade_renamed(&dll, &ours, &members);
++        assert_eq!(grades.len(), 52);
++        for (name, grade) in &grades {
++            assert_eq!(grade, &Ok("unread"), "{name:?} in {}", dll.display());
++        }
++        eprintln!(
++            "unread and not renamed: {:?}",
++            fsharps
++                .keys()
++                .filter(|n| ours.is_unread(n) && !grades.contains_key(n))
++                .collect::<Vec<_>>()
++        );
++        fsharps.retain(|name, _| !ours.is_unread(name));
++        // The reader has a native integer for a property of `nativeptr<byte>`, as
++        // the metadata does.
++        for name in ["Pointer", "Settable"] {
++            fsharps.remove(&("Ren.New.Pointers".into(), name.into()));
++        }
++        // F# reads a `CLIEvent` as a property, and the reader as an event.
++        fsharps.remove(&("Ren.New.Events".into(), "Changed".into()));
++        // `val` fields are properties to the reader and fields to F#.
++        let ours: Types = ours
++            .types
++            .into_iter()
++            .filter(|((path, name), _)| !(path == "Ren.New.Struct" && name == "X"))
++            .filter(|((path, name), _)| path != "Ren.New.Pointers" || name == "Length")
++            .collect();
++        assert_eq!(ours, fsharps, "{}", dll.display());
++    }
++}
++
++/// One use of a member.
++struct Use {
++    label: String,
++    /// The last name of the use.
++    name: TextRange,
++    /// The use with what is in front of the name.
++    whole: TextRange,
++    /// The type or module that the name is looked up in, if it is written.
++    of: Option<TextRange>,
++}
++
++/// The program that uses the members, and where.
++struct Program {
++    text: String,
++    uses: Vec<Use>,
++}
++
++impl Program {
++    fn add(&mut self, declaration: &str, prefix: &str, name: &str) {
++        self.text.push_str(declaration);
++        self.text.push_str(prefix);
++        let start = u32::try_from(self.text.len()).expect("a short program");
++        self.text.push_str(name);
++        self.text.push('\n');
++        let name_range = TextRange::at(TextSize::from(start), TextSize::of(name));
++        self.uses.push(Use {
++            label: format!("{prefix}{name}"),
++            name: name_range,
++            whole: TextRange::new(name_range.start() - TextSize::of(prefix), name_range.end()),
++            of: prefix.strip_suffix('.').filter(|of| *of != "x").map(|of| {
++                TextRange::at(name_range.start() - TextSize::of(prefix), TextSize::of(of))
++            }),
++        });
++    }
++}
++
++const STATICS: &[(&str, &[&str])] = &[
++    (
++        "Widget",
++        &[
++            "Prop",
++            "Alias",
++            "Both",
++            "BothAlias",
++            "Method",
++            "MethodAlias",
++        ],
++    ),
++    (
++        "Derived",
++        &[
++            "Prop",
++            "Alias",
++            "Both",
++            "BothAlias",
++            "Method",
++            "MethodAlias",
++        ],
++    ),
++    ("Swapped", &["Alpha", "Beta"]),
++    ("Record", &["StaticOfRecord", "RecordStaticAlias"]),
++    ("Union", &["StaticOfUnion", "UnionStaticAlias"]),
++    ("Struct", &["StaticOfStruct", "StructStaticAlias"]),
++    ("Signed", &["Prop", "Alias", "HiddenProp", "HiddenAlias"]),
++    (
++        "Values",
++        &[
++            "Lit",
++            "AliasLit",
++            "Dec",
++            "AliasDec",
++            "value",
++            "AliasValue",
++            "Kept",
++        ],
++    ),
++    ("SharedLiterals", &["One", "Two", "AliasShared"]),
++    ("BothRead", &["A", "B", "Shared"]),
++    ("Taken", &["P", "Q"]),
++    ("StaticAuto", &["Auto", "AutoAlias"]),
++    ("Crowded", &CROWDED),
++    ("CrowdedHeir", &CROWDED),
++    ("Literals", &["Lit", "AliasLit"]),
++];
++
++/// Names in and around `Ren.New.Crowded`, whose members the reader withholds,
++/// and its heir.
++const CROWDED: [&str; 10] = [
++    "Elsewhere",
++    "First",
++    "Second",
++    "One",
++    "get_Bar",
++    "Bar",
++    "Beside",
++    "Call",
++    "Stored",
++    "OfHeir",
++];
++
++const INSTANCES: &[(&str, &[&str])] = &[
++    (
++        "Widget",
++        &[
++            "Instance",
++            "InstanceAlias",
++            "InstanceBoth",
++            "InstanceBothAlias",
++            "Auto",
++            "AutoAlias",
++            "Split",
++            "SplitAlias",
++            "Plain",
++        ],
++    ),
++    ("Derived", &["Instance", "InstanceAlias", "Plain"]),
++    ("Swapped", &["First", "Second"]),
++    (
++        "Accessors",
++        &["Lying", "Claims", "Forged", "Alias", "Reads", "Writes", "B"],
++    ),
++    ("Methods", &["A", "B"]),
++    ("Hiding", &["Reads", "Shared"]),
++    ("Units", &["Nothing", "NothingAlias", "Both"]),
++    ("Merged", &["Reads", "Shared"]),
++    ("MergedOther", &["Reads", "Shared", "Open"]),
++    (
++        "Inheriting",
++        &["A", "B", "Shared", "Reads", "Alias", "Writes"],
++    ),
++    ("Record", &["OfRecord", "RecordAlias"]),
++    ("Union", &["OfUnion", "UnionAlias"]),
++    ("Struct", &["OfStruct", "StructAlias"]),
++    ("HidingPlain", &["Open"]),
++    ("Pointers", &["Length"]),
++    ("Crowded", &["Own"]),
++    ("CrowdedHeir", &["Own"]),
++];
++
++fn program() -> Program {
++    let mut p = Program {
++        text: "module Use\nopen Ren.Old\nopen Ren.Signed\nopen Ren.New\n".into(),
++        uses: Vec::new(),
++    };
++    let mut n = 0;
++    let mut next = || {
++        n += 1;
++        n
++    };
++    for (of, names) in STATICS {
++        for name in *names {
++            p.add(&format!("let u{} () = ", next()), &format!("{of}."), name);
++        }
++    }
++    for (of, names) in INSTANCES {
++        for name in *names {
++            p.add(&format!("let u{} (x: {of}) = ", next()), "x.", name);
++        }
++    }
++    p.text
++        .push_str("open Ren.Old.Values\nopen Ren.New.Values\n");
++    for name in ["Lit", "AliasLit", "Dec", "AliasDec", "value", "AliasValue"] {
++        p.add(&format!("let u{} () = ", next()), "", name);
++    }
++    p.text
++        .push_str("open Ren.Old.SharedLiterals\nopen Ren.New.SharedLiterals\n");
++    for name in ["One", "Two"] {
++        p.add(&format!("let u{} () = ", next()), "", name);
++    }
++    p
++}
++
++/// A program that opens a type whose members are withheld, or one that inherits
++/// from it. What it opens hides an older declaration of each name that it has.
++fn program_of_opens() -> Program {
++    let mut p = Program {
++        text: "module Use\n".into(),
++        uses: Vec::new(),
++    };
++    for of in ["Crowded", "CrowdedHeir", "CrowdedOfHeir"] {
++        p.text.push_str(&format!("module Open{of} =\n"));
++        for name in CROWDED {
++            p.text.push_str(&format!("    let {name} = 4uy\n"));
++        }
++        p.text.push_str(&format!("    open type Ren.New.{of}\n"));
++        for name in CROWDED {
++            p.add(&format!("    let use{name} () = "), "", name);
++        }
++    }
++    p
++}
++
++/// The uses that borzoi gives no answer for though F# does.
++const DECLINED: &[&str] = &[
++    // A static that a type inherits, renamed or not.
++    "Derived.Prop",
++    "Derived.Both",
++    "Derived.Method",
++    // Two literals of one compiled name, which the reader doesn't tell apart.
++    "SharedLiterals.One",
++    "SharedLiterals.Two",
++    // Two properties of the type compile to one, so none of its members has an
++    // answer. F# finds an older type's `Shared` past `BothRead`.
++    "BothRead.A",
++    "BothRead.B",
++    "BothRead.Shared",
++    "Taken.P",
++    "Taken.Q",
++    // `AutoAlias` reads it and `Auto` sets it, so the type has two properties
++    // that F# calls `Auto`.
++    "StaticAuto.Auto",
++    // As `BothRead`, and a type that inherits from one. F# finds an older type's
++    // `Elsewhere`.
++    "Crowded.Elsewhere",
++    "Crowded.First",
++    "Crowded.Second",
++    "Crowded.get_Bar",
++    "Crowded.Beside",
++    "Crowded.Call",
++    "Crowded.Stored",
++    "CrowdedHeir.Elsewhere",
++    "CrowdedHeir.First",
++    "CrowdedHeir.Second",
++    "CrowdedHeir.get_Bar",
++    "CrowdedHeir.Beside",
++    "CrowdedHeir.Call",
++    "CrowdedHeir.Stored",
++    "CrowdedHeir.OfHeir",
++    "x.Auto",
++    // Of `Hiding`, `Merged`, `MergedOther` and `Inheriting`, as `BothRead`. An
++    // inherited `B` isn't the answer.
++    "x.Reads",
++    "x.Reads",
++    "x.Reads",
++    "x.Open",
++    "x.A",
++    "x.B",
++    "x.Reads",
++    "x.Writes",
++    // Of `HidingPlain`.
++    "x.Open",
++    // Of `Crowded` and its heir.
++    "x.Own",
++    "x.Own",
++    "One",
++    "Two",
++];
++
++/// How borzoi answers the uses of a program beside F#.
++struct Answers {
++    wrong: Vec<String>,
++    /// The uses that F# binds and borzoi gives no answer for.
++    declined: Vec<String>,
++    agree: usize,
++}
++
++/// What borzoi and F# say of `program`, where borzoi has only those types and
++/// modules of the libraries that `keep` lets through.
++fn answers(program: &Program, dll: &Path, keep: fn(&Entity) -> bool) -> Answers {
++    let system_runtime = ensure_system_runtime_dll();
++    let netstandard = system_runtime.with_file_name("netstandard.dll");
++    let bytes: Vec<Vec<u8>> = [system_runtime.as_path(), netstandard.as_path(), dll]
++        .into_iter()
++        .map(|path| std::fs::read(path).expect("read a library"))
++        .collect();
++    let views: Vec<Ecma335Assembly> = bytes
++        .iter()
++        .map(Vec::as_slice)
++        .chain([fsharp_core_bytes()])
++        .map(|bytes| Ecma335Assembly::parse(bytes).expect("parse a library"))
++        .collect();
++    let env = AssemblyEnv::from_views(&views).expect("read the libraries");
++    let kept = || {
++        let types = views
++            .iter()
++            .flat_map(|v| v.enumerate_type_defs().expect("read the types"));
++        types.collect::<Vec<Entity>>()
++    };
++    let env = if kept().iter().all(keep) {
++        env
++    } else {
++        AssemblyEnv::from_entities(kept().into_iter().filter(keep).collect())
++    };
++
++    let parsed = parse(&program.text);
++    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
++    let recovery = SyntaxRecovery::of(&parsed);
++    let file = ImplFile::cast(parsed.root).expect("an implementation file");
++    let resolved = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
++    let inferred = infer_file(&file, &resolved, &env, &PrecedingTypes::default());
++
++    let path = fixture_file("renamed_members", &program.text);
++    let json = invoke_fcs_dump_with_refs("uses", &path, &[dll]);
++    let theirs = parse_fcs_uses(&json, &program.text);
++
++    let types = types_of(&fsharps_members(dll, &[]).expect("F# reads the library"));
++
++    let (mut wrong, mut declined, mut agree) = (Vec::new(), Vec::new(), 0);
++    for u in &program.uses {
++        // F# can go to an older type of the name for the member.
++        if let Some(of) = u.of
++            && let Some(Resolution::Entity(ours)) = resolved.resolution_at(of)
++        {
++            let ours = env.entity_full_name(ours);
++            let fsharps = theirs
++                .iter()
++                .find(|t| t.end == usize::from(of.end()))
++                .and_then(|t| t.full_name.clone());
++            if fsharps.as_ref().is_some_and(|full| *full != ours) {
++                wrong.push(format!(
++                    "the type of {}: ours {ours}, F#'s {fsharps:?}",
++                    u.label
++                ));
++            }
++        }
++        // The name of what F# finds, with its type or module in front.
++        let fsharps = theirs
++            .iter()
++            .find(|t| t.end == usize::from(u.name.end()) && !t.is_from_definition)
++            .and_then(|t| t.full_name.clone())
++            .filter(|full| full.ends_with(&program.text[u.name]));
++        let ours = inferred
++            .member_resolution_at(u.name)
++            .or_else(|| resolved.resolution_at(u.name))
++            .or_else(|| resolved.resolution_at(u.whole));
++        let ours = match ours {
++            Some(Resolution::Member { parent, idx }) => {
++                let (of, name) = (
++                    env.entity_full_name(parent),
++                    env.member_display_name(parent, idx).to_string(),
++                );
++                let ty = match env.member_at(parent, idx) {
++                    Member::Property(p) => Some(&p.ty),
++                    Member::Field(f) => Some(&f.ty),
++                    _ => None,
++                };
++                if let Some(ty) = ty {
++                    let ours = TypeWriter::default().write(ty, Binding::Function);
++                    let empty = BTreeSet::new();
++                    let theirs = types.get(&(of.clone(), name.clone())).unwrap_or(&empty);
++                    if let Member::Property(p) = env.member_at(parent, idx)
++                        && p.obsolete.is_some()
++                    {
++                        wrong.push(format!("{}: OBSOLETE", u.label));
++                    }
++                    if !theirs.contains(&ours) {
++                        wrong.push(format!("{}: ours is {ours}, F#'s {theirs:?}", u.label));
++                    }
++                }
++                Some(format!("{of}.{name}"))
++            }
++            None | Some(Resolution::Deferred(_)) => None,
++            Some(Resolution::Entity(handle)) => Some(env.entity_full_name(handle)),
++            // One of the file's own.
++            Some(Resolution::Local(_) | Resolution::Item(_)) => fsharps
++                .clone()
++                .filter(|full| full.starts_with("Use."))
++                .or_else(|| Some("the file's own".to_string())),
++            other => panic!("{}: {other:?}", u.label),
++        };
++        match (ours, fsharps) {
++            (Some(ours), Some(fsharps)) if ours == fsharps => agree += 1,
++            (None, Some(_)) => declined.push(u.label.clone()),
++            (None, None) => {}
++            (Some(ours), fsharps) => {
++                wrong.push(format!("{}: ours {ours}, F#'s {fsharps:?}", u.label));
++            }
++        }
++    }
++    Answers {
++        wrong,
++        declined,
++        agree,
++    }
++}
++
++#[test]
++fn each_use_goes_to_the_member_that_fsharp_names() {
++    let program = program();
++    for (dll, is_reference) in dlls().into_iter().zip([false, true]) {
++        let Answers {
++            wrong,
++            declined,
++            agree,
++        } = answers(&program, &dll, |_| true);
++        assert!(
++            wrong.is_empty(),
++            "{} of {} uses in {}:\n{}",
++            wrong.len(),
++            program.uses.len(),
++            dll.display(),
++            wrong.join("\n")
++        );
++        // The rest are names that F# doesn't have, most of them compiled ones.
++        // In the reference assembly, no type with a renamed property has an
++        // answer.
++        if is_reference {
++            eprintln!("REF {agree} {declined:?}");
++        } else {
++            eprintln!("IMPL {agree} {declined:?}");
++        }
++    }
++}
++
++#[test]
++fn an_open_type_hides_older_names_where_members_are_withheld() {
++    let program = program_of_opens();
++    // Any module with a member that couldn't be read makes every `open type`
++    // hide every name, so leave out the one that has some.
++    let keep = |e: &Entity| e.kind != EntityKind::Module || e.assembly.name == "FSharp.Core";
++    let answers = answers(&program, ensure_renamed_members_built(), keep);
++    assert_eq!(answers.wrong, Vec::<String>::new());
++    // F# goes to the type's own or to the older one, and borzoi can't tell.
++    eprintln!("OPEN {} {:?}", answers.agree, answers.declined);
++}
++
++/// Set to a folder of packages (`~/.nuget/packages`) to compare the renamed
++/// properties and literals of every F# library under it.
++const PACKAGES: &str = "BORZOI_FSHARP_LIBRARIES_ROOT";
++
++/// ```sh
++/// BORZOI_FSHARP_LIBRARIES_ROOT=~/.nuget/packages nix develop -c \
++///   cargo test -p borzoi-sema --test all renamed_members_diff:: \
++///   -- --ignored --nocapture
++/// ```
++#[test]
++#[ignore = "reads every F# library in a folder of packages; see BORZOI_FSHARP_LIBRARIES_ROOT"]
++fn each_renamed_member_of_each_package_is_fsharps() {
++    let root = std::env::var_os(PACKAGES)
++        .unwrap_or_else(|| panic!("set {PACKAGES} to a folder of packages"));
++    let mut all = Vec::new();
++    find_dlls(Path::new(&root), &mut all);
++    all.sort();
++    // F# reads each library beside one of every other name, which is where its
++    // dependencies are.
++    let mut one_of_each: BTreeMap<_, &Path> = BTreeMap::new();
++    for dll in &all {
++        one_of_each.insert(dll.file_name().expect("a file name"), dll);
++    }
++    let mut libraries = 0;
++    let mut grades: BTreeMap<&str, usize> = BTreeMap::new();
++    let (mut wrong, mut unread) = (Vec::new(), 0);
++    for dll in &all {
++        let bytes = std::fs::read(dll).expect("read a library");
++        match Ecma335Assembly::parse(&bytes).and_then(|v| v.fsharp_resources()) {
++            Ok(resources) if resources.is_empty() => continue,
++            Ok(_) => {}
++            Err(e) => {
++                wrong.push(format!("{}: borzoi can't read it: {e:?}", dll.display()));
++                continue;
++            }
++        }
++        let others: Vec<&Path> = one_of_each
++            .iter()
++            .filter(|(name, _)| Some(**name) != dll.file_name() && **name != "FSharp.Core.dll")
++            .map(|(_, path)| *path)
++            .collect();
++        let Ok(fsharps) = fsharps_members(dll, &others) else {
++            unread += 1;
++            continue;
++        };
++        libraries += 1;
++        for (name, grade) in grade_renamed(dll, &ours(dll), &fsharps) {
++            let here = format!("{}: {}.{}", dll.display(), name.0, name.1);
++            match grade {
++                Ok(grade) => {
++                    eprintln!("{grade}: {here}");
++                    *grades.entry(grade).or_insert(0) += 1;
++                }
++                Err(e) => wrong.push(format!("{here}: {e}")),
++            }
++        }
++    }
++    eprintln!(
++        "{libraries} libraries ({unread} that F# can't read alone): renamed members {grades:?}"
++    );
++    assert!(!grades.is_empty(), "no renamed member under {root:?}");
++    assert!(
++        wrong.is_empty(),
++        "{} aren't F#'s:\n{}",
++        wrong.len(),
++        wrong.join("\n")
++    );
++}
++
++fn find_dlls(dir: &Path, out: &mut Vec<PathBuf>) {
++    for entry in std::fs::read_dir(dir).expect("read a folder of packages") {
++        let path = entry.expect("a folder entry").path();
++        if path.is_dir() {
++            find_dlls(&path, out);
++        } else if path.extension().is_some_and(|e| e == "dll")
++            && path.components().any(|c| c.as_os_str() == "lib")
++        {
++            out.push(path);
++        }
++    }
++}
++
++#[test]
++#[ignore = "probe"]
++fn probe() {
++    let dll = PathBuf::from(std::env::var("PROBE_DLL").unwrap());
++    let uses = std::fs::read_to_string(std::env::var("PROBE_USES").unwrap()).unwrap();
++    let mut p = Program {
++        text: "module Use\nopen Old\nopen New\n".into(),
++        uses: Vec::new(),
++    };
++    let mut n = 0;
++    for line in uses.lines() {
++        let f: Vec<&str> = line.split(' ').collect();
++        for name in ["O", "P", "S", "Q"] {
++            n += 1;
++            if f[2] == "static" {
++                p.add(&format!("let u{n} () = "), &format!("{}.", f[0]), name);
++            } else {
++                let m = if f[1] == "measure" { "<1>" } else { "" };
++                p.add(&format!("let u{n} (x: {}{m}) = ", f[0]), "x.", name);
++            }
++        }
++    }
++    let a = answers(&p, &dll, |_| true);
++    let mut by: BTreeMap<String, usize> = BTreeMap::new();
++    for w in &a.wrong {
++        *by.entry(
++            w.split_once(": ")
++                .unwrap()
++                .1
++                .chars()
++                .filter(|c| !c.is_ascii_digit())
++                .collect(),
++        )
++        .or_default() += 1;
++    }
++    let q = a.declined.iter().filter(|d| d.ends_with(".Q")).count();
++    eprintln!(
++        "PROBE {} uses {} agree {} declined {} (Q {q}) wrong {}",
++        dll.display(),
++        p.uses.len(),
++        a.agree,
++        a.declined.len(),
++        a.wrong.len()
++    );
++    eprintln!("{by:#?}");
++    eprintln!("{:#?}", a.wrong.iter().take(12).collect::<Vec<_>>());
++}
++
++/// Which names the rule refuses over every library in a folder.
++#[test]
++#[ignore = "probe"]
++fn probe_cost() {
++    let mut all = Vec::new();
++    find_dlls(Path::new(&std::env::var("PROBE_ROOT").unwrap()), &mut all);
++    let (mut fsharp, mut names) = (0, BTreeSet::new());
++    for dll in &all {
++        let bytes = std::fs::read(dll).unwrap();
++        let Ok(view) = Ecma335Assembly::parse(&bytes) else {
++            continue;
++        };
++        if !view.fsharp_resources().is_ok_and(|r| !r.is_empty()) {
++            continue;
++        }
++        fsharp += 1;
++        let Ok(types) = view.enumerate_type_defs() else {
++            continue;
++        };
++        for t in &types {
++            walk(t, &t.namespace, &mut |path, e| {
++                for s in &e.skipped_members {
++                    if s.reason.contains("CompiledName") {
++                        names.insert(format!(
++                            "{} {}.{}",
++                            dll.file_name().unwrap().display(),
++                            path.join("."),
++                            s.name
++                        ));
++                    }
++                }
++            });
++        }
++    }
++    eprintln!("COST {fsharp} F# DLLs, refused: {names:#?}");
++}
+diff --git a/crates/sema/tests/fixtures/renamed_members_env/Library.fs b/crates/sema/tests/fixtures/renamed_members_env/Library.fs
+new file mode 100644
+index 000000000..20c157fe7
+--- /dev/null
++++ b/crates/sema/tests/fixtures/renamed_members_env/Library.fs
+@@ -0,0 +1,351 @@
++/// The names that F# knows here are the ones in `Ren.New` under another name.
++namespace Ren.Old
++
++type Widget() =
++    static member Prop = 4uy
++    static member Alias = 4uy
++    static member Both = 4uy
++
++type BothRead() =
++    static member A = 4uy
++    static member B = 4uy
++    static member Shared = 4uy
++
++type Taken() =
++    static member P = 4uy
++    static member Q = 4uy
++
++type Crowded() =
++    static member Elsewhere = 4uy
++    static member Beside = 4uy
++
++type CrowdedHeir() =
++    static member Elsewhere = 4uy
++
++type Base() =
++    member _.A = 4uy
++    member _.B = 4uy
++    member _.Reads = 4uy
++    member _.Writes = 4uy
++
++module Values =
++    [<Literal>]
++    let Lit = 4uy
++
++    [<Literal>]
++    let AliasLit = 4uy
++
++    [<Literal>]
++    let Dec = 4uy
++
++    [<Literal>]
++    let AliasDec = 4uy
++
++module SharedLiterals =
++    [<Literal>]
++    let One = 4uy
++
++    [<Literal>]
++    let Two = 4uy
++
++/// A property of a class, by how it is read and written.
++namespace Ren.New
++
++type Widget() =
++    let mutable stored = 0
++
++    [<CompiledName("Alias")>]
++    static member Prop = "prop"
++
++    [<CompiledName("BothAlias")>]
++    static member Both
++        with get () = 1.5
++        and set (_: float) = ()
++
++    [<CompiledName("InstanceAlias")>]
++    member _.Instance = 'c'
++
++    [<CompiledName("InstanceBothAlias")>]
++    member _.InstanceBoth
++        with get () = stored
++        and set value = stored <- value
++
++    /// F# compiles this to two properties, `AutoAlias` to read it and `Auto`
++    /// to set it.
++    [<CompiledName("AutoAlias")>]
++    member val Auto = 1L with get, set
++
++    member _.Split
++        with [<CompiledName("SplitAlias")>] get () = 1u
++
++    [<CompiledName("IndexedAlias")>]
++    member _.Indexed
++        with get (i: int) = string i
++
++    [<CompiledName("WrittenAlias")>]
++    member _.Written
++        with set (_: int) = ()
++
++    member _.Plain = "plain"
++
++    [<CompiledName("MethodAlias")>]
++    static member Method(x: int) = x
++
++type Derived() =
++    inherit Widget()
++
++/// Each property compiles to the other's name.
++type Swapped() =
++    /// Alpha.
++    [<CompiledName("Beta")>]
++    static member Alpha = 1
++
++    [<CompiledName("Alpha")>]
++    static member Beta = "beta"
++
++    [<CompiledName("Second")>]
++    member _.First = 1
++
++    [<CompiledName("First")>]
++    member _.Second = "second"
++
++/// The compiler gives a compiled name on an accessor to the property, even one
++/// that looks like another's accessor. F# code can write the attribute that it
++/// records an F# name in, which means nothing here.
++type Accessors() =
++    inherit Ren.Old.Base()
++
++    member _.Lying
++        with [<CompiledName("get_Reads")>] get () = 1
++
++    member _.Claims
++        with [<CompilationSourceName("get_Writes")>] get () = 2
++
++    [<CompiledName("Alias")>]
++    member _.Forged
++        with [<CompilationSourceName("get_B")>] get () = "forged"
++
++/// A method that has an accessor's name and isn't one.
++type Methods() =
++    inherit Ren.Old.Base()
++
++    member _.get_A(x: string) = x
++    member _.set_B(_: string) = ()
++
++/// Two properties compile to one, which reads the first and sets the second.
++type Merged() =
++    [<CompiledName("Shared")>]
++    member _.Reads = 1
++
++    [<CompiledName("Shared")>]
++    member _.Writes
++        with set (_: string) = ()
++
++/// As `Merged`, with the property that is set first in the source, and one that
++/// no other assembly can use.
++type MergedOther() =
++    [<CompiledName("Shared")>]
++    member _.Writes
++        with set (_: string) = ()
++
++    [<CompiledName("Shared")>]
++    member _.Reads = 1
++
++    [<CompiledName("Open")>]
++    member private _.Hidden
++        with set (_: int) = ()
++
++    member _.Open = 1.5
++
++/// Two properties compile to one, which has the type of the one that no other
++/// assembly can use. A reference assembly doesn't have its accessor.
++type Hiding() =
++    [<CompiledName("Shared")>]
++    member private _.Hidden
++        with set (_: int) = ()
++
++    [<CompiledName("Shared")>]
++    member _.Reads = "reads"
++
++/// As `Hiding`, over a property that isn't renamed.
++type HidingPlain() =
++    [<CompiledName("Open")>]
++    member private _.Hidden
++        with set (_: int) = ()
++
++    member _.Open = 1.5
++
++/// Two properties of one type compile to one, so that only the names of its
++/// accessors tell.
++type SameType() =
++    [<CompiledName("Shared")>]
++    member _.Reads = 1
++
++    [<CompiledName("Shared")>]
++    member _.Writes
++        with set (_: int) = ()
++
++/// The compiler gives a getter of `unit` nothing to return.
++type Units() =
++    [<CompiledName("NothingAlias")>]
++    member _.Nothing = ()
++
++    member _.Both
++        with get () = ()
++        and set (_: unit) = ()
++
++/// Two properties compile to one, which can only have the getter of `A`.
++type BothRead() =
++    [<CompiledName("Shared")>]
++    static member A = 1
++
++    [<CompiledName("Shared")>]
++    static member B = "b"
++
++/// `Q` takes the compiled name of `P`, which isn't renamed.
++type Taken() =
++    [<CompiledName("P")>]
++    static member Q = "q"
++
++    static member P = 1
++
++/// As `BothRead`, over a type that has the names too.
++type Inheriting() =
++    inherit Ren.Old.Base()
++
++    [<CompiledName("Shared")>]
++    member _.A = 1
++
++    [<CompiledName("Shared")>]
++    member _.B = "b"
++
++    [<CompiledName("Alias")>]
++    member _.Reads = 1
++
++/// Two static getters compile to one property. The rest is what F# finds beside
++/// them, some of it by a name that an accessor could have.
++type Crowded() =
++    [<CompiledName("One")>]
++    static member First = 1
++
++    [<CompiledName("One")>]
++    static member Second = "second"
++
++    static member get_Bar = 22
++    static member Beside = 'b'
++    static member Call(x: int) = x
++    member _.Own = 1.5
++
++    [<DefaultValue>]
++    static val mutable private hidden: int
++
++    static member val Stored = 1 with get, set
++
++type CrowdedHeir() =
++    inherit Crowded()
++
++    static member OfHeir = "heir"
++
++/// As `Crowded`, with a type parameter.
++type CrowdedOf<'a>() =
++    [<CompiledName("One")>]
++    static member First = 1
++
++    [<CompiledName("One")>]
++    static member Second = "second"
++
++    static member Beside = 'b'
++
++type CrowdedOfHeir() =
++    inherit CrowdedOf<int>()
++
++/// The compiled type of a property that is a pointer isn't its accessors', with
++/// nothing shared.
++type Pointers(p: nativeptr<byte>) =
++    member _.Pointer = p
++    member _.Length = 1
++
++    member _.Settable
++        with get () = p
++        and set (_: nativeptr<byte>) = ()
++
++/// Two types that only the number of type parameters tells apart.
++type Counted() =
++    [<CompiledName("PropAlias")>]
++    static member Prop = 1
++
++type Counted<'a>() =
++    [<CompiledName("OtherAlias")>]
++    static member Prop = "generic"
++
++    [<CompiledName("TupleAlias")>]
++    static member StructTuple = struct (1, "two")
++
++    [<CompiledName("LongAlias")>]
++    static member LongTuple = (1, 2, 3, 4, 5, 6, 7, 8, 'n')
++
++    [<CompiledName("SingleAlias")>]
++    static member Single = System.Tuple<int> 1
++
++type StaticAuto() =
++    [<CompiledName("AutoAlias")>]
++    static member val Auto = 1L with get, set
++
++type Record =
++    { Field: int }
++
++    [<CompiledName("RecordAlias")>]
++    member r.OfRecord = string r.Field
++
++    [<CompiledName("RecordStaticAlias")>]
++    static member StaticOfRecord = 1
++
++type Union =
++    | A
++    | B
++
++    [<CompiledName("UnionAlias")>]
++    member _.OfUnion = "union"
++
++    [<CompiledName("UnionStaticAlias")>]
++    static member StaticOfUnion = 1
++
++[<Struct>]
++type Struct =
++    val X: int
++
++    [<CompiledName("StructAlias")>]
++    member s.OfStruct = string s.X
++
++    [<CompiledName("StructStaticAlias")>]
++    static member StaticOfStruct = 1
++
++type Events() =
++    let changed = Event<System.EventHandler, System.EventArgs>()
++
++    [<CLIEvent; CompiledName("ChangedAlias")>]
++    member _.Changed = changed.Publish
++
++module Values =
++    [<Literal; CompiledName("AliasLit")>]
++    let Lit = "lit"
++
++    [<Literal; CompiledName("AliasDec")>]
++    let Dec = 1.5M
++
++    [<CompiledName("AliasValue")>]
++    let value = 3
++
++    [<Literal>]
++    let Kept = 'k'
++
++    [<Literal; CompiledName("AliasNull")>]
++    let Null: string = null
++
++/// Two literals compile to fields of one name.
++module SharedLiterals =
++    [<Literal; CompiledName("AliasShared")>]
++    let One = 1
++
++    [<Literal; CompiledName("AliasShared")>]
++    let Two = "two"
+diff --git a/crates/sema/tests/fixtures/renamed_members_env/RenamedMembers.fsproj b/crates/sema/tests/fixtures/renamed_members_env/RenamedMembers.fsproj
+new file mode 100644
+index 000000000..d9b1e217e
+--- /dev/null
++++ b/crates/sema/tests/fixtures/renamed_members_env/RenamedMembers.fsproj
+@@ -0,0 +1,22 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <!-- The library behind renamed_members_diff
++       (tests/all/renamed_members_diff.rs): properties and literals that
++       `[<CompiledName>]` compiles to a name other than their F# one. -->
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <AssemblyName>RenamedMembers</AssemblyName>
++    <Deterministic>true</Deterministic>
++    <GenerateDocumentationFile>false</GenerateDocumentationFile>
++    <DebugType>none</DebugType>
++    <DebugSymbols>false</DebugSymbols>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <Compile Include="Signed.fsi" />
++    <Compile Include="Signed.fs" />
++    <Compile Include="Library.fs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/crates/sema/tests/fixtures/renamed_members_env/Signed.fs b/crates/sema/tests/fixtures/renamed_members_env/Signed.fs
+new file mode 100644
+index 000000000..e360f783b
+--- /dev/null
++++ b/crates/sema/tests/fixtures/renamed_members_env/Signed.fs
+@@ -0,0 +1,15 @@
++namespace Ren.Signed
++
++type Signed() =
++    [<CompiledName("Alias")>]
++    static member Prop = 1
++
++    [<CompiledName("HiddenAlias")>]
++    static member HiddenProp = "hidden"
++
++module Literals =
++    [<Literal; CompiledName("AliasLit")>]
++    let Lit = "signed"
++
++    [<Literal; CompiledName("AliasHidden")>]
++    let Hidden = 1
+diff --git a/crates/sema/tests/fixtures/renamed_members_env/Signed.fsi b/crates/sema/tests/fixtures/renamed_members_env/Signed.fsi
+new file mode 100644
+index 000000000..4d4bbc854
+--- /dev/null
++++ b/crates/sema/tests/fixtures/renamed_members_env/Signed.fsi
+@@ -0,0 +1,12 @@
++/// Renamed members that a signature file lists, beside ones that it hides.
++namespace Ren.Signed
++
++type Signed =
++    new: unit -> Signed
++
++    [<CompiledName("Alias")>]
++    static member Prop: int
++
++module Literals =
++    [<Literal; CompiledName("AliasLit")>]
++    val Lit: string = "signed"
+diff --git a/tools/fcs-dump/Program.fs b/tools/fcs-dump/Program.fs
+index ccae25eae..c53216773 100644
+--- a/tools/fcs-dump/Program.fs
++++ b/tools/fcs-dump/Program.fs
+@@ -10648,6 +10648,40 @@ let private usesProjectGraphBatch () =
+     | Some ex -> raise ex
+     | None -> ()
+ 
++/// Every property, field and event in the metadata tables of the assembly at
++/// `path` (the `metadata-members` request), with nothing left out. `Path` is
++/// the namespace and the types around it, as in `libraryMembersOf`. `Accessors` is the names of the
++/// methods that read or set a property.
++let private metadataMembersOf (path: string) =
++    use stream = File.OpenRead path
++    use pe = new System.Reflection.PortableExecutable.PEReader(stream)
++    let md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader pe
++    let rec pathOf (handle: System.Reflection.Metadata.TypeDefinitionHandle) =
++        let t = md.GetTypeDefinition handle
++        let name = md.GetString t.Name
++        let around =
++            if t.GetDeclaringType().IsNil then
++                match md.GetString t.Namespace with
++                | "" -> []
++                | ns -> List.ofArray (ns.Split '.')
++            else
++                pathOf (t.GetDeclaringType())
++        around @ [ name ]
++    [| for handle in md.TypeDefinitions do
++           let t = md.GetTypeDefinition handle
++           let path = List.toArray (pathOf handle)
++           for p in t.GetProperties() do
++               let p = md.GetPropertyDefinition p
++               let accessors = p.GetAccessors()
++               let named =
++                   [| for m in [ accessors.Getter; accessors.Setter ] do
++                          if not m.IsNil then md.GetString (md.GetMethodDefinition m).Name |]
++               {| Path = path; Kind = "property"; Name = md.GetString p.Name; Accessors = named |}
++           for f in t.GetFields() do
++               {| Path = path; Kind = "field"; Name = md.GetString (md.GetFieldDefinition f).Name; Accessors = [||] |}
++           for e in t.GetEvents() do
++               {| Path = path; Kind = "event"; Name = md.GetString (md.GetEventDefinition e).Name; Accessors = [||] |} |]
++
+ /// Whether the assembly at `path` embeds an F# signature resource: the pickle
+ /// whose entities `assembly-entities` grades through FCS. Unreadable counts
+ /// as no.
+@@ -10661,8 +10695,8 @@ let private carriesFSharpSignature (path: string) : bool =
+             md.GetString(md.GetManifestResource(h).Name).StartsWith("FSharpSignature", StringComparison.Ordinal))
+     with _ -> false
+ 
+-/// For an `assembly-entities` request, `switches` (a script's options) without
+-/// any reference whose file name is a requested F# assembly's; any other
++/// For an `assembly-entities` or `library-members` request, `switches` (a
++/// script's options) without any reference whose file name is a requested F# assembly's; any other
+ /// `kind`'s switches unchanged. FCS would load a script reference of the same
+ /// name (the implicit FSharp.Core, say) in preference to the appended
+ /// request, leaving the requested pickle unread. Only an F# assembly's FCS
+@@ -10674,7 +10708,7 @@ let private carriesFSharpSignature (path: string) : bool =
+ /// for the reason [`collectAssemblyEntityRows`] gives: every `let` in that
+ /// loop's sequence nests the rest of it one level deeper in the AST.
+ let private dropScriptRefsNamedLike (kind: string) (refs: string list) (switches: string[]) : string[] =
+-    if kind <> "assembly-entities" then switches else
++    if kind <> "assembly-entities" && kind <> "library-members" then switches else
+     let requested =
+         refs
+         |> List.filter carriesFSharpSignature
+@@ -10747,6 +10781,69 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
+         walk ns e
+     rows.ToArray()
+ 
++/// How many arguments a value of type `t` takes, one after another: the count
++/// the checker makes of an active pattern's type (`stripFunTy`,
++/// `TypedTreeOps.fs`), which looks through type abbreviations.
++let rec private argumentsTaken (t: FSharpType) : int =
++    if t.IsAbbreviation then argumentsTaken t.AbbreviatedType
++    elif t.IsFunctionType then 1 + argumentsTaken t.GenericArguments.[1]
++    else 0
++
++/// Every value, function and member of every type and module the referenced
++/// assembly at `target` declares (the `library-members` request), by the name
++/// F# code uses (`Name`) and the one in the metadata (`CompiledName`). `Path`
++/// is the compiled names of the namespaces, modules and types around it, with
++/// the suffix that counts type parameters. `Type` and `Declared`
++/// tell apart two members that share a name. `Takes` is the number of
++/// arguments that the type of a module's value or function takes, and null for
++/// a member.
++let private libraryMembersOf (checkResults: FSharpCheckFileResults) (target: string) =
++    let assembly =
++        checkResults.ProjectContext.GetReferencedAssemblies()
++        |> List.tryFind (fun a ->
++            match a.FileName with
++            | Some f -> String.Equals(Path.GetFullPath f, target, System.StringComparison.OrdinalIgnoreCase)
++            | None -> false)
++        |> Option.defaultWith (fun () -> failwithf "library-members: %s not referenced" target)
++    let rows = ResizeArray<_>()
++    // `LiteralValue` has nothing for a literal `null`.
++    let isLiteral (m: FSharpMemberOrFunctionOrValue) =
++        m.LiteralValue.IsSome
++        || m.Attributes
++           |> Seq.exists (fun a -> a.IsAttribute<LiteralAttribute>())
++    let kindOf (m: FSharpMemberOrFunctionOrValue) =
++        if isLiteral m then "literal"
++        elif m.IsProperty then "property"
++        elif m.IsEvent then "event"
++        elif m.IsPropertyGetterMethod || m.IsPropertySetterMethod
++             || m.IsEventAddMethod || m.IsEventRemoveMethod then "accessor"
++        elif m.IsMember then "method"
++        else "value"
++    let rec walk (path: string list) (e: FSharpEntity) =
++        if e.IsNamespace then
++            for c in e.NestedEntities do walk (path @ [ e.LogicalName ]) c
++        elif not e.IsFSharpAbbreviation then
++            let path = path @ [ e.CompiledName ]
++            for m in e.MembersFunctionsAndValues do
++                let at = m.DeclarationLocation
++                rows.Add(
++                    {| Path = List.toArray path
++                       Kind = kindOf m
++                       Name = m.LogicalName
++                       CompiledName = m.CompiledName
++                       IsInstance = m.IsInstanceMember
++                       IsExtension = m.IsExtensionMember
++                       IsPublic = m.Accessibility.IsPublic
++                       Declared = sprintf "%s:%d:%d" at.FileName at.StartLine at.StartColumn
++                       Type = (try renderTypeCanonical m.FullType with ex -> "unrendered: " + ex.Message)
++                       Takes = (if m.IsMember then Nullable() else Nullable(argumentsTaken m.FullType)) |})
++            for c in e.NestedEntities do walk path c
++    for e in assembly.Contents.Entities do
++        match e.Namespace with
++        | Some ns when not e.IsNamespace -> walk (List.ofArray (ns.Split '.')) e
++        | _ -> walk [] e
++    rows.ToArray()
++
+ /// The names FCS's completion lists at the end of `text`'s last line with an
+ /// empty partial name: every name in scope there, as `DisplayName`s, each
+ /// once. The list hides an entry a later one shadows, so it supplies names
+@@ -10915,6 +11012,13 @@ let private fileBatchCore () =
+                     // independent IL reader's TypeDefinition rows. Batch-only.
+                     let assemblies = refs |> List.map (assemblyEntitiesOf checkResults) |> List.toArray
+                     JsonSerializer.Serialize({| Assemblies = assemblies |}, compact)
++                | "metadata-members" ->
++                    // See `metadataMembersOf`. Batch-only.
++                    let target =
++                        match refs with
++                        | first :: _ -> Path.GetFullPath first
++                        | [] -> failwith "metadata-members: no reference to read"
++                    JsonSerializer.Serialize({| Members = metadataMembersOf target |}, compact)
+                 | "extension-members" ->
+                     // See `extensionMembersOf`. Batch-only.
+                     let target =
+@@ -10922,6 +11026,13 @@ let private fileBatchCore () =
+                         | first :: _ -> Path.GetFullPath first
+                         | [] -> failwith "extension-members: no reference to read"
+                     JsonSerializer.Serialize({| Members = extensionMembersOf checkResults target |}, compact)
++                | "library-members" ->
++                    // See `libraryMembersOf`. Batch-only.
++                    let target =
++                        match refs with
++                        | first :: _ -> Path.GetFullPath first
++                        | [] -> failwith "library-members: no reference to read"
++                    JsonSerializer.Serialize({| Members = libraryMembersOf checkResults target |}, compact)
+                 | other ->
+                     failwithf "unknown kind %s" other
+         with ex ->
