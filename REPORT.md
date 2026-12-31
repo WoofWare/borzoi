@@ -1,8 +1,7 @@
 # #1254 step 4: definition and hover over every symbol set
 
-Branch: `claude/definition-over-symbol-sets-1254`, one commit (21062620) on
-step 3 (`claude/find-the-symbol-sets-1254`, d21f3bf1), which is on step 1. It
-goes back to Codex as it is.
+Branch: `claude/definition-over-symbol-sets-1254`, one commit (55c6faff) on
+step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d), which is on main.
 
 Rebuilt on the review's design (`claude/cloud-notes-1254`). The search,
 `Effort` and the counted budget are gone; step 3's rule decides which
@@ -32,6 +31,47 @@ projects are tried.
   still falls back to single-file analysis: find-references, completion,
   document and workspace symbols, semantic tokens and diagnostics.
 
+## Codex round 4
+
+No wrong definition, and nothing about the budget, the caches or the order.
+Five findings:
+
+1. **No hover at all isn't a disagreement.** The "depends" hover is given
+   only where two sets' hovers differ. Where every set finds the definition
+   but none has a hover, hover answers nothing over the sets. The decision is
+   now a method of the shared record (`SetAnswers::hover_decision`), and
+   `hover_is_decided_from_the_definition` checks each of its seven cases
+   directly. Undo check: without the change, it fails.
+2. **A cursor in code a set skips.** The loop now checks, before reading
+   either answer, that the cursor isn't in an `INACTIVECODE` token under any
+   set; if it is, neither definition nor hover answers over the sets.
+   `a_cursor_in_code_one_set_skips_is_not_answered` pins the reviewer's
+   shape: each set reads one of two `, n` lines of a tuple. **But it passes
+   without the check too.** In every shape I tried, the sets already disagree
+   there. So I have no input the check changes, and this fix has no undo
+   check yet. I've asked the subagent hunt below to look for one.
+3. **The message promised too much.** The `Tried` sentence now says the
+   answers come "where all N ways the build may define … agree, and the whole
+   project can be read under each". That stays true whatever else a set's
+   fold meets. Of those other refusals, the evaluation can see one: a
+   language version in doubt. The verdict now records it (`version_doubted`,
+   from `ParseInputs::guessed_from`), and the sentence adds that a file which
+   reads differently at another language version prevents it. The wording
+   test checks both sentences.
+4. **Files scanned twice in a request.** `locate_file_over_symbol_sets` now
+   reads the refusal the request's own fold just recorded, rather than
+   folding again, so a request scans once. Step 3's kept names make a warm
+   request scan none.
+5. **The interruption test cancelled too early.** It now cancels at a
+   generated checkpoint of the request itself (1..16), through a `tracing`
+   subscriber, and asserts that a request stops there if it reaches that
+   checkpoint, and finishes if it doesn't. The subscriber counts only
+   checkpoints a notification can stop: `inbox.checkpoint` now carries
+   `watched`. Without that, a cancellation landing on a checkpoint of work
+   run under `Watch::unwatched()` let the request finish, which is how the
+   first try at this failed. 8 requests stopped at their checkpoint over the
+   run.
+
 ## Tests
 
 - **A server that was edited, interrupted or asked twice equals a fresh
@@ -54,16 +94,24 @@ projects are tried.
   rewritten because the sketch deleted it.
 - **One pinned cost test** (`symbol_sets_counts`).
 
+## The hunt for wrong answers
+
+As you asked, a fresh subagent is driving the server: generated small
+projects with `#if` around commas, `open`, whole and twin modules, types,
+cases, parameters and so on; the cursor on every character; each answer
+compared with servers told every possible assignment. It has the diff and the
+round 4 findings, but not my reasoning. I'll add what it finds here.
+
 ## Checks
 
-- Passed on 21062620: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 55c6faff: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
-  tests above; the `project_deferral`, `symbol_sets`, `file_folds` and
-  `parses` unit tests. Clippy's findings from round 3 are fixed: the two
-  eight-argument functions now take a `FoldKey`, the verdict is boxed, the
-  private doc link is plain text, and the one-armed `match` is an `if let`.
-- Running: the whole of `cargo test -p borzoi`, `-p borzoi-corpus-diff` and
-  `-p borzoi-oracle-harness`, and the `lsp` sweeps. I'll add the results.
+  `symbol_sets_*` integration tests (5); and the `project_deferral`,
+  `symbol_sets`, `file_folds`, `parses` and `handlers::symbol_sets` unit
+  tests (65).
+- To run after the hunt: the whole of `cargo test -p borzoi`,
+  `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp`
+  sweeps.
 - Left to CI: `tools/ci/project-corpus-gate.sh`. **Step 4b**, next after
   these reviews, makes the whole-project gate grade such projects; until then
   CI grades this only on generated projects.
