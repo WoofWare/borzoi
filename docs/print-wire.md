@@ -337,6 +337,45 @@ DocXml = text:string
 PrefixOperator = text:string                    -- as written before its operand: `-`, not `~-`
 ```
 
+## An example
+
+These are the bytes of a file with one declaration:
+
+```hex file
+0a 97 b8 b9 42 d6 9a 2a     -- schema
+07                          -- language: V10_0
+01                          -- NamedModule
+00                          --   doc: none
+00                          --   attributes: none
+00                          --   access: none
+01 01 4d                    --   name: one segment, "M"
+00                          --   body: NonRec
+01                          --     decls: one
+00                          --       Let
+00                          --         bindings: NonRec
+01                          --           doc: there is one
+00                          --             Text
+0b 54 68 65 20 61 6e 73 77 65 72 2e  --     "The answer."
+00                          --           attributes: none
+00                          --           is_inline: false
+00                          --           head: Name
+00                          --             is_mutable: false
+00                          --             access: none
+00                          --             name: Ident
+01 78                       --               "x"
+00                          --           body: Const
+06                          --             Int32
+54                          --               42
+```
+
+It is printed so:
+
+```fsharp example
+module M
+/// The answer.
+let x = (42)
+```
+
 ## What a reader refuses
 
 Bytes that are no `File`, and a `File` that is no tree: the format says what is
@@ -370,6 +409,10 @@ A refusal names the value by its fields:
 
 Where two forms look alike, or a name does not say enough:
 
+- A `File`'s `language` is the oldest version of F# that the file has to compile with. Nothing
+  compares it with the version in a request, or with the project's.
+- A name is written without double backticks. The printer adds them where F# needs them. In a
+  [syntax tree](syntax-wire.md) a name has the backticks that the file gave it.
 - A `DocComment` is the `///` lines before a declaration, without the slashes and the one space
   that follows them. A `\n` separates two lines. F# reads it as XML if the first line that isn't
   empty starts with `<`, and otherwise as plain text; the variant has to agree.
@@ -412,6 +455,10 @@ Where two forms look alike, or a name does not say enough:
 `schema` is the 64-bit FNV-1a hash of the words of the table of values above,
 its header left out, and then of the grammar's, its comments left out; each word
 is followed by a space.
+
+The words are those of this file as it is written, so the `|` and the backticks of the table
+count. A word ends at any white space. The header is the table's first two rows. The hash is
+not started again for the grammar. It is now `0x2a9ad642b9b8970a`.
 
 ## Why this format
 

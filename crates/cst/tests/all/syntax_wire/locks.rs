@@ -8,7 +8,7 @@ use borzoi_astgen::lock::{self, Line, Lock, Payload};
 use borzoi_astgen::shape::{Elem, Shape};
 
 use super::CASES;
-use super::schema::{Field, Schema, Ty};
+use super::schema::{DOCUMENT, Field, Schema, Ty};
 
 /// The accessors that answer with a range alone, which no wire holds.
 const RANGES: &[(&str, &str)] = &[("ActivePatName", "name_range")];
@@ -130,6 +130,26 @@ fn a_schema_has_a_place_for_every_line_of_its_lock() {
     assert!(served.iter().all(Option::is_some), "{served:?}");
     let versions: usize = CASES.iter().map(|(case, _)| case.versions.len()).sum();
     assert_eq!(served.len(), versions);
+}
+
+/// The document's table of the schemas has each of them, with its versions and its digest.
+#[test]
+fn the_document_lists_the_schemas() {
+    let rows: String = CASES
+        .iter()
+        .map(|(case, schema)| {
+            let versions: Vec<String> = case.versions.iter().map(|v| v.to_string()).collect();
+            let (versions, module) = (versions.join(", "), case.module);
+            format!(
+                "| {versions} | `{module}.txt` | `{:#018x}` |\n",
+                schema.digest
+            )
+        })
+        .collect();
+    let (_, table) = DOCUMENT
+        .split_once("| F# | schema | digest |\n| --- | --- | --- |\n")
+        .expect("the document lists the schemas");
+    assert_eq!(table, rows);
 }
 
 /// The reader is of the schemas and the document it is held to.

@@ -342,6 +342,21 @@ fn the_crate_names_the_documents_schema_and_depth() {
     assert!(DOCUMENT.contains(&format!("at most {MAX_DEPTH} of them")));
 }
 
+/// The document's example is a file, which prints as the document says, and the
+/// document gives the digest.
+#[test]
+fn the_documents_example_is_as_it_says() {
+    let bytes = crate::generator::example(DOCUMENT, "file");
+    let file = read(&bytes).expect("the example is a file");
+    assert_eq!(rewritten(&file).as_ref(), Ok(&bytes));
+    let (_, printed) = DOCUMENT
+        .split_once("```fsharp example\n")
+        .expect("the example's text");
+    let (printed, _) = printed.split_once("```\n").expect("the end of it");
+    assert_eq!(file.print(), printed);
+    assert!(DOCUMENT.contains(&format!("It is now `{:#018x}`", SCHEMA.digest)));
+}
+
 /// A file of the grammar with `file` for its `ImplFile`, at `language`.
 fn file_bytes(language: &str, file: &str) -> Vec<u8> {
     let mut out = SCHEMA.digest.to_le_bytes().to_vec();

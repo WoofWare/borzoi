@@ -70,3 +70,6 @@ Windows or 32-bit systems.
 
 The [manifest documentation](https://github.com/WoofWare/borzoi/blob/main/docs/generator-manifest.md)
 describes every setting.
+
+To write a generator of your own, start with the
+[protocol documentation](https://github.com/WoofWare/borzoi/blob/main/docs/generator-protocol.md).
