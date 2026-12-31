@@ -68,10 +68,8 @@ that `get_First` backs.
 
 ## Checks
 
-- `cargo fmt --check` on this commit: clean.
-- Clippy (workspace, and `assembly` and `sema` without features) and strict
-  rustdoc: clean, but run before three last edits: a manifest line, a comment in
-  a fixture, and moving a test helper within `common/mod.rs`. Being rerun.
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
+  features) and strict rustdoc: clean on this commit.
 - `borzoi-assembly`: 596 library tests and 7 doctests pass. Of the other 500, one
   failed, on the manifest line above. I checked the line, regenerated it, and its
   group passes (5).
