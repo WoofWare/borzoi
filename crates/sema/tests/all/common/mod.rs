@@ -27,6 +27,7 @@ pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;
 pub mod module_head_corpus;
 pub mod module_value_corpus;
+pub mod name_tables;
 pub mod overload_corpus;
 pub mod project_grade;
 pub mod referenced;
@@ -331,6 +332,8 @@ pub fn try_invoke_fcs_dump_with_refs(
 /// pool ([`fcs_project_batch_pool`]), the legacy oracle's `file-batch` pool
 /// ([`legacy_file_batch_pool`]), which spawns only for a check below the
 /// support floor, and the project-graph pool ([`fcs_graph_batch_pool`]).
+/// The name-tables pool ([`name_tables`]) isn't counted: it takes its children
+/// from what is there for these four, so that the cap needn't grow.
 const FCS_POOLS: usize = 4;
 
 /// Process-wide cap on live `fcs-dump` children, the pools',

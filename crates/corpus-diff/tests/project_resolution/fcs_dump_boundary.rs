@@ -333,6 +333,11 @@ const JSON_OPS: &[JsonOp] = &[
         payload: &["Files", "Diagnostics"],
     },
     JsonOp {
+        name: "name-tables-batch",
+        good: |files| json!({"paths": files, "refs": [], "defines": [], "langversion": null, "exclusiveRefs": false, "names": ["a"], "usesPerFile": 1}),
+        payload: &["Files", "Diagnostics", "Lookups", "Names", "Entries"],
+    },
+    JsonOp {
         name: "xmldoc-batch",
         good: project_check_request,
         payload: &["Files", "Diagnostics"],
