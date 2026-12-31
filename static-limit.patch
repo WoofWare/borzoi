@@ -1,0 +1,1860 @@
+diff --git a/crates/cst/src/directives/expr.rs b/crates/cst/src/directives/expr.rs
+index 9da665302..4ed1bb395 100644
+--- a/crates/cst/src/directives/expr.rs
++++ b/crates/cst/src/directives/expr.rs
+@@ -32,6 +32,15 @@ enum Step {
+ }
+ 
+ impl Condition {
++    /// Every symbol the condition mentions, whether or not [`Self::eval`]
++    /// would look it up.
++    pub fn names(&self) -> impl Iterator<Item = &str> {
++        self.steps.iter().filter_map(|step| match step {
++            Step::Lookup(name) => Some(name.as_str()),
++            Step::Not | Step::SkipIfFalse(_) | Step::SkipIfTrue(_) => None,
++        })
++    }
++
+     /// Call `lookup` for each symbol needed to decide the condition.
+     /// F# symbol names are case-sensitive. Evaluation stops as soon as
+     /// the answer is known, so you can record exactly which names mattered.
+diff --git a/crates/cst/src/directives/line.rs b/crates/cst/src/directives/line.rs
+index ee139ee5c..e0543863b 100644
+--- a/crates/cst/src/directives/line.rs
++++ b/crates/cst/src/directives/line.rs
+@@ -14,6 +14,7 @@
+ 
+ use super::expr::{Condition, ParseError as ExprParseError, parse_if_expr};
+ use crate::language_version::{LanguageFeature, LanguageVersion};
++use std::collections::BTreeSet;
+ use std::ops::Range;
+ 
+ /// A number read from `#nowarn` or `#warnon`. Any signed 32-bit integer
+@@ -146,6 +147,29 @@ pub enum DirectiveErrorKind {
+     UnexpectedTokensAfterDirective,
+ }
+ 
++/// Every symbol that a line of `source` spelt as an `#if` or `#elif` mentions,
++/// wherever the line is: in a region that is skipped, or inside a string or a
++/// comment. The preprocessor reads a condition only at the start of a line,
++/// through [`recognise_directive`], so whatever symbols are defined, the names
++/// it looks up are among these.
++pub fn names_in_conditions(source: &str) -> BTreeSet<String> {
++    let mut names = BTreeSet::new();
++    let bytes = source.as_bytes();
++    let starts = std::iter::once(0).chain(
++        (1..=bytes.len()).filter(|&at| matches!(bytes[at - 1], b'\n' | b'\r')),
++    );
++    for start in starts {
++        if let Some(Ok(Recognised {
++            directive: Directive::If(condition) | Directive::Elif(condition),
++            ..
++        })) = recognise_directive(source, start)
++        {
++            names.extend(condition.names().map(str::to_owned));
++        }
++    }
++    names
++}
++
+ /// Read a directive at byte offset `line_start`, either zero or just
+ /// after `\n` or `\r`. Returns `None` for any other offset, or if the line
+ /// does not match one of the [supported directives](self).
+diff --git a/crates/cst/src/directives/mod.rs b/crates/cst/src/directives/mod.rs
+index 8542b2215..0996adb21 100644
+--- a/crates/cst/src/directives/mod.rs
++++ b/crates/cst/src/directives/mod.rs
+@@ -18,6 +18,6 @@ pub use driver::{
+ pub use expr::{Condition, ParseError, ParseErrorKind, parse_if_expr};
+ pub use line::{
+     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, WarningArgument,
+-    WarningNumber, recognise_directive,
++    WarningNumber, names_in_conditions, recognise_directive,
+ };
+ pub use line_store::{LineDirective, LineDirectiveStore, Remapped};
+diff --git a/crates/lsp/src/handlers/definition.rs b/crates/lsp/src/handlers/definition.rs
+index 590736bf2..8ddf9ae96 100644
+--- a/crates/lsp/src/handlers/definition.rs
++++ b/crates/lsp/src/handlers/definition.rs
+@@ -38,7 +38,7 @@ use crate::handlers::{
+     smallest_resolution_at,
+ };
+ use crate::position::position_to_offset;
+-use crate::semantic::{Effort, FileResolution, LocatedFile, SemanticState};
++use crate::semantic::{RequestEnv, FileResolution, LocatedFile, SemanticState};
+ use crate::server::State;
+ use crate::workspace::Workspace;
+ 
+@@ -208,7 +208,7 @@ fn project_definition(
+         ..
+     } = state;
+     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
+-        return over_symbol_sets(state, &path, uri, byte, watch, &mut Effort::default());
++        return over_symbol_sets(state, &path, uri, byte, watch, &mut None);
+     };
+     // Only the prefix up to this file is folded: F# is order-sensitive, so the
+     // use under the cursor resolves to a def in this file or an earlier one
+@@ -225,29 +225,19 @@ fn project_definition(
+     })
+ }
+ 
+-/// What the folds say of the cursor where the project is refused under its
+-/// evaluation's own symbols only because its files read names the evaluation
+-/// leaves undecided (#1254): the answer of the project's fold under each
+-/// symbol set its build may use
+-/// ([`SemanticState::locate_file_over_symbol_sets`]), where every set gives
+-/// the same one. A set that declines, records nothing at the cursor, or
+-/// names a symbol with no source disagrees with one that answers, and so
+-/// does a set under which the file is a signature item, so the answer is
+-/// [`ProjectDefinition::NotServed`] wherever they don't all agree, as it is
+-/// for a refused project.
+ /// Whether every symbol set the project's build may use leads go-to-definition
+ /// at `byte` of the file at `path` to the same place
+-/// ([`over_symbol_sets`]), counting its work in the request's `effort`.
++/// ([`over_symbol_sets`]).
+ pub(crate) fn agrees_over_symbol_sets(
+     state: &mut State,
+     path: &Path,
+     uri: &Uri,
+     byte: usize,
+     watch: &Watch,
+-    effort: &mut Effort,
++    shared: &mut RequestEnv,
+ ) -> Result<bool, Superseded> {
+     Ok(matches!(
+-        over_symbol_sets(state, path, uri, byte, watch, effort)?,
++        over_symbol_sets(state, path, uri, byte, watch, shared)?,
+         ProjectDefinition::Served(Some(_))
+     ))
+ }
+@@ -262,18 +252,13 @@ pub(crate) fn agrees_over_symbol_sets(
+ /// does a set under which the file is a signature item, so the answer is
+ /// [`ProjectDefinition::NotServed`] wherever they don't all agree, as it is
+ /// for a refused project.
+-///
+-/// The request's work is counted in `effort`, and once it is past its bound
+-/// before a set is folded, no more are: the answer is
+-/// [`ProjectDefinition::NotServed`], and what the request had done is
+-/// recorded for the project's message.
+ fn over_symbol_sets(
+     state: &mut State,
+     path: &Path,
+     uri: &Uri,
+     byte: usize,
+     watch: &Watch,
+-    effort: &mut Effort,
++    shared: &mut RequestEnv,
+ ) -> Result<ProjectDefinition, Superseded> {
+     let State {
+         semantic,
+@@ -281,19 +266,12 @@ fn over_symbol_sets(
+         docs,
+         ..
+     } = state;
+-    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch, effort)?
++    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)?
+     else {
+         return Ok(ProjectDefinition::NotServed);
+     };
+     let mut agreed = None;
+     for located in &sets {
+-        if effort.spent() {
+-            let verdict = effort.too_dear(located.symbols().values().keys());
+-            state
+-                .semantic
+-                .record_symbol_sets_verdict(located.project(), Some(verdict));
+-            return Ok(ProjectDefinition::NotServed);
+-        }
+         if located.file().file.as_impl().is_none() {
+             return Ok(ProjectDefinition::NotServed);
+         }
+@@ -304,12 +282,12 @@ fn over_symbol_sets(
+             ..
+         } = state;
+         let Some(resolution) =
+-            semantic.file_resolution_over_sets(located, workspace, docs, watch, effort)?
++            semantic.file_resolution_over_sets(located, workspace, docs, watch, shared)?
+         else {
+             return Ok(ProjectDefinition::NotServed);
+         };
+         let Some(answer) =
+-            fold_definition(state, located, &resolution, uri, byte, watch, Some(effort))?
++            fold_definition(state, located, &resolution, uri, byte, watch, Some(shared))?
+         else {
+             return Ok(ProjectDefinition::NotServed);
+         };
+@@ -333,7 +311,7 @@ fn fold_definition(
+     uri: &Uri,
+     byte: usize,
+     watch: &Watch,
+-    effort: Option<&mut Effort>,
++    shared: Option<&mut RequestEnv>,
+ ) -> Result<Option<Located>, Superseded> {
+     let State {
+         semantic,
+@@ -365,9 +343,9 @@ fn fold_definition(
+             // Inference folds the prefix in Compile order (a receiver may be
+             // an earlier file's value) and is cached per project.
+             let inferred = match located.file().file.as_impl() {
+-                Some(_) => match effort {
+-                    Some(effort) => semantic
+-                        .file_inference_over_sets(located, workspace, docs, watch, effort)?,
++                Some(_) => match shared {
++                    Some(shared) => semantic
++                        .file_inference_over_sets(located, workspace, docs, watch, shared)?,
+                     None => semantic.file_inference_watched(located, workspace, docs, watch)?,
+                 },
+                 None => None,
+diff --git a/crates/lsp/src/handlers/hover.rs b/crates/lsp/src/handlers/hover.rs
+index e6dd12821..30db4f128 100644
+--- a/crates/lsp/src/handlers/hover.rs
++++ b/crates/lsp/src/handlers/hover.rs
+@@ -40,7 +40,7 @@ use crate::handlers::{
+ };
+ use crate::inbox::{Superseded, Watch, never_superseded};
+ use crate::position::position_to_offset;
+-use crate::semantic::{Effort, FileInference, LocatedFile, ReferenceShortfall, SemanticState};
++use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
+ use crate::server::{State, path_extension};
+ use crate::workspace::Workspace;
+ use crate::xml_doc::inherit::Outcome;
+@@ -164,8 +164,6 @@ fn file_prefix(
+ /// sets don't agree on the definition, the hover is every set's where they
+ /// all give the same one, its text and range alike, and `None` otherwise: the
+ /// caller then answers as for a refused project.
+-///
+-/// The request's work is counted in one [`Effort`], through both.
+ fn hover_over_symbol_sets(
+     state: &mut State,
+     uri: &lsp_types::Uri,
+@@ -176,9 +174,9 @@ fn hover_over_symbol_sets(
+     let Ok(path) = uri.to_file_path() else {
+         return Ok(None);
+     };
+-    let mut effort = Effort::default();
++    let mut shared = None;
+     let defined =
+-        super::definition::agrees_over_symbol_sets(state, &path, uri, byte, watch, &mut effort)?;
++        super::definition::agrees_over_symbol_sets(state, &path, uri, byte, watch, &mut shared)?;
+     let State {
+         semantic,
+         workspace,
+@@ -186,7 +184,7 @@ fn hover_over_symbol_sets(
+         ..
+     } = state;
+     let Some(sets) =
+-        semantic.locate_file_over_symbol_sets(&path, workspace, docs, watch, &mut effort)?
++        semantic.locate_file_over_symbol_sets(&path, workspace, docs, watch)?
+     else {
+         return Ok(None);
+     };
+@@ -194,14 +192,9 @@ fn hover_over_symbol_sets(
+         .first()
+         .map(|first| first.symbols().values().keys().cloned().collect())
+         .unwrap_or_default();
+-    // Each set's hover, until a set gives none or the request's work is
+-    // spent: `None` then.
++    // Each set's hover, or `None` once a set gives none.
+     let mut hovers: Option<Vec<Hover>> = Some(Vec::with_capacity(sets.len()));
+     for located in sets {
+-        if effort.spent() {
+-            hovers = None;
+-            break;
+-        }
+         let State {
+             semantic,
+             workspace,
+@@ -209,7 +202,7 @@ fn hover_over_symbol_sets(
+             ..
+         } = state;
+         let Some(inference) =
+-            semantic.file_inference_over_sets(&located, workspace, docs, watch, &mut effort)?
++            semantic.file_inference_over_sets(&located, workspace, docs, watch, &mut shared)?
+         else {
+             hovers = None;
+             break;
+diff --git a/crates/lsp/src/project_deferral.rs b/crates/lsp/src/project_deferral.rs
+index d8e9c1252..8fbd82ccf 100644
+--- a/crates/lsp/src/project_deferral.rs
++++ b/crates/lsp/src/project_deferral.rs
+@@ -450,29 +450,26 @@ impl Deferral {
+ /// ([`FoldRefusal::UndecidedSymbols`]).
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum SymbolSetsVerdict {
+-    /// Every set folds, so go-to-definition and hover answer where all of them
+-    /// agree.
+-    Answered { sets: usize },
+-    /// The files read more such names than the most a project may read for its
+-    /// sets to be tried: at least these.
++    /// Go-to-definition and hover try every way of giving these names values,
++    /// and answer where all of them agree.
++    Tried { names: Vec<String> },
++    /// The files mention more such names than the most a project may for its
++    /// sets to be tried: these.
+     TooMany { names: Vec<String> },
+-    /// One request did more work over the sets than it may: so many parses,
+-    /// resolutions and inferences of files, with these names found.
+-    TooDear {
+-        names: Vec<String>,
+-        parses: usize,
+-        resolutions: usize,
+-        inferences: usize,
+-    },
++    /// The project has too many files to read each once for every way of
++    /// giving these names values.
++    TooDear { names: Vec<String>, files: usize },
+ }
+ 
+ impl SymbolSetsVerdict {
+     /// What it means for the user, as the end of a sentence.
+     fn phrase(&self) -> String {
+         match self {
+-            SymbolSetsVerdict::Answered { sets } => format!(
+-                "go-to-definition and hover still answer where all {sets} ways the build may \
+-                 define them agree"
++            SymbolSetsVerdict::Tried { names } => format!(
++                "go-to-definition and hover still answer where all {} ways the build may \
++                 define {} agree",
++                1 << names.len(),
++                names.join(", "),
+             ),
+             SymbolSetsVerdict::TooMany { names } => format!(
+                 "the project's files read {} such names ({}), more than the {} for which \
+@@ -481,17 +478,13 @@ impl SymbolSetsVerdict {
+                 names.join(", "),
+                 crate::semantic::MOST_UNDECIDED_NAMES,
+             ),
+-            SymbolSetsVerdict::TooDear {
+-                names,
+-                parses,
+-                resolutions,
+-                inferences,
+-            } => format!(
+-                "the project's files read {}, which only the build decides, in too many \
+-                 places for go-to-definition and hover to try every way it may define them: \
+-                 they stopped after {parses} parses, {resolutions} name resolutions and \
+-                 {inferences} type inferences of its files",
++            SymbolSetsVerdict::TooDear { names, files } => format!(
++                "the build may define {} in {} ways, too many for go-to-definition and hover \
++                 to read the project's {files} files once for each (at most {} files, or four \
++                 times the project's)",
+                 names.join(", "),
++                1 << names.len(),
++                crate::semantic::MOST_FILES_READ,
+             ),
+         }
+     }
+@@ -532,7 +525,7 @@ pub enum FoldRefusal {
+         file: PathBuf,
+         names: Vec<String>,
+         added: Option<BuildAddedSymbols>,
+-        sets: Option<SymbolSetsVerdict>,
++        sets: Option<Box<SymbolSetsVerdict>>,
+     },
+     /// A Compile item parsed to a root node that is neither an implementation
+     /// nor a signature file — an internal invariant break, like a panic.
+@@ -540,6 +533,20 @@ pub enum FoldRefusal {
+ }
+ 
+ impl FoldRefusal {
++    /// The names whose every set of values definition and hover try, if this
++    /// refusal is one they try them for.
++    pub(crate) fn names_tried(&self) -> Option<&[String]> {
++        match self {
++            FoldRefusal::UndecidedSymbols {
++                sets: Some(sets), ..
++            } => match &**sets {
++                SymbolSetsVerdict::Tried { names } => Some(names),
++                SymbolSetsVerdict::TooMany { .. } | SymbolSetsVerdict::TooDear { .. } => None,
++            },
++            _ => None,
++        }
++    }
++
+     /// The cause phrase, or `None` for the arm the evaluation already explains.
+     fn cause(&self) -> Option<String> {
+         match self {
+@@ -772,10 +779,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
+         );
+         deferral.answered_over_symbol_sets = matches!(
+             fold,
+-            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols {
+-                sets: Some(SymbolSetsVerdict::Answered { .. }),
+-                ..
+-            })
++            FoldOutcome::Refused(refusal) if refusal.names_tried().is_some()
+         );
+         out.push(deferral);
+     }
+diff --git a/crates/lsp/src/project_deferral/tests.rs b/crates/lsp/src/project_deferral/tests.rs
+index 21533d840..15f1209ab 100644
+--- a/crates/lsp/src/project_deferral/tests.rs
++++ b/crates/lsp/src/project_deferral/tests.rs
+@@ -698,65 +698,6 @@ fn the_message_says_what_else_may_define_a_symbol() {
+     }
+ }
+ 
+-/// What reading the project under every symbol set came to is said in words
+-/// a user can act on: that definition and hover still answer, or which names
+-/// were read in too many files, or that there were too many names.
+-#[test]
+-fn the_message_says_what_the_symbol_sets_came_to() {
+-    let message = |sets| {
+-        let refusal = FoldRefusal::UndecidedSymbols {
+-            file: PathBuf::from("/w/A.fs"),
+-            names: vec!["NET8_0".to_string()],
+-            added: None,
+-            sets: Some(sets),
+-        };
+-        let parsed = certain_project();
+-        let ds = deferrals(
+-            evaluated_as(&parsed, Served::default()),
+-            FoldOutcome::Refused(&refusal),
+-        );
+-        deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+-    };
+-    let answered = message(SymbolSetsVerdict::Answered { sets: 2 });
+-    assert!(
+-        !answered.contains("go-to-definition, find-references and hover won't see"),
+-        "{answered}"
+-    );
+-    assert!(
+-        answered.contains("find-references, completion, document and workspace symbols"),
+-        "{answered}"
+-    );
+-    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+-    for (sets, parts) in [
+-        (
+-            SymbolSetsVerdict::Answered { sets: 4 },
+-            vec!["go-to-definition and hover still answer", "all 4 ways"],
+-        ),
+-        (
+-            SymbolSetsVerdict::TooDear {
+-                names: names(&["NET8_0", "TRACE"]),
+-                parses: 45,
+-                resolutions: 7,
+-                inferences: 0,
+-            },
+-            vec![
+-                "read NET8_0, TRACE, which only the build decides, in too many places",
+-                "after 45 parses, 7 name resolutions and 0 type inferences",
+-            ],
+-        ),
+-        (
+-            SymbolSetsVerdict::TooMany {
+-                names: names(&["A", "B", "C", "D", "E", "F"]),
+-            },
+-            vec!["6 such names (A, B, C, D, E, F)", "more than the 5"],
+-        ),
+-    ] {
+-        let message = message(sets);
+-        for part in parts {
+-            assert!(message.contains(part), "{part}: {message}");
+-        }
+-    }
+-}
+ 
+ /// Uncertain `#if` symbols decline nothing until a file reads one, and then
+ /// the message names the file, the symbol and why it is not known.
+diff --git a/crates/lsp/src/semantic.rs b/crates/lsp/src/semantic.rs
+index 4d6cff0a6..28f83d517 100644
+--- a/crates/lsp/src/semantic.rs
++++ b/crates/lsp/src/semantic.rs
+@@ -12,7 +12,7 @@ use crate::inbox::{Superseded, Watch, never_superseded};
+ use crate::parses::{ParseMemo, SourceParse};
+ use crate::vfs::Vfs;
+ use borzoi_cst::parser::FileKind;
+-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
++use std::collections::{BTreeMap, HashMap, HashSet};
+ use std::ffi::OsString;
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+ use std::path::{Path, PathBuf};
+@@ -68,7 +68,7 @@ mod project_id_tests;
+ mod stale_build_tests;
+ mod symbol_sets;
+ pub use file_folds::{FileInference, FileResolution, LocatedFile};
+-pub(crate) use symbol_sets::{Effort, MOST_UNDECIDED_NAMES};
++pub(crate) use symbol_sets::{MOST_FILES_READ, MOST_UNDECIDED_NAMES, RequestEnv};
+ 
+ #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+ struct ReferencedAssemblyProjection {
+@@ -486,16 +486,6 @@ pub struct SemanticState {
+     file_parses: HashMap<PathBuf, Vec<CachedParse>>,
+     /// What stamps a use of a [`CachedParse`], counted up by each.
+     parse_uses: u64,
+-    /// When each fold under a symbol set other than the served one was last
+-    /// used ([`Self::use_fold`]): a project keeps at most
+-    /// [`symbol_sets::MOST_SETS`] of them, the one used longest ago going
+-    /// first.
+-    fold_uses: HashMap<FoldKey, u64>,
+-    /// What stamps a use of a fold, counted up by each.
+-    fold_clock: u64,
+-    /// The undecided names the last search over each project's symbol sets
+-    /// found ([`Self::symbol_sets`]), where the next one starts.
+-    names_found: HashMap<ProjectId, BTreeSet<String>>,
+     /// Per-project flattened name index over referenced-assembly entities,
+     /// keyed by the **full value-input set** `build_assembly_env` reads: the
+     /// [`ProjectId`] *and* the canonicalised `dotnet_root` it was
+@@ -1808,9 +1798,8 @@ impl SemanticState {
+     /// [`Self::resolved_prefix_and_env_watched`], with the project's files
+     /// parsed under `symbols`.
+     ///
+-    /// A fold over several symbol sets is handed the request's `effort`,
+-    /// which counts the files it resolves afresh and gives every set the env
+-    /// the first was given ([`symbol_sets::Effort`]).
++    /// A fold over several symbol sets is handed the env the request's first
++    /// set was given, or the place to put it ([`RequestEnv`]).
+     fn resolved_prefix_in(
+         &mut self,
+         project: &Path,
+@@ -1819,10 +1808,9 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        mut effort: Option<&mut symbol_sets::Effort>,
++        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<ResolvedPrefix>, Superseded> {
+         let key = FoldKey::new(project, symbols);
+-        self.use_fold(&key);
+         let project = key.as_path();
+         let lookup_span = tracing::info_span!(
+             "semantic.project_lookup",
+@@ -1915,9 +1903,9 @@ impl SemanticState {
+         let restore_env = self.restore_env(workspace);
+         // The env the fast path built in finding the cached fold's env moved
+         // is the one this generation resolves to: reuse it.
+-        let pinned = effort.as_ref().and_then(|effort| effort.env.clone());
++        let pinned = shared.as_deref().cloned().flatten();
+         let (env, shortfall, retryable) = match (replaced, pinned) {
+-            (_, Some((env, shortfall))) => (env, shortfall, false),
++            (_, Some(pinned)) => pinned,
+             (Some((served, retryable)), None) => (served.env, served.shortfall, retryable),
+             (None, None) => {
+                 let (served, retryable) = self.cached_assembly_env(
+@@ -1932,14 +1920,8 @@ impl SemanticState {
+                 (served.env, served.shortfall, retryable)
+             }
+         };
+-        if let Some(effort) = effort.as_deref_mut() {
+-            if retryable {
+-                effort.transient = true;
+-                return Ok(None);
+-            }
+-            effort
+-                .env
+-                .get_or_insert_with(|| (Arc::clone(&env), shortfall));
++        if let Some(shared) = shared {
++            shared.get_or_insert_with(|| (Arc::clone(&env), shortfall, retryable));
+         }
+         watch.check()?;
+         // The fold horizon: `.file(up_to_index)` and everything it can
+@@ -1978,9 +1960,10 @@ impl SemanticState {
+                 .or_else(|| {
+                     self.prev_resolved
+                         .iter()
+-                        .find(|(other, prev)| {
++                        .filter(|(other, prev)| {
+                             other.project == key.project && Arc::ptr_eq(&prev.env, &env)
+                         })
++                        .min_by_key(|(other, _)| &other.symbols)
+                         .map(|(_, prev)| prev)
+                 });
+             took_incremental = reusable_prev.is_some();
+@@ -2053,9 +2036,6 @@ impl SemanticState {
+         }
+         self.folds += 1;
+         self.last_fold_reused_files = reused_files;
+-        if let Some(effort) = effort {
+-            effort.resolutions += want_len.saturating_sub(reused_files);
+-        }
+         if retryable {
+             tracing::info!(
+                 project = %project.display(),
+@@ -2113,39 +2093,26 @@ impl SemanticState {
+         }))
+     }
+ 
+-    /// Stamp the fold under `key` as used now, and drop the folds of its
+-    /// project under the sets used longest ago, past
+-    /// [`symbol_sets::MOST_SETS`] of them. The fold under the served set is
+-    /// neither counted nor dropped. A dropped fold costs only its folding
+-    /// again, and its parses stay in the per-file caches, bounded by
+-    /// [`MOST_VARIANTS`](crate::parses::MOST_VARIANTS) apart.
+-    fn use_fold(&mut self, key: &FoldKey) {
+-        if key.symbols == SymbolSet::served() {
+-            return;
+-        }
+-        self.fold_clock += 1;
+-        self.fold_uses.insert(key.clone(), self.fold_clock);
+-        loop {
+-            let mut of_project = self
+-                .fold_uses
+-                .iter()
+-                .filter(|(other, _)| other.project == key.project);
+-            if of_project.clone().count() <= symbol_sets::MOST_SETS {
+-                break;
+-            }
+-            let oldest = of_project
+-                .by_ref()
+-                .min_by_key(|(_, used)| **used)
+-                .map(|(oldest, _)| oldest.clone())
+-                .expect("a project past its bound has folds");
+-            self.project_parses.remove(&oldest);
+-            self.resolved_projects.remove(&oldest);
+-            self.inferred_projects.remove(&oldest);
+-            self.prev_resolved.remove(&oldest);
+-            self.observed_fold_refusals.remove(&oldest);
+-            self.superseded.remove(&oldest);
+-            self.fold_uses.remove(&oldest);
+-        }
++    /// Drop every fold of `project` under a symbol set other than the served
++    /// one and those that the fold under the served one, `served`, says to
++    /// try, before any of those is folded. So a project holds the folds of
++    /// one bounded group of sets at a time ([`symbol_sets::symbol_sets`]).
++    fn keep_only_sets<T>(&mut self, project: &ProjectId, served: &Result<T, FoldRefusal>) {
++        let kept = match served {
++            Err(refusal) => refusal.names_tried(),
++            Ok(_) => None,
++        };
++        let keep = |key: &FoldKey| {
++            key.project != *project
++                || key.symbols == SymbolSet::served()
++                || kept.is_some_and(|names| key.symbols.values().keys().eq(names))
++        };
++        self.project_parses.retain(|key, _| keep(key));
++        self.resolved_projects.retain(|key, _| keep(key));
++        self.inferred_projects.retain(|key, _| keep(key));
++        self.prev_resolved.retain(|key, _| keep(key));
++        self.observed_fold_refusals.retain(|key, _| keep(key));
++        self.superseded.retain(|key, _| keep(key));
+     }
+ 
+     /// Drop `env`, and every fold against it, once its tables are past
+@@ -2217,8 +2184,7 @@ impl SemanticState {
+     }
+ 
+     /// [`Self::inferred_prefix_watched`], with the project's files parsed
+-    /// under `symbols`, counting what it infers afresh in `effort` where it
+-    /// is handed one ([`Self::resolved_prefix_in`]).
++    /// under `symbols` ([`Self::resolved_prefix_in`]).
+     fn inferred_prefix_in(
+         &mut self,
+         project: &Path,
+@@ -2227,7 +2193,7 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        mut effort: Option<&mut symbol_sets::Effort>,
++        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<InferredPrefix>, Superseded> {
+         let Some(prefix) = self.resolved_prefix_in(
+             project,
+@@ -2236,7 +2202,7 @@ impl SemanticState {
+             workspace,
+             docs,
+             watch,
+-            effort.as_deref_mut(),
++            shared,
+         )?
+         else {
+             return Ok(None);
+@@ -2260,9 +2226,10 @@ impl SemanticState {
+             .or_else(|| {
+                 self.inferred_projects
+                     .iter()
+-                    .find(|(other, cached)| {
++                    .filter(|(other, cached)| {
+                         other.project == key.project && Arc::ptr_eq(&cached.env, env)
+                     })
++                    .min_by_key(|(other, _)| &other.symbols)
+                     .map(|(_, cached)| cached)
+             })
+             .map(|cached| Arc::clone(&cached.inferred));
+@@ -2289,11 +2256,6 @@ impl SemanticState {
+                 None => (borzoi_sema::infer_project(files, resolved, env), Vec::new()),
+             };
+             self.last_inference_reused_files = reused.iter().filter(|r| **r).count();
+-            if let Some(effort) = effort {
+-                effort.inferences += resolved
+-                    .len()
+-                    .saturating_sub(self.last_inference_reused_files);
+-            }
+             Arc::new(inferred)
+         };
+         self.inferred_projects.insert(
+@@ -2398,7 +2360,6 @@ impl SemanticState {
+         watch: &Watch,
+     ) -> Result<Option<&'a ProjectParses>, Superseded> {
+         let key = FoldKey::new(project, symbols);
+-        self.use_fold(&key);
+         self.validate_cached_fold(&key, workspace, docs);
+         if !self.project_parses.contains_key(&key) {
+             let stale = self.superseded.remove(&key);
+@@ -2610,6 +2571,9 @@ impl SemanticState {
+             .map(|parses| (parses, inputs)),
+             Err(refusal) => Err(refusal),
+         };
++        if key.symbols == SymbolSet::served() {
++            self.keep_only_sets(&key.project, &outcome);
++        }
+         match &outcome {
+             Ok(_) => {
+                 // A refusal recovering changes every open buffer's tokens
+@@ -2622,30 +2586,8 @@ impl SemanticState {
+             }
+             Err(refusal) => {
+                 let evaluation = workspace.evaluation_id(&key.project);
+-                let mut refusal = refusal.clone();
+-                // What the symbol sets came to ([`Self::symbol_sets`]) stands
+-                // for the same refusal under the same evaluation, as last
+-                // confirmed: the next request that tries the sets confirms it.
+-                if let (
+-                    FoldRefusal::UndecidedSymbols {
+-                        file, names, sets, ..
+-                    },
+-                    Some((
+-                        FoldRefusal::UndecidedSymbols {
+-                            file: was_file,
+-                            names: was_names,
+-                            sets: was_sets,
+-                            ..
+-                        },
+-                        was_evaluation,
+-                    )),
+-                ) = (&mut refusal, self.observed_fold_refusals.get(key))
+-                    && (&*file, &*names, evaluation) == (was_file, was_names, *was_evaluation)
+-                {
+-                    sets.clone_from(was_sets);
+-                }
+                 self.observed_fold_refusals
+-                    .insert(key.clone(), (refusal, evaluation));
++                    .insert(key.clone(), (refusal.clone(), evaluation));
+             }
+         }
+         Ok(outcome)
+@@ -2847,6 +2789,8 @@ fn undecided_symbols(
+     file: &Path,
+     parse: Option<&borzoi_cst::parser::Parse>,
+     decided: &DecidedSymbols,
++    project_files: &[PathBuf],
++    docs: &Vfs,
+ ) -> Option<FoldRefusal> {
+     let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
+     if decided.decides(queried) {
+@@ -2864,7 +2808,7 @@ fn undecided_symbols(
+             DecidedSymbols::AllButAdded { added, .. } => Some(added.clone()),
+             DecidedSymbols::Every | DecidedSymbols::Only(_) => None,
+         },
+-        sets: None,
++        sets: symbol_sets::symbol_sets(project_files, decided, docs).map(Box::new),
+     })
+ }
+ 
+@@ -2965,7 +2909,7 @@ fn build_parses(
+         }) {
+             let (source_file, recovery, source) = hit;
+             // The variant may be another project's, whose verdict decides more.
+-            if let Some(refusal) = undecided_symbols(&include, source.parse(), decided) {
++            if let Some(refusal) = undecided_symbols(&include, source.parse(), decided, includes, docs) {
+                 return Ok(Err(refusal));
+             }
+             files.push(source_file);
+@@ -2991,7 +2935,7 @@ fn build_parses(
+         // gate below refuses the file unless it has the same tree at every
+         // version the build may check at, and a tree holds the directives that
+         // ask.
+-        if let Some(refusal) = undecided_symbols(&include, Some(parse), decided) {
++        if let Some(refusal) = undecided_symbols(&include, Some(parse), decided, includes, docs) {
+             tracing::info!(
+                 project = %project.display(),
+                 file = %include.display(),
+diff --git a/crates/lsp/src/semantic/file_folds.rs b/crates/lsp/src/semantic/file_folds.rs
+index 8ad3f065b..49d6ee09c 100644
+--- a/crates/lsp/src/semantic/file_folds.rs
++++ b/crates/lsp/src/semantic/file_folds.rs
+@@ -11,13 +11,13 @@ use borzoi_sema::{
+     AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
+ };
+ 
+-use super::symbol_sets::{Effort, SymbolSets};
++use super::symbol_sets::{RequestEnv, every_set};
+ use super::{
+     InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
+     SemanticState,
+ };
+ use crate::inbox::{Superseded, Watch};
+-use crate::project_deferral::{FoldOutcome, FoldRefusal};
++use crate::project_deferral::FoldOutcome;
+ use crate::vfs::Vfs;
+ use crate::workspace::{SymbolSet, Workspace};
+ 
+@@ -194,16 +194,14 @@ impl SemanticState {
+     /// ([`Self::locate_file_watched`]), so a caller asks this only where that
+     /// found nothing.
+     ///
+-    /// The search counts its parses in `effort`, the request's, which the
+-    /// caller hands on to each set's fold
+-    /// ([`Self::file_resolution_over_sets`]).
++    /// Which sets those are is the refusal's own record
++    /// (`FoldRefusal::names_tried`).
+     pub(crate) fn locate_file_over_symbol_sets(
+         &mut self,
+         path: &Path,
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        effort: &mut Effort,
+     ) -> Result<Option<Vec<LocatedFile>>, Superseded> {
+         let Some(project) = workspace.owning_project_watched(path, watch)? else {
+             return Ok(None);
+@@ -217,20 +215,12 @@ impl SemanticState {
+         }
+         let id = super::ProjectId::new(&project);
+         let evaluation = workspace.evaluation_id(&id);
+-        if !matches!(
+-            self.fold_outcome(&id, evaluation),
+-            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. })
+-        ) {
+-            return Ok(None);
+-        }
+-        let SymbolSets::Found { names, sets } =
+-            self.symbol_sets(&project, workspace, docs, watch, effort)?
+-        else {
++        let FoldOutcome::Refused(refusal) = self.fold_outcome(&id, evaluation) else {
+             return Ok(None);
+         };
+-        if names.is_empty() {
++        let Some(sets) = refusal.names_tried().map(every_set) else {
+             return Ok(None);
+-        }
++        };
+         let mut located = Vec::with_capacity(sets.len());
+         for set in &sets {
+             let Some(parses) = self.parses_in(&project, set, workspace, docs, watch)? else {
+@@ -259,16 +249,16 @@ impl SemanticState {
+ 
+     /// [`Self::file_resolution_watched`], for a file located under one of a
+     /// project's symbol sets ([`Self::locate_file_over_symbol_sets`]): the
+-    /// fold counts in the request's `effort`, and is given its env.
++    /// fold is given the request's env.
+     pub(crate) fn file_resolution_over_sets(
+         &mut self,
+         located: &LocatedFile,
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        effort: &mut Effort,
++        shared: &mut RequestEnv,
+     ) -> Result<Option<FileResolution>, Superseded> {
+-        self.file_resolution_with(located, workspace, docs, watch, Some(effort))
++        self.file_resolution_with(located, workspace, docs, watch, Some(shared))
+     }
+ 
+     fn file_resolution_with(
+@@ -277,7 +267,7 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        effort: Option<&mut Effort>,
++        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<FileResolution>, Superseded> {
+         Ok(self
+             .resolved_prefix_in(
+@@ -287,7 +277,7 @@ impl SemanticState {
+                 workspace,
+                 docs,
+                 watch,
+-                effort,
++                shared,
+             )?
+             .and_then(|prefix| FileResolution::of(located, prefix)))
+     }
+@@ -305,7 +295,7 @@ impl SemanticState {
+     }
+ 
+     /// [`Self::file_inference_watched`], for a file located under one of a
+-    /// project's symbol sets, counting in the request's `effort`
++    /// project's symbol sets, with the request's env
+     /// ([`Self::file_resolution_over_sets`]).
+     pub(crate) fn file_inference_over_sets(
+         &mut self,
+@@ -313,9 +303,9 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        effort: &mut Effort,
++        shared: &mut RequestEnv,
+     ) -> Result<Option<FileInference>, Superseded> {
+-        self.file_inference_with(located, workspace, docs, watch, Some(effort))
++        self.file_inference_with(located, workspace, docs, watch, Some(shared))
+     }
+ 
+     fn file_inference_with(
+@@ -324,7 +314,7 @@ impl SemanticState {
+         workspace: &mut Workspace,
+         docs: &Vfs,
+         watch: &Watch,
+-        effort: Option<&mut Effort>,
++        shared: Option<&mut RequestEnv>,
+     ) -> Result<Option<FileInference>, Superseded> {
+         let Some(InferredPrefix { prefix, inference }) = self.inferred_prefix_in(
+             &located.project,
+@@ -333,7 +323,7 @@ impl SemanticState {
+             workspace,
+             docs,
+             watch,
+-            effort,
++            shared,
+         )?
+         else {
+             return Ok(None);
+diff --git a/crates/lsp/src/semantic/symbol_sets.rs b/crates/lsp/src/semantic/symbol_sets.rs
+index 392969afe..037ed6826 100644
+--- a/crates/lsp/src/semantic/symbol_sets.rs
++++ b/crates/lsp/src/semantic/symbol_sets.rs
+@@ -2,285 +2,90 @@
+ //! (#1254, `docs/symbol-sets-plan.md`, step 3).
+ //!
+ //! A project's evaluation can leave some `#if` names undecided: names the
+-//! build may add, such as `NET8_0_OR_GREATER`. Its files read some of them.
+-//! [`SemanticState::symbol_sets`] finds the undecided names that any of the
+-//! project's parses reads, closed under "parse the project under every set of
+-//! values for the names found so far, and add what those parses read", and
+-//! gives every set of values for them.
++//! build may add, such as `NET8_0_OR_GREATER`. [`symbol_sets`] takes every
++//! undecided name that a line of the project's files spelt as an `#if` or
++//! `#elif` mentions, in skipped regions, strings and comments too, and says
++//! whether definition and hover try every way of giving them values.
+ //!
+-//! What that promises: under each set, every file's parse reads only names
+-//! that the set or the evaluation decides. So the real build's symbols agree
+-//! with one set on every name any set's parse reads, and every file parses
+-//! the same under that set as under the real symbols: the first directive
+-//! where the two parses differed would read a name whose value differs, which
+-//! the closure would have found. The tests in `symbol_sets/tests.rs` hold it.
++//! **What it promises.** The preprocessor reads a condition only at the start
++//! of a line, so whatever symbols are defined, the names a parse looks up are
++//! among the ones found. So the real build's symbols agree with one set on
++//! every name that any parse reads, and every file parses the same under
++//! both. Nothing rests on the scan being right: a set's fold refuses a file
++//! that reads an undecided name, as every fold does.
+ //!
+-//! Where the request has parsed more than four times the project's files
+-//! (and a few more), it stops ([`SymbolSets::TooDear`]), and where they would be
+-//! more than 32 it stops too ([`SymbolSets::TooMany`]).
+-//!
+-//! Where the names can't be closed, the search refuses with the refusal it
+-//! met, as the fold of the project under its evaluation's own symbols does:
+-//! a file that can't be read or whose parse recorded nothing, an evaluation
+-//! that doesn't give a trusted Compile order, a project whose own defines are
+-//! unknown (a target outside the SDK may change them, and so take a name
+-//! away), and every other refusal of the fold.
+-#![cfg_attr(
+-    not(test),
+-    expect(dead_code, reason = "no request is answered over symbol sets yet")
+-)]
++//! **The bound.** A project is tried where the files read, one for each file
++//! and set, are at most four times its files or [`MOST_FILES_READ`],
++//! whichever is more, and it mentions at most [`MOST_UNDECIDED_NAMES`] names.
++//! That is decided from the evaluation and the texts alone, before any
++//! file is parsed, so no cache, earlier request or order can change it.
+ 
+ use std::collections::{BTreeMap, BTreeSet};
+-use std::path::Path;
++use std::path::PathBuf;
+ use std::sync::Arc;
+ 
++use borzoi_cst::directives::names_in_conditions;
+ use borzoi_sema::AssemblyEnv;
+ 
+-use super::{FoldKey, ParseInputs, ProjectId, ReferenceShortfall, SemanticState};
+-use crate::inbox::{Superseded, Watch};
+-use crate::project_deferral::{FoldRefusal, SymbolSetsVerdict};
++use super::ReferenceShortfall;
++use crate::project_deferral::SymbolSetsVerdict;
+ use crate::vfs::Vfs;
+-use crate::workspace::{DecidedSymbols, SymbolSet, Workspace};
++use crate::workspace::{DecidedSymbols, SymbolSet};
+ 
+-/// The most undecided names a project's files may read for it to be folded
+-/// under every set of values for them: 2⁵ = 32 sets. Every project the #1254
+-/// prototype measured read at most 5.
++/// The most undecided names a project's files may mention for it to be folded
++/// under every set of values for them: 2⁵ = 32 sets.
+ pub(crate) const MOST_UNDECIDED_NAMES: usize = 5;
+ 
+-/// How much work of each kind, past four times the project's files, one
+-/// request may do over its symbol sets ([`Effort`]): each set parses again,
+-/// and resolves again, every file that reads a name it gives another value,
+-/// and every file after one whose declarations it changes. A project of 200
+-/// files that all read 5 names would take 32 times its own fold (108 s and
+-/// 780 MB on the measurements of #1254); one whose single file reads them
+-/// takes 231 parses and 1.4 s more than its own fold.
+-pub(crate) const SPARE_WORK: usize = 32;
++/// The most files read over all of a project's sets, where that is more than
++/// four times its files.
++pub(crate) const MOST_FILES_READ: usize = 1024;
+ 
+-/// The work one request has done over a project's symbol sets, counted as it
+-/// is done: what a cache answered is not counted. The request makes one and
+-/// hands it to the search and to every fold it asks for, which stop once a
+-/// kind is past four times the project's files and [`SPARE_WORK`].
+-#[derive(Debug, Default)]
+-pub(crate) struct Effort {
+-    /// The most of each kind, once the search knows how many files there are.
+-    most: Option<usize>,
+-    /// Files parsed afresh.
+-    pub(crate) parses: usize,
+-    /// Files resolved afresh, by the folds of the sets.
+-    pub(crate) resolutions: usize,
+-    /// Files inferred afresh, by the folds of the sets.
+-    pub(crate) inferences: usize,
+-    /// The assembly env the first set's fold was given, which every other
+-    /// set's is given too: the env reads no symbols, so it is the same for
+-    /// all of them, and a reference that took long to resolve (a restore)
+-    /// is resolved once.
+-    pub(crate) env: Option<(Arc<AssemblyEnv>, Option<ReferenceShortfall>)>,
+-    /// Whether the env was one a transient failure left incomplete, which is
+-    /// not cached: the request then folds no more sets, as a request over
+-    /// one fold answers nothing past such an env either.
+-    pub(crate) transient: bool,
+-}
++/// The assembly env the first set's fold was given, which the request gives
++/// every other set's: the env reads no symbols, so it is the same for all of
++/// them, and references that took long to resolve (a restore) are resolved
++/// once, even where a transient failure keeps the env from being cached (the
++/// flag).
++pub(crate) type RequestEnv = Option<(Arc<AssemblyEnv>, Option<ReferenceShortfall>, bool)>;
+ 
+-impl Effort {
+-    /// What the request had done when it stopped, over `names`.
+-    pub(crate) fn too_dear<'a>(
+-        &self,
+-        names: impl IntoIterator<Item = &'a String>,
+-    ) -> SymbolSetsVerdict {
+-        SymbolSetsVerdict::TooDear {
+-            names: names.into_iter().cloned().collect(),
+-            parses: self.parses,
+-            resolutions: self.resolutions,
+-            inferences: self.inferences,
+-        }
++/// What reading the project whose Compile items are `files` under every
++/// symbol set comes to.
++pub(super) fn symbol_sets(
++    files: &[PathBuf],
++    decided: &DecidedSymbols,
++    docs: &Vfs,
++) -> Option<SymbolSetsVerdict> {
++    // Only a project whose own defines are known has names a set can give a
++    // value ([`SymbolSet::apply`]).
++    if !matches!(decided, DecidedSymbols::AllButAdded { .. }) {
++        return None;
+     }
+-
+-    /// Whether some kind of work is past the most.
+-    pub(crate) fn spent(&self) -> bool {
+-        self.most.is_some_and(|most| {
+-            self.parses > most || self.resolutions > most || self.inferences > most
+-        })
+-    }
+-}
+-
+-/// The most folds a project keeps under symbol sets other than the served
+-/// one: as many as one search can find, 2 to the power of
+-/// [`MOST_UNDECIDED_NAMES`].
+-pub(crate) const MOST_SETS: usize = 1 << MOST_UNDECIDED_NAMES;
+-
+-/// What [`SemanticState::symbol_sets`] found.
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-pub(crate) enum SymbolSets {
+-    /// The undecided names that the project's files read, and a set for each
+-    /// way of giving them values, in order. With no such names, the one set
+-    /// is [`SymbolSet::served`].
+-    Found {
+-        names: BTreeSet<String>,
+-        sets: Vec<SymbolSet>,
+-    },
+-    /// The files read more than [`MOST_UNDECIDED_NAMES`] undecided names: these, at least.
+-    TooMany { names: BTreeSet<String> },
+-    /// The request parsed more than four times the project's files, and
+-    /// [`SPARE_WORK`] more ([`Effort`]): this many, with these names found.
+-    TooDear {
+-        names: BTreeSet<String>,
+-        parses: usize,
+-    },
+-    /// The names can't be closed, for this reason.
+-    Refused(FoldRefusal),
+-}
+-
+-impl SemanticState {
+-    /// The undecided names that `project`'s files read, and every set of
+-    /// values for them, found by parsing the project under each set (the
+-    /// module's docs).
+-    ///
+-    /// The search starts from the names the last one found, which leaves the
+-    /// project's folds under those names' sets the ones most recently used,
+-    /// and so the ones its bound keeps ([`MOST_SETS`]). Where a name it starts
+-    /// from is no longer read under any set, it starts again from none, so
+-    /// that the sets halve when an edit removes the last read of a name.
+-    pub(crate) fn symbol_sets(
+-        &mut self,
+-        project: &Path,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        effort: &mut Effort,
+-    ) -> Result<SymbolSets, Superseded> {
+-        let id = ProjectId::new(project);
+-        let served = workspace.file_symbols_for_project(project);
+-        let start: BTreeSet<String> = self
+-            .names_found
+-            .remove(&id)
+-            .unwrap_or_default()
+-            .into_iter()
+-            .filter(|name| !served.decided.names(name))
+-            .collect();
+-        let restart = !start.is_empty();
+-        let (read, mut outcome) = self.search(project, start, workspace, docs, watch, effort)?;
+-        if let SymbolSets::Found { names, .. } = &outcome
+-            && restart
+-            && !names.is_subset(&read)
+-        {
+-            outcome = self
+-                .search(project, BTreeSet::new(), workspace, docs, watch, effort)?
+-                .1;
+-        }
+-        if let SymbolSets::Found { names, .. } = &outcome {
+-            self.names_found.insert(id, names.clone());
+-        }
+-        let verdict = match &outcome {
+-            SymbolSets::Found { names, sets } if !names.is_empty() => {
+-                Some(SymbolSetsVerdict::Answered { sets: sets.len() })
+-            }
+-            SymbolSets::TooMany { names } => Some(SymbolSetsVerdict::TooMany {
+-                names: names.iter().cloned().collect(),
+-            }),
+-            SymbolSets::TooDear { names, .. } => Some(effort.too_dear(names)),
+-            SymbolSets::Found { .. } | SymbolSets::Refused(_) => None,
+-        };
+-        self.record_symbol_sets_verdict(project, verdict);
+-        Ok(outcome)
+-    }
+-
+-    /// Record what reading `project` under every symbol set came to on the
+-    /// refusal of its fold under its evaluation's own symbols, so that the
+-    /// message that explains the refusal says it ([`SymbolSetsVerdict`]).
+-    pub(crate) fn record_symbol_sets_verdict(
+-        &mut self,
+-        project: &Path,
+-        verdict: Option<SymbolSetsVerdict>,
+-    ) {
+-        if let Some((FoldRefusal::UndecidedSymbols { sets, .. }, _)) = self
+-            .observed_fold_refusals
+-            .get_mut(&FoldKey::new(project, &SymbolSet::served()))
+-        {
+-            *sets = verdict;
+-        }
+-    }
+-
+-    /// The closure, from the names `start`, with the names that any set's
+-    /// parses read.
+-    fn search(
+-        &mut self,
+-        project: &Path,
+-        start: BTreeSet<String>,
+-        workspace: &mut Workspace,
+-        docs: &Vfs,
+-        watch: &Watch,
+-        effort: &mut Effort,
+-    ) -> Result<(BTreeSet<String>, SymbolSets), Superseded> {
+-        // Only a project whose own defines are known has names a set can give
+-        // a value ([`SymbolSet::apply`]); any other is folded under its
+-        // evaluation's own symbols alone.
+-        let can_vary = matches!(
+-            workspace.file_symbols_for_project(project).decided,
+-            DecidedSymbols::AllButAdded { .. }
++    let mut names = BTreeSet::new();
++    for file in files {
++        // A file that can't be read is refused by every set's fold.
++        let text = docs.text_of(file)?;
++        names.extend(
++            names_in_conditions(&text)
++                .into_iter()
++                .filter(|name| !decided.names(name)),
+         );
+-        let files = match ParseInputs::of(project, &SymbolSet::served(), workspace) {
+-            Ok(inputs) => inputs.items.len(),
+-            Err(refusal) => return Ok((BTreeSet::new(), SymbolSets::Refused(refusal))),
+-        };
+-        effort.most.get_or_insert(4 * files + SPARE_WORK);
+-        // The names any set's parses read.
+-        let mut read: BTreeSet<String> = BTreeSet::new();
+-        let mut names = start;
+-        let outcome = 'closure: loop {
+-            let sets = every_set(&names);
+-            for set in &sets {
+-                let parsed = self.parses.parsed();
+-                let parses = self.parses_in(project, set, workspace, docs, watch)?;
+-                let parses = parses.cloned();
+-                effort.parses += usize::try_from(self.parses.parsed() - parsed)
+-                    .expect("a count of parses fits in memory");
+-                if effort.spent() {
+-                    break 'closure SymbolSets::TooDear {
+-                        names,
+-                        parses: effort.parses,
+-                    };
+-                }
+-                if let Some(parses) = parses {
+-                    read.extend(
+-                        parses
+-                            .sources()
+-                            .iter()
+-                            .filter_map(|source| source.parse())
+-                            .flat_map(|parse| parse.preprocessor.queried_symbols.iter().cloned()),
+-                    );
+-                    continue;
+-                }
+-                let refusal = self
+-                    .observed_fold_refusals
+-                    .get(&FoldKey::new(project, set))
+-                    .map(|(refusal, _)| refusal.clone())
+-                    .expect("a fold that gives no parses records its refusal");
+-                let FoldRefusal::UndecidedSymbols { names: read, .. } = &refusal else {
+-                    break 'closure SymbolSets::Refused(refusal);
+-                };
+-                if !can_vary {
+-                    break 'closure SymbolSets::Refused(refusal);
+-                }
+-                // With no new name, the parse recorded nothing it read.
+-                let before = names.len();
+-                names.extend(read.iter().cloned());
+-                if names.len() == before {
+-                    break 'closure SymbolSets::Refused(refusal);
+-                }
+-                if names.len() > MOST_UNDECIDED_NAMES {
+-                    break 'closure SymbolSets::TooMany { names };
+-                }
+-                continue 'closure;
+-            }
+-            break SymbolSets::Found { names, sets };
+-        };
+-        Ok((read, outcome))
+     }
++    let names: Vec<String> = names.into_iter().collect();
++    if names.len() > MOST_UNDECIDED_NAMES {
++        return Some(SymbolSetsVerdict::TooMany { names });
++    }
++    let sets = 1 << names.len();
++    if sets * files.len() > MOST_FILES_READ.max(4 * files.len()) {
++        return Some(SymbolSetsVerdict::TooDear {
++            names,
++            files: files.len(),
++        });
++    }
++    Some(SymbolSetsVerdict::Tried { names })
+ }
+ 
+ /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
+ /// first giving every name `false`.
+-fn every_set(names: &BTreeSet<String>) -> Vec<SymbolSet> {
++pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
+     (0..1u64 << names.len())
+         .map(|bits| {
+             SymbolSet::new(
+diff --git a/crates/lsp/src/semantic/symbol_sets/tests.rs b/crates/lsp/src/semantic/symbol_sets/tests.rs
+index b816bd419..9363cb5cf 100644
+--- a/crates/lsp/src/semantic/symbol_sets/tests.rs
++++ b/crates/lsp/src/semantic/symbol_sets/tests.rs
+@@ -21,8 +21,11 @@ use proptest::prelude::*;
+ use tempfile::TempDir;
+ 
+ use super::*;
+-use crate::inbox::never_superseded;
+-use crate::parses::{MOST_VARIANTS, ParseMemo};
++use crate::inbox::{Watch, never_superseded};
++use crate::parses::ParseMemo;
++use crate::project_deferral::{FoldOutcome, FoldRefusal};
++use crate::semantic::{FoldKey, ProjectId, SemanticState};
++use crate::workspace::Workspace;
+ 
+ /// A name the project defines.
+ const DEFINED: &str = "FOO";
+@@ -187,8 +190,6 @@ struct Exercised {
+     found_later: u64,
+     /// Projects that read too many names.
+     too_many: u64,
+-    /// Projects whose sets would take too many parses.
+-    too_dear: u64,
+     /// Files written with `#elif`.
+     elif: u64,
+ }
+@@ -237,28 +238,19 @@ fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+     for undecided in UNDECIDED {
+         prop_assert!(!served.decided.names(undecided), "{undecided} is undecided");
+     }
+-    let found =
+-        never_superseded(sema.symbol_sets(&proj, &mut ws, &docs, &watch, &mut Effort::default()));
+-    let (names, sets) = match found {
+-        SymbolSets::Found { names, sets } => (names, sets),
+-        SymbolSets::TooDear { names, parses } => {
+-            prop_assert!(parses > 4 * case.files.len() + SPARE_WORK);
+-            for name in &names {
+-                prop_assert!(!served.decided.names(name));
+-            }
+-            exercised.too_dear += 1;
+-            return Ok(());
++    let (names, sets) = match verdict(&mut sema, &mut ws, &docs, &proj) {
++        None => (BTreeSet::new(), vec![SymbolSet::served()]),
++        Some(SymbolSetsVerdict::Tried { names }) => {
++            let sets = every_set(&names);
++            (names.into_iter().collect::<BTreeSet<_>>(), sets)
+         }
+-        SymbolSets::TooMany { names } => {
++        Some(SymbolSetsVerdict::TooMany { names }) => {
+             prop_assert!(names.len() > MOST_UNDECIDED_NAMES);
+-            for name in &names {
+-                prop_assert!(!served.decided.names(name));
+-            }
+             exercised.too_many += 1;
+             return Ok(());
+         }
+-        SymbolSets::Refused(refusal) => {
+-            return Err(TestCaseError::fail(format!("refused: {refusal:?}")));
++        Some(SymbolSetsVerdict::TooDear { .. }) => {
++            return Err(TestCaseError::fail("three files are never too many"));
+         }
+     };
+     prop_assert_eq!(sets.len(), 1 << names.len());
+@@ -378,7 +370,6 @@ fn the_real_symbols_parse_as_one_found_set_does() {
+             && e.found > 0
+             && e.found_later > 0
+             && e.too_many > 0
+-            && e.too_dear > 0
+             && e.elif > 0,
+         "{e:?}"
+     );
+@@ -401,278 +392,55 @@ fn project(dir: &Path, defines: &str, files: &[(&str, &str)]) -> std::path::Path
+     proj
+ }
+ 
+-fn symbol_sets_of(proj: &Path) -> SymbolSets {
+-    let mut ws = Workspace::default();
+-    let mut sema = SemanticState::new();
+-    never_superseded(sema.symbol_sets(
+-        proj,
+-        &mut ws,
+-        &Vfs::new(),
+-        &Watch::unwatched(),
+-        &mut Effort::default(),
+-    ))
+-}
+-
+-/// Where the project's own defines are unknown, a set can't give a name a
+-/// value, so the names can't be closed, however many a file reads.
+-#[test]
+-fn unknown_defines_refuse() {
+-    let tmp = TempDir::new().unwrap();
+-    let proj = project(
+-        tmp.path(),
+-        "<Refused>$([System.String]::Copy('x'))</Refused><DefineConstants Condition=\"'$(Refused)' == 'x'\">FOO</DefineConstants>",
+-        &[(
+-            "A.fs",
+-            "#if NET8_0 || TRACE || NULLABLE || NET472 || NET6_0 || NET7_0\nlet a = 1\n#endif\n",
+-        )],
+-    );
+-    assert!(matches!(
+-        symbol_sets_of(&proj),
+-        SymbolSets::Refused(FoldRefusal::UndecidedSymbols { .. })
+-    ));
+-}
+-
+-/// A Compile item that can't be read refuses as the fold does, whatever
+-/// the sets.
+-#[test]
+-fn a_missing_file_refuses() {
+-    let tmp = TempDir::new().unwrap();
+-    let proj = project(
+-        tmp.path(),
+-        "",
+-        &[("A.fs", "#if NET8_0\nlet a = 1\n#endif\n")],
+-    );
+-    let compile = "<Compile Include=\"A.fs\" /><Compile Include=\"Missing.fs\" />";
+-    std::fs::write(
+-        &proj,
+-        format!("<Project><ItemGroup>{compile}</ItemGroup></Project>"),
+-    )
+-    .unwrap();
+-    let found = symbol_sets_of(&proj);
+-    assert!(
+-        matches!(&found, SymbolSets::Refused(refusal) if !matches!(refusal, FoldRefusal::UndecidedSymbols { .. })),
+-        "{found:?}"
+-    );
+-}
+-
+-/// Sets that hold more than four parses per file, and a few more, are too
+-/// dear: two files that each read 5 names in directives of their own are
+-/// parsed under all 32 sets each. One such file alone is not, and neither
+-/// are two whose names are read in one `||`, which stops reading at the
+-/// first name defined, so their files are parsed only 6 times each.
+-#[test]
+-fn too_many_parses_are_too_dear() {
+-    let apart = "#if NET8_0\n#endif\n#if TRACE\n#endif\n#if NULLABLE\n#endif\n#if NET472\n#endif\n#if NET6_0\nlet a = 1\n#endif\n";
+-    let either = "#if NET8_0 || TRACE || NULLABLE || NET472 || NET6_0\nlet a = 1\n#endif\n";
+-    let found = |files: &[(&str, &str)]| {
+-        let tmp = TempDir::new().unwrap();
+-        let proj = project(tmp.path(), "", files);
+-        symbol_sets_of(&proj)
+-    };
+-    let one = found(&[("A.fs", apart), ("B.fs", "let b = 1\n")]);
+-    assert!(
+-        matches!(&one, SymbolSets::Found { sets, .. } if sets.len() == 32),
+-        "{one:?}"
+-    );
+-    let two = found(&[("A.fs", either), ("B.fs", either)]);
+-    assert!(
+-        matches!(&two, SymbolSets::Found { sets, .. } if sets.len() == 32),
+-        "{two:?}"
+-    );
+-    let dear = found(&[("A.fs", apart), ("B.fs", apart)]);
+-    assert!(
+-        matches!(&dear, SymbolSets::TooDear { names, parses } if *parses > 4 * 2 + SPARE_WORK && names.len() == 5),
+-        "{dear:?}"
+-    );
+-}
+-
+-/// How a search over a file's text ends.
+-#[derive(Debug, Clone, Copy)]
+-enum Ending {
+-    Found,
+-    TooMany,
+-    TooDear,
+-    Interrupted,
+-}
+-
+-/// The text of `A.fs` (and of `B.fs`, which only the too-dear ending
+-/// reads names in) for the `i`th name typed, which ends each search as
+-/// `ending` says.
+-fn texts(i: usize, ending: Ending) -> (String, String) {
+-    let new = format!("#if NET{}_0\nlet a = 1\n#endif\n", i + 20);
+-    let others = |names: &[&str]| -> String {
+-        names
+-            .iter()
+-            .map(|name| format!("#if {name}\n#endif\n"))
+-            .collect()
+-    };
+-    match ending {
+-        Ending::Found | Ending::Interrupted => (new, "let b = 1\n".to_string()),
+-        Ending::TooMany => (
+-            new + &others(&["TRACE", "NULLABLE", "NET472", "NET6_0", "NETSTANDARD2_0"]),
+-            "let b = 1\n".to_string(),
+-        ),
+-        Ending::TooDear => {
+-            let four = others(&["TRACE", "NULLABLE", "NET472", "NET6_0"]);
+-            (new.clone() + &four, new + &four)
++/// What the refusal of `project`'s own fold says of its symbol sets, `None`
++/// where it folds.
++fn verdict(
++    sema: &mut SemanticState,
++    ws: &mut Workspace,
++    docs: &Vfs,
++    project: &Path,
++) -> Option<SymbolSetsVerdict> {
++    never_superseded(sema.parses_for_project_watched(project, ws, docs, &Watch::unwatched()));
++    let id = ProjectId::new(project);
++    match sema.fold_outcome(&id, ws.evaluation_id(&id)) {
++        FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { sets, .. }) => {
++            sets.as_deref().cloned()
+         }
++        FoldOutcome::Succeeded => None,
++        other => panic!("{other:?}"),
+     }
+ }
+ 
+-/// A watch that stops at its first checkpoint: the request it watches for
+-/// is cancelled.
+-fn stopped() -> Watch {
+-    let (sender, inbox) = crate::inbox::channel(16);
+-    let (step, _) = inbox.begin_step(16);
+-    let watch = step.for_requests([lsp_server::RequestId::from(1)]);
+-    sender
+-        .send(lsp_server::Message::Notification(
+-            lsp_server::Notification::new(
+-                "$/cancelRequest".to_string(),
+-                lsp_types::CancelParams {
+-                    id: lsp_types::NumberOrString::Number(1),
+-                },
+-            ),
+-        ))
+-        .unwrap();
+-    assert!(watch.check().is_err(), "the watch stops");
+-    watch
+-}
+-
+-/// Twenty names typed one after another, the searches ending each way, the
+-/// folds of each set folded, and the project's folds and each file's parses
+-/// stay within their bounds.
++/// The bound is on the sets times the files, whichever files read the names.
+ #[test]
+-fn twenty_names_stay_within_the_bounds() {
+-    for ending in [
+-        Ending::Found,
+-        Ending::TooMany,
+-        Ending::TooDear,
+-        Ending::Interrupted,
++fn the_bound_is_on_files_read() {
++    let names = ["NET8_0", "TRACE", "NULLABLE", "NET472", "NET6_0"];
++    for (k, n, tried) in [
++        (5, 32, true),
++        (5, 33, false),
++        (3, 128, true),
++        (3, 129, false),
++        (2, 300, true),
+     ] {
++        let first: String = names[..k].iter().map(|n| format!("#if {n}\n#endif\n")).collect();
++        let files: Vec<(String, String)> = (0..n)
++            .map(|i| (format!("F{i}.fs"), if i == 0 { first.clone() } else { String::new() }))
++            .collect();
++        let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
+         let tmp = TempDir::new().unwrap();
+-        let proj = project(tmp.path(), "", &[("A.fs", ""), ("B.fs", "")]);
+-        let paths = [tmp.path().join("A.fs"), tmp.path().join("B.fs")];
+-        let uri =
+-            |path: &Path| <lsp_types::Uri as crate::uri::UriExt>::from_file_path(path).unwrap();
+-        let mut ws = Workspace::default();
+-        let mut sema = SemanticState::new();
+-        let mut docs = Vfs::new();
+-        for i in 1..=20 {
+-            let (a, b) = texts(i, ending);
+-            docs.insert(uri(&paths[0]), a);
+-            docs.insert(uri(&paths[1]), b);
+-            let watch = match ending {
+-                Ending::Interrupted if i % 2 == 0 => stopped(),
+-                _ => Watch::unwatched(),
+-            };
+-            let Ok(found) = sema.symbol_sets(&proj, &mut ws, &docs, &watch, &mut Effort::default())
+-            else {
+-                continue;
+-            };
+-            match (ending, &found) {
+-                (Ending::Found | Ending::Interrupted, SymbolSets::Found { sets, .. }) => {
+-                    for set in sets {
+-                        let _ = never_superseded(sema.resolved_prefix_in(
+-                            &proj,
+-                            set,
+-                            usize::MAX,
+-                            &mut ws,
+-                            &docs,
+-                            &Watch::unwatched(),
+-                            None,
+-                        ));
+-                    }
+-                }
+-                (Ending::TooMany, SymbolSets::TooMany { .. })
+-                | (Ending::TooDear, SymbolSets::TooDear { .. }) => {}
+-                _ => panic!("{ending:?} at {i}: {found:?}"),
+-            }
+-        }
+-        let id = ProjectId::new(&proj);
+-        let of_project = |keys: Vec<&FoldKey>| {
+-            keys.into_iter()
+-                .filter(|key| key.project == id && key.symbols != SymbolSet::served())
+-                .count()
+-        };
+-        for (cache, held) in [
+-            ("parses", of_project(sema.project_parses.keys().collect())),
+-            (
+-                "resolved",
+-                of_project(sema.resolved_projects.keys().collect()),
+-            ),
+-            ("previous", of_project(sema.prev_resolved.keys().collect())),
+-            (
+-                "refusals",
+-                of_project(sema.observed_fold_refusals.keys().collect()),
+-            ),
+-        ] {
+-            assert!(held <= MOST_SETS, "{ending:?}: {held} {cache}");
+-        }
+-        for path in &paths {
+-            let variants = sema
+-                .file_parses
+-                .iter()
+-                .find(|(cached, _)| crate::paths::paths_equal(cached, path))
+-                .map_or(0, |(_, variants)| variants.len());
+-            assert!(variants <= MOST_VARIANTS, "{ending:?}: {variants} variants");
+-            assert!(sema.parses.held(path) <= MOST_VARIANTS, "{ending:?}: memo");
+-        }
+-    }
+-}
+-
+-/// A search repeated right after one that found 32 sets parses nothing, and
+-/// folds none of them again: the bounds hold all that the first one made,
+-/// and the second starts from the names the first found.
+-#[test]
+-fn a_repeated_search_parses_nothing() {
+-    // One `&&` chain, which stops reading at the first name undefined, so
+-    // each round of the search finds one more name, and the sets of the
+-    // earlier rounds are used before the last round's.
+-    let five = "#if NET8_0 && TRACE && NULLABLE && NET472 && NET6_0\nlet a = 1\n#endif\n";
+-    let tmp = TempDir::new().unwrap();
+-    let proj = project(tmp.path(), "", &[("A.fs", five), ("B.fs", "let b = 1\n")]);
+-    let mut ws = Workspace::default();
+-    let mut sema = SemanticState::new();
+-    let docs = Vfs::new();
+-    let watch = Watch::unwatched();
+-    let first =
+-        never_superseded(sema.symbol_sets(&proj, &mut ws, &docs, &watch, &mut Effort::default()));
+-    assert!(
+-        matches!(&first, SymbolSets::Found { sets, .. } if sets.len() == MOST_SETS),
+-        "{first:?}"
+-    );
+-    let SymbolSets::Found { sets, .. } = &first else {
+-        unreachable!()
+-    };
+-    let built: Vec<crate::semantic::ProjectParses> = sets
+-        .iter()
+-        .map(|set| {
+-            sema.project_parses[&FoldKey::new(&proj, set)]
+-                .parses
+-                .clone()
+-        })
+-        .collect();
+-    sema.parses.begin_generation();
+-    let again =
+-        never_superseded(sema.symbol_sets(&proj, &mut ws, &docs, &watch, &mut Effort::default()));
+-    assert_eq!(again, first);
+-    assert_eq!(sema.parses.end_generation().parsed, 0);
+-    for (set, built) in sets.iter().zip(&built) {
+-        assert!(
+-            sema.project_parses[&FoldKey::new(&proj, set)]
+-                .parses
+-                .is_same_build(built),
+-            "the set's fold is the one the first search built: {set:?}"
++        let proj = project(tmp.path(), "", &files);
++        let found = verdict(&mut SemanticState::new(), &mut Workspace::default(), &Vfs::new(), &proj);
++        assert_eq!(
++            matches!(found, Some(SymbolSetsVerdict::Tried { .. })),
++            tried,
++            "{k} names, {n} files: {found:?}"
+         );
+     }
+ }
+ 
+-/// A search starts from the names the last one found, and starts again from
+-/// none where one of them is no longer read: an edit that removes the last
+-/// read of a name halves the sets.
++/// Twenty names typed one after another: only the last one's sets are held.
+ #[test]
+-fn removing_the_last_read_of_a_name_halves_the_sets() {
++fn a_renamed_symbol_drops_its_sets_folds() {
+     let tmp = TempDir::new().unwrap();
+     let proj = project(tmp.path(), "", &[("A.fs", "")]);
+     let uri =
+@@ -680,41 +448,72 @@ fn removing_the_last_read_of_a_name_halves_the_sets() {
+     let mut ws = Workspace::default();
+     let mut sema = SemanticState::new();
+     let mut docs = Vfs::new();
+-    let watch = Watch::unwatched();
+-    let mut sets_of = |docs: &Vfs| match never_superseded(sema.symbol_sets(
+-        &proj,
+-        &mut ws,
+-        docs,
+-        &watch,
+-        &mut Effort::default(),
+-    )) {
+-        SymbolSets::Found { names, sets } => (names.len(), sets.len()),
+-        other => panic!("{other:?}"),
+-    };
+-    docs.insert(
+-        uri.clone(),
+-        "#if NET8_0\n#endif\n#if TRACE\n#endif\n".to_string(),
+-    );
+-    assert_eq!(sets_of(&docs), (2, 4));
+-    docs.insert(uri, "#if NET8_0\n#endif\n".to_string());
+-    assert_eq!(sets_of(&docs), (1, 2));
++    for i in 1..=20 {
++        docs.insert(uri.clone(), format!("#if NET{}_0\nlet a = 1\n#endif\n", i + 20));
++        let Some(SymbolSetsVerdict::Tried { names }) = verdict(&mut sema, &mut ws, &docs, &proj)
++        else {
++            panic!("tried")
++        };
++        for set in every_set(&names) {
++            never_superseded(sema.resolved_prefix_in(
++                &proj, &set, usize::MAX, &mut ws, &docs, &Watch::unwatched(), None,
++            ));
++        }
++        let held = |keys: Vec<&FoldKey>| {
++            keys.iter().filter(|key| key.symbols != SymbolSet::served()).count()
++        };
++        assert_eq!(held(sema.project_parses.keys().collect()), 2);
++        assert_eq!(held(sema.resolved_projects.keys().collect()), 2);
++        assert_eq!(held(sema.prev_resolved.keys().collect()), 2);
++    }
+ }
+ 
+-/// A project whose files read no undecided name has the one set it is
+-/// served under.
++/// Whatever symbols are defined, the names a parse looks up are among those
++/// the scan finds, for lines in any order: strings and comments left open,
++/// directives in them, odd spacing, lone carriage returns, bad conditions.
+ #[test]
+-fn no_undecided_name_is_the_served_set() {
+-    let tmp = TempDir::new().unwrap();
+-    let proj = project(
+-        tmp.path(),
+-        "<DefineConstants>FOO</DefineConstants>",
+-        &[("A.fs", "#if FOO\nlet a = 1\n#endif\n")],
+-    );
+-    assert_eq!(
+-        symbol_sets_of(&proj),
+-        SymbolSets::Found {
+-            names: BTreeSet::new(),
+-            sets: vec![SymbolSet::served()],
++fn the_scan_finds_every_name_a_parse_reads() {
++    const LINES: [&str; 26] = [
++        "#if A", "#if B && C", "#if !A || (C && B)", "#elif C", "#elif B || A", "#else", "#endif",
++        "  #if B", "\t#elif A // x", "#if(A)", "#if A B", "#if", "#if // C", "\"\"\"", "\"",
++        "(*", "*)", "let x = 1", "$\"{", "}\"", "$$\"\"\"{{", "// #if A", "x #if A", "#nowarn \"40\"",
++        "#if A // B", "#if \u{e9} || A'",
++    ];
++    let names = ["A", "B", "C", "\u{e9}", "A'"];
++    let mut state = 0x9e37_79b9_7f4a_7c15u64;
++    let mut next = |n: usize| {
++        state ^= state << 13;
++        state ^= state >> 7;
++        state ^= state << 17;
++        (state % n as u64) as usize
++    };
++    let (mut read, mut more) = (0u64, 0u64);
++    for _ in 0..20_000 {
++        let mut text = String::from(if next(20) == 0 { "\u{feff}" } else { "" });
++        for _ in 0..1 + next(9) {
++            text.push_str(LINES[next(LINES.len())]);
++            text.push_str(["\n", "\n", "\r\n", "\r"][next(4)]);
+         }
+-    );
++        let found = names_in_conditions(&text);
++        for bits in 0..32u32 {
++            let symbols: HashSet<String> = names
++                .iter()
++                .enumerate()
++                .filter(|(i, _)| bits & (1 << i) != 0)
++                .map(|(_, n)| n.to_string())
++                .collect();
++            for lang in [
++                borzoi_cst::language_version::LanguageVersion::MIN,
++                borzoi_cst::language_version::LanguageVersion::Preview,
++            ] {
++                let queried =
++                    borzoi_cst::directives::preprocess_at(&text, &symbols, lang).queried_symbols;
++                assert!(queried.is_subset(&found), "{queried:?} {found:?} {text:?}");
++                read += u64::from(!queried.is_empty());
++                more += u64::from(queried.len() < found.len());
++            }
++        }
++    }
++    eprintln!("read names: {read}; found more than read: {more}");
++    assert!(read > 0 && more > 0);
+ }
+diff --git a/crates/lsp/tests/all/symbol_sets_counts.rs b/crates/lsp/tests/all/symbol_sets_counts.rs
+index 5dca73c05..a5ae09172 100644
+--- a/crates/lsp/tests/all/symbol_sets_counts.rs
++++ b/crates/lsp/tests/all/symbol_sets_counts.rs
+@@ -91,84 +91,13 @@ fn verdict(state: &mut State, dir: &Path) -> Option<SymbolSetsVerdict> {
+     let id = ProjectId::new(&dir.join("P.fsproj"));
+     let evaluation = state.workspace.evaluation_id(&id);
+     match state.semantic.fold_outcome(&id, evaluation) {
+-        FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { sets, .. }) => sets.clone(),
++        FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { sets, .. }) => {
++            sets.as_deref().cloned()
++        }
+         other => panic!("refused for undecided symbols: {other:?}"),
+     }
+ }
+ 
+-/// Where every file reads all 5 names, the sets would parse each file 32
+-/// times: the request falls back as for a refused project, and the message
+-/// says how many files read which names.
+-#[test]
+-fn sets_too_dear_are_not_tried_and_the_message_says_why() {
+-    let tmp = tempfile::TempDir::new().unwrap();
+-    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+-    let files = project(&dir, 3, 5);
+-    for file in &files {
+-        let mut text = host_fs::read_to_string(file).unwrap();
+-        for name in NAMES {
+-            text.push_str(&format!("#if {name}\n#endif\n"));
+-        }
+-        fs::write(file, text).unwrap();
+-    }
+-    let last = files.last().unwrap();
+-    let mut state = crate::common::state().with_ownership_ceiling(&dir);
+-    state
+-        .docs
+-        .insert(uri(last), host_fs::read_to_string(last).unwrap());
+-    let (location, generation) = definition_of_shared(&mut state, last);
+-    assert_eq!(location, None);
+-    assert_eq!(generation.folds, 0, "no set is folded");
+-    let mut all: Vec<String> = NAMES.iter().map(|n| n.to_string()).collect();
+-    all.sort();
+-    let verdict = verdict(&mut state, &dir);
+-    assert!(
+-        matches!(&verdict, Some(SymbolSetsVerdict::TooDear { names, parses, .. }) if *names == all && *parses > 4 * 3 + 32),
+-        "{verdict:?}"
+-    );
+-}
+-
+-/// Where the first of many files exports a binding of its own under each of
+-/// 5 names, each set parses only that file again but resolves every file
+-/// after it again: the request stops once its resolutions are past four per
+-/// file and 32, and the message says what it had done.
+-#[test]
+-fn folds_too_dear_stop_the_request() {
+-    let n = 41;
+-    let tmp = tempfile::TempDir::new().unwrap();
+-    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+-    let files = project(&dir, n, 0);
+-    let exports: String = NAMES
+-        .iter()
+-        .enumerate()
+-        .map(|(j, name)| format!("#if {name}\nlet only{j} = {j}\n#endif\n"))
+-        .collect();
+-    fs::write(&files[0], format!("module M0\n{exports}let shared = 1\n")).unwrap();
+-    let last = files.last().unwrap();
+-    let mut state = crate::common::state().with_ownership_ceiling(&dir);
+-    state
+-        .docs
+-        .insert(uri(last), host_fs::read_to_string(last).unwrap());
+-    let (location, generation) = definition_of_shared(&mut state, last);
+-    assert_eq!(location, None);
+-    let most = 4 * n + 32;
+-    assert!(
+-        generation.parses.parsed as usize <= most,
+-        "{} parses",
+-        generation.parses.parsed
+-    );
+-    assert!(generation.folds < 32, "{} folds", generation.folds);
+-    let verdict = verdict(&mut state, &dir);
+-    assert!(
+-        matches!(
+-            &verdict,
+-            Some(SymbolSetsVerdict::TooDear { resolutions, .. })
+-                if *resolutions > most && *resolutions <= most + n
+-        ),
+-        "{verdict:?}"
+-    );
+-}
+-
+ #[test]
+ fn a_second_symbol_set_costs_a_fold_and_the_files_that_read_its_names() {
+     let n = 6;
+@@ -199,8 +128,8 @@ fn a_second_symbol_set_costs_a_fold_and_the_files_that_read_its_names() {
+ 
+         assert_eq!(
+             verdict(&mut state, &dir),
+-            Some(SymbolSetsVerdict::Answered {
+-                sets: sets as usize
++            Some(SymbolSetsVerdict::Tried {
++                names: { let mut names: Vec<String> = NAMES[..k].iter().map(|n| n.to_string()).collect(); names.sort(); names },
+             }),
+             "k = {k}: the message says the sets answer"
+         );
