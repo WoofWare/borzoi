@@ -1,129 +1,88 @@
-# 2e, round 5: read F#'s declarations from its parser tables (tests only)
+# 2e, after Codex round 5: three test and doc fixes
 
-**Commit:** `6b50f91b0` on `claude/fsyacc-units-2e`, one commit on `origin/main` `9dddaa8f7`.
-It's rebased, and its comments and message are rewritten in the wave-3 style.
+**Commit:** `6f9900be3` on `claude/fsyacc-units-2e`. It's one commit on `origin/main` `9dddaa8f7`, and it replaces `6b50f91b0`.
+`units` itself is unchanged. The round's changes are in four files: `fsyacc_units.rs`, `fcs_record_stack_bound.rs`, `fsyacc/mod.rs`, and the module doc in `units.rs`.
+There was no subagent, as you asked.
 
-## What it claims, and what it doesn't
+## 1. The long-run test now reaches the productions it names
 
-`parser::fsyacc::units` reads the module-level declarations that F#'s parser tables build, from the engine's reductions.
-It works from a table of the 48 productions that build a file's declarations (pars.fsy 1135 to 1492).
-The tests compare those declarations with F#'s own tree, by kind, enclosing module and start.
+Codex was right. The old sources went through production 140 (`moduleDefnOrDirective topSeparators moduleDefnsOrExpr`), not 139 or 143. The leading-`;;` source reduced no `topSeparators` at all.
 
-It doesn't claim:
-- module abbreviations, which it reads as a module holding one expression;
-- where a declaration ends;
-- actions that raise. F# drops a declaration there, and we keep it.
+Each run now names its recursive production. The test asserts that the production is reduced at least N−2 times in `run.events` (N = 5,000), as well as the count of declarations:
 
-## Round 4's two findings, both fixed
-
-- **The walker recursed over the tree.** It now keeps its own stack and only enters the 13 nonterminals of the family.
-  - A new test runs 5,000 repeats of each recursive production on an ordinary test thread, and checks a count of declarations for each:
-    - `open`, and `open … ;;`;
-    - `#r`;
-    - an expression with `;;`;
-    - an error between `;;`;
-    - `namespace`;
-    - `;;` before an unfinished `let`.
-  - With the old walker, the test overflows its stack (SIGABRT).
-- **Raw `DO` with attributes.** The `Let` started at the attributes; now both declarations start at the `do`, because `mkDefnBindings` is given the binding's range for both.
-  - A new test hands the engine terminals directly: `LBRACK_LESS IDENT GREATER_RBRACK DO LPAREN RPAREN EOF` gives `Attributes` and `Let` both at 3.
-  - The same test covers the other row that no source reaches: `MODULE IDENT EQUALS IDENT DOT IDENT EOF` gives a nested module at 0, with its path's `Expr` at 3.
-  - With the old code, this test fails.
-
-## The figures (item 2), and a correction to the question
-
-Of the 725 corpus files that F# rejects, we compare 724 (`libCodepage.fs` isn't UTF-8):
-- 3 differ in their declarations;
-- 3 more differ only in where one starts.
-
-That's 0.83%, the same as before: the 160 or so pull requests since haven't moved it.
-
-The question asked about *our parser* against the tables. These figures don't measure that. They compare **F#'s tables, replayed with no actions, against F#'s own tree**: they say how far the tables can stand in for F#, before anything grades our parser with them. Nothing on this branch measures our parser against the tables yet; that's the next stage's job.
-
-Other figures:
-- **Recovery grids:** 14,330 cells, all compared. None differs in its declarations. 106 differ only in a start, all with an unclosed `begin`, where F# starts at the body (#1419's shape).
-- **Hostile-source sweep:** 21 texts listed, each differing only in a start. It's new this round, with its row in `boundaries.tsv`.
-
-## The 6 files and their shapes (item 3)
-
-| File | What F# does that the replay doesn't | Open issue |
+| Source | Production it checks | Declarations |
 |---|---|---|
-| E_InvalidAbbrevName02.fs (`module MS.FS.Co.L = …List`) | The abbreviation's action raises on a dotted name (pars.fsy:1362). F# recovers elsewhere and drops it. | #2244 |
-| E_IndexedPropertySetter01.fs (`with set x,y = ()`) | A get/set helper raises inside the member (ParseHelpers.fs, about lines 376 to 571), so F#'s recovery takes another path. | #2244 |
-| E_AsModuleName.fsx (`module global`) | The parse keeps it, but F# drops it after the parser (`PostParseModuleImpl`, ParseAndCheckInputs.fs:139). | none found |
-| E_orderingOfAccessibilityKeyword_let01.fs (`private let x1 = 42`) | Only the start differs: the action starts the `let` after the access (pars.fsy:1319). | none found |
-| E_orderingOfAccessibilityKeyword_type01.fs (`private type Foo()`) | Only the start differs, as above (pars.fsy:1332). | none found |
-| match01.fs (`match 3`) | Only the start differs: F# starts an unfinished `match` at its operand (pars.fsy:4298). | none found (#1417 is near, but about `begin`) |
+| `"open A ".repeat(N)` | 139 `moduleDefnOrDirective moduleDefns` | N `open`s |
+| `"open A\n".repeat(N)` | 140 `moduleDefnOrDirective topSeparators moduleDefnsOrExpr` | N `open`s |
+| `"#r \"a\" ".repeat(N)` | 139 | N `#r`s |
+| `"1;;\n".repeat(N)` | `moduleDefnsOrExpr: opt_attributes opt_access declExpr topSeparators moduleDefnsOrExpr` | N `Expr`s |
+| `"let x = 1\n [<A>]\n".repeat(N)` + `let y = 1` | 143 `error topSeparators moduleDefnsOrExpr` | N+1 `let`s |
+| `"namespace A\n".repeat(N)` | `fileNamespaceImpl fileNamespaceImplList` | N namespaces |
+| `open A`, then N × `;;\n`, then `open B` | `topSeparators` (counted directly) | 2 `open`s |
 
-Each shape on its own:
-- **An action raises (#2244).** That issue says which of F#'s grammar rules report an error isn't modelled. This round's pinned cases are the same shape, and each differs as pinned:
-  - a named module before a namespace;
-  - `module rec M = A.B`;
-  - `module A.B = C.D`.
-- **A change F# makes after the parser.** I found no issue. It's one rule (`module global`, and the post-parse rewrites in general), and it's worth one.
-- **The starts that actions choose.** I found no issue. The three cases are the access before `let` and `type`, and `match` at the end of a file. They are F#'s rules for where an action starts a declaration, and pars.fsy has them.
+I checked this against the old recursive walker (`1637d5441`'s `units.rs`): the test overflows its stack, as before.
 
-## What the fresh subagent found
+## 1b. Every one of the 48 rows is reached, or listed with the reason
 
-It got the code, the issue and the claim, but not my reasoning. It found no `RULES` row that misreads its action (it checked all 48), and no panic or recursion on legal input.
+There's a new test, `every_row_is_reached_by_a_compared_source`.
+- It runs 27 short sources. Each must have a verdict from F#, and its declarations must equal F#'s exactly.
+- It collects the family productions they reduce.
+- It asserts that those, plus two listed rows, make all 48.
 
-**Fixed in this commit:**
-- The commit message said F# rejects 724 files. F# rejects 725, and we compare 724.
-- `docs/parser-recovery-oracle.md` named the wrong feature and left out the hostile manifest.
-- One test doc claimed attributes before an unfinished `let` fall inside F#'s declaration. They don't: there it's a pair.
+The two listed rows are the ones no source reaches. They are each asserted not to be reached by the sources, and the existing direct-terminal test checks them:
+- `moduleDefn: opt_attributes opt_access doBinding` (the lex filter always turns a raw `DO` into `ODO`);
+- `namedModuleDefnBlock: path` (the lex filter always inserts the offside block after `=`).
 
-**Listed, not fixed:**
-1. **`units` never declines** (the design's weak point, below). Some raises could be read off the tree: a named module before namespaces, and `rec`, dotted, attributed or access-qualified abbreviations. The subagent predicts that other raising actions outside the family will differ too. Examples: a type constraint such as `'T : foo`, and a `for` pattern binder such as `for (a, b) = 1 to 3`. I haven't run them.
-2. **Coverage gaps:**
-   - The corpus test skips F#'s 5,670 accepted files.
-   - Nothing asserts that each row is reached by some compared run.
-   - Nothing compares `module M = begin … end` bodies or `OBLOCKBEGIN error oblockend`.
-3. **What `starts-later` proves.** Our end is the last terminal, often a layout token that takes the next declaration's span. So pairing could file a missing declaration as a start difference. The 1% gate counts both kinds, so the gate is sound, but "only a start" is the pairing's reading, not proven.
-4. **What the pin misses:**
-   - The pin covers the 48 family actions, but not the helpers that choose starts: `mkDefnBindings`, `mkSynExprDecl`, `rangeOfNonNilAttrs`.
-   - Nothing checks that no production outside the family has a family nonterminal on its right-hand side. Today only `interaction`'s productions do.
-5. **Small things:**
-   - Rows are matched by right-hand-side names, where they could be matched by production number.
-   - Nothing checks that `input.len()` matches the run's input.
-   - A run whose top is neither `implementationFile` nor `_start` gives no units silently.
-   - We don't count how many of the 724 are empty on both sides because the engine throws.
-6. **Quadratic work in test code:** `compare`, and the walker's cloned scopes. A file of 50,000 `open` lines would be slow.
+To find the sources, I searched the tables for which states reach each production, and then wrote a source for each.
+- Every family production is reducible in some state.
+- The three error rows inside module blocks (`OBLOCKBEGIN error oblockend` and the `begin … error … end` forms) are reached by `# open open`, and F# agrees on each.
+- In `MODULE IDENT = OBLOCKBEGIN … OBLOCKEND` with a stray `)`, those rows are shadowed by `opt_attributes error`, which is why the earlier `)` sources missed them.
 
-## Where the design is weakest
+This also covers last round's gap 2: "nothing compares `module M = begin … end` bodies or `OBLOCKBEGIN error oblockend`".
 
-The replay runs no actions, but F#'s path through the tables depends on them wherever one raises. After a raise, F# pops to an error state and skips tokens, and the replay doesn't. So in exactly the broken files that recovery grading cares about, the units answer confidently, and only a comparison with F# shows them wrong. Today that's ≤1% of the corpus, and it's measured, not ruled out.
+## 2. The abbreviation reader is in the deep-stack probe
 
-The fix I'd consider is a pinned table of the productions whose action, or a helper it calls, can raise. `units` would then decline on any run that reduces one of them. #2244 is the natural home. Its parked branch (`claude/parked-fsyacc-engine-port`) already classified 372 rules: 167 always raise, and 48 do unless a part of them was already an error. That turns "≤1% differ" into "exact where we answer".
+The recovery stage of `fcs_record_stack_bound::probe_child` now runs `fcs_abbreviation_paths` on the same deep record, next to `grade`. The module doc says so.
+The probe passes, and its manifest didn't move.
 
-## Checks
+## 3. The doc link in `fsyacc/mod.rs`
 
-The full gate ran on `388857cee`. That commit differs from the pushed `6b50f91b0` only in the docs, one test comment and the commit message.
+``[`units`]`` is now `` `units` ``. Strict rustdoc is clean for borzoi-cst with each of `--features fsyacc-reference`, `fsyacc-engine` and `fsyacc-units` on alone, as well as with all features and with none.
+
+## The module doc on actions that raise
+
+`units.rs`'s module doc now says:
+- the replay runs none of F#'s actions;
+- so where an action raises, F# pops to a state that shifts `error` and skips tokens, while the replay carries on;
+- the places this can happen: the family's own raises (pars.fsy:1162, 1361–1366, 1370), helpers outside the family, and `PostParseModuleImpl` after the parse;
+- "nothing here rules it out: the tests measure it, and over the corpus files that F# rejects, 0.83% differ (`fsyacc_units_over_the_corpus`)".
+
+The commit message says the same in one sentence, and mentions the row-coverage test.
+
+## Checks, all on `6f9900be3`
 
 All of these pass:
 - `cargo fmt --check`;
 - workspace clippy `-D warnings`;
 - featureless `cargo clippy -p borzoi-cst --lib -- -D warnings`;
-- strict rustdoc for cst, with all features and featureless;
-- `cargo test -p borzoi-cst --all-features`: 1,374 and 4,351 passed, plus the 17 doc tests;
-- `tools/ci/corpus-sweeps.sh cst`;
-- `tools/cst-grid-base.sh 9dddaa8f7`, in its own target folder;
-- `cargo test -p borzoi-oracle-harness`, for the new `boundaries.tsv` row (run last round; the row is unchanged since).
+- strict rustdoc for cst, with all features, with none, and with each fsyacc feature alone;
+- `cargo test -p borzoi-cst --all-features`: 1,374 and 4,352 passed (one more, the coverage test), plus the 17 doc tests. This includes `fcs_record_stack_bound`;
+- `tools/ci/corpus-sweeps.sh cst`. Its corpus figures are unchanged: 724 compared, 3 differing, 3 more only in a start, 1 declined;
+- `tools/cst-grid-base.sh 9dddaa8f7`, in its own target folder.
 
-After the last amendments, I reran `cargo fmt --check`, strict rustdoc for cst, and the changed test.
+No manifest moved, and the tree was clean after the gate.
 
-With the change undone, the long-run test overflows its stack, and the direct-terminal test fails.
-
-The manifests moved:
-- `fsyacc_units_hostile.txt`: the hostile alphabet on `main` has new rows (`#if` variants, an operator module, a late `#line`). So the texts drawn changed. Every line before and after is `starts-later`.
-- `fsyacc_units.txt`: it gains the two count lines (`cells=14330`).
+To see the tests fail:
+- with the old walker, the long-run test overflows its stack;
+- before the fix, the coverage test failed on its first draft when one row (`typeKeyword tyconDefn tyconDefnList`) had no source, so it does catch a missing row.
 
 ## Not checked
 
-- The sema and lsp tests, and `project-corpus-gate.sh`. The change is test-only behind the `fsyacc-units` feature, so the server's answers can't move.
-- The subagent's two predicted differences outside the family (the type constraint and the `for` binder): not run.
+- The sema and lsp tests, and `project-corpus-gate.sh`. The change is test-only behind `fsyacc-units`.
+- `boundaries.tsv` is unchanged this round, so I didn't rerun the oracle-harness tests.
 
-## Follow-ups worth an issue
+## Follow-ups
 
-- Decline on productions that raise (see #2244), and grade accepted files and row coverage.
-- `module global` and the other post-parse rewrites (`PostParseModuleImpl`).
-- Where actions start a declaration: after an access, and at an unfinished `match`'s operand.
+You said you'll add these to #2244: declining on raises, accepted files, and the start rules. Last round's list is otherwise unchanged.
+
+I'm stopping here and waiting for you.
