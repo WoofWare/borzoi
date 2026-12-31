@@ -48,6 +48,7 @@
 // `document`'s self-reference is `self_cell`'s; nothing here needs its own.
 #![forbid(unsafe_code)]
 
+mod build_added_symbols;
 mod condition;
 mod cost;
 mod diagnostic;
@@ -67,6 +68,7 @@ mod target_frameworks;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use build_added_symbols::{AnyNameAdded, BuildAddedSymbols};
 pub use diagnostic::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
@@ -686,7 +688,8 @@ pub struct ParsedProject {
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
     /// `<Choose>` the walk leaves undecided, and the framework's symbols
-    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
+    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add
+    /// ([`Self::build_added_symbols`] recognises these names). Flagging them
     /// would doubt every SDK project. So the list is MSBuild's without the
     /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
     /// too, unless the walk has hidden content that may have written it. Only a
@@ -1267,8 +1270,9 @@ impl ParsedProject {
     ///
     /// `Certain` covers this property at the end of evaluation. For example,
     /// the SDK can add `NET6_0` later when running targets. The evaluator
-    /// also leaves `TRACE` undecided. If a symbol is missing here, the compiler
-    /// could still define it.
+    /// also leaves `TRACE` undecided. If a symbol is missing here, call
+    /// [`Self::build_added_symbols`] to check whether the build could still
+    /// define it.
     ///
     /// `Unknown` lists the reasons the evaluator couldn't establish the value.
     /// For example, a skipped import could assign `DefineConstants`.
@@ -1278,6 +1282,13 @@ impl ParsedProject {
         } else {
             Verdict::Certain(&self.define_constants)
         }
+    }
+
+    /// Work out which symbols the build may define beyond a `Certain` list from
+    /// [`Self::define_constants`]. For example, the SDK can add `NET8_0`, so a
+    /// list without `NET8_0` doesn't mean that the symbol is undefined.
+    pub fn build_added_symbols(&self) -> BuildAddedSymbols {
+        BuildAddedSymbols::of(self)
     }
 
     /// Read the `ProjectReference` items in evaluation order, before any

@@ -74,9 +74,16 @@ impl DefinesState {
         }
     }
 
-    /// Whether the served verdict decides every name.
-    fn decides_every_symbol(self) -> bool {
-        matches!(self, DefinesState::NoProject | DefinesState::Certain)
+    /// Check whether we know enough to parse a file whose `#if` directives
+    /// read these symbols.
+    fn decides(self, reads: SymbolsRead) -> bool {
+        match reads {
+            SymbolsRead::ImplicitOnly => true,
+            SymbolsRead::FromProject => {
+                matches!(self, DefinesState::NoProject | DefinesState::Certain)
+            }
+            SymbolsRead::FromSdk => self == DefinesState::NoProject,
+        }
     }
 
     fn reached_by(self, evaluation: ProjectEvaluation<'_>) -> bool {
@@ -100,25 +107,46 @@ impl DefinesState {
     }
 }
 
-/// What a file's directives read, each class once: nothing, only the implicit
-/// `COMPILED`, only the undecided `FOO`, and both. `value` is defined on line
-/// 0 and used on the last line, outside every directive.
-const FILES: [(&str, &str, bool); 4] = [
-    ("reads nothing", "let value = 1\nlet usage = value\n", true),
+/// The symbols that a file's `#if` directives read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SymbolsRead {
+    /// At most `COMPILED`, which is always defined.
+    ImplicitOnly,
+    /// A symbol that only the project could define.
+    FromProject,
+    /// A symbol that the .NET SDK could define during the build.
+    FromSdk,
+}
+
+/// One file for each combination of symbols that directives can read. `COMPILED`
+/// is always defined. Only the project could define `FOO`, and the .NET SDK could
+/// define `NET8_0_OR_GREATER`. Each file defines `value` on its first line and
+/// uses it on its last, outside every directive.
+const FILES: [(&str, &str, SymbolsRead); 5] = [
+    (
+        "reads nothing",
+        "let value = 1\nlet usage = value\n",
+        SymbolsRead::ImplicitOnly,
+    ),
     (
         "reads only COMPILED",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\nlet usage = value\n",
-        true,
+        SymbolsRead::ImplicitOnly,
     ),
     (
         "reads FOO",
         "let value = 1\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        SymbolsRead::FromProject,
     ),
     (
         "reads COMPILED and FOO",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        SymbolsRead::FromProject,
+    ),
+    (
+        "reads NET8_0_OR_GREATER",
+        "let value = 1\n#if NET8_0_OR_GREATER\nlet b = 1\n#endif\nlet usage = value\n",
+        SymbolsRead::FromSdk,
     ),
 ];
 
@@ -267,15 +295,13 @@ fn token_at(data: &[lsp_types::SemanticToken], position: Position) -> bool {
     })
 }
 
-/// Each handler answers in a file exactly where the defines verdict decides
-/// the file's parse: under a verdict that decides every name (no project,
-/// `Certain`) always, and under any other only for a file whose directives
-/// read the implicit symbols alone.
+/// Each handler answers for a file if we know every `#if` symbol that its
+/// directives read, and gives no answer otherwise.
 #[test]
 fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
     let mut failures = Vec::new();
     for state_kind in STATES {
-        for (label, text, only_implicit) in FILES {
+        for (label, text, reads) in FILES {
             let last = u32::try_from(text.lines().count() - 1).expect("a short file");
             let definition = Position {
                 line: 0,
@@ -303,7 +329,7 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
                 state.docs.insert(uri.clone(), text.to_string());
-                let expected = state_kind.decides_every_symbol() || only_implicit;
+                let expected = state_kind.decides(reads);
                 let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
                     Ok(answered) => answered,
                     Err(why) => {
@@ -464,8 +490,8 @@ fn a_project_folds_exactly_where_the_verdict_decides_every_file() {
         if state_kind.project().is_none() {
             continue;
         }
-        for (first_label, first, first_implicit) in FILES {
-            for (second_label, second, second_implicit) in FILES {
+        for (first_label, first, first_reads) in FILES {
+            for (second_label, second, second_reads) in FILES {
                 let tmp = TempDir::new().unwrap();
                 let dir = host_fs::canonicalize(tmp.path()).unwrap();
                 let project = dir.join("App.fsproj");
@@ -475,8 +501,9 @@ fn a_project_folds_exactly_where_the_verdict_decides_every_file() {
                 let mut state = crate::common::state().with_ownership_ceiling(&dir);
                 assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
                 let expected = match state_kind {
-                    DefinesState::Certain => true,
-                    DefinesState::Evaluation => first_implicit && second_implicit,
+                    DefinesState::Certain | DefinesState::Evaluation => {
+                        state_kind.decides(first_reads) && state_kind.decides(second_reads)
+                    }
                     DefinesState::InnerBuildDiscarded | DefinesState::Failed => false,
                     DefinesState::NoProject => unreachable!("skipped above"),
                 };
