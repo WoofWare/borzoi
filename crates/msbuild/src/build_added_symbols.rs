@@ -113,11 +113,13 @@ impl BuildAddedSymbols {
             return true;
         };
         matches!(name, "TRACE" | "NULLABLE" | "CSWINRT3_0")
-            || name.ends_with("_OR_GREATER")
             || is_framework_name(name)
             || identifiers
                 .iter()
                 .any(|identifier| name.starts_with(identifier.as_str()))
+            || name
+                .strip_suffix("_OR_GREATER")
+                .is_some_and(|stem| is_platform_version_name(stem, identifiers))
     }
 
     /// If the build may define a symbol with any name, say why.
@@ -133,11 +135,15 @@ impl BuildAddedSymbols {
 fn any_name_added(project: &ParsedProject) -> Option<AnyNameAdded> {
     let foreign = &project.foreign_definitions;
     let written = [
-        // The SDK adds the values of both of these to the list of symbols. It
-        // always sets its other such properties first, so a project can't use
-        // those to define a symbol.
+        // The SDK adds the values of both of these to the list of symbols.
         (&foreign.properties, "BackwardsCompatFrameworkDefine"),
         (&foreign.items, "_ImplicitDefineConstant"),
+        // The SDK starts the framework's `_OR_GREATER` names with this. SDK 8
+        // sets it while it evaluates, before `Directory.Build.targets`, so a
+        // project can name them anything. The SDK's other such properties are
+        // set in the targets that read them, or read while it evaluates, where
+        // the evaluation sees them.
+        (&foreign.properties, "_FrameworkIdentifierForImplicitDefine"),
         // We read the evaluated values of these below. A target could change
         // them afterwards.
         (&foreign.build_time_properties, FRAMEWORK),
@@ -198,6 +204,24 @@ fn may_define(flags: &str) -> bool {
         })
 }
 
+/// Check whether `stem` can be the start of a platform's `_OR_GREATER` name.
+/// The SDK writes the platform identifier there with dots made underscores,
+/// upper-cased in the build's culture, which can make a letter non-ASCII (a
+/// Turkish culture makes `i` into `İ`), so any non-ASCII character matches any
+/// letter.
+fn is_platform_version_name(stem: &str, identifiers: &[String]) -> bool {
+    identifiers.iter().any(|identifier| {
+        let mut stem = stem.chars();
+        identifier.chars().all(|expected| {
+            stem.next().is_some_and(|c| {
+                c == expected
+                    || expected == '.' && c == '_'
+                    || expected.is_ascii_alphabetic() && !c.is_ascii()
+            })
+        })
+    })
+}
+
 /// Check for a name that the SDK gives to a version or family of .NET. Examples
 /// are `NET`, `NET8_0`, `NET472`, `NETCOREAPP3_1` and `NETSTANDARD`.
 fn is_framework_name(name: &str) -> bool {
@@ -223,7 +247,7 @@ mod tests {
         names.iter().copied().filter(|n| added.may_add(n)).collect()
     }
 
-    const SDK_NAMES: [&str; 14] = [
+    const SDK_NAMES: [&str; 13] = [
         "TRACE",
         "NULLABLE",
         "NET",
@@ -236,10 +260,9 @@ mod tests {
         "NETFRAMEWORK",
         "NET8_0_OR_GREATER",
         "NETCOREAPP1_0_OR_GREATER",
-        "IOS17_2_OR_GREATER",
         "CSWINRT3_0",
     ];
-    const OTHER_NAMES: [&str; 9] = [
+    const OTHER_NAMES: [&str; 12] = [
         "DEBUG",
         "RELEASE",
         "COMPILED",
@@ -249,6 +272,9 @@ mod tests {
         "net8_0",
         "trace",
         "WINDOWS",
+        "IOS17_2_OR_GREATER",
+        "TEST_NET6_0_OR_GREATER",
+        "NET_FOO_OR_GREATER",
     ];
 
     #[test]
@@ -267,10 +293,37 @@ mod tests {
             may_add(&added, &["WINDOWS", "WINDOWS10_0_19041_0", "DEBUG"]),
             ["WINDOWS", "WINDOWS10_0_19041_0"]
         );
+        // The SDK upper-cases the platform in the build's culture when it names
+        // an `_OR_GREATER` symbol, so under a Turkish culture `i` becomes `İ`.
+        assert_eq!(
+            may_add(
+                &added,
+                &[
+                    "WINDOWS10_0_17763_0_OR_GREATER",
+                    "W\u{130}NDOWS10_0_17763_0_OR_GREATER",
+                    "TEST_WINDOWS10_0_OR_GREATER",
+                    "WINDOW_OR_GREATER",
+                    "IOS17_2_OR_GREATER",
+                ]
+            ),
+            [
+                "WINDOWS10_0_17763_0_OR_GREATER",
+                "W\u{130}NDOWS10_0_17763_0_OR_GREATER"
+            ]
+        );
         let added = BuildAddedSymbols::of_identifiers(&value(".NETCoreApp"), &value("My.Device"));
         assert_eq!(
-            may_add(&added, &["MY.DEVICE1_0", "MYDEVICE", "MY"]),
-            ["MY.DEVICE1_0"]
+            may_add(
+                &added,
+                &[
+                    "MY.DEVICE1_0",
+                    "MYDEVICE",
+                    "MY",
+                    "MY_DEVICE1_0_OR_GREATER",
+                    "MYDEVICE1_0_OR_GREATER"
+                ]
+            ),
+            ["MY.DEVICE1_0", "MY_DEVICE1_0_OR_GREATER"]
         );
         let added = BuildAddedSymbols::of_identifiers(&value(".My.Frame"), &PropertyRead::Unset);
         assert_eq!(
@@ -302,7 +355,10 @@ mod tests {
         let target = |body: String| format!("<Target Name=\"Mine\">{body}</Target>");
         let compat = "BackwardsCompatFrameworkDefine";
         let list = "_ImplicitDefineConstant";
+        let prefix = "_FrameworkIdentifierForImplicitDefine";
         for (body, name) in [
+            (property(prefix), Some(prefix)),
+            (target(property(prefix)), Some(prefix)),
             (property(compat), Some(compat)),
             (target(property(compat)), Some(compat)),
             (item(list), Some(list)),

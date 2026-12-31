@@ -566,6 +566,15 @@ fn sdk_8_cases() -> Vec<Case> {
             property!("DisableDiagnosticTracing", "true"),
         ),
         eight("sdk 8: Nullable=enable", property!("Nullable", "enable")),
+        // SDK 8 sets the prefix of the framework's `_OR_GREATER` names while it
+        // evaluates, before `Directory.Build.targets`, so this one is read.
+        Case {
+            targets: property!("_FrameworkIdentifierForImplicitDefine", "FOO"),
+            ..eight(
+                "sdk 8: the framework's prefix in Directory.Build.targets",
+                "",
+            )
+        },
     ]
 }
 

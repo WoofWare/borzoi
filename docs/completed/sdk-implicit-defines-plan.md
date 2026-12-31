@@ -90,7 +90,7 @@ add:
 - the target framework, with or without its version, such as `NET`, `NET8_0`,
   `NETCOREAPP` and `NETSTANDARD2_0`;
 - the target platform, with or without its version, such as `WINDOWS10_0_19041_0`;
-- any name that ends in `_OR_GREATER`;
+- a name that ends in `_OR_GREATER` after a framework name or the target platform (its dots made underscores);
 - `CSWINRT3_0`.
 
 The `Fsc` task can add `NULLABLE`. We also include `TRACE` here, because the evaluator
