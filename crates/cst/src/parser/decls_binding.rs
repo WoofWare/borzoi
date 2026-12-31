@@ -638,6 +638,9 @@ impl<'src> Parser<'src> {
         self.drain_raw_up_to(hash_span.start);
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
+        // F# reports one syntax error in a directive and drops the rest of it,
+        // so we report at most one error here too.
+        let mut reported = false;
         // Directive name.
         if matches!(
             self.peek(),
@@ -656,6 +659,7 @@ impl<'src> Parser<'src> {
                 message: "expected a directive name after `#`".to_string(),
                 span,
             });
+            reported = true;
         }
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
@@ -664,15 +668,67 @@ impl<'src> Parser<'src> {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
-                        | Token::VerbatimString
-                        | Token::TripleString
-                        | Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        Token::String | Token::VerbatimString | Token::TripleString,
                     )),
                     _,
                 )) => self.parse_const_expr(),
+                // F#'s grammar takes only an `INT32` among a directive's numbers
+                // (`hashDirectiveArg` in `pars.fsy`): a decimal, hexadecimal,
+                // octal or binary integer with no suffix or with `l`, or a
+                // malformed number, which F# reads as the `INT32` zero. An
+                // `l` integer out of range is still an `INT32` (with an error).
+                Some((Ok(FilteredToken::Raw(tok)), _))
+                    if token_is_int32_exponent(tok)
+                        || matches!(
+                            tok,
+                            Token::IntSuffixed(t) | Token::XIntSuffixed(t)
+                                if t.ends_with('l') && !t.ends_with("ul")
+                        ) =>
+                {
+                    // F#'s lexer reads `2147483648` (with or without `l`) as
+                    // the `INT32` -2147483648 with a mark instead of an error,
+                    // so that `-2147483648` works. A directive ignores the
+                    // mark, so F# accepts the number here with no error.
+                    let min_value = matches!(
+                        tok,
+                        Token::Int(t) | Token::IntSuffixed(t)
+                            if t.strip_suffix('l').unwrap_or(t).replace('_', "") == "2147483648"
+                    );
+                    let errors_before = self.errors.len();
+                    self.parse_const_expr();
+                    if min_value {
+                        self.errors.truncate(errors_before);
+                    }
+                }
+                // Any other number is a syntax error in F# (FS0010, over the
+                // number), and so is a `..` after one (`1.. "hi"`). We keep
+                // the token in the directive, so that the tree stays lossless.
+                // F#'s recovery keeps less after it than we do.
+                Some((
+                    Ok(FilteredToken::Raw(
+                        Token::XIntSuffixed(_)
+                        | Token::XIEEE32(_)
+                        | Token::XIEEE64(_)
+                        | Token::IntSuffixed(_)
+                        | Token::BigNum(_)
+                        | Token::Decimal(_)
+                        | Token::Float32(_)
+                        | Token::Float64(_)
+                        | Token::IntDotDot(_)
+                        | Token::DotDot,
+                    )),
+                    span,
+                )) => {
+                    if !reported {
+                        self.errors.push(ParseError {
+                            message: "only `int32` numbers are allowed in a directive's arguments"
+                                .to_string(),
+                            span: span.clone(),
+                        });
+                        reported = true;
+                    }
+                    self.bump_into(SyntaxKind::ERROR);
+                }
                 // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
                 // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
                 // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
