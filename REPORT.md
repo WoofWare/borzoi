@@ -1,7 +1,7 @@
 # Report: #2254, an operator written right against the `..` of a range
 
-**Commit `ac912aa`** on `claude/operators-against-ranges-2254`, one commit on
-`origin/main` `066dfe0`.
+**Commit `7a41029`** on `claude/operators-against-ranges-2254`, one commit on
+`origin/main` `6aaa6c4`.
 
 **It conflicts with `claude/backtick-attribute-panic-2231`** in one place: the
 `use classify::{…}` list in `parser/mod.rs`. Keep both edits: this branch adds
@@ -22,8 +22,6 @@ upper bound. We now report an invalid one there (`1..++x`).
 
 ## What it doesn't claim
 
-- **#1639** is untouched: we still don't report FS1208 for an invalid `!` or
-  `~` operator (`1..~+x`). Every line of the new manifest is one of those.
 - **An infix operator before a range that starts with `..`** (`[1..= ..3]`,
   `[1..<m> .. 3]`) is still rejected, and F# accepts it. It has nothing to do
   with open ranges: `[s = ..3]` fails on `main` too. Worth an issue.
@@ -38,10 +36,17 @@ upper bound. We now report an invalid one there (`1..++x`).
 - `parser_diff_dot_dot_grid`: 39 new shapes (chains, casts, missing operands,
   `:=`, `<-`, a comma) and four new contexts (`yield`, `return`, `fixed`,
   `let … in`).
-- On `main`, 1,224 of the first 4,104 cells were wrongly rejected. Now none is.
-- Each part undone on its own: without the infix continuation, those 1,224 come
-  back; without the report of an invalid prefix operator, 21 cells of one grid
-  and 387 manifest lines of the other move.
+- None of the 22,626 differs, so the grid has no manifest. An earlier version had
+  one of 567 lines, all #1639. The fix for #1639 landed meanwhile, and every
+  line went.
+- Before my change, 1,224 of the 4,104 sources that I tried first were wrongly
+  rejected.
+- Each part undone on its own, on this commit: without the infix continuation,
+  6,315 sources of the new grid and 339 of the 1,170 in the older one differ from
+  F#. Without the report of an invalid prefix operator, 610 and 16 do.
+- The new branch in `continue_range_expr` checks for a closing bracket twice.
+  Without both checks, `diff_ast_range_open_upper_in_paren` fails. Without the
+  outer one alone, nothing does: the inner one covers it.
 
 ## What the subagent found
 
@@ -64,15 +69,15 @@ It also noted these, all on `main` and none of them about ranges:
 
 ## Checks
 
-On the newest `main` (`066dfe0`):
+On `main` at `6aaa6c4`, which has the fix for #1639. That fix touches the same
+code, so I ran everything in `cst` again:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
-- The two range grids and the new `fsyacc_*` tests: 29 passed, none failed.
+- All `cst` tests: 5,755 passed, none failed.
+- The `parser-corpus-diff` sweep: passed, and no manifest moves.
 
-On the commit before I rebased it from `9dddaa8` (the rebase was clean, and none
-of the five new commits on `main` touches the parser itself):
-- All `cst` tests: 5,738 passed, none failed.
-- Clippy on the workspace, Clippy on `cst` without features, and both
-  documentation builds passed.
+On the first version, based on `9dddaa8`: Clippy on the workspace, Clippy on
+`cst` without features, and both documentation builds passed. The subagent's
+work was on that base too.
 
 **One run over all four of my branches, merged locally** (never pushed), on the
 old base:
