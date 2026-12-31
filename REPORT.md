@@ -1,8 +1,10 @@
-# Accept a type parameter's own header where F# moves it
+# Accept a type parameter's own header where F# moves it (second version)
 
-**The commit:** `e385b86` on `claude/accept-renamed-type-parameters`, on top of `main` at 39acbb9. It changes the project comparison only (`crates/corpus-diff`), nothing that a user runs.
+**The commit:** `b32ca01` on `claude/accept-renamed-type-parameters`, on top of `main` at f118943. It replaces e385b86. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
 
-**All 14 of these false alarms in the study are gone.** With the change, Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
+**New in this version:** the simpler rule that you asked for. The code no longer works out which annotation wins, and what that needed is gone.
+
+**All 14 of these false alarms in the study are still gone**, measured again. Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
 
 ## What it does
 
@@ -12,9 +14,15 @@ type A<'K>() =
         member _.Equals(a: 'K) = false      // F# says that this 'K is declared here; we say on the first line
 ```
 
-- **F#'s rule** is in the comment at the top of `moved_type_parameter.rs`. `TcSimplePat` (`CheckPatterns.fs`): where a parameter is annotated with a bare `'K`, and its slot already expects a type variable, `typedTp.SetIdent(untypedIdent)` gives the variable the annotation's name and place. So it happens in an interface's implementation, `override` and `default`, for that one member or accessor, and the last such annotation wins.
-- **We work out that one place from the source.** The parameter goes back to its header only if F# gave exactly that place, inside that member, and F# also has the parameter declared in that header. Any other difference still counts as wrong.
-- It's done for the project's own text and for the edited copy that the handlers are asked about.
+The parameter goes back to the type's header where all of these hold:
+- the use lies in a member that implements an interface, or says `override` or `default` (for a property, in that one accessor);
+- F# placed it at an annotation, on a parameter of that same member, that is just the type's `'K`;
+- the member has no `'K` of its own;
+- F# has the parameter declared in the header as well.
+
+F#'s rule (`TcSimplePat`, `CheckPatterns.fs`) is in the comment at the top of `moved_type_parameter.rs`.
+
+**The three odd shapes from Codex's round:** in my grid F# moves nothing for any of them, so the first version predicted a move that doesn't happen. They are `((a: 'K, b))` for the slot `('K * 'K) -> int`, a slot of type `Id<'K>`, and `((?a): 'K)`. The rule now has nothing to say about them. For the slot `'K * 'K -> int`, F# rejects the double brackets.
 
 ## What it doesn't cover
 
@@ -23,23 +31,20 @@ These are still shown as differences if we answer:
 - a member in an augmentation (`type A<'K> with`): F# places it in the original type's header, which can be in another file. We give no answer there today;
 - an annotation written `^K`, or in backticks. I found no real code like that.
 
+**What it accepts that F# doesn't do:** with `(a: 'K) (b: 'K)`, F# always says the second. A record that said the first would now be accepted too. It names the same parameter.
+
 `resolve_real_project_diff` in the `borzoi` crate has a comparison of its own, which I didn't touch.
 
 ## How I know
 
-- **A grid checked by F#:** 10 kinds of member by 19 shapes of parameters, one property with both accessors, and a few members with two type parameters. It fails unless F# moves the parameter exactly where the code says, and every record ends up right.
-- **It accepts nothing else.** The test takes F#'s answers and changes them: each moved `'K` is put at every other `'K` of its cell in turn, and the records get another kind, name, file, start or end, or a place outside the member. Every one must be left as it is.
-- **A second test** runs the whole comparison on a small project, with the edited copy.
-- **I undid 20 parts of the change, one at a time, and a test failed each time.** They include both places in `lib.rs` that call it.
+- **It accepts nothing else.** A new test, which needs no F#, takes a file with every kind of member and says that each `'K` in it is declared at every `'K` in turn. Only the places above may change. Among those that must not are another member, a return type, a body, a lambda, an object expression, `'K list`, the other accessor, an augmentation, and `member _.M<'K>(a: 'K)`.
+- **A grid checked by F#:** 10 kinds of member by 22 shapes of parameters, one property with both accessors, and a few members with two type parameters. Every record ends up right, and those that F# didn't move are untouched. Records with another kind, name, file, start or end are left alone too.
+- **A third test** runs the whole comparison on a small project, with the edited copy.
+- **I undid 20 parts of the change, one at a time, and a test failed each time.** One survived at first (a `'K` inside a larger annotation); I added `'K list` to the file for it.
 
-## What the fresh subagent found
+## The fresh subagent
 
-It ran about 45 small programs. It found none where the change hides a wrong answer that we give today.
-- **A real mistake, fixed:** in an augmentation the change used the augmentation's own header, but F# uses the original type's. Now it leaves augmentations alone, and the grid has them.
-- **Missed, fixed:** `((a: 'K): 'K)`, where F# uses the inner annotation.
-- **Not tested, fixed:** the two calls in `lib.rs`, a use after the member, the other accessor of a property, and `override` in an object expression.
-- **Slow, fixed:** it went through every record for each move. Now it looks them up by place. I haven't timed the new version on the subagent's file of 3,000 types.
-- **Left as it is:** `^K` and backticks, above.
+It looked at the first version only, as you asked for none this time. What it found there is still fixed: the wrong header in an augmentation, the untested calls in `lib.rs`, and the slow search. I haven't timed the new search on its file of 3,000 types.
 
 ## Checks
 
@@ -48,13 +53,11 @@ It ran about 45 small programs. It found none where the change hides a wrong ans
 | `cargo fmt --check` | passes |
 | clippy, whole workspace, `-D warnings` | passes |
 | strict rustdoc for `borzoi-corpus-diff` | passes |
-| all tests of `borzoi-corpus-diff`, with those that need F#, as CI runs them | 188 pass, none fails |
+| tests of `borzoi-oracle-harness`, which hold `boundaries.tsv` to the source | all pass |
+| `detect-changes.test.sh` | passes |
+| all tests of `borzoi-corpus-diff`, with those that need F#, as CI runs them | 189 pass, none fails |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of the manifest moves |
 
-**Not run:** the other steps of the gate, and `corpus-sweeps.sh`: nothing outside this crate changes, and no other crate uses it. The three tests that CI leaves out (`project_corpus_resolution_diff`, `explain_token_at_position`, `deep_…`) weren't run either.
+I ran all of these on top of 39acbb9. `main` has moved by one commit since (#2474), which only touches the Doggerel package. On top of that I ran `cargo check` alone.
 
-**How I got the 14:** the change on top of the study's build, by name only, on those four projects.
-
-## Follow-ups
-
-- #1857 is still open. With this change, an object expression's or a lambda's move is the only kind that I know of in ordinary code that still shows as a difference.
+**Not run:** the other steps of the gate, and `corpus-sweeps.sh`: nothing outside this crate changes but the table, and no other crate uses it. The three tests that CI leaves out (`project_corpus_resolution_diff`, `explain_token_at_position`, `deep_…`) weren't run either. No codex, as you said.
