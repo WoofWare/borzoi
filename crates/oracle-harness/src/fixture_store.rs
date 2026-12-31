@@ -66,7 +66,23 @@ const FILES: &str = "files";
 pub struct FixtureStore {
     root: PathBuf,
     /// The shared lock prevents cleanup for the lifetime of this handle.
-    _lock: File,
+    _lock: LockFile,
+}
+
+/// The store's open lock file, unlocked when it is dropped.
+///
+/// A child that another thread is starting holds a copy of every open
+/// descriptor until its `exec`, and an `flock` lock is released only when
+/// every copy is closed, or when any of them unlocks it (`flock(2)`). So
+/// closing the file isn't enough to free the lock at once: we unlock it
+/// first.
+struct LockFile(File);
+
+impl Drop for LockFile {
+    fn drop(&mut self) {
+        // An error leaves the lock to be freed when the file is closed.
+        let _ = self.0.unlock();
+    }
 }
 
 /// Paths to the files requested from [`FixtureStore::tree`].
@@ -136,10 +152,11 @@ impl FixtureStore {
             .create(true)
             .truncate(false)
             .open(root.join(LOCK))
+            .map(LockFile)
             .unwrap_or_else(|e| panic!("opening {}: {e}", root.join(LOCK).display()));
         // No other process may be using a fixture during cleanup. If
         // someone else holds a lock, skip cleanup and join the readers.
-        match lock.try_lock() {
+        match lock.0.try_lock() {
             Ok(()) => {
                 let cutoff = SystemTime::now()
                     .checked_sub(unused_for)
@@ -155,7 +172,8 @@ impl FixtureStore {
                         .and_then(|file| file.set_modified(oldest))
                         .unwrap_or_else(|e| panic!("stamping {}: {e}", stamp.display()));
                 }
-                lock.unlock()
+                lock.0
+                    .unlock()
                     .unwrap_or_else(|e| panic!("unlocking {}: {e}", root.join(LOCK).display()));
             }
             Err(TryLockError::WouldBlock) => {}
@@ -163,7 +181,8 @@ impl FixtureStore {
                 panic!("locking {}: {e}", root.join(LOCK).display())
             }
         }
-        lock.lock_shared()
+        lock.0
+            .lock_shared()
             .unwrap_or_else(|e| panic!("locking {} shared: {e}", root.join(LOCK).display()));
         // FCS starts dotnet once per directory to resolve a script's
         // SDK. Sharing a directory avoids that cost for each file.
