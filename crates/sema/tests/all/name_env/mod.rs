@@ -16,7 +16,8 @@
 //! - [`environment`]: the environment as a list of additions, and its tables;
 //! - [`lookup`]: how F# reads a path of names in them;
 //! - [`walk`]: a file's syntax in the order that F# checks it, which builds the
-//!   first and adds to the second.
+//!   first and adds to the second;
+//! - [`scopes`]: the part of that which is inside expressions.
 //!
 //! It reads no library. Where something could have a name that isn't known here,
 //! there is a [`Mark`](declared::Mark), which says why and what it may hide, and a
@@ -32,4 +33,5 @@ pub mod environment;
 pub mod library;
 pub mod lookup;
 pub mod projects;
+pub mod scopes;
 pub mod walk;

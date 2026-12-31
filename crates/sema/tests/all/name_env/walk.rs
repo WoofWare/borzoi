@@ -25,22 +25,22 @@ pub struct Site {
     pub environment: Environment,
 }
 
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     file: &'a Path,
-    environment: Environment,
+    pub(super) environment: Environment,
     sites: Vec<Site>,
 }
 
 /// What a declaration's attributes say of names.
 #[derive(Default)]
-struct Attributes {
+pub(super) struct Attributes {
     auto_open: bool,
     require_qualified_access: bool,
-    literal: bool,
+    pub(super) literal: bool,
     is_struct: bool,
     measure: bool,
     /// One of them may be any of these by another name.
-    unknown: bool,
+    pub(super) unknown: bool,
 }
 
 impl Attributes {
@@ -88,7 +88,7 @@ const UNKNOWN_MEMBERS: Mark = Mark {
 /// The keyword `global` as a name, which a quoted one isn't (`MangledGlobalName`).
 pub const GLOBAL: &str = "`global`";
 
-fn text(token: &SyntaxToken) -> Name {
+pub(super) fn text(token: &SyntaxToken) -> Name {
     let text = token.text();
     if text == "global" {
         return GLOBAL.into();
@@ -97,7 +97,13 @@ fn text(token: &SyntaxToken) -> Name {
     quoted.unwrap_or(text).into()
 }
 
-fn names(path: &LongIdent) -> Vec<Name> {
+/// The name of an active pattern's function.
+pub(super) fn active_name(pattern: &ActivePatName) -> Name {
+    let cases: Vec<Name> = pattern.case_tokens().map(|t| text(&t)).collect();
+    format!("|{}|", cases.join("|")).into()
+}
+
+pub(super) fn names(path: &LongIdent) -> Vec<Name> {
     path.idents().map(|t| text(&t)).collect()
 }
 
@@ -118,7 +124,7 @@ fn is_private(access: Option<SyntaxToken>) -> bool {
 }
 
 impl Walk<'_> {
-    fn place(&self, token: &SyntaxToken) -> Place {
+    pub(super) fn place(&self, token: &SyntaxToken) -> Place {
         self.place_at(token.fcs_range())
     }
 
@@ -129,7 +135,7 @@ impl Walk<'_> {
         }
     }
 
-    fn site(&mut self, node: &SyntaxNode) {
+    pub(super) fn site(&mut self, node: &SyntaxNode) {
         let environment = self.environment.clone();
         self.sites.push(Site {
             range: node.text_range(),
@@ -157,7 +163,7 @@ impl Walk<'_> {
     }
 
     /// There's no telling what anything is in `node`.
-    fn unknown_site(&mut self, node: &SyntaxNode) {
+    pub(super) fn unknown_site(&mut self, node: &SyntaxNode) {
         let outside = self.environment.clone();
         self.environment.add_unknown(Mark {
             cause: Cause::NotCopied,
@@ -165,62 +171,6 @@ impl Walk<'_> {
             name: None,
         });
         self.site(node);
-        self.environment = outside;
-    }
-
-    /// A site at `node`, which is `whole` or part of it. The names that `whole` may
-    /// bind for some of itself aren't known there: those of patterns and loops, but
-    /// for `head`, which is declared outside. Nor is anything in a computation
-    /// expression, whose builder may have operations of any name, or in a member of an
-    /// object expression.
-    fn site_of_expression(
-        &mut self,
-        node: &SyntaxNode,
-        whole: &SyntaxNode,
-        head: Option<&SyntaxNode>,
-    ) {
-        let outside = self.environment.clone();
-        let bind = |walk: &mut Self, tokens: &mut dyn Iterator<Item = SyntaxToken>, hides| {
-            for token in tokens {
-                walk.environment.add_unknown(Mark {
-                    cause: Cause::NotCopied,
-                    hides,
-                    name: Some(text(&token)),
-                });
-            }
-        };
-        for inner in whole.descendants().filter(|n| Some(n) != head) {
-            let pattern = Pat::cast(inner.clone());
-            let active = match &pattern {
-                Some(Pat::Named(p)) => p.active_pat_name(),
-                Some(Pat::LongIdent(p)) => p.active_pat_name(),
-                _ => None,
-            };
-            if let Some(active) = active {
-                bind(self, &mut active.case_tokens(), Hides::Items);
-            } else if let Some(Pat::LongIdent(p)) = &pattern {
-                let names: Vec<SyntaxToken> = p.head().iter().flat_map(|h| h.idents()).collect();
-                if let [name] = names.as_slice() {
-                    bind(self, &mut [name.clone()].into_iter(), Hides::Expressions);
-                }
-            } else if pattern.is_some() || matches!(Expr::cast(inner.clone()), Some(Expr::For(_))) {
-                let mut tokens = inner.children_with_tokens().filter_map(|t| t.into_token());
-                bind(self, &mut tokens, Hides::Expressions);
-            }
-        }
-        self.site(node);
-        for inner in node.descendants() {
-            match Expr::cast(inner.clone()) {
-                Some(Expr::Computation(_)) => self.unknown_site(&inner),
-                // Its members have their receivers.
-                Some(Expr::ObjExpr(object)) => {
-                    for member in object.members().chain(object.extra_impls()) {
-                        self.unknown_site(member.syntax());
-                    }
-                }
-                _ => {}
-            }
-        }
         self.environment = outside;
     }
 
@@ -328,8 +278,7 @@ impl Walk<'_> {
                 ModuleDecl::Let(bindings) => self.values(into, &bindings),
                 ModuleDecl::Extern(function) => self.not_copied(into, function.syntax(), None),
                 ModuleDecl::Expr(expression) => {
-                    let node = expression.syntax();
-                    self.site_of_expression(node, node, None);
+                    self.expression(expression.syntax());
                 }
                 ModuleDecl::Attributes(_) | ModuleDecl::HashDirective(_) => {}
             }
@@ -444,6 +393,15 @@ impl Walk<'_> {
     // ---- values ---------------------------------------------------------------
 
     fn values(&mut self, into: &Rc<Entity>, declaration: &LetDecl) {
+        let in_parentheses = |b: Binding| matches!(b.pat(), Some(Pat::Paren(_)));
+        if declaration.is_rec() && declaration.bindings().any(in_parentheses) {
+            // `let rec (f: int -> int) = ...`: F# reports it, and goes on without any
+            // of the group (`AnalyzeRecursiveDecl`, CheckExpressions.fs).
+            for binding in declaration.bindings() {
+                self.binding(&binding, None, true);
+            }
+            return;
+        }
         let before_all = self.attributes(declaration.attributes());
         let mut values = Vec::new();
         for (i, binding) in declaration.bindings().enumerate() {
@@ -452,10 +410,10 @@ impl Walk<'_> {
             if own.unknown || before_all.unknown {
                 return self.not_copied(into, declaration.syntax(), None);
             }
-            let Some((value, head)) = self.value(into, &binding, literal) else {
+            let Some(head) = self.value(&into.access, &binding, literal) else {
                 return self.not_copied(into, declaration.syntax(), None);
             };
-            values.push((value.map(Rc::new), binding, head));
+            values.push((head.0.clone().map(Rc::new), binding, head));
         }
         if declaration.is_rec() {
             // Attributes and types are read before the names are there, and some
@@ -470,22 +428,8 @@ impl Walk<'_> {
                 self.environment.add_value(value);
             }
         }
-        let around = self.environment.clone();
-        for (value, binding, head) in &values {
-            let is_active = value.as_ref().is_some_and(|v| !v.cases.is_empty());
-            if let Some(value) = value.as_ref().filter(|_| is_active) {
-                self.environment.add_active_pattern_results(&value.cases);
-            }
-            if !declaration.is_rec() {
-                self.site_of_expression(binding.syntax(), binding.syntax(), Some(head));
-            }
-            for attributes in binding.attributes().filter(|_| is_active) {
-                self.unknown_site(attributes.syntax());
-            }
-            if let Some(body) = binding.expr() {
-                self.site_of_expression(body.syntax(), binding.syntax(), Some(head));
-            }
-            self.environment = around.clone();
+        for (_, binding, head) in &values {
+            self.binding(binding, Some(head), declaration.is_rec());
         }
         for value in values.into_iter().filter_map(|(value, _, _)| value) {
             into.contents.borrow_mut().values.push(value.clone());
@@ -498,19 +442,37 @@ impl Walk<'_> {
     /// The value of a binding that declares one name, or none for one that
     /// declares nothing, and the part of its pattern that says so. `None` for a
     /// pattern that isn't followed.
-    fn value(
+    pub(super) fn value(
         &self,
-        into: &Entity,
+        outer: &Access,
         binding: &Binding,
         literal: bool,
     ) -> Option<(Option<Value>, SyntaxNode)> {
         let mut pattern = binding.pat()?;
+        let mut in_parentheses = false;
         loop {
             pattern = match &pattern {
                 Pat::Typed(typed) => typed.pat()?,
-                Pat::Paren(inner) => inner.inner()?,
+                Pat::Paren(inner) => {
+                    in_parentheses = true;
+                    inner.inner()?
+                }
                 _ => break,
             };
+        }
+        // One in parentheses is a pattern like any other: `(X)` may be a case, and
+        // `(X a)` is no function.
+        if in_parentheses && let Pat::LongIdent(path) = &pattern {
+            let alone = path.args().next().is_none() && path.name_pat_pairs().is_none();
+            let token = path
+                .head()
+                .into_iter()
+                .flat_map(|h| h.idents().next())
+                .next()?;
+            let entries = self.environment.entries(Table::Pattern, &text(&token));
+            if !alone || !entries.known.is_empty() || entries.mark.is_some() {
+                return None;
+            }
         }
         let head = pattern.syntax().clone();
         let (name, active) = match &pattern {
@@ -529,20 +491,9 @@ impl Walk<'_> {
             _ => return None,
         };
         let private = is_private(binding.access()) || follows_private(pattern.syntax());
-        let access = self.access(&into.access, private);
+        let access = self.access(outer, private);
         if let Some(active) = active {
-            let range = active.name_range()?;
-            let mut cases: Vec<Name> = active.case_tokens().map(|t| text(&t)).collect();
-            let name = format!("|{}|", cases.join("|")).into();
-            cases.retain(|case| &**case != "_");
-            let value = Value {
-                name,
-                place: self.place_at(range),
-                access,
-                literal: false,
-                cases,
-            };
-            return Some((Some(value), head));
+            return Some((Some(self.active(access, &active)?), head));
         }
         let token = name?;
         let value = Value {
@@ -553,6 +504,17 @@ impl Walk<'_> {
             cases: Vec::new(),
         };
         Some((Some(value), head))
+    }
+
+    pub(super) fn active(&self, access: Access, pattern: &ActivePatName) -> Option<Value> {
+        let cases = pattern.case_tokens().map(|t| text(&t));
+        Some(Value {
+            name: active_name(pattern),
+            place: self.place_at(pattern.name_range()?),
+            access,
+            literal: false,
+            cases: cases.filter(|case| &**case != "_").collect(),
+        })
     }
 
     // ---- types ------------------------------------------------------------------
@@ -881,7 +843,7 @@ impl Walk<'_> {
     /// F# looks an attribute's type up like any other, `XAttribute` before `X`.
     /// One whose name nothing in the project has is taken for FSharp.Core's, or for
     /// another library's that says nothing of names.
-    fn attributes(&self, lists: impl Iterator<Item = AttributeList>) -> Attributes {
+    pub(super) fn attributes(&self, lists: impl Iterator<Item = AttributeList>) -> Attributes {
         let mut out = Attributes::default();
         for attribute in lists.flat_map(|l| l.attributes().collect::<Vec<_>>()) {
             let Some(path) = attribute.type_name().map(|p| names(&p)) else {

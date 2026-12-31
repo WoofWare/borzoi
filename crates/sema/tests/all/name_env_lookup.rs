@@ -265,6 +265,7 @@ fn compare_projects(label: &str, seeds: usize, unfollowed: bool) -> Counts {
     let forms = Forms {
         unfollowed,
         paths: true,
+        locals: false,
     };
     let outcomes = par_map(seeds, |seed| {
         let files = project(u64::try_from(seed).unwrap(), forms);

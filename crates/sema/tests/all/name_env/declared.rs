@@ -132,8 +132,8 @@ pub struct Named {
     pub place: Place,
 }
 
-/// A value, function or active pattern of a module.
-#[derive(Debug)]
+/// A value, function or active pattern of a module or an expression.
+#[derive(Debug, Clone)]
 pub struct Value {
     pub name: Name,
     pub place: Place,
