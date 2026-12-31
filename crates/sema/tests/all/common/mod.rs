@@ -3429,6 +3429,29 @@ pub fn ensure_static_overload_corpus_built() -> (&'static Path, &'static Path) {
     (cs.as_path(), fs.as_path())
 }
 
+/// Build the library behind `private_case_open_grid`
+/// (`tests/fixtures/private_cases_env`, `SemaPrivateCasesFixture.dll`) once per
+/// test binary and return its `.dll` path. The grid writes its signature file
+/// and its source file.
+pub fn ensure_private_cases_fixture_built(signature: &str, source: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private_cases_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fsi"), signature).expect("write Generated.fsi");
+            std::fs::write(project.join("Generated.fs"), source).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build private cases fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaPrivateCasesFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **tier-order** corpus (`tests/fixtures/tier_env` and
 /// `tests/fixtures/tier_decoy_env`) once per test binary and return both
 /// `.dll` paths, contributor first.

@@ -58,6 +58,20 @@ pub struct FcsEntity {
     pub auto_open: bool,
     /// Carries `System.Runtime.CompilerServices.ExtensionAttribute`.
     pub extension: bool,
+    /// The signature doesn't say what the type is.
+    pub opaque: bool,
+    /// A union's cases in declaration order, whoever may use them. `None`
+    /// for anything else, a union that the signature hides included.
+    pub union_cases: Option<Vec<FcsUnionCase>>,
+}
+
+/// A case of a referenced union.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct FcsUnionCase {
+    pub name: String,
+    /// Another assembly can use it.
+    pub public: bool,
 }
 
 /// FCS classifies an entity as a module, abbreviation, exception or

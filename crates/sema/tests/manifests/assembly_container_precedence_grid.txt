@@ -235,7 +235,7 @@ S53 Namespace [Union(Rqa), SubModule] / Bare | fcs - / - (erroring) | ours decli
 S53 Namespace [Union(Rqa), SubModule] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase (erroring) | ours decline
 S53 Namespace [Union(Rqa), SubModule] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase (erroring) | ours decline
 S53 Namespace [Union(Rqa), SubModule] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridC.Make:member / - (clean) | ours commit
-S54 Namespace [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
+S54 Namespace [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours decline
 S54 Namespace [Union(PrivateRepr), Class] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC.Make:member / - (clean) | ours commit

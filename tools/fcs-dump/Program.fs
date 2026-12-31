@@ -9925,6 +9925,9 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
         else
             [||]
 
+/// One case of a union, and whether another assembly can use it.
+type private AssemblyUnionCase = { Name: string; Public: bool }
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
 /// entity of a referenced assembly, at every accessibility.
 type private AssemblyEntityRow =
@@ -9935,7 +9938,12 @@ type private AssemblyEntityRow =
       Kind: string
       Access: string
       AutoOpen: bool
-      Extension: bool }
+      Extension: bool
+      /// The signature doesn't say what the type is.
+      Opaque: bool
+      /// A union's cases in declaration order, whoever may use them, and null
+      /// for anything else.
+      UnionCases: AssemblyUnionCase[] | null }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -10139,8 +10147,15 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext ->
+                let opaque = read "IsOpaque" (fun () -> e.IsOpaque)
+                let unionCases: (AssemblyUnionCase[] | null) option =
+                    read "UnionCases" (fun () ->
+                        if e.IsFSharpUnion then
+                            [| for c in e.UnionCases -> { Name = c.Name; Public = c.Accessibility.IsPublic } |]
+                        else
+                            null)
+                match ownNs, name, compiledName, kind, access, autoOpen, extension, opaque, unionCases with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some ext, Some hidden, Some cases ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10149,7 +10164,9 @@ let rec private collectAssemblyEntityRows
                           Kind = k
                           Access = a
                           AutoOpen = ao
-                          Extension = ext }
+                          Extension = ext
+                          Opaque = hidden
+                          UnionCases = cases }
                 | _ -> ()
                 match ownNs, name, read "IsFSharpAbbreviation" (fun () -> e.IsFSharpAbbreviation) with
                 | Some namespc, Some n, Some false ->

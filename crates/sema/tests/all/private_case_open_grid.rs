@@ -1,0 +1,428 @@
+//! What an `open` does with the cases of a referenced library's union, when
+//! the library doesn't let other assemblies use them (#2104).
+//!
+//! F# brings the cases of `type U = private | A | B` into scope all the same.
+//! After the `open`, `A` means the private case and no longer an earlier `A`,
+//! and F# reports that it isn't accessible. A union that the signature hides
+//! (`type U` in the `.fsi`) brings in nothing, and an earlier `A` stays.
+//!
+//! The grid crosses:
+//!
+//! - what the library says about the cases ([`Cases`]);
+//! - how the program opens them ([`Route`]);
+//! - what else had the names first ([`Earlier`]);
+//! - how the program uses them ([`Use`]).
+//!
+//! Wherever we answer, F# must give the same answer, and with no complaint
+//! about access. The manifest lists the uses where F# has an answer and we
+//! give none.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::use_grade::{
+    FcsVerdict, FileBuilder, OurVerdict, Site, grade_project_with_refs,
+};
+use crate::common::{ensure_fsharp_core_dll, ensure_private_cases_fixture_built};
+use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
+use borzoi_oracle_harness::manifest::Manifest;
+
+/// What the library says about the union's cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cases {
+    Public,
+    Private,
+    Internal,
+    /// Private, in a union marked `[<RequireQualifiedAccess>]`.
+    PrivateQualified,
+    /// Private, in a union marked as obsolete, so that a use is an error for
+    /// that reason too. F# then gives up on the whole pattern under the case.
+    PrivateObsolete,
+    /// The signature file has only `type U`.
+    Hidden,
+    /// The type itself is private.
+    PrivateType,
+}
+
+impl Cases {
+    const ALL: [Cases; 7] = [
+        Cases::Public,
+        Cases::Private,
+        Cases::Internal,
+        Cases::PrivateQualified,
+        Cases::PrivateObsolete,
+        Cases::Hidden,
+        Cases::PrivateType,
+    ];
+}
+
+/// How the program brings the cases into scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    /// `open` of the union's namespace.
+    Namespace,
+    /// `open` of the union's module.
+    Module,
+    /// `open` of a namespace with the union in an `[<AutoOpen>]` module.
+    AutoOpenModule,
+    /// `open type` of the union.
+    Type,
+}
+
+impl Route {
+    const ALL: [Route; 4] = [
+        Route::Namespace,
+        Route::Module,
+        Route::AutoOpenModule,
+        Route::Type,
+    ];
+}
+
+/// What had the names before the `open`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Earlier {
+    Nothing,
+    /// A public union of the library, opened before.
+    LibraryCase,
+    /// Values of an `[<AutoOpen>]` module of the library, opened before.
+    LibraryValue,
+    /// Classes of the library, opened before: the names are constructors.
+    LibraryClass,
+    /// Exceptions of the library, opened before.
+    LibraryException,
+    /// Values of the program's file.
+    ProjectValue,
+    /// A union of the program's file.
+    ProjectCase,
+    /// A public union of the library, in the same namespace or module, and
+    /// declared before the other. One `open` brings in both.
+    SiblingBefore,
+    /// The same, but declared after it.
+    SiblingAfter,
+}
+
+/// The union of [`Earlier::SiblingBefore`] and [`Earlier::SiblingAfter`].
+const SIBLING: &str = "type Sibling@ =\n    | None@\n    | Some@ of int";
+
+impl Earlier {
+    const ALL: [Earlier; 9] = [
+        Earlier::Nothing,
+        Earlier::LibraryCase,
+        Earlier::LibraryValue,
+        Earlier::LibraryClass,
+        Earlier::LibraryException,
+        Earlier::ProjectValue,
+        Earlier::ProjectCase,
+        Earlier::SiblingBefore,
+        Earlier::SiblingAfter,
+    ];
+}
+
+/// How the program uses a case. `None@` is a case without fields and `Some@`
+/// has one, with `@` for the cell's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    Expression,
+    Applied,
+    Pattern,
+    PatternWithField,
+    /// The name that a pattern under the case binds.
+    PatternVariable,
+    /// The head of a path.
+    DottedHead,
+    /// The case through its type, with no `open`.
+    TypeQualified,
+}
+
+impl Use {
+    const ALL: [Use; 7] = [
+        Use::Expression,
+        Use::Applied,
+        Use::Pattern,
+        Use::PatternWithField,
+        Use::PatternVariable,
+        Use::DottedHead,
+        Use::TypeQualified,
+    ];
+
+    /// The line, and the text in it to look at: its last occurrence.
+    fn line(self) -> (&'static str, &'static str) {
+        match self {
+            Use::Expression => ("let expression = None@", "None@"),
+            Use::Applied => ("let applied = Some@ 1", "Some@"),
+            Use::Pattern => ("let pattern v = match v with None@ -> 1 | _ -> 0", "None@"),
+            Use::PatternWithField => (
+                "let field v = match v with Some@ inner -> 1 | _ -> 0",
+                "Some@",
+            ),
+            Use::PatternVariable => (
+                "let variable v = match v with Some@ inner -> inner | _ -> 0",
+                "inner",
+            ),
+            Use::DottedHead => ("let dotted = None@.ToString ()", "None@"),
+            Use::TypeQualified => ("let qualified = Token@.None@", "Token@.None@"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    index: usize,
+    cases: Cases,
+    route: Route,
+    earlier: Earlier,
+}
+
+impl Cell {
+    fn all() -> Vec<Cell> {
+        let mut out = Vec::new();
+        for cases in Cases::ALL {
+            for route in Route::ALL {
+                // F# rejects an `open type` of a type that it can't see.
+                if cases == Cases::PrivateType && route == Route::Type {
+                    continue;
+                }
+                for earlier in Earlier::ALL {
+                    // An `open type` doesn't bring in the type's siblings.
+                    let sibling = matches!(earlier, Earlier::SiblingBefore | Earlier::SiblingAfter);
+                    if sibling && route == Route::Type {
+                        continue;
+                    }
+                    out.push(Cell {
+                        index: out.len(),
+                        cases,
+                        route,
+                        earlier,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn named(self, text: &str) -> String {
+        text.replace('@', &self.index.to_string())
+    }
+
+    /// The library's text for this cell, in its signature file or its source
+    /// file.
+    fn library(self, signature: bool) -> String {
+        let mut out = String::new();
+        let mut add = |indent: &str, text: &str| {
+            for line in text.lines() {
+                let _ = writeln!(out, "{indent}{}", self.named(line));
+            }
+        };
+        match self.earlier {
+            Earlier::LibraryCase => add(
+                "",
+                "namespace PrivateCases.Early@\ntype Early@ =\n    | None@\n    | Some@ of int",
+            ),
+            Earlier::LibraryValue => {
+                add(
+                    "",
+                    "namespace PrivateCases.Early@\n[<AutoOpen>]\nmodule Values@ =",
+                );
+                add(
+                    "    ",
+                    match signature {
+                        true => "val None@: int\nval Some@: int -> int",
+                        false => "let None@ = 1\nlet Some@ (x: int) = x",
+                    },
+                );
+            }
+            Earlier::LibraryClass => {
+                add("", "namespace PrivateCases.Early@");
+                add(
+                    "",
+                    match signature {
+                        true => {
+                            "type None@ =\n    new: unit -> None@\n\
+                             type Some@ =\n    new: int -> Some@"
+                        }
+                        false => "type None@() = class end\ntype Some@(x: int) = class end",
+                    },
+                );
+            }
+            Earlier::LibraryException => add(
+                "",
+                "namespace PrivateCases.Early@\nexception None@\nexception Some@ of int",
+            ),
+            Earlier::Nothing
+            | Earlier::ProjectValue
+            | Earlier::ProjectCase
+            | Earlier::SiblingBefore
+            | Earlier::SiblingAfter => {}
+        }
+        add("", "namespace PrivateCases.Cell@");
+        let indent = match self.route {
+            Route::Namespace | Route::Type => "",
+            Route::Module => {
+                add("", "module Outer =");
+                "    "
+            }
+            Route::AutoOpenModule => {
+                add("", "[<AutoOpen>]\nmodule Outer =");
+                "    "
+            }
+        };
+        let access = match self.cases {
+            Cases::Private | Cases::PrivateQualified | Cases::PrivateObsolete => "    private\n",
+            Cases::Internal => "    internal\n",
+            Cases::Public | Cases::Hidden | Cases::PrivateType => "",
+        };
+        if self.earlier == Earlier::SiblingBefore {
+            add(indent, SIBLING);
+        }
+        match self.cases {
+            Cases::PrivateQualified => add(indent, "[<RequireQualifiedAccess>]"),
+            Cases::PrivateObsolete => add(indent, "[<System.Obsolete(\"no\", true)>]"),
+            _ => {}
+        }
+        if self.cases == Cases::Hidden && signature {
+            add(indent, "type Token@");
+        } else {
+            let private = match self.cases {
+                Cases::PrivateType => "private ",
+                _ => "",
+            };
+            add(
+                indent,
+                &format!("type {private}Token@ =\n{access}    | None@\n    | Some@ of int"),
+            );
+        }
+        if self.earlier == Earlier::SiblingAfter {
+            add(indent, SIBLING);
+        }
+        out
+    }
+
+    /// Append the cell's `open`s and uses to the program.
+    fn uses(self, file: &mut FileBuilder, sites: &mut Vec<Site>) {
+        file.line(&self.named("module Use@ ="));
+        match self.earlier {
+            Earlier::Nothing | Earlier::SiblingBefore | Earlier::SiblingAfter => {}
+            Earlier::ProjectValue => {
+                file.line(&self.named("    let None@ = 1"));
+                file.line(&self.named("    let Some@ (x: int) = x"));
+            }
+            Earlier::ProjectCase => {
+                file.line(&self.named("    type Own@ = | None@ | Some@ of int"));
+            }
+            _ => file.line(&self.named("    open PrivateCases.Early@")),
+        }
+        file.line(&self.named(match self.route {
+            Route::Namespace | Route::AutoOpenModule => "    open PrivateCases.Cell@",
+            Route::Module => "    open PrivateCases.Cell@.Outer",
+            Route::Type => "    open type PrivateCases.Cell@.Token@",
+        }));
+        for use_ in Use::ALL {
+            let (line, probe) = use_.line();
+            let label = format!(
+                "{:?} / {:?} / {:?} / {use_:?}",
+                self.cases, self.route, self.earlier
+            );
+            // The type isn't in scope after an `open type` of it.
+            if use_ == Use::TypeQualified && self.route == Route::Type {
+                continue;
+            }
+            file.probe(
+                &self.named(&format!("    {line}")),
+                &self.named(probe),
+                label,
+                sites,
+            );
+        }
+    }
+}
+
+/// The library, built.
+pub(crate) fn fixture() -> &'static Path {
+    let text = |signature| -> String {
+        let cells = Cell::all();
+        cells.iter().map(|cell| cell.library(signature)).collect()
+    };
+    ensure_private_cases_fixture_built(&text(true), &text(false))
+}
+
+/// FS0491, FS1092 and FS1093: a use of something that isn't accessible.
+fn is_accessibility_error(number: &i64) -> bool {
+    matches!(number, 491 | 1092 | 1093)
+}
+
+#[test]
+fn an_open_brings_in_private_cases() {
+    let fixture = fixture();
+    let mut file = FileBuilder::new(0);
+    let mut sites = Vec::new();
+    file.line("module App");
+    for cell in Cell::all() {
+        cell.uses(&mut file, &mut sites);
+    }
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let graded = grade_project_with_refs(
+        "private_case_open_grid",
+        &[("App.fs", file.text)],
+        &sites,
+        &[],
+        &env,
+        &[fixture],
+    );
+    assert!(
+        graded.completeness_failures.is_empty(),
+        "{}",
+        graded.completeness_failures.join("\n")
+    );
+
+    let mut wrong = Vec::new();
+    let mut unanswered = Vec::new();
+    let (mut answered, mut inaccessible) = (0, 0);
+    for site in &graded.sites {
+        let theirs = site.record_use.as_ref();
+        let refused = site.errors.iter().any(is_accessibility_error);
+        inaccessible += usize::from(refused);
+        let right = match &site.ours {
+            OurVerdict::Declined => {
+                if matches!(site.fcs, FcsVerdict::Resolved(..)) || (theirs.is_some() && !refused) {
+                    unanswered.push(format!("{} | {}", site.label, render_fcs(theirs)));
+                }
+                continue;
+            }
+            OurVerdict::Committed(file, range) => site.record == Some((*file, *range)),
+            OurVerdict::Assembly(res) => {
+                theirs.is_some_and(|u| agrees(&env, &graded.proj, &graded.paths, 0, *res, u))
+            }
+        };
+        answered += 1;
+        if refused || !right {
+            wrong.push(format!(
+                "{}: F# says {} (errors {:?}), ours {:?}",
+                site.label,
+                render_fcs(theirs),
+                site.errors,
+                site.ours
+            ));
+        }
+    }
+    eprintln!(
+        "{} uses: {answered} answered, {inaccessible} not accessible, {} without our answer",
+        graded.sites.len(),
+        unanswered.len()
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} of {} uses are wrong:\n{}",
+        wrong.len(),
+        graded.sites.len(),
+        wrong.join("\n")
+    );
+    assert!(answered > 400, "only {answered} uses answered");
+    assert!(inaccessible > 200, "only {inaccessible} not accessible");
+    check_manifest(
+        "private_case_open_grid",
+        &Manifest::from_entries(unanswered).expect("manifest entries"),
+        &regenerate("private_case_open_grid::"),
+    );
+}
