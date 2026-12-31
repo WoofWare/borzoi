@@ -47,23 +47,16 @@
 //! # What it found
 //!
 //! The wake reaches record fields, a class property, either of those through an
-//! abbreviation, and a union's case-test property (`IsOne`). It **declines** a
-//! `[<CompiledName>]` member, directly and through an abbreviation: the metadata
-//! carries `CompiledRenamed` and every F# source writes `Renamed`, so a lookup
-//! keyed on the written name finds nothing. Nothing in the assembly records the
-//! source name — the `[CompilationSourceName]` on the getter carries the
-//! *getter's* own name, `get_Renamed` — so recovering it is a derivation rather
-//! than a read, and [`ANSWERED_CELLS`] pins the decline until one is justified.
+//! abbreviation, and a union's case-test property (`IsOne`).
 //!
-//! The decline is never a wrong answer, so this is a silence rather than a
-//! soundness bug — but it is silence on the most ordinary reference a solution
-//! has. The ratchet is what turns closing it into a review conversation instead
-//! of a quietly-changed test.
+//! It reaches a `[<CompiledName>]` property too, directly and through an
+//! abbreviation. The metadata calls the property `CompiledRenamed` and every F#
+//! source writes `Renamed`, which its accessor `get_Renamed` keeps, and that is
+//! where the reader takes the F# name from (`renamed_members_diff` covers the
+//! ways to rename one).
 //!
-//! The case-test property was the same kind of silence and is now closed: FCS
-//! surfaces an `Is<Case>` per union case, and the projector was dropping every
-//! union property because no attribute tells one from the `Tag` discriminant FCS
-//! hides. `retain_published_union_properties` (in `borzoi-assembly`) reads the
+//! FCS surfaces an `Is<Case>` per union case, and no attribute tells one from
+//! the `Tag` discriminant FCS hides. `retain_published_union_properties` (in `borzoi-assembly`) reads the
 //! host pickle's published member list — the same list FCS answers from — rather
 //! than deciding from the metadata rows, which are identical whether or not the
 //! member can be named.
@@ -79,7 +72,7 @@
 //! `Dictionary<_,_>`, or any other instantiated receiver.
 //!
 //! So these cells are a tripwire on a gap far larger than the union rule. They
-//! are pinned as declines exactly like the `[<CompiledName>]` cells, so whichever
+//! are pinned as declines, so whichever
 //! change first makes a generic receiver ground arrives as a review conversation
 //! about four now-answering cells.
 //!
@@ -99,7 +92,7 @@ use crate::common::{
     ensure_fsharp_core_dll, ensure_fsharp_member_corpus_built, ensure_system_runtime_dll,
     fixture_file, invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses,
 };
-use borzoi_assembly::Ecma335Assembly;
+use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
@@ -110,8 +103,10 @@ use borzoi_sema::{
 /// starts answering and a cell that stops are both a diff here, so neither
 /// passes unremarked.
 const ANSWERED_CELLS: &[&str] = &[
+    "[<CompiledName>] property through an abbreviation (FSharpMember.Alias.Renamed)",
     "class property (control) (FSharpMember.Klass.Plain)",
     "class property through an abbreviation (FSharpMember.Alias.Plain)",
+    "class property under [<CompiledName>] (FSharpMember.Klass.Renamed)",
     "record field (FSharpMember.Rec.Payload)",
     "record field, second (FSharpMember.Rec.Label)",
     "union case test property (FSharpMember.Union.IsOne)",
@@ -429,11 +424,11 @@ fn every_committed_access_is_confirmed_by_the_types_oracle() {
 /// The **oracle-side** invariant, which the ratchet cannot express: every cell
 /// is still a legal access that FCS binds to a data member of the expected type.
 ///
-/// Without it a dimension can vanish silently. Our answer at the three deferred
-/// cells is `Deferred`, and `Deferred` is also what we would report if the
-/// fixture stopped declaring `Renamed` at all — so [`ANSWERED_CELLS`] would not
-/// move, every soundness gate would still pass, and the corpus would have
-/// quietly lost the shape it exists to cover.
+/// Without it a dimension can vanish silently. Our answer at a deferred cell is
+/// `Deferred`, and `Deferred` is also what we would report if FCS stopped
+/// binding the member at all — so [`ANSWERED_CELLS`] would not move, every
+/// soundness gate would still pass, and the corpus would have quietly lost the
+/// shape it exists to cover.
 #[test]
 fn every_cell_is_still_an_access_fcs_binds() {
     let run = run();
@@ -541,15 +536,24 @@ fn the_env_projects_every_member_fcs_bound() {
             site.declaring_src,
             site.declaring_ty
         );
-        assert!(
-            run.env.member(*handle, &site.compiled_name).is_some(),
-            "cell {}: FCS binds {}.{}, but our projection of that entity carries no \
-             member named {} — so the cell's decline is a missing member rather than \
-             the wake's verdict, and closing the wake's gap would not fix it",
-            site.label,
-            site.declaring_ty,
-            site.member,
-            site.compiled_name
+        let Some(idx) = run.env.member(*handle, &site.member) else {
+            panic!(
+                "cell {}: FCS binds {}.{}, but our projection of that entity carries no \
+                 member of that name — so a decline here is a missing member rather than \
+                 the wake's verdict, and closing the wake's gap would not fix it",
+                site.label, site.declaring_ty, site.member
+            );
+        };
+        let compiled_name = match run.env.member_at(*handle, idx) {
+            Member::Method(m) => &m.name,
+            Member::Property(p) => &p.name,
+            Member::Field(f) => &f.name,
+            Member::Event(e) => &e.name,
+        };
+        assert_eq!(
+            compiled_name, &site.compiled_name,
+            "cell {}: the metadata's name for {}.{}",
+            site.label, site.declaring_ty, site.member
         );
     }
 }

@@ -644,6 +644,14 @@ pub struct Entity {
     /// use the rest of the type. See [`AssemblyProjectionSkips::dropped_types`]
     /// for types missing altogether.
     pub skipped_members: Vec<SkippedMember>,
+    /// Whether the reader gives none of this type's members but its
+    /// constructors, since it can't tell which of them it would get right. Then
+    /// a member of any name may be missing. See [`Self::may_have_skipped`].
+    ///
+    /// F# can compile two properties of a type to one, for example, and the
+    /// metadata doesn't say whose type and attributes that one has.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub members_withheld: bool,
     /// Every `MethodDef` token declared directly on this type, in metadata
     /// order. A nested type has its own list. A synthetic entity can have an
     /// empty list.
@@ -792,6 +800,12 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// Whether [`Self::members`] may lack a member called `name` that the type
+    /// has. See [`Self::skipped_members`] for what the names are.
+    pub fn may_have_skipped(&self, name: &str) -> bool {
+        self.members_withheld || self.skipped_members.iter().any(|m| m.name == name)
+    }
+
     /// Reads the arity from [`Self::metadata_name`]. For example, `` C`2 ``
     /// gives `Some(2)` and `Enumerator` gives `Some(0)`. Use this for matching
     /// metadata names. A `[<CompiledName>]` attribute can specify a suffix that
@@ -1444,6 +1458,11 @@ pub struct Parameter {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Field {
     pub name: String,
+    /// The name to match in F# source when it differs from [`Self::name`], for
+    /// a module's literal that `[<CompiledName>]` renames. If the field is
+    /// `None`, use [`Self::name`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub source_name: Option<String>,
     pub access: Access,
     pub ty: TypeRef,
     pub is_static: bool,
@@ -1494,6 +1513,12 @@ pub struct IndexParameter {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Property {
     pub name: String,
+    /// The name to match in F# source when it differs from [`Self::name`]. For
+    /// example, `[<CompiledName("Alias")>] member _.Prop = 1` compiles to a
+    /// property `Alias` with the getter `get_Prop`. If the field is `None`, use
+    /// [`Self::name`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub source_name: Option<String>,
     pub access: Access,
     pub ty: TypeRef,
     /// The index parameters in declaration order, taken from the getter or, if

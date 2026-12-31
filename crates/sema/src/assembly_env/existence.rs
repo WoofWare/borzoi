@@ -200,8 +200,13 @@ impl SyntheticOwner {
                 borzoi_assembly::Member::Property(p) => p.name.clone(),
                 borzoi_assembly::Member::Event(e) => e.name.clone(),
             });
-            if let borzoi_assembly::Member::Method(m) = member {
-                self.strings.push(m.name.clone());
+            match member {
+                borzoi_assembly::Member::Method(m) => self.strings.push(m.name.clone()),
+                borzoi_assembly::Member::Field(f) => self.strings.extend(f.source_name.clone()),
+                borzoi_assembly::Member::Property(p) => {
+                    self.strings.extend(p.source_name.clone());
+                }
+                borzoi_assembly::Member::Event(_) => {}
             }
         }
         if let borzoi_assembly::UnionCases::Known(cases) = &entity.union_cases {

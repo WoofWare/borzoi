@@ -287,6 +287,7 @@ fn synthetic_assembly_env() -> AssemblyEnv {
         public_key_token: None,
     };
     let value = Member::Field(Field {
+        source_name: None,
         name: "Value".to_string(),
         access: Access::Public,
         ty: TypeRef::Primitive(Primitive::I4),
@@ -315,6 +316,7 @@ fn synthetic_assembly_env() -> AssemblyEnv {
         base_type: None,
         interfaces: Vec::new(),
         members: vec![value],
+        members_withheld: false,
         skipped_members: Vec::new(),
         method_def_tokens: Vec::new(),
         is_sealed: false,

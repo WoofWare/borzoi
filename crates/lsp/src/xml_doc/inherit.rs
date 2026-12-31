@@ -587,10 +587,10 @@ impl Walk<'_> {
             // A member dropped from any type of the parent's ID may carry the
             // ID too, under a name its record does not spell (a dropped
             // property's accessor), so any drop there declines.
-            if parents
-                .iter()
-                .any(|p| !env.entity(p.owner()).skipped_members.is_empty())
-            {
+            if parents.iter().any(|p| {
+                let owner = env.entity(p.owner());
+                owner.members_withheld || !owner.skipped_members.is_empty()
+            }) {
                 return Err(Decline::Cref(CrefMiss::DroppedNearby));
             }
         }

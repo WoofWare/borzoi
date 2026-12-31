@@ -560,6 +560,7 @@ mod synthetic {
             // reader dropped; a synthetic entity must not inherit them (they
             // poison the namespace in the extension-absence gate and read as
             // possibly-hiding members in the group walks).
+            members_withheld: false,
             skipped_members: vec![],
             ..template.clone()
         }

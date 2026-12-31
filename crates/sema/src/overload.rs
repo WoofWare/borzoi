@@ -489,10 +489,7 @@ impl AssemblyEnv {
     /// `skipped_members` — an undecodable conversion the decoded `members` list
     /// does not witness, so its absence there cannot be trusted.
     fn has_skipped_op_implicit(&self, handle: EntityHandle) -> bool {
-        self.entity(handle)
-            .skipped_members
-            .iter()
-            .any(|skipped| skipped.name == "op_Implicit")
+        self.entity(handle).may_have_skipped("op_Implicit")
     }
 
     /// Whether `handle` declares a static public non-generic
@@ -976,6 +973,7 @@ mod tests {
             base_type: base,
             interfaces: vec![],
             members,
+            members_withheld: false,
             skipped_members: vec![],
             method_def_tokens: vec![],
             nested_types: vec![],

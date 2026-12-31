@@ -11,7 +11,7 @@ use super::manifest::{
     read_resources, read_type_forwarders,
 };
 use super::metadata::MetadataFile;
-use super::model::{MemberRef, RawAttribute, TypeDef, TypeRef};
+use super::model::{MemberHandle, MemberRef, RawAttribute, TypeDef, TypeRef};
 use super::tables::Tables;
 use super::typedefs::read_types;
 
@@ -23,6 +23,10 @@ pub(crate) struct Image {
     pub(crate) assembly: Option<AssemblyIdentity>,
     /// Raw custom attributes on the `Assembly` row (assembly-scoped markers).
     pub(crate) assembly_attributes: Vec<RawAttribute>,
+    /// The constructors of the custom attributes on the `Module` row, where fsc
+    /// marks a reference assembly. Which attributes they are is all that
+    /// consumers read, so their arguments aren't kept.
+    pub(crate) module_attribute_ctors: Vec<MemberHandle>,
     /// `AssemblyRef` rows, in table order (an [`super::ids::AssemblyRefId`]
     /// indexes this directly).
     pub(crate) references: Vec<AssemblyIdentity>,
@@ -66,6 +70,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
     Ok(Image {
         assembly,
         assembly_attributes: types.assembly_attributes,
+        module_attribute_ctors: types.module_attribute_ctors,
         references,
         type_defs: types.type_defs,
         top_level: types.top_level,

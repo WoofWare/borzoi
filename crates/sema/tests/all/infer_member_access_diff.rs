@@ -1753,6 +1753,7 @@ fn skipped_member_in_scope_defers_the_overload_gate() {
         union_case_makers: Vec::new(),
         static_extension_member_names: Vec::new(),
         is_extension_container: false,
+        members_withheld: false,
         skipped_members: vec![SkippedMember {
             name: "MaybeExt".to_string(),
             reason: "unsupported signature element".to_string(),
