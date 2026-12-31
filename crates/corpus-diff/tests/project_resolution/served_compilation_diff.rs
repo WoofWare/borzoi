@@ -18,7 +18,7 @@ use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_corpus_diff::served_compilation::{
     AssemblyIdentity, Compilation, Difference, FormError, Source, classify, differences,
 };
-use borzoi_corpus_diff::{LoadedProject, load_lsp_project_with_options};
+use borzoi_corpus_diff::{LoadSkip, LoadedProject, load_lsp_project_with_options};
 use borzoi_oracle_harness::msbuild_oracle::{
     BuildEnvironment, BuildInputs, FscArgsRequest, fsc_args,
 };
@@ -161,6 +161,33 @@ fn fixtures() -> Vec<Fixture> {
             expected: plain_expected.clone(),
         },
         Fixture {
+            name: "an AssemblyName",
+            files: with(
+                sources(),
+                vec![(
+                    "P.fsproj",
+                    project("<AssemblyName>Acme.App</AssemblyName>", ""),
+                )],
+            ),
+            entry: "P.fsproj",
+            expected: plain_expected.clone(),
+        },
+        Fixture {
+            name: "a TargetName that isn't the AssemblyName",
+            files: with(
+                sources(),
+                vec![(
+                    "P.fsproj",
+                    project(
+                        "<AssemblyName>Acme</AssemblyName><TargetName>Acme.File</TargetName>",
+                        "",
+                    ),
+                )],
+            ),
+            entry: "P.fsproj",
+            expected: plain_expected.clone(),
+        },
+        Fixture {
             name: "an F# project reference",
             files: with(
                 sources(),
@@ -255,6 +282,50 @@ fn the_served_compilation_differs_from_a_real_build_only_as_named() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// fsc names the assembly after its output file without the last extension,
+/// so a `TargetExt` of `.Plugin.dll` makes `P.Plugin` of the `P` that
+/// `TargetName` says. The loader can't name it, and skips the project rather
+/// than tell FCS another name.
+#[test]
+fn a_project_whose_target_ext_renames_its_assembly_is_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
+    let files = [
+        ("A.fs", "module A\nlet x = 1\n".to_string()),
+        ("B.fs", "module B\nlet y = A.x\n".to_string()),
+        (
+            "P.fsproj",
+            project("<TargetExt>.Plugin.dll</TargetExt>", ""),
+        ),
+    ];
+    for (path, text) in &files {
+        std::fs::write(root.join(path), text).expect("write fixture file");
+    }
+    let project = root.join("P.fsproj");
+    let build = fsc_args(&FscArgsRequest {
+        project: &project,
+        environment: inherited_environment(),
+        inputs: &BuildInputs::new(),
+    })
+    .unwrap_or_else(|e| panic!("could not build the fixture: {e:?}"));
+    assert!(build.succeeded, "the fixture builds: {build:#?}");
+    let args = build
+        .invocations
+        .iter()
+        .find(|i| i.project == project)
+        .expect("the compiler is run for P")
+        .arguments()
+        .expect("read the compiler's arguments");
+    assert_eq!(args.assembly_name().as_deref(), Some("P.Plugin"));
+    assert!(
+        matches!(
+            load_lsp_project_with_options(&project, &load_options()),
+            Err(LoadSkip::AssemblyNameUncertain)
+        ),
+        "the loader can't name the assembly, so it skips the project"
+    );
+}
+
 /// If we remove a symbol, swap two files, omit a reference or change
 /// the language version on the LSP side, the comparison should report
 /// an unexpected difference.
@@ -324,6 +395,20 @@ fn a_fault_in_the_served_compilation_is_unclassified() {
         vec![Difference::ReferenceOnlyBuilt(
             identity_of(&core).expect("FSharp.Core's identity")
         )]
+    );
+
+    let mut renamed = built.loaded.clone();
+    renamed.assembly_name = "Q".to_string();
+    let classified = classify(
+        &differences(&served(&renamed), &built.built),
+        &fixture.expected,
+    );
+    assert_eq!(
+        classified.unclassified,
+        vec![Difference::AssemblyName {
+            served: Some("Q".to_string()),
+            built: Some("P".to_string()),
+        }]
     );
 
     // With no references the differential lets FCS resolve its own SDK's

@@ -2378,6 +2378,35 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
+    /// The name the F# compiler gives the project's assembly. A referenced
+    /// library's `InternalsVisibleTo` names a project by this.
+    ///
+    /// fsc names an assembly after its output file without the last extension
+    /// (`DecideNames`, CompilerConfig.fs), and the SDK passes it
+    /// `$(TargetName)$(TargetExt)` (`@(IntermediateAssembly)`). So the name is
+    /// `$(TargetName)` (which defaults to `$(AssemblyName)`) where `TargetExt`
+    /// is `.dll` or `.exe`, and `$(OtherFlags)` holds no output switch or
+    /// response file that could name another output. A project that never
+    /// sets `TargetExt` imports no SDK or common targets, so no build runs fsc
+    /// for it to name otherwise; the common targets would make it `.dll` or
+    /// `.exe`. `None` otherwise, and if the project failed to evaluate or the
+    /// evaluation can't be sure of the name.
+    pub fn assembly_name_for_project(&mut self, project_path: &Path) -> Option<String> {
+        let evaluated = self.evaluated(project_path)?;
+        let parsed = &evaluated.parsed;
+        match parsed.property("TargetExt") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(ext) if ext == ".dll" || ext == ".exe" => {}
+            _ => return None,
+        }
+        match parsed.property("OtherFlags") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(flags) if !may_name_the_output(&flags) => {}
+            _ => return None,
+        }
+        evaluated_output_name(project_path, evaluated)
+    }
+
     /// Which SDK supplies the project's F# compiler? Return `None` if the project
     /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
@@ -2946,6 +2975,53 @@ fn fsproj_entries(dir: &Path, observation: &Observation) -> Vec<PathBuf> {
     };
     hits.sort();
     hits
+}
+
+/// Whether `flags`, a `$(OtherFlags)` value, may give fsc an output file of
+/// its own: an argument that, with its quotes taken out (the `Fsc` task takes
+/// them out wherever they are, so `"--out":A.dll` is `--out:A.dll`), starts
+/// with `-o` or `--out`, or `/o` or `/out`, which fsc may read as the same
+/// switch, or `@`, a response file that may hold one. Switches are
+/// case-sensitive: `-O` is optimisation. An argument that merely starts like
+/// one (`-optimize`) is counted too.
+fn may_name_the_output(flags: &str) -> bool {
+    flags.split_whitespace().any(|argument| {
+        let argument = argument.replace('"', "");
+        ["-o", "--out", "/o", "/out", "@"]
+            .iter()
+            .any(|start| argument.starts_with(start))
+    })
+}
+
+#[cfg(test)]
+mod output_switch_tests {
+    use super::may_name_the_output;
+
+    #[test]
+    fn an_output_switch_is_found_however_it_is_quoted() {
+        for flags in [
+            "--out:Friend.dll",
+            "\"--out\":Friend.dll",
+            "\"--out:Friend.dll\"",
+            "-o:Friend.dll",
+            "--warnon:1182 -o Friend.dll",
+            "/out:Friend.dll",
+            "@more.rsp",
+            "\"@more.rsp\"",
+            "-optimize+",
+        ] {
+            assert!(may_name_the_output(flags), "{flags:?}");
+        }
+        for flags in [
+            "",
+            "-O",
+            "--warnon:1182",
+            "--define:OUT",
+            "--nowarn:3370 -O+",
+        ] {
+            assert!(!may_name_the_output(flags), "{flags:?}");
+        }
+    }
 }
 
 /// The node's effective output-file base name from one evaluation

@@ -140,13 +140,17 @@ fn oracle() -> &'static Mutex<BatchChild> {
 /// whole set (`--noframework`), and a pinned `<LangVersion>`.
 /// `inputs_may_change` marks a real project's inputs, which may change during
 /// a run, so the request goes to a fresh child of its own (the oracle's module
-/// doc); a fixture's goes to the resident one.
+/// doc); a fixture's goes to the resident one. `assembly_name` is the name the
+/// build gives a real project's assembly, which a referenced library's
+/// `InternalsVisibleTo` names it by; with `None`, FCS names the assembly after
+/// the last source file.
 pub fn fcs_check_with(
     paths: &[PathBuf],
     defines: &[&str],
     refs: &[&std::path::Path],
     exclusive: bool,
     lang_version: Option<&str>,
+    assembly_name: Option<&str>,
     inputs_may_change: bool,
 ) -> Vec<OracleFile> {
     fcs_check_or_refusal(
@@ -155,6 +159,7 @@ pub fn fcs_check_with(
         refs,
         exclusive,
         lang_version,
+        assembly_name,
         inputs_may_change,
     )
     .unwrap_or_else(|err| panic!("xmldoc-batch failed: {err}"))
@@ -168,17 +173,21 @@ pub fn fcs_check_or_refusal(
     refs: &[&std::path::Path],
     exclusive: bool,
     lang_version: Option<&str>,
+    assembly_name: Option<&str>,
     inputs_may_change: bool,
 ) -> Result<Vec<OracleFile>, String> {
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "defines": defines,
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "exclusiveRefs": exclusive,
         "langversion": lang_version,
         "inputsMayChange": inputs_may_change,
-    })
-    .to_string();
+    });
+    if let Some(name) = assembly_name {
+        request["assemblyName"] = serde_json::json!(name);
+    }
+    let request = request.to_string();
     let line = if inputs_may_change {
         // A fresh child, ended once it answers: the oracle serves a request
         // whose inputs may change only as a child's first, and nothing after it.
@@ -652,7 +661,7 @@ pub fn try_check_paths(
     defines: &[&str],
 ) -> Result<(Vec<Graded>, Vec<OracleFile>), String> {
     let lang = LanguageVersion::DEFAULT.to_string();
-    let fcs = fcs_check_or_refusal(paths, defines, &[], false, Some(&lang), false)?;
+    let fcs = fcs_check_or_refusal(paths, defines, &[], false, Some(&lang), None, false)?;
     let ours = OurProject::new(paths, texts, defines);
     Ok((grade(&ours, &fcs), fcs))
 }
