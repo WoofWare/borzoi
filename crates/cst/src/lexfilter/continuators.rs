@@ -366,11 +366,11 @@ impl<'a> Filter<'a> {
     /// `ADJACENT_PREFIX_OP` when it is glued to the following token — a
     /// term-starting *prefix* use rather than an infix one. FCS's set (per
     /// `lex.fsl` / `PrettyNaming`) is `+`, `-`, `+.`, `-.`, `%`, `%%`, `&`, `&&`
-    /// (note: *not* `&&&`/`|||`/`*`/`/`, which are infix-only). `%`/`%%` and the
-    /// `~`/`!`-prefixed ops already classify as non-infix in
-    /// [`op_str_is_infix`], so only the ops that would otherwise be infix
-    /// continuators need listing here: `+`/`-`/`+.`/`-.` and the dedicated
-    /// `Amp`/`AmpAmp` tokens.
+    /// (note: *not* `&&&`/`|||`/`*`/`/`, which are infix-only), and this is
+    /// that set: `Op` with one of those texts, and the dedicated `Amp` and
+    /// `AmpAmp` tokens. (`%`/`%%` already classify as non-infix in
+    /// [`op_str_is_infix`], so for the offside rules they make no difference;
+    /// [`super::FilterRun::adjacent_prefix_ops`] needs them.)
     ///
     /// This predicate only says the op *can* be an adjacent prefix:
     /// [`Filter::is_adjacent_prefix_op`] adds the adjacency. Our lexer emits
@@ -385,7 +385,7 @@ impl<'a> Filter<'a> {
             }),
             TokenContent::Real(TokenKind::Amp | TokenKind::AmpAmp) => true,
             TokenContent::Real(TokenKind::Op) => {
-                matches!(self.text(tt), "+" | "-" | "+." | "-.")
+                matches!(self.text(tt), "+" | "-" | "+." | "-." | "%" | "%%")
             }
             _ => false,
         }
