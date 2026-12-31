@@ -638,6 +638,9 @@ impl<'src> Parser<'src> {
         self.drain_raw_up_to(hash_span.start);
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
+        // F# reports one syntax error in a directive and drops the rest of it,
+        // so we report at most one error here too.
+        let mut reported = false;
         // Directive name.
         if matches!(
             self.peek(),
@@ -656,23 +659,116 @@ impl<'src> Parser<'src> {
                 message: "expected a directive name after `#`".to_string(),
                 span,
             });
+            reported = true;
         }
+        // F#'s lexer reads some forms of `#light` and `#indent` itself, so F#'s
+        // parser never sees them, and what follows them is ordinary code. We
+        // don't read them that way yet: we parse them as directives, and our
+        // layout rules see them. For these, the loop below keeps the arguments
+        // it has always taken, and reports no error for a number.
+        let lexer_reads_it = fsharp_lexer_reads_directive(&self.source[hash_span.start..]);
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
         loop {
-            match self.peek() {
+            match self.peek().cloned() {
                 Some((
                     Ok(FilteredToken::Raw(
-                        Token::String
-                        | Token::VerbatimString
-                        | Token::TripleString
-                        | Token::Int(_)
-                        | Token::MalformedNumeric(_)
-                        | Token::XInt(_),
+                        Token::String | Token::VerbatimString | Token::TripleString,
                     )),
                     _,
                 )) => self.parse_const_expr(),
+                // After a directive that F#'s lexer reads itself, we take only
+                // an unsuffixed integer, as an argument (see above).
+                Some((
+                    Ok(FilteredToken::Raw(
+                        Token::Int(_) | Token::XInt(_) | Token::MalformedNumeric(_),
+                    )),
+                    _,
+                )) if lexer_reads_it => {
+                    self.parse_const_expr();
+                }
+                // F#'s grammar takes only an `INT32` among a directive's numbers
+                // (`hashDirectiveArg` in `pars.fsy`): a decimal, hexadecimal,
+                // octal or binary integer with no suffix or with `l`, or a
+                // malformed number, which F# reads as the `INT32` zero. An
+                // `l` integer out of range is still an `INT32` (with an error).
+                Some((Ok(FilteredToken::Raw(tok)), _))
+                    if !lexer_reads_it
+                        && (token_is_int32_exponent(&tok)
+                            || matches!(
+                                tok,
+                                Token::IntSuffixed(t) | Token::XIntSuffixed(t)
+                                    if t.ends_with('l') && !t.ends_with("ul")
+                            )) =>
+                {
+                    // F#'s lexer reads the decimal `2147483648` (with or
+                    // without `l`) as the `INT32` -2147483648 with a mark
+                    // instead of an error, so that `-2147483648` works. Its
+                    // lex filter keeps the mark when it joins a `+` to the
+                    // number, as our lexer does (`+2147483648`). A directive
+                    // ignores the mark, so F# accepts the number here as
+                    // -2147483648, with no error.
+                    let min_value = matches!(
+                        tok,
+                        Token::Int(t) | Token::IntSuffixed(t)
+                            if is_signed_one_past_max(t.strip_suffix('l').unwrap_or(t))
+                    );
+                    if min_value {
+                        self.builder.start_node(SyntaxKind::CONST_EXPR);
+                        self.bump_into(SyntaxKind::INT32_LIT);
+                        self.builder.finish_node();
+                    } else {
+                        self.parse_const_expr();
+                    }
+                }
+                // Any other number is a syntax error in F# (FS0010, over the
+                // number), and so is a `..` (`1.. "hi"`: the lex filter splits
+                // `1..` into `1` and `..`, as F#'s does). F# reports
+                // one syntax error per directive. Its lexer still reports a
+                // number out of its type's range (`256uy`), so we read each
+                // number as a constant, for its range error, inside an ERROR
+                // node. F#'s recovery keeps less after the error than we do.
+                Some((Ok(FilteredToken::Raw(tok)), span))
+                    if !lexer_reads_it
+                        && matches!(
+                            tok,
+                            Token::XIntSuffixed(_)
+                                | Token::XIEEE32(_)
+                                | Token::XIEEE64(_)
+                                | Token::IntSuffixed(_)
+                                | Token::BigNum(_)
+                                | Token::Decimal(_)
+                                | Token::Float32(_)
+                                | Token::Float64(_)
+                                | Token::DotDot
+                        ) =>
+                {
+                    if !reported {
+                        self.errors.push(ParseError {
+                            message: "only `int32` numbers are allowed in a directive's arguments"
+                                .to_string(),
+                            span: span.clone(),
+                        });
+                        reported = true;
+                    }
+                    match tok {
+                        Token::DotDot => self.bump_into(SyntaxKind::ERROR),
+                        Token::IntSuffixed(text) if is_signed_one_past_max(text) => {
+                            // F#'s lexer reads `128y`, `32768s` and
+                            // `9223372036854775808L` (or `n`) as the type's
+                            // minimum with a mark, as it does `2147483648`
+                            // (see above). Only its parser reports the mark, and
+                            // in a directive it reports the syntax error first.
+                            self.bump_into(SyntaxKind::ERROR);
+                        }
+                        _ => {
+                            self.builder.start_node(SyntaxKind::ERROR);
+                            self.parse_const_payload();
+                            self.builder.finish_node();
+                        }
+                    }
+                }
                 // A source identifier (`__SOURCE_DIRECTORY__` / `__SOURCE_FILE__` /
                 // `__LINE__`, lexed as `Token::KeywordString`) or a plain ident —
                 // FCS's `ParsedHashDirectiveArgument.SourceIdentifier`. Emitted as
@@ -1001,6 +1097,116 @@ impl<'src> Parser<'src> {
                 Some((Ok(tok), _)) => return pred(&tok),
                 _ => return false,
             }
+        }
+    }
+}
+
+/// `true` if `text` is a decimal integer one more than the largest value of
+/// its signed type: `128y`, `32768s`, `2147483648` (with no suffix; the caller
+/// removes an `l`), or `9223372036854775808` with `L` or `n`. It may start
+/// with a `+`, which our lexer joins to the number as F#'s lex filter does.
+/// F#'s lexer compares the value for `y` and `s` (so `0128y` counts) and the
+/// digits for the others (`lex.fsl`). `_` separators don't count.
+fn is_signed_one_past_max(text: &str) -> bool {
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '_')
+        .unwrap_or(text.len());
+    let (digits, suffix) = text.split_at(split);
+    let digits: String = digits.chars().filter(|&c| c != '_').collect();
+    match suffix {
+        "y" => digits.parse::<u128>() == Ok(128),
+        "s" => digits.parse::<u128>() == Ok(32768),
+        "" => digits == "2147483648",
+        "L" | "n" => digits == "9223372036854775808",
+        _ => false,
+    }
+}
+
+/// `true` if `text`, which begins at a `#`, begins with a form of `#light` or
+/// `#indent` that F#'s lexer reads itself (`lex.fsl`), so that F#'s parser
+/// never sees it:
+///
+/// - `#light`, then only spaces and tabs before the line break;
+/// - `#light` or `#indent`, then at least one space or tab, then `"on"` or
+///   `"off"`.
+///
+/// Any other directive, including `# light`, ``#``light`` ``, `#light "yes"`
+/// and `#light` at the end of the file, reaches F#'s parser as an ordinary
+/// directive.
+fn fsharp_lexer_reads_directive(text: &str) -> bool {
+    let (rest, is_light) = match text.strip_prefix("#light") {
+        Some(rest) => (rest, true),
+        None => match text.strip_prefix("#indent") {
+            Some(rest) => (rest, false),
+            None => return false,
+        },
+    };
+    let after_white = rest.trim_start_matches([' ', '\t']);
+    let has_white = after_white.len() < rest.len();
+    (is_light && (after_white.starts_with('\n') || after_white.starts_with("\r\n")))
+        || (has_white && (after_white.starts_with("\"on\"") || after_white.starts_with("\"off\"")))
+}
+
+#[cfg(test)]
+mod fsharp_lexer_reads_directive_tests {
+    use super::{fsharp_lexer_reads_directive, is_signed_one_past_max};
+
+    #[test]
+    fn signed_one_past_max() {
+        for (text, expected) in [
+            ("128y", true),
+            ("0128y", true),
+            ("1_28y", true),
+            ("127y", false),
+            ("129y", false),
+            ("128uy", false),
+            ("0x80y", false),
+            ("32768s", true),
+            ("32767s", false),
+            ("32768us", false),
+            ("9223372036854775808L", true),
+            ("9_223_372_036_854_775_808L", true),
+            ("09223372036854775808L", false),
+            ("9223372036854775808n", true),
+            ("9223372036854775808UL", false),
+            ("9223372036854775808un", false),
+            ("2147483648l", false),
+            ("2147483648", true),
+            ("2_147_483_648", true),
+            ("02147483648", false),
+            ("2147483649", false),
+            ("+128y", true),
+            ("+2147483648", true),
+            ("-128y", false),
+            ("-2147483648", false),
+        ] {
+            assert_eq!(is_signed_one_past_max(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn forms_that_fsharps_lexer_reads_itself() {
+        for (text, expected) in [
+            ("#light\n", true),
+            ("#light \t\r\n", true),
+            ("#light \"on\"", true),
+            ("#light\t\"off\" 1", true),
+            ("#indent \"on\"", true),
+            ("#indent \"off\"", true),
+            ("#indent\n", false),
+            ("#light", false),
+            ("#light\r", false),
+            ("#light // a comment\n", false),
+            ("#light\"on\"", false),
+            ("#light \"onx\"", false),
+            ("#light @\"on\"", false),
+            ("#lighter \"on\"", false),
+            ("# light\n", false),
+            ("#``light``\n", false),
+            ("#foo\n", false),
+        ] {
+            assert_eq!(fsharp_lexer_reads_directive(text), expected, "{text:?}");
         }
     }
 }

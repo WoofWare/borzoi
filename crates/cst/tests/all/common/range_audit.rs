@@ -1111,6 +1111,11 @@ fn is_xml_doc_comment(text: &str) -> bool {
     text.starts_with("///") && !text.starts_with("////")
 }
 
+/// `true` for a `#light` or `#indent` directive that F#'s lexer reads
+/// itself, so that F# has no `SynModuleDecl.HashDirective` for it: `#light`
+/// with or without arguments, and `#indent "on"` or `#indent "off"`. Our
+/// parser keeps it as a `HASH_DIRECTIVE_DECL`, so that the tree is lossless.
+/// The `#` and the name must touch: `# light` is an ordinary directive.
 pub(super) fn is_light_hash_directive(node: &SyntaxNode) -> bool {
     if !HashDirectiveDecl::can_cast(node.kind()) {
         return false;
@@ -1120,9 +1125,19 @@ pub(super) fn is_light_hash_directive(node: &SyntaxNode) -> bool {
             .filter_map(|el| el.into_token())
             .find(move |token| token.kind() == kind)
     };
+    let on_or_off = || {
+        let strings: Vec<String> = node
+            .descendants_with_tokens()
+            .filter_map(|el| el.into_token())
+            .filter(|token| token.kind() == SyntaxKind::STRING_LIT)
+            .map(|token| token.text().to_string())
+            .collect();
+        matches!(&strings[..], [s] if s == "\"on\"" || s == "\"off\"")
+    };
     match (token(SyntaxKind::HASH_TOK), token(SyntaxKind::IDENT_TOK)) {
         (Some(hash), Some(ident)) => {
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
+            hash.text_range().end() == ident.text_range().start()
+                && (ident.text() == "light" || (ident.text() == "indent" && on_or_off()))
         }
         _ => false,
     }

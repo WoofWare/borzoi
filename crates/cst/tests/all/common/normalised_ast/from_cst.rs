@@ -486,8 +486,9 @@ fn normalise_decl_with(d: &ModuleDecl, recurse: bool) -> NormalisedDecl {
     }
 }
 
-/// `true` for a `#light` / `#light "off"` directive. FCS's lexer consumes the
-/// light-syntax directive and emits **no** `SynModuleDecl.HashDirective` for it
+/// `true` for a `#light` or `#indent` directive that FCS's lexer consumes
+/// (see [`crate::common::range_audit::is_light_hash_directive`]). It emits
+/// **no** `SynModuleDecl.HashDirective` for it
 /// (unlike ordinary directives such as `#I` / `#load`, which do reach the
 /// parser). Our lexer surfaces `#light` as `# light`, so the parser builds a
 /// `HASH_DIRECTIVE_DECL` (keeping the tree lossless); it is dropped from the
@@ -507,23 +508,7 @@ fn is_light_sig_hash_directive(d: &SigDecl) -> bool {
 }
 
 fn hash_directive_is_adjacent_light(h: &HashDirectiveDecl) -> bool {
-    let node = h.syntax();
-    let tok = |k| {
-        node.children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(move |t| t.kind() == k)
-    };
-    match (tok(SyntaxKind::HASH_TOK), tok(SyntaxKind::IDENT_TOK)) {
-        // Only the *adjacent* `#light` spelling is the lexer-consumed light-syntax
-        // directive; a spaced `# light` is an ordinary `#`-directive that FCS keeps
-        // as a `HashDirective`, so require `#` and `light` to abut.
-        (Some(hash), Some(ident)) => {
-            // The raw text must be the bare `light` keyword (a quoted `` `light` ``
-            // is an ordinary directive), adjacent to `#`.
-            hash.text_range().end() == ident.text_range().start() && ident.text() == "light"
-        }
-        _ => false,
-    }
+    crate::common::range_audit::is_light_hash_directive(h.syntax())
 }
 
 /// Project a `#`-directive (FCS's `SynModuleDecl.HashDirective`). The directive
