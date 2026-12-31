@@ -9782,6 +9782,14 @@ pub const FACADES: &[FacadeCase] = &[
                 "option token"
             ),
             accessor_case!(preview, InlineIlExpr, types, types, iter, "iter enum Type"),
+            accessor_case!(
+                preview,
+                InterfaceImpl,
+                bindings,
+                bindings,
+                iter,
+                "iter node Binding"
+            ),
             accessor_case!(preview, InterfaceImpl, has_with, has_with, one, "bool"),
             accessor_case!(
                 preview,

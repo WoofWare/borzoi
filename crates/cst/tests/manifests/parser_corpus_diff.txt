@@ -16,7 +16,7 @@ src/FSharp.Core/prim-types-prelude.fs	we-accept-fcs-rejects outside-damage 27/27
 src/FSharp.Core/prim-types-prelude.fsi	we-accept-fcs-rejects outside-damage 28/28/63
 src/FSharp.Core/prim-types.fs	both-reject divergent 103/103/110 beyond-fcs:364 at:Module@5,Module@6,Module@7,Module@8,Module@9,Module@10,module[4]/Types@21417,module[4]/nested@21244/Let@21377,+455#742063cd
 src/FSharp.Core/prim-types.fsi	both-reject outside-damage 497/497/569
-src/FSharp.Core/seqcore.fs	both-reject exact 48/48/51
+src/FSharp.Core/seqcore.fs	both-reject exact 50/50/51
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/codepage/libCodepage.fs	non-utf8
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/times01.fs	both-reject exact 8/8/10
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_OnProperty02.fs	both-reject outside-damage 1/1/1
@@ -370,10 +370,10 @@ tests/service/data/SyntaxTree/Expression/Match - When 03.fs	both-reject exact 1/
 tests/service/data/SyntaxTree/Expression/Match - When 04.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 04.fs	both-reject outside-damage 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 05.fs	both-reject outside-damage 2/2/3
-tests/service/data/SyntaxTree/Expression/Object - Class 06.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 07.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 08.fs	both-reject outside-damage 1/1/3
-tests/service/data/SyntaxTree/Expression/Object - Class 09.fs	both-reject outside-damage 1/1/3
+tests/service/data/SyntaxTree/Expression/Object - Class 06.fs	both-reject outside-damage 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 07.fs	both-reject outside-damage 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 08.fs	both-reject exact 2/2/3
+tests/service/data/SyntaxTree/Expression/Object - Class 09.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 10.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 11.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Expression/Object - Class 12.fs	both-reject exact 2/2/3

@@ -1404,3 +1404,74 @@ fn recover_rhs_error_grid_loses_no_declaration() {
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
 }
+
+/// A stray `}` after a type's member closes nothing, so the declaration after
+/// the type stays in the module that the type is in. After some members F#
+/// ends the module at the `}`, or drops the rest of the file: those cells are not
+/// compared.
+#[test]
+fn recover_stray_brace_after_a_type_member() {
+    use crate::common::recovery::fcs_units;
+
+    const ITEMS: &[&str] = &[
+        "do () }",
+        "do ()%    X = 2 }",
+        "let a = 1 }",
+        "let f () =%    1 }",
+        "member _.M = 1 }",
+        "member _.M =%    1 }",
+        "member _.P with get () = 1 and set _ = () }",
+        "member val V = 1 }",
+        "static member S = 1 }",
+        "override _.ToString() = \"\" }",
+        "abstract G : int }",
+        "inherit C() }",
+        "interface I with%    member _.M = 1 }",
+        "interface I }",
+    ];
+    const NEXT: &[&str] = &[
+        "",
+        "%member _.N = 1",
+        "%interface J with%    member _.N = 1",
+    ];
+    const MODULES: &[(&str, &str, &str)] = &[
+        ("module M\n", "", ""),
+        ("module O =\n", "    ", ""),
+        ("module O = begin\n", "    ", "end\n"),
+    ];
+    let mut wrong = Vec::new();
+    let mut compared = 0;
+    for (open, column, close) in MODULES {
+        for item in ITEMS {
+            for next in NEXT {
+                let body = format!("{item}{next}").replace('%', &format!("\n{column}    "));
+                let source = format!(
+                    "{open}{column}type T() =\n{column}    {body}\n{column}let after = 1\n{close}"
+                );
+                let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+                std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+                let ours = our_units(&borzoi_cst::parser::parse(&source));
+                let fcs = fcs_units(&crate::common::fcs_ast_batch(tmp.path()), &source);
+                let scope = |kind| {
+                    fcs.iter()
+                        .find(|u| u.key.kind == kind)
+                        .map(|u| &u.key.scope)
+                };
+                if scope("Let").is_none() || scope("Let") != scope("Types") {
+                    continue;
+                }
+                compared += 1;
+                for unit in &fcs {
+                    if !ours.iter().any(|o| o.key == unit.key) {
+                        wrong.push(format!("{source:?} loses {}", unit.key));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(
+        compared, 116,
+        "the cells where F# keeps `after` in the type's module"
+    );
+}

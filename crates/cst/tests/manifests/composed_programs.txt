@@ -152,7 +152,6 @@
 1385 | loses Exception@115, we have nothing: `[<A>]`
 1385 | moves Types@155 from namespace N@0/nested@19, we have Types in namespace N@0: `type T private () = struct end`
 1386 | loses Open@191, we have nothing: `open System`
-139 | FCS rejects, we accept
 1390 | loses Let@287, we have nothing: `let f x =`
 1390 | loses Types@112, we have nothing: `[<A; B>]`
 1393 | FCS rejects, we accept
@@ -327,7 +326,6 @@
 1822 | FCS accepts, we reject
 1822 | loses Let@128, we have nothing: `[<A.B(X = 1)>] let y = x`
 1822 | loses Open@104, we have nothing: `open System`
-183 | FCS rejects, we accept
 1834 | loses Attributes@21, we have nothing: `[<A(1)>] [<A(1)>]`
 1835 | loses Attributes@72, we have nothing: `[<A.B(X = 1)>]`
 1838 | loses Types@76, we have nothing: `[<A>] [<A; B>]`
@@ -464,7 +462,6 @@
 2103 | loses Let@118, we have nothing: `[<A.B(X = 1)>] let y = (1, 2)`
 2104 | loses Exception@51, we have nothing: `exception E with`
 2113 | loses Expr@241, we have nothing: `Y = 2 }`
-2117 | FCS rejects, we accept
 2128 | FCS accepts, we reject
 2128 | loses Let@110, we have nothing: `extern int f(int x)`
 2132 | loses Attributes@0, we have nothing: `[<A>] [<A; B>] open System`
@@ -563,7 +560,6 @@
 2403 | loses Types@67, we have nothing: `[<A.B(X = 1)>]`
 2405 | loses Let@51, we have nothing: `let f x = "s"; let y = x`
 2408 | loses Attributes@56, we have nothing: `[<A>]`
-2410 | FCS rejects, we accept
 2411 | loses NestedModule@69, we have nothing: `module O = exception E with`
 2411 | moves Exception@80 from namespace N@0/nested@16/nested@69, we have Exception in namespace N@0/nested@16: `exception E with`
 2414 | loses Attributes@83, we have nothing: `[<A.B(X = 1)>]`
@@ -774,7 +770,6 @@
 2891 | moves Types@105 from namespace N@0/nested@16/nested@29, we have Types in namespace N@0/nested@16: `type T(x: int) = class end`
 2891 | moves Types@177 from namespace N@0/nested@16/nested@29, we have Types in namespace N@0/nested@16: `type T = int`
 2891 | moves Types@193 from namespace N@0/nested@16/nested@29, we have Types in namespace N@0: `type T private () =`
-2894 | FCS rejects, we accept
 2895 | FCS accepts, we reject
 2898 | loses Let@61, we have nothing: `[<A.B(X = 1)>] let f x = match a with`
 2901 | loses Let@195, we have nothing: `[<A.B(X = 1)>]`
@@ -1106,8 +1101,6 @@
 3673 | moves Exception@110 from namespace N@0/nested@16, we have Exception in namespace N@0: `[<A(1)>] [<A>] exception E of int`
 3673 | moves Types@144 from namespace N@0/nested@16, we have Types in namespace N@0: `type T with interface I`
 3674 | loses Let@45, we have nothing: `[<A(1)>]`
-3675 | moves Let@306 from namespace N@0/nested@12/nested@252, we have Let in namespace N@0/nested@252: `[<A>] let y =`
-3675 | moves NestedModule@252 from namespace N@0/nested@12, we have NestedModule in namespace N@0: `[<A(1)>]`
 3679 | FCS accepts, we reject
 368 | FCS rejects, we accept
 3680 | moves Types@47 from namespace N@0/nested@16, we have Types in namespace N@0: `type T with`
@@ -1584,7 +1577,6 @@
 4765 | moves Types@280 from namespace N@0/nested@16/nested@155, we have Types in namespace N@0/nested@16: `type T() =`
 4766 | loses Let@82, we have nothing: `let y =`
 4769 | FCS rejects, we accept
-4770 | FCS rejects, we accept
 4772 | loses Let@39, we have nothing: `let rec g x =`
 4774 | FCS accepts, we reject
 4778 | loses Attributes@885, we have nothing: `[<A; B>]`
@@ -1627,7 +1619,6 @@
 484 | loses Attributes@154, we have nothing: `[<A; B>] member this.N(x: int) = f x`
 4841 | FCS accepts, we reject
 4849 | loses Let@207, we have nothing: `let y =`
-4852 | FCS rejects, we accept
 4855 | FCS rejects, we accept
 4856 | loses Let@21, we have nothing: `let rec g x =`
 4858 | loses Let@54, we have nothing: `let y =`
@@ -1744,7 +1735,6 @@
 5113 | loses Attributes@15, we have nothing: `[<A>]`
 5114 | loses Attributes@9, we have nothing: `[<A.B(X = 1)>] [<A.B(X = 1)>] open System`
 5119 | FCS accepts, we reject
-5129 | FCS rejects, we accept
 5135 | FCS accepts, we reject
 5136 | loses Attributes@12, we have nothing: `[<A(1)>] open System`
 5137 | loses Exception@393, we have nothing: `[<A>] exception E of int`
@@ -2001,7 +1991,6 @@
 5773 | loses Attributes@23, we have nothing: `[<A.B(X = 1)>]`
 5774 | loses Let@58, we have nothing: `let rec g x =`
 5781 | loses Let@295, we have nothing: `[<A>]`
-5786 | FCS rejects, we accept
 5788 | FCS rejects, we accept
 5788 | moves Exception@96 from namespace N@0/nested@12, we have Exception in namespace N@0: `exception E with`
 5789 | loses Expr@147, we have nothing: `B>]`

@@ -314,7 +314,7 @@ impl<'src> Parser<'src> {
     /// member-block item (a body-close `OBLOCKEND`, or anything else).
     pub(super) fn parse_object_model_repr(&mut self) {
         self.builder.start_node(SyntaxKind::OBJECT_MODEL_REPR);
-        self.parse_member_block_items();
+        self.parse_member_block_items(MemberBlock::Definition);
         self.builder.finish_node(); // OBJECT_MODEL_REPR
     }
 
@@ -377,7 +377,7 @@ impl<'src> Parser<'src> {
             self.bump_into(SyntaxKind::ERROR);
         }
         // Members (9.7–9.11); the loop stops at the raw `end` (not a member item).
-        self.parse_member_block_items();
+        self.parse_member_block_items(MemberBlock::Definition);
         // The inner member block's close `OBLOCKEND` (FCS's public token dump
         // swallows it, but our real stream carries `Virtual::BlockEnd` — see the
         // harness note in `tests/all/common/mod.rs`). `class`/`interface`
@@ -551,8 +551,22 @@ impl<'src> Parser<'src> {
     /// 9.13b) — the latter two route the members into the outer
     /// `SynTypeDefn.members` slot. Caller has verified
     /// [`Self::peek_is_object_model_start`].
-    pub(super) fn parse_member_block_items(&mut self) {
+    ///
+    /// In an object expression's `block` the loop stops at an `interface`, which
+    /// is the caller's, and at the brace's `}`. The filtered stream leaves that
+    /// `}` out, so what it shows there comes after the braces: in `while { new
+    /// T() interface I with⏎ member _.M = 1 } do z` it is the `do`.
+    pub(super) fn parse_member_block_items(&mut self, block: MemberBlock) {
         loop {
+            if block == MemberBlock::ObjectImplementation
+                && (matches!(self.next_non_trivia_raw_at_pos(), Some(Token::RBrace))
+                    || matches!(
+                        self.peek(),
+                        Some((Ok(FilteredToken::Virtual(Virtual::InterfaceMember)), _))
+                    ))
+            {
+                break;
+            }
             // Leading attribute lists on a member (phase 10.7f). In repr/member
             // position a leading `[<` can only be an attributed member, so parse
             // the lists under a checkpoint and attach them to the member node (the
@@ -616,6 +630,25 @@ impl<'src> Parser<'src> {
                 // drain leading trivia themselves, so this is only needed on the
                 // deferred path.
                 self.drain_raw_up_to(span.start);
+            }
+            // FCS's `objectImplementationMember` is a `member`, a `static member`
+            // or an `override`, and it rejects the auto-properties that its
+            // grammar also reads.
+            if block == MemberBlock::ObjectImplementation
+                && let Some(kind) = item
+                && (kind != ObjectModelItem::Member
+                    || matches!(
+                        self.peek(),
+                        Some((Ok(FilteredToken::Raw(Token::Default)), _))
+                    ))
+                && let Some((_, span)) = self.next_non_trivia_raw_at_pos_with_span()
+            {
+                self.errors.push(ParseError {
+                    message: "an object expression takes only `member`, `static member` and \
+                              `override` here"
+                        .to_string(),
+                    span,
+                });
             }
             // A member/`let` has an offside `= <expr>` RHS block (leaving a
             // RHS-close `OBLOCKEND`); a `val` field has none.
@@ -791,7 +824,7 @@ impl<'src> Parser<'src> {
                 }
                 None => break,
             };
-            self.consume_object_model_item_terminator(has_rhs_block);
+            self.consume_object_model_item_terminator(block, has_rhs_block);
         }
     }
 
@@ -814,7 +847,24 @@ impl<'src> Parser<'src> {
     /// In every case the body-close `OBLOCKEND` (a lone `OBLOCKEND` *not*
     /// trailed by an `ODECLEND` after the RHS-close has been consumed) is left at
     /// the cursor: the next `classify` returns `None` and the loop stops.
-    fn consume_object_model_item_terminator(&mut self, has_rhs_block: bool) {
+    ///
+    /// An object expression's last member may have the brace's `}` right after
+    /// it, with no block to end in between (see
+    /// [`Self::parse_object_implementation_block`]). The filtered stream leaves
+    /// that `}` out, and any layout token after it belongs to what encloses the
+    /// brace. In a type a `}` here is a stray one, and closes nothing.
+    fn consume_object_model_item_terminator(&mut self, block: MemberBlock, has_rhs_block: bool) {
+        let at_rbrace = |p: &Self| {
+            block == MemberBlock::ObjectImplementation
+                && matches!(p.next_non_trivia_raw_at_pos(), Some(Token::RBrace))
+        };
+        if at_rbrace(self) {
+            if has_rhs_block {
+                self.take_layout_token_here(|v| matches!(v, Virtual::BlockEnd));
+            }
+            self.take_layout_token_here(|v| matches!(v, Virtual::DeclEnd));
+            return;
+        }
         if has_rhs_block
             && matches!(
                 self.peek(),
@@ -854,7 +904,7 @@ impl<'src> Parser<'src> {
             matches!(
                 p.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _)) | None
-            )
+            ) || at_rbrace(p)
         };
         if self.consume_one_seps_group(at_close) {
             // A *repeated* separator (`val x : int; ; val y : int`) is an FCS
@@ -862,7 +912,7 @@ impl<'src> Parser<'src> {
             // fields. Record one error for the extra group, then drain it so the
             // next item is reached and the member list keeps the same shape.
             let mut reported = false;
-            loop {
+            while !at_rbrace(self) {
                 let extra = match self.peek() {
                     Some((Ok(FilteredToken::Raw(Token::Semi)), span)) => {
                         Some((span.clone(), SyntaxKind::SEMI_TOK))
@@ -1357,11 +1407,14 @@ impl<'src> Parser<'src> {
     fn parse_get_set_clause(&mut self, property_has_access: bool) {
         // `with` — `Virtual::With` (OWITH) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `parse_auto_property_at` idiom).
+        let errors_before = self.errors.len();
+        let mut opened = None;
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
-            self.emit_text(SyntaxKind::WITH_TOK, with_span);
+            self.emit_text(SyntaxKind::WITH_TOK, with_span.clone());
             self.raw_pos += 1;
             self.filtered.advance();
+            opened = Some(with_span);
         }
         // Accessors. Each may carry leading attributes / accessibility / `inline`
         // (FCS's `opt_attributes opt_access opt_inline` before the `get`/`set`),
@@ -1404,8 +1457,18 @@ impl<'src> Parser<'src> {
             break;
         }
         // The clause's `OEND` (zero-width close), consumed inside the node like
-        // the auto-property's get/set clause.
-        self.eat_zero_width_virtual(Virtual::End);
+        // the auto-property's get/set clause. Something that follows the last
+        // accessor on its line, such as the next `interface` of an object
+        // expression, comes before the `OEND`, which FCS reports at the `with`.
+        if !self.eat_zero_width_virtual(Virtual::End)
+            && let Some(span) = opened
+            && self.errors.len() == errors_before
+        {
+            self.errors.push(ParseError {
+                message: "Unmatched 'with' or badly formatted 'with' block".to_string(),
+                span,
+            });
+        }
     }
 
     /// `true` iff a get/set accessor begins at the cursor — a `get`/`set`
@@ -2230,6 +2293,37 @@ impl<'src> Parser<'src> {
     /// parsed as impl-style `with member … = …` definitions. The impl form
     /// (`sig = false`, `SynMemberDefn.Interface`) keeps the optional `with`.
     pub(super) fn parse_interface_member(&mut self, sig: bool) {
+        self.start_interface_impl();
+
+        // Optional `with member …` block (impl form only). The raw `with` (the
+        // `WithAsAugment` context) opens the same offside member block as a type
+        // augmentation, so emit a `WITH_TOK` and delegate to the shared loop; its
+        // members become direct children of this open `INTERFACE_IMPL` node (the
+        // interface's own member list). No `with` → the bare `interface I`
+        // (`members = None`). In a *signature* (`sig`) there is no member list, so
+        // a trailing `with` is left for the caller's trailing-body handling.
+        if !sig && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
+            self.bump_into(SyntaxKind::WITH_TOK);
+            // The members, and any explicit `end` closer (`interface I with
+            // <members> end`, FCS's `opt_interfaceImplDefn`), are handled by the
+            // shared augment loop — the `end` lands as an inert `END_TOK` child of
+            // this open `INTERFACE_IMPL`, matching the offside-closed form. Pass
+            // `empty_block_takes_end = false`: FCS's interface-implementation
+            // `with`-block requires at least one member, so an *empty*
+            // `interface I with end` is a parse error — its `end` is left for the
+            // caller's stray-token recovery rather than consumed into a
+            // valid-looking empty implementation. (Type/exception augmentations
+            // pass `true`, since an empty augmentation *is* FCS-valid.)
+            self.parse_with_augmentation_members(false, false);
+        }
+        self.builder.finish_node(); // INTERFACE_IMPL
+    }
+
+    /// Open an [`SyntaxKind::INTERFACE_IMPL`] and parse what every
+    /// implementation of an interface starts with: the `interface` keyword and
+    /// the type. The caller parses the `with` block, if any, and finishes the
+    /// node. The cursor is at the `OINTERFACE_MEMBER` virtual.
+    pub(super) fn start_interface_impl(&mut self) {
         self.builder.start_node(SyntaxKind::INTERFACE_IMPL);
         // The relabelled `interface` keyword (the `OWITH`/`OffsideLet` pattern):
         // the virtual carries the keyword's span, and the raw `Token::Interface`
@@ -2241,9 +2335,8 @@ impl<'src> Parser<'src> {
             .expect("parse_interface_member invoked without a peeked interface token");
         // Drain any leading trivia up to the keyword first: the type-definition
         // member loop reaches this with `raw_pos` already at the `interface`
-        // keyword, but the object-expression interface-only form
-        // (`{ new T() interface I … }`) arrives straight off the base call with
-        // the inter-token whitespace still pending, so `raw_pos` sits on trivia.
+        // keyword, but an object expression's interface arrives with the
+        // whitespace before it still pending, so `raw_pos` sits on trivia.
         // Draining first lands `raw_pos` on the keyword, so the backing-token
         // assertion below holds for both callers.
         self.drain_raw_up_to(kw_span.start);
@@ -2273,29 +2366,6 @@ impl<'src> Parser<'src> {
                 span,
             });
         }
-
-        // Optional `with member …` block (impl form only). The raw `with` (the
-        // `WithAsAugment` context) opens the same offside member block as a type
-        // augmentation, so emit a `WITH_TOK` and delegate to the shared loop; its
-        // members become direct children of this open `INTERFACE_IMPL` node (the
-        // interface's own member list). No `with` → the bare `interface I`
-        // (`members = None`). In a *signature* (`sig`) there is no member list, so
-        // a trailing `with` is left for the caller's trailing-body handling.
-        if !sig && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
-            self.bump_into(SyntaxKind::WITH_TOK);
-            // The members, and any explicit `end` closer (`interface I with
-            // <members> end`, FCS's `opt_interfaceImplDefn`), are handled by the
-            // shared augment loop — the `end` lands as an inert `END_TOK` child of
-            // this open `INTERFACE_IMPL`, matching the offside-closed form. Pass
-            // `empty_block_takes_end = false`: FCS's interface-implementation
-            // `with`-block requires at least one member, so an *empty*
-            // `interface I with end` is a parse error — its `end` is left for the
-            // caller's stray-token recovery rather than consumed into a
-            // valid-looking empty implementation. (Type/exception augmentations
-            // pass `true`, since an empty augmentation *is* FCS-valid.)
-            self.parse_with_augmentation_members(false, false);
-        }
-        self.builder.finish_node(); // INTERFACE_IMPL
     }
 
     /// Attempt to parse one top-level declaration. Returns `false` if the

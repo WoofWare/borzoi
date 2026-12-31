@@ -1638,7 +1638,7 @@ impl<'src> Parser<'src> {
                 .peek()
                 .map(|(_, s)| s.clone())
                 .unwrap_or_else(|| self.source.len()..self.source.len());
-            self.parse_member_block_items();
+            self.parse_member_block_items(MemberBlock::Definition);
             parsed_bare_members = true;
             if is_delegate {
                 self.errors.push(ParseError {
@@ -1822,8 +1822,7 @@ impl<'src> Parser<'src> {
     /// the real `Token::End` at the same span. This consumes that `end` as an inert
     /// [`SyntaxKind::END_TOK`] child of the currently-open carrier node (FCS models
     /// no `end` slot, so the projection matches the offside-closed form), guarded so
-    /// the object-expression callers' brace-backed `OEND` (a synthetic `Virtual::End`
-    /// at a `}` with no raw `end`) is left for their own closer.
+    /// an `OEND` with no raw `end` behind it is left for the caller.
     ///
     /// `empty_block_takes_end` decides whether an *empty* `with`-block
     /// (`… with end`, no members) may still claim the explicit `end`. The type and
@@ -1891,7 +1890,7 @@ impl<'src> Parser<'src> {
                 self.skip_to_enclosing_block_end();
             }
         } else if self.peek_is_object_model_start() {
-            self.parse_member_block_items();
+            self.parse_member_block_items(MemberBlock::Definition);
         }
         // Whether any member was consumed — the discriminant for claiming an
         // *empty* block's explicit `end` below.
@@ -1928,9 +1927,8 @@ impl<'src> Parser<'src> {
         // (`drain_raw_up_to` + `emit_text` + advance both cursors — a zero-width
         // `bump_into` would orphan the "end" text and break `text(tree) == source`).
         //
-        // Guard on a *real* `Token::End` at the matching span so the
-        // object-expression callers' brace-backed synthetic `OEND` (a `}` with no
-        // raw `end`) is left for their own closer. A *non-empty* block always claims
+        // Guard on a *real* `Token::End` at the matching span so an `OEND` with
+        // no raw `end` behind it is left for the caller. A *non-empty* block always claims
         // its `end`. An *empty* block claims it only when the carrier allows one
         // (`empty_block_takes_end` — type/exception yes, interface no) **and** the
         // `end` is not offside: FCS rejects `type T with⏎end` when the `end` sits at
@@ -1963,71 +1961,5 @@ impl<'src> Parser<'src> {
             self.filtered.advance();
         }
         closed_block
-    }
-
-    /// Parse the value-binding block of an object expression —
-    /// `{ new T() with X = e [and Y = e2 …] }` (FCS's `objExprBindings: OWITH
-    /// localBindings OEND`). The caller ([`Self::parse_obj_or_computation_brace`])
-    /// has verified the cursor is at the `OWITH` ([`Virtual::With`]) following the
-    /// base call; this emits the `with`, the `localBindings` as [`SyntaxKind::BINDING`]
-    /// children of the *currently open* `OBJ_EXPR` (FCS's `bindings` slot, distinct
-    /// from the member form's [`SyntaxKind::MEMBER_DEFN`] children and the
-    /// [`SyntaxKind::INTERFACE_IMPL`] extra-impls), then consumes the closing
-    /// `OEND` ([`Virtual::End`]).
-    ///
-    /// The `with` is the `Virtual::With` (`OWITH`, the `WithAsLet` context) relabel
-    /// — emitted as `WITH_TOK` from its raw `Token::With` backing, the same way the
-    /// record copy-update `{ e with F = v }` emits its `OWITH`. The bindings reuse
-    /// the shared [`Self::parse_binding`] / `and`-chain machinery (FCS's
-    /// `localBindings`); unlike the hardwhite `let` block they carry no per-binding
-    /// `OBLOCKBEGIN`/`OBLOCKEND`, so each `and` follows the prior RHS directly. The
-    /// head's leading keyword is FCS's `SynLeadingKeyword.Synthetic` and the rest
-    /// `And`, supplied by the normaliser (there is no per-binding keyword token).
-    ///
-    /// A head `mutable` (`{ new T() with mutable X = e }`) never reaches here: the
-    /// LexFilter lexes `with mutable` as the *member* form (a raw `Token::With`
-    /// opening an `OBLOCKBEGIN`, not the value form's `OWITH`), so it is routed to
-    /// the member branch, where `mutable` is not a valid member start — matching
-    /// FCS's "Unexpected keyword 'mutable' in object expression" error and its empty
-    /// `bindings`. (`inline X = e`, `inline mutable X = e`, and a non-head
-    /// `and mutable Y = e` all *do* lex as `OWITH` and parse here.)
-    pub(super) fn parse_obj_expr_value_bindings(&mut self) {
-        // Emit the `OWITH` `with` from its raw `Token::With` backing.
-        if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
-            self.drain_raw_up_to(with_span.start);
-            self.emit_text(SyntaxKind::WITH_TOK, with_span);
-            self.raw_pos += 1;
-            self.filtered.advance();
-        }
-
-        // The head binding, then any `and`-chained continuations. The `and` is
-        // matched as the *immediate* next raw token — deliberately **not** after a
-        // `Virtual::BlockEnd` drain. In the `OWITH localBindings` block a binding's
-        // RHS that opens an offside block has its `OBLOCKEND` drained *inside*
-        // `parse_binding` (the shared `parse_let_equals_rhs` machinery), so a
-        // well-formed continuation (`X = 1⏎ and Y = 2`) leaves the cursor directly
-        // on the raw `and`. Draining a `BlockEnd` here before testing for `and`
-        // would instead fold an FCS-rejected form — `X = if p then 1 else 2 and Y
-        // = 3` (FCS errors at the `and`, since a control-flow RHS does not admit a
-        // trailing `and`) — into two bindings, accepting input FCS rejects.
-        self.parse_binding();
-        while matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::And)), _))) {
-            self.bump_into(SyntaxKind::AND_TOK);
-            self.parse_binding();
-        }
-
-        // Consume the closing `OEND` (`Virtual::End`) as a zero-width ERROR — the
-        // raw `}` it shadows is recovered by the caller's `bump_swallowed_closer`,
-        // and the brace's `BlockEnd`/`DeclEnd` are left for the enclosing loop. As
-        // with the `and` check above, a binding RHS's own offside `OBLOCKEND` is
-        // already drained inside `parse_binding`, so the cursor reaches the `OEND`
-        // directly (verified by the control-flow / offside-RHS diff tests).
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::End)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
-        }
     }
 }

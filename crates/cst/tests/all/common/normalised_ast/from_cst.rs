@@ -1291,6 +1291,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 .then(|| i.members().map(|m| normalise_member(&m)).collect());
             NormalisedMember::Interface {
                 interface_type,
+                bindings: Vec::new(),
                 members,
             }
         }
@@ -3521,23 +3522,24 @@ fn normalise_obj_expr(o: &ObjExpr, counter: &mut u32) -> NormalisedExpr {
     // a `let … and …` group uses. Projected after the constructor argument and
     // before the members (FCS field order) so the shared `_argN` lambda counter
     // visits in source order.
-    let bindings = o
-        .bindings()
-        .enumerate()
-        .map(|(i, b)| {
-            let lk = if i == 0 {
-                NormalisedLeadingKeyword::Synthetic
-            } else {
-                NormalisedLeadingKeyword::And
-            };
-            normalise_binding(&b, lk, counter)
-        })
-        .collect();
+    let bindings = normalise_with_bindings(o.bindings(), counter);
     let members = o.members().map(|m| normalise_member(&m)).collect();
     // Extra interface implementations (`extraImpls`) — each `INTERFACE_IMPL`
     // child, yielded as a `MemberDefn::Interface`, reuses the shared member
-    // projection (a `NormalisedMember::Interface`).
-    let extra_impls = o.extra_impls().map(|m| normalise_member(&m)).collect();
+    // projection (a `NormalisedMember::Interface`) and adds the value bindings,
+    // which are numbered with the enclosing expression's lambdas.
+    let extra_impls = o
+        .extra_impls()
+        .map(|m| {
+            let mut normalised = normalise_member(&m);
+            if let (MemberDefn::Interface(i), NormalisedMember::Interface { bindings, .. }) =
+                (&m, &mut normalised)
+            {
+                *bindings = normalise_with_bindings(i.bindings(), counter);
+            }
+            normalised
+        })
+        .collect();
     NormalisedExpr::ObjExpr {
         ty: nty,
         arg,
@@ -3545,6 +3547,26 @@ fn normalise_obj_expr(o: &ObjExpr, counter: &mut u32) -> NormalisedExpr {
         members,
         extra_impls,
     }
+}
+
+/// The value bindings of a `with` block in an object expression, the base
+/// type's or an interface's: the first has no keyword of its own, and the rest
+/// follow an `and`.
+fn normalise_with_bindings(
+    bindings: impl Iterator<Item = Binding>,
+    counter: &mut u32,
+) -> Vec<NormalisedBinding> {
+    bindings
+        .enumerate()
+        .map(|(i, b)| {
+            let keyword = if i == 0 {
+                NormalisedLeadingKeyword::Synthetic
+            } else {
+                NormalisedLeadingKeyword::And
+            };
+            normalise_binding(&b, keyword, counter)
+        })
+        .collect()
 }
 
 /// Project a `TYPE_APP_EXPR` to [`NormalisedExpr::TypeApp`] — FCS's

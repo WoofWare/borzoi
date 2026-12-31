@@ -9,6 +9,7 @@ impl<'src> Parser<'src> {
         source: &'src str,
         raw_tokens: RawTokens<'src>,
         filtered_tokens: FilteredTokens<'src>,
+        rbraces: Vec<DroppedRBrace>,
     ) -> Self {
         let mut block_depth_prefix = Vec::with_capacity(filtered_tokens.len() + 1);
         let mut depth = 0i32;
@@ -31,6 +32,7 @@ impl<'src> Parser<'src> {
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
             block_depth_prefix,
+            rbraces,
             raw_consumed_end: 0,
             in_member_head: false,
             builder,
@@ -58,7 +60,12 @@ impl<'src> Parser<'src> {
         self.builder.discard();
         Self {
             tree_height_stop: stop,
-            ..Self::new(self.source, self.raw_tokens, self.filtered.into_tokens())
+            ..Self::new(
+                self.source,
+                self.raw_tokens,
+                self.filtered.into_tokens(),
+                self.rbraces,
+            )
         }
     }
 
@@ -1155,6 +1162,7 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
         parser
@@ -1181,6 +1189,7 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
         parser

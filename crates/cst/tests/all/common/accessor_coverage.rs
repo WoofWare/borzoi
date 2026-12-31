@@ -66,6 +66,10 @@ pub const NOT_PROJECTED: &[(&str, &str)] = &[];
 pub const FIXTURES: &[(&str, &str)] = &[
     ("DotMissingExpr::receiver", "let x = (f x).\nlet y = 2\n"),
     (
+        "InterfaceImpl::bindings",
+        "let x = { new T() interface I with P = 1 }\n",
+    ),
+    (
         "LibraryOnlyFieldGetExpr::object",
         "let f cons = cons.( :: ).0\n",
     ),

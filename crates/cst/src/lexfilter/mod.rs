@@ -748,6 +748,7 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
         tokens: table,
         diagnostics: f.diagnostics,
         gates: f.gates,
+        rbraces: f.rbraces,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
     }
 }
@@ -785,8 +786,21 @@ fn filter_collect_logged<'src>(
         tokens: table,
         diagnostics: f.diagnostics,
         gates: f.gates,
+        rbraces: f.rbraces,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
     };
+    // The log is what the differential tests hold to FCS.
+    debug_assert!(
+        log.swallowed
+            .iter()
+            .filter(|dropped| dropped.kind == SwallowedKind::RBrace)
+            .map(|dropped| DroppedRBrace {
+                start: tokens.span(dropped.raw_index).start,
+                filtered_index: dropped.filtered_index,
+            })
+            .eq(run.rbraces.iter().copied()),
+        "the parser's record of the dropped braces is the log's"
+    );
     (run, log)
 }
 
@@ -870,6 +884,8 @@ pub struct FilterRun<'a> {
     /// splits `>|}` and `@>|}` even when the version predates
     /// [`LanguageFeature::BetterAnonymousRecordParsing`].
     pub gates: Vec<(LanguageFeature, Span)>,
+    /// Every `}` that the filter dropped, in source order.
+    pub(crate) rbraces: Vec<DroppedRBrace>,
     /// Whether the language version could change how this token table
     /// is filtered. If `false`, all versions produce the same filtered
     /// tokens for this table. A different language version can also
@@ -884,6 +900,18 @@ pub struct FilterRun<'a> {
     /// Compare [`LanguageVersion::SHAPE_REPRESENTATIVES`] if you need
     /// to know for sure.
     pub shape_depends_on_language_version: bool,
+}
+
+/// Where a `}` that the filter dropped stands among the filtered tokens. The
+/// layout tokens that a `}` causes have its range whether they end a block
+/// inside the braces or, for a `}` left of what encloses them, one outside, so
+/// only this tells the two apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DroppedRBrace {
+    /// Where the `}` starts in the source.
+    pub(crate) start: usize,
+    /// How many filtered tokens come before it.
+    pub(crate) filtered_index: usize,
 }
 
 /// The kinds of token [`filter_collect_swallowed`] records.
@@ -949,6 +977,8 @@ struct Filter<'a> {
     /// copies, when the caller asked for them ([`filter_collect_swallowed`]);
     /// `None` otherwise, and nothing is recorded.
     swallowed: Option<SwallowLog>,
+    /// Every `}` dropped so far ([`FilterRun::rbraces`]).
+    rbraces: Vec<DroppedRBrace>,
     offside_stack: Vec<Context>,
     /// Parallel to `offside_stack`: `undentation_skip[i]` is the index of the
     /// nearest context at-or-below `i` that is *not* "pure-skip" — i.e. the one
@@ -1177,6 +1207,7 @@ impl<'a> Filter<'a> {
             delayed: Vec::new(),
             emitted: 0,
             swallowed: None,
+            rbraces: Vec::new(),
             offside_stack: Vec::new(),
             undentation_skip: Vec::new(),
             nesting_marks: pushes::NestingMarks::default(),
@@ -1316,6 +1347,12 @@ impl<'a> Filter<'a> {
     /// it in [`Self::swallowed`] when that is kept.
     fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
         self.last_real_end = tt.span.end;
+        if kind == SwallowedKind::RBrace {
+            self.rbraces.push(DroppedRBrace {
+                start: tt.span.range().start,
+                filtered_index: self.emitted,
+            });
+        }
         let raw = self.raw;
         let Some(log) = &mut self.swallowed else {
             return;

@@ -28,7 +28,8 @@ use crate::directives::{PreprocError, Preprocessed, TriviaToken};
 use crate::language_version::{FcsEffect, LanguageFeature, LanguageVersion};
 use crate::lexer::{LexError, Token, TokenKind};
 use crate::lexfilter::{
-    ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual, filter_collect,
+    ContextPush, DroppedRBrace, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual,
+    filter_collect,
 };
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
@@ -70,6 +71,22 @@ const SPREAD_BEFORE_WITH: &str = "Spreading is not supported in this position. U
 /// FCS's FS0609 (`parsFieldBinding`): a brace body whose first `appExpr`,
 /// followed by `=`, is not a long identifier (`seq { f x = b }`).
 const FIELD_BINDING_FORM: &str = "Field bindings must have the form 'id = expr;'";
+
+/// Reported where an object expression's `with` block or an inner block of it
+/// has not ended and F#'s grammar wants the next `interface` or the `}`.
+const UNCLOSED_OBJECT_EXPRESSION_BLOCK: &str =
+    "a block of this object expression is still open here; move this further left than the block";
+
+/// What kind of member block [`Parser::parse_member_block_items`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MemberBlock {
+    /// A type's or an exception's members, which may implement interfaces.
+    Definition,
+    /// The members that an object expression gives its base type or one of its
+    /// interfaces (FCS's `objectImplementationMembers`): an `interface` is no
+    /// member of these, but the object expression's next interface.
+    ObjectImplementation,
+}
 
 /// One item in an object-model type body (phases 9.7–9.9b). Distinguishes the
 /// terminator shape: a `Member`/`ClassLet` has an offside `= <expr>` RHS block
@@ -609,6 +626,11 @@ fn parse_tree(
     // parser runs so a signed literal is a single token in both expression
     // and pattern position. See `sign_fold`.
     let folded = sign_fold::fold_adjacent_signs(&raw_tokens, &mut filtered_tokens);
+    let mut rbraces = filter_run.rbraces;
+    for rbrace in &mut rbraces {
+        // Each fold made one token of two.
+        rbrace.filtered_index -= folded.partition_point(|merged| merged.end <= rbrace.start);
+    }
     // A lex-filter gate reports at FCS's lexbuf lexeme, which for a token the
     // filter handed over is that token's range; FCS folds a sign into a
     // literal before handing it over, so a literal the fold merged reports
@@ -663,7 +685,7 @@ fn parse_tree(
         .map(|i| raw_tokens.span(i))
         .collect();
 
-    let mut parser = Parser::new(source, raw_tokens, filtered_tokens);
+    let mut parser = Parser::new(source, raw_tokens, filtered_tokens, rbraces);
     parser.tree_height_stop = initial_stop;
     // A recursion limit alone misses chains like `f a a a`. A loop
     // builds each application around its predecessor.
@@ -1322,6 +1344,9 @@ struct Parser<'src> {
     /// `block_depth_prefix[i]`: `OBLOCKBEGIN`s minus `OBLOCKEND`s among the
     /// filtered tokens `0..i` ([`Self::block_balance`]).
     block_depth_prefix: Vec<i32>,
+    /// Every `}` that the lex filter dropped, in source order
+    /// ([`Self::take_layout_token_here`]).
+    rbraces: Vec<DroppedRBrace>,
     /// High-water mark of source bytes already emitted into the tree.
     /// Used to clamp filtered-token text starts so FCS-faithful *overlapping*
     /// splits — `RQuoteBarRBrace` becomes `RQUOTE=[s,e-2)` + `BAR_RBRACE=
@@ -1373,8 +1398,9 @@ struct Parser<'src> {
     obj_brace_base_new: Option<Range<usize>>,
     /// Set by [`Parser::parse_new_expr`] when the head `new` of the
     /// object-expression brace being classified is the bare no-argument form
-    /// (`{ new T }`): no constructor parens, no `with`/interface block, and the
-    /// brace closes directly after the type. Read (and saved/restored for
+    /// (`{ new T }`), with the brace closing directly after the type, or has an
+    /// interface on a later line that is no further right than the `new`
+    /// (`{ new T⏎  interface I }`). Read (and saved/restored for
     /// nesting) by [`Parser::parse_obj_or_computation_brace`] to route the brace
     /// to the `OBJ_EXPR` arm. Distinct from the parenthesised `{ new T() }`,
     /// which keeps its argument and stays a computation expression.

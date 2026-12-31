@@ -156,7 +156,7 @@ fn giving_a_file_up_whole_is_lossless_and_flat() {
     let symbols = HashSet::new();
     let raw = lex_full_trivia(src, &symbols).tokens;
     let filtered = filter_collect(&raw, LanguageVersion::Preview).tokens;
-    let mut parser = Parser::new(src, raw, filtered);
+    let mut parser = Parser::new(src, raw, filtered, Vec::new());
     parser.give_up_whole(FileKind::Impl);
     let root = parser.builder.finish();
     assert_eq!(root.text(), src);

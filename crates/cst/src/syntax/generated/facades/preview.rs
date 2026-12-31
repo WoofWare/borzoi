@@ -3567,6 +3567,9 @@ impl InlineIlExpr {
 }
 
 impl InterfaceImpl {
+    pub fn bindings(&self) -> impl Iterator<Item = Binding> + '_ {
+        self.0.bindings().filter_map(Binding::from_union)
+    }
     pub fn has_with(&self) -> bool {
         self.0.has_with()
     }
