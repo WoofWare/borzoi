@@ -2,6 +2,7 @@
 //! (`parse_const_payload`), identifiers, parenthesised expressions, quotes,
 //! `yield`/`return`, `do!`, and brace expressions (record / computation).
 
+use super::decls::ModulePlace;
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
 use super::*;
@@ -1037,7 +1038,11 @@ impl<'src> Parser<'src> {
     /// level) a raw `Token::Let`/`Token::Use`. Returns whether the next
     /// declaration may follow with no separator (see
     /// [`Self::close_module_let_block`]).
-    pub(super) fn parse_module_let(&mut self) -> bool {
+    pub(super) fn parse_module_let(
+        &mut self,
+        attributes: Option<Checkpoint>,
+        definition_only: bool,
+    ) -> ModulePlace {
         let let_span = self
             .peek()
             .map(|(_, s)| s.clone())
@@ -1046,7 +1051,7 @@ impl<'src> Parser<'src> {
         // `parse_module_decl` / `parse_let_decl_at`); take the checkpoint past
         // it so the retroactive wrapper covers only the decl's own tokens.
         self.drain_raw_up_to(let_span.start);
-        let cp = self.builder.checkpoint();
+        let cp = attributes.unwrap_or_else(|| self.builder.checkpoint());
         let block_let = matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::Let)), _))
@@ -1088,6 +1093,7 @@ impl<'src> Parser<'src> {
         //    where the `in` is never layout-rewritten.
         let explicit_in_terminator = self
             .binding_terminator_index()
+            .filter(|_| !definition_only || block_let)
             .filter(|&term_idx| match self.filtered.tokens().get(term_idx) {
                 Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _)) => matches!(
                     self.next_non_trivia_raw_at_pos_with_span(),
@@ -1105,6 +1111,8 @@ impl<'src> Parser<'src> {
         // +b))`, with the operator in prefix position.
         let layout_body_idx = self.binding_terminator_index().filter(|&term_idx| {
             explicit_in_terminator.is_none()
+                && !definition_only
+                && attributes.is_none()
                 && (self.filtered.tokens().kind_at(term_idx)
                     == Some(FilteredKind::Virtual(Virtual::DeclEnd)))
                 && matches!(
@@ -1112,6 +1120,7 @@ impl<'src> Parser<'src> {
                     Some((Ok(FilteredToken::Raw(_)), _))
                 )
                 && self.expr_start_at(term_idx + 1)
+                && !self.swallowed_keyword_before(term_idx + 1)
         });
         if layout_body_idx.is_some() {
             self.close_binder_binding();
@@ -1120,7 +1129,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
             self.builder.finish_node(); // LET_OR_USE_EXPR
             self.builder.finish_node(); // EXPR_DECL
-            return false;
+            return ModulePlace::AfterExpression;
         }
         if let Some(term_idx) = explicit_in_terminator {
             // The expression form (`let x = e in body`) is the only shape where
@@ -1138,7 +1147,9 @@ impl<'src> Parser<'src> {
             // like `let a = 0 in do ()` or `let a = 0 in ..3`. (Both terminator
             // shapes are a single filtered token, so the body — if any — is at
             // `term_idx + 1` either way.)
-            let body_follows = self.expr_start_at(term_idx + 1);
+            let body_follows = !definition_only
+                && self.expr_start_at(term_idx + 1)
+                && !self.swallowed_keyword_before(term_idx + 1);
             if body_follows {
                 // `let x = e in body` → SynModuleDecl.Expr(SynExpr.LetOrUse).
                 // Consume the RHS close + `in` (+ `DeclEnd`), parse the body, then
@@ -1150,7 +1161,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
                 self.builder.finish_node(); // LET_OR_USE_EXPR
                 self.builder.finish_node(); // EXPR_DECL
-                return false;
+                return ModulePlace::AfterExpression;
             }
             // Decl-flat `let x = e in⏎ <sibling>`: a flat `SynModuleDecl.Let`.
             // Claim the swallowed `in` as a clean `IN_TOK` (+ the RHS-close
@@ -1165,9 +1176,9 @@ impl<'src> Parser<'src> {
             // An `extern`, or attribute lists before anything but a `let`,
             // `type` or `module` (`in [<assembly: A>] ()`), is not one, so the
             // loop decides.
-            return match self.peek() {
+            let unseparated_next = match self.peek() {
                 Some((Ok(FilteredToken::Raw(Token::Extern)), _)) => false,
-                Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => {
+                Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => 'lists: {
                     let mut sig = self.significant_raw_from_cursor().peekable();
                     while matches!(sig.peek(), Some(Token::LBrackLess)) {
                         sig.next();
@@ -1175,7 +1186,7 @@ impl<'src> Parser<'src> {
                         // of its own, which the loop decides on.
                         let head: Vec<_> = sig.by_ref().take(2).collect();
                         if matches!(head.as_slice(), [Token::Ident(_), Token::Colon]) {
-                            return false;
+                            break 'lists false;
                         }
                         if !matches!(head.as_slice(), [.., Token::GreaterRBrack]) {
                             sig.by_ref().find(|t| matches!(t, Token::GreaterRBrack));
@@ -1186,14 +1197,37 @@ impl<'src> Parser<'src> {
                         Some(Token::Let | Token::Use | Token::Type | Token::Module)
                     )
                 }
+                Some((Ok(FilteredToken::Raw(Token::Hash)), _)) => true,
                 _ => self.at_module_decl_keyword(),
+            };
+            return if unseparated_next {
+                ModulePlace::AfterDefinition
+            } else {
+                ModulePlace::AfterExpression
             };
         }
         // Plain `let x = e` (no explicit `in`) or a recovered RHS: a flat
         // `SynModuleDecl.Let`.
         self.builder.start_node_at(cp, SyntaxKind::LET_DECL);
         self.builder.finish_node();
-        clean && owns_block && self.close_module_let_block(block_let)
+        if clean && owns_block && self.close_module_let_block(block_let) {
+            ModulePlace::Separated
+        } else {
+            ModulePlace::AfterDefinition
+        }
+    }
+
+    /// Whether a `type` or `module` keyword that LexFilter swallowed stands right
+    /// before the filtered token at `idx`, which is then that definition's name.
+    fn swallowed_keyword_before(&self, idx: usize) -> bool {
+        let Some((_, name)) = self.filtered.tokens().get(idx) else {
+            return false;
+        };
+        self.raw_tokens
+            .items(self.raw_pos..self.raw_tokens.count_starting_before(name.start))
+            .rev()
+            .find_map(|(res, _)| raw_significant(res.ok()?))
+            .is_some_and(|t| matches!(t, Token::Type | Token::Module))
     }
 
     /// Whether the cursor is at a module-level declaration's keyword: one on
@@ -1350,6 +1384,10 @@ impl<'src> Parser<'src> {
                 Ok(FilteredToken::Virtual(Virtual::BlockSep)) if depth <= 0 && saw_block => {
                     return false;
                 }
+                // Another binding of the group, with a block to come.
+                Ok(FilteredToken::Raw(Token::And)) if depth <= 0 => saw_block = false,
+                // Anything else after the block is the next declaration's.
+                Ok(FilteredToken::Raw(_)) if depth <= 0 && saw_block => return false,
                 _ => {}
             }
             i += 1;

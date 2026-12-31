@@ -1954,13 +1954,19 @@ impl<'src> Parser<'src> {
             self.emit_text(SyntaxKind::END_TOK, end_span);
             self.raw_pos += 1;
             self.filtered.advance();
-        }
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::DeclEnd)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
+            self.eat_zero_width_virtual(Virtual::DeclEnd);
+        } else if !self.eat_zero_width_virtual(Virtual::DeclEnd)
+            && closed_block
+            && let Some((next, span)) = self.peek().cloned()
+            && !matches!(next, Ok(FilteredToken::Virtual(Virtual::End)))
+        {
+            // The grammar needs the `declEnd`, and LexFilter gives none before
+            // something else on the last member's line
+            // (`interface I with member _.M = 1; val f : int`).
+            self.errors.push(ParseError {
+                message: "expected the `with` to end after its members".to_string(),
+                span,
+            });
         }
         closed_block
     }

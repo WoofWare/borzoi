@@ -297,14 +297,8 @@ fn random_edits_recover_no_worse_than_on_main() {
 /// runs the type on over what follows, so it never meets the second fault below, and
 /// has it as well once the member is whole and alone on its line.
 const ACCEPTED: &[&str] = &[
-    // #2118: after `[<A>] let k = 1`, FCS gives the next line an FS0058.
-    "688 | FCS rejects, we accept",
     // A `let` in a class, one column right of the one before it.
     "9445 | FCS rejects, we accept",
-    // A `module` in the body of a type, which FCS keeps in the module that it is in.
-    "11160 | loses NestedModule@80",
     // A `type` in the body of a type.
     "6040 | loses Types@88",
-    // A `let` under a `type` with an unfinished union.
-    "8473 | loses Let@42",
 ];
