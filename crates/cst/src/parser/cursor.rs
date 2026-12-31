@@ -45,6 +45,7 @@ impl<'src> Parser<'src> {
             depth_limit_hit: false,
             depth_limit_span: None,
             tree_height_stop: TREE_HEIGHT_STOP,
+            directive_numbers: Vec::new(),
         }
     }
 
