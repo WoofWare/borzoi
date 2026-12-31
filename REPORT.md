@@ -1,8 +1,8 @@
-# Accept a type parameter's own header where F# moves it (second version)
+# Accept a type parameter's own header where F# moves it (third version)
 
-**The commit:** `b32ca01` on `claude/accept-renamed-type-parameters`, on top of `main` at f118943. It replaces e385b86. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
+**The commit:** `941d6c7` on `claude/accept-renamed-type-parameters`, on top of `main` at 7ffdad0. It replaces b32ca01. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
 
-**New in this version:** the simpler rule that you asked for. The code no longer works out which annotation wins, and what that needed is gone.
+**New in this version:** only the grid's test. Known differences (#1857) are now excused cell by cell, not by a range. A cell must differ exactly if it holds an object expression whose member F# moves `'K` to, and nothing else may, so the test fails once #1857 is fixed. I put a difference into an augmentation cell and into the property cell, and took one away from an object cell: the test failed each time.
 
 **All 14 of these false alarms in the study are still gone**, measured again. Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
 
@@ -51,13 +51,13 @@ It looked at the first version only, as you asked for none this time. What it fo
 | check | result |
 |---|---|
 | `cargo fmt --check` | passes |
-| clippy, whole workspace, `-D warnings` | passes |
+| clippy, `-D warnings`: this crate now, the whole workspace before | passes |
 | strict rustdoc for `borzoi-corpus-diff` | passes |
 | tests of `borzoi-oracle-harness`, which hold `boundaries.tsv` to the source | all pass |
 | `detect-changes.test.sh` | passes |
 | all tests of `borzoi-corpus-diff`, with those that need F#, as CI runs them | 189 pass, none fails |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of the manifest moves |
 
-I ran all of these on top of 39acbb9. `main` has moved by one commit since (#2474), which only touches the Doggerel package. On top of that I ran `cargo check` alone.
+For this version I ran formatting, clippy and tests for `borzoi-corpus-diff` on the new base. The other rows are from b32ca01, whose code outside the test is the same.
 
 **Not run:** the other steps of the gate, and `corpus-sweeps.sh`: nothing outside this crate changes but the table, and no other crate uses it. The three tests that CI leaves out (`project_corpus_resolution_diff`, `explain_token_at_position`, `deep_…`) weren't run either. No codex, as you said.
