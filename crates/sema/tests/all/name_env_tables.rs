@@ -318,7 +318,7 @@ const FOLLOWED: &[(&str, &[&str])] = &[
         &[
             "module private N.X\nlet Y = 1\n",
             "module N.Z\nopen X\nlet p () = id\n",
-            "module M\nopen N\nopen N.X\nlet p () = id\n",
+            "module M\nopen N\nlet p () = id\n",
         ],
     ),
     (
