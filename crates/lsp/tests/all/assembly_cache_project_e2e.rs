@@ -5,8 +5,7 @@
 //!
 //! The project must have no project references, whose built output is never
 //! installed contents and is read by every build, and a reference set that
-//! unification leaves whole (no same-named assembly dropped for a higher
-//! version), so that every DLL the env keeps is one its resolution named
+//! holds no two DLLs of one name, of which the env would drop one, so that every DLL the env keeps is one its resolution named
 //! from an installed version. The test asserts both and fails on a project
 //! outside that shape. It also asks that the package folders its assets file
 //! names and the dotnet root all lie apart. The DLLs the cache may serve
@@ -126,7 +125,7 @@ fn build_env_len(
     assert_eq!(
         dlls,
         resolved,
-        "precondition: unification dropped or replaced none of the DLLs {} resolved",
+        "precondition: the env holds every DLL that {} resolved",
         project.display()
     );
     assert_eq!(counts.envs_built, 1, "one env built");
@@ -135,7 +134,7 @@ fn build_env_len(
 
 #[test]
 #[ignore = "needs a restored .fsproj via MEASURE_FSPROJ; run --ignored --nocapture"]
-fn warm_restart_of_a_project_with_no_project_references_or_unification() {
+fn warm_restart_of_a_project_with_no_project_references_or_name_clashes() {
     let Some(fsproj) = std::env::var_os("MEASURE_FSPROJ") else {
         eprintln!("MEASURE_FSPROJ unset; skipping.");
         return;

@@ -2679,11 +2679,11 @@ public class U
 }
 
 /// Two DLLs of one identity, `Dupe` 1.0.0.0, the first defining `F.C0` and
-/// the second `F.C1`: the env keeps both, while Roslyn's compilation keeps
-/// one (the second), so no `cref` commits while two loaded DLLs share a
-/// simple name.
+/// the second `F.C1`: the F# compiler reads only the first, so the env and the
+/// compilation we give Roslyn hold only that one. A `cref` to its type expands,
+/// and one to the other's declines.
 #[test]
-fn a_cref_beside_two_dlls_of_one_name_declines() {
+fn a_cref_reaches_only_the_first_of_two_dlls_of_one_name() {
     let fx = fixture_with(
         r#"
 namespace G;
@@ -2692,7 +2692,10 @@ namespace G;
 public class U
 {
     /// <inheritdoc cref="T:F.C0"/>
-    public void Cref() { }
+    public void First() { }
+
+    /// <inheritdoc cref="T:F.C1"/>
+    public void Second() { }
 }
 "#,
         &[
@@ -2709,11 +2712,10 @@ public class U
         ],
     )
     .unwrap_or_else(|e| panic!("fixture does not compile: {e:#?}"));
-    let v = sound_verdict(&fx, "two DLLs of one name", "M:G.U.Cref");
-    assert!(
-        matches!(&v, Verdict::Declined { cause, .. } if cause == "Cref(DuplicateAssemblyName)"),
-        "{v:?}"
-    );
+    let first = sound_verdict(&fx, "the first DLL's type", "M:G.U.First");
+    assert!(matches!(first, Verdict::Agrees), "{first:?}");
+    let second = sound_verdict(&fx, "the second DLL's type", "M:G.U.Second");
+    assert!(matches!(second, Verdict::Declined { .. }), "{second:?}");
 }
 
 /// Two assemblies define `F.C`: the first with a function-pointer property

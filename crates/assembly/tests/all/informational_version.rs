@@ -1,5 +1,5 @@
-//! Check the version string returned by `Ecma335Assembly::informational_version`
-//! on managed assemblies in each SDK under `DOTNET_ROOT`. The Nix development
+//! Check the version strings returned by `Ecma335Assembly::informational_version`
+//! and `Ecma335Assembly::file_version` on managed assemblies in each SDK under `DOTNET_ROOT`. The Nix development
 //! shell sets this variable.
 //!
 //! The .NET build writes the same value to `AssemblyInformationalVersion` and
@@ -10,15 +10,14 @@ use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{Ecma335Assembly, ImportError};
 
-/// The value of the one `ProductVersion` string in a PE file's version
-/// resource, or `None` when the key does not occur exactly once.
+/// The value of the one `name` string in a PE file's version resource, or `None` when the key does not occur exactly once.
 ///
 /// A `StringFileInfo` entry is `{wLength, wValueLength, wType}` (three
 /// `u16`s), the key as NUL-terminated UTF-16LE, padding to a 32-bit boundary,
 /// then the value as NUL-terminated UTF-16LE. Resource data is 32-bit aligned
 /// in the file, so the padding can be computed from the file offset.
-fn product_version(bytes: &[u8]) -> Option<String> {
-    let key: Vec<u8> = "ProductVersion\0"
+fn version_resource(bytes: &[u8], name: &str) -> Option<String> {
+    let key: Vec<u8> = format!("{name}\0")
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
@@ -84,7 +83,7 @@ fn the_informational_version_is_the_version_resources_product_version() {
             let ours = assembly
                 .informational_version()
                 .unwrap_or_else(|e| panic!("{dll:?}: {e:?}"));
-            let Some(resource) = product_version(&bytes) else {
+            let Some(resource) = version_resource(&bytes, "ProductVersion") else {
                 continue;
             };
             assert_eq!(
@@ -111,4 +110,29 @@ fn the_informational_version_is_the_version_resources_product_version() {
             "{sdk:?}: NuGet.Commands names no commit: {nuget_commands}"
         );
     }
+}
+
+/// The compiler writes the attribute's text to the resource's `FileVersion`.
+#[test]
+fn the_file_version_is_the_version_resources() {
+    let sdk = sdk_dirs().pop().expect("an SDK under DOTNET_ROOT");
+    let mut compared = 0usize;
+    for dll in dlls_in(&sdk) {
+        let bytes = std::fs::read(&dll).unwrap_or_else(|e| panic!("read {dll:?}: {e}"));
+        let assembly = match Ecma335Assembly::parse(&bytes) {
+            Ok(assembly) => assembly,
+            // A native library beside the managed ones.
+            Err(ImportError::NotAManagedAssembly) => continue,
+            Err(e) => panic!("{dll:?}: {e:?}"),
+        };
+        let Some(resource) = version_resource(&bytes, "FileVersion") else {
+            continue;
+        };
+        let ours = assembly
+            .file_version()
+            .unwrap_or_else(|e| panic!("{dll:?}: {e:?}"));
+        assert_eq!(ours.as_deref(), Some(resource.as_str()), "{dll:?}");
+        compared += 1;
+    }
+    assert!(compared >= 20, "only {compared} assemblies compared");
 }

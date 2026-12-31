@@ -32,12 +32,12 @@
 //!   declaring the alias *targets'* full names; a byte-identical sibling of
 //!   the target assembly and of the alias assembly; an assembly with the
 //!   target's simple name and no public types (a rootless projection) at a
-//!   lower, equal and higher version; the target assembly absent; an assembly
+//!   lower and an equal version after it and at a higher one before it; the target assembly absent; an assembly
 //!   the projector cannot read; and the alias assembly built without F#
 //!   signature data.
 //!
 //! Our side is what the LSP serves: the env is built by
-//! [`build_env_from_dll_paths`] (version unification, skip attribution and
+//! [`build_env_from_dll_paths`] (the choice among same-named DLLs, skip attribution and
 //! all), the project is folded by `resolve_project_files` and inferred by
 //! `infer_project`, and each segment of each written path is read through
 //! [`served_resolution_with_range`] — the rule go-to-definition answers by.
@@ -611,9 +611,10 @@ fn configs() -> Vec<Config> {
             "rootless-equal",
             &[("target", Both), ("lib", Both), ("rootless_equal", Both)],
         ),
+        // Listed first, so that it's the one the compiler reads.
         c(
             "rootless-higher",
-            &[("target", Both), ("lib", Both), ("rootless_higher", Both)],
+            &[("rootless_higher", Both), ("target", Both), ("lib", Both)],
         ),
         c(
             "skipped",

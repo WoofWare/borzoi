@@ -140,12 +140,6 @@ pub fn assembly_attribute_blobs(view: &crate::Ecma335Assembly) -> Vec<&[u8]> {
         .collect()
 }
 
-/// Read the culture from the manifest. A neutral culture gives `Some("")`.
-/// A module with no assembly row gives `None`.
-pub fn manifest_culture(view: &crate::Ecma335Assembly) -> Option<&str> {
-    view.image().assembly.as_ref().map(|a| a.culture.as_str())
-}
-
 /// Copy the buffer the reader keeps for attribute values. Overlapping
 /// regions of the metadata count only once.
 ///

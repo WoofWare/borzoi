@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::project_assets::io_error;
 
 use crate::project_assets::error::ProjectAssetsError;
+use crate::reference_choice::AgainstFramework;
+use borzoi_nuget::NuGetVersion;
 
 /// The package name used for .NET Standard reference assemblies.
 pub const NETSTANDARD_LIBRARY: &str = "NETStandard.Library";
@@ -124,6 +126,57 @@ fn package_ref_dlls(
         return dlls_in(&ref_dir, observer).map(Some);
     }
     Ok(None)
+}
+
+/// How a DLL of version `version` of the package `id` fares against
+/// `framework_dll`, a reference assembly of the same file name.
+///
+/// A targeting pack lists the packages it replaces, each up to a version, in
+/// `data/PackageOverrides.txt`. `NETStandard.Library` 2.0 has no such file:
+/// the SDK holds its list, which goes no further than version 4.4.0 of any
+/// package (`Microsoft.NET.DefaultPackageConflictOverrides.targets`).
+pub(crate) fn against_package(
+    framework_dll: &Path,
+    id: &str,
+    version: &str,
+    observer: &Observer,
+) -> AgainstFramework {
+    let Ok(version) = NuGetVersion::parse(version) else {
+        return AgainstFramework::Unclear;
+    };
+    let folder = framework_dll.parent().and_then(Path::file_name);
+    if folder.is_some_and(|folder| folder == "ref") {
+        // `netstandard.library/<version>/build/<tfm>/ref/<name>.dll`.
+        return if version > NuGetVersion::parse("4.4.0").expect("a version") {
+            AgainstFramework::ByVersionButNotTies
+        } else {
+            AgainstFramework::Unclear
+        };
+    }
+    // `<pack>/ref/<tfm>/<name>.dll`.
+    let overrides = framework_dll
+        .ancestors()
+        .nth(3)
+        .map(|pack| pack.join("data").join("PackageOverrides.txt"));
+    let Some(Ok(overrides)) =
+        overrides.map(|path| msbuild_observed::read_to_string(observer, &path))
+    else {
+        return AgainstFramework::Unclear;
+    };
+    for line in overrides.lines() {
+        let Some((replaced, up_to)) = line.trim().split_once('|') else {
+            continue;
+        };
+        if !replaced.eq_ignore_ascii_case(id) {
+            continue;
+        }
+        match NuGetVersion::parse(up_to) {
+            Ok(up_to) if version <= up_to => return AgainstFramework::Yields,
+            Ok(_) => {}
+            Err(_) => return AgainstFramework::Unclear,
+        }
+    }
+    AgainstFramework::ByVersion
 }
 
 /// Scan each candidate `{name}.Ref` root for the highest version directory whose

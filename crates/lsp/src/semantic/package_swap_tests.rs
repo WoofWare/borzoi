@@ -1411,6 +1411,8 @@ fn run_server(
         for dll in stood.iter() {
             let path = fixture.below_root(&dll.path);
             match &dll.tag {
+                // One file read twice is one DLL, as it stood at the first read.
+                Some(_) if then.dlls.iter().any(|(held, _)| *held == path) => {}
                 Some(tag) => then.dlls.push((path, tag.clone())),
                 None => {
                     then.unread.push(path);
@@ -2070,7 +2072,7 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
         let packages =
             workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, observer.began());
         let (.., through, _) = super::build_env_through(
-            dlls.iter().map(PathBuf::as_path),
+            super::References::CommandLine(dlls.iter().map(PathBuf::as_path).collect()),
             super::DllCache::Unused,
             &packages,
             &observer,
@@ -2116,7 +2118,12 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
         }
         let mut dlls = alone.returned.paths(&fixtures[i]);
         dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
-        assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
+        // The env holds a DLL it read twice once.
+        let held = match cell.kind {
+            Kind::Twice => cell.kind.reads() / 2,
+            Kind::Packages | Kind::Framework | Kind::Listed => cell.kind.reads(),
+        };
+        assert_eq!(dlls.len(), held, "precondition; {cell}");
         for (generation, trusted) in alone.trusted.iter().enumerate() {
             for dll in &dlls {
                 // A racy stamp speaks for no bytes.

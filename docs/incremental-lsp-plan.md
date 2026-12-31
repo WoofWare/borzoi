@@ -5387,8 +5387,8 @@ Oracle:
 - `assembly_cache_project_e2e`: a warm build of installed DLLs served from
   the cache opens nothing and records the same reads as a cold one; and,
   as a measurement over one restored project inside a generation
-  (`MEASURE_FSPROJ`), which must have no project references and a reference
-  set unification leaves whole (the test asserts both, and claims nothing
+  (`MEASURE_FSPROJ`), which must have no project references and no two
+  references of one name (the test asserts both, and claims nothing
   of another shape), the cold build writes an entry for every DLL of a
   reference pack under the dotnet root and of a committed package version, and
   the warm one reads only the others and rewrites no entry. On

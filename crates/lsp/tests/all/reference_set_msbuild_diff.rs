@@ -10,7 +10,7 @@
 //! *composed set* against ground truth. This test does: it builds synthetic
 //! mixed-language project trees in a tempdir and diffs
 //! [`SemanticState::reference_dlls_for_project`] — the DLL list the runtime
-//! assembly env is built from, before its version unification (below) —
+//! assembly env is built from, before it chooses among same-named DLLs (below) —
 //! against MSBuild's own resolved
 //! reference set (`dotnet msbuild -t:ResolveReferences -getItem:ReferencePath`)
 //! for the same entry project.
@@ -88,15 +88,15 @@
 //!   `DOTNET_ROOT`, which every fixture is built and read with, holds one
 //!   `Microsoft.NETCore.App.Ref` (10.0.12), so no fixture offers our locator
 //!   a choice between patch releases.
-//! - **Version unification.** The subject is the composed list
-//!   ([`SemanticState::reference_dlls_for_project`]), before the env build
-//!   drops a lower version of a same-named, same-token assembly
-//!   (`semantic.rs`'s `unified_reference_keep_mask`). `ReferencePath` is the
-//!   same stage: MSBuild keeps both sides of an unresolved same-name conflict
-//!   on it (MSB3243), and so must our list
-//!   (`fsharp_same_name_conflict_keeps_both_sides_matches_msbuild`). Which
-//!   side the compiler then resolves through is outside what `ReferencePath`
-//!   says; `same_name_unification_diff` grades the env's choice against FCS.
+//! - **Which of two DLLs of one name the compiler reads.** The subject is the
+//!   composed list ([`SemanticState::reference_dlls_for_project`]), from which
+//!   the env build then chooses. `ReferencePath` keeps both of two projects'
+//!   outputs that share a name and differ in version (MSB3243), and so must our
+//!   list (`fsharp_same_name_conflict_keeps_both_sides_matches_msbuild`). The
+//!   choice is held to real builds by `reference_choice_msbuild_diff`. Our list
+//!   also still holds the DLLs that MSBuild drops on the way to
+//!   `ReferencePath`, such as a package's that is older than the framework's; no
+//!   fixture here has one.
 //!
 //! ## What a divergence means
 //!
@@ -208,7 +208,8 @@ fn manifest_identity(dll: &Path) -> ManifestIdentity {
             dll.display()
         )
     });
-    let culture = borzoi_assembly::test_support::manifest_culture(&asm)
+    let culture = asm
+        .culture()
         .unwrap_or_else(|| panic!("referenced DLL {} has no Assembly row", dll.display()))
         .to_owned();
     let identity = asm.identity();
@@ -1338,8 +1339,8 @@ fn fsharp_multi_target_ref_version_matches_msbuild() {
 /// Two F# producers with one `AssemblyName`, `Shared`, at versions 1.0.0.0
 /// and 2.0.0.0, both referenced by the entry. MSBuild cannot resolve the
 /// conflict (MSB3243) and keeps both on `ReferencePath`; our composed list
-/// must hold both too. Which one the compiler resolves through is the env
-/// build's unification, a later stage than either list (module docs).
+/// must hold both too. Which one the compiler reads is a later question, and
+/// not this file's (module docs).
 #[test]
 fn fsharp_same_name_conflict_keeps_both_sides_matches_msbuild() {
     let root = fixture_root("fs-same-name");

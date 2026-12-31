@@ -35,9 +35,7 @@ fn inherited_environment() -> &'static BuildEnvironment {
 fn identity_of(dll: &Path) -> Result<AssemblyIdentity, String> {
     let bytes = std::fs::read(dll).map_err(|e| e.to_string())?;
     let asm = Ecma335Assembly::parse(&bytes).map_err(|e| format!("{e:?}"))?;
-    let culture = borzoi_assembly::test_support::manifest_culture(&asm)
-        .ok_or("no Assembly row")?
-        .to_owned();
+    let culture = asm.culture().ok_or("no Assembly row")?.to_owned();
     let identity = asm.identity();
     let v = identity.version;
     Ok(AssemblyIdentity {

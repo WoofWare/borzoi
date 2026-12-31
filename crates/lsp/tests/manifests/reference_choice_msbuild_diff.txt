@@ -1,0 +1,44 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all reference_choice_msbuild_diff::the_env_holds_the_dlls_that_a_builds_compiler_reads
+case-differs	packages [Lowercase,High] projects [] | read [High,Lowercase,framework:System.Formats.Tar,framework:System.Memory] | ours [High,Lowercase,framework:System.Formats.Tar,framework:System.Memory]
+case-differs-in-one-identity	packages [Lowercase,Low] projects [] | read [Lowercase,framework:System.Formats.Tar,framework:System.Memory] | ours [Lowercase,framework:System.Formats.Tar,framework:System.Memory]
+framework-beside-project	packages [] projects [Tar] | read [framework:System.Formats.Tar,framework:System.Memory] | ours [framework:System.Formats.Tar,framework:System.Memory]
+framework-over-older	packages [Memory.Old] projects [] | read [framework:System.Formats.Tar,framework:System.Memory] | ours [framework:System.Formats.Tar,framework:System.Memory]
+framework-override	packages [System.Memory] projects [] | read [framework:System.Formats.Tar,framework:System.Memory] | ours [framework:System.Formats.Tar,framework:System.Memory]
+netstandard-over-older	packages [Http.Old] projects [] | read [] | ours []
+one-package-id	packages [] projects [OverId1,Id5] | read [Id5,OverId1,framework:System.Formats.Tar,framework:System.Memory] | ours [Id5,OverId1,framework:System.Formats.Tar,framework:System.Memory]
+one-package-id-both-indirect	packages [] projects [OverId1,OverId5] | read [Id5,OverId1,OverId5,framework:System.Formats.Tar,framework:System.Memory] | ours [Id5,OverId1,OverId5,framework:System.Formats.Tar,framework:System.Memory]
+package-beside-project	packages [Low] projects [R2] | read [R2,framework:System.Formats.Tar,framework:System.Memory] | ours [R2,framework:System.Formats.Tar,framework:System.Memory]
+package-equals-project	packages [Low] projects [S1] | read [Low,framework:System.Formats.Tar,framework:System.Memory] | ours [Low,framework:System.Formats.Tar,framework:System.Memory]
+package-over-older	packages [Memory.New] projects [] | read [Memory.New,framework:System.Formats.Tar] | ours [Memory.New,framework:System.Formats.Tar]
+packages-higher-file-version	packages [Low,Low.NewerFile] projects [] | read [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory] | ours [Low.NewerFile,framework:System.Formats.Tar,framework:System.Memory]
+packages-higher-version	packages [Low,High] projects [] | read [High,framework:System.Formats.Tar,framework:System.Memory] | ours [High,framework:System.Formats.Tar,framework:System.Memory]
+packages-one-assembly-name	packages [High,Shared.AsRenamed] projects [] | read [Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory] | ours [Shared.AsRenamed,framework:System.Formats.Tar,framework:System.Memory]
+packages-one-file-name	packages [Low,Other.AsShared] projects [] | read [Other.AsShared,framework:System.Formats.Tar,framework:System.Memory] | ours [Other.AsShared,framework:System.Formats.Tar,framework:System.Memory]
+packages-tie	packages [Low,Low.Twin,Low-Twin] projects [] | read [Low.Twin,framework:System.Formats.Tar,framework:System.Memory] | ours [Low.Twin,framework:System.Formats.Tar,framework:System.Memory]
+packages-tie-under-a-winner	packages [Low,Low.Twin,High] projects [] | read [High,framework:System.Formats.Tar,framework:System.Memory] | ours [High,framework:System.Formats.Tar,framework:System.Memory]
+packages-tie-underscore	packages [low_twin,Low.Twin] projects [] | read [framework:System.Formats.Tar,framework:System.Memory,low_twin] | ours [framework:System.Formats.Tar,framework:System.Memory,low_twin]
+packages-tokens	packages [Low.KeyA,AKeyB] projects [] | read [AKeyB,framework:System.Formats.Tar,framework:System.Memory] | ours [AKeyB,framework:System.Formats.Tar,framework:System.Memory]
+project-through-a-link	packages [] projects [@Z9,S1] | read [@Z9,framework:System.Formats.Tar,framework:System.Memory] | ours [@Z9,framework:System.Formats.Tar,framework:System.Memory]
+projects-by-path	packages [] projects [S1,R2] | read [R2,framework:System.Formats.Tar,framework:System.Memory] | ours [R2,framework:System.Formats.Tar,framework:System.Memory]
+projects-by-path-reversed	packages [] projects [R2,S1] | read [R2,framework:System.Formats.Tar,framework:System.Memory] | ours [R2,framework:System.Formats.Tar,framework:System.Memory]
+projects-lower-first	packages [] projects [Z9,S1] | read [S1,framework:System.Formats.Tar,framework:System.Memory] | ours [S1,framework:System.Formats.Tar,framework:System.Memory]
+projects-transitive	packages [] projects [OverZ9,S1] | read [OverZ9,S1,framework:System.Formats.Tar,framework:System.Memory] | ours [OverZ9,S1,framework:System.Formats.Tar,framework:System.Memory]
+random-00	packages [AKeyB,Memory.Old] projects [] | read [AKeyB,framework:System.Formats.Tar,framework:System.Memory] | ours [AKeyB,framework:System.Formats.Tar,framework:System.Memory]
+random-01	packages [Memory.New] projects [Z9,S1,t1] | read [Memory.New,framework:System.Formats.Tar,t1] | ours [Memory.New,framework:System.Formats.Tar] and undecided
+random-02	packages [Low.KeyA,Lowercase,Other.AsShared] projects [] | read [Lowercase,Other.AsShared,framework:System.Formats.Tar,framework:System.Memory] | ours [Lowercase,Other.AsShared,framework:System.Formats.Tar,framework:System.Memory]
+random-03	packages [Low,System.Memory] projects [Id1] | read [Low,framework:System.Formats.Tar,framework:System.Memory] | ours [Low,framework:System.Formats.Tar,framework:System.Memory]
+random-04	packages [Low.KeyA,Other.AsShared,System.Memory,low_twin] projects [R2,OverZ9] | read [Other.AsShared,OverZ9,R2,framework:System.Formats.Tar,framework:System.Memory] | ours [Other.AsShared,OverZ9,R2,framework:System.Formats.Tar,framework:System.Memory]
+random-05	packages [Low,Lowercase,Memory.Old] projects [Tar] | read [Lowercase,framework:System.Formats.Tar,framework:System.Memory] | ours [Lowercase,framework:System.Formats.Tar,framework:System.Memory]
+random-06	packages [High,Low.NewerFile,NoFileVersion,Tar.New] projects [S1,Z9,OverId5] | read [Id5,OverId5,Tar.New,framework:System.Memory] | ours [OverId5,Tar.New,framework:System.Memory] and undecided
+random-07	packages [NoFileVersion,OddFileVersion] projects [Tar,Id1,OverId5] | read [OddFileVersion,OverId5,framework:System.Formats.Tar,framework:System.Memory] | ours [OverId5,framework:System.Formats.Tar,framework:System.Memory] and undecided
+random-08	packages [Low,Lowercase,Memory.New] projects [Tar,Z9] | read [Lowercase,Memory.New,Z9,framework:System.Formats.Tar] | ours [Lowercase,Memory.New,Z9,framework:System.Formats.Tar]
+random-09	packages [AKeyB,Low,low_twin] projects [Z9,R2,OverId5] | read [Id5,OverId5,framework:System.Formats.Tar,framework:System.Memory] | ours [Id5,OverId5,framework:System.Formats.Tar,framework:System.Memory]
+random-10	packages [Low.Twin] projects [Id5] | read [Id5,framework:System.Formats.Tar,framework:System.Memory] | ours [Id5,framework:System.Formats.Tar,framework:System.Memory]
+random-11	packages [Tar.New,Tar.Old] projects [R2] | read [R2,Tar.New,framework:System.Memory] | ours [R2,Tar.New,framework:System.Memory]
+undecided-equal-projects	packages [] projects [S1,t1] | read [framework:System.Formats.Tar,framework:System.Memory,t1] | ours [framework:System.Formats.Tar,framework:System.Memory] and undecided
+undecided-netstandard	packages [Http.New] projects [] | read [Http.New] | ours [] and undecided
+undecided-one-package-id	packages [] projects [Id1,OverId5] | read [Id1,OverId5,framework:System.Formats.Tar,framework:System.Memory] | ours [OverId5,framework:System.Formats.Tar,framework:System.Memory] and undecided
+undecided-one-package-id-higher	packages [] projects [Id5,OverId1] | read [Id5,OverId1,framework:System.Formats.Tar,framework:System.Memory] | ours [OverId1,framework:System.Formats.Tar,framework:System.Memory] and undecided
+unlisted-framework-over-older	packages [Tar.Old] projects [] | read [framework:System.Formats.Tar,framework:System.Memory] | ours [framework:System.Formats.Tar,framework:System.Memory]

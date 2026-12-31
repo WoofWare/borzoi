@@ -1,47 +1,40 @@
-//! The **same-name reference differential**: two referenced assemblies of one
-//! simple name, read through the env [`build_env_from_dll_paths`] builds (its
-//! version unification included) and checked by FCS against the **raw**
-//! reference list, in the order the list gives them.
+//! Two referenced DLLs with one simple name: which of them the F# compiler
+//! reads, and whether the env [`build_env_from_dll_paths`] builds holds the same
+//! one.
 //!
-//! The env drops a lower version of a same-named, same-token reference
-//! (`unified_reference_keep_mask`). Nothing else compares that rule with the
-//! compiler: `alias_resolve_through_diff` hands FCS only what the env kept, so
-//! a wrong drop there is invisible. Here FCS is given both DLLs, so a type the
-//! compiler binds through the dropped one, or a type we serve that the
-//! compiler cannot reach, is a finding.
+//! The compiler reads one DLL of each simple name and never sees what only the
+//! other declares. Which one it reads is `borzoi::reference_choice`'s rule, and
+//! this file holds the compiler's half of it: we, FCS and `fsc` are all given one
+//! list of references, in one order. (`reference_choice_msbuild_diff` holds the
+//! other half, how a build comes by that list.) `alias_resolve_through_diff`
+//! can't see a wrong choice, as it gives FCS only the DLLs our env kept.
 //!
-//! The grid ([`configs`]) is closed: {lower first, higher first} x
-//! {different versions, equal versions} x {same token, differing tokens},
-//! plus a lower-version reference assembly beside a higher implementation, in
-//! both orders. Each side declares a type of its own (`Shared.OnlyLow`,
-//! `Shared.OnlyHigh`) and a type both declare (`Shared.Both`), whose static
-//! member (`FromLow`, `FromHigh`) says which side's `Both` a name reached.
-//! "Low" and "high" name the sides; under equal versions they share a version.
-//! Same-token sides are unsigned; differing-token sides are public-signed with
-//! two framework keys.
+//! The grid ([`configs`]) is closed. It crosses which side is listed first
+//! with
 //!
-//! What FCS does (FSharp.Compiler.Service as `fcs-dump` pins it, checking
-//! with exactly these references; `fsc` itself is not run): in every
-//! cell it binds the simple name to the first DLL of that name in the list,
-//! whatever the versions, tokens or reference-assembly marking, and reports
-//! FS0039 for a type only the second declares. The env keeps the highest
-//! version, and both sides of equal versions or differing tokens, so it
-//! serves the second side's own type wherever it keeps that side: the cells
-//! in [`KNOWN_WRONG`].
+//! - different and equal versions, and equal and different public key tokens;
+//! - a reference assembly beside an implementation;
+//! - what makes F# take a DLL for the framework's, which it loads ahead of the
+//!   rest whatever the order: a folder named like the reference pack, the core
+//!   library's own folder, and a file name on F#'s fixed list.
 //!
-//! Four checks ride on every run:
+//! Each side declares a type of its own (`Shared.OnlyLow`, `Shared.OnlyHigh`)
+//! and a type both declare (`Shared.Both`), whose static member (`FromLow`,
+//! `FromHigh`) says which side's `Both` a name reached. "Low" and "high" name
+//! the sides; under equal versions they share a version. Same-token sides are
+//! unsigned; differing-token sides are public-signed with two framework keys.
+//!
+//! Five checks ride on every run:
 //!
 //! - **certain-implies-exact**: where we serve an answer, FCS records the same
 //!   symbol, read from the side FCS bound (FCS names an assembly by its simple
 //!   name, which both sides share, so a served entity's DLL is held to the
-//!   side whose own type FCS resolves), save the cells pinned in
-//!   [`KNOWN_WRONG`];
-//! - **must-commit controls** ([`MUST_COMMIT`]), so the grid cannot pass by
-//!   declining everything;
-//! - **a planted fault**: an env built as if the mask kept the *lowest*
-//!   version must be caught in a higher-first, different-version, same-token
-//!   cell that the real env gets right, so the grid cannot pass by agreeing
-//!   with whatever the mask does;
+//!   side whose own type FCS resolves);
+//! - **`fsc` agrees with FCS** about which probes compile;
+//! - **must-commit controls**: every name FCS resolves, we serve, so the grid
+//!   cannot pass by declining;
+//! - **a planted fault**: an env built as if the *highest* version were always
+//!   kept must be caught in a cell that the real env gets right;
 //! - an exact **manifest** of both answers per cell, with the reference order
 //!   and the DLLs the env kept
 //!   (`tests/manifests/same_name_unification_diff.txt`).
@@ -49,12 +42,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use borzoi::assembly_cache::{AssemblyCache, DoubtedDlls};
 use borzoi::handlers::served_resolution_with_range;
 use borzoi::observed::Unobserved;
 use borzoi::semantic::{DllCache, build_env_from_dll_paths};
 use borzoi_cst::syntax::{TextRange, TextSize};
+use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 use borzoi_sema::{AssemblyEnv, Resolution, infer_project, resolve_project_files};
 use tempfile::TempDir;
@@ -100,17 +95,49 @@ struct Dll {
     key: Option<&'static str>,
     /// Carries `[ReferenceAssembly]`.
     reference_assembly: bool,
+    /// The assembly's name, and its file's.
+    name: &'static str,
+    folder: Folder,
+}
+
+/// The kind of folder a DLL lies in, as far as F# tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Folder {
+    Plain,
+    /// Its path contains `Microsoft.NETCore.App.Ref`.
+    PackNamed,
+    /// The folder of the `System.Runtime.dll` that the list holds: here one of
+    /// links to the whole reference pack, under a path that doesn't look like
+    /// the pack's.
+    CoreLibrarys,
 }
 
 impl Dll {
     fn dir(&self) -> String {
         format!(
-            "{}-{}-{}{}",
+            "{}-{}-{}{}{}",
             self.side.word(),
             self.version,
             self.key.unwrap_or("unsigned"),
-            if self.reference_assembly { "-ref" } else { "" }
+            if self.reference_assembly { "-ref" } else { "" },
+            match self.folder {
+                Folder::Plain => "",
+                Folder::PackNamed => "-in-pack-named-folder",
+                Folder::CoreLibrarys => "-beside-core-library",
+            }
         )
+    }
+
+    /// The folder under `root` that this DLL is built into.
+    fn folder(&self, root: &Path) -> PathBuf {
+        match self.folder {
+            Folder::Plain => root.join(self.name).join(self.dir()),
+            Folder::PackNamed => root
+                .join("Microsoft.NETCore.App.Ref")
+                .join(self.name)
+                .join(self.dir()),
+            Folder::CoreLibrarys => root.join(format!("core-library-{}", self.side.word())),
+        }
     }
 
     fn source(&self) -> String {
@@ -157,6 +184,8 @@ fn configs() -> Vec<Config> {
                 version: LOW_VERSION,
                 key: low_key,
                 reference_assembly: false,
+                name: "Shared",
+                folder: Folder::Plain,
             };
             let high = Dll {
                 side: Side::High,
@@ -167,6 +196,8 @@ fn configs() -> Vec<Config> {
                 },
                 key: high_key,
                 reference_assembly: false,
+                name: "Shared",
+                folder: Folder::Plain,
             };
             let token_word = match tokens {
                 Tokens::Same => "same-token",
@@ -182,26 +213,53 @@ fn configs() -> Vec<Config> {
             });
         }
     }
-    let low_ref = Dll {
-        side: Side::Low,
-        version: LOW_VERSION,
-        key: None,
-        reference_assembly: true,
-    };
-    let high = Dll {
-        side: Side::High,
-        version: HIGH_VERSION,
+    let plain = |side, version| Dll {
+        side,
+        version,
         key: None,
         reference_assembly: false,
+        name: "Shared",
+        folder: Folder::Plain,
     };
-    out.push(Config {
-        name: "low-first refasm-beside-impl".to_string(),
-        order: [low_ref, high],
-    });
-    out.push(Config {
-        name: "high-first refasm-beside-impl".to_string(),
-        order: [high, low_ref],
-    });
+    let mut both_orders = |name: &str, low: Dll, high: Dll| {
+        out.push(Config {
+            name: format!("low-first {name}"),
+            order: [low, high],
+        });
+        out.push(Config {
+            name: format!("high-first {name}"),
+            order: [high, low],
+        });
+    };
+    let low = plain(Side::Low, LOW_VERSION);
+    let high = plain(Side::High, HIGH_VERSION);
+    both_orders(
+        "refasm-beside-impl",
+        Dll {
+            reference_assembly: true,
+            ..low
+        },
+        high,
+    );
+    for (word, folder) in [
+        ("pack-named-folder", Folder::PackNamed),
+        ("core-library-folder", Folder::CoreLibrarys),
+    ] {
+        both_orders(&format!("low-in-{word}"), Dll { folder, ..low }, high);
+        both_orders(&format!("high-in-{word}"), low, Dll { folder, ..high });
+    }
+    // `System.Observable` is on F#'s list of file names, and in no pack.
+    let name = "System.Observable";
+    let (low, high) = (Dll { name, ..low }, Dll { name, ..high });
+    both_orders("listed-name", low, high);
+    both_orders(
+        "listed-name high-in-pack-named-folder",
+        low,
+        Dll {
+            folder: Folder::PackNamed,
+            ..high
+        },
+    );
     out
 }
 
@@ -252,44 +310,46 @@ fn probes() -> Vec<Probe> {
     ]
 }
 
-/// Cells (`config probe`) where we serve an answer FCS does not give, each
-/// with the issue tracking it. A pinned cell that stops being wrong fails
-/// until its pin goes.
-///
-/// - #1530: FCS binds a simple name to the first DLL of that name in the
-///   reference list, whatever the versions and tokens; the env keeps the
-///   highest version (and both sides of differing tokens).
-const KNOWN_WRONG: &[(&str, &str)] = &[
-    ("low-first differ-version same-token OnlyHigh", "#1530"),
-    ("low-first differ-version same-token FromHigh", "#1530"),
-    ("low-first differ-version same-token Both", "#1530"),
-    ("low-first differ-version differ-token OnlyHigh", "#1530"),
-    ("high-first differ-version differ-token OnlyLow", "#1530"),
-    ("low-first equal-version same-token OnlyHigh", "#1530"),
-    ("high-first equal-version same-token OnlyLow", "#1530"),
-    ("low-first equal-version differ-token OnlyHigh", "#1530"),
-    ("high-first equal-version differ-token OnlyLow", "#1530"),
-    ("low-first refasm-beside-impl OnlyHigh", "#1530"),
-    ("low-first refasm-beside-impl FromHigh", "#1530"),
-    ("low-first refasm-beside-impl Both", "#1530"),
-];
-
-/// Cells that must serve FCS's answer, so the grid cannot pass by declining
-/// everything: the first side's own type wherever we keep it, and its `Both`
-/// member where the mask leaves one `Shared`.
-const MUST_COMMIT: &[&str] = &[
-    "high-first differ-version same-token OnlyHigh",
-    "high-first differ-version same-token FromHigh",
-    "high-first differ-version same-token Both",
-    "low-first differ-version differ-token OnlyLow",
-    "high-first differ-version differ-token OnlyHigh",
-    "low-first equal-version same-token OnlyLow",
-    "high-first equal-version same-token OnlyHigh",
-    "low-first equal-version differ-token OnlyLow",
-    "high-first equal-version differ-token OnlyHigh",
-    "high-first refasm-beside-impl OnlyHigh",
-    "high-first refasm-beside-impl FromHigh",
-];
+/// The probes `fsc` finds a type error in, given `refs` in that order.
+fn probes_fsc_rejects(probes: &[(PathBuf, String)], refs: &[PathBuf], out: &Path) -> Vec<PathBuf> {
+    let root = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset; run under `nix develop`"),
+    );
+    let mut compilers: Vec<PathBuf> = crate::common::host_fs::read_dir(root.join("sdk"))
+        .expect("DOTNET_ROOT has an sdk/ folder")
+        .map(|sdk| sdk.unwrap().path().join("FSharp/fsc.dll"))
+        .filter(|fsc| crate::common::host_fs::metadata(fsc).is_ok())
+        .collect();
+    compilers.sort();
+    let mut cmd = Command::new("dotnet");
+    cmd.arg(compilers.last().expect("an SDK with an F# compiler"))
+        .args(["--nologo", "--target:library", "--noframework"])
+        .args(["--targetprofile:netcore", "--simpleresolution"])
+        .arg(format!("-o:{}", out.display()))
+        .args(refs.iter().map(|r| format!("-r:{}", r.display())))
+        .args(probes.iter().map(|(path, _)| path));
+    let output = BoundedCommand::new(cmd)
+        .run()
+        .unwrap_or_else(|e| panic!("run fsc: {e}"));
+    let messages = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rejected: Vec<PathBuf> = probes
+        .iter()
+        .map(|(path, _)| path)
+        .filter(|path| {
+            messages.lines().any(|line| {
+                line.contains(&format!("{}(", path.file_name().unwrap().to_str().unwrap()))
+                    && line.contains("error FS0039")
+            })
+        })
+        .cloned()
+        .collect();
+    assert!(!rejected.is_empty(), "fsc rejects no probe:\n{messages}");
+    rejected
+}
 
 /// FCS's record at exactly `at`, if any.
 fn fcs_record(fu: &FileUses, at: TextRange) -> Vec<&NormalisedProjectUse> {
@@ -407,9 +467,19 @@ fn grade(
         .collect()
 }
 
-/// Every probe under every same-name reference set: we serve FCS's answer for
-/// the raw reference list or decline, a mask keeping the lowest version is
-/// caught, and both answers are pinned.
+/// What everyone makes of one config.
+struct Answers {
+    rejected_by_fsc: Vec<PathBuf>,
+    fcs: Vec<FileUses>,
+    /// Our env and the DLLs it holds.
+    ours: (AssemblyEnv, Vec<PathBuf>),
+    /// The planted fault: an env without the low side.
+    highest: AssemblyEnv,
+}
+
+/// Every probe under every same-name reference set: we serve the compiler's
+/// answer for the raw reference list, an env that always keeps the highest
+/// version is caught, and both answers are pinned.
 #[test]
 fn same_named_references_agree_with_fcs_given_the_raw_list() {
     let root = TempDir::new().unwrap();
@@ -424,19 +494,18 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
             if dlls.contains_key(&dll) {
                 continue;
             }
-            let out = root.path().join(dll.dir());
+            let out = dll.folder(root.path());
+            if dll.folder == Folder::CoreLibrarys {
+                link_core_folder(&out, &runtime);
+            }
+            let refs = std::slice::from_ref(&runtime);
             let built = match dll.key {
-                None => oracle.compile(
-                    &dll.source(),
-                    "Shared",
-                    &out,
-                    std::slice::from_ref(&runtime),
-                ),
+                None => oracle.compile(&dll.source(), dll.name, &out, refs),
                 Some(key) => oracle.compile_signed(
                     &dll.source(),
-                    "Shared",
+                    dll.name,
                     &out,
-                    std::slice::from_ref(&runtime),
+                    refs,
                     &runtime.with_file_name(format!("{key}.dll")),
                 ),
             }
@@ -444,6 +513,18 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
             dlls.insert(dll, built);
         }
     }
+    let refs_of = |config: &Config, sides: &[Side]| -> Vec<PathBuf> {
+        let mut refs = base_refs();
+        let beside = |d: &&Dll| d.folder == Folder::CoreLibrarys;
+        if let Some(beside) = config.order.iter().find(beside) {
+            for dll in &mut refs[1..] {
+                *dll = beside.folder(root.path()).join(dll.file_name().unwrap());
+            }
+        }
+        let shared = config.order.iter().filter(|d| sides.contains(&d.side));
+        refs.extend(shared.map(|d| dlls[d].clone()));
+        refs
+    };
 
     let probes = probes();
     let src_dir = root.path().join("src");
@@ -458,9 +539,16 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
         .collect();
     let files = project_files(&written);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let cache = AssemblyCache::disabled();
-    let observer = Unobserved::Harness.dated_observer();
+    let cache = AssemblyCache::at(root.path().join("cache"));
+    // Our env gets the same list, without the framework's DLLs that no probe
+    // and no rule needs: they'd take most of the time.
     let build = |refs: &[PathBuf]| {
+        let needed = |dll: &&PathBuf| {
+            let name = dll.file_stem().unwrap().to_str().unwrap();
+            let ours = configs.iter().flat_map(|c| c.order).any(|d| d.name == name);
+            ours || ["FSharp.Core", "System.Runtime", "netstandard"].contains(&name)
+        };
+        let refs: Vec<PathBuf> = refs.iter().filter(needed).cloned().collect();
         let installed: std::collections::HashSet<PathBuf> = refs.iter().cloned().collect();
         build_env_from_dll_paths(
             refs.iter().map(PathBuf::as_path),
@@ -469,31 +557,70 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
                 installed: &installed,
                 doubted: &DoubtedDlls::default(),
             },
-            &observer,
+            &Unobserved::Harness.dated_observer(),
         )
     };
+
+    // The two compilers and our env over every config, a few at a time. Each is
+    // given the raw list, both sides included, in order.
+    let raw_lists: Vec<Vec<PathBuf>> = configs
+        .iter()
+        .map(|config| refs_of(config, &[Side::Low, Side::High]))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers: BTreeMap<usize, Answers> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(refs) = raw_lists.get(i) else {
+                            return mine;
+                        };
+                        let out = root.path().join(format!("fsc-{i}.dll"));
+                        let rejected = probes_fsc_rejects(&written, refs, &out);
+                        let raw: Vec<&Path> = refs.iter().map(PathBuf::as_path).collect();
+                        let json = invoke_fcs_dump_project_with_refs(
+                            &paths,
+                            &raw,
+                            OracleRefScope::Exclusive,
+                            &[],
+                            None,
+                        );
+                        let answers = Answers {
+                            rejected_by_fsc: rejected,
+                            fcs: parse_fcs_uses_project(&json, &written),
+                            ours: build(refs),
+                            highest: build(&refs_of(&configs[i], &[Side::High])).0,
+                        };
+                        mine.push((i, answers));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a compiler worker"))
+            .collect()
+    });
 
     let mut failures = Vec::new();
     let mut entries = Vec::new();
     let mut planted_caught = false;
-    let mut agreed: Vec<String> = Vec::new();
-    for config in &configs {
-        let shared: Vec<&Path> = config.order.iter().map(|d| dlls[d].as_path()).collect();
-        let mut refs = base_refs();
-        refs.extend(shared.iter().map(|p| p.to_path_buf()));
-        let (env, kept) = build(&refs);
+    for (i, config) in configs.iter().enumerate() {
+        let Answers {
+            rejected_by_fsc,
+            fcs,
+            ours: (env, kept),
+            highest,
+        } = &answers[&i];
         let kept_sides: Vec<&str> = config
             .order
             .iter()
             .filter(|d| kept.iter().any(|k| k == &dlls[*d]))
             .map(|d| d.side.word())
             .collect();
-
-        // FCS is given the raw list, both sides included, in order.
-        let raw: Vec<&Path> = refs.iter().map(PathBuf::as_path).collect();
-        let json =
-            invoke_fcs_dump_project_with_refs(&paths, &raw, OracleRefScope::Exclusive, &[], None);
-        let fcs = parse_fcs_uses_project(&json, &written);
 
         // Every cell must name the fixture: FCS binds one side's own type and
         // one side's `Both` member, so the DLLs loaded and the probes parse.
@@ -517,49 +644,35 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
                 continue;
             }
         };
-        let from = match fcs_side {
-            Side::Low => "FromLow",
-            Side::High => "FromHigh",
-        };
-        if !theirs_some(from) {
-            failures.push(format!(
-                "  {} [PREMISE] FCS binds {} but not its Both.{from}",
-                config.name,
-                fcs_side.word()
-            ));
+        for (probe, (path, _)) in probes.iter().zip(&written) {
+            let fsc_accepts = !rejected_by_fsc.contains(path);
+            if fsc_accepts != theirs_some(probe.name) {
+                failures.push(format!(
+                    "  {} {} [PREMISE] fsc accepts it: {fsc_accepts}, and FCS says otherwise",
+                    config.name, probe.name
+                ));
+            }
         }
         let side_of = |p: &Path| config.order.iter().find(|d| dlls[*d] == p).map(|d| d.side);
 
         let order: Vec<String> = config.order.iter().map(Dll::dir).collect();
-        let graded = grade(&env, &files, &probes, &fcs, &written, fcs_side, &side_of);
+        let graded = grade(env, &files, &probes, fcs, &written, fcs_side, &side_of);
         let mut cells = Vec::new();
         for (probe, (verdict, theirs)) in probes.iter().zip(&graded) {
             let site = format!("{} {}", config.name, probe.name);
-            let known = KNOWN_WRONG
-                .iter()
-                .find(|(s, _)| *s == site)
-                .map(|(_, i)| *i);
-            match (verdict, known) {
-                (Verdict::Wrong(ours), None) => failures.push(format!(
-                    "  {site} [WRONG]\n    FCS:  {theirs}\n    ours: {ours}"
-                )),
-                (Verdict::Wrong(_), Some(_)) => {}
-                (_, Some(issue)) => failures.push(format!(
-                    "  {site} [NOW RIGHT]: {issue} may be fixed; remove its pin"
-                )),
-                (_, None) => {}
-            }
-            if *verdict == Verdict::Agree {
-                agreed.push(site.clone());
-            }
             let ours = match verdict {
                 Verdict::Decline => "decline".to_string(),
                 Verdict::Agree => "agree".to_string(),
-                Verdict::Wrong(o) => match known {
-                    Some(issue) => format!("WRONG ({issue}) {o}"),
-                    None => format!("WRONG {o}"),
-                },
+                Verdict::Wrong(ours) => {
+                    failures.push(format!(
+                        "  {site} [WRONG]\n    FCS:  {theirs}\n    ours: {ours}"
+                    ));
+                    format!("WRONG {ours}")
+                }
             };
+            if *verdict == Verdict::Decline && theirs_some(probe.name) {
+                failures.push(format!("  {site} [DECLINED] FCS: {theirs}"));
+            }
             cells.push(format!("{}={theirs} ours {ours}", probe.name));
         }
         entries.push(format!(
@@ -570,49 +683,22 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
             cells.join("; ")
         ));
 
-        // The planted fault: the env as a mask keeping the lowest version
-        // would build it (the lower of two same-token versions alone),
-        // graded against the same FCS answer. It is caught only by a cell
-        // the real env gets right, so the catch is the fault's own.
-        let differ = config.order[0].version != config.order[1].version;
-        let same_token = config.order[0].key == config.order[1].key;
-        if differ && same_token && config.order[0].side == Side::High {
-            let mut planted_refs = base_refs();
-            planted_refs.extend(
-                config
-                    .order
-                    .iter()
-                    .filter(|d| d.side == Side::Low)
-                    .map(|d| dlls[d].clone()),
-            );
-            let (planted, _) = build(&planted_refs);
-            let planted_graded = grade(
-                &planted, &files, &probes, &fcs, &written, fcs_side, &side_of,
-            );
-            if planted_graded
+        // The planted fault, graded against the same FCS answer. It is caught
+        // only by a cell the real env gets right, so the catch is its own.
+        if fcs_side == Side::Low && config.order[0].version != config.order[1].version {
+            let planted_graded = grade(highest, &files, &probes, fcs, &written, fcs_side, &side_of);
+            planted_caught |= planted_graded
                 .iter()
                 .zip(&graded)
                 .any(|((p, _), (real, _))| {
                     matches!(p, Verdict::Wrong(_)) && *real == Verdict::Agree
-                })
-            {
-                planted_caught = true;
-            }
+                });
         }
-    }
-    let missing_controls: Vec<&&str> = MUST_COMMIT
-        .iter()
-        .filter(|s| !agreed.iter().any(|a| a == **s))
-        .collect();
-    if !missing_controls.is_empty() {
-        failures.push(format!(
-            "  must-commit controls do not serve FCS's answer: {missing_controls:#?}"
-        ));
     }
     if !planted_caught {
         failures.push(
-            "  [PLANTED] a mask keeping the lowest version is not caught by any \
-             higher-first, different-version, same-token cell the real env gets right"
+            "  [PLANTED] an env that always keeps the highest version is not caught by any \
+             cell the real env gets right"
                 .to_string(),
         );
     }
@@ -637,4 +723,17 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
              same_name_unification_diff::same_named_references_agree_with_fcs_given_the_raw_list"
         ),
     );
+}
+
+/// Fill `folder` with links to every DLL of the reference pack that holds
+/// `runtime`.
+fn link_core_folder(folder: &Path, runtime: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    let pack = runtime.parent().expect("the reference pack's folder");
+    for dll in crate::common::host_fs::read_dir(pack).unwrap() {
+        let dll = dll.unwrap();
+        if dll.path().extension().is_some_and(|ext| ext == "dll") {
+            std::os::unix::fs::symlink(dll.path(), folder.join(dll.file_name())).unwrap();
+        }
+    }
 }

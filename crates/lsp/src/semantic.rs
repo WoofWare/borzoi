@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use borzoi_assembly::doc_id::DocIdDialect;
-use borzoi_assembly::{AssemblyIdentity, Ecma335Assembly, EcmaView, Entity, ImportError, Version};
+use borzoi_assembly::{AssemblyIdentity, Ecma335Assembly, EcmaView, Entity, ImportError};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_msbuild::ItemKind;
@@ -41,6 +41,10 @@ use crate::project_assets::{
 };
 use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
+use crate::reference_choice::{
+    AgainstFramework, Fate, FileVersion, InBuild, Manifest, ReferenceOrigin, build_reads,
+    compiler_reads,
+};
 use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
@@ -145,6 +149,12 @@ struct ReferencedAssemblyProjection {
     has_assembly_references: Option<bool>,
     /// `EcmaView::qualified_names`; `None` when unread.
     qualified_names: Option<Vec<String>>,
+    /// The manifest's culture (`Ecma335Assembly::culture`), and `None` when
+    /// unread. With [`Self::file_version`], it decides which of two DLLs of
+    /// one name a build reads ([`crate::reference_choice`]).
+    culture: Option<String>,
+    /// The DLL's `AssemblyFileVersionAttribute`.
+    file_version: FileVersion,
 }
 
 /// Why one referenced DLL contributed nothing to the [`AssemblyEnv`]. The two
@@ -1012,7 +1022,7 @@ impl SemanticState {
             &observer,
         );
         self.env_resolution_opens += observer.finish().1.opens;
-        set.dlls
+        set.dlls.into_paths()
     }
 
     /// [`Self::reference_dlls_for_project`]'s whole resolution: the DLLs and
@@ -1107,7 +1117,7 @@ impl SemanticState {
             reads: reads.into_reads(),
             unrecorded: set.unrecorded,
         };
-        (set.dlls, reads)
+        (set.dlls.into_paths(), reads)
     }
 
     /// Return the DLLs used to build the project's assembly index and whether a retry
@@ -3195,7 +3205,7 @@ enum EnvInputs {
     Resolved {
         /// The reference DLLs, in fold order: an assembly's identity in the
         /// env is its position.
-        dlls: Vec<PathBuf>,
+        dlls: ReferenceList,
         /// Some declared reference could not be read
         /// ([`ReferenceOutcome::Unread`]), which marks the env incomplete.
         incomplete: bool,
@@ -3222,7 +3232,7 @@ impl EnvInputs {
         match refs.declined {
             Some(why) => {
                 assert!(
-                    refs.dlls.is_empty() && refs.not_built().next().is_none(),
+                    refs.dlls.paths().is_empty() && refs.not_built().next().is_none(),
                     "a declined resolution reaches no DLL and no project-reference output"
                 );
                 EnvInputs::Declined { why, incomplete }
@@ -3235,11 +3245,16 @@ impl EnvInputs {
         }
     }
 
-    /// The reference DLLs the env folds, in fold order.
+    /// The reference DLLs the env is chosen from, in fold order.
     fn dlls(&self) -> &[PathBuf] {
+        self.list().map_or(&[], ReferenceList::paths)
+    }
+
+    /// Those DLLs, with where each comes from.
+    fn list(&self) -> Option<&ReferenceList> {
         match self {
-            EnvInputs::Resolved { dlls, .. } => dlls,
-            EnvInputs::Declined { .. } => &[],
+            EnvInputs::Resolved { dlls, .. } => Some(dlls),
+            EnvInputs::Declined { .. } => None,
         }
     }
 }
@@ -3502,7 +3517,10 @@ fn build_env(
     UnreadDlls,
 ) {
     let (mut env, kept, through, unread_dlls) = build_env_through(
-        inputs.dlls().iter().map(PathBuf::as_path),
+        match inputs.list() {
+            Some(list) => References::Resolved(list),
+            None => References::CommandLine(Vec::new()),
+        },
         cache,
         packages,
         observer,
@@ -3621,7 +3639,7 @@ struct ReferenceSet {
     /// The composed reference DLLs, in fold order (package, framework, F# refs,
     /// C# refs) — the order matters, because [`build_env_from_dll_paths`]
     /// assigns each assembly an id by position.
-    dlls: Vec<PathBuf>,
+    dlls: ReferenceList,
     /// One entry per declared edge, in `fsharp` then `csharp` order.
     edges: Vec<ReferenceEdge>,
     /// See [`build_assembly_env`]'s *retryable*.
@@ -3636,6 +3654,42 @@ struct ReferenceSet {
     declined: Option<ReferencesDeclined>,
     /// What judging the F# references' builds found ([`JudgedBuilds`]).
     builds: JudgedBuilds,
+}
+
+/// A project's reference DLLs, each with where it comes from: what
+/// [`crate::reference_choice`] needs to tell which of two DLLs of one name the
+/// build reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReferenceList {
+    paths: Vec<PathBuf>,
+    /// One for each of `paths`.
+    origins: Vec<ReferenceOrigin>,
+}
+
+impl ReferenceList {
+    fn push(&mut self, path: PathBuf, origin: ReferenceOrigin) {
+        self.paths.push(path);
+        self.origins.push(origin);
+    }
+
+    fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    fn into_paths(self) -> Vec<PathBuf> {
+        self.paths
+    }
+}
+
+/// A list for a test in which no two DLLs share a name.
+#[cfg(test)]
+impl From<Vec<PathBuf>> for ReferenceList {
+    fn from(paths: Vec<PathBuf>) -> ReferenceList {
+        ReferenceList {
+            origins: vec![ReferenceOrigin::Framework; paths.len()],
+            paths,
+        }
+    }
 }
 
 /// What judging each referenced F# library's build
@@ -3673,7 +3727,7 @@ impl ReferenceSet {
     /// inexact contribution.
     fn declined(why: ReferencesDeclined, ref_targets: &GraphRefTargets) -> Self {
         ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges: graph_doubt_edges(ref_targets).collect(),
             retryable: why.retryable(),
             unrecorded: Vec::new(),
@@ -3812,6 +3866,9 @@ struct FsharpRefTarget {
     /// ([`crate::project_graph::ProjectNode::compiled`]): what a built
     /// output's debug file is held to ([`crate::built_from`]).
     compiled: Option<Vec<PathBuf>>,
+    /// Whether the entry project references this one itself, and not only
+    /// through another project.
+    direct: bool,
 }
 
 /// Project [`graph`](Workspace::project_graph) nodes → [`GraphRefTargets`],
@@ -3833,6 +3890,11 @@ struct FsharpRefTarget {
 fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) -> GraphRefTargets {
     let entry_key = lexically_normalize(entry);
     let mut targets = GraphRefTargets::default();
+    let entry_references: &[crate::project_graph::Edge] = graph
+        .nodes
+        .iter()
+        .find(|node| paths_equal(&node.path, &entry_key))
+        .map_or(&[], |node| &node.references);
     for node in &graph.nodes {
         match node.kind {
             ProjectKind::FSharp => {
@@ -3852,6 +3914,9 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
                         compiled: node.compiled.clone(),
+                        direct: entry_references
+                            .iter()
+                            .any(|edge| paths_equal(&edge.target, &node.path)),
                     });
                 }
             }
@@ -4068,13 +4133,39 @@ fn resolve_reference_dlls(
             "including C# project-reference metadata DLLs in the assembly env"
         );
     }
-    let dlls: Vec<PathBuf> = resolved
-        .package_dlls
-        .into_iter()
-        .chain(resolved.framework_dlls)
-        .chain(ref_dlls)
-        .chain(csharp_ref_dlls)
-        .collect();
+    let mut dlls = ReferenceList::default();
+    let rules = package_rules(&resolved, observer);
+    for (dll, origin) in resolved.package_dlls.into_iter().zip(rules) {
+        dlls.push(dll, origin);
+    }
+    for dll in resolved.framework_dlls {
+        dlls.push(dll, ReferenceOrigin::Framework);
+    }
+    let all_dlls: Vec<PathBuf> = dlls.paths().iter().chain(&ref_dlls).cloned().collect();
+    for dll in ref_dlls {
+        let mut origin =
+            fsharp_origin(&dll, ref_targets, &fsharp_edges, &resolved.project_ref_tfms);
+        // Only a clash of file names is settled by paths, so only then does it
+        // matter whether a link leads to the workspace.
+        let name = |dll: &Path| dll.file_name().map(|n| n.to_string_lossy().to_uppercase());
+        if let ReferenceOrigin::FsharpProject {
+            spelt,
+            spelt_from_real_folder,
+            ..
+        } = &mut origin
+            && all_dlls
+                .iter()
+                .filter(|other| name(other) == name(&dll))
+                .count()
+                > 1
+        {
+            *spelt_from_real_folder = from_real_folder(spelt, project, observer);
+        }
+        dlls.push(dll, origin);
+    }
+    for dll in csharp_ref_dlls {
+        dlls.push(dll, ReferenceOrigin::CsharpProject);
+    }
 
     let edges: Vec<ReferenceEdge> = fsharp_edges
         .into_iter()
@@ -4121,6 +4212,132 @@ fn resolve_reference_dlls(
         retryable: set.retryable || set.has_transient_failure(),
         ..set
     }
+}
+
+/// The origin of each of `resolved`'s package DLLs: the package it lies in,
+/// and how the build judges it against a framework DLL of the same file name.
+/// The framework's list of packages it replaces is only read where there is
+/// such a DLL.
+fn package_rules(
+    resolved: &crate::project_assets::ResolvedAssemblies,
+    observer: &Observer,
+) -> Vec<ReferenceOrigin> {
+    let frameworks: HashMap<_, &PathBuf> = resolved
+        .framework_dlls
+        .iter()
+        .map(|dll| (dll.file_name(), dll))
+        .collect();
+    resolved
+        .package_dlls
+        .iter()
+        .map(|dll| {
+            // `<package folder>/<id>/<version>/…`.
+            let package = resolved.package_folders.iter().find_map(|folder| {
+                let mut below = dll.strip_prefix(folder).ok()?.components();
+                let mut next = || Some(below.next()?.as_os_str().to_str()?.to_owned());
+                Some((next()?, next()?))
+            });
+            let against_framework = match (frameworks.get(&dll.file_name()), &package) {
+                (Some(framework), Some((id, version))) => {
+                    crate::project_assets::framework::against_package(
+                        framework, id, version, observer,
+                    )
+                }
+                // There's no framework DLL to compare it with, or we don't
+                // know the package.
+                (None, _) | (_, None) => AgainstFramework::Unclear,
+            };
+            ReferenceOrigin::Package {
+                id: package.map(|(id, _)| id),
+                against_framework,
+            }
+        })
+        .collect()
+}
+
+/// The origin of `dll`, an output that some of `edges` contributed, each the
+/// outcome of the F# target of `targets` at its position. `in_assets` holds the
+/// projects in the entry's restored reference closure, by real path.
+///
+/// That closure holds one project of each package id, and an id is the
+/// assembly's name unless the project says otherwise, so two projects that
+/// build DLLs of one name often share theirs. The build references every
+/// project that the entry references itself, whatever its id. Of the others, it
+/// references those in the closure, except one whose id is also that of a
+/// project the entry references itself. That last project is then missing from
+/// the closure, so while none is missing, the closure says it all.
+fn fsharp_origin(
+    dll: &Path,
+    targets: &GraphRefTargets,
+    edges: &[ReferenceEdge],
+    in_assets: &BTreeMap<PathBuf, String>,
+) -> ReferenceOrigin {
+    let closure_says_it_all = targets
+        .fsharp
+        .iter()
+        .filter(|target| target.direct)
+        .map(|target| &target.path)
+        .chain(&targets.csharp)
+        .all(|project| in_assets.contains_key(project));
+    let mut spelt = Vec::new();
+    let mut in_build = InBuild::No;
+    for (target, edge) in targets.fsharp.iter().zip(edges) {
+        let ReferenceOutcome::Resolved(paths) = &edge.outcome else {
+            continue;
+        };
+        if !paths.iter().any(|path| path == dll) {
+            continue;
+        }
+        let this = if target.direct {
+            InBuild::Yes
+        } else if !closure_says_it_all {
+            InBuild::Unknown
+        } else if in_assets.contains_key(&target.path) {
+            InBuild::Yes
+        } else {
+            InBuild::No
+        };
+        in_build = match (in_build, this) {
+            (InBuild::Yes, _) | (_, InBuild::Yes) => InBuild::Yes,
+            (InBuild::Unknown, _) | (_, InBuild::Unknown) => InBuild::Unknown,
+            (InBuild::No, InBuild::No) => InBuild::No,
+        };
+        let below = target
+            .located_at
+            .parent()
+            .and_then(|folder| dll.strip_prefix(folder).ok());
+        if let (Some(below), Some(folder)) = (below, target.spelt.parent()) {
+            spelt.push(folder.join(below));
+        }
+    }
+    ReferenceOrigin::FsharpProject {
+        spelt_from_real_folder: spelt.clone(),
+        spelt,
+        in_build,
+    }
+}
+
+/// `paths`, as they'd be spelt if `entry` were opened by its real folder: where
+/// a link leads to the workspace, what the link leads to stands in its place.
+fn from_real_folder(paths: &[PathBuf], entry: &Path, observer: &Observer) -> Vec<PathBuf> {
+    let Some(folder) = entry.parent() else {
+        return paths.to_vec();
+    };
+    let real = canonicalise(folder, observer);
+    let (mut link, mut leads_to) = (folder, real.as_path());
+    while let (Some(a), Some(b)) = (link.file_name(), leads_to.file_name())
+        && a == b
+        && let (Some(above_link), Some(above_real)) = (link.parent(), leads_to.parent())
+    {
+        (link, leads_to) = (above_link, above_real);
+    }
+    paths
+        .iter()
+        .map(|path| match path.strip_prefix(link) {
+            Ok(below) => leads_to.join(below),
+            Err(_) => path.clone(),
+        })
+        .collect()
 }
 
 /// What the graph walk already knows its nodes lack, as one
@@ -4810,80 +5027,6 @@ fn is_fsharp_project(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("fsproj"))
 }
 
-/// The env's *unified* reference set among same-named candidate assemblies.
-///
-/// Keeps, for each identity's `(name, public-key token)`, the **highest
-/// version**. A lower-versioned duplicate still lands on the compiler's
-/// reference path (RAR leaves both there, emitting only the MSB3243 "choosing
-/// … arbitrarily" warning).
-///
-/// This is **not** what FCS does with that path (`fsc` itself is not
-/// graded). `same_name_unification_diff` grades the env against FCS given the
-/// raw reference list: FCS binds a simple name to the *first* DLL of that name in
-/// the list, whatever the versions and tokens, and reports FS0039 for a type
-/// only a later one declares. So where the higher version comes first the
-/// mask agrees; where the lower comes first, or where both are kept (equal
-/// versions, differing tokens), the env serves a type of the second DLL that
-/// the compiler cannot see. Those cells are pinned there as wrong (#1530).
-/// Fixing it is not reversing the mask: the order of the list the env is built
-/// from is not the compiler's (package DLLs, then framework DLLs, then
-/// project outputs).
-///
-/// The motivating case: a project that transitively references the legacy
-/// `System.Runtime` 4.x package restores its `ref/…/System.Runtime.dll` contract
-/// assembly into the compile closure *beside* the framework pack's
-/// `System.Runtime` 6.0.0.0 — same name, same PKT, lower version. Both *define*
-/// `System.String` (the 4.x one is a reference/contract assembly, not a pure
-/// forwarder), so the abbreviation-target chase for a bare `string` cannot pin a
-/// unique `System.Runtime` and declines; unifying to the framework's 6.0.0.0
-/// removes the ambiguity. That matches `fsc` only where the framework's DLL
-/// precedes the package's on `fsc`'s reference list, which no test here checks.
-///
-/// borzoi assembles its closure straight from restore output (`package_dlls`) ∪
-/// the framework pack ∪ project-reference outputs, without MSBuild's conflict
-/// pass, so it must apply the unification here. Otherwise it hands
-/// [`AssemblyEnv`] two DLLs of one simple name, which the referenced-CCU
-/// uniqueness rule ([`AssemblyEnv::resolve_abbreviation_target`]) can only
-/// *decline*: every abbreviation-target chase that hops through the shared name
-/// dies — a bare `string` never reaches `System.String`, so it surfaces as "No
-/// definition available".
-///
-/// Returns a keep-mask aligned to `identities`. An entry is dropped only when a
-/// **strictly higher** version shares its `(name, PKT)` key. Deliberately
-/// conservative at the edges:
-///
-/// - **equal versions are all kept** — a byte-identical duplicate-reference pair
-///   stays two distinct DLLs, so the provenance handling of issue #150 (which
-///   tells such siblings apart by load position, not identity) is untouched;
-/// - **an unreadable identity (`None`) is always kept** — with no key it cannot
-///   be unified against anything, and dropping it would be guessing;
-/// - **public-key token is part of the key** — two assemblies sharing a simple
-///   name but signed differently are genuinely distinct (a third-party assembly
-///   coincidentally named like a framework one), so neither supersedes the
-///   other.
-fn unified_reference_keep_mask(identities: &[Option<AssemblyIdentity>]) -> Vec<bool> {
-    let mut max_version: HashMap<(&str, Option<[u8; 8]>), Version> = HashMap::new();
-    for id in identities.iter().flatten() {
-        let key = (id.name.as_str(), id.public_key_token);
-        max_version
-            .entry(key)
-            .and_modify(|v| *v = (*v).max(id.version))
-            .or_insert(id.version);
-    }
-    identities
-        .iter()
-        .map(|id| match id {
-            None => true,
-            Some(id) => {
-                let key = (id.name.as_str(), id.public_key_token);
-                // The key was just inserted from this very entry, so the lookup
-                // always hits; `>=` keeps every entry tied at the group max.
-                id.version >= max_version[&key]
-            }
-        })
-        .collect()
-}
-
 /// What resolving an env's references read, with what choosing its dotnet
 /// root read, if choosing it read anything.
 fn with_root_reads(resolution: DatedReads, root: Option<DatedReads>) -> DatedReads {
@@ -4897,6 +5040,9 @@ fn with_root_reads(resolution: DatedReads, root: Option<DatedReads>) -> DatedRea
 /// input order. If the assembly reader fails or panics on one DLL, skip it and keep
 /// the others.
 ///
+/// `dlls` are the references as the F# compiler is given them, in that order. Of
+/// those with one simple name we keep the one it reads, usually the first.
+///
 /// Each type retains the path of its DLL so go-to-definition can find the matching
 /// debug information.
 pub fn build_env_from_dll_paths<'a>(
@@ -4907,21 +5053,85 @@ pub fn build_env_from_dll_paths<'a>(
     // Assembly IDs refer to positions in the ordered input. Restore that order after
     // parallel reads so a definition's assembly ID still selects the right DLL and
     // portable PDB.
-    let (env, kept, _, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
+    let (env, kept, _, _) = build_env_through(
+        References::CommandLine(dlls.collect()),
+        cache,
+        &PackageDirs::default(),
+        observer,
+    );
     (env, kept)
+}
+
+/// The references an env is built from, and so which of two DLLs of one simple
+/// name it holds ([`crate::reference_choice`]).
+enum References<'a> {
+    /// The DLLs the compiler is given, in that order.
+    CommandLine(Vec<&'a Path>),
+    /// The DLLs a project's references resolve to, from which its build makes
+    /// the compiler's list.
+    Resolved(&'a ReferenceList),
+}
+
+impl References<'_> {
+    /// The fate of each DLL, given each one's projection where it was read.
+    fn fates(&self, read: &[Option<&ReferencedAssemblyProjection>]) -> Vec<Fate> {
+        match self {
+            References::CommandLine(paths) => {
+                let named: Vec<(usize, (&Path, &str))> = paths
+                    .iter()
+                    .zip(read)
+                    .enumerate()
+                    .filter_map(|(i, (path, projection))| {
+                        let identity = (*projection)?.manifest_identity.as_ref()?;
+                        Some((i, (*path, identity.name.as_str())))
+                    })
+                    .collect();
+                let list: Vec<(&Path, &str)> = named.iter().map(|(_, dll)| *dll).collect();
+                let mut fates = vec![Fate::Read; paths.len()];
+                for ((i, _), fate) in named.iter().zip(compiler_reads(&list)) {
+                    fates[*i] = fate;
+                }
+                fates
+            }
+            References::Resolved(list) => {
+                let manifests: Vec<Option<Manifest>> = read
+                    .iter()
+                    .map(|projection| {
+                        let projection = (*projection)?;
+                        Some(Manifest {
+                            identity: projection.manifest_identity.clone()?,
+                            culture: projection.culture.clone(),
+                            file_version: projection.file_version,
+                        })
+                    })
+                    .collect();
+                let refs: Vec<(&Path, &ReferenceOrigin, Option<&Manifest>)> = list
+                    .paths
+                    .iter()
+                    .zip(&list.origins)
+                    .zip(&manifests)
+                    .map(|((path, origin), manifest)| (path.as_path(), origin, manifest.as_ref()))
+                    .collect();
+                build_reads(&refs)
+            }
+        }
+    }
 }
 
 /// [`build_env_from_dll_paths`], reading each DLL that lies in one of
 /// `packages`' versions through a handle on its directory where that is still
 /// the directory looked at; and which DLLs were read so.
-fn build_env_through<'a>(
-    dlls: impl Iterator<Item = &'a Path>,
+fn build_env_through(
+    references: References<'_>,
     cache: DllCache<'_>,
     packages: &PackageDirs,
     observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough, UnreadDlls) {
     let mut through = ReadThrough::default();
-    let paths: Vec<&Path> = dlls.collect();
+    let paths: Vec<&Path> = match &references {
+        References::CommandLine(paths) => paths.clone(),
+        References::Resolved(list) => list.paths.iter().map(PathBuf::as_path).collect(),
+    };
     let _span = tracing::info_span!("build_env_from_dll_paths", count = paths.len()).entered();
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -5037,12 +5247,11 @@ fn build_env_through<'a>(
     // is provably *not a managed assembly* costs none of that
     // ([`SkipCause::NotAManagedAssembly`]) and so does not count here.
     //
-    // Computed *before* the version-unification drop below: that drop is a
-    // deliberate exclusion of a DLL whose identity we *do* know, not a projection
-    // failure, so it must not read as an incomplete registry (which would make
-    // referenced-CCU uniqueness decline wholesale and defeat the very chase the
-    // drop enables).
-    let identity_unknown: Vec<(PathBuf, String)> = outcomes
+    // A DLL that the compiler passes over for another of its name is no such
+    // loss: we know what it is, and that nothing in it can be named. Two DLLs
+    // of one name are one, though, where we can't tell which of them the
+    // compiler reads, so neither is used and both are listed here.
+    let mut identity_unknown: Vec<(PathBuf, String)> = outcomes
         .iter()
         .zip(&paths)
         .filter_map(|(o, p)| match o {
@@ -5054,35 +5263,32 @@ fn build_env_through<'a>(
             Some(Ok(_) | Err(SkipCause::NotAManagedAssembly)) => None,
         })
         .collect();
-    let identities_incomplete = !identity_unknown.is_empty();
-    let mut indexed: Vec<(usize, PathBuf, ReferencedAssemblyProjection)> = outcomes
-        .into_iter()
-        .zip(&paths)
-        .enumerate()
-        .filter_map(|(i, (outcome, path))| Some((i, path.to_path_buf(), outcome?.ok()?)))
+    let read: Vec<Option<&ReferencedAssemblyProjection>> = outcomes
+        .iter()
+        .map(|outcome| outcome.as_ref().and_then(|outcome| outcome.as_ref().ok()))
         .collect();
-    // Keep the highest version of same-named, same-token assemblies, which
-    // FCS does not always do: [`unified_reference_keep_mask`] says where it
-    // disagrees (#1530).
-    {
-        let identities: Vec<Option<AssemblyIdentity>> = indexed
-            .iter()
-            .map(|(_, _, p)| p.manifest_identity.clone())
-            .collect();
-        let keep = unified_reference_keep_mask(&identities);
-        let mut kept = keep.iter();
-        indexed.retain(|(_, path, projection)| {
-            let keep = *kept.next().expect("mask aligned to indexed");
-            if !keep {
-                tracing::info!(
-                    dll = %path.display(),
-                    superseded = ?projection.manifest_identity,
-                    "dropping a lower-version duplicate assembly (unified to the highest version)"
-                );
-            }
-            keep
-        });
+    let fates = references.fates(&read);
+    let mut indexed: Vec<(usize, PathBuf, ReferencedAssemblyProjection)> = Vec::new();
+    for (i, ((outcome, path), fate)) in outcomes.into_iter().zip(&paths).zip(fates).enumerate() {
+        let Some(Ok(projection)) = outcome else {
+            continue;
+        };
+        match fate {
+            Fate::Read => indexed.push((i, path.to_path_buf(), projection)),
+            Fate::PassedOver => tracing::info!(
+                dll = %path.display(),
+                identity = ?projection.manifest_identity,
+                "leaving out a DLL: the compiler reads another of its name"
+            ),
+            Fate::Undecided => identity_unknown.push((
+                path.to_path_buf(),
+                "another reference has its name, and we can't tell which of them the compiler \
+                 reads"
+                    .to_string(),
+            )),
+        }
     }
+    let identities_incomplete = !identity_unknown.is_empty();
     // The OV-6 gate's extension surface is **globally** unknowable when a DLL's
     // AutoOpen list could not be read (an unknown auto-open could bring an
     // extension into any namespace) OR a DLL's contents are unknown entirely:
@@ -5100,14 +5306,14 @@ fn build_env_through<'a>(
         .flat_map(|(_, _, p)| p.unreadable_attribute_namespaces.iter().cloned())
         .collect();
     // The set the env is actually built from — the caller's list minus the
-    // unified-away duplicates. A caller that hands these references on (the
+    // DLLs that the compiler passes over for another of their name. A caller that hands these references on (the
     // differential harnesses hand them to FCS) must pass *this* list. The
     // measured reason: a legacy `system.runtime/4.3.1` contract assembly
     // beside the framework pack's 8.0 — with both in FCS's `-r:` set,
     // type-checking `WoofWare.PawPrint`'s main library never terminates
     // (100%+ CPU, RSS past 21 GB in five minutes). A harness that passes this
-    // list cannot see a wrong drop, since the other side never reads the
-    // dropped assembly; `same_name_unification_diff` grades the drop against
+    // list cannot see a wrong choice, since the other side never reads the
+    // DLL left out; `same_name_unification_diff` grades the choice against
     // FCS given the raw list.
     let kept: Vec<PathBuf> = indexed.iter().map(|(_, path, _)| path.clone()).collect();
     let assemblies = indexed
@@ -5319,7 +5525,19 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
             SkipCause::UnknownIdentity("the assembly reader panicked parsing it".to_string())
         })?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity),
+        Ok(view) => {
+            let mut projection =
+                enumerate_view_catching(path, &view).map_err(SkipCause::UnknownIdentity)?;
+            projection.culture =
+                catch_reader_panic(path, "culture", || view.culture().map(str::to_owned)).flatten();
+            projection.file_version =
+                match catch_reader_panic(path, "file_version", || view.file_version()) {
+                    Some(Ok(Some(text))) => FileVersion::parse(&text),
+                    Some(Ok(None)) => FileVersion::Absent,
+                    Some(Err(_)) | None => FileVersion::Unclear,
+                };
+            Ok(projection)
+        }
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {
@@ -5466,6 +5684,8 @@ fn enumerate_view_catching<V: EcmaView>(
                 doc_id_dialect,
                 has_assembly_references,
                 qualified_names,
+                culture: None,
+                file_version: FileVersion::Unclear,
             })
         }
         Err(err) => Err(format!("its types could not be enumerated: {err}")),
@@ -5777,22 +5997,6 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
-    fn ident_vp(name: &str, major: u16, pkt: Option<[u8; 8]>) -> AssemblyIdentity {
-        AssemblyIdentity {
-            name: name.to_string(),
-            version: Version {
-                major,
-                minor: 0,
-                build: 0,
-                revision: 0,
-            },
-            public_key_token: pkt,
-        }
-    }
-
-    const PKT_A: Option<[u8; 8]> = Some([176, 63, 95, 127, 17, 213, 10, 58]);
-    const PKT_B: Option<[u8; 8]> = Some([204, 123, 19, 255, 205, 45, 221, 81]);
-
     /// The set [`build_env_from_dll_paths`] hands back is the one the env was
     /// built from, not the one it was given: a DLL it could not project is not
     /// in it.
@@ -5819,126 +6023,6 @@ mod tests {
             kept.is_empty(),
             "neither DLL projects, so neither is in the set the env was built from: {kept:?}"
         );
-    }
-
-    #[test]
-    fn unified_reference_mask_drops_lower_version_of_same_name_and_pkt() {
-        // The motivating case: `System.Runtime` 4.1.0.0 (a package facade) beside
-        // `System.Runtime` 6.0.0.0 (the framework pack), same PKT. The lower one
-        // is superseded — without this drop the referenced-CCU chase declines.
-        let ids = [
-            Some(ident_vp("System.Runtime", 4, PKT_A)),
-            Some(ident_vp("FSharp.Core", 6, PKT_A)),
-            Some(ident_vp("System.Runtime", 6, PKT_A)),
-        ];
-        assert_eq!(
-            unified_reference_keep_mask(&ids),
-            vec![false, true, true],
-            "the lower-version System.Runtime is dropped; the winner and unrelated DLLs stay",
-        );
-    }
-
-    #[test]
-    fn unified_reference_mask_keeps_equal_version_duplicates() {
-        // Byte-identical duplicate references (issue #150) share name, PKT AND
-        // version — no strictly-higher sibling, so both survive and sema's
-        // provenance handling tells them apart as before.
-        let ids = [
-            Some(ident_vp("Dup", 1, PKT_A)),
-            Some(ident_vp("Dup", 1, PKT_A)),
-        ];
-        assert_eq!(unified_reference_keep_mask(&ids), vec![true, true]);
-    }
-
-    #[test]
-    fn unified_reference_mask_keeps_distinct_public_key_tokens() {
-        // Same simple name, different signing key: genuinely distinct assemblies
-        // (e.g. a third-party DLL coincidentally named like a framework one), so
-        // neither supersedes the other regardless of version.
-        let ids = [
-            Some(ident_vp("Shared", 1, PKT_A)),
-            Some(ident_vp("Shared", 9, PKT_B)),
-        ];
-        assert_eq!(unified_reference_keep_mask(&ids), vec![true, true]);
-    }
-
-    #[test]
-    fn unified_reference_mask_keeps_unreadable_identities() {
-        // A DLL whose identity could not be read has no key to unify on; keep it
-        // (dropping would be guessing) — and it never supersedes a real one.
-        let ids = [None, Some(ident_vp("Lib", 1, PKT_A)), None];
-        assert_eq!(unified_reference_keep_mask(&ids), vec![true, true, true]);
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn unified_reference_mask_is_sound(
-            // Small alphabets so collisions are frequent.
-            entries in proptest::collection::vec(
-                (
-                    proptest::option::of(proptest::sample::select(vec!["A", "B", "C"])),
-                    0u16..4,
-                    proptest::sample::select(vec![PKT_A, PKT_B, None]),
-                ),
-                0..12,
-            ),
-        ) {
-            let ids: Vec<Option<AssemblyIdentity>> = entries
-                .iter()
-                .map(|(name, major, pkt)| {
-                    name.map(|n| ident_vp(n, *major, *pkt))
-                })
-                .collect();
-            let mask = unified_reference_keep_mask(&ids);
-            proptest::prop_assert_eq!(mask.len(), ids.len());
-
-            // The per-key max version, computed independently of the function.
-            use std::collections::HashMap;
-            let mut group_max: HashMap<(&str, Option<[u8; 8]>), Version> = HashMap::new();
-            for id in ids.iter().flatten() {
-                let key = (id.name.as_str(), id.public_key_token);
-                let e = group_max.entry(key).or_insert(id.version);
-                if id.version > *e { *e = id.version; }
-            }
-
-            for (id, &kept) in ids.iter().zip(&mask) {
-                match id {
-                    // Property 1: an unreadable identity is always kept.
-                    None => proptest::prop_assert!(kept, "None identity must be kept"),
-                    Some(id) => {
-                        let key = (id.name.as_str(), id.public_key_token);
-                        let is_group_max = id.version == group_max[&key];
-                        // Property 2: kept iff at the group max — nothing below the
-                        // max survives, everything at it does.
-                        proptest::prop_assert_eq!(
-                            kept, is_group_max,
-                            "entry kept iff its version is the group max"
-                        );
-                    }
-                }
-            }
-
-            // Property 3: every group keeps at least one entry (never erase a name).
-            for key in group_max.keys() {
-                let kept_in_group = ids.iter().zip(&mask).any(|(id, &kept)| {
-                    kept && id.as_ref().is_some_and(|id|
-                        (id.name.as_str(), id.public_key_token) == *key)
-                });
-                proptest::prop_assert!(kept_in_group, "each (name, PKT) group keeps its max");
-            }
-
-            // Property 4: idempotent — re-running on the survivors keeps them all.
-            let survivors: Vec<Option<AssemblyIdentity>> = ids
-                .iter()
-                .zip(&mask)
-                .filter(|&(_, &k)| k)
-                .map(|(id, _)| id.clone())
-                .collect();
-            proptest::prop_assert!(
-                unified_reference_keep_mask(&survivors).iter().all(|&k| k),
-                "the survivor set is a fixed point"
-            );
-        }
     }
 
     /// A minimal SDK-less fsproj that compiles the given files in source
@@ -7605,6 +7689,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                direct: false,
             }]
         );
         assert_eq!(targets.csharp, vec![PathBuf::from("/p/CsLib/CsLib.csproj")]);
@@ -7638,6 +7723,7 @@ mod tests {
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
                 compiled: None,
+                direct: false,
             }]
         );
         assert!(targets.csharp.is_empty());
@@ -8047,6 +8133,7 @@ mod tests {
             tfm,
             output_name,
             compiled: None,
+            direct: false,
         }
     }
 
@@ -8188,6 +8275,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
             compiled: None,
+            direct: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8219,6 +8307,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            direct: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &BTreeMap::new());
         assert!(dlls.is_empty(), "{dlls:?}");
@@ -8251,6 +8340,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
             compiled: None,
+            direct: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8279,6 +8369,7 @@ mod tests {
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
             compiled: None,
+            direct: false,
         }];
         let dlls = fsharp_ref_paths(&refs, &names);
         assert_eq!(dlls.len(), 1, "{dlls:?}");
@@ -8333,7 +8424,7 @@ mod tests {
             &Unobserved::Harness.msbuild_observer(),
         );
         let set = ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges,
             retryable: false,
             unrecorded: Vec::new(),
@@ -8352,7 +8443,7 @@ mod tests {
         let stable = tmp.path().join("Stable").join("Stable.fsproj");
         write(&stable, "<Project />");
         let set = ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges: fsharp_project_ref_edges(
                 &[ref_target(stable, NodeTfm::Unresolved)],
                 &BTreeMap::new(),
@@ -8497,6 +8588,7 @@ mod tests {
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
                 compiled: None,
+                direct: false,
             },
             ref_target(stray, NodeTfm::Known("net10.0".into())),
         ];
@@ -8527,13 +8619,12 @@ mod tests {
     #[test]
     fn an_envs_workers_judge_its_stamps_by_the_building_threads_window() {
         let tmp = TempDir::new().unwrap();
-        let bytes = super::commit_marker_tests::system_runtime();
-        let dlls: Vec<PathBuf> = ["A", "B"]
+        let template = package_swap_tests::template();
+        let dlls: Vec<PathBuf> = ["AAAA", "BBBB"]
             .iter()
-            .map(|name| {
-                let dll = tmp.path().join(name).join("System.Runtime.dll");
-                fs::create_dir_all(dll.parent().unwrap()).unwrap();
-                fs::write(&dll, &bytes).unwrap();
+            .map(|tag| {
+                let dll = tmp.path().join(tag).join(format!("{tag}.dll"));
+                package_swap_tests::write(&dll, &package_swap_tests::assembly(&template, tag));
                 dll
             })
             .collect();
@@ -8663,7 +8754,7 @@ mod tests {
             ]
         );
         let set = ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges,
             retryable: false,
             unrecorded: Vec::new(),
@@ -8747,6 +8838,7 @@ mod tests {
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
                     compiled: None,
+                    direct: false,
                 }],
                 &BTreeMap::new()
             ),
@@ -8810,7 +8902,7 @@ mod tests {
             })
             .collect();
         let set = ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges,
             retryable: false,
             unrecorded: Vec::new(),
@@ -8847,7 +8939,7 @@ mod tests {
             outcome,
         };
         let set = |edges| ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges,
             retryable: false,
             unrecorded: Vec::new(),
@@ -8911,7 +9003,7 @@ mod tests {
             (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
         ] {
             let inputs = EnvInputs::Resolved {
-                dlls: Vec::new(),
+                dlls: ReferenceList::default(),
                 incomplete,
                 not_built,
             };
@@ -9019,7 +9111,7 @@ mod tests {
     fn a_declined_resolution_is_incomplete_for_its_cause() {
         let observer = Unobserved::Harness.dated_observer();
         let reached_nothing = EnvInputs::of(&ReferenceSet {
-            dlls: Vec::new(),
+            dlls: ReferenceList::default(),
             edges: Vec::new(),
             retryable: false,
             unrecorded: Vec::new(),
@@ -9291,7 +9383,7 @@ mod tests {
             &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
-            declined.dlls.is_empty(),
+            declined.dlls.paths().is_empty(),
             "precondition: the restore declines"
         );
         assert_eq!(declined.unrecorded, vec![UNRECORDED_RESTORE]);
@@ -10700,7 +10792,9 @@ mod tests {
             &step("library rebuilt", &mut ws, &mut sema),
             "a rebuilt output",
         );
-        std::fs::write(&corrupt_dll, &library_bytes).unwrap();
+        // Not the library's bytes: two outputs of one identity would be a clash.
+        let mended = package_swap_tests::assembly(&package_swap_tests::template(), "Mend");
+        std::fs::write(&corrupt_dll, mended).unwrap();
         rebuilt(
             &step("corrupt mended", &mut ws, &mut sema),
             "a mended output",
@@ -10781,7 +10875,7 @@ mod tests {
         match kind {
             "dll" => {
                 let refs = ReferenceSet {
-                    dlls: vec![PathBuf::from(path)],
+                    dlls: vec![PathBuf::from(path)].into(),
                     edges: Vec::new(),
                     retryable: false,
                     unrecorded: Vec::new(),
@@ -10806,7 +10900,7 @@ mod tests {
             }
             "project" => {
                 let refs = ReferenceSet {
-                    dlls: Vec::new(),
+                    dlls: ReferenceList::default(),
                     edges: vec![ReferenceEdge {
                         project: PathBuf::from(path),
                         outcome: ReferenceOutcome::Unread {
