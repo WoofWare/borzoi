@@ -39,10 +39,15 @@ pub fn diagnostic_result_id(
     // parse's diagnostics are published at all (#1176), so a verdict that
     // moves with the set unchanged must not read as an unchanged result.
     // `symbols`, hashed above, already covers the `defined` names in
-    // `AllButAdded`.
+    // `AllButAdded`, and its `absent` names are hashed only where there are
+    // some, as the symbols a build is served under have none.
     let decided = match &file_symbols.decided {
         crate::workspace::DecidedSymbols::Every => (None, None),
-        crate::workspace::DecidedSymbols::AllButAdded { added, defined: _ } => (Some(added), None),
+        crate::workspace::DecidedSymbols::AllButAdded {
+            added,
+            defined: _,
+            absent,
+        } => (Some(added), (!absent.is_empty()).then(|| sorted(absent))),
         crate::workspace::DecidedSymbols::Only(names) => (None, Some(sorted(names))),
     };
     let hash_with = |salt: u8| {
@@ -386,6 +391,7 @@ mod tests {
                     &borzoi_msbuild::PropertyRead::Value(platform.to_string()),
                 ),
                 defined: syms(&["COMPILED", "FOO"]).symbols,
+                absent: HashSet::new(),
             },
             ..syms(&["COMPILED", "FOO"])
         };
