@@ -5,6 +5,7 @@ This branch is a study. **Don't merge it**: it holds a patched comparison runner
 - `projects.tsv`: the 25 projects, each at its pin, with what it needs to be compared.
 - `compare.sh`: `setup` clones and builds them, `run` compares names with F# (about 20 s a project), `table` prints the figures. Its header has the commands.
 - `table.py`: gives each unanswered name one cause, and says why a value's type isn't known.
+- `worlds.py`: summarises the output of #1254's prototype, one folder per project with its `out.jsonl` and `cost.txt`.
 - `small/`: the small programs that show each wrong answer, each rejected file and the main causes.
 
 To see what a fix wins: put this branch's commit on top of the fix, build, then `run` and `table`, and compare with the report's figures. Two runs of one build give the same figures.
