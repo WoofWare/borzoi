@@ -839,3 +839,36 @@ proptest! {
         }
     }
 }
+
+/// A directive with a number F# rejects among its arguments (#2152), such as
+/// `#foo 1I`, is a syntax error, so inference publishes no type after it, and
+/// F# publishes none either. With an `int32` argument (`#foo 1`), which F#
+/// accepts, `y` gets its type as usual.
+#[test]
+fn no_types_after_a_directive_with_a_number_fsharp_rejects() {
+    for arg in ["1I", "1L", "1uy", "1.0", "1m", "0x1L"] {
+        let source = format!("module M\n#foo {arg}\nlet y = 1\n");
+        let parsed = parse(&source);
+        assert!(
+            !parsed.errors.is_empty(),
+            "{source:?}: we should report an error"
+        );
+        let recovery = SyntaxRecovery::of(&parsed);
+        let file = ImplFile::cast(parsed.root).expect("impl file");
+        let inferred = infer(&file, &recovery);
+        assert!(
+            inferred.types().is_empty(),
+            "{source:?}: we publish types {:?}",
+            inferred.types()
+        );
+        let path = fixture_file("infer_lit", &source);
+        let fcs = parse_fcs_types(&invoke_fcs_dump("types", &path), &source);
+        assert!(fcs.is_empty(), "{source:?}: F# publishes types {fcs:?}");
+    }
+    let source = "module M\n#foo 1\nlet y = 1\n";
+    let inferred = infer_src(source);
+    assert!(
+        !inferred.types().is_empty(),
+        "{source:?}: `y` should get a type"
+    );
+}
