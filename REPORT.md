@@ -1,9 +1,10 @@
 # #2197, restarted: no answer for a renamed property or literal
 
-Branch `claude/renamed-members-get-no-answer-2197`, one commit on `ee4d067`: `c2b1b094b002ace2872d8dd9e65c182acf218989`.
+Branch `claude/renamed-members-get-no-answer-2197`, one commit on `ee4d067`: `d6318434fa5aa07934a0303b5f7dd2e17dee06dc`.
 
 This restarts `claude/renamed-members-2197` (parked as `claude/parked-renamed-members-2197`),
-which took five Codex rounds. This one has had one.
+which took five Codex rounds. This one has had one, and a
+second whose answer was malformed.
 
 ## What it claims
 
@@ -16,24 +17,29 @@ which took five Codex rounds. This one has had one.
 **The gap it leaves,** also in the commit message: in a reference assembly, a property that a
 signature file hides, **or lists without its `[<CompiledName>]`**, can still lend its type or
 `[<Obsolete>]` to a visible one of its compiled name. The second half is new, and `main` has it
-too. Please put it into the issue that you filed.
+too. Both halves are in #2510.
+
+## The findings of the second round
+
+1. **A lost answer.** A property that compiles to `get_W` made `open type` drop an unrelated
+   static `W`. `get_` now comes off a skipped name only if it may be a real accessor's, as on
+   `main`. The grid has the case, and 20 uses fail without the fix.
+2. **Which cells F# accepts.** Each cell says so now, and the test compares that with F#'s own
+   errors, both ways. A property that can be written is assigned to (3,284 cells), and one that
+   can only be written is never read.
+   - **F# rejects 918 of 23,835 cells, all declared:** 153 each of reads on an instance of a
+     type with a unit of measure, a record, a struct and a union, which have no base type, and
+     of static reads of `T<int>` and `T<1>`, where F# doesn't go on to an older type. They check
+     that a renamed name gets no answer there either.
+   - Before that, more cells were invalid than the setters: `R` in those same types, and any
+     assignment after an `open type` of an heir, which doesn't open inherited statics.
 
 ## The findings of round 1
 
-3. **The grid's qualifiers,** first, as you asked. Every part of a path is compared with F# now,
-   and a name where F# has none counts as wrong. That covers `N1.T1`, `T1<int>`, the types in
-   annotations, and what an `open` names. **No wrong qualifier turned up.** borzoi never answers
-   for `N1.T1.O` when two opened namespaces have a module `N1`, so I added uses by the whole
-   path (`New.N1.T1.O`), where it does.
-1. **Answers lost for nothing.** An attribute that gives a property its own name doesn't count,
-   and neither does an extension property. The grid has a property `V` compiled to `V`, and a `W`
-   whose name an extension property compiles to. Both must be answered.
-2. **Speed.** The environment builds the set of renamed names once. `may_have_renamed` asks it
-   first, so a name that nothing renames costs one lookup, and a base that can't be followed
-   costs no more. `a_renamed_name_is_found_without_reading_every_type` pins the types read at
-   the type and its base types, beside 1,000 others.
-
-Undoing each of these fails a test.
+- **Qualifiers:** every part of every path is compared with F#. No wrong one turned up.
+- **Answers lost for nothing:** an attribute that repeats a property's own name doesn't count,
+  and neither does an extension property.
+- **Speed:** the set of renamed names is built once. A test pins the types that a lookup reads.
 
 ## How
 
@@ -92,10 +98,11 @@ reference assembly:
 
 | | uses | wrong here, DLL and reference | wrong on `main` |
 |---|---|---|---|
-| properties | 21,358 | 0 and 0 | 4,024 and 4,112 of 17,898 |
+| properties | 23,835 | 0 and 0 | 5,113 and 5,261 |
 | literals | 990 | 0 and 0 | 134 and 134 |
 
-I measured `main` before I added the types in modules and what round 1 asked for.
+`main` is on the same grid. The kinds of use where borzoi never answers for `Q` or `R` are the
+same on both.
 
 Undoing each of the fifteen parts fails a test. That includes the detection as a whole, each of
 its conditions, the signature's names, the F# name of a literal, the path, base types known and
