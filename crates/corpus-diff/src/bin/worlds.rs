@@ -60,10 +60,15 @@ fn built_defines(project: &Path, options: &LoadOptions) -> Result<BTreeSet<Strin
     )
     .served_tfm_for_project(project);
     let environment = BuildEnvironment::inherited(std::env::vars());
+    // Run the compiler even where the project is already built, so that the
+    // build reports its arguments. (What it compiles doesn't change.)
+    let inputs = BuildInputs::new()
+        .global("NonExistentFile", "__NonExistentSubDir__/__NonExistentFile__")
+        .map_err(|e| format!("{e:?}"))?;
     let build = fsc_args(&FscArgsRequest {
         project,
         environment: &environment,
-        inputs: &BuildInputs::new(),
+        inputs: &inputs,
     })
     .map_err(|e| format!("the build gave no compiler arguments: {e:?}"))?;
     let ours: Vec<_> = build
