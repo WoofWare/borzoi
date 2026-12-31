@@ -52,15 +52,18 @@ pub enum Currency {
     Exprs,
     /// Each member a node of the typed tree calls.
     Calls,
+    /// The doc comment of each use and definition whose symbol has one.
+    Documentation,
 }
 
 impl Currency {
-    const ALL: [Currency; 5] = [
+    const ALL: [Currency; 6] = [
         Currency::Uses,
         Currency::Definitions,
         Currency::Binders,
         Currency::Exprs,
         Currency::Calls,
+        Currency::Documentation,
     ];
 
     /// The currency's name in a verdict.
@@ -71,6 +74,7 @@ impl Currency {
             Currency::Binders => "binders",
             Currency::Exprs => "exprs",
             Currency::Calls => "calls",
+            Currency::Documentation => "documentation",
         }
     }
 }
@@ -101,6 +105,7 @@ pub struct Clean {
     binders: Multiset<String>,
     exprs: Multiset<String>,
     calls: Multiset<String>,
+    documentation: Multiset<String>,
 }
 
 impl Clean {
@@ -111,6 +116,7 @@ impl Clean {
             Currency::Binders => &self.binders,
             Currency::Exprs => &self.exprs,
             Currency::Calls => &self.calls,
+            Currency::Documentation => &self.documentation,
         }
     }
 
@@ -155,6 +161,7 @@ pub(super) struct CleanRecord {
     binders: Vec<Value>,
     exprs: Vec<Value>,
     calls: Vec<Value>,
+    documentation: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +223,7 @@ pub fn check(text: &str, kind: SourceKind) -> Check {
             binders: records(record.binders),
             exprs: records(record.exprs),
             calls: records(record.calls),
+            documentation: records(record.documentation),
         }),
     }
 }
@@ -762,6 +770,148 @@ let f (x: int node node) = match x with ALPHA (ALPHA n) -> n | _ -> 0
         original: "let f x =\n    /// misplaced\n    x + 1\n",
         printing: Printing::Text("let f x =\n    x + 1\n"),
         verdict: "differ warnings(-FS3520)",
+    },
+    // F# shows each of these comments, and moving or changing one changes
+    // nothing else in its check. [`COMMENTED`] has comments that are dropped.
+    Pair {
+        name: "a documentation comment moved from a union's case to the next",
+        original: "\
+type U =
+    /// one
+    | A
+    | B
+",
+        printing: Printing::Text(
+            "\
+type U =
+    | A
+    /// one
+    | B
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "a word of a documentation comment changed",
+        original: "/// one\nlet x = 1\n",
+        printing: Printing::Text("/// two\nlet x = 1\n"),
+        verdict: "differ documentation",
+    },
+    // The definitions have the same two comments in both texts. Only the use
+    // of `x` in the last line tells which `x` has which.
+    Pair {
+        name: "the documentation comments of two values of one name exchanged",
+        original: "\
+let f () =
+    /// one
+    let x = 1
+    /// two
+    let x = 2
+    x
+",
+        printing: Printing::Text(
+            "\
+let f () =
+    /// two
+    let x = 1
+    /// one
+    let x = 2
+    x
+",
+        ),
+        verdict: "differ documentation",
+    },
+    // The comments stay where they are in these three, and the declarations
+    // under them are exchanged. Every other record is one that both texts have.
+    Pair {
+        name: "two slots exchanged under their documentation comments, by their parentheses",
+        original: "\
+type I =
+    /// one
+    abstract M: int * int -> int
+    /// two
+    abstract M: (int * int) -> int
+",
+        printing: Printing::Text(
+            "\
+type I =
+    /// one
+    abstract M: (int * int) -> int
+    /// two
+    abstract M: int * int -> int
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "a slot and its default exchanged under their documentation comments",
+        original: "\
+[<AbstractClass>]
+type C() =
+    /// one
+    abstract M: unit -> int
+    /// two
+    default _.M() = 1
+",
+        printing: Printing::Text(
+            "\
+[<AbstractClass>]
+type C() =
+    /// one
+    default _.M() = 1
+    /// two
+    abstract M: unit -> int
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "two values of one name exchanged under their documentation comments",
+        original: "\
+let f () =
+    /// one
+    let x = 1
+    /// two
+    let x = 'a'
+    ()
+",
+        printing: Printing::Text(
+            "\
+let f () =
+    /// one
+    let x = 'a'
+    /// two
+    let x = 1
+    ()
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "documentation comments as the printer writes them",
+        original: "\
+/// module
+module M =
+    /// record
+    type R =
+        {
+            /// field
+            /// <c>of two lines</c>
+            A: int
+        }
+        /// member
+        member r.B = r.A
+    /// union
+    type U =
+        /// case
+        | C of int
+    /// function
+    let f (r: R) = C r.B
+/// value
+let v = M.f { A = 1 }
+",
+        printing: Printing::Printer,
+        verdict: "same",
     },
     Pair {
         name: "a reserved identifier quoted",
@@ -1772,6 +1922,182 @@ fn a_script_is_checked_as_a_script() {
         compare(&file, &script).to_string(),
         "differ warnings(-FS0020)"
     );
+}
+
+/// What F#'s checker makes of a comment in a text of [`COMMENTED`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comment {
+    /// It documents a symbol.
+    Shown,
+    /// It documents no symbol that F# reports, and F# doesn't say so.
+    Ignored,
+    /// It documents no symbol, and F# warns of it (FS3520).
+    Misplaced,
+}
+
+/// Texts with a doc comment at `<doc>`, for each kind of node of F#'s syntax
+/// tree that can have one (those with a `PreXmlDoc`, in `SyntaxTree.fsi`).
+const COMMENTED: &[(Comment, &str)] = &[
+    // `SynModuleOrNamespace`.
+    (Comment::Shown, "<doc>\nmodule M\nlet x = 1\n"),
+    (
+        Comment::Misplaced,
+        "<doc>\nnamespace N\ntype T = { X: int }\n",
+    ),
+    // `SynComponentInfo`.
+    (Comment::Shown, "<doc>\nmodule M =\n  let x = 1\n"),
+    (Comment::Shown, "<doc>\ntype T = { X: int }\n"),
+    (Comment::Shown, "<doc>\ntype T = A | B\n"),
+    (Comment::Shown, "<doc>\ntype T = A = 1\n"),
+    (Comment::Shown, "<doc>\ntype T = int\n"),
+    (Comment::Shown, "<doc>\ntype T() = class end\n"),
+    (
+        Comment::Shown,
+        "<doc>\ntype T =\n  abstract M: int -> int\n",
+    ),
+    (Comment::Shown, "<doc>\ntype T = delegate of int -> int\n"),
+    (Comment::Shown, "<doc>\n[<Measure>]\ntype T\n"),
+    (
+        Comment::Shown,
+        "type T = { X: int }\n<doc>\nand U = { Y: int }\n",
+    ),
+    (
+        Comment::Ignored,
+        "type T = { X: int }\n<doc>\ntype T with\n  member t.A = 1\n",
+    ),
+    // `SynExceptionDefnRepr`.
+    (Comment::Shown, "<doc>\nexception E of int\n"),
+    // `SynField`.
+    (
+        Comment::Shown,
+        "type T =\n  {\n    <doc>\n    X: int\n  }\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  | A of\n    <doc>\n    x: int\n",
+    ),
+    (Comment::Shown, "type T =\n  | A of\n    <doc>\n    int\n"),
+    (
+        Comment::Shown,
+        "type T =\n  | A of\n    int *\n    <doc>\n    int\n",
+    ),
+    (Comment::Shown, "exception E of\n  <doc>\n  x: int\n"),
+    (Comment::Shown, "exception E of\n  <doc>\n  int\n"),
+    (
+        Comment::Shown,
+        "type T =\n  <doc>\n  val X: int\n  new() = { X = 1 }\n",
+    ),
+    // `SynUnionCase` and `SynEnumCase`.
+    (Comment::Shown, "type T =\n  <doc>\n  | A\n  | B\n"),
+    (Comment::Shown, "type T =\n  <doc>\n  | A = 1\n"),
+    // `SynValSig`.
+    (
+        Comment::Shown,
+        "type T =\n  <doc>\n  abstract M: int -> int\n",
+    ),
+    (
+        Comment::Shown,
+        "type T =\n  <doc>\n  abstract P: int with get, set\n",
+    ),
+    // `ImplicitCtor`.
+    (
+        Comment::Shown,
+        "type T\n  <doc>\n  (x: int) =\n  member _.X = x\n",
+    ),
+    // `AutoProperty`.
+    (Comment::Shown, "type T() =\n  <doc>\n  member val P = 1\n"),
+    // `SynBinding`, of a module.
+    (Comment::Shown, "<doc>\nlet x = 1\n"),
+    (Comment::Shown, "<doc>\nlet x, y = 1, 2\n"),
+    (
+        Comment::Shown,
+        "let rec f (x: int) : int = g x\n<doc>\nand g (x: int) : int = f x\n",
+    ),
+    (Comment::Shown, "<doc>\nlet (|A|) (x: int) = x\n"),
+    (
+        Comment::Shown,
+        "<doc>\n[<System.Runtime.InteropServices.DllImport \"a\">]\nextern int f(int x)\n",
+    ),
+    // `SynBinding`, of an expression.
+    (Comment::Shown, "let f () =\n  <doc>\n  let x = 1\n  ()\n"),
+    (
+        Comment::Shown,
+        "let f (d: System.IDisposable) =\n  <doc>\n  use x = d\n  ()\n",
+    ),
+    (
+        Comment::Shown,
+        "let f = async {\n  <doc>\n  let x = 1\n  return ()\n}\n",
+    ),
+    // `SynBinding`, of a type.
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  let x = 1\n  member _.X = x\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  static let x = 1\n  static member X = x\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  member _.M(x: int) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  static member M(x: int) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  member _.P with get () = 1 and set (x: int) = ()\n",
+    ),
+    (
+        Comment::Misplaced,
+        "type T() =\n  member _.P\n    <doc>\n    with get () = 1\n",
+    ),
+    (Comment::Shown, "type T(x: int) =\n  <doc>\n  new() = T 1\n"),
+    (
+        Comment::Shown,
+        "type T = { X: int }\ntype T with\n  <doc>\n  member _.M(x: int) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type System.Int32 with\n  <doc>\n  member _.M(x: int) = 1\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  <doc>\n  override _.ToString() = \"\"\n",
+    ),
+    (
+        Comment::Shown,
+        "type T() =\n  interface System.IDisposable with\n    <doc>\n    member _.Dispose() = ()\n",
+    ),
+    (
+        Comment::Ignored,
+        "let x =\n  { new System.IDisposable with\n      <doc>\n      member _.Dispose() = () }\n",
+    ),
+];
+
+/// Dropping a comment is a difference in `Documentation` exactly where the
+/// comment documents a symbol.
+#[test]
+fn a_dropped_comment_on_each_kind_of_declaration_is_noticed() {
+    let wrong = par_map(COMMENTED.len(), |i| {
+        let (comment, template) = COMMENTED[i];
+        // Both texts have the same lines, so that only the comment differs.
+        let text = template.replace("<doc>", "/// one");
+        let Check::Clean(original) = check(&text, SourceKind::File) else {
+            panic!("F# reports an error in:\n{text}")
+        };
+        let without = check(&template.replace("<doc>", ""), SourceKind::File);
+        let verdict = compare(&original, &without).to_string();
+        let wanted = match comment {
+            Comment::Shown => "differ documentation",
+            Comment::Ignored => "same",
+            Comment::Misplaced => "differ warnings(-FS3520)",
+        };
+        (verdict != wanted).then(|| format!("`{verdict}`, not `{wanted}`:\n{text}"))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The oracle refuses a file that holds a script's directive, and a refusal

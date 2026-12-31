@@ -43,7 +43,7 @@ use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, hold, printings_check};
 use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
 use super::names::operators;
-use super::{fcs_record_at, round_trips};
+use super::{doc_comments, fcs_record_at, round_trips};
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_parse_had_errors, par_map};
 
@@ -73,11 +73,16 @@ pub(super) fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
     ours
 }
 
-/// `text`'s tree, which FCS and our parser both give, and which round-trips.
+/// `text`'s tree, which FCS and our parser both give, and which round-trips. It has the text's doc
+/// comments, but for any that the tree has nowhere to put.
 pub(super) fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
     let lang = V::LANGUAGE;
     let tree = lower_file_strict::<V>(&reading(text, lang))
         .unwrap_or_else(|why| panic!("does not lower at {lang}: {why:?}\n{text}"));
+    let tree = match text.contains("///") {
+        true => doc_comments::read(&tree, &fcs_record_at(text, lang), None).file,
+        false => tree,
+    };
     round_trips(&tree).unwrap_or_else(|why| panic!("{why}\n--- of ---\n{text}"));
     tree
 }
