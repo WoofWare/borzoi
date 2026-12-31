@@ -43,6 +43,7 @@ use crate::server::State;
 use crate::workspace::Workspace;
 
 /// A go-to-definition response or a download needed before the server can reply.
+#[derive(Debug)]
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -54,7 +55,7 @@ pub enum DefinitionOutcome {
 
 /// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
 /// the reply. If downloads are unavailable, try [`url_location`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFetch {
     pub url: String,
     pub dest: PathBuf,
@@ -64,6 +65,7 @@ pub struct PendingFetch {
 
 /// A resolved referenced-assembly definition: an immediately-available location,
 /// or a cold remote source the shell must fetch.
+#[derive(Debug, PartialEq, Eq)]
 enum Located {
     Ready(Location),
     Deferred(PendingFetch),
@@ -112,6 +114,7 @@ pub fn handle_watched(
 }
 
 /// What a project's folds say of a cursor.
+#[derive(Debug, PartialEq, Eq)]
 enum ProjectDefinition {
     /// No project's folds serve the cursor's file: it is in no evaluated
     /// project, its project could not be resolved, or it is a signature item,
@@ -206,7 +209,7 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(ProjectDefinition::NotServed);
+        return definition_over_symbol_sets(state, &path, uri, byte, watch);
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
@@ -220,6 +223,82 @@ fn project_definition(
         // A `.fsi` Compile slot is inert in the folds, which is not a decline.
         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
         answer => ProjectDefinition::Served(answer),
+    })
+}
+
+/// What the symbol sets the project's build may use say of the cursor, where
+/// the project is refused only for names its build may add (#1254):
+///
+/// - [`ProjectDefinition::Served`] with the location where every set gives
+///   the same one;
+/// - [`ProjectDefinition::Served`] with `None` where one set declines, gives
+///   another location, or skips the code at the cursor, as a server told
+///   that set's symbols would decline, so no single-file answer is given;
+/// - [`ProjectDefinition::NotServed`] where the sets aren't tried, the file
+///   is a signature item, or a set can't be read (refused for another
+///   reason, or its references failed for a moment and the next request
+///   tries again), and nothing declined: the single-file analysis answers,
+///   as for any project that isn't served.
+fn definition_over_symbol_sets(
+    state: &mut State,
+    path: &Path,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+) -> Result<ProjectDefinition, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)? else {
+        return Ok(ProjectDefinition::NotServed);
+    };
+    if sets
+        .iter()
+        .any(|located| located.file().file.as_impl().is_none())
+    {
+        return Ok(ProjectDefinition::NotServed);
+    }
+    // Every set reads the code at the cursor, before any is folded.
+    if sets.iter().any(|located| !located.reads(byte)) {
+        return Ok(ProjectDefinition::Served(None));
+    }
+    let mut agreed: Option<Located> = None;
+    let mut unread = false;
+    for located in sets {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(resolution) =
+            semantic.file_resolution_watched(&located, workspace, docs, watch)?
+        else {
+            unread = true;
+            continue;
+        };
+        // References that could not be resolved this time (a restore that timed
+        // out) are tried again by the next request, not by the next set, which
+        // would resolve them again: the sets are left there.
+        if resolution.retryable() {
+            return Ok(ProjectDefinition::NotServed);
+        }
+        let Some(definition) = fold_definition(state, &located, &resolution, uri, byte, watch)?
+        else {
+            return Ok(ProjectDefinition::Served(None));
+        };
+        if agreed.as_ref().is_some_and(|agreed| *agreed != definition) {
+            return Ok(ProjectDefinition::Served(None));
+        }
+        agreed = Some(definition);
+    }
+    Ok(if unread {
+        ProjectDefinition::NotServed
+    } else {
+        ProjectDefinition::Served(agreed)
     })
 }
 
@@ -704,6 +783,206 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    /// A project of `files` (name and text) in a fresh directory, and a server
+    /// over it.
+    fn served(files: &[(&str, &str)]) -> (tempfile::TempDir, State, Vec<Uri>) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let compile: String = files
+            .iter()
+            .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+            .collect();
+        std::fs::write(
+            dir.join("P.fsproj"),
+            format!("<Project><ItemGroup>{compile}</ItemGroup></Project>"),
+        )
+        .unwrap();
+        let mut state = State::new();
+        state.workspace = crate::workspace::Workspace::default().with_ownership_ceiling(&dir);
+        let uris = files
+            .iter()
+            .map(|(name, text)| {
+                std::fs::write(dir.join(name), text).unwrap();
+                let uri = <Uri as crate::uri::UriExt>::from_file_path(dir.join(name)).unwrap();
+                state.docs.insert(uri.clone(), text.to_string());
+                uri
+            })
+            .collect();
+        (tmp, state, uris)
+    }
+
+    /// What the project's folds say in `files[file]`, `at` bytes into the
+    /// first `needle` there.
+    fn said_at(files: &[(&str, &str)], file: usize, needle: &str, at: usize) -> ProjectDefinition {
+        let (_tmp, mut state, uris) = served(files);
+        let byte = files[file].1.find(needle).expect("the needle") + at;
+        crate::inbox::never_superseded(project_definition(
+            &mut state,
+            &uris[file],
+            byte,
+            &Watch::unwatched(),
+        ))
+    }
+
+    /// The three results over the symbol sets: their common location; no
+    /// answer, with no single-file fallback, where one declines, differs or
+    /// skips the cursor's code; and the fallback where the sets aren't tried
+    /// or the file is a signature item. No whole program has shown the second
+    /// differ from the third: in a file that reads an undecided name the
+    /// single-file analysis declines, and in one that reads none it declines
+    /// every name after an `open` it can't resolve alone, which is how an
+    /// earlier file reaches a name the file declares before its use. So the
+    /// results are held here, where they are told apart.
+    #[test]
+    fn the_sets_answer_decline_or_leave_it_to_the_single_file() {
+        let user = ("B.fs", "module B\nlet b = A.a\n");
+        let served = |answer| matches!(answer, ProjectDefinition::Served(Some(_)));
+        // Every set finds the same `a`.
+        let agree = ("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n");
+        assert!(served(said_at(&[agree, user], 1, "A.a", 2)));
+        // The sets find different `a`s.
+        let differ = (
+            "A.fs",
+            "module A\n#if NET8_0\nlet a = 1\n#else\nlet a = 2\n#endif\n",
+        );
+        assert_eq!(
+            said_at(&[differ, user], 1, "A.a", 2),
+            ProjectDefinition::Served(None)
+        );
+        // One set has no `a`.
+        let one_has_none = (
+            "A.fs",
+            "module A\n#if NET8_0\nlet a = 1\n#endif\nlet z = 0\n",
+        );
+        assert_eq!(
+            said_at(&[one_has_none, user], 1, "A.a", 2),
+            ProjectDefinition::Served(None)
+        );
+        // The cursor is in code one set skips.
+        let skipped = (
+            "B.fs",
+            "module B\nlet b =\n    A.\n#if NET8_0\n        a\n#else\n        a\n#endif\n",
+        );
+        assert_eq!(
+            said_at(
+                &[("A.fs", "module A\nlet a = 1\n"), skipped],
+                1,
+                "        a",
+                8
+            ),
+            ProjectDefinition::Served(None)
+        );
+        // A signature file is left to the single-file analysis.
+        let signature = ("A.fsi", "module A\nval a : int\n");
+        assert_eq!(
+            said_at(&[signature, agree, user], 0, "val a", 4),
+            ProjectDefinition::NotServed
+        );
+    }
+
+    /// A file the sets' folds can't answer in, a signature file or one the
+    /// project doesn't compile, reads the project under no set; a file they
+    /// can answer in reads it under each.
+    #[test]
+    fn a_file_the_sets_cant_answer_in_folds_no_set() {
+        let files = [
+            ("A.fsi", "module A\nval a : int\n"),
+            ("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n"),
+            ("B.fs", "module B\nlet b = A.a\n"),
+        ];
+        let (tmp, mut state, uris) = served(&files);
+        let loose = tmp.path().join("Loose.fs");
+        std::fs::write(&loose, "module Loose\nlet c = 1\n").unwrap();
+        let loose = <Uri as crate::uri::UriExt>::from_file_path(
+            crate::observed::host_fs::canonicalize(&loose).unwrap(),
+        )
+        .unwrap();
+        state
+            .docs
+            .insert(loose.clone(), "module Loose\nlet c = 1\n".to_string());
+        for uri in [&uris[0], &loose] {
+            let said = crate::inbox::never_superseded(project_definition(
+                &mut state,
+                uri,
+                15,
+                &Watch::unwatched(),
+            ));
+            assert_eq!(said, ProjectDefinition::NotServed);
+            assert_eq!(state.semantic.parses_under_sets(), 0, "{uri:?}");
+        }
+        let said = crate::inbox::never_superseded(project_definition(
+            &mut state,
+            &uris[2],
+            19,
+            &Watch::unwatched(),
+        ));
+        assert!(
+            matches!(said, ProjectDefinition::Served(Some(_))),
+            "{said:?}"
+        );
+        assert_eq!(state.semantic.parses_under_sets(), 2);
+    }
+
+    /// Over symbol sets, a set whose references failed transiently gives no
+    /// answer, and nor does the request, which resolves them no more: the
+    /// next request resolves them again, once for every set, and answers.
+    #[test]
+    fn a_set_whose_references_failed_transiently_answers_on_the_next_request() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        std::fs::write(
+            dir.join("P.fsproj"),
+            "<Project><ItemGroup><Compile Include=\"A.fs\" /><Compile Include=\"B.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let mut state = State::new();
+        state.workspace = crate::workspace::Workspace::default().with_ownership_ceiling(&dir);
+        let texts = [
+            ("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n"),
+            ("B.fs", "module B\nlet b = A.a\n"),
+        ];
+        let mut uris = Vec::new();
+        for (name, text) in texts {
+            std::fs::write(dir.join(name), text).unwrap();
+            let uri = <Uri as crate::uri::UriExt>::from_file_path(dir.join(name)).unwrap();
+            state.docs.insert(uri.clone(), text.to_string());
+            uris.push(uri);
+        }
+        let ask = |state: &mut State| match handle(
+            state,
+            GotoDefinitionParams {
+                text_document_position_params: lsp_types::TextDocumentPositionParams {
+                    text_document: lsp_types::TextDocumentIdentifier {
+                        uri: uris[1].clone(),
+                    },
+                    position: lsp_types::Position::new(1, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+        ) {
+            DefinitionOutcome::Ready(answer) => answer,
+            DefinitionOutcome::Deferred(..) => panic!("a source to fetch"),
+        };
+        state.semantic.fail_next_resolutions(1);
+        assert_eq!(ask(&mut state), None, "a transient failure answers nothing");
+        assert_eq!(
+            state.semantic.env_resolutions(),
+            1,
+            "no other set resolves the references again"
+        );
+        let Some(GotoDefinitionResponse::Scalar(location)) = ask(&mut state) else {
+            panic!("the next request answers");
+        };
+        assert_eq!(
+            state.semantic.env_resolutions(),
+            2,
+            "one resolution, kept for both sets"
+        );
+        assert_eq!(location.uri, uris[0]);
+        assert_eq!(location.range.start, lsp_types::Position::new(3, 4));
+    }
 
     #[test]
     fn source_cache_dir_uses_the_persistent_root_by_default() {
