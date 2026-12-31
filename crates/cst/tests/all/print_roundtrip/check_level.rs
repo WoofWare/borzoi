@@ -52,15 +52,18 @@ pub enum Currency {
     Exprs,
     /// Each member a node of the typed tree calls.
     Calls,
+    /// The doc comment of the symbol of each use, for each use whose symbol has one.
+    Documentation,
 }
 
 impl Currency {
-    const ALL: [Currency; 5] = [
+    const ALL: [Currency; 6] = [
         Currency::Uses,
         Currency::Definitions,
         Currency::Binders,
         Currency::Exprs,
         Currency::Calls,
+        Currency::Documentation,
     ];
 
     /// The currency's name in a verdict.
@@ -71,6 +74,7 @@ impl Currency {
             Currency::Binders => "binders",
             Currency::Exprs => "exprs",
             Currency::Calls => "calls",
+            Currency::Documentation => "documentation",
         }
     }
 }
@@ -101,6 +105,7 @@ pub struct Clean {
     binders: Multiset<String>,
     exprs: Multiset<String>,
     calls: Multiset<String>,
+    documentation: Multiset<String>,
 }
 
 impl Clean {
@@ -111,6 +116,7 @@ impl Clean {
             Currency::Binders => &self.binders,
             Currency::Exprs => &self.exprs,
             Currency::Calls => &self.calls,
+            Currency::Documentation => &self.documentation,
         }
     }
 
@@ -155,6 +161,7 @@ pub(super) struct CleanRecord {
     binders: Vec<Value>,
     exprs: Vec<Value>,
     calls: Vec<Value>,
+    documentation: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +223,7 @@ pub fn check(text: &str, kind: SourceKind) -> Check {
             binders: records(record.binders),
             exprs: records(record.exprs),
             calls: records(record.calls),
+            documentation: records(record.documentation),
         }),
     }
 }
@@ -762,6 +770,122 @@ let f (x: int node node) = match x with ALPHA (ALPHA n) -> n | _ -> 0
         original: "let f x =\n    /// misplaced\n    x + 1\n",
         printing: Printing::Text("let f x =\n    x + 1\n"),
         verdict: "differ warnings(-FS3520)",
+    },
+    // F# shows each of these comments, and dropping, moving or changing one
+    // changes nothing else in its check.
+    Pair {
+        name: "a local value's documentation comment dropped",
+        original: "\
+let f () =
+    /// one
+    let x = 1
+    x
+",
+        printing: Printing::Text("let f () =\n    let x = 1\n    x\n"),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "a union case's field's documentation comment dropped",
+        original: "\
+type U =
+    | A of
+        /// one
+        x: int
+",
+        printing: Printing::Text("type U =\n    | A of x: int\n"),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "a documentation comment moved from a union's case to the next",
+        original: "\
+type U =
+    /// one
+    | A
+    | B
+",
+        printing: Printing::Text(
+            "\
+type U =
+    | A
+    /// one
+    | B
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "a word of a documentation comment changed",
+        original: "/// one\nlet x = 1\n",
+        printing: Printing::Text("/// two\nlet x = 1\n"),
+        verdict: "differ documentation",
+    },
+    // The definitions have the same two comments in both texts. Only the use
+    // of `x` in the last line tells which `x` has which.
+    Pair {
+        name: "the documentation comments of two values of one name exchanged",
+        original: "\
+let f () =
+    /// one
+    let x = 1
+    /// two
+    let x = 2
+    x
+",
+        printing: Printing::Text(
+            "\
+let f () =
+    /// two
+    let x = 1
+    /// one
+    let x = 2
+    x
+",
+        ),
+        verdict: "differ documentation",
+    },
+    // F# ignores a comment on a type extension.
+    Pair {
+        name: "a type extension's documentation comment dropped",
+        original: "\
+type T = { A: int }
+/// one
+type T with
+    member t.B = t.A
+",
+        printing: Printing::Text(
+            "\
+type T = { A: int }
+type T with
+    member t.B = t.A
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "documentation comments as the printer writes them",
+        original: "\
+/// module
+module M =
+    /// record
+    type R =
+        {
+            /// field
+            /// <c>of two lines</c>
+            A: int
+        }
+        /// member
+        member r.B = r.A
+    /// union
+    type U =
+        /// case
+        | C of int
+    /// function
+    let f (r: R) = C r.B
+/// value
+let v = M.f { A = 1 }
+",
+        printing: Printing::Printer,
+        verdict: "same",
     },
     Pair {
         name: "a reserved identifier quoted",

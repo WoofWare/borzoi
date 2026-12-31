@@ -9534,6 +9534,35 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
+/// The XML documentation FCS reports for a source-defined symbol, or `None` for
+/// a symbol kind that carries none (`FSharpParameter`, …).
+let private sourceSymbolXmlDoc (s: FSharpSymbol) : FSharpXmlDoc option =
+    match s with
+    | :? FSharpEntity as e -> Some e.XmlDoc
+    | :? FSharpUnionCase as c -> Some c.XmlDoc
+    | :? FSharpField as f -> Some f.XmlDoc
+    | :? FSharpGenericParameter as g -> Some g.XmlDoc
+    | :? FSharpMemberOrFunctionOrValue as m -> Some m.XmlDoc
+    | :? FSharpActivePatternCase as a -> Some a.XmlDoc
+    | _ -> None
+
+/// The `Documentation` record of `checkCurrencies` for `u`, if its symbol has a
+/// doc comment: the comment's lines as they are in the text, without the `///`.
+/// A symbol of a referenced assembly has none here, as FCS says only where its
+/// documentation would be.
+let private currencyDocumentation (u: FSharpSymbolUse) : objnull option =
+    match sourceSymbolXmlDoc u.Symbol with
+    | Some(FSharpXmlDoc.FromXmlText doc) when doc.UnprocessedLines.Length > 0 ->
+        let symbol = currencyUse u
+        Some(
+            box
+                {| SymbolKind = symbol.SymbolKind
+                   FullName = symbol.FullName
+                   IsFromDefinition = u.IsFromDefinition
+                   Lines = doc.UnprocessedLines |}
+        )
+    | _ -> None
+
 /// The type of each of `attributes`, in FCS's order, by its full name, which
 /// does not say its assembly. What an attribute is given is not held, as no
 /// constant's value is (#1609): two fields or parameters that exchange their
@@ -9748,7 +9777,7 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// What FCS's recovery makes of such a text is not the text's meaning, so no
 /// other currency is reported for it.
 ///
-/// A text with no error answers the six others, each a list in no order that
+/// A text with no error answers the seven others, each a list in no order that
 /// means anything, with nothing de-duplicated and nothing left out for where
 /// it sits or for who wrote it (the compiler's own names and nodes are in):
 ///
@@ -9779,6 +9808,9 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
 ///     called (its name, documentation signature and declaring type) and the
 ///     number of arguments it is given.
+///   * `Documentation`: each use of a symbol that has a doc comment, as the
+///     symbol's kind and full name, whether the use is a definition, and the
+///     lines of the comment (`currencyDocumentation`).
 ///
 /// Of type parameters the records hold only this, and two texts that differ
 /// in anything else of them answer alike (#1594):
@@ -9800,7 +9832,7 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// compiler-generated are reported with the position in their own name
 /// removed (`generatedNamePosition`), where that name stands as the symbol's
 /// own: a value's name in `Uses`, `Binders` and `Calls`, the end of its full
-/// name in `Uses`, its place in its documentation signature (`signatureOf`)
+/// name in `Uses` and `Documentation`, its place in its documentation signature (`signatureOf`)
 /// in `Calls` and `Definitions`, and a field's name in `Definitions`. Every
 /// other name is reported as it stands, the name of what encloses such a
 /// value included.
@@ -9861,7 +9893,8 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
                Definitions = tree.Definitions.ToArray()
                Binders = tree.Binders.ToArray()
                Exprs = tree.Exprs.ToArray()
-               Calls = tree.Calls.ToArray() |},
+               Calls = tree.Calls.ToArray()
+               Documentation = uses |> Array.choose currencyDocumentation |},
             options
         )
 
@@ -10993,18 +11026,6 @@ let private dumpTypesCensusBatch () =
 // Source XML-doc oracle (`xmldoc-batch`): the `///` documentation FCS attaches
 // to the symbol of every use in the checked sources, keyed by the use's range.
 // ============================================================================
-
-/// The XML documentation FCS reports for a source-defined symbol, or `None` for
-/// a symbol kind that carries none (`FSharpParameter`, …).
-let private sourceSymbolXmlDoc (s: FSharpSymbol) : FSharpXmlDoc option =
-    match s with
-    | :? FSharpEntity as e -> Some e.XmlDoc
-    | :? FSharpUnionCase as c -> Some c.XmlDoc
-    | :? FSharpField as f -> Some f.XmlDoc
-    | :? FSharpGenericParameter as g -> Some g.XmlDoc
-    | :? FSharpMemberOrFunctionOrValue as m -> Some m.XmlDoc
-    | :? FSharpActivePatternCase as a -> Some a.XmlDoc
-    | _ -> None
 
 /// One symbol use — a defining occurrence or any other — and the documentation
 /// FCS attaches to the symbol it binds: what a tooltip at that use shows.
