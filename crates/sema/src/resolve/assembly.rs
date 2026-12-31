@@ -1154,7 +1154,7 @@ impl<'a> Resolver<'a> {
     /// fallback reading is held it already outranks anything at or below the
     /// current tier — shadow risk included — so the verdict is not consulted
     /// again.
-    pub(super) fn resolve_assembly_path_tiered<R>(
+    pub(super) fn resolve_assembly_path_tiered<R: PartialEq>(
         &self,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
         as_written_vetoes_opens: bool,
@@ -1178,7 +1178,7 @@ impl<'a> Resolver<'a> {
     /// `prefixes` must keep the full priority sequence's order (it may skip
     /// contributors, as the manifest veto's skips the implicit opens), or the
     /// tier ordering the verdicts assume does not hold.
-    pub(super) fn resolve_assembly_path_over<'p, R>(
+    pub(super) fn resolve_assembly_path_over<'p, R: PartialEq>(
         &self,
         prefixes: impl Iterator<Item = (ContributorKind, PrefixRef<'p>)>,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
@@ -1208,7 +1208,39 @@ impl<'a> Resolver<'a> {
         // consulted once a fallback has been seen.
         let mut fallback: Option<(R, ContributorKind)> = None;
 
+        // What a withheld open would answer: the walk's own answer stands
+        // only if it is the same.
+        let mut held: Option<Option<R>> = None;
+        let mut partial_held = false;
+        let withheld_site = DeclineSite {
+            cause: DeclineCause::UnmodelledOpenRoot,
+            tier: ContributorKind::ExplicitOpen,
+        };
         for (tier, prefix) in prefixes {
+            if prefix.withheld {
+                // What the walk's own check says may hide at this prefix
+                // (a type FSharp.Core nests in a module the open names) is
+                // a withheld answer we can't compare with.
+                if !matches!(shadow_at(prefix), ShadowVeto::None) {
+                    held.get_or_insert(None);
+                }
+                match records(prefix.key()) {
+                    AssemblyPath::NoMatch => {}
+                    AssemblyPath::Resolved {
+                        payload,
+                        owns_path: true,
+                    } => {
+                        held.get_or_insert(Some(payload));
+                    }
+                    // As for any other open, a reading that names the whole
+                    // path wins over one that names only its start.
+                    AssemblyPath::Resolved { .. } => partial_held = true,
+                    _ => {
+                        held.get_or_insert(None);
+                    }
+                }
+                continue;
+            }
             let veto = if fallback.is_none() {
                 shadow_at(prefix)
             } else {
@@ -1233,6 +1265,9 @@ impl<'a> Resolver<'a> {
             match reading {
                 AssemblyPath::Resolved { payload, owns_path } => {
                     if owns_path {
+                        if held.is_some_and(|h| h.as_ref() != Some(&payload)) {
+                            return TieredResolution::ShadowDeferred(withheld_site);
+                        }
                         return TieredResolution::Resolved { payload, tier };
                     }
                     fallback.get_or_insert((payload, tier));
@@ -1257,9 +1292,16 @@ impl<'a> Resolver<'a> {
                 AssemblyPath::NoMatch => {}
             }
         }
-        match fallback {
-            Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
-            None => TieredResolution::NoMatch,
+        if partial_held {
+            return TieredResolution::ShadowDeferred(withheld_site);
+        }
+        match (fallback, held) {
+            (Some((payload, _)), Some(h)) if h.as_ref() != Some(&payload) => {
+                TieredResolution::ShadowDeferred(withheld_site)
+            }
+            (None, Some(_)) => TieredResolution::ShadowDeferred(withheld_site),
+            (Some((payload, tier)), _) => TieredResolution::Resolved { payload, tier },
+            (None, None) => TieredResolution::NoMatch,
         }
     }
 
@@ -1725,6 +1767,9 @@ impl<'a> Resolver<'a> {
             {
                 let mut full = prefix.path.to_vec();
                 full.extend_from_slice(path);
+                if prefix.withheld && self.opened_assembly_type(&full).is_some() {
+                    return None;
+                }
                 if self.open_type_target_shadowed(&full) {
                     return None; // an open routes it into project territory
                 }

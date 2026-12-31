@@ -643,6 +643,7 @@ impl<T> AssemblyPath<T> {
 /// entry back to its source token's range and applies it; the attribute
 /// resolution (EX-3 §2(d)) reads `leaf` — the type the whole path names — to
 /// key its verdict.
+#[derive(PartialEq)]
 pub(super) struct TypePathReading {
     /// `(segment index, resolution)` — records keyed by index into the source
     /// segment names (a namespace-qualifier or unresolvable-tail segment is

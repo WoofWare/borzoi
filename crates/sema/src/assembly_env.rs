@@ -843,6 +843,10 @@ fn presence(kind: ExtensionKind, channel: Channel) -> Presence {
 /// [`Self::mark_referenced_assemblies_incomplete`] before resolving names.
 #[derive(Debug, Default, Clone)]
 pub struct AssemblyEnv {
+    /// Whether `open FSharp.X` leaves alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, as before #2212: a test compares
+    /// the rule's answers with these.
+    fsharp_opens_unwithheld: bool,
     nodes: Vec<EntityNode>,
     /// `namespace` → handles of its top-level `[<AutoOpen>]` modules. F# opens
     /// these into unqualified scope whenever their enclosing namespace is open
@@ -2598,6 +2602,20 @@ impl AssemblyEnv {
             self.nodes[child.index()].owning_namespace = namespace.to_vec();
             self.propagate_owning_namespace(child, namespace);
         }
+    }
+
+    /// This env with `open FSharp.X` leaving alone what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change, for a test to compare with.
+    #[cfg(feature = "test-support")]
+    pub fn without_withheld_fsharp_opens(mut self) -> Self {
+        self.fsharp_opens_unwithheld = true;
+        self
+    }
+
+    /// Whether `open FSharp.X` declines what FSharp.Core's
+    /// `Microsoft.FSharp.X` would change.
+    pub(crate) fn withholds_fsharp_opens(&self) -> bool {
+        !self.fsharp_opens_unwithheld
     }
 
     /// The per-DLL provenance of the entity `handle` — which loaded assembly it

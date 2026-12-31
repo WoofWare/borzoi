@@ -51,6 +51,7 @@ mod fcs_dump_tolerance;
 mod fcs_dump_unresolved_sdk;
 mod fold_field_census;
 mod fsharp_member_diff;
+mod fsharp_root_open_grid;
 mod global_root_grid;
 mod il_type_definition;
 mod implicit_namespace_matrix;

@@ -50,7 +50,7 @@ src/Compiler/AbstractIL/ilmorph.fs	alone f6b136b2ea6a1260/6 dir a329b5c670554413
 src/Compiler/AbstractIL/ilnativeres.fs	alone 30195329520cc5d3/0 dir 3b71546eccbf8cc9/0
 src/Compiler/AbstractIL/ilprint.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 src/Compiler/AbstractIL/ilread.fs	alone f55da1d45db53785/152 dir d743b9a0f5322776/48
-src/Compiler/AbstractIL/ilreflect.fs	alone 242f189ff10b9c6e/79 dir 67009cdbcdb8fb05/13
+src/Compiler/AbstractIL/ilreflect.fs	alone d06d3bd31f01c711/78 dir 67009cdbcdb8fb05/13
 src/Compiler/AbstractIL/ilsign.fs	alone d5e3996c43b7d9c6/87 dir 284271835bff1004/87
 src/Compiler/AbstractIL/ilsupp.fs	alone 2b4f06a76f445b6c/27 dir c13898fde828d458/6
 src/Compiler/AbstractIL/ilwrite.fs	alone 71f4c6b900b431d0/208 dir ac5d677d9bb83ed3/63
@@ -77,7 +77,7 @@ src/Compiler/Checking/InfoReader.fs	alone ee99f2e72d64d8c5/6 dir 842c6c929669780
 src/Compiler/Checking/MethodCalls.fs	alone e6cf28b53a2c1f29/20 dir 36a2799043a82b71/14
 src/Compiler/Checking/MethodOverrides.fs	alone f54cc34b1b045965/13 dir c769486a7c44da54/7
 src/Compiler/Checking/NameResolution.fs	alone 209c25e179777173/196 dir 3f1a27642387e4a0/84
-src/Compiler/Checking/NicePrint.fs	alone 8bf18c0b9fd48567/26 dir 58e777a45626ee0a/4
+src/Compiler/Checking/NicePrint.fs	alone 0c7892705e5bce12/19 dir 58e777a45626ee0a/4
 src/Compiler/Checking/OverloadResolutionCache.fs	alone 52af47bcd4a910cd/5 dir 8e67ac5a9767d84c/2
 src/Compiler/Checking/OverloadResolutionRules.fs	alone 7cd6f3b51e07481f/50 dir 5e00e7fdd1f4477a/35
 src/Compiler/Checking/PatternMatchCompilation.fs	alone 4ce4f632996c6a1b/7 dir 99d1812e86c1643b/7
@@ -136,7 +136,7 @@ src/Compiler/Facilities/LanguageFeatures.fs	alone 92f38ec6e217e152/0 dir 8fec6a5
 src/Compiler/Facilities/ReferenceResolver.fs	alone 92f38ec6e217e152/0 dir 2f2e48354d0a5cc5/0
 src/Compiler/Facilities/RichText.fs	alone bdf9e5940a9a4481/26 dir 47658e3030c68a22/26
 src/Compiler/Facilities/SimulatedMSBuildReferenceResolver.fs	alone 0f8917b683020ace/0 dir 575f7f5c9b8e07d9/0
-src/Compiler/Facilities/TextLayoutRender.fs	alone 75f2bece4ebdab7e/2 dir e8b42039670049e0/2
+src/Compiler/Facilities/TextLayoutRender.fs	alone d643304079e770f5/2 dir 5660880897466a2d/2
 src/Compiler/Facilities/prim-lexing.fs	alone 562a4b15f6718145/7 dir 1260bf9ca62adab7/1
 src/Compiler/Facilities/prim-parsing.fs	alone f87fb74d71df577c/29 dir af5a826336bd1947/27
 src/Compiler/Interactive/ControlledExecution.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
@@ -160,7 +160,7 @@ src/Compiler/Service/BackgroundCompiler.fs	alone 989f8ea7c601121c/2 dir c5e2848c
 src/Compiler/Service/ExternalSymbol.fs	alone fbfdaeecf8789d0c/1 dir 333a178a27c530ec/1
 src/Compiler/Service/FSharpCheckerResults.fs	alone eb88a9030e0f8756/5 dir d802df40d6327eb5/1
 src/Compiler/Service/FSharpParseFileResults.fs	alone 276d3cfecebe3676/4 dir db5a21bb562ea74a/0
-src/Compiler/Service/FSharpProjectSnapshot.fs	alone 1c9ce9a597651a51/7 dir 2771303d9883f206/2
+src/Compiler/Service/FSharpProjectSnapshot.fs	alone 3b56fa9983cda78e/6 dir 2771303d9883f206/2
 src/Compiler/Service/FSharpSource.fs	alone 92f38ec6e217e152/0 dir f3bea04133dabe12/0
 src/Compiler/Service/FSharpWorkspace.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 src/Compiler/Service/FSharpWorkspaceQuery.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
@@ -190,7 +190,7 @@ src/Compiler/Service/TransparentCompiler.fs	alone 21d71f5cf358a50c/0 dir a4e54b8
 src/Compiler/Service/service.fs	alone a53ee39788f9d6b9/1 dir 636a9469364fefb2/0
 src/Compiler/Symbols/Exprs.fs	alone 57c2745ce61e4670/98 dir 8fcf7daa1fbd03ef/98
 src/Compiler/Symbols/FSharpDiagnostic.fs	alone 2cc2c74bc1347c85/0 dir c717c217f4e382cd/0
-src/Compiler/Symbols/SymbolHelpers.fs	alone 287ca6f1e8a1f907/5 dir 3a9ca2cd72aa53d9/5
+src/Compiler/Symbols/SymbolHelpers.fs	alone c39dd8ffdd54353e/0 dir 9319f48eb9f7a820/0
 src/Compiler/Symbols/SymbolPatterns.fs	alone b3e1fcb82cc8f60b/0 dir d345a0d65a8de4f4/0
 src/Compiler/Symbols/Symbols.fs	alone 92f38ec6e217e152/0 dir afcc84c0e2f7028d/0
 src/Compiler/Symbols/XmlDocInheritance.fs	alone 329a32a98219f69f/22 dir 65ddcfb97f0dc1ae/22
@@ -230,7 +230,7 @@ src/Compiler/TypedTree/WellKnownAttribs.fs	alone 4f297d9c799ff007/3 dir 0de1d936
 src/Compiler/TypedTree/tainted.fs	alone 768b85e8c0afb2d6/0 dir 3f3898e02499f313/0
 src/Compiler/Utilities/Activity.fs	alone 60de077eb0f96bd3/92 dir 10323f8d4bd308b7/92
 src/Compiler/Utilities/Caches.fs	alone 3eb53762e887bbec/4 dir 3865b05bd42bfd3d/4
-src/Compiler/Utilities/Cancellable.fs	alone 31903b62c50ae6e5/1 dir 77ea98ed23c49e85/1
+src/Compiler/Utilities/Cancellable.fs	alone c8e3291e911dbdca/1 dir 42581839bb3594a6/1
 src/Compiler/Utilities/DependencyGraph.fs	alone 198b302256f7d3be/0 dir 32c9255d18f241d8/0
 src/Compiler/Utilities/EditDistance.fs	alone 3dd5a202549a1720/25 dir 74b901cd16927fb7/25
 src/Compiler/Utilities/FileSystem.fs	alone 951b0d682af00ae8/40 dir f60dd8b2b7c588a3/3
@@ -242,7 +242,7 @@ src/Compiler/Utilities/NullHelpers.fs	alone 69d2f52c1d446cf1/1 dir d9cb05ba622cc
 src/Compiler/Utilities/PathMap.fs	alone bf945579c3b05175/5 dir 825f09155dc140e6/0
 src/Compiler/Utilities/QueueList.fs	alone 6e47a58aa1ef455d/1 dir 361973bdb3a31f75/1
 src/Compiler/Utilities/ReadOnlySpan.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-src/Compiler/Utilities/ResizeArray.fs	alone 27a3a2887de68e3b/7 dir 335af3a10ed9635a/7
+src/Compiler/Utilities/ResizeArray.fs	alone 0a2a21974c583264/7 dir 104c20f66b1298b2/7
 src/Compiler/Utilities/RidHelpers.fs	alone 6257b69227c7a96f/5 dir babd4152bc49d435/5
 src/Compiler/Utilities/TaggedCollections.fs	alone 13964e4d68f80a35/13 dir f7dc94b70f629fa5/7
 src/Compiler/Utilities/TypeHashing.fs	alone 2cb6646f087949ed/13 dir 20cf46cc422b16a7/13
@@ -2826,7 +2826,7 @@ tests/FSharp.Compiler.ComponentTests/Language/AttributeResolutionInRecursiveScop
 tests/FSharp.Compiler.ComponentTests/Language/BooleanReturningAndReturnTypeDirectedPartialActivePatternTests.fs	alone e481201063b69cb4/0 dir cf2dc1dadc649bd1/0
 tests/FSharp.Compiler.ComponentTests/Language/CE_PipelineRange19550.fs	alone d51b37f3b3f8ce25/0 dir 66c23e10efc28753/0
 tests/FSharp.Compiler.ComponentTests/Language/CastingTests.fs	alone ac99e490aa24a1c8/0 dir 1787a16aec419ddf/0
-tests/FSharp.Compiler.ComponentTests/Language/CodeQuotationTests.fs	alone 3349f25d1334523f/4 dir d7c7dff52a618b8b/4
+tests/FSharp.Compiler.ComponentTests/Language/CodeQuotationTests.fs	alone 92f38ec6e217e152/0 dir af9f13ad8d1a9c0f/0
 tests/FSharp.Compiler.ComponentTests/Language/CompilerDirectiveTests.fs	alone bdf8f1dcb2357e35/0 dir 6bc4a877bdb3ddf1/0
 tests/FSharp.Compiler.ComponentTests/Language/ComputationExpressionTests.fs	alone 4c382d9d4905faa9/7 dir cfe538e08d709f30/7
 tests/FSharp.Compiler.ComponentTests/Language/ConstraintIntersectionTests.fs	alone 1ea00fc30ecc8b4d/0 dir 4e0452068cb62ac7/0
@@ -3695,7 +3695,7 @@ tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Core/PrintfTests.fs	alo
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Core/ResultTests.fs	alone 92f38ec6e217e152/0 dir 2eb95db8e74cd441/0
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Linq/NullableOperators.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Linq/QueryTests.fs	alone f1443e0973a1c469/0 dir 936b501acf345ec0/0
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Quotations/FSharpQuotations.fs	alone 40bdb59f6fba6c26/2 dir 7a13901d1d611021/2
+tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Quotations/FSharpQuotations.fs	alone 9f05e55b82e587ba/2 dir 58863c564a85a8da/2
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Reflection/FSharpReflection.fs	alone 92f38ec6e217e152/0 dir ed317e12a546cd2a/0
 tests/FSharp.Core.UnitTests/FSharp.Core/NativeInterop.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Core.UnitTests/FSharp.Core/OperatorsModule1.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0

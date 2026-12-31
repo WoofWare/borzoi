@@ -257,6 +257,7 @@ impl OpenedPrefix {
 pub(super) struct InternedPrefix {
     pub(super) id: PathId,
     pub(super) path: Vec<String>,
+    pub(super) withheld: bool,
 }
 
 impl InternedPrefix {
@@ -265,6 +266,7 @@ impl InternedPrefix {
         InternedPrefix {
             id: names.intern_path(&path),
             path,
+            withheld: false,
         }
     }
 
@@ -272,6 +274,7 @@ impl InternedPrefix {
         PrefixRef {
             id: self.id,
             path: &self.path,
+            withheld: self.withheld,
         }
     }
 }
@@ -282,6 +285,7 @@ impl InternedPrefix {
 pub(super) struct PrefixRef<'a> {
     pub(super) id: PathId,
     pub(super) path: &'a [String],
+    pub(super) withheld: bool,
 }
 
 impl<'a> PrefixRef<'a> {
