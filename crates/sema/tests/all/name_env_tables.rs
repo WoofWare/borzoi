@@ -1,0 +1,516 @@
+//! The model of F#'s name environment ([`name_env`](crate::name_env)) held to
+//! F#'s own tables, entry by entry, for small programs.
+//!
+//! At each name that F# looks up in a program, every table of both sides has to
+//! have the same for each of the five names that the programs are about, newest
+//! first ([`compare`]). The five are in no library that the programs reference,
+//! which the tables show by themselves: an entry from a reference would be one
+//! that the model doesn't have.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use crate::common::name_tables::{Item, NameTables, Place};
+use crate::name_env::compare::{Compared, Project, compare, compare_tables, whole_text};
+use crate::name_env::declared::{Cause, Entity, Hides, Kind, Mark, Name, Value};
+use crate::name_env::environment::Environment;
+
+/// Programs, each of one or more files, that the model follows in full.
+const FOLLOWED: &[(&str, &[&str])] = &[
+    (
+        "a value whose pattern says that it's private",
+        &[
+            "module P\nlet X = 1\nmodule M =\n    let (private X) = 2\n    let private Y = 3\nopen M\nlet p () = id\n",
+        ],
+    ),
+    (
+        "types with the short names of F#'s attributes",
+        &[
+            "module P\ntype Literal = X | Y\ntype AutoOpen = class end\ntype Struct = class end\n[<Literal>]\nlet Z = 1\n[<AutoOpen>]\nmodule M =\n    let X = 1\n[<Struct>]\ntype N = { M: int }\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a recursive group, whose first is the newest",
+        &[
+            "module P\nlet rec (|X|Y|) (a: int) = if a = 1 then X else Y\nand (|Y|Z|) (a: int) = if a = 1 then Y else Z\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a literal of a recursive group",
+        &[
+            "module P\nlet rec [<Literal>] X = 1\nand (|X|Y|) (a: int) = if a = 1 then X else Y\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a struct with a case of its own",
+        &["module P\nlet X = 1\n[<Struct>]\ntype X = Y\nlet p () = id\n"],
+    ),
+    (
+        "the names of a struct tuple, a tuple and a function",
+        &[
+            "module P\ntype X = (struct (int * int))\ntype Y = int * int\ntype Z = int -> int\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a delegate and an empty struct",
+        &["module P\ntype X = delegate of int -> int\ntype Y = struct end\nlet p () = id\n"],
+    ),
+    (
+        "a record whose labels need its name",
+        &[
+            "module P\n[<RequireQualifiedAccess>]\ntype N = { X: int }\ntype M = { Y: int }\nlet p () = id\n",
+        ],
+    ),
+    (
+        "names in backticks",
+        &[
+            "module P\nlet ``X`` = 1\ntype ``Y``() = class end\nmodule ``Z`` =\n    let ``Y`` = 2\nopen ``Z``\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a private module at the head of a file",
+        &[
+            "module private N.X\nlet Y = 1\n",
+            "module N.Z\nopen X\nlet p () = id\n",
+            "module M\nopen N\nlet p () = id\n",
+        ],
+    ),
+    (
+        "an abbreviation of a type with arguments",
+        &[
+            "module P\ntype X = { Y: int }\ntype X<'a>() = class end\ntype N = X<int>\ntype M = X\nlet p () = id\n",
+        ],
+    ),
+    (
+        "an attribute's whole name",
+        &[
+            "module P\n[<LiteralAttribute>]\nlet X = 1\n[<StructAttribute>]\ntype Y = { Z: int }\nlet p () = id\n",
+        ],
+    ),
+    (
+        "the project's own attribute",
+        &[
+            "module P\ntype LiteralAttribute() =\n    inherit System.Attribute()\n[<Literal>]\nlet X = 1\nlet p () = id\n",
+        ],
+    ),
+    (
+        "what declares nothing",
+        &["module P\nlet X = 1\nlet _ = 2\nlet () = ()\nlet (Y) = 3\ndo ()\nlet p () = id\n"],
+    ),
+    (
+        "a path from the root",
+        &[
+            "module N.X\nlet Y = 1\n",
+            "module P\nmodule N =\n    let Z = 1\nopen global.N\nopen global.N.X\nlet p () = id\n",
+        ],
+    ),
+    (
+        "a partial active pattern",
+        &["module P\nlet (|X|_|) (a: int) = if a = 1 then Some X else None\nlet p () = id\n"],
+    ),
+    (
+        "a file's own namespace with the keyword's name",
+        &[
+            "namespace ``global``.X\nmodule Y =\n    let Z = 1\n",
+            "module P\nlet p () = id\n",
+        ],
+    ),
+];
+
+/// Programs in each of which a form that the model doesn't follow gives one of the
+/// names a newer meaning than the one that the model knows of; and every place
+/// where that is so, which a mark has to say: the line, the table and the name.
+const HIDDEN: &[(&str, &[&str], &[&str])] = &[
+    (
+        "the receiver of an object expression's member",
+        &[
+            "module P\nlet X = 2\nlet q =\n    { new System.IDisposable with\n        member X.Dispose() = id () }\n",
+        ],
+        &["F0:5 Unqualified X"],
+    ),
+    (
+        "the statics of an opened type",
+        &["module P\ntype T() =\n    static member X = 1\nlet X = 2\nopen type T\nlet p () = id\n"],
+        &["F0:6 Unqualified X"],
+    ),
+    (
+        "a module on a path, which is recursive",
+        &[
+            "module P\nmodule N =\n    module rec M =\n        let X = 1\nlet X = 2\nopen N.M\nlet p () = id\n",
+        ],
+        &["F0:7 Modules N", "F0:7 Unqualified X"],
+    ),
+    (
+        "a recursive module that opens itself",
+        &["module P\nlet X = 2\n[<AutoOpen>]\nmodule rec M =\n    let X = 1\nlet p () = id\n"],
+        &["F0:3 Unqualified X", "F0:6 Modules M", "F0:6 Unqualified X"],
+    ),
+    (
+        "what is inside a recursive module",
+        &["module P\nlet X = 2\nmodule rec M =\n    let X = 1\n    let p () = id\n"],
+        &["F0:5 Modules M", "F0:5 Unqualified X"],
+    ),
+    (
+        "a file that is a recursive module",
+        &[
+            "module rec N.M\nlet X = 1\n",
+            "module P\nlet X = 2\nopen N.M\nlet p () = id\n",
+        ],
+        &[
+            "F1:3 Modules N",
+            "F1:3 RootModules N",
+            "F1:4 Modules N",
+            "F1:4 RootModules N",
+            "F1:4 Unqualified X",
+        ],
+    ),
+    (
+        "a part of a file that is a recursive namespace",
+        &[
+            "namespace rec N\nmodule X =\n    let Y = 1\n",
+            "module P\nmodule X = begin end\nopen N\nlet p () = id\n",
+        ],
+        &[
+            "F1:3 Modules N",
+            "F1:3 RootModules N",
+            "F1:4 Modules N",
+            "F1:4 Modules X",
+            "F1:4 RootModules N",
+        ],
+    ),
+    (
+        "a pattern",
+        &["module P\nlet X = 2\nmodule M =\n    let (X, _) = 1, 2\nopen M\nlet p () = id\n"],
+        &["F0:6 Modules M", "F0:6 Unqualified X"],
+    ),
+    (
+        "a measure",
+        &[
+            "module P\ntype X = { Y: int }\nmodule M =\n    [<Measure>] type X\nopen M\nlet p () = id\n",
+        ],
+        &[
+            "F0:4 Labels Y",
+            "F0:4 Types X",
+            "F0:4 Types X by 0",
+            "F0:6 Types X",
+            "F0:6 Types X by 0",
+            "F0:6 Unqualified X",
+        ],
+    ),
+    (
+        "a type that opens itself",
+        &[
+            "module P\nlet X = 2\n[<AutoOpen>]\ntype T() =\n    static member X = 1\nlet p () = id\n",
+        ],
+        &["F0:3 Unqualified X", "F0:6 Unqualified X"],
+    ),
+    (
+        "a member's body, which has its parameters",
+        &["module P\nlet X = 2\ntype T() =\n    member _.M(X: int) = id X\n"],
+        &["F0:4 Unqualified X"],
+    ),
+    (
+        "an exception's members",
+        &["module P\nlet X = 2\nexception X of int with\n    member this.P = id 1\n"],
+        &[
+            "F0:4 Pattern X",
+            "F0:4 Types X",
+            "F0:4 Types X by 0",
+            "F0:4 Unqualified X",
+        ],
+    ),
+    (
+        "a measure that is another's",
+        &["module P\n[<Measure>] type N\n[<Measure>] type X = N\nlet p () = id\n"],
+        &[
+            "F0:2 Types N",
+            "F0:2 Types N by 0",
+            "F0:3 Types N",
+            "F0:3 Types N by 0",
+            "F0:3 Types X",
+            "F0:3 Types X by 0",
+            "F0:3 Unqualified N",
+            "F0:4 Types N",
+            "F0:4 Types N by 0",
+            "F0:4 Types X",
+            "F0:4 Types X by 0",
+            "F0:4 Unqualified N",
+        ],
+    ),
+    (
+        "an attribute of the project by its path",
+        &[
+            "module P\nmodule Q =\n    type AutoOpenAttribute() =\n        inherit System.Attribute()\nlet X = 2\n[<Q.AutoOpen>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+        ],
+        &["F0:6 Unqualified X", "F0:9 Modules M", "F0:9 Unqualified X"],
+    ),
+    (
+        "an attribute by another name",
+        &[
+            "module P\ntype AO = AutoOpenAttribute\nlet X = 2\n[<AO>]\nmodule M =\n    let X = 1\nlet p () = id\n",
+        ],
+        &["F0:4 Unqualified X", "F0:7 Modules M", "F0:7 Unqualified X"],
+    ),
+    (
+        "a literal by another name",
+        &["module P\ntype LI = LiteralAttribute\n[<LI>]\nlet X = 1\nlet p () = id\n"],
+        &["F0:5 Pattern X", "F0:5 Unqualified X"],
+    ),
+    (
+        "another name for something on a path",
+        &[
+            "module P\nlet X = 1\nmodule N =\n    type Y() = class end\ntype X = N.Y\nlet p () = id\n",
+        ],
+        &["F0:6 Unqualified X"],
+    ),
+    (
+        "an abbreviation of something unknown",
+        &["module P\nmodule X = begin end\nmodule rec N = begin end\nmodule X = N\n"],
+        &["F0:4 Modules N", "F0:4 Modules X"],
+    ),
+    (
+        "an exception with another name",
+        &["module P\nlet X = 2\nexception X = System.ArgumentException\nlet p () = id\n"],
+        &[
+            "F0:3 Unqualified X",
+            "F0:4 Pattern X",
+            "F0:4 Types X",
+            "F0:4 Types X by 0",
+            "F0:4 Unqualified X",
+        ],
+    ),
+    (
+        "an external function",
+        &[
+            "module P\nlet X = 2\nmodule M =\n    [<System.Runtime.InteropServices.DllImport(\"c\")>]\n    extern int X()\nopen M\nlet p () = id\n",
+        ],
+        &[
+            "F0:4 Unqualified X",
+            "F0:5 Unqualified X",
+            "F0:7 Modules M",
+            "F0:7 Unqualified X",
+        ],
+    ),
+    (
+        "a type that a recursive value's type names",
+        &["module P\ntype T = int\nlet rec X : T = id 1\n"],
+        &["F0:3 Unqualified X"],
+    ),
+    (
+        "a type parameter's constraint",
+        &["module P\ntype T() = class end\ntype X<'a when 'a :> T> = { Y: 'a }\n"],
+        &["F0:3 Types X", "F0:3 Types X by 1"],
+    ),
+    (
+        "a local value",
+        &["module P\nlet X = 2\nlet q () =\n    let X = 1\n    id X\n"],
+        &["F0:5 Unqualified X"],
+    ),
+    (
+        "a parameter",
+        &["module P\nlet X = 2\nlet q X = id X\n"],
+        &["F0:3 Unqualified X"],
+    ),
+    (
+        "a function's parameter",
+        &["module P\nlet X = 2\nlet q = fun X -> id X\n"],
+        &["F0:3 Unqualified X"],
+    ),
+    (
+        "a pattern's second name",
+        &["module P\nlet X = 2\nlet q (_ as X) = id X\n"],
+        &["F0:3 Unqualified X"],
+    ),
+    (
+        "a counter",
+        &["module P\nlet X = 2\nlet q () =\n    for X = 1 to 2 do\n        ignore X\n"],
+        &["F0:5 Unqualified X"],
+    ),
+    (
+        "an attribute that the group declares",
+        &[
+            "module P\ntype StructAttribute() =\n    inherit System.Attribute()\nand [<Struct>] X = { Y: int }\nlet p () = id\n",
+        ],
+        &[
+            "F0:3 Labels Y",
+            "F0:3 Types X",
+            "F0:3 Types X by 0",
+            "F0:4 Types X",
+            "F0:4 Types X by 0",
+            "F0:5 Labels Y",
+            "F0:5 Types X",
+            "F0:5 Types X by 0",
+        ],
+    ),
+    (
+        "a loop's name",
+        &[
+            "module P\nlet X = 2\nlet q () =\n    for X in [ 1 ] do\n        ignore X\n    for X = 1 to 2 do\n        ignore X\n",
+        ],
+        &["F0:5 Unqualified X", "F0:7 Unqualified X"],
+    ),
+    (
+        "a case's name for its value",
+        &[
+            "module P\nlet X = 2\nlet q a =\n    match a with\n    | Some X -> id X\n    | None -> 0\n",
+        ],
+        &[
+            "F0:4 Unqualified X",
+            "F0:5 Unqualified X",
+            "F0:6 Unqualified X",
+        ],
+    ),
+    (
+        "a custom operation",
+        &[
+            "module P\nlet X = 2\ntype B() =\n    member _.Yield(()) = 0\n    [<CustomOperation(\"X\")>]\n    member _.O(s: int, a: int) = s + a\nlet b = B()\nlet q = b { X (id 1) }\n",
+        ],
+        &[
+            "F0:4 Unqualified X",
+            "F0:5 Unqualified X",
+            "F0:6 Unqualified X",
+            "F0:8 Unqualified X",
+        ],
+    ),
+];
+
+fn compare_program(what: &str, files: &[&str]) -> Compared {
+    let files: Project = files
+        .iter()
+        .map(|text| ((*text).to_owned(), BTreeSet::new()))
+        .collect();
+    let outcome = compare("name_env_program", &files);
+    let outcome = outcome.unwrap_or_else(|| panic!("F# accepts {what}"));
+    if let Some(difference) = &outcome.difference {
+        panic!("{what}:\n{}\n{difference}", whole_text(&files));
+    }
+    outcome
+}
+
+/// All of the tables are F#'s for each of [`FOLLOWED`].
+#[test]
+fn each_form_that_is_followed_is_as_f_sharp_has_it() {
+    for (what, files) in FOLLOWED {
+        let outcome = compare_program(what, files);
+        assert_eq!(outcome.unknown_at_probes, 0, "{what}");
+        assert!(outcome.entries > 0 || files.len() > 1, "{what}");
+    }
+}
+
+/// Each of [`HIDDEN`] leaves marks that stand for the names, where F# has something
+/// else than the model knows of.
+#[test]
+fn a_mark_stands_for_each_form_that_is_not_followed() {
+    for (what, files, places) in HIDDEN {
+        let saved = compare_program(what, files).saved_by_marks;
+        let saved: Vec<&str> = saved.iter().map(String::as_str).collect();
+        assert_eq!(saved, *places, "{what}");
+    }
+}
+
+/// A comparison that says nothing of a difference would pass everything else here.
+/// Each of these has one table that isn't the model's.
+#[test]
+fn the_comparison_sees_each_table() {
+    let place = |start| Place::Project {
+        file: "F0.fs".into(),
+        start,
+    };
+    let entity = |name: &str, start, kind, arity| Entity {
+        arity,
+        ..Entity::new(&name.into(), place(start), kind)
+    };
+    let mut ours = Environment::new(["X", "Y", "Z", "N", "M"].map(Name::from));
+    ours.add_unknown(Mark {
+        cause: Cause::NotCopied,
+        hides: Hides::Anything,
+        name: Some("Z".into()),
+    });
+    let record = Entity {
+        labels: vec!["Y".into()],
+        ..entity("X", 1, Kind::Plain, 4)
+    };
+    ours.add_type(&Rc::new(record));
+    let root = entity("", 0, Kind::Namespace, 0);
+    let inside = [
+        entity("N", 3, Kind::Module, 0),
+        entity("M", 4, Kind::Plain, 3),
+    ];
+    root.contents
+        .borrow_mut()
+        .entities
+        .extend(inside.map(Rc::new));
+    ours.add_root(&root);
+    // A type of the name that the mark is for, which is newer than the mark.
+    ours.add_type(&Rc::new(entity("Z", 7, Kind::Plain, 0)));
+    for (name, start) in [("X", 5), ("Z", 6)] {
+        ours.add_value(&Rc::new(Value {
+            name: name.into(),
+            place: place(start),
+            access: Rc::from([]),
+            literal: true,
+            cases: Vec::new(),
+        }));
+    }
+
+    let list = |name: &str, start| BTreeMap::from([(name.to_owned(), vec![place(start)])]);
+    let items =
+        BTreeMap::from([("X", 5), ("Z", 6)].map(|(n, at)| (n.to_owned(), Item::Value(place(at)))));
+    let of_root = ("M".to_owned(), 3);
+    let same = NameTables {
+        unqualified: items.clone(),
+        pattern: items,
+        modules: list("N", 3),
+        root_modules: list("N", 3),
+        types: BTreeMap::from(
+            [("X", vec![1]), ("M", vec![4]), ("Z", vec![7, 8])]
+                .map(|(name, at)| (name.to_owned(), at.into_iter().map(place).collect())),
+        ),
+        root_types: list("M", 4),
+        types_by_arity: BTreeMap::from([
+            (("X".to_owned(), 4), place(1)),
+            (of_root.clone(), place(4)),
+            (("Z".to_owned(), 0), place(7)),
+        ]),
+        root_types_by_arity: BTreeMap::from([(of_root.clone(), place(4))]),
+        labels: list("Y", 1),
+        type_parameters: BTreeMap::new(),
+    };
+    let difference = |theirs: &NameTables| compare_tables(&ours, theirs).difference;
+    assert_eq!(difference(&same), None);
+
+    type Change = fn(&mut NameTables, Place);
+    let changes: [(&str, Change); 13] = [
+        ("Unqualified X", |t, _| drop(t.unqualified.remove("X"))),
+        ("Unqualified Y", |t, p| {
+            drop(t.unqualified.insert("Y".into(), Item::Value(p)))
+        }),
+        // The model has a mark for this one, but behind what it knows.
+        ("Unqualified Z", |t, p| {
+            drop(t.unqualified.insert("Z".into(), Item::Value(p)))
+        }),
+        ("Pattern X", |t, p| {
+            drop(t.pattern.insert("X".into(), Item::UnionCase(p)))
+        }),
+        ("Modules N", |t, p| t.modules.get_mut("N").unwrap().push(p)),
+        ("RootModules N", |t, _| drop(t.root_modules.remove("N"))),
+        ("Types X", |t, p| t.types.get_mut("X").unwrap().insert(0, p)),
+        // Older ones may be behind the mark, as 8 is, but not a newer one.
+        ("Types Z", |t, p| t.types.get_mut("Z").unwrap().insert(0, p)),
+        ("RootTypes M", |t, _| drop(t.root_types.remove("M"))),
+        ("Types X by 4", |t, _| {
+            drop(t.types_by_arity.remove(&("X".into(), 4)))
+        }),
+        ("Types X by 7", |t, p| {
+            drop(t.types_by_arity.insert(("X".into(), 7), p))
+        }),
+        ("RootTypes M by 3", |t, _| t.root_types_by_arity.clear()),
+        ("Labels Y", |t, _| t.labels.clear()),
+    ];
+    for (what, change) in changes {
+        let mut theirs = same.clone();
+        change(&mut theirs, place(99));
+        let found = difference(&theirs).unwrap_or_else(|| panic!("{what} differs"));
+        assert!(found.starts_with(&format!("{what}:")), "{what}: {found}");
+    }
+}
