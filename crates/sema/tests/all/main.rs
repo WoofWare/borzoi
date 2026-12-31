@@ -110,6 +110,7 @@ mod name_env;
 mod name_env_grid;
 mod name_env_libraries;
 mod name_env_lookup;
+mod name_env_programs;
 mod name_env_tables;
 mod name_tables_oracle;
 mod named_argument_trivia_diff;

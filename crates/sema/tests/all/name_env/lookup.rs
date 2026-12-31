@@ -16,6 +16,8 @@ use super::walk::GLOBAL;
 /// Where a path stands, with what is read there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
+    /// An expression, without type arguments after it: which type `X<int>` is isn't
+    /// what this says of `X`.
     Expression,
     Pattern,
     /// A type, with a number of type arguments.
@@ -555,9 +557,9 @@ impl Search<'_> {
     }
 
     /// `ResolveNestedTypeThroughAbbreviation`, 3864: a type that is another name for
-    /// a library's has the types in that.
+    /// a library's has the types in that, as the library's own has.
     fn type_in_library_type(&mut self, entity: &Rc<Entity>, on: &[Meaning]) {
-        if let Err(mark) = entity.abbreviated() {
+        if let Some(mark) = entity.may_have_types() {
             let on: Vec<Meaning> = on
                 .iter()
                 .cloned()
@@ -591,7 +593,7 @@ impl Search<'_> {
         }
         if !rest.is_empty() {
             for (on, entity) in self.types_in(module, name, &on).into_iter().flatten() {
-                if let Err(mark) = entity.abbreviated() {
+                if let Some(mark) = entity.may_have_types() {
                     let on = on.into_iter().chain([Meaning::On(entity)]).collect();
                     all.push(Err((on, mark)));
                 }
@@ -658,6 +660,17 @@ impl Entity {
         let contents = self.contents.borrow();
         let has = |e: &&Rc<Entity>| e.cases.borrow().iter().any(|c| *c.name == *name);
         contents.entities.iter().find(has).cloned()
+    }
+
+    /// Why it may have types in it, if it's a type that may.
+    fn may_have_types(self: &Rc<Self>) -> Option<Mark> {
+        let of = match self.abbreviated() {
+            Ok(of) => of,
+            Err(mark) => return Some(mark),
+        };
+        let contents = of.contents.borrow();
+        let hides = |m: &&Mark| matches!(m.hides, Hides::Anything);
+        contents.marks.iter().find(hides).cloned()
     }
 
     /// Whether it's another name for a tuple.

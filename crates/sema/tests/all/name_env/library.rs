@@ -68,7 +68,8 @@ impl Libraries {
                 let step = |at: Option<Rc<Entity>>, name| at?.inside_by_logical_name(name);
                 match opened.split('.').fold(Some(library.root.clone()), step) {
                     // It opens the types in a class. One of F#'s has none.
-                    Some(entity) if !library.is_fsharp && !entity.is_module_or_namespace() => {
+                    Some(entity) if library.is_fsharp && !entity.is_module_or_namespace() => {}
+                    Some(entity) if !entity.is_module_or_namespace() => {
                         environment.add_unknown(Mark {
                             cause: Cause::NotCopied,
                             hides: Hides::Anything,
@@ -412,6 +413,14 @@ impl Library {
             labels,
             ..Entity::new(&name, place, kind)
         });
+        if read.kind != EntityKind::Module {
+            // Its members and the types in it aren't followed.
+            entity.contents.borrow_mut().marks.push(Mark {
+                cause: Cause::NotCopied,
+                hides: Hides::Anything,
+                name: None,
+            });
+        }
         if read.kind == EntityKind::Module {
             let path: Vec<String> = on.iter().cloned().chain([own]).collect();
             for nested in self.in_order(&read.nested_types, |_| path.clone()) {
