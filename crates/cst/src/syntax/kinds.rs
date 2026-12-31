@@ -202,7 +202,9 @@ pub enum SyntaxKind {
     /// The apostrophe before a type parameter, as in `'a`.
     QUOTE_TOK,
 
-    /// The `^` before a statically resolved type parameter, as in `^T`.
+    /// The `^` before a statically resolved type parameter, as in `^T`. Also
+    /// the operator of an [`SyntaxKind::INDEX_FROM_END_EXPR`], which can be
+    /// spelt otherwise.
     HAT_TOK,
 
     /// The `->` in a function type, lambda or match clause.
@@ -545,7 +547,9 @@ pub enum SyntaxKind {
     /// A range or slice with optional bounds, as in `1..10` or `arr.[2..]`.
     INDEX_RANGE_EXPR,
 
-    /// An index counted from the end, such as `^1` in `arr.[^1]`.
+    /// An index counted from the end, such as `^1` in `arr.[^1]`. Another
+    /// operator F# reads there, such as `@` in `@1`, also makes one, and we
+    /// report FS1208 for it.
     INDEX_FROM_END_EXPR,
 
     /// The address of a value, written `&x` or `&&x`.

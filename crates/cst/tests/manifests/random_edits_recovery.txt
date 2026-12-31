@@ -1767,7 +1767,6 @@
 372 | loses Exception@70, we have nothing: `exception E of int with`
 3720 | FCS rejects, we accept
 3729 | loses Let@147, we have nothing: `let z = 3`
-373 | loses Expr@0, we have nothing: `@`
 3731 | loses Attributes@165, we have Let in module M@0: `[<A>]`
 3731 | loses Expr@171, we have nothing: `let k =`
 3732 | loses NestedModule@45, we have nothing: `module M`
@@ -2768,9 +2767,9 @@
 6146 | loses Exception@68, we have nothing: `exception E of int with`
 6150 | FCS accepts, we reject
 6150 | loses module@0, we have nothing: `module`
-6164 | loses Let@135, we have nothing: `let v = 2`
-6164 | loses Let@98, we have nothing: `let y = 1`
-6164 | loses NestedModule@114, we have nothing: `module C =`
+6164 | moves Let@135 from anonymous/nested@114, we have Let in anonymous/nested@0/nested@114: `let v = 2`
+6164 | moves Let@98 from anonymous, we have Let in anonymous/nested@0: `let y = 1`
+6164 | moves NestedModule@114 from anonymous, we have NestedModule in anonymous/nested@0: `module C =`
 6173 | loses Types@121, we have nothing: `type V = |`
 6174 | loses Let@73, we have nothing: `let y = 1`
 6174 | moves Let@106 from anonymous/nested@0/nested@87, we have Let in anonymous/nested@87: `let v = 2`
@@ -3554,7 +3553,6 @@
 8112 | FCS accepts, we reject
 8112 | loses Exception@68, we have nothing: `exception E of int with`
 8116 | loses Types@20, we have nothing: `type T = int`
-8117 | loses Expr@0, we have nothing: `@`
 8119 | loses Let@94, we have nothing: `let v = 2`
 8119 | moves Let@127 from anonymous/nested@0/nested@13, we have Let in anonymous/nested@0: `let y = 1`
 8119 | moves Let@139 from anonymous/nested@0/nested@13, we have Let in anonymous: `let z = 3`
@@ -4133,7 +4131,6 @@
 9541 | loses Types@15, we have nothing: `type T = int`
 9547 | moves Let@131 from anonymous/nested@0/nested@14, we have Let in anonymous/nested@0: `let y = 1`
 9547 | moves Let@151 from anonymous/nested@0, we have Let in anonymous: `let z = 3`
-9548 | loses Expr@9, we have nothing: `@`
 9549 | loses Exception@43, we have nothing: `exception F of int with`
 9550 | loses Types@69, we have nothing: `type U  = { X: int } with member _.P = 1; member _.Q = 2`
 9551 | loses Exception@56, we have nothing: `exception E of int with`
