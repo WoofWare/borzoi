@@ -1,7 +1,7 @@
 # Report: `Some 64<bit>` as a pattern
 
-**Commit `c4f789a`** on `claude/number-with-measure-pattern`, one commit on
-`origin/main` `066dfe0`.
+**Commit `f86c77e`** on `claude/number-with-measure-pattern`, one commit on
+`origin/main` `6aaa6c4`.
 
 ## What was wrong
 
@@ -52,12 +52,12 @@ It also found these on `main`, none about measures or views:
 
 ## Checks
 
-On the newest `main` (`066dfe0`):
+On `main` at `6aaa6c4`:
 - `cargo fmt --check`, and Clippy on `cst`, `astgen`, `sema` and `corpus-diff`: passed.
-- The new grid, `child_views` and the new `fsyacc_*` tests: 32 passed, none failed.
+- The new grid and `child_views`: 11 passed, none failed.
 
-On the commit before I rebased it from `9dddaa8` (the rebase was clean, and none
-of the five new commits on `main` touches the parser itself):
+On the commit before I rebased it from `9dddaa8` (both rebases were clean; of
+the new commits on `main`, only #1639's fix touches the parser):
 - All `cst` tests: 5,738 passed, none failed. All of `astgen`'s: 53 passed.
 - Clippy on the workspace, Clippy on `cst` and `sema` without features, and the
   documentation builds passed.
