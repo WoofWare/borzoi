@@ -18,16 +18,23 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
     // unless built with `--features otel`.
     let _telemetry = borzoi::telemetry::init();
+    // Children lead process groups of their own, so a Ctrl-C or a signal to
+    // the client's group doesn't reach them: these signals kill them first.
+    #[cfg(unix)]
+    borzoi_spawn::end_every_tree_on_signals()?;
 
     // Every request is answered on this one thread, and answering walks the
     // parsed tree recursively, so its stack is sized for the tallest tree the
     // parser returns rather than left to the platform's main-thread default.
-    std::thread::Builder::new()
+    let served = std::thread::Builder::new()
         .name("borzoi".into())
         .stack_size(SERVER_STACK_BYTES)
         .spawn(serve)?
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        .join();
+    // The client's `exit`, a closed pipe, a failure or a panic: whatever
+    // child is still running (a restore on another thread) goes with us.
+    borzoi_spawn::end_every_tree();
+    served.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// Initialise over stdio and run the request loop until the client exits.

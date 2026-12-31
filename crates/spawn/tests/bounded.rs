@@ -128,22 +128,26 @@ fn run_ok_names_the_command_if_launch_fails() {
 }
 
 /// A shell can exit while its background job keeps stdout or stderr open.
-/// The timeout still applies when the parent waits for EOF on that pipe.
+/// The deadline still applies while we wait for EOF on that pipe, and then
+/// we kill the job, which is in the shell's process group.
 #[test]
-fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
+fn a_descendant_holding_an_output_pipe_is_killed_at_the_deadline() {
     for script in [
-        // The parent exits immediately; the backgrounded child inherits the
-        // one pipe and sits on it for far longer than the budget below.
-        "sleep 120 2>/dev/null & exit 0",
-        "sleep 120 >/dev/null & exit 0",
+        // The parent exits immediately; the backgrounded child inherits one
+        // pipe and would sit on it for far longer than the test waits.
+        "sleep 600 2>/dev/null & echo $! > \"$PIDS\"; exit 0",
+        "sleep 600 >/dev/null & echo $! > \"$PIDS\"; exit 0",
     ] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let pids = dir.path().join("pids");
+        let mut cmd = sh(script);
+        cmd.env("PIDS", &pids);
         let started = Instant::now();
-        let err = BoundedCommand::new(sh(script))
+        let err = BoundedCommand::new(cmd)
             .timeout(Duration::from_millis(500))
             .run()
             .expect_err("a pipe is still held open, so the output can't be collected");
         let waited = started.elapsed();
-
         assert!(
             matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(500)),
             "{script}: expected a timeout, got {err:?}"
@@ -154,9 +158,131 @@ fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
         );
         assert!(
             waited < Duration::from_secs(60),
-            "{script}: waited {waited:?} — timed out too late while collecting output"
+            "{script}: waited {waited:?}, timed out too late while collecting output"
         );
+        assert_gone(&pids, script);
     }
+}
+
+/// A descendant that leaves the child's process group (here, a session of
+/// its own) is beyond our reach. If it holds a pipe, the deadline still
+/// ends the run.
+#[test]
+fn a_descendant_outside_the_group_still_meets_the_deadline() {
+    const NAME: &str = "a_descendant_outside_the_group_still_meets_the_deadline";
+    if is_the_copy_for(NAME) {
+        // The escaping descendant: a session of its own, then a long wait
+        // with the shell's stdout still open.
+        // SAFETY: `setsid` takes no arguments and only changes this
+        // process's session.
+        assert_ne!(unsafe { libc::setsid() }, -1, "setsid");
+        std::thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let pids = dir.path().join("pids");
+    let mut cmd =
+        sh("\"$BIN\" \"$NAME\" --exact --nocapture --test-threads=1 & echo $! > \"$PIDS\"; exit 0");
+    cmd.env(
+        "BIN",
+        std::env::current_exe().expect("this test binary's path"),
+    )
+    .env("NAME", NAME)
+    .env("PIDS", &pids)
+    .env(CASE, NAME);
+    let started = Instant::now();
+    let err = BoundedCommand::new(cmd)
+        .timeout(Duration::from_millis(2000))
+        .run()
+        .expect_err("a pipe is still held open, so the output can't be collected");
+    let waited = started.elapsed();
+    let escaped = read_pid(&pids);
+    // It isn't ours to leave running: end it here.
+    // SAFETY: `kill` takes plain integers.
+    unsafe { libc::kill(escaped, libc::SIGKILL) };
+    assert!(
+        matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(2000)),
+        "expected a timeout, got {err:?}"
+    );
+    assert!(
+        waited >= Duration::from_millis(2000),
+        "gave up after {waited:?}"
+    );
+    assert!(waited < Duration::from_secs(60), "waited {waited:?}");
+}
+
+/// A wrapper that starts the real work and waits for it, rather than
+/// `exec`ing it (#1392). At the deadline we kill the wrapper and its job.
+#[test]
+fn a_timeout_kills_what_the_child_started() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let pids = dir.path().join("pids");
+    let mut cmd = sh("sleep 600 & echo $! > \"$PIDS\"; wait");
+    cmd.env("PIDS", &pids);
+    let err = BoundedCommand::new(cmd)
+        .timeout(Duration::from_millis(1500))
+        .run()
+        .expect_err("the wrapper waits for its job");
+    assert!(matches!(err, ChildFailure::Wedged { .. }), "{err:?}");
+    assert_gone(&pids, "the wrapper's job");
+}
+
+/// A child that finishes, leaving a job running with its pipes redirected
+/// (as `dotnet build` leaves an MSBuild node, which another build may be
+/// using): we kill nothing.
+#[test]
+fn a_finished_child_s_job_keeps_running() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let pids = dir.path().join("pids");
+    let mut cmd = sh("sleep 600 >/dev/null 2>&1 </dev/null & echo $! > \"$PIDS\"; echo done");
+    cmd.env("PIDS", &pids);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(120))
+        .run()
+        .expect("the shell's output");
+    let job = read_pid(&pids);
+    let kept = !gone(job);
+    // SAFETY: `kill` takes plain integers; the job is running, so its ID is
+    // its own.
+    unsafe { libc::kill(job, libc::SIGKILL) };
+    assert_eq!(out.stdout, b"done\n");
+    assert!(kept, "the finished child's job was killed");
+}
+
+/// The process ID in the file at `path`.
+fn read_pid(path: &std::path::Path) -> libc::pid_t {
+    std::fs::read_to_string(path)
+        .expect("the shell wrote its job's ID")
+        .trim()
+        .parse()
+        .expect("a process ID")
+}
+
+/// Waits up to 30 seconds for the process whose ID is in `path` to be
+/// gone: no longer there, or a zombie that only its new parent can reap.
+fn assert_gone(path: &std::path::Path, what: &str) {
+    let pid = read_pid(path);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !gone(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "{what}: process {pid} is still running"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether process `pid` has ended. `ps` lists a zombie's state as `Z`.
+fn gone(pid: libc::pid_t) -> bool {
+    let mut cmd = Command::new("ps");
+    cmd.args(["-o", "stat=", "-p", &pid.to_string()]);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(30))
+        .run()
+        .expect("ps runs");
+    let state = String::from_utf8_lossy(&out.stdout);
+    let state = state.trim();
+    state.is_empty() || state.starts_with('Z')
 }
 
 #[test]
@@ -301,4 +427,136 @@ fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
     }
     let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
     assert!(succeeded, "{text}");
+}
+
+/// Starts, in this process, a run and a resident child that each leave a
+/// `sleep` running in their group, writes the sleeps' IDs to `dir`, and waits
+/// until both are written.
+fn start_two_trees(dir: &std::path::Path) -> borzoi_spawn::ResidentChild {
+    let mut run =
+        sh("sleep 600 & echo $! > \"$DIR/run.tmp\"; mv \"$DIR/run.tmp\" \"$DIR/run\"; wait");
+    run.env("DIR", dir);
+    std::thread::spawn(move || {
+        BoundedCommand::new(run)
+            .timeout(Duration::from_secs(600))
+            .run()
+    });
+    let mut resident = sh(
+        "sleep 600 & echo $! > \"$DIR/resident.tmp\"; mv \"$DIR/resident.tmp\" \"$DIR/resident\"; cat",
+    );
+    resident.env("DIR", dir);
+    let resident = borzoi_spawn::ResidentChild::spawn(resident).expect("the resident child starts");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(dir.join("run").exists() && dir.join("resident").exists()) {
+        assert!(Instant::now() < deadline, "the children didn't start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    resident
+}
+
+/// Kills, from the test, whatever of the two trees' sleeps is left, so a
+/// failing test leaves nothing running.
+fn kill_leftovers(dir: &std::path::Path) {
+    for name in ["run", "resident"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(name))
+            && let Ok(pid) = text.trim().parse::<libc::pid_t>()
+            && !gone(pid)
+        {
+            // SAFETY: `kill` takes plain integers.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+/// The signal a copy of this binary raises at itself, by number.
+const SIGNAL: &str = "BORZOI_SPAWN_TEST_SIGNAL";
+
+/// The directory a copy of this binary writes its children's IDs to.
+const DIR: &str = "BORZOI_SPAWN_TEST_DIR";
+
+/// SIGINT, SIGTERM and SIGHUP, sent to a process that asked for it, kill
+/// every child it started, a run's and a resident one's, with what they
+/// started, and then end the process as the signal would have.
+#[test]
+fn a_signal_kills_every_child_before_it_ends_the_process() {
+    use std::os::unix::process::ExitStatusExt as _;
+    const NAME: &str = "a_signal_kills_every_child_before_it_ends_the_process";
+    if is_the_copy_for(NAME) {
+        borzoi_spawn::end_every_tree_on_signals().expect("the signals are handled");
+        let dir = std::path::PathBuf::from(std::env::var_os(DIR).expect("a directory"));
+        let signal: libc::c_int = std::env::var(SIGNAL)
+            .expect("a signal")
+            .parse()
+            .expect("a signal number");
+        let _resident = start_two_trees(&dir);
+        // SAFETY: `raise` takes a plain integer.
+        unsafe { libc::raise(signal) };
+        std::thread::sleep(Duration::from_secs(60));
+        panic!("the signal didn't end the process");
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut cmd = copy_for(NAME);
+        cmd.env(DIR, dir.path()).env(SIGNAL, signal.to_string());
+        let out = BoundedCommand::new(cmd)
+            .timeout(Duration::from_secs(120))
+            .run()
+            .expect("the copy ran");
+        let ended = ["run", "resident"].iter().all(|name| {
+            (0..600).any(|_| {
+                let path = dir.path().join(name);
+                path.exists() && gone(read_pid(&path)) || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    false
+                }
+            })
+        });
+        kill_leftovers(dir.path());
+        assert_eq!(
+            out.status.signal(),
+            Some(signal),
+            "signal {signal}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(ended, "signal {signal}: a child's sleep is still running");
+    }
+}
+
+/// `end_every_tree`, as a quitting process calls it, kills every child
+/// still running, with what it started, and every child started after it.
+#[test]
+fn quitting_kills_every_child_and_any_started_later() {
+    const NAME: &str = "quitting_kills_every_child_and_any_started_later";
+    if is_the_copy_for(NAME) {
+        let dir = std::path::PathBuf::from(std::env::var_os(DIR).expect("a directory"));
+        // Kept, so that only `end_every_tree` ends the trees. Whether they
+        // are gone is for the test's parent to see: from now on, this
+        // process can't start the `ps` that would look.
+        std::mem::forget(start_two_trees(&dir));
+        borzoi_spawn::end_every_tree();
+        let started = Instant::now();
+        let out = BoundedCommand::new(sh("sleep 600"))
+            .timeout(Duration::from_secs(600))
+            .run()
+            .expect("killed, then reaped");
+        assert!(!out.status.success());
+        assert!(started.elapsed() < Duration::from_secs(60));
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let mut cmd = copy_for(NAME);
+    cmd.env(DIR, dir.path());
+    let (passed, text) = run_copy(NAME, cmd, Duration::from_secs(300));
+    let ended = ["run", "resident"].iter().all(|name| {
+        (0..600).any(|_| {
+            let path = dir.path().join(name);
+            path.exists() && gone(read_pid(&path)) || {
+                std::thread::sleep(Duration::from_millis(50));
+                false
+            }
+        })
+    });
+    kill_leftovers(dir.path());
+    assert!(passed, "{text}");
+    assert!(ended, "a child's sleep is still running");
 }
