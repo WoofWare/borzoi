@@ -304,6 +304,12 @@ pub(super) struct Indexes {
     /// accumulator keyed by absolute path; not yet merged across files, so an alias
     /// declared in an earlier file stays conservative.
     pub(super) module_aliases: HashMap<Vec<String>, ModuleAlias>,
+    /// For the name of each module abbreviation in the file, the path it is
+    /// written to stand for, without a leading `global.`, or `None` where that
+    /// isn't a module of the project. Whichever container or block declares it,
+    /// and resolvable or not. One of an earlier file's module that is written
+    /// with `global.` isn't here, for it stands for nothing else.
+    pub(super) abbreviated_modules: HashMap<String, Vec<Option<Vec<String>>>>,
     /// The ident-token ranges of active-pattern *parameter* arguments the
     /// shape-keyed split has resolved as expressions (Stage 2 of
     /// `docs/parameterized-active-pattern-args-plan.md`): in `match n with DivBy

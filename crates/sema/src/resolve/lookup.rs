@@ -977,6 +977,16 @@ impl<'a> Resolver<'a> {
             || self.preceding.is_exact_nested_module(names, mp)
     }
 
+    /// Whether `path` is a module of an earlier file, and of this one not.
+    pub(super) fn is_earlier_files_module(&self, path: &[String]) -> bool {
+        let names = self.assemblies.names();
+        let key = self.path_key(path);
+        (self.preceding.is_exact_project_module(names, key)
+            || self.preceding.is_exact_nested_module(names, key))
+            && !self.index.module_paths.contains(names, key)
+            && !self.index.nested_module_exports.contains(names, key)
+    }
+
     /// Whether `np` is a declared project **namespace** path — same file
     /// ([`Output::namespace_paths`](crate::resolve::output::Output::namespace_paths)) or an earlier Compile-order one
     /// ([`ProjectItems::is_namespace`](super::model::ProjectItems::is_namespace)).
@@ -3298,6 +3308,51 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Record what an expression's dotted path finds in the project's modules.
+    /// Every such answer is recorded here, so that one question comes before
+    /// each: may a referenced assembly have the path (#2476)? F# tries the
+    /// modules and namespaces of a name newest first, the project's and the
+    /// libraries' alike, and we don't work out which is the newer. After
+    /// `global.` (`rooted`) an earlier file's module is the newer. One of this
+    /// file isn't there at all, unless the file is recursive.
+    fn record_project_value(
+        &mut self,
+        segments: &[SyntaxToken],
+        rooted: bool,
+        found: QualifiedMember,
+    ) {
+        let [first, .., last] = segments else {
+            return;
+        };
+        let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
+        let declined = match found {
+            QualifiedMember::Bound(id)
+                if !(rooted && id.index() < self.item_base as usize)
+                    && self.a_library_may_have(segments) =>
+            {
+                DeclineCause::AssemblyModuleHeadContends
+            }
+            QualifiedMember::Bound(id) => {
+                self.record(whole, Resolution::Item(id));
+                self.record_qualifiers_deferred(segments);
+                return;
+            }
+            _ => DeclineCause::QualifiedNameDeclaredTwice,
+        };
+        self.defer_with_cause(whole, segments, DeclineSite::pre_walk(declined));
+        self.record_qualifiers_deferred(segments);
+    }
+
+    /// Record that each segment before the last names nothing we can point at.
+    fn record_qualifiers_deferred(&mut self, segments: &[SyntaxToken]) {
+        for seg in segments.iter().take(segments.len() - 1) {
+            self.record(
+                seg.fcs_range(),
+                Resolution::Deferred(DeferredReason::QualifiedAccess),
+            );
+        }
+    }
+
     /// Every declaration of a member at `path` (container + name) the walk
     /// knows of: earlier files' ([`ProjectItems::member_decl_files`](super::model::ProjectItems::member_decl_files))
     /// and this file's so far ([`Indexes::member_decl_counts`](crate::resolve::indexes::Indexes::member_decl_counts)), accessible or
@@ -4129,7 +4184,7 @@ impl<'a> Resolver<'a> {
             let written_path: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
             let sig_screened = self.sig_screens_reading_of(rooting, &written_path);
 
-            if let Some((value_seg, prefix_segs)) = segments.split_last()
+            if let Some(value_seg) = segments.last()
                 && let Some((_, read_prefix)) = read.split_last()
             {
                 let prefix: Vec<String> =
@@ -4165,22 +4220,7 @@ impl<'a> Resolver<'a> {
                     && let found @ (QualifiedMember::Bound(_) | QualifiedMember::Declined) =
                         self.qualified_value_in(&module_path, &id_text(value_seg))
                 {
-                    let whole =
-                        TextRange::new(first.fcs_range().start(), value_seg.fcs_range().end());
-                    match found {
-                        QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
-                        _ => self.defer_with_cause(
-                            whole,
-                            segments,
-                            DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
-                        ),
-                    }
-                    for seg in prefix_segs {
-                        self.record(
-                            seg.fcs_range(),
-                            Resolution::Deferred(DeferredReason::QualifiedAccess),
-                        );
-                    }
+                    self.record_project_value(segments, rooted, found);
                     return;
                 }
             }
@@ -4196,27 +4236,13 @@ impl<'a> Resolver<'a> {
             // reference still misses here (`preceding` lacks it) and so defers,
             // matching FCS (FS0039 — same-file, the namespace's own name is not yet
             // in scope). A rooted path declines here (#1362).
-            if let Some(last) = rest.last()
+            if !rest.is_empty()
                 && !sig_screened
                 && !rooted
                 && let found @ (QualifiedMember::Bound(_) | QualifiedMember::Declined) =
                     self.earlier_file_qualified_member(&written_path)
             {
-                let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
-                match found {
-                    QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
-                    _ => self.defer_with_cause(
-                        whole,
-                        segments,
-                        DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
-                    ),
-                }
-                for seg in segments.iter().take(segments.len() - 1) {
-                    self.record(
-                        seg.fcs_range(),
-                        Resolution::Deferred(DeferredReason::QualifiedAccess),
-                    );
-                }
+                self.record_project_value(segments, rooted, found);
                 return;
             }
 

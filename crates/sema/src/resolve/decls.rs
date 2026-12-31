@@ -535,14 +535,28 @@ impl<'a> Resolver<'a> {
                     // (relative to the enclosing namespace / prior opens, `global.`
                     // rooting it). Done *before* `record_project_name_shadow` below,
                     // so `module X = X` cannot resolve to itself.
+                    let mut abbreviated = None;
+                    let mut settled = false;
                     let target = a.long_id().and_then(|li| {
                         let idents: Vec<SyntaxToken> = li.idents().collect();
                         // A bare `global` names no module: no target.
                         let (rooting, read) = split_root(&idents).ok()?;
                         let rhs: Vec<String> =
                             read.iter().map(|t| id_text(t).to_string()).collect();
-                        self.resolved_project_module(&rhs, rooting == Rooting::Rooted)
+                        let target = self.resolved_project_module(&rhs, rooting == Rooting::Rooted);
+                        settled = rooting == Rooting::Rooted && self.is_earlier_files_module(&rhs);
+                        abbreviated = target.is_some().then_some(rhs);
+                        target
                     });
+                    if let Some(first) = segs.first()
+                        && !settled
+                    {
+                        self.index
+                            .abbreviated_modules
+                            .entry(first.clone())
+                            .or_default()
+                            .push(abbreviated);
+                    }
                     // The alias is cross-file-resolvable only with a real root (an
                     // anonymous-root alias is not in `nested_module_exports`, so an
                     // `open X` of it falls to the conservative path regardless).

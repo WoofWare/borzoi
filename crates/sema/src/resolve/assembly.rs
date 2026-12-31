@@ -2,6 +2,7 @@
 
 use super::id_text;
 use crate::FcsRange as _;
+use crate::hash::HashSet;
 use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
@@ -206,11 +207,61 @@ impl<'a> Resolver<'a> {
     /// count: past one we didn't read, we still answer with the file's type
     /// (#2460).
     pub(super) fn assembly_module_may_own_head(&self, segments: &[SyntaxToken]) -> bool {
-        let written: Vec<_> = segments.iter().map(id_text).collect();
-        let written: Vec<&str> = written.iter().map(|s| s.as_ref()).collect();
-        self.assemblies
-            .existence()
-            .a_module_may_take_the_path(&written)
+        self.asked_of_each_abbreviation(segments, |path| {
+            self.assemblies.existence().a_module_may_take_the_path(path)
+        })
+    }
+
+    /// Whether a referenced assembly may have an expression's dotted path that
+    /// the project has too, so that F# may use the assembly's (#2476)
+    /// ([`ExistenceSet::a_library_may_have`](crate::assembly_env::existence::ExistenceSet)).
+    pub(super) fn a_library_may_have(&self, segments: &[SyntaxToken]) -> bool {
+        self.asked_of_each_abbreviation(segments, |path| {
+            self.assemblies.existence().a_library_may_have(path)
+        })
+    }
+
+    /// Whether `question` holds of the path as written, or of what an
+    /// abbreviation of its first name stands for. An abbreviation of anything
+    /// but a project's module may be of a library's, so it holds of that too.
+    /// We don't check which abbreviations are in scope.
+    fn asked_of_each_abbreviation(
+        &self,
+        segments: &[SyntaxToken],
+        question: impl Fn(&[&str]) -> bool,
+    ) -> bool {
+        let mut seen: HashSet<String> = HashSet::default();
+        let mut paths = vec![
+            segments
+                .iter()
+                .map(|t| id_text(t).to_string())
+                .collect::<Vec<_>>(),
+        ];
+        while let Some(path) = paths.pop() {
+            let texts: Vec<&str> = path.iter().map(String::as_str).collect();
+            if question(&texts) {
+                return true;
+            }
+            let Some((head, rest)) = path.split_first() else {
+                continue;
+            };
+            if !seen.insert(head.clone()) {
+                continue;
+            }
+            for abbreviated in self
+                .index
+                .abbreviated_modules
+                .get(head)
+                .into_iter()
+                .flatten()
+            {
+                let Some(module) = abbreviated else {
+                    return true;
+                };
+                paths.push(module.iter().chain(rest).cloned().collect());
+            }
+        }
+        false
     }
 
     /// The one owner a reading may commit, or `None` when the owners are
