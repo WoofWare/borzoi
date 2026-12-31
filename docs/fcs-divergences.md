@@ -862,20 +862,19 @@ Documented early, since closed — listed so readers don't chase ghosts.
   name resolution declines on it (#52). One narrow
   residual remains and is out of scope: when an in-module compiled-name collision
   is *also* an arity collision whose vals *disagree* (an instance extension and a
-  non-extension `let` sharing both `[<CompiledName>]` and compiled arity), the
-  pass **under-sets** the instance-extension bit (declines to assert it) rather
-  than over-flag, and marks each method the group claims
-  `Augmentation::Possible`, so name resolution declines on the name the
-  method is listed under (its source name where the group's vals agree on
-  one, else its compiled name) rather than committing to a module function FCS may
-  hide. When the group's vals also differ in source name (a `let foo` renamed
-  `[<CompiledName("String.Foo")>]` beside `member x.Foo`), the group keeps no
-  source name, so the `let`'s own F# name (`foo`) is not listed at all and an
-  earlier open's `foo` still answers it where FCS binds the later one; that
-  wrong answer stays open under #1406. An all-extension
-  same-arity overload set keeps its unanimous flag. Closing it needs
-  signature-level (not just arity) matching, the `PickledType → model` bridge the
-  deferred merge work will build anyway. (`6215f4c`, arity-disambiguation slice)
+  non-extension `let` sharing both `[<CompiledName>]` and compiled arity), and
+  the methods don't record which F# name each has
+  (`CompilationSourceNameAttribute`, on every method that `[<CompiledName>]`
+  renames). If the vals have one F# name, the pass **under-sets** the
+  instance-extension bit (declines to assert it) rather than over-flag, and marks
+  each method the group claims `Augmentation::Possible`, so name resolution
+  declines on that name rather than committing to a module function FCS may
+  hide. If they have names of their own (`` let ``String.Foo`` `` beside
+  `member x.Foo`), the module records that it couldn't read those names. An
+  all-extension same-arity overload set keeps its unanimous flag. Closing it
+  needs signature-level (not just arity) matching, the `PickledType → model`
+  bridge the deferred merge work will build anyway. (`6215f4c`,
+  arity-disambiguation slice)
 - **Assembly (`typeof<…>` attribute-argument decode):** the `u_expr` decoder
   (`crates/assembly/src/fsharp_pickle/expr.rs`) was constrained to `Expr.Const`
   (tag 0) and hard-errored on every other arm; because attributes are decoded

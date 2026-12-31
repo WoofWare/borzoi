@@ -1309,16 +1309,23 @@ impl Ecma335Assembly {
     /// (`printfn`'s method is IL `PrintFormatLine` + `CompilationSourceName("printfn")`).
     /// A single non-null string ctor arg is the only legal shape; anything else
     /// is refused loud rather than silently dropped.
+    ///
+    /// F# code can write the attribute too. The compiler adds its own after
+    /// every one that the code has (`IlxGen.fs`, `GenMethodForBinding`), so the
+    /// last one is the name.
     fn detect_compilation_source_name(
         &self,
         attributes: &[RawAttribute],
     ) -> Result<Option<String>, ImportError> {
         let widths = EnumWidths::new();
-        let Some(raw) = self.find_attribute(
-            attributes,
-            "Microsoft.FSharp.Core",
-            "CompilationSourceNameAttribute",
-        ) else {
+        let Some(raw) = self
+            .find_attributes(
+                attributes,
+                "Microsoft.FSharp.Core",
+                "CompilationSourceNameAttribute",
+            )
+            .last()
+        else {
             return Ok(None);
         };
         let decoded =
@@ -3893,16 +3900,10 @@ impl Ecma335Assembly {
                         _ => {}
                     }
                 }
-                // For a module member on the authoritative path the host pickle is
-                // the source of truth for the F# source name (the matching val's
-                // `logical_name` vs `compiled_name`), so drop the attribute-derived
-                // one and let the pickle-driven member list set it — same
-                // authoritative / fallback split as the extension flag above.
-                // Non-module F# kinds (Union/Record/Exception members) keep the
-                // attribute heuristic.
-                if in_module && !il_heuristic {
-                    projected.source_name = None;
-                }
+                // On the authoritative path the pickle says which F# names a
+                // module has. The name that the method records for itself stays
+                // here until then: it is what tells apart two functions that
+                // share a compiled name (`rebuild_module_member_list`).
                 // A generic 0-parameter module method is a *value* (`let empty<'T>
                 // = …`) far more often than the vanishingly rare generic
                 // 0-parameter unit-function (`let f<'T> () = …`); both share this

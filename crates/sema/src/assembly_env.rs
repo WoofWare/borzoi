@@ -6920,8 +6920,8 @@ impl AssemblyEnv {
     /// [`Entity::skipped_members`] — a member the reader dropped because it could not
     /// decode its signature. Such a member could hide or overload the name, so a walk
     /// that sees only the decoded `members` (where it looks absent) must defer rather
-    /// than resolve a base member. Matched on the IL name (a skipped member carries no
-    /// decoded source name); an undecodable member that *also* carries a
+    /// than resolve a base member. Matched on the name that the skip records, which for a
+    /// method is the IL one: an undecodable method that *also* carries a
     /// `[<CompiledName>]` rename is the vanishingly rare miss.
     fn has_skipped_member(&self, level: EntityHandle, name: &str) -> bool {
         self.entity(level)

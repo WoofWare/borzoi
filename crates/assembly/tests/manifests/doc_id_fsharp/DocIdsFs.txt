@@ -36,6 +36,7 @@ hit M:DocIdsFs.Funcs.unitOf``1(Microsoft.FSharp.Core.FSharpFunc{Microsoft.FSharp
 hit M:DocIdsFs.Funcs.|Even|Odd|(System.Int32) <= Method |Even|Odd|(System.Int32)
 hit M:DocIdsFs.Funcs.|Positive|_|(System.Int32) <= Method |Positive|_|(System.Int32)
 hit M:DocIdsFs.Hidden.GenericShared``1(System.Int32) <= Method GenericShared<1>(System.Int32)
+hit M:DocIdsFs.Hidden.RankShared(System.Int32[0:]) <= Method RankShared(System.Int32[0:,0:])
 hit M:DocIdsFs.Hidden.Shared(System.Int32) <= Method Shared(System.Int32)
 hit M:DocIdsFs.IShape.Describe <= Method Describe()
 hit M:DocIdsFs.Maybe`1.Fold(Microsoft.FSharp.Core.FSharpFunc{`0,System.Int32},System.Int32) <= Method Fold(Microsoft.FSharp.Core.FSharpFunc{`0,System.Int32},System.Int32)
@@ -136,7 +137,6 @@ hit T:DocIdsFs.m <= Type DocIdsFs.m
 keys 145
 miss M:DocIdsFs.Dropped`1.Corner(System.Int32[0:])
 miss M:DocIdsFs.Hidden.Elided.Corner(System.Int32[0:, 0:])
-miss M:DocIdsFs.Hidden.RankShared(System.Int32[0:])
 miss M:DocIdsFs.IShape.add_Fired(System.EventHandler)
 miss M:DocIdsFs.IShape.remove_Fired(System.EventHandler)
 miss M:DocIdsFs.Widget.add_Changed(Microsoft.FSharp.Control.FSharpHandler{System.Int32})

@@ -406,7 +406,8 @@ pub struct TypeParameter {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SkippedMember {
-    /// The dropped member's IL name.
+    /// The dropped member's IL name. For a function of an F# module, the name
+    /// that F# code uses, if the F# signature gives one.
     pub name: String,
     /// A diagnostic for the user, formatted from the [`crate::ImportError`].
     /// Its wording can change.
@@ -846,9 +847,6 @@ pub enum Augmentation {
     /// The reader couldn't distinguish an extension from an ordinary binding.
     /// Keep the projected name in scope so it can shadow an earlier binding,
     /// but leave the reference unresolved.
-    ///
-    /// If several possible declarations disagree about the source name, only
-    /// the compiled name is available for shadowing.
     Possible,
 }
 

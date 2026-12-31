@@ -1510,19 +1510,119 @@ fn physical_claim_slot_matches(m: &PhysicalMethod, name: &str, shape: ClaimShape
     }
 }
 
-/// Whether a projected member occupies the claim slot `(name, shape)`.
-fn claim_slot_matches(slot: &Option<Member>, name: &str, shape: ClaimShape) -> bool {
+/// The name to record for a val that no method could be found for: the one that
+/// an `open` of the module brings into scope. An extension member brings none,
+/// so it keeps the name of its method, which says what it is.
+fn skipped_val_name(v: &ModuleMemberVal) -> String {
+    if v.is_member {
+        v.il_name().to_string()
+    } else {
+        v.logical_name.clone()
+    }
+}
+
+/// Which methods a val may claim: those with its compiled name and shape, and
+/// among them the ones that record its F# name.
+///
+/// fsc gives a method that `[<CompiledName>]` renames a
+/// `[CompilationSourceName]` with its F# name, so two functions that share a
+/// compiled name can still be told apart. A method without one says nothing:
+/// an extension member `Foo` of `String` and a function ``` ``String.Foo`` ```
+/// both compile to a plain `String.Foo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ClaimSlot<'a> {
+    name: &'a str,
+    shape: ClaimShape,
+    /// The val's F# name, if some method of this name and shape records it.
+    recorded: Option<&'a str>,
+}
+
+/// The slot of each of `target`'s vals, in their order.
+///
+/// The attribute that a method records its name in is one that F# code can
+/// write by hand, so a name that more methods record than there are vals of it
+/// is no val's: `None` for each val of that name.
+fn claim_slots<'a>(
+    target: &'a ModuleMemberTarget,
+    members: &[Member],
+) -> Vec<Option<ClaimSlot<'a>>> {
+    let mut recording: HashMap<(&str, &str), Vec<&MethodLike>> = HashMap::new();
+    for member in members {
+        if let Member::Method(m) = member
+            && let Some(source_name) = &m.source_name
+        {
+            recording.entry((&m.name, source_name)).or_default().push(m);
+        }
+    }
+    let mut vals_per_slot: HashMap<(ClaimSlot, bool), usize> = HashMap::new();
+    let slot_of = |v: &'a ModuleMemberVal| {
+        let (name, shape) = (v.il_name(), claim_shape(v));
+        let methods = recording
+            .get(&(name, v.logical_name.as_str()))
+            .into_iter()
+            .flatten()
+            .filter(|m| shape_matches(m, shape));
+        let same_access = methods
+            .clone()
+            .filter(|m| matches!(m.access, Access::Public) == v.is_public)
+            .count();
+        let slot = ClaimSlot {
+            name,
+            shape,
+            recorded: methods.clone().next().map(|_| v.logical_name.as_str()),
+        };
+        // A method the signature hides is one that isn't public, and a val
+        // prefers the method of its own accessibility.
+        let methods = if same_access > 0 {
+            same_access
+        } else {
+            methods.count()
+        };
+        (slot, methods)
+    };
+    for v in target.vals.iter().filter(|v| !v.is_literal) {
+        *vals_per_slot
+            .entry((slot_of(v).0, v.is_public))
+            .or_default() += 1;
+    }
+    target
+        .vals
+        .iter()
+        .map(|v| {
+            let (slot, methods) = slot_of(v);
+            let vals = vals_per_slot.get(&(slot, v.is_public)).copied();
+            (slot.recorded.is_none() || methods <= vals.unwrap_or(0)).then_some(slot)
+        })
+        .collect()
+}
+
+/// Whether a projected member is one that a val of the slot `claim` may claim.
+/// `named` is every slot whose methods record their F# name, which no other
+/// val may claim.
+fn claim_slot_matches(
+    slot: &Option<Member>,
+    claim: ClaimSlot,
+    named: &std::collections::HashSet<ClaimSlot>,
+) -> bool {
     let Some(Member::Method(m)) = slot else {
         return false;
     };
-    m.name == name
-        && match shape {
-            ClaimShape::Value => m.module_value.is_some(),
-            ClaimShape::Function(n) => {
-                m.module_value.is_none() && m.signature.parameters.len() == n
-            }
-            ClaimShape::Unknown => true,
-        }
+    if m.name != claim.name || !shape_matches(m, claim.shape) {
+        return false;
+    }
+    let recorded = m.source_name.as_deref();
+    match claim.recorded {
+        Some(_) => claim.recorded == recorded,
+        None => recorded.is_none() || !named.contains(&ClaimSlot { recorded, ..claim }),
+    }
+}
+
+fn shape_matches(m: &MethodLike, shape: ClaimShape) -> bool {
+    match shape {
+        ClaimShape::Value => m.module_value.is_some(),
+        ClaimShape::Function(n) => m.module_value.is_none() && m.signature.parameters.len() == n,
+        ClaimShape::Unknown => true,
+    }
 }
 
 fn claim_shape(v: &ModuleMemberVal) -> ClaimShape {
@@ -1535,8 +1635,8 @@ fn claim_shape(v: &ModuleMemberVal) -> ClaimShape {
     }
 }
 
-/// The F# facts one val contributes to the member it claims: the source name
-/// (`Some(logical)` exactly when `[<CompiledName>]`-renamed), whether the member
+/// The F# facts one val contributes to the member it claims: its name (`None`
+/// when the method has the same one), whether the member
 /// is surfaced as an instance extension (`IsExtensionMember ∧ IsInstance`, FCS's
 /// `IsInstanceMember` gate), and whether it is an **F#-native augmentation** at
 /// all (`IsExtensionMember ∧ IsMember`, instance *or* static — what name
@@ -1635,11 +1735,12 @@ struct ValFacts {
 }
 
 /// Per-claim-group facts, `None` when the group's vals disagree. A group is
-/// every val sharing `(il_name, claim shape)` — the resolution the IL side
+/// every val sharing a [`ClaimSlot`] — the resolution the IL side
 /// can actually distinguish. Same-group vals with *identical* facts keep them
 /// (the five same-arity `TaskBuilder.MergeSources` extension overloads all
 /// stay flagged); a group whose vals disagree **under-sets** the disagreeing
-/// fact rather than guessing which val owns which MethodDef — the same
+/// fact rather than guessing which val owns which MethodDef, and keeps no method
+/// for them if they disagree on the name — the same
 /// conservative posture the retired `should_flag_extension` /
 /// `resolve_member_source_name` overlays took for their same-arity residual
 /// (`docs/fcs-divergences.md`).
@@ -1679,15 +1780,17 @@ fn rebuild_module_member_list(
     target: &ModuleMemberTarget,
     physical: &PhysicalMethods,
 ) {
-    // Unanimity-of-facts per claim group (see [`GroupFacts`]).
-    let mut groups: HashMap<(&str, ClaimShape), GroupFacts> = HashMap::new();
-    for v in &target.vals {
-        if v.is_literal {
+    // The slot of each val, by the val's position, and unanimity-of-facts per
+    // slot (see [`GroupFacts`]).
+    let slots = claim_slots(target, &ecma.members);
+    let mut groups: HashMap<ClaimSlot, GroupFacts> = HashMap::new();
+    for (v, slot) in target.vals.iter().zip(&slots) {
+        let (false, Some(slot)) = (v.is_literal, *slot) else {
             continue;
-        }
+        };
         let facts = val_facts(v);
         groups
-            .entry((v.il_name(), claim_shape(v)))
+            .entry(slot)
             .and_modify(|g| {
                 if g.source_name.as_ref() != Some(&facts.source_name) {
                     g.source_name = None;
@@ -1770,8 +1873,20 @@ fn rebuild_module_member_list(
     // Per slot whose vals carry different doc keys, the positions in `members`
     // of the methods they claimed, which are paired with the keys once every
     // val has claimed (see the key's stamp below).
-    let mut unpaired: HashMap<(&str, ClaimShape), Vec<usize>> = HashMap::new();
-    for v in &target.vals {
+    let mut unpaired: HashMap<ClaimSlot, Vec<usize>> = HashMap::new();
+    // A name that more methods record than there are vals of it still belongs
+    // to one of those methods, so it is among these.
+    let named: std::collections::HashSet<ClaimSlot> = target
+        .vals
+        .iter()
+        .filter(|v| !v.is_literal)
+        .map(|v| ClaimSlot {
+            name: v.il_name(),
+            shape: claim_shape(v),
+            recorded: Some(&v.logical_name),
+        })
+        .collect();
+    for (v, claim) in target.vals.iter().zip(&slots) {
         // A `[<Literal>]` val compiles to a **static literal field**, not a method:
         // it claims that field. FCS brings it into scope (fsi: `open M` then bare
         // `LitVal` compiles), so a module without it would hide a bare name no
@@ -1811,9 +1926,26 @@ fn rebuild_module_member_list(
             }
             continue;
         }
-        let shape = claim_shape(v);
-        let name = v.il_name();
-        let matches_slot = |slot: &Option<Member>| claim_slot_matches(slot, name, shape);
+        // Several vals with names of their own and no method that says whose it
+        // is, or more methods than vals that say the same. Whichever method a
+        // name got could be another's.
+        let certain = claim
+            .and_then(|claim| Some((claim, &groups[&claim])))
+            .filter(|(_, facts)| facts.source_name.is_some());
+        let Some((claim, facts)) = certain else {
+            ecma.skipped_members.push(SkippedMember {
+                name: skipped_val_name(v),
+                reason: format!(
+                    "pickled module val `{}` has the compiled name `{}`, and nothing says for \
+                     certain which method of that name is its own",
+                    v.logical_name,
+                    v.il_name()
+                ),
+            });
+            continue;
+        };
+        let ClaimSlot { name, shape, .. } = claim;
+        let matches_slot = |slot: &Option<Member>| claim_slot_matches(slot, claim, &named);
         // A `.fsi`-gated assembly can hold a *hidden* helper sharing an
         // exported val's compiled name, shape, and arity (the helper is
         // absent from the signature pickle, so nothing else disambiguates).
@@ -1837,10 +1969,18 @@ fn rebuild_module_member_list(
                     _ => None,
                 }
             }
+            // Then a method that says nothing of its F# name before one that
+            // gives a name the module doesn't have, which is a hidden helper's.
             _ => pool
                 .iter()
-                .position(|s| matches_slot(s) && accessibility_matches(s))
-                .or_else(|| pool.iter().position(matches_slot)),
+                .enumerate()
+                .filter(|(_, s)| matches_slot(s))
+                .min_by_key(|(_, s)| {
+                    let records_another = claim.recorded.is_none()
+                        && matches!(s, Some(Member::Method(m)) if m.source_name.is_some());
+                    (!accessibility_matches(s), records_another)
+                })
+                .map(|(i, _)| i),
         };
         match claimed {
             Some(i) => {
@@ -1863,7 +2003,6 @@ fn rebuild_module_member_list(
                 // val the merge claimed — which is what lets a consumer split a
                 // parameterized active pattern's arguments, and lets the overload
                 // engine commit where it previously had to defer.
-                let facts = &groups[&(name, shape)];
                 m.arg_group_count = facts.arg_group_count.flatten();
                 // The val's type parameters' F#-only constraints, which have no
                 // IL encoding, and whether its type mentions a unit of measure,
@@ -1891,13 +2030,12 @@ fn rebuild_module_member_list(
                     }
                     _ => ArgGroups::Unknowable,
                 };
-                // Unanimous rename → the val's logical name; a conflicted
-                // group under-sets. The CLR `[Extension]`-attribute flag
+                // Unanimous rename → the val's logical name. The CLR `[Extension]`-attribute flag
                 // `project_method` read is never *cleared* — the pickle bit
                 // covers F#-native augmentations only.
                 m.source_name = facts.source_name.clone().flatten();
                 // The binding's pickled `DefinitionRange` — under-set (like the
-                // other facts) when a same-`(name, shape)` overload group's vals
+                // other facts) when a slot's vals
                 // disagree, since which val claimed which MethodDef is then
                 // unprovable and a wrong range would navigate to a sibling
                 // overload. A value binding is always a singleton group (module
@@ -1924,9 +2062,11 @@ fn rebuild_module_member_list(
                 // a guess the key's parameter types cannot always settle (fsc's
                 // array-rank spelling changed across versions). A refused method
                 // of the slot's name vetoes it too.
-                let unambiguous = slot_candidates.get(&(name, shape))
-                    == vals_per_slot.get(&(name, shape))
-                    && !refused.contains(name);
+                //
+                // A method that records the val's F# name is the val's.
+                let unambiguous = claim.recorded.is_some()
+                    || slot_candidates.get(&(name, shape)) == vals_per_slot.get(&(name, shape))
+                        && !refused.contains(name);
                 m.xml_doc_sig = match &facts.xml_doc_sig {
                     Some(key) => key.clone().filter(|k| {
                         unambiguous
@@ -1934,10 +2074,7 @@ fn rebuild_module_member_list(
                     }),
                     None => {
                         if unambiguous {
-                            unpaired
-                                .entry((name, shape))
-                                .or_default()
-                                .push(members.len());
+                            unpaired.entry(claim).or_default().push(members.len());
                         }
                         None
                     }
@@ -1962,7 +2099,7 @@ fn rebuild_module_member_list(
                 members.push(Member::Method(m));
             }
             None => ecma.skipped_members.push(SkippedMember {
-                name: name.to_string(),
+                name: skipped_val_name(v),
                 reason: format!(
                     "pickled module val `{}` ({shape:?}) has no matching projected IL member",
                     v.logical_name
@@ -1973,12 +2110,13 @@ fn rebuild_module_member_list(
     // Pair each disagreeing group's keys with the methods its vals claimed,
     // when every val of the slot claimed one, every val is documented, and the
     // methods' signatures force which key is whose (`doc_id::pair_keys_by_fit`).
-    for ((name, shape), claimed) in unpaired {
+    for (claim, claimed) in unpaired {
         let Some(keys) = target
             .vals
             .iter()
-            .filter(|v| !v.is_literal && v.il_name() == name && claim_shape(v) == shape)
-            .map(|v| v.xml_doc_sig.as_deref().map(|k| (k, v.measure_typars)))
+            .zip(&slots)
+            .filter(|&(v, slot)| !v.is_literal && *slot == Some(claim))
+            .map(|(v, _)| v.xml_doc_sig.as_deref().map(|k| (k, v.measure_typars)))
             .collect::<Option<Vec<(&str, usize)>>>()
         else {
             continue;
@@ -2026,6 +2164,10 @@ fn rebuild_module_member_list(
                     .to_string(),
             });
         } else {
+            let mut slot = slot;
+            if let Member::Method(m) = &mut slot {
+                m.source_name = None;
+            }
             members.push(slot);
         }
     }
@@ -6912,9 +7054,9 @@ mod tests {
 
     /// Member source names ride the claim: a compiled-name overload collision
     /// (`sprintf`/`ksprintf` ⇒ `PrintFormatToStringThen`) is broken by the
-    /// per-arity claim groups, and a collision arity cannot break (two
-    /// *different* logical names renamed to the same compiled name at the
-    /// same arity) under-sets rather than guesses.
+    /// per-arity claim groups, and one of the same arity by the F# name that
+    /// each method records. Where no method records one, the module says that
+    /// it has the names and gives them no method.
     #[test]
     fn member_list_assigns_source_names_by_claim_group() {
         let mut sprintf = ext_test_val_arity(Some("PrintFormatToStringThen"), 0, None, &[1]);
@@ -6938,35 +7080,69 @@ mod tests {
             .collect();
         assert_eq!(names, [(1, Some("sprintf")), (2, Some("ksprintf"))]);
 
-        // Same-arity rename collision with *differing* logical names: the
-        // group's source fact is conflicted, so both members under-set.
-        let mut a = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        a.logical_name = "first".to_string();
-        let mut b = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        b.logical_name = "second".to_string();
-        let entity = run_member_projection(
-            vec![a, b],
-            vec![
-                make_ecma_method_arity("Shared", 1),
-                make_ecma_method_arity("Shared", 1),
-            ],
-        );
-        for m in &entity.members {
-            let Member::Method(m) = m else {
-                panic!("module members are methods")
+        let shared = |name: &str| {
+            let mut val = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
+            val.logical_name = name.to_string();
+            val
+        };
+        // The methods, told apart by their tokens, in the other order.
+        let method = |token: u32, records: Option<&str>| {
+            let Member::Method(mut m) = make_ecma_method_arity("Shared", 1) else {
+                unreachable!("make_ecma_method_arity builds a method")
             };
-            assert_eq!(
-                m.source_name, None,
-                "conflicted same-arity rename group must under-set"
-            );
+            m.metadata_token = token;
+            m.source_name = records.map(str::to_string);
+            Member::Method(m)
+        };
+        let project = |methods: Vec<Member>| {
+            let entity = run_member_projection(vec![shared("first"), shared("second")], methods);
+            let named: Vec<(String, u32)> = entity
+                .members
+                .iter()
+                .map(|m| match m {
+                    Member::Method(m) => (
+                        m.source_name.clone().expect("a renamed method"),
+                        m.metadata_token,
+                    ),
+                    _ => panic!("module members are methods"),
+                })
+                .collect();
+            let skipped: Vec<String> = entity.skipped_members.into_iter().map(|s| s.name).collect();
+            (named, skipped)
+        };
+        let first = || ("first".to_string(), 1);
+        let second = || ("second".to_string(), 2);
+        assert_eq!(
+            project(vec![method(2, Some("second")), method(1, Some("first"))]),
+            (vec![first(), second()], vec![])
+        );
+        // One name is enough: the other method is the other val's.
+        assert_eq!(
+            project(vec![method(2, None), method(1, Some("first"))]),
+            (vec![first(), second()], vec![])
+        );
+        // A method that the signature hides records a name of no val.
+        assert_eq!(
+            project(vec![
+                method(3, Some("hidden")),
+                method(2, Some("second")),
+                method(1, Some("first")),
+            ])
+            .0,
+            [first(), second()]
+        );
+        let (named, skipped) = project(vec![method(2, None), method(1, None)]);
+        assert_eq!(named, []);
+        for name in ["first", "second"] {
+            assert!(skipped.iter().any(|s| s == name), "{name}: {skipped:?}");
         }
     }
 
     /// Definition ranges ride the claim like source names: preferred from the
     /// pickled pair's `DefinitionRange` component (`other_range` — the
     /// implementation range, not the possibly-`.fsi` `val_range`), stamped on
-    /// a unanimous claim group, and under-set when a same-`(name, shape)`
-    /// group's vals disagree (which val claimed which MethodDef is then
+    /// a unanimous claim group, and under-set when a slot's
+    /// vals disagree (which val claimed which MethodDef is then
     /// unprovable — a wrong range would navigate to a sibling overload).
     #[test]
     fn member_list_stamps_definition_ranges_by_claim_group() {
@@ -6980,13 +7156,14 @@ mod tests {
         value.logical_name = "answer".to_string();
         value.range = Some(prange(1, 20));
         value.other_range = Some(prange(0, 42));
-        // Two same-name same-arity vals with different ranges: conflicted group.
+        // Two vals of one F# name (extension members of two types) and arity,
+        // with different ranges: conflicted group.
         let mut a = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        a.logical_name = "first".to_string();
+        a.logical_name = "shared".to_string();
         a.range = Some(prange(0, 1));
         a.other_range = Some(prange(0, 1));
         let mut b = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        b.logical_name = "second".to_string();
+        b.logical_name = "shared".to_string();
         b.range = Some(prange(0, 2));
         b.other_range = Some(prange(0, 2));
 
@@ -7047,7 +7224,7 @@ mod tests {
 
     /// Doc-comment keys ride the claim like definition ranges: a unanimous
     /// claim group stamps its val's pickled `XmlDocSig`, an undocumented val
-    /// (empty sig) stamps nothing, and a same-`(name, shape)` group whose
+    /// (empty sig) stamps nothing, and a slot whose
     /// documented overloads carry different keys hands each method the key its
     /// signature fits — whichever val claimed it, since claiming is by name and
     /// arity — or, where the signatures do not force the pairing (both
@@ -7064,10 +7241,10 @@ mod tests {
         let mut bare = ext_test_val_arity(Some("bare"), 0, None, &[1]);
         bare.logical_name = "bare".to_string();
         let mut a = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        a.logical_name = "first".to_string();
+        a.logical_name = "shared".to_string();
         a.xmldoc_sig = "M:NS.M.Shared(System.Int32)".to_string();
         let mut b = ext_test_val_arity(Some("Shared"), 0, None, &[1]);
-        b.logical_name = "second".to_string();
+        b.logical_name = "shared".to_string();
         b.xmldoc_sig = "M:NS.M.Shared(System.String)".to_string();
         let mut lone = ext_test_val_arity(Some("Lone"), 0, None, &[1]);
         lone.logical_name = "lone".to_string();
@@ -7075,10 +7252,10 @@ mod tests {
         // Declared in the opposite order to their methods, so the first val
         // claims the method whose signature fits the second's key.
         let mut c = ext_test_val_arity(Some("Paired"), 0, None, &[1]);
-        c.logical_name = "third".to_string();
+        c.logical_name = "paired".to_string();
         c.xmldoc_sig = "M:NS.M.Paired(System.String)".to_string();
         let mut d = ext_test_val_arity(Some("Paired"), 0, None, &[1]);
-        d.logical_name = "fourth".to_string();
+        d.logical_name = "paired".to_string();
         d.xmldoc_sig = "M:NS.M.Paired(System.Int32)".to_string();
 
         let module = make_entity(
@@ -7800,7 +7977,7 @@ mod tests {
             "one per direction, plus the literal whose IL field is absent: {skips:?}"
         );
         assert!(
-            skips[0].0 == "NoSuchMethod" && skips[0].1.contains("no matching projected IL member"),
+            skips[0].0 == "missing" && skips[0].1.contains("no matching projected IL member"),
             "{skips:?}"
         );
         assert!(
