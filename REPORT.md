@@ -1,7 +1,7 @@
 # Report: #1864 and #2250, a quoted emoji is no character literal
 
-**Commit `50b31a7`** on `claude/emoji-in-comment-2250`, one commit on
-`origin/main` `066dfe0`. #1864 and #2250 are the same mistake, and this fixes
+**Commit `f9d5836`** on `claude/emoji-in-comment-2250`, one commit on
+`origin/main` `6aaa6c4`. #1864 and #2250 are the same mistake, and this fixes
 both.
 
 ## What it claims
@@ -55,12 +55,12 @@ check them again, or look for their issues:
 
 ## Checks
 
-On the newest `main` (`066dfe0`):
+On `main` at `6aaa6c4`:
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
-- The new test and the new `fsyacc_*` tests: 25 passed, none failed.
+- The new test: 4 passed, none failed.
 
-On the commit before I rebased it from `9dddaa8` (the rebase was clean, and none
-of the five new commits on `main` touches the parser itself):
+On the commit before I rebased it from `9dddaa8` (both rebases were clean; of
+the new commits on `main`, only #1639's fix touches the parser):
 - All `cst` tests: 5,654 passed and 85 failed, all in `print_roundtrip`. I had
   overloaded the machine, and its F# process ran out of its 120 seconds. Alone,
   all 446 `print_roundtrip` tests passed.
