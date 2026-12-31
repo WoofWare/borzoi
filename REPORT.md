@@ -1,8 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (3af835dc),
-on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d; not on main yet). Round
-1's findings are fixed; ready for round 2. This restarts the parked
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (45486bfb),
+on step 3 (2ad8f65d, on today's main). Round 2's findings are fixed; ready for
+round 3.
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
 alone).
@@ -63,6 +63,71 @@ It's the verdict's sketch, checked:
 6. **The plan.** Step 4 is definition alone. Hover over the sets is step 4c,
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
+
+## Codex round 2
+
+Four findings, all fixed in 45486bfb. Its base is now step 3's 2ad8f65d, on
+today's main.
+
+1. **Retries within one request.** At the first set whose references failed for
+   a moment, definition stops and falls back. It doesn't go on to the other
+   sets, so the references are resolved once per request.
+   `a_set_whose_references_failed_transiently_answers_on_the_next_request`
+   now counts resolutions: 1 in the failed request, then 2 in total after the
+   next request, which answers. Undo check: with `continue`, the count fails.
+2. **Work for nothing.** `locate_file_over_symbol_sets` asks
+   `compiles_as_implementation` (shared with hover) before reading any set.
+   `a_file_the_sets_cant_answer_in_folds_no_set` asks in a `.fsi` and in a
+   file the project doesn't compile, and holds no parse under any set
+   afterwards. Asked in the implementation file, it holds both. Undo check:
+   without the early check, the test fails.
+3. **The fallback test that couldn't fail** is gone. Its replacement,
+   `the_sets_answer_decline_or_leave_it_to_the_single_file`, is a unit test of
+   `project_definition`'s three results:
+   - the location, where the sets agree;
+   - `Served(None)`, where they differ, one has no declaration, or the cursor
+     is in skipped code;
+   - `NotServed`, for a signature file.
+
+   Its comment says why no whole program shows the difference. Undo check:
+   falling back where a set declines fails it.
+4. **`symbol_sets_states`** uses `common::with_subscriber`.
+
+## Your question: how many of the 71 are served, and what stops the others
+
+I cloned the 23 repositories at today's heads; I don't have the count's
+revisions. A probe on step 3's build asked borzoi's own evaluation and served
+fold for each of the 71 projects, with the real SDKs this machine has (10.0.112
+and 10.0.401).
+
+| result | as is here | with `global.json` removed |
+|---|---|---|
+| **tried over the sets** | **27** | **56** |
+| `DefineConstants` untrusted: `global.json` pins an SDK not installed (6, 8, 9 or 11) | 39 | 0 |
+| `DefineConstants` untrusted: unsupported project SDK | 1 | 0 |
+| `DefineConstants` untrusted: written by a target (FsToolkit.ErrorHandling ×2) | 0 | 2 |
+| refused first: a Compile item not there (Paket's `paket-files`, Fantomas's `.deps`) | 3 | 5 |
+| refused first: language version in doubt (`--test:` switch in `OtherFlags`, IcedTasks ×3) | 0 | 3 |
+| refused first: evaluation (IcedTasks) | 0 | 1 |
+| past the limit (Fable's `fcs-fable`, 3 names × 330 files) | 0 | 1 |
+| no verdict on the sets (Fable's copy of FCS) | 0 | 1 |
+| folds, no undecided name at today's head (Fantomas tests) | 0 | 1 |
+| project gone at today's head | 1 | 1 |
+
+- **The one reason that covers most is an SDK pin this machine can't
+  satisfy.** That's correct behaviour, not a borzoi gap: a user with the pinned
+  SDK installed evaluates those projects. The second column approximates
+  that: it evaluates them under SDK 10 instead, so read it as an estimate. With
+  the pins satisfied, 56 of 71 are tried.
+- Elmish and Farkle, which I took for ordinary projects last round, are among
+  the 39. So the cost table's "not served" is an artefact of the environment.
+  With their SDKs present they'd be served, and their lost-answer count is
+  still to measure.
+- Of what remains, the largest is **Compile items that a Paket restore or a
+  build step would fetch**. Those projects wouldn't fold for a user who
+  hasn't restored either. The others are one each.
+- So no single fixable reason stands out for a next step, unless CI and the
+  corpus ought to install the SDKs the projects pin.
 
 ## Codex round 1
 
@@ -180,12 +245,12 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on 3af835dc: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 45486bfb: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- Running on 3af835dc: the whole of `cargo test -p borzoi`,
+- Running on 45486bfb: the whole of `cargo test -p borzoi`,
   `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
   I'll add the results.
 - Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
