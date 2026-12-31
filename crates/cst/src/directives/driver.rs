@@ -96,6 +96,10 @@ pub enum PreprocError {
     /// A `#nowarn` / `#warnon` after other tokens on its line (FS3874). The
     /// directive still takes the rest of the line, as in FCS.
     WarnDirectiveNotFirst { range: Range<usize> },
+    /// A directive that is followed by a carriage return with no line feed
+    /// after it (FS1171). F# doesn't count that as the end of the line. The
+    /// range covers the carriage return.
+    LoneCarriageReturn { range: Range<usize> },
 }
 
 impl PreprocError {
@@ -127,6 +131,10 @@ impl PreprocError {
             PreprocError::UnclosedIfAtEof { .. } => "`#if` without matching `#endif`".to_string(),
             PreprocError::WarnDirectiveNotFirst { .. } => {
                 "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
+                    .to_string()
+            }
+            PreprocError::LoneCarriageReturn { .. } => {
+                "expected a newline after this directive, but found a carriage return on its own"
                     .to_string()
             }
         }
@@ -613,13 +621,13 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                 {
                     let range = r.range.clone();
                     self.ident_end = None;
-                    self.handle_directive_result(Ok(r), out);
                     out.push((
                         Err(PreprocError::WarnDirectiveNotFirst {
                             range: range.clone(),
                         }),
                         range,
                     ));
+                    self.handle_directive_result(Ok(r), out);
                     return true;
                 }
                 self.ident_end = (self.source.as_bytes().get(end) == Some(&b'#')
@@ -695,6 +703,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         out.push((Ok(marker), range));
     }
 
+    /// Whether a directive can start here. A carriage return without a line feed
+    /// doesn't end a line in F#. FCS skips a directive after one in an inactive
+    /// branch, and reads it with an error in active code.
     fn at_line_start(&self) -> bool {
         if self.pos == 0 {
             return true;
@@ -703,7 +714,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             return false;
         }
         let prev = self.source.as_bytes()[self.pos - 1];
-        prev == b'\n' || prev == b'\r'
+        prev == b'\n' || (prev == b'\r' && self.currently_active())
     }
 
     fn currently_active(&self) -> bool {
@@ -769,12 +780,31 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                 {
                     self.emit_trivia_marker(tt, r.range.clone(), out);
                 }
+                // We only recognise a `#line` directive if a newline follows it,
+                // so it never needs this check.
+                if !matches!(r.directive, Directive::Line { .. }) {
+                    self.check_line_end(r.range.end, out);
+                }
             }
             self.pos = r.range.end;
             self.invalidate_lexer();
             return;
         }
 
+        // FCS checks what follows a directive once it has read the directive to the
+        // end of its line, even in an inactive branch. It doesn't get that far if an
+        // `#if` or `#elif` has no space after it, or if it has already reported the
+        // extra text after an `#else` or `#endif`.
+        let reads_to_line_end = match &result {
+            Ok(_) => true,
+            Err(e) => match e.kind {
+                DirectiveErrorKind::MissingExpression | DirectiveErrorKind::ExpressionParse(_) => {
+                    true
+                }
+                DirectiveErrorKind::MissingSeparator
+                | DirectiveErrorKind::UnexpectedTokensAfterDirective => false,
+            },
+        };
         let (range, kind, expr_value, body_err, suppress_state) = match result {
             Ok(r) => {
                 // Trivia case handled above; `kind()` returns `Some` for the
@@ -852,19 +882,41 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             out.push((Err(PreprocError::Directive(e)), r));
         }
 
-        if !suppress_state
-            && let Some((err, span)) = apply_directive(
+        let chain_error = if suppress_state {
+            None
+        } else {
+            apply_directive(
                 &mut self.stack,
                 range.clone(),
                 kind,
                 expr_value,
                 parent_active,
             )
-        {
+        };
+        if let Some((err, span)) = chain_error {
+            // FCS stops lexing at an error like this, for example an `#endif` with
+            // no `#if`, so it never checks what follows the directive.
             out.push((Err(err), span));
+        } else if reads_to_line_end {
+            self.check_line_end(range.end, out);
         }
         self.pos = range.end;
         self.invalidate_lexer();
+    }
+
+    /// Report an error if a carriage return without a line feed is at `end`, the
+    /// end of a directive. FCS does this in the `endline` rule of `lex.fsl`.
+    fn check_line_end(&self, end: usize, out: &mut impl Sink<'a>) {
+        let bytes = self.source.as_bytes();
+        if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) != Some(&b'\n') {
+            let range = end..end + 1;
+            out.push((
+                Err(PreprocError::LoneCarriageReturn {
+                    range: range.clone(),
+                }),
+                range,
+            ));
+        }
     }
 
     fn eval_expr(&mut self, e: &Condition) -> bool {
@@ -1066,6 +1118,16 @@ fn apply_directive(
 mod reference {
     use super::*;
 
+    /// Whether a directive can start at byte `i`: at the start of a line, or, in
+    /// active code, after a carriage return without a line feed.
+    fn directive_can_start(bytes: &[u8], i: usize, stack: &[Frame]) -> bool {
+        match i.checked_sub(1).map(|before| bytes[before]) {
+            None | Some(b'\n') => true,
+            Some(b'\r') => stack.iter().all(|f| f.arm_lit),
+            Some(_) => false,
+        }
+    }
+
     /// Compute the "active byte mask" for `source` under `symbols`:
     /// `active[i] == true` iff byte `i` is in an active branch and not
     /// inside a directive line. Mirrors the same state transitions as
@@ -1076,8 +1138,9 @@ mod reference {
         let mut stack: Vec<Frame> = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if directive_can_start(bytes, i, &stack)
+                && let Some(d) = recognise_directive(source, i)
+            {
                 // Trivia directives: mark bytes inactive (they aren't real
                 // code) and advance, but don't touch the ifdef stack.
                 if let Ok(r) = &d
@@ -1165,8 +1228,9 @@ mod reference {
         let mut store = LineDirectiveStore::new();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if directive_can_start(bytes, i, &stack)
+                && let Some(d) = recognise_directive(source, i)
+            {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1231,8 +1295,9 @@ mod reference {
         let mut out = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
-            let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if directive_can_start(bytes, i, &stack)
+                && let Some(d) = recognise_directive(source, i)
+            {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -2759,10 +2824,16 @@ mod tests {
 
     /// The only errors on balanced sources are FS3874s, one over each
     /// visible warn directive with other text before it on its line.
+    ///
+    /// This doesn't check a source that has a carriage return without a line feed.
+    /// F# doesn't count one as the end of a line, so the source may not be balanced.
     fn check_no_errors_on_balanced_sources(
         s: &str,
         symbols: &HashSet<String>,
     ) -> Result<(), TestCaseError> {
+        if s.replace("\r\n", "\n").contains('\r') {
+            return Ok(());
+        }
         let errs: Vec<_> = lex_with_symbols(s, symbols)
             .filter_map(|(t, span)| t.err().map(|e| (e, span)))
             .collect();

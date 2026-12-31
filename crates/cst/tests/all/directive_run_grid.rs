@@ -22,6 +22,7 @@
 
 use std::collections::HashSet;
 use std::io::Write as _;
+use std::ops::Range;
 
 use borzoi_cst::directives::{
     DirectiveError, DirectiveErrorKind, DirectiveKind, ParseErrorKind, PreprocError,
@@ -69,7 +70,8 @@ enum Fault {
     ElifAfterElse,
     /// This directive after other text on its line.
     Misplaced(DirectiveKind),
-    /// Text after a directive (FS1171).
+    /// Something other than a comment or a newline after a directive, such as more
+    /// text or a carriage return without a line feed (FS1171).
     TrailingText,
     /// The source ends with an `#if` open.
     Unclosed,
@@ -141,6 +143,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
+        PreprocError::LoneCarriageReturn { .. } => Fault::TrailingText,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
             DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
@@ -342,5 +345,134 @@ fn diff_every_short_run_of_directive_lines() {
             "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all \
              directive_run_grid::"
         ),
+    );
+}
+
+/// The carriage returns without a line feed that FCS reports as FS1171 in `source`,
+/// and the ones that we report.
+fn lone_carriage_return_errors(source: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let fcs = fcs_all_diagnostics(&fcs_ast_batch(tmp.path()), source)
+        .into_iter()
+        .filter(|(span, message, _)| {
+            message.starts_with("Expected single line comment or end of line")
+                && source.as_bytes().get(span.start) == Some(&b'\r')
+        })
+        .map(|(span, _, _)| span)
+        .collect();
+    let ours = borzoi_cst::parser::parse(source)
+        .errors
+        .into_iter()
+        .filter(|e| e.message.contains("a carriage return on its own"))
+        .map(|e| e.span)
+        .collect();
+    (fcs, ours)
+}
+
+/// FCS reports FS1171 if a directive is followed by a carriage return without a line
+/// feed. It does so for `#if`, `#elif`, `#else` and `#endif`, even in an inactive
+/// branch, and for `#nowarn` and `#warnon` in an active one. Check that we report the
+/// error in the same places as FCS, and nowhere else.
+///
+/// Each source has at most one of these errors. After the first one, FCS reads the next
+/// line as active code even if the branch is inactive. We don't, so we may not agree
+/// about a second one.
+///
+/// After other directives, such as `#line` or `#r`, FCS reports a different error. We
+/// don't report that one, and this test doesn't check it.
+#[test]
+fn a_directive_that_ends_in_a_lone_carriage_return_is_an_error() {
+    let lines = [
+        "#if U",
+        "#if !U",
+        "#if U // c",
+        "#if U  ",
+        "#if (",
+        "#if //c",
+        "#if",
+        "#if(U)",
+        "#elif U",
+        "#elif !U // c",
+        "#elif (",
+        "#elif",
+        "#else",
+        "#else  ",
+        "#else // c",
+        "#else X",
+        "#endif",
+        "#endif // c",
+        "#endif X",
+        "  #endif",
+        "#nowarn \"1\"",
+        "#nowarn 1 // c",
+        "#nowarn",
+        "  #nowarn \"1\"",
+        "#warnon \"1\"",
+        "#line 5 \"a.fs\"",
+        "#light",
+        "#light \"on\"",
+        "#r \"x\"",
+        "#load \"x\"",
+    ];
+    // Put the directive in active code, in an active branch, and in inactive branches
+    // that are nested up to three deep.
+    let before = [
+        "",
+        "let a = 1\n",
+        "#if U\n",
+        "#if !U\n",
+        "#if !U\n#else\n",
+        "#if U\n#if !U\n",
+        "#if U\n#if U\n#else\n#if U\n",
+        // After a carriage return without a line feed.
+        "// c\r",
+        "let a = 1\r",
+        "#if U\nabc\r",
+        "#if U\n#if U\nabc\r",
+        // FCS skips the directives after the carriage returns, so the code is still
+        // inactive.
+        "#if U\nabc\r#else\n",
+        "#if U\nabc\r#endif\n",
+        "#if U\nabc\r#endif\r",
+        "#if U\nabc\r#if U\n",
+    ];
+    let ends = [
+        "\r",
+        "\rlet b = 1\n",
+        "\r\r\nlet b = 1\n",
+        "\r\nlet b = 1\n",
+        "\nlet b = 1\n",
+        "",
+    ];
+    let mut cases = Vec::new();
+    for before in before {
+        for line in lines {
+            cases.extend(ends.map(|end| format!("{before}{line}{end}")));
+        }
+    }
+    // `#nowarn` and `#warnon` can also follow code on the same line.
+    for line in ["#nowarn \"1\"", "#warnon \"1\" // c"] {
+        cases.extend(ends.map(|end| format!("let a = 1 {line}{end}")));
+    }
+
+    let errors = par_map(cases.len(), |i| lone_carriage_return_errors(&cases[i]));
+    let failures: Vec<String> = cases
+        .iter()
+        .zip(&errors)
+        .filter(|(_, (fcs, ours))| fcs != ours)
+        .map(|(source, (fcs, ours))| format!("{source:?}: FCS reports {fcs:?}, we report {ours:?}"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {}: {failures:#?}",
+        failures.len(),
+        cases.len()
+    );
+    let reported = errors.iter().filter(|(fcs, _)| !fcs.is_empty()).count();
+    assert!(
+        reported > 0 && reported < cases.len(),
+        "FCS reports the error in {reported} of {} sources",
+        cases.len()
     );
 }
