@@ -32,6 +32,15 @@ enum Step {
 }
 
 impl Condition {
+    /// Every symbol the condition mentions, whether or not [`Self::eval`]
+    /// would look it up.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Lookup(name) => Some(name.as_str()),
+            Step::Not | Step::SkipIfFalse(_) | Step::SkipIfTrue(_) => None,
+        })
+    }
+
     /// Call `lookup` for each symbol needed to decide the condition.
     /// F# symbol names are case-sensitive. Evaluation stops as soon as
     /// the answer is known, so you can record exactly which names mattered.

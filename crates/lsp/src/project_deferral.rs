@@ -436,6 +436,22 @@ impl Deferral {
     }
 }
 
+/// Whether a project whose files read names only the build decides
+/// ([`FoldRefusal::UndecidedSymbols`]) is read under every symbol set its
+/// build may use: the rule of `semantic::symbol_sets`, a function of the
+/// project's evaluation and texts alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SymbolSetsVerdict {
+    /// Every way of giving these names values is tried.
+    Tried { names: Vec<String> },
+    /// The files mention more such names than the most a project may for its
+    /// sets to be tried: these.
+    TooMany { names: Vec<String> },
+    /// The project has too many files to read each once for every way of
+    /// giving these names values.
+    TooDear { names: Vec<String>, files: usize },
+}
+
 /// Why we couldn't analyse the files in compilation order even though we could
 /// evaluate the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,10 +480,16 @@ pub enum FoldRefusal {
     /// `added` is present if we do know which symbols the project itself defines.
     /// It explains why the build may still define the ones in `names`. If it is
     /// absent, [`deferrals`] explains why we don't know the project's symbols.
+    ///
+    /// `sets` says whether the project is read under every symbol set its
+    /// build may use (#1254), worked out with the refusal from the project's
+    /// evaluation and texts; `None` where its own defines are unknown, so no
+    /// set can give a name a value.
     UndecidedSymbols {
         file: PathBuf,
         names: Vec<String>,
         added: Option<BuildAddedSymbols>,
+        sets: Option<Box<SymbolSetsVerdict>>,
     },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
@@ -475,6 +497,20 @@ pub enum FoldRefusal {
 }
 
 impl FoldRefusal {
+    /// The names whose every set of values is tried, if this refusal is one
+    /// they are tried for.
+    pub(crate) fn names_tried(&self) -> Option<&[String]> {
+        match self {
+            FoldRefusal::UndecidedSymbols {
+                sets: Some(sets), ..
+            } => match &**sets {
+                SymbolSetsVerdict::Tried { names } => Some(names),
+                SymbolSetsVerdict::TooMany { .. } | SymbolSetsVerdict::TooDear { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The cause phrase, or `None` for the arm the evaluation already explains.
     fn cause(&self) -> Option<String> {
         match self {
@@ -500,7 +536,9 @@ impl FoldRefusal {
                 file.display(),
                 lang_version_doubt_phrase(cause)
             )),
-            FoldRefusal::UndecidedSymbols { file, names, added } => {
+            FoldRefusal::UndecidedSymbols {
+                file, names, added, ..
+            } => {
                 let why = added
                     .as_ref()
                     .map(|added| format!(", because {}", build_added_phrase(added)));
