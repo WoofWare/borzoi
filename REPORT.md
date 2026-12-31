@@ -1,6 +1,8 @@
 # Name a library's module only where it has the rest of the path (#2475)
 
-**The commit:** `dc5e7f9` on `claude/type-before-its-module-2475`, on top of `main` at 066dfe0.
+**The commit:** `3056c2c` on `claude/type-before-its-module-2475`, on top of `main` at ce1e07c.
+
+**Rebased over #2478.** The two conflicts were additions side by side, and I kept both. After it I ran `library_type_and_module_grid`, `dotted_head_order_grid`, `companion_head_diff`, `opened_module_head_grid` and three neighbours again, and Clippy on `borzoi-sema`: all pass, and no manifest moves.
 
 **The 84 wrong answers of #2475: 77 go, 2 were gone already, and 5 stay for another reason.** 7 more go in FsToolkit.ErrorHandling. The cost is 23 right answers, all in FSharp.Data's tests, and none on the 23 projects.
 
@@ -52,11 +54,29 @@ By name only, with the study's harness on `main` at 8b51c73, with and without th
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of the manifest moves |
 | undoing 9 parts, one at a time | a test fails each time. A tenth made no difference, so I took it out |
 
-The full tests ran before I took out that tenth part, and on `main` at 8b51c73. After it, on the newest `main`, I ran 127 of them again: the grids that this can move.
+The full tests ran before I took out that tenth part, and on `main` at 8b51c73. After it I ran 127 of them again at 066dfe0, with the sweeps and the gate. Since the rebase to ce1e07c, only the seven groups named at the top and Clippy have run.
 
 **Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, a subagent and codex.
 
 ## Follow-ups
 
-- Two types of one name (the 5 above): the older one has the next name by an extension.
-- Several F# functions with one compiled name: we know none of their F# names, so they get no answer anywhere.
+**Two types of one name** (the 5 `HtmlDocument`s). F# takes the older type, whose extension member has the next name. We take the newer.
+
+```fsharp
+// L.fs, the library
+namespace Older
+type D = { X: int }
+[<AutoOpen>]
+module Ext =
+    type D with static member Parse (s: string) = { X = s.Length }
+namespace Newer
+type D () = class end
+
+// A.fs, the program
+module A
+open Older
+open Newer
+let a = D.Parse "x"         // F#: `D` is Older.D. We say Newer.D, and nothing for `Parse`.
+```
+
+**Several F# functions with one compiled name** is #2171.
