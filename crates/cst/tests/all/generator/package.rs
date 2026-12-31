@@ -37,6 +37,27 @@ const TARGETS: [&str; 3] = [
     "aarch64-apple-darwin",
 ];
 
+/// Each file in the package except for the programs, and where its contents come from. The second is
+/// relative to `package_source`.
+const PACKED: [(&str, &str); 10] = [
+    ("LICENCE_fsharp.md", "../../../LICENCE_fsharp.md"),
+    ("LICENSE-APACHE", "../../../LICENSE-APACHE"),
+    ("LICENSE-MIT", "../../../LICENSE-MIT"),
+    ("LICENSE-compiler-rt", "LICENSE-compiler-rt"),
+    ("LICENSE-libunwind", "LICENSE-libunwind"),
+    ("LICENSE-musl", "LICENSE-musl"),
+    ("README.md", "README.md"),
+    ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"),
+    (
+        "build/WoofWare.Doggerel.targets",
+        "../command/msbuild/WoofWare.Doggerel.targets",
+    ),
+    (
+        "buildMultiTargeting/WoofWare.Doggerel.targets",
+        "buildMultiTargeting/WoofWare.Doggerel.targets",
+    ),
+];
+
 /// The directory in `DOGGEREL_RELEASE`, if it is set. It contains the package, as
 /// `packages/WoofWare.Doggerel.<version>.nupkg`, and the programs that were packed in it, as
 /// `programs/<platform>/doggerel`.
@@ -506,29 +527,10 @@ fn the_package_has_the_expected_contents() {
     ] {
         assert!(files.remove(&file), "{file} is missing from {files:?}");
     }
-    // Each file, and where its contents come from.
-    let sources = [
-        ("LICENCE_fsharp.md", "../../../LICENCE_fsharp.md"),
-        ("LICENSE-APACHE", "../../../LICENSE-APACHE"),
-        ("LICENSE-MIT", "../../../LICENSE-MIT"),
-        ("LICENSE-compiler-rt", "LICENSE-compiler-rt"),
-        ("LICENSE-libunwind", "LICENSE-libunwind"),
-        ("LICENSE-musl", "LICENSE-musl"),
-        ("README.md", "README.md"),
-        ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"),
-        (
-            "build/WoofWare.Doggerel.targets",
-            "../command/msbuild/WoofWare.Doggerel.targets",
-        ),
-        (
-            "buildMultiTargeting/WoofWare.Doggerel.targets",
-            "buildMultiTargeting/WoofWare.Doggerel.targets",
-        ),
-    ];
     let programs = PLATFORMS.map(|platform| format!("tools/{platform}/doggerel"));
-    let expected = sources.iter().map(|(file, _)| (*file).to_owned());
+    let expected = PACKED.iter().map(|(file, _)| (*file).to_owned());
     assert_eq!(files, expected.chain(programs).collect());
-    for (file, source) in sources {
+    for (file, source) in PACKED {
         let packed = fs::read(package.join(file)).unwrap();
         let source = fs::read(package_source().join(source)).unwrap();
         assert!(packed == source, "{file}");
@@ -555,6 +557,119 @@ fn the_package_has_the_expected_contents() {
     let nuspec = fs::read_to_string(nuspec).unwrap();
     assert!(nuspec.contains("FSharp.Core"), "{nuspec}");
     assert!(!nuspec.contains("Doggerel"), "{nuspec}");
+}
+
+/// The version of the package counts the commits that change something the package is made from, so
+/// `version.json` has to list all of that.
+#[test]
+fn the_version_counts_every_change_to_the_package() {
+    let repository = package_source().join("../../..").canonicalize().unwrap();
+    let from_repository = |path: &Path| {
+        let path = path.canonicalize().unwrap();
+        let path = path.strip_prefix(&repository).unwrap();
+        format!(":/{}", path.to_str().unwrap())
+    };
+    // What decides how the programs are built, and with which libraries.
+    let build = ["Cargo.lock", "Cargo.toml", "flake.lock", "flake.nix"];
+    let mut expected: BTreeSet<String> = build
+        .iter()
+        .map(|file| from_repository(&repository.join(file)))
+        .collect();
+    for directory in workspace_crates("borzoi-generate") {
+        for part in ["Cargo.toml", "build.rs", "src"] {
+            let part = directory.join(part);
+            if part.exists() {
+                expected.insert(from_repository(&part));
+            }
+        }
+    }
+    // `./` stands for everything in the package's own directory.
+    expected.insert("./".to_owned());
+    for (_, source) in PACKED {
+        if source.starts_with("..") {
+            expected.insert(from_repository(&package_source().join(source)));
+        }
+    }
+    let version = fs::read_to_string(package_source().join("version.json")).unwrap();
+    let version: Value = serde_json::from_str(&version).unwrap();
+    // With a third number here, the count of the commits would be the fourth, which NuGet leaves out.
+    let numbers = version["version"].as_str().unwrap().split('.');
+    let numbers: Vec<u32> = numbers.map(|number| number.parse().unwrap()).collect();
+    assert_eq!(
+        numbers.len(),
+        2,
+        "the version has to be two numbers, not {numbers:?}"
+    );
+    let filters: Vec<String> = serde_json::from_value(version["pathFilters"].clone()).unwrap();
+    assert_eq!(
+        filters,
+        expected.into_iter().collect::<Vec<_>>(),
+        "`pathFilters` in {} is on the left",
+        package_source().join("version.json").display()
+    );
+}
+
+/// Whether the package gets its version from Git depends on a package reference, so it is decided when
+/// the project is restored. Packing with a different choice would silently use the wrong version, so
+/// it is an error.
+#[test]
+fn restoring_and_packing_have_to_agree_about_the_version() {
+    let project = package_source().join("WoofWare.Doggerel.csproj");
+    let given = format!("-p:Version={TEST_VERSION}");
+    for is_given_first in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let set = |name: &str, path: &str| format!("-p:{name}={}", root.join(path).display());
+        let output = [
+            set("DoggerelPrograms", "programs"),
+            set("PackageOutputPath", "packages"),
+            set("BaseIntermediateOutputPath", "obj/"),
+            set("BaseOutputPath", "bin/"),
+        ];
+        let arguments = |is_given: bool| {
+            let output = output.iter().map(String::as_str);
+            let given = is_given.then_some(given.as_str());
+            output.chain(given).collect::<Vec<_>>()
+        };
+        succeeds("restore", &project, &arguments(is_given_first));
+        let mut pack = arguments(!is_given_first);
+        pack.push("--no-restore");
+        let output = dotnet("pack", &project, &pack);
+        let text = text_of(&output);
+        assert!(!output.status.success(), "{text}");
+        assert!(text.contains("Restore the project again"), "{text}");
+        assert!(!root.join("packages").exists());
+    }
+}
+
+/// The directories of the crates in this workspace that `package` is built from on at least one
+/// platform, including its own.
+fn workspace_crates(package: &str) -> BTreeSet<PathBuf> {
+    let package = format!("--package={package}");
+    let mut found = BTreeSet::new();
+    for target in TARGETS {
+        let tree = stdout_of(
+            "cargo",
+            &[
+                "tree",
+                "--locked",
+                &package,
+                "--edges=normal,build",
+                "--prefix=none",
+                "--no-dedupe",
+                "--format={p}",
+                "--target",
+                target,
+            ],
+        );
+        // Only a crate in the workspace has its directory at the end of the line.
+        let directories = tree.lines().filter_map(|line| {
+            let (_, directory) = line.strip_suffix(')')?.rsplit_once(" (")?;
+            directory.starts_with('/').then(|| PathBuf::from(directory))
+        });
+        found.extend(directories);
+    }
+    found
 }
 
 /// The version of Rust that builds the package's programs.

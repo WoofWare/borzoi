@@ -11,7 +11,8 @@
 # The app provides a pinned dotnet SDK (must match the flake's `dotnet-sdk`)
 # plus `nuget-to-json` on PATH. The script restores every .NET project that
 # `cargo test` drives — the C# sidecar and its xUnit tests, fcs-dump, the
-# assembly-crate fixtures, and the csharp-sidecar test fixtures — into a
+# assembly-crate fixtures, and the csharp-sidecar test fixtures — and the
+# project that packs `WoofWare.Doggerel`, into a
 # throwaway global-packages folder fed only by nuget.org, then hands that
 # folder to `nuget-to-json`, which emits one `{pname, version, hash}` record
 # per restored .nupkg.
@@ -65,7 +66,8 @@ cat >"$config" <<'EOF'
 </configuration>
 EOF
 
-# Every project cargo test shells out to dotnet for.
+# Every project cargo test shells out to dotnet for, and the one that packs
+# `WoofWare.Doggerel`.
 project_list="$work/projects.txt"
 {
   echo tools/csharp-sidecar/csharp-sidecar.csproj
@@ -75,6 +77,7 @@ project_list="$work/projects.txt"
   echo tools/nuget-oracle/nuget-oracle.fsproj
   echo tools/msbuild-condition-oracle/msbuild-condition-oracle.fsproj
   echo tools/inheritdoc-oracle/inheritdoc-oracle.csproj
+  echo crates/generator/package/WoofWare.Doggerel.csproj
   find crates/assembly/tests/fixtures/assembly -maxdepth 2 \
     \( -name '*.csproj' -o -name '*.fsproj' \) | sort
   find tools/csharp-sidecar/test-fixtures \
