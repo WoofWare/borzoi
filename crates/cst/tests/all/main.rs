@@ -33,6 +33,7 @@ mod fsyacc_engine;
 mod fsyacc_oracle_terminals;
 mod fsyacc_tables;
 mod generator;
+mod hash_in_interpolated_string_grid;
 mod kind_name_totality;
 mod language_features;
 mod langversion_gate;

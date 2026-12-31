@@ -281,7 +281,16 @@ impl<'src> Parser<'src> {
                     // wrapper (FCS's `Paren(LibraryOnlyILAssembly)`).
                     // `raw_after_lparen_starts_expr` admits `Hash` too, so the
                     // gating lookaheads agree this `(` starts an atom.
-                    Some(Token::Hash) => self.parse_inline_il_expr(),
+                    //
+                    // The raw `#` must also meet the filtered cursor with no
+                    // layout token in front of it. A line break can put one
+                    // there (a `#` at the start of the next line), and FCS's
+                    // grammar has no rule for it after `(` and reports it, so
+                    // that `(` is the paren-expression body below, which does
+                    // the same.
+                    Some(Token::Hash) if self.next_tokens_unbroken(2) => {
+                        self.parse_inline_il_expr()
+                    }
                     Some(Token::RParen) => self.parse_const_expr(),
                     // Everything else `peek_is_expr_start` admitted — a
                     // paren-wrapped expression body (incl. a block `let`/`use`,
