@@ -49,7 +49,7 @@ fn union_named<'a>(entities: &'a [Entity], namespace: &[&str], name: &str) -> &'
 fn cases(e: &Entity) -> &[UnionCase] {
     match &e.union_cases {
         UnionCases::Known(cases) => cases,
-        UnionCases::Unknowable => panic!("{}: cases unknowable", e.name),
+        other => panic!("{}: {other:?}", e.name),
     }
 }
 

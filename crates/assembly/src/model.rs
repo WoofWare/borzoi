@@ -535,29 +535,50 @@ pub struct AssemblyProjectionSkips {
     pub fsharp_signature_non_authoritative: bool,
 }
 
-/// Which cases of a union an F# caller in another assembly can use. Check
+/// What a library's F# signature says about a union's cases. Check
 /// [`Entity::union_cases`] when deciding what an `open` brings into scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum UnionCases {
-    /// All public case names in declaration order. An empty list means no case
-    /// is accessible. For example, opening a module that defines `type U =
-    /// private | Hidden` leaves an earlier binding named `Hidden` in scope.
+    /// Every case, in declaration order. A caller in another assembly can use
+    /// them.
     Known(Vec<UnionCase>),
+    /// Every case, in declaration order, of a union whose cases are `private`
+    /// or `internal`, such as `type U = private | A | B`.
+    ///
+    /// Another assembly can't use them, but an `open` brings their names into
+    /// scope all the same. After it, `A` means this case and not an earlier
+    /// `A`, and F# reports that the case isn't accessible.
+    Private(Vec<UnionCase>),
+    /// The signature doesn't say what the type is, for example because the
+    /// `.fsi` file has only `type U`. To another assembly the type has no
+    /// cases, and an `open` brings none into scope.
+    Hidden,
     /// The reader couldn't recover the cases or match them to this union. An
     /// `open` could introduce a case that shadows an earlier name. This is also
     /// the value on entities that aren't unions.
     Unknowable,
 }
 
-/// A union case accessible from another assembly.
+impl UnionCases {
+    /// The cases that another assembly can use, or `None` if the reader
+    /// doesn't know them.
+    pub fn accessible(&self) -> Option<&[UnionCase]> {
+        match self {
+            UnionCases::Known(cases) => Some(cases),
+            UnionCases::Private(_) | UnionCases::Hidden => Some(&[]),
+            UnionCases::Unknowable => None,
+        }
+    }
+}
+
+/// A case of a union, as the F# signature declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct UnionCase {
     /// The F# source name to match when resolving an unqualified case name.
     pub name: String,
-    /// The position in declaration order, counting inaccessible cases too. Use
-    /// this index to find the corresponding entry in
+    /// The position in declaration order. Use this index to find the corresponding entry in
     /// [`Entity::union_case_makers`].
     pub declaration_index: u32,
     /// The fields declared by this case.
@@ -749,7 +770,7 @@ pub struct Entity {
     /// ruling out a name. For C#-style extensions, see
     /// [`Self::is_extension_container`].
     pub extension_member_names: Vec<String>,
-    /// The union cases accessible from another assembly.
+    /// The union's cases, and whether another assembly can use them.
     /// [`UnionCases::Unknowable`] means the reader couldn't recover the cases
     /// or this entity isn't a union.
     pub union_cases: UnionCases,
