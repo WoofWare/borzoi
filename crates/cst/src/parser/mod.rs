@@ -602,6 +602,7 @@ fn parse_tree(
     // `raw_tokens` for losslessness.
     let filter_run = filter_collect(&raw_tokens, lang);
     let mut filtered_tokens = filter_run.tokens;
+    let adjacent_prefix_ops = filter_run.adjacent_prefix_ops;
     let offside_diagnostics: Vec<OffsideDiagnostic> = filter_run.diagnostics;
     let extended_openers = extended_interpolation_openers(source, &raw_tokens);
     let shape_depends_on_language_version =
@@ -611,7 +612,7 @@ fn parse_tree(
     // FCS's token-layer sign fold (`LexFilter.fs:2694`). Done before the
     // parser runs so a signed literal is a single token in both expression
     // and pattern position. See `sign_fold`.
-    let folded = sign_fold::fold_adjacent_signs(&raw_tokens, &mut filtered_tokens);
+    let folded = sign_fold::fold_adjacent_signs(&adjacent_prefix_ops, &mut filtered_tokens);
     // A lex-filter gate reports at FCS's lexbuf lexeme, which for a token the
     // filter handed over is that token's range; FCS folds a sign into a
     // literal before handing it over, so a literal the fold merged reports
@@ -666,8 +667,13 @@ fn parse_tree(
         .map(|i| raw_tokens.span(i))
         .collect();
 
-    let mut parser = Parser::new(source, raw_tokens, filtered_tokens);
-    parser.tree_height_stop = initial_stop;
+    let mut parser = Parser::new(
+        source,
+        raw_tokens,
+        filtered_tokens,
+        adjacent_prefix_ops,
+        initial_stop,
+    );
     // A recursion limit alone misses chains like `f a a a`. A loop
     // builds each application around its predecessor.
     // The parse stops once the tree would reach `tree_height_stop`, but that
@@ -1323,6 +1329,10 @@ struct Parser<'src> {
     /// Trivia-free token stream as seen by the productions, with the cursor
     /// that walks it. The cursor is monotonic — we only index, never pop.
     filtered: FilteredCursor<'src>,
+    /// Where each operator the lex filter read as a prefix operator starts
+    /// ([`crate::lexfilter::FilterRun::adjacent_prefix_ops`]), for
+    /// [`Self::op_is_adjacent_prefix`].
+    adjacent_prefix_ops: Vec<u32>,
     /// `block_depth_prefix[i]`: `OBLOCKBEGIN`s minus `OBLOCKEND`s among the
     /// filtered tokens `0..i` ([`Self::block_balance`]).
     block_depth_prefix: Vec<i32>,
