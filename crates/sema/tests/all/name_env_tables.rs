@@ -11,21 +11,15 @@
 //! show by themselves: an entry from a reference would be one that the model
 //! doesn't have.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::collections::BTreeSet;
 
-use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode as _, ImplFile};
-
-use crate::common::name_tables::{self, Item, NameTables, Place, Wanted, name_tables};
-use crate::common::{env_usize_or, fixture_tree};
-use crate::name_env::declared::Mark;
-use crate::name_env::environment::{Entries, Entry, Environment, Table};
-use crate::name_env::walk::walk_project;
 use borzoi_oracle_harness::par_map::par_map;
 
-const NAMES: [&str; 5] = ["X", "Y", "Z", "N", "M"];
+use crate::common::env_usize_or;
+use crate::common::name_tables::{Item, NameTables, Place};
+use crate::name_env::declared::Mark;
+use crate::name_env::environment::{Entries, Entry, Environment, Table};
+use crate::name_env::projects::{Forms, NAMES, Project, check, project, whole_text};
 
 // ---- comparing -----------------------------------------------------------------
 
@@ -164,440 +158,16 @@ fn compare_item(out: &mut Compared, what: &str, ours: &Entries, theirs: Option<&
 
 // ---- random projects ---------------------------------------------------------------
 
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: usize) -> usize {
-        // xorshift64*
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        let next = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D);
-        usize::try_from(next % n as u64).unwrap()
-    }
-
-    fn one_in(&mut self, n: usize) -> bool {
-        self.below(n) == 0
-    }
-
-    fn pick<'a>(&mut self, of: &'a [&'a str]) -> &'a str {
-        of[self.below(of.len())]
-    }
-}
-
-/// Writes one project. It takes some care not to declare a name twice where F#
-/// refuses that, and leaves the rest to F#, which rejects some of what comes out.
-struct Writer {
-    rng: Rng,
-    text: String,
-    /// The lines whose errors are expected: an `open` of nothing opens nothing.
-    may_fail: BTreeSet<u32>,
-    probes: usize,
-    /// Whether to write some of the forms that the model doesn't follow.
-    any_form: bool,
-}
-
-/// Names that a module or namespace has already: its types, by their number of
-/// parameters (an exception has every number), and its modules.
-#[derive(Default)]
-struct Taken {
-    types: BTreeSet<(String, usize)>,
-    modules: BTreeSet<String>,
-    values: BTreeSet<String>,
-    /// Types and modules of an earlier part of the namespace. A type and a module
-    /// of one name have to be in one part.
-    earlier_types: BTreeSet<String>,
-    earlier_modules: BTreeSet<String>,
-}
-
-impl Taken {
-    fn next_part(&mut self) {
-        self.earlier_types = self.types.iter().map(|(name, _)| name.clone()).collect();
-        self.earlier_modules = self.modules.clone();
-    }
-
-    fn may_have_module(&self, name: &str) -> bool {
-        let exception = self.types.contains(&(name.to_owned(), 2));
-        !exception && !self.modules.contains(name) && !self.earlier_types.contains(name)
-    }
-
-    fn reserve(&mut self, name: &str) {
-        self.types.extend((0..3).map(|n| (name.to_owned(), n)));
-        self.modules.insert(name.to_owned());
-    }
-}
-
-/// What the namespaces of a project have so far, by path.
-#[derive(Default)]
-struct Namespaces(BTreeMap<String, Taken>);
-
-impl Namespaces {
-    /// Make a namespace of the path, unless something has a name of it.
-    fn declare(&mut self, path: &str) -> bool {
-        let mut parent = String::new();
-        for name in path.split('.') {
-            let whole = if parent.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{parent}.{name}")
-            };
-            if !self.0.contains_key(&whole) {
-                let of_parent = self.0.entry(parent).or_default();
-                let is_type = of_parent.types.iter().any(|(n, _)| n == name);
-                if is_type || of_parent.modules.contains(name) {
-                    return false;
-                }
-                of_parent.reserve(name);
-                self.0.insert(whole.clone(), Taken::default());
-            }
-            parent = whole;
-        }
-        true
-    }
-}
-
-const CONTESTED: [&str; 3] = ["X", "Y", "Z"];
-const PARAMETERS: [&str; 3] = ["", "<'a>", "<'a, 'b>"];
-
-impl Writer {
-    fn line(&mut self, depth: usize, line: &str) {
-        writeln!(self.text, "{}{line}", "    ".repeat(depth)).unwrap();
-    }
-
-    fn name(&mut self) -> &'static str {
-        CONTESTED[self.rng.below(3)]
-    }
-
-    /// One to three different names.
-    fn several(&mut self) -> Vec<&'static str> {
-        let (first, count) = (self.rng.below(3), self.rng.below(3) + 1);
-        (0..count).map(|i| CONTESTED[(first + i) % 3]).collect()
-    }
-
-    fn private(&mut self) -> &'static str {
-        if self.rng.one_in(8) { "private " } else { "" }
-    }
-
-    fn path(&mut self) -> String {
-        let global = if self.rng.one_in(12) { "global." } else { "" };
-        let mut path = format!(
-            "{global}{}",
-            self.rng.pick(&["N", "M", "X", "Y", "Z", "N", "M"])
-        );
-        while self.rng.one_in(2) && path.len() < 5 {
-            path = format!("{path}.{}", self.name());
-        }
-        path
-    }
-
-    fn may_fail(&mut self, depth: usize, line: &str) {
-        self.line(depth, line);
-        self.may_fail
-            .insert(u32::try_from(self.text.lines().count()).unwrap());
-    }
-
-    /// A lookup of a name that isn't contested, so that F# has its tables here.
-    fn probe(&mut self, depth: usize, in_module: bool) {
-        self.probes += 1;
-        let probe = format!("p{} () = id", self.probes);
-        if in_module {
-            self.line(depth, &format!("let {probe}"));
-        } else {
-            self.line(depth, &format!("module Probe{} =", self.probes));
-            self.line(depth + 1, &format!("let {probe}"));
-        }
-    }
-
-    fn declarations(&mut self, depth: usize, in_module: bool, taken: &mut Taken) {
-        for _ in 0..self.rng.below(5) + 1 {
-            if self.any_form && self.rng.one_in(8) {
-                self.unfollowed(depth, in_module, taken);
-            }
-            match self.rng.below(if in_module { 24 } else { 17 }) {
-                0..6 => self.types(depth, taken),
-                6 => {
-                    let name = self.name();
-                    let new = (0..3).all(|n| !taken.types.contains(&(name.into(), n)));
-                    if new && !taken.modules.contains(name) {
-                        taken.types.extend((0..3).map(|n| (name.to_owned(), n)));
-                        let private = self.private();
-                        self.line(depth, &format!("exception {private}{name}"));
-                    }
-                }
-                7..12 if depth < 3 => {
-                    let name = self.name();
-                    if taken.may_have_module(name) {
-                        taken.modules.insert(name.into());
-                        if self.rng.one_in(3) {
-                            self.line(depth, "[<AutoOpen>]");
-                        }
-                        let private = self.private();
-                        self.line(depth, &format!("module {private}{name} ="));
-                        self.declarations(depth + 1, true, &mut Taken::default());
-                    }
-                }
-                7..14 => {
-                    let path = self.path();
-                    self.may_fail(depth, &format!("open {path}"));
-                }
-                14..17 => self.probe(depth, in_module),
-                17..21 => {
-                    let name = self.name();
-                    if taken.values.insert(name.into()) {
-                        if self.rng.one_in(4) {
-                            self.line(depth, "[<Literal>]");
-                        }
-                        let private = self.private();
-                        self.line(depth, &format!("let {private}{name} = 1"));
-                    }
-                }
-                21 => {
-                    let cases = self.several();
-                    let (name, private) = (cases.join("|"), self.private());
-                    if taken.values.insert(name.clone()) {
-                        let (last, others) = cases.split_last().unwrap();
-                        let others = others.iter().enumerate();
-                        let others: String = others
-                            .map(|(i, c)| format!("if q = {i} then {c} else "))
-                            .collect();
-                        self.line(
-                            depth,
-                            &format!("let {private}(|{name}|) q = {others}{last}"),
-                        );
-                    }
-                }
-                _ => {
-                    let (name, path) = (self.name(), self.path());
-                    self.may_fail(depth, &format!("module {name} = {path}"));
-                }
-            }
-        }
-        self.probe(depth, in_module);
-    }
-
-    /// One of the forms that the model doesn't follow yet.
-    fn unfollowed(&mut self, depth: usize, in_module: bool, taken: &mut Taken) {
-        let name = self.name();
-        match self.rng.below(if in_module { 6 } else { 4 }) {
-            0 => {
-                let path = self.path();
-                self.may_fail(depth, &format!("open type {path}"));
-            }
-            1 if taken.may_have_module(name) => {
-                taken.modules.insert(name.into());
-                if self.rng.one_in(2) {
-                    self.line(depth, "[<AutoOpen>]");
-                }
-                self.line(depth, &format!("module rec {name} ="));
-                let [value, union, case] = [(); 3].map(|()| self.name());
-                self.line(depth + 1, &format!("let {value} = 1"));
-                self.line(depth + 1, &format!("type {union} = | {case}"));
-            }
-            2 | 3
-                if !taken.earlier_modules.contains(name)
-                    && taken.types.insert((name.into(), 0)) =>
-            {
-                self.line(depth, &format!("[<Measure>] type {name}"));
-            }
-            4 if taken.values.insert(name.into()) => {
-                self.line(depth, &format!("let ({name}, _) = 1, 2"));
-            }
-            5 if taken.types.iter().all(|(n, _)| n != name) && taken.may_have_module(name) => {
-                taken.types.extend((0..3).map(|n| (name.to_owned(), n)));
-                self.line(
-                    depth,
-                    &format!("exception {name} = System.ArgumentException"),
-                );
-            }
-            _ => {}
-        }
-    }
-
-    fn types(&mut self, depth: usize, taken: &mut Taken) {
-        let mut keyword = "type";
-        for _ in 0..=usize::from(self.rng.one_in(5)) {
-            let (name, private) = (self.name(), self.private());
-            let mut arity = [0, 0, 0, 1, 1, 2][self.rng.below(6)];
-            let several = self.several();
-            let mut attribute = "";
-            let union = |cases: &[&str]| {
-                cases
-                    .iter()
-                    .map(|c| format!("| {c}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            let record = |labels: &[&str]| {
-                labels
-                    .iter()
-                    .map(|l| format!("{l}: int"))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            };
-            // The representation may be private where the type isn't.
-            let hidden = self.private();
-            let body = match self.rng.below(14) {
-                0..3 => "() = class end".to_owned(),
-                3 => " = class end".into(),
-                4 => " = interface end".into(),
-                5..8 => {
-                    if self.rng.one_in(4) {
-                        attribute = "[<RequireQualifiedAccess>]";
-                    }
-                    format!(" = {hidden}{}", union(&several))
-                }
-                8 => {
-                    attribute = "[<Struct>]";
-                    format!(" = {hidden}{}", union(&several))
-                }
-                9 => format!(" = {hidden}{{ {} }}", record(&several)),
-                10 => {
-                    attribute = "[<Struct>]";
-                    format!(" = {hidden}{{ {} }}", record(&several))
-                }
-                11 => {
-                    arity = 0;
-                    let cases = several
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| format!("| {c} = {i}"));
-                    format!(" = {}", cases.collect::<Vec<_>>().join(" "))
-                }
-                other => {
-                    arity = 0;
-                    let function = other == 12 && self.rng.one_in(2);
-                    format!(" = {}", if function { "int -> int" } else { self.name() })
-                }
-            };
-            if taken.earlier_modules.contains(name) || !taken.types.insert((name.into(), arity)) {
-                continue;
-            }
-            let parameters = PARAMETERS[arity];
-            if keyword == "and" {
-                self.line(
-                    depth,
-                    &format!("and {attribute} {private}{name}{parameters}{body}"),
-                );
-            } else {
-                if !attribute.is_empty() {
-                    self.line(depth, attribute);
-                }
-                self.line(depth, &format!("type {private}{name}{parameters}{body}"));
-            }
-            keyword = "and";
-        }
-    }
-}
-
-/// A project's files, and the lines of each whose errors are expected.
-fn project(seed: u64, any_form: bool) -> Vec<(String, BTreeSet<u32>)> {
-    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut namespaces = Namespaces::default();
-    let mut files = Vec::new();
-    for number in 0..rng.below(3) + 2 {
-        // The names of the modules that hold the probes differ between files.
-        let probes = number * 100;
-        let mut w = Writer {
-            rng,
-            text: String::new(),
-            may_fail: BTreeSet::new(),
-            probes,
-            any_form,
-        };
-        if w.rng.below(5) < 2 {
-            if w.rng.one_in(4) {
-                w.line(0, "[<AutoOpen>]");
-            }
-            let mut inside = w.rng.pick(&["", "N", "M", "N.X"]);
-            if !inside.is_empty() && !namespaces.declare(inside) {
-                inside = "";
-            }
-            let around = namespaces.0.entry(inside.to_owned()).or_default();
-            around.next_part();
-            let mut name = w.name().to_owned();
-            if !around.may_have_module(&name) {
-                name = format!("File{number}");
-            }
-            around.reserve(&name);
-            let dot = if inside.is_empty() { "" } else { "." };
-            w.line(0, &format!("module {inside}{dot}{name}"));
-            w.declarations(0, true, &mut Taken::default());
-        } else {
-            for _ in 0..w.rng.below(2) + 1 {
-                let mut path = w.rng.pick(&["N", "M", "N", "N.X", "M.N", "Y", "global"]);
-                if path != "global" && !namespaces.declare(path) {
-                    path = "global";
-                }
-                let key = if path == "global" { "" } else { path };
-                let taken = namespaces.0.entry(key.to_owned()).or_default();
-                taken.next_part();
-                w.line(0, &format!("namespace {path}"));
-                w.declarations(0, false, taken);
-            }
-        }
-        rng = w.rng;
-        files.push((w.text, w.may_fail));
-    }
-    files
-}
-
 /// Compare the two sides at each name that F# looks up in `files`, or `None` if
 /// F# rejects them.
-fn compare(label: &str, files: &[(String, BTreeSet<u32>)]) -> Option<Compared> {
-    let named: Vec<(String, &str)> = files
-        .iter()
-        .enumerate()
-        .map(|(i, (text, _))| (format!("F{i}.fs"), text.as_str()))
-        .collect();
-    let tree: Vec<(&str, &str)> = named
-        .iter()
-        .map(|(name, text)| (name.as_str(), *text))
-        .collect();
-    let sources = fixture_tree(label, &tree).1;
-    let wanted = Wanted {
-        names: Some(&NAMES),
-        uses_per_file: None,
-    };
-    let theirs = name_tables(&sources, &[], wanted);
-    let expected = |file: &name_tables::FileTables, may_fail: &BTreeSet<u32>| {
-        file.error_lines.len() == file.uses.errors.len()
-            && file.error_lines.iter().all(|l| may_fail.contains(l))
-    };
-    if !theirs
-        .iter()
-        .zip(files)
-        .all(|(file, (_, may_fail))| expected(file, may_fail))
-    {
-        return None;
-    }
-    let parsed: Vec<(PathBuf, ImplFile)> = sources
-        .iter()
-        .map(|(path, text)| {
-            let parsed = parse(text);
-            assert!(
-                parsed.errors.is_empty(),
-                "{label}: {:?}\n{text}",
-                parsed.errors
-            );
-            (
-                path.clone(),
-                ImplFile::cast(parsed.root).expect("an implementation file"),
-            )
-        })
-        .collect();
-    let sites = walk_project(&parsed, &NAMES);
+fn compare(label: &str, files: &Project) -> Option<Compared> {
+    let checked = check(label, files, Some(&NAMES))?;
     let mut outcome = Compared::default();
 
-    for ((sites, theirs), (path, text)) in sites.iter().zip(&theirs).zip(&sources) {
-        for lookup in &theirs.lookups {
-            let at = u32::try_from(lookup.start).unwrap();
-            let around = sites.iter().filter(|s| s.range.contains(at.into()));
-            // The innermost one, and the last if there are two of one place.
-            let site = around
-                .rev()
-                .min_by_key(|s| s.range.len())
-                .expect("each lookup is somewhere");
-            let mut here = compare_tables(&site.environment, &lookup.tables);
+    for file in &checked {
+        let (path, text) = (&file.path, &file.text);
+        for lookup in &file.theirs.lookups {
+            let mut here = compare_tables(file.environment(lookup.start), &lookup.tables);
             here.difference = here.difference.map(|difference| {
                 let line = text[..lookup.start].lines().count();
                 let file = path.file_name().unwrap().to_string_lossy();
@@ -612,11 +182,6 @@ fn compare(label: &str, files: &[(String, BTreeSet<u32>)]) -> Option<Compared> {
     Some(outcome)
 }
 
-fn whole_text(files: &[(String, BTreeSet<u32>)]) -> String {
-    let file = |(i, (text, _)): (usize, &(String, _))| format!("-- F{i}.fs\n{text}");
-    files.iter().enumerate().map(file).collect()
-}
-
 /// What came of comparing `seeds` random projects.
 struct Sum {
     accepted: usize,
@@ -625,9 +190,9 @@ struct Sum {
 }
 
 /// Compare random projects, side by side, and fail at any difference.
-fn compare_projects(label: &str, seeds: usize, any_form: bool) -> Sum {
+fn compare_projects(label: &str, seeds: usize, forms: Forms) -> Sum {
     let outcomes = par_map(seeds, |seed| {
-        let files = project(u64::try_from(seed).unwrap(), any_form);
+        let files = project(u64::try_from(seed).unwrap(), forms);
         let outcome = compare(&format!("{label}_{seed}"), &files)?;
         Some((seed, whole_text(&files), outcome))
     });
@@ -668,7 +233,7 @@ fn compare_projects(label: &str, seeds: usize, any_form: bool) -> Sum {
 #[test]
 fn the_tables_are_f_sharp_s_over_random_projects() {
     let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 200);
-    let sum = compare_projects("name_env", seeds, false);
+    let sum = compare_projects("name_env", seeds, Forms::default());
     assert_eq!(
         sum.unknown, 0,
         "nothing in these projects should be unknown"
@@ -685,7 +250,14 @@ fn the_tables_are_f_sharp_s_over_random_projects() {
 #[test]
 fn a_declaration_that_is_not_followed_hides_what_it_may_add() {
     let seeds = env_usize_or("BORZOI_NAME_ENV_SEEDS", 100);
-    let sum = compare_projects("name_env_forms", seeds, true);
+    let sum = compare_projects(
+        "name_env_forms",
+        seeds,
+        Forms {
+            unfollowed: true,
+            paths: false,
+        },
+    );
     assert!(
         sum.unknown > 0 && sum.compared > 0,
         "some of it is known, and some isn't"
@@ -757,7 +329,7 @@ const HIDDEN: &[(&str, &str)] = &[
 #[test]
 fn a_mark_stands_for_each_form_that_is_not_followed() {
     for (what, text) in HIDDEN {
-        let files = [((*text).to_owned(), BTreeSet::new())];
+        let files = vec![((*text).to_owned(), BTreeSet::new())];
         let outcome = compare("name_env_hidden", &files);
         let outcome = outcome.unwrap_or_else(|| panic!("F# accepts {what}"));
         assert_eq!(outcome.difference, None, "{what}");

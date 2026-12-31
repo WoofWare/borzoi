@@ -261,6 +261,46 @@ impl Environment {
         Ok(Some(at).filter(|e| sees(&self.inside, &e.access)))
     }
 
+    /// Whether somebody at this place may see what has this access.
+    pub fn sees(&self, access: &Access) -> bool {
+        sees(&self.inside, access)
+    }
+
+    /// Something that may give a type a member of this name, beside the type
+    /// itself: an extension in scope, or a class of a library that it derives from.
+    pub fn may_extend(&self, name: &str) -> Option<Mark> {
+        fn in_contents(entity: &Entity, name: &str) -> Option<Mark> {
+            let contents = entity.contents.borrow();
+            let mut marks = contents.marks.iter();
+            let own = marks.find(|m| m.may_hide(name, Hides::Members)).cloned();
+            let mut opened = contents.entities.iter().filter(|e| e.auto_open);
+            own.or_else(|| opened.find_map(|e| in_contents(e, name)))
+        }
+        let mut at = self.newest.as_deref();
+        while let Some(added) = at {
+            let mark = match &added.addition {
+                Addition::Unknown(mark) if mark.may_hide(name, Hides::Members) => {
+                    Some(mark.clone())
+                }
+                Addition::Contents(entity) => in_contents(entity, name),
+                _ => None,
+            };
+            if mark.is_some() {
+                return mark;
+            }
+            at = added.older.as_deref();
+        }
+        self.of_library(name)
+    }
+
+    fn of_library(&self, name: &str) -> Option<Mark> {
+        (!self.in_no_library.contains(name)).then(|| Mark {
+            cause: Cause::Library,
+            hides: Hides::Anything,
+            name: Some(name.into()),
+        })
+    }
+
     /// What `table` has for `name`, back to the first thing that isn't known.
     pub fn entries(&self, table: Table, name: &str) -> Entries {
         let mut known = Vec::new();
@@ -279,11 +319,7 @@ impl Environment {
             }
             at = added.older.as_deref();
         }
-        let mark = (!self.in_no_library.contains(name)).then(|| Mark {
-            cause: Cause::Library,
-            hides: Hides::Anything,
-            name: Some(name.into()),
-        });
+        let mark = self.of_library(name);
         Entries { known, mark }
     }
 }
@@ -377,7 +413,7 @@ fn type_entries(entity: &Rc<Entity>, table: Table, name: &str, out: &mut Vec<Fou
     match table {
         Table::Types | Table::RootTypes if is_it => out.push(Ok(Entry::Entity(entity.clone()))),
         Table::Unqualified | Table::Pattern => {
-            if bare && entity.cases.borrow().iter().any(|c| **c == *name) {
+            if bare && entity.cases.borrow().iter().any(|c| *c.name == *name) {
                 out.push(Ok(Entry::UnionCase(entity.clone())));
             }
             if table == Table::Unqualified && is_it {
@@ -388,7 +424,7 @@ fn type_entries(entity: &Rc<Entity>, table: Table, name: &str, out: &mut Vec<Fou
                 }
             }
         }
-        Table::Labels if bare && entity.labels.iter().any(|l| **l == *name) => {
+        Table::Labels if bare && entity.labels.iter().any(|l| *l.name == *name) => {
             out.push(Ok(Entry::Entity(entity.clone())));
         }
         _ => {}

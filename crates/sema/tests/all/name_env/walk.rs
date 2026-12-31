@@ -433,6 +433,7 @@ impl Walk<'_> {
     fn types(&mut self, into: &Rc<Entity>, declaration: &TypeDefnsDecl) {
         let definitions: Vec<TypeDefn> = declaration.defns().collect();
         let mut group = Vec::new();
+        let mut extensions = false;
         let named = |d: &TypeDefn| d.long_id().and_then(|l| names(&l).pop());
         if definitions
             .iter()
@@ -446,7 +447,9 @@ impl Walk<'_> {
             match self.type_entity(into, definition) {
                 Some(entity) => group.push((entity, definition)),
                 // An extension adds no name to these tables.
-                None if definition.repr().is_none() && definition.members().next().is_some() => {}
+                None if definition.repr().is_none() && definition.members().next().is_some() => {
+                    extensions = true;
+                }
                 // `[<Measure>] type m`, or an error.
                 None if definition.repr().is_none() && definitions.len() == 1 => {
                     return self.not_copied(into, declaration.syntax(), named(definition));
@@ -505,6 +508,11 @@ impl Walk<'_> {
             contents.entities.push(entity.clone());
             self.environment.add_type(entity);
         }
+        marks.extend(extensions.then_some(Mark {
+            cause: Cause::NotCopied,
+            hides: Hides::Members,
+            name: None,
+        }));
         for mark in marks {
             contents.marks.push(mark.clone());
             self.environment.add_unknown(mark);
@@ -538,9 +546,17 @@ impl Walk<'_> {
         };
         let mut cases = Vec::new();
         let mut labels = Vec::new();
+        let mut enum_cases = Vec::new();
+        let mut private = false;
+        let mut constructor = Some(false);
+        let named = |token: SyntaxToken| Named {
+            name: text(&token),
+            place: self.place(&token),
+        };
         let kind = match &representation {
             TypeDefnRepr::Union(union) => {
-                cases.extend(union.cases().filter_map(|c| c.ident()).map(|t| text(&t)));
+                cases.extend(union.cases().filter_map(|c| c.ident()).map(named));
+                private = is_private(union.access());
                 of_struct(attributes.is_struct)
             }
             TypeDefnRepr::Record(record) => {
@@ -548,28 +564,62 @@ impl Walk<'_> {
                     // `{ ...Other }` takes the other's labels.
                     return None;
                 }
-                labels.extend(record.fields().filter_map(|f| f.ident()).map(|t| text(&t)));
+                labels.extend(record.fields().filter_map(|f| f.ident()).map(named));
+                private = is_private(record.access());
                 of_struct(attributes.is_struct)
             }
-            TypeDefnRepr::Enum(_) | TypeDefnRepr::Delegate(_) => Kind::Constructed,
-            TypeDefnRepr::Abbrev(_) => Kind::AbbreviatesNoClass,
-            TypeDefnRepr::ObjectModel(object) if object.is_struct() || object.is_class() => {
+            TypeDefnRepr::Enum(cases) => {
+                enum_cases.extend(cases.cases().filter_map(|c| c.ident()).map(named));
+                constructor = Some(true);
                 Kind::Constructed
             }
-            TypeDefnRepr::ObjectModel(object) if object.is_interface() => Kind::Plain,
+            TypeDefnRepr::Delegate(_) => {
+                constructor = Some(true);
+                Kind::Constructed
+            }
+            TypeDefnRepr::Abbrev(_) => Kind::AbbreviatesNoClass,
+            TypeDefnRepr::ObjectModel(object) if object.is_struct() || object.is_class() => {
+                let none = object.members().next().is_none();
+                let known = object.is_struct() || definition.implicit_ctor().is_some();
+                // Without those it may have a `new` among its members.
+                constructor = (known || none).then_some(known);
+                Kind::Constructed
+            }
+            TypeDefnRepr::ObjectModel(object) if object.is_interface() => {
+                constructor = Some(true);
+                Kind::Plain
+            }
             // One that says neither is told by its members (`InferTyconKind`,
             // 2608): with a constructor it's a class.
             TypeDefnRepr::ObjectModel(_) if definition.implicit_ctor().is_some() => {
+                constructor = Some(true);
                 Kind::Constructed
             }
             TypeDefnRepr::ObjectModel(_) | TypeDefnRepr::InlineIl(_) => return None,
         };
+        let of_object = match &representation {
+            TypeDefnRepr::ObjectModel(object) => object.members().next(),
+            _ => None,
+        };
+        let mut contents = Contents::default();
+        if of_object.or_else(|| definition.members().next()).is_some() {
+            contents.marks.push(Mark {
+                cause: Cause::NotCopied,
+                hides: Hides::Members,
+                name: None,
+            });
+        }
+        let access = self.access(&into.access, is_private(definition.access()));
         Some(Rc::new(Entity {
             arity: definition.typar_decls().map_or(0, |t| t.typars().count()),
-            access: self.access(&into.access, is_private(definition.access())),
+            inner_access: self.access(&access, private),
+            access,
+            constructor,
             require_qualified_access: attributes.require_qualified_access,
             cases: cases.into(),
             labels,
+            enum_cases,
+            contents: contents.into(),
             ..Entity::new(&text(&token), self.place(&token), kind)
         }))
     }
@@ -597,6 +647,7 @@ impl Walk<'_> {
             }
             _ => (None, 0),
         };
+        let token = path.as_ref().and_then(|p| p.idents().next());
         let path = path.map(|p| names(&p)).unwrap_or_default();
         let [name] = path.as_slice() else {
             // A path, or a form of type that isn't followed.
@@ -625,7 +676,10 @@ impl Walk<'_> {
         let kind = match (found, types.mark) {
             (Some(found), _) if !of_itself => Kind::Abbreviation(found.clone()),
             (_, mark) if may_be_a_case && (of_itself || mark.is_none()) => {
-                entity.cases.borrow_mut().push(name.clone());
+                entity.cases.borrow_mut().push(Named {
+                    name: name.clone(),
+                    place: self.place(&token.expect("one name has a token")),
+                });
                 Kind::Plain
             }
             (_, mark) => {

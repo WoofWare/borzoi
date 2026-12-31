@@ -27,6 +27,8 @@ pub enum Hides {
     Constructor,
     /// What is named in expressions and patterns.
     Items,
+    /// Members of a type, extensions included.
+    Members,
 }
 
 /// Something that isn't known. It stands where what it hides would, so whoever
@@ -82,10 +84,25 @@ pub struct Entity {
     pub kind: RefCell<Kind>,
     pub auto_open: bool,
     pub require_qualified_access: bool,
-    pub cases: RefCell<Vec<Name>>,
-    pub labels: Vec<Name>,
-    /// What a module or namespace holds.
+    /// Who may see a union's cases, whose representation may be private.
+    pub inner_access: Access,
+    /// Whether an expression may stand for a constructor of it, if that's known.
+    pub constructor: Option<bool>,
+    /// A union's.
+    pub cases: RefCell<Vec<Named>>,
+    /// A record's.
+    pub labels: Vec<Named>,
+    /// An enum's.
+    pub enum_cases: Vec<Named>,
+    /// What a module or namespace holds. A type has only marks, for members.
     pub contents: RefCell<Contents>,
+}
+
+/// Part of a type's definition.
+#[derive(Debug, Clone)]
+pub struct Named {
+    pub name: Name,
+    pub place: Place,
 }
 
 /// A value, function or active pattern of a module.
@@ -111,6 +128,11 @@ pub struct Contents {
 impl Entity {
     pub fn is_module_or_namespace(&self) -> bool {
         matches!(*self.kind.borrow(), Kind::Module | Kind::Namespace)
+    }
+
+    /// What has a value under the type's name.
+    pub fn fields(&self) -> impl Iterator<Item = &Named> {
+        self.labels.iter().chain(&self.enum_cases)
     }
 
     pub fn is_exception(&self) -> bool {
@@ -191,7 +213,10 @@ impl Entity {
             kind: RefCell::new(kind),
             auto_open: false,
             require_qualified_access: false,
+            inner_access: Rc::from([]),
+            constructor: Some(false),
             cases: RefCell::default(),
+            enum_cases: Vec::new(),
             labels: Vec::new(),
             contents: RefCell::default(),
         }

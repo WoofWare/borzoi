@@ -9,10 +9,11 @@
 //! that may want the same name.
 //!
 //! This is a model for tests: it lives in the test binary, so no answer that
-//! borzoi serves can come from it. It works in three steps, one for each file here:
+//! borzoi serves can come from it. It has a file here for each of its parts:
 //!
 //! - [`declared`]: what each file declares, as F#'s tree of entities;
 //! - [`environment`]: the environment as a list of additions, and its tables;
+//! - [`lookup`]: how F# reads a path of names in them;
 //! - [`walk`]: a file's syntax in the order that F# checks it, which builds the
 //!   first and adds to the second.
 //!
@@ -26,4 +27,6 @@
 
 pub mod declared;
 pub mod environment;
+pub mod lookup;
+pub mod projects;
 pub mod walk;
