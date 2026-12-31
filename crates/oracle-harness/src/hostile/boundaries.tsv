@@ -505,6 +505,8 @@ crates/sema/tests/all/namespace_value_grid.rs	pending	3
 crates/sema/tests/all/open_shortening_matrix.rs	pending	3
 crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the four rootings of an open's target (the global marker, none, the escaped ``global``, the bare marker) crossed with the target's type shape, pinning the path the diagnostic trace records; the marker's spellings are the whole domain, and how the identifiers past it are spelled is id_text's, which the resolution harnesses grade
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
+crates/sema/tests/all/own_module_contest_grid.rs	not-applicable	a closed table of what a namespace of a referenced F# library can hold under one name, public or internal, and of how that thing holds or lacks a second, each beside representative others in a second scope, used in every position that a path takes past an open of a project module, and held to FCS; the names are the table's own, so no value is drawn from a hostile alphabet
+crates/sema/tests/all/own_module_names_grid.rs	not-applicable	a closed table of projects that open one of their own modules: every kind of declaration at every place of the project that can hold it, every way of declaring and opening the module, and every kind of declaration of a referenced library's namespace, each under the heads of dotted_head_order_grid's corpus and a fixed list of FSharp.Core and BCL names, and held to FCS; the names and the places are the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
 crates/sema/tests/all/referenced_oracle.rs	draws	referenced_change=change
