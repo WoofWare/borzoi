@@ -513,6 +513,9 @@ pub struct ProjectItems {
     /// Syntactic rather than export-derived for the same reason as
     /// [`Self::project_type_simple_names`], and over-approximate by design.
     pub(super) project_module_simple_names: HashSet<String>,
+    /// Earlier files' modules that sit directly in a module that may open
+    /// itself ([`FileContributions::lent_modules`](super::contributors::FileContributions)).
+    pub(super) lent_modules: super::contributors::LentModules,
     /// Qualified paths of earlier-file **real** nested `module X = …` definitions
     /// — the module-only subset of [`Self::nested_module_paths`], which conflates
     /// every project-introduced name (types, exceptions, module abbreviations,
@@ -1949,6 +1952,7 @@ impl ProjectItems {
         self.extension_statics
             .extend(contributions.extension_statics.iter().cloned());
         self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
+        self.lent_modules.merge(&contributions.lent_modules);
         for (path, c) in &contributions.module_opens {
             self.module_open_contributions
                 .entry(path.clone())
@@ -5143,6 +5147,21 @@ pub struct ResolvedProject {
 }
 
 impl ResolvedProject {
+    /// What the project's files record a module called `name` as holding,
+    /// where a module spelled `[<AutoOpen>]` lends it: `Some(None)` for any
+    /// name, `Some(Some(names))` for those names, `None` where none lends it.
+    #[cfg(feature = "test-support")]
+    pub fn lent_module_names(&self, name: &str) -> Option<Option<BTreeSet<String>>> {
+        let mut all = super::contributors::LentModules::default();
+        for file in &self.files {
+            all.merge(&file.surface.contributions.lent_modules);
+        }
+        all.under_auto_open.get(name).map(|lent| match lent {
+            super::contributors::Lent::Any => None,
+            super::contributors::Lent::Names(names) => Some(names.clone()),
+        })
+    }
+
     /// The same project with every id it holds of `from`'s name table
     /// translated to `to`'s, by spelling: what a comparison of two results
     /// computed against two tables compares.

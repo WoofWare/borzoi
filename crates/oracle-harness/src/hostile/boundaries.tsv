@@ -531,6 +531,7 @@ crates/sema/tests/all/resolve_scoping.rs	pending	3
 crates/sema/tests/all/resolve_self_qualifier_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_straddle_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_target_fold.rs	pending	3
+crates/sema/tests/all/self_opening_module_grid.rs	not-applicable	a closed table of where a self-opening project module lending `Result`, `Array`, `Text` and `Diagnostics` sits relative to the probe, crossed with expression, pattern, type and attribute paths through those names, each held to FCS; the names are the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/static_overload_grid.rs	not-applicable	a closed table of base chains (C# or F#, the other member one or two levels up, each member kind, staticness, parameter list and accessibility beside a derived static method, property or field), each call held to FCS; the chains' shapes are the dimension and every name is the corpus's own, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/tier_order_diff.rs	pending	3
