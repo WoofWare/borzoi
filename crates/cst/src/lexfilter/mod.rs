@@ -1788,10 +1788,8 @@ impl<'a> Filter<'a> {
             // `>`s into individual GREATER res tokens, followed by an
             // optional tail token (LIFO: tail delayed first).
             // FCS has a dedicated `INFIX_COMPARE_OP ">:"` arm (LexFilter.fs:
-            // 1204-1207) that splits the fused operator into `GREATER res +
-            // COLON` — even though `TyparsCloseOp` rejects `>:`. Mirror that
-            // here so the post-smash stream matches FCS when a successful
-            // scan included `>:` (necessarily at n_paren > 1 via OtherToken).
+            // 1204-1207), before its `TyparsCloseOp` one, that splits the
+            // fused operator into `GREATER res + COLON`.
             TokenContent::Real(TokenKind::Op) if op_text == ">:" => {
                 self.delay_pair_split_at_1(
                     &tt,
@@ -1801,11 +1799,8 @@ impl<'a> Filter<'a> {
             }
             TokenContent::Real(TokenKind::Op) if op_text.starts_with('>') => {
                 let Some(split) = typars_close_op_split(op_text) else {
-                    // This can be reached via the `OtherToken` scan path for
-                    // other `>`-prefixed ops that `typars_close_op_split`
-                    // rejects (none currently in F# beyond `>:`, which is
-                    // handled above). Mirror FCS's catch-all `delayToken
-                    // tokenTup` (LexFilter.fs:1241): re-emit unchanged.
+                    // An operator whose tail FCS drops (`>:>`), which the
+                    // scan passed over as an `OtherToken`: re-emit unchanged.
                     self.delay_token(tt);
                     return;
                 };

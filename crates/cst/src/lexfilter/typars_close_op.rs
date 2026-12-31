@@ -27,10 +27,12 @@ pub(super) struct TyparsCloseSplit<'a> {
 /// adjacent operator chars (e.g. `>>` for nested generics, `>=` would-be,
 /// `>.` for property access on a generic call).
 ///
-/// Returns `None` when the input does not start with `>` *or* when the tail
-/// after the `>`-run is one FCS itself would reject (e.g. a leading `:` —
-/// not in any `StartsWith` arm of the FCS pattern). The tail is `None`
-/// when the entire input is `>`s.
+/// Returns `None` when the input does not start with `>` *or* when FCS has no
+/// token for the tail after the `>`-run (a tail starting with `:` or `.`, but
+/// for the few with an exact arm). FCS closes the type application there and
+/// drops the tail (`f<int>:>x` is `f<int> x`); we don't model that, and read
+/// no type application, except for `>:` ([`classify_typar_scan_token`]). The
+/// tail is `None` when the entire input is `>`s.
 ///
 /// FCS classifies the tail into specific INFIX_* token kinds; our lexer
 /// represents most operator strings as `Token::Op(&str)`, so the tail
@@ -63,12 +65,8 @@ pub(super) fn typars_close_op_split(op_text: &str) -> Option<TyparsCloseSplit<'_
         "=" => Some(Token::Equals),
         "<" => Some(Token::Less(false)),
         "$" => Some(Token::Dollar),
-        // Catch-all: FCS uses `StartsWith` arms keyed on the first char.
-        // Anything not in this set (notably a leading `:`, `,`, `;`,
-        // `(`, `)`, etc.) is rejected outright. Our `Op` regex only
-        // contains the operator-character class, so the only realistic
-        // rejection in practice is `:`-leading tails like `>::` (already
-        // a literal match) and `>:` (rejected here).
+        // Catch-all: FCS uses `StartsWith` arms keyed on the first char. An
+        // operator's tail outside this set starts with `:` or `.`.
         _ => {
             let first = after.as_bytes()[0];
             let accepted = matches!(
@@ -177,6 +175,14 @@ pub(super) fn classify_typar_scan_token<'t>(
             let s = text();
             if s == "</" || s == "<^" {
                 TyparScanAction::OpenParen
+            } else if s == ">:" {
+                // FCS's `TyparsCloseOp` takes `>:` as a closer with no
+                // after-operator (its list has no arm for the `:`), and the
+                // smash then splits it into `>` and `:` by an arm of its own.
+                TyparScanAction::CloseOpSplit {
+                    greater_count: 1,
+                    has_tail: false,
+                }
             } else if s.starts_with('>') {
                 // `>`-prefixed fused operator: split + classify.
                 match typars_close_op_split(s) {
