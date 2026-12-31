@@ -1756,6 +1756,7 @@ fn skipped_member_in_scope_defers_the_overload_gate() {
         skipped_members: vec![SkippedMember {
             name: "MaybeExt".to_string(),
             reason: "unsupported signature element".to_string(),
+            is_renamed: false,
         }],
         ..template
     };

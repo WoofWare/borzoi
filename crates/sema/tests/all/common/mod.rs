@@ -2757,6 +2757,23 @@ pub fn ensure_active_pattern_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the library that `fsharp` is the source of, in the project
+/// `tests/fixtures/<project>` that compiles `Generated.fs` to `<name>.dll`, and
+/// return its DLL and its reference assembly. For one caller in a test binary.
+pub fn build_with_reference_assembly(project: &str, name: &str, fsharp: &str) -> [PathBuf; 2] {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(project);
+    let mut builds = lock_fixture_builds();
+    std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+    builds.dotnet_build(&project, &format!("dotnet build {name}"));
+    let dll = format!("{name}.dll");
+    [
+        project.join("bin/Release/net10.0").join(&dll),
+        project.join("obj/Release/net10.0/ref").join(&dll),
+    ]
+}
+
 /// Build the **union-case shadow** fixture
 /// (`tests/fixtures/union_case_shadow_env`, `SemaUnionCaseShadowFixture.dll`)
 /// once per test binary and return its `.dll` path: the referenced-assembly

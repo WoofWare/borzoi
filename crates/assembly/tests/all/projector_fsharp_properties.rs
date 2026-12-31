@@ -57,7 +57,10 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
     assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
     assert_eq!(
         skipped_names(swapped),
-        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
+        vec![
+            "Drain", "First", "Flipped", "Flop", "Mixed", "Moved", "Other", "Second", "Sink",
+            "Stay"
+        ]
     );
 
     let coin = entity(&types, "Coin");
@@ -66,5 +69,5 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
         "{:?}",
         property_names(coin)
     );
-    assert_eq!(skipped_names(coin), vec!["Other"]);
+    assert_eq!(skipped_names(coin), vec!["Other", "Renamed"]);
 }

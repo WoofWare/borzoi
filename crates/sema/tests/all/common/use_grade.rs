@@ -84,7 +84,7 @@ fn is_accessibility_error(number: i64) -> bool {
 }
 
 /// Every error diagnostic FCS reported, as `(file name, byte range, number)`.
-fn error_diagnostics(
+pub fn error_diagnostics(
     json: &str,
     sources: &[(PathBuf, String)],
 ) -> Vec<(PathBuf, usize, usize, i64)> {
