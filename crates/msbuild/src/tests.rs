@@ -4659,12 +4659,13 @@ fn item_definition_group_project_reference_inert_default_stays_certain() {
     );
 
     // Each inert shape in isolation stays certain: a name that is inert in
-    // MSBuild's P2P protocol regardless of value (`ReferenceSourceTarget`);
-    // or any name whose evaluated value is empty — MSBuild's own default (an
+    // MSBuild's P2P protocol regardless of value (`ReferenceSourceTarget`,
+    // `Private`); or any name whose evaluated value is empty — MSBuild's own default (an
     // explicit empty element, or an exact-empty property expansion).
     for inert in [
         r#"<ProjectReference><OutputItemType></OutputItemType></ProjectReference>"#,
         r#"<ProjectReference><ReferenceSourceTarget>ProjectReference</ReferenceSourceTarget></ProjectReference>"#,
+        r#"<ProjectReference><Private>false</Private></ProjectReference>"#,
         r#"<ProjectReference><Targets></Targets></ProjectReference>"#,
         r#"<ProjectReference><Targets>$(NoSuchProp)</Targets></ProjectReference>"#,
         r#"<ProjectReference OutputItemType="" />"#,
@@ -4695,7 +4696,7 @@ fn item_definition_group_project_reference_edge_affecting_default_marks_uncertai
     // and the significant P2P vocabulary (`Targets="Clean"`,
     // `SetTargetFramework`, `SkipGetPlatformProperties`, …), *and*, in the
     // conservative direction, any unmodelled name we have not proven inert
-    // (`Private`, a custom name): declining those only under-resolves, and the
+    // (a custom name): declining those only under-resolves, and the
     // house rule prefers that to trusting an edge MSBuild redirected. An
     // untrusted/inexact value (the unseeded toolset name `$(RoslynTargetsPath)`) is likewise
     // unknowable and declines.
@@ -4714,7 +4715,6 @@ fn item_definition_group_project_reference_edge_affecting_default_marks_uncertai
         r#"<ProjectReference><OutputItemType>Reference</OutputItemType></ProjectReference>"#,
         r#"<ProjectReference OutputItemType="Content" />"#,
         // Conservatively declined (unmodelled-but-inert in MSBuild):
-        r#"<ProjectReference><Private>false</Private></ProjectReference>"#,
         r#"<ProjectReference><CustomThing>whatever</CustomThing></ProjectReference>"#,
         // Inexact/untrusted value on a non-inert name: unknowable → decline.
         r#"<ProjectReference><Targets>$(RoslynTargetsPath)</Targets></ProjectReference>"#,
@@ -4979,21 +4979,23 @@ fn unpinned_condition_on_a_reference_operation_marks_uncertain() {
 fn unmodelled_significant_reference_metadata_is_captured() {
     // dotnet 10 probes (2026-07-10, prebuilt target, entry edge,
     // `-t:ResolveReferences -getItem:ReferencePath`): `BuildReference="false"`
-    // and `Targets="Clean"` both remove the target from `ReferencePath`,
-    // while custom metadata, `OutputItemType`, `Private="false"`, and
-    // `SetTargetFramework` keep it. The suppressing / evaluation-mutating
-    // vocabulary is significant to the P2P protocol but unmodelled here, so
-    // its presence must surface for the compile-closure walk to drop the
-    // edge rather than fold a DLL the compiler never sees.
+    // and `Targets="Clean"` both remove the target from `ReferencePath`, and
+    // `ResolveableAssembly="false"` does too, though no task names it. So any
+    // name must surface unless it's known to be harmless, for the
+    // compile-closure walk to drop the edge rather than fold a DLL the
+    // compiler never sees.
     for (metadata, flagged) in [
         (r#"BuildReference="false""#, true),
         (r#"Targets="Clean""#, true),
         (r#"SetTargetFramework="TargetFramework=net8.0""#, true),
         (r#"AdditionalProperties="Configuration=Release""#, true),
         (r#"Properties="Configuration=Release""#, true),
-        // Probed-inert names stay trusted.
+        (r#"ResolveableAssembly="false""#, true),
+        // MSBuild gives this no meaning, but we can't know that.
+        (r#"Foo="bar""#, true),
+        // Names on the list of harmless ones, in any case.
         (r#"Private="false""#, false),
-        (r#"Foo="bar""#, false),
+        (r#"private="false" NAME="x""#, false),
         (r#"OutputItemType="Analyzer""#, false),
     ] {
         let src = format!(

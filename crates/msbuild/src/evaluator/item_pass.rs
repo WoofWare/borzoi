@@ -434,8 +434,8 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
 /// contributes. Two things make it inert, and we require *both* to be false:
 ///
 /// - **The name is inert in MSBuild's P2P protocol regardless of value**
-///   ([`is_inert_project_reference_metadata`]). This is a deliberately tiny,
-///   verified denylist rather than an allowlist of *significant* names: the
+///   ([`crate::reference_build::HARMLESS_METADATA`]). This is a list of names
+///   that real builds checked, rather than a list of *significant* names: the
 ///   compile-time reference set (`_ResolvedProjectReferencePaths`) is gated
 ///   solely on `ReferenceOutputAssembly=='true'`, and a long tail of names
 ///   (`SetTargetFramework`, `SkipGetPlatformProperties`, `Properties`, …)
@@ -492,32 +492,13 @@ fn item_definition_defines_project_reference_metadata(
     false
 }
 
-/// Metadata that is inert on a `<ProjectReference>` in MSBuild's P2P protocol
-/// *regardless of value* — verified against `Microsoft.Common.CurrentVersion.targets`
-/// (dotnet 8/10). `ReferenceSourceTarget` is the provenance marker the protocol
-/// itself stamps (`ProjectReference`): it neither adds to nor removes from the
-/// compile-time reference set, nor redirects which build of the target is
-/// produced. `OutputItemType` is not inert: the targets emit the output into
-/// the item type it names as well, and a `Reference` there reaches
-/// `ReferencePath` whatever `ReferenceOutputAssembly` says (probed, SDK
-/// 10.0.401), so a non-empty default of it flags the list like any other.
-/// Kept deliberately small — an over-short list only costs precision (a
-/// genuinely-inert name declines conservatively), never soundness, whereas a
-/// too-long one could trust a redirected edge. `Private` (copy-local) is inert
-/// too but omitted on purpose: declining a blanket `<Private>` default is a
-/// cheap, rare under-resolution.
-fn is_inert_project_reference_metadata(name: &str) -> bool {
-    const INERT: &[&str] = &["ReferenceSourceTarget"];
-    INERT.iter().any(|n| n.eq_ignore_ascii_case(name))
-}
-
 /// The distinct (case-insensitive) *not-inert-by-name* metadata names a
 /// `<ProjectReference>` item-definition declares, whether as attributes or
 /// child elements. Deduped so each is value-checked once.
 fn potentially_edge_affecting_metadata_names_on(definition: Node<'_, '_>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut push = |name: &str| {
-        if !is_inert_project_reference_metadata(name)
+        if !crate::reference_build::metadata_is_harmless(name)
             && !names.iter().any(|seen| seen.eq_ignore_ascii_case(name))
         {
             names.push(name.to_string());
@@ -1260,37 +1241,26 @@ struct ItemMetadata {
     row: Option<GenericItemMetadata>,
 }
 
-/// `<ProjectReference>` metadata this evaluator does not model but the SDK's
-/// P2P protocol treats as significant for what (if anything) the reference
-/// puts on `ReferencePath`. Probed (dotnet 10, 2026-07-10, prebuilt target,
-/// entry edge): `BuildReference="false"` and `Targets="Clean"` both remove
-/// the target from `ReferencePath`; the `Set*` / property-list names mutate
-/// the referenced project's *evaluation*, so the DLL the real build
-/// references may not be the one a trust-the-capture walk would locate.
-/// Unrecognized names are inert in the protocol (probed: custom metadata,
-/// `OutputItemType`, and `Private="false"` all keep the target on
-/// `ReferencePath`), so this is a closed vocabulary, not a catch-all —
-/// presence-based, value ignored (a benign value like `BuildReference="true"`
-/// is vanishingly rare and dropping it only under-resolves).
-fn is_unmodelled_significant_reference_metadata(name: &str) -> bool {
-    [
-        "BuildReference",
-        "Targets",
-        "SetConfiguration",
-        "SetPlatform",
-        "SetTargetFramework",
-        "AdditionalProperties",
-        "UndefineProperties",
-        "Properties",
-        "GlobalPropertiesToRemove",
-        "SkipGetTargetFrameworkProperties",
-    ]
-    .iter()
-    .any(|n| n.eq_ignore_ascii_case(name))
+/// Could the metadatum `name` make MSBuild build a `<ProjectReference>`
+/// differently, or use something else than its output, in a way that we don't
+/// model? Yes, unless we read it by value or it's known to be harmless
+/// ([`crate::reference_build::HARMLESS_METADATA`]). The value doesn't matter:
+/// `BuildReference="true"` changes nothing, but it's rare, and all we lose is
+/// an answer.
+fn may_ask_for_another_build(name: &str) -> bool {
+    const READ_BY_VALUE: [&str; 5] = [
+        "ReferenceOutputAssembly",
+        "ExcludeAssets",
+        "IncludeAssets",
+        "PrivateAssets",
+        "OutputItemType",
+    ];
+    !READ_BY_VALUE.iter().any(|n| n.eq_ignore_ascii_case(name))
+        && !crate::reference_build::metadata_is_harmless(name)
 }
 
 /// Whether a `<ProjectReference>` element carries any
-/// [`is_unmodelled_significant_reference_metadata`] name that could apply in
+/// metadatum that [`may_ask_for_another_build`] and that could apply in
 /// a real build — as a metadata attribute, or as a child element whose gate
 /// is not a trusted clean false.
 fn project_reference_has_unmodelled_significant_metadata(
@@ -1298,11 +1268,9 @@ fn project_reference_has_unmodelled_significant_metadata(
     state: &State<'_>,
 ) -> bool {
     node.attributes().any(|attr| {
-        is_item_metadata_attribute(attr.name())
-            && is_unmodelled_significant_reference_metadata(attr.name())
+        is_item_metadata_attribute(attr.name()) && may_ask_for_another_build(attr.name())
     }) || every_child(node).filter(Node::is_element).any(|child| {
-        is_unmodelled_significant_reference_metadata(element_name(child))
-            && metadatum_gate_may_run(child, state)
+        may_ask_for_another_build(element_name(child)) && metadatum_gate_may_run(child, state)
     })
 }
 

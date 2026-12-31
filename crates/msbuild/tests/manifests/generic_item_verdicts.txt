@@ -184,7 +184,7 @@ case 0022 Helper	exact, 1 rows: clean
 case 0022 Known	not exact
 case 0022 PackageReference	not exact
 case 0022 PackageVersion	exact, 0 rows
-case 0022 ProjectReference	not exact
+case 0022 ProjectReference	exact, 0 rows
 case 0022 Spelt	exact, 1 rows: clean
 case 0023 FrameworkReference	not exact
 case 0023 GlobalPackageReference	not exact
@@ -344,7 +344,7 @@ case 0042 Helper	exact, 0 rows
 case 0042 Known	exact, 0 rows
 case 0042 PackageReference	not exact
 case 0042 PackageVersion	exact, 0 rows
-case 0042 ProjectReference	not exact
+case 0042 ProjectReference	exact, 0 rows
 case 0042 Spelt	exact, 1 rows: clean
 case 0043 FrameworkReference	not exact
 case 0043 GlobalPackageReference	not exact
@@ -1096,7 +1096,7 @@ case 0136 Helper	exact, 1 rows: unknown version
 case 0136 Known	exact, 0 rows
 case 0136 PackageReference	exact, 0 rows
 case 0136 PackageVersion	exact, 0 rows
-case 0136 ProjectReference	not exact
+case 0136 ProjectReference	exact, 0 rows
 case 0136 Spelt	exact, 1 rows: clean
 case 0137 FrameworkReference	not exact
 case 0137 GlobalPackageReference	not exact
@@ -1424,7 +1424,7 @@ case 0177 Helper	exact, 0 rows
 case 0177 Known	exact, 0 rows
 case 0177 PackageReference	not exact
 case 0177 PackageVersion	exact, 0 rows
-case 0177 ProjectReference	not exact
+case 0177 ProjectReference	exact, 0 rows
 case 0177 Spelt	exact, 1 rows: clean
 case 0178 FrameworkReference	not exact
 case 0178 GlobalPackageReference	not exact
@@ -1544,7 +1544,7 @@ case 0192 Helper	exact, 0 rows
 case 0192 Known	exact, 0 rows
 case 0192 PackageReference	not exact
 case 0192 PackageVersion	not exact
-case 0192 ProjectReference	not exact
+case 0192 ProjectReference	exact, 0 rows
 case 0192 Spelt	exact, 1 rows: clean
 case 0193 FrameworkReference	not exact
 case 0193 GlobalPackageReference	not exact

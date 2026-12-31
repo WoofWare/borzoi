@@ -62,6 +62,7 @@ mod imports;
 pub mod observed;
 mod project_file;
 mod properties;
+pub mod reference_build;
 mod sdk_resolver;
 mod target_frameworks;
 
@@ -275,10 +276,11 @@ pub struct ResolvedItem {
     /// select a different build. Don't assume this is an ordinary compile
     /// reference when the flag is set.
     ///
-    /// This flag also covers `BuildReference`, `SetPlatform`, `SetTargetFramework`,
-    /// `AdditionalProperties`, `UndefineProperties`, `Properties`,
-    /// `GlobalPropertiesToRemove` and `SkipGetTargetFrameworkProperties`.
-    /// It is always false on source files.
+    /// Any metadata sets the flag, except the five values above and the names
+    /// that real builds showed to be harmless
+    /// ([`reference_build::HARMLESS_METADATA`]). A task can read whatever
+    /// metadata it likes, so we can't list the names that matter.
+    /// The flag is always false on source files.
     pub unmodelled_reference_metadata: bool,
     /// Byte range in the entry project for the item or the import that
     /// brought it in.
@@ -781,6 +783,8 @@ pub struct ForeignDefinitions {
     /// Item types: every element directly inside an `<ItemGroup>`, wherever
     /// the group sits, and every task `<Output ItemName="…">`.
     pub items: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Item types that targets can write when the build runs.
+    pub build_time_items: BTreeMap<String, BTreeSet<PathBuf>>,
     /// Item types with default metadata in an `ItemDefinitionGroup`.
     /// A default by itself doesn't add anything to [`Self::items`].
     pub item_definitions: BTreeMap<String, BTreeSet<PathBuf>>,
@@ -1201,12 +1205,21 @@ impl ForeignDefinitions {
                     .insert(file.to_path_buf());
             }
         };
+        let item = match (within, tag) {
+            (Within::ItemGroup, _) => Some(tag),
+            (Within::PropertyGroup | Within::ItemDefinitionGroup | Within::Item, _) => None,
+            // An output may name both an item and a property, one of them
+            // blank.
+            (_, "Output") => attribute("ItemName"),
+            _ => None,
+        };
+        record(&mut self.items, item);
+        if in_target {
+            record(&mut self.build_time_items, item);
+        }
         let property = match (within, tag) {
             (Within::PropertyGroup, _) => Some(tag),
-            (Within::ItemGroup, _) => {
-                record(&mut self.items, Some(tag));
-                None
-            }
+            (Within::ItemGroup, _) => None,
             (Within::ItemDefinitionGroup, _) => {
                 record(&mut self.item_definitions, Some(tag));
                 None
@@ -1215,11 +1228,7 @@ impl ForeignDefinitions {
                 record(&mut self.item_metadata, Some(tag));
                 None
             }
-            // An output may name both, one of them blank.
-            (_, "Output") => {
-                record(&mut self.items, attribute("ItemName"));
-                attribute("PropertyName")
-            }
+            (_, "Output") => attribute("PropertyName"),
             (_, "Target") => {
                 record(&mut self.targets, attribute("Name"));
                 None
