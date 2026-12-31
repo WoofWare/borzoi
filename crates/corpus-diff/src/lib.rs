@@ -29,6 +29,7 @@ use borzoi_oracle_harness::{BatchChild, BatchFailure};
 use borzoi_spawn::{BoundedCommand, ChildFailure};
 
 use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_range};
+use borzoi::parses::SourceParse;
 use borzoi::project_assets::{
     AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
@@ -65,13 +66,14 @@ pub mod deferral_shape;
 pub mod handler_diff;
 pub mod lsp_client;
 pub mod manifest;
+pub mod moved_type_parameter;
 pub mod perturb;
 pub mod served_compilation;
 pub mod utf16;
 
 // The LSP's single-project test and this runner use the same representation
 // of the enclosing types of a declaration.
-use borzoi_cst::syntax::TextRange;
+use borzoi_cst::syntax::{SyntaxNode, TextRange};
 pub use borzoi_sema::test_support::{DeclaringEntity, StructuralName};
 use serde::{Deserialize, Serialize};
 
@@ -1146,7 +1148,7 @@ fn errors(diagnostics: &[FcsDiagnostic]) -> impl Iterator<Item = &FcsDiagnostic>
 /// One occurrence of a symbol that FCS found, including occurrences that
 /// define a name. The byte range `start..end` refers to the source text
 /// of the containing [`FileUses`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectUse {
     pub name: String,
     /// The name FCS looks up for a value or member. For example, FCS looks
@@ -2972,8 +2974,13 @@ fn visit_project(
         .cloned()
         .zip(loaded.parses.texts().iter().cloned())
         .collect();
-    let fcs = parse_project_uses(&json, &sources)
+    let mut fcs = parse_project_uses(&json, &sources)
         .map_err(|err| (ProjectSkip::FcsParse, err.to_string()))?;
+    undo_moved_type_parameters(
+        &mut fcs,
+        loaded.parses.paths(),
+        loaded.parses.files().iter().map(|file| file.file.syntax()),
+    );
     let comparison = compare_project_uses(&loaded, &fcs);
     if !comparison.fcs_error_files.is_empty() || !comparison.fcs_errors_in_no_file.is_empty() {
         let reason = fcs_error_skip_reason(
@@ -2997,6 +3004,22 @@ fn visit_project(
         &comparison,
     );
     Ok((loaded.project_assets, sources, comparison, handlers))
+}
+
+/// [`moved_type_parameter::undo`] for each file that FCS reported, given the
+/// tree of each file at `paths`.
+fn undo_moved_type_parameters<'a>(
+    fcs: &mut [FileUses],
+    paths: &[PathBuf],
+    roots: impl Iterator<Item = &'a SyntaxNode>,
+) {
+    let by_path: HashMap<PathBuf, &SyntaxNode> =
+        paths.iter().map(|p| path_key(p)).zip(roots).collect();
+    for file in fcs {
+        if let Some(root) = by_path.get(&path_key(&file.path)) {
+            moved_type_parameter::undo(std::slice::from_mut(file), &[*root]);
+        }
+    }
 }
 
 /// Check the server's replies against FCS for the original sources and
@@ -3124,6 +3147,20 @@ fn check_modified_sources_with_fcs(
         .map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
     let mut fcs =
         parse_project_uses(&json, &copies).map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
+    let trees: Vec<_> = files
+        .iter()
+        .zip(loaded.parses.sources())
+        .map(|(file, source)| {
+            let text = Arc::from(file.text.as_str());
+            SourceParse::new(text, source.file_kind(), source.symbols(), source.lang())
+        })
+        .collect();
+    // The project's own texts parsed, and the copies differ in comments,
+    // strings and an added module.
+    let roots = trees
+        .iter()
+        .map(|tree| &tree.parse().expect("the modified copy parses").root);
+    undo_moved_type_parameters(&mut fcs, &paths, roots);
     // The server knows each file by its original path, even when we send
     // it the modified text. Use those same paths in FCS's answers.
     let original: HashMap<&Path, &PathBuf> = paths
