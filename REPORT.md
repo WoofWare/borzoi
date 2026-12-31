@@ -57,8 +57,7 @@ check them again, or look for their issues:
 
 On the newest `main` (`066dfe0`):
 - `cargo fmt --check`, and Clippy on `cst` with all targets and features: passed.
-- The new test and the new `fsyacc_*` tests: still running
-  when I wrote this. I'll change this report if one fails.
+- The new test and the new `fsyacc_*` tests: 25 passed, none failed.
 
 On the commit before I rebased it from `9dddaa8` (the rebase was clean, and none
 of the five new commits on `main` touches the parser itself):
@@ -75,6 +74,7 @@ old base:
   the server. #2231 caused it, and it's fixed there.
 - The `cst` sweeps: all passed but `parser-corpus-diff`, where three lines moved.
   They are #2231's too, and explained in its report.
-- The sweeps of `print`, `sema` and the server were still running when I wrote
-  this, with `project-corpus-gate.sh` after them. **Left to CI.** If they find
-  something, I'll push the fix and change this report.
+- The sweep of `print` and the first six of `sema` passed. Then the run hit its
+  time limit, inside `infer-incremental`.
+- **Left to CI:** `infer-incremental` and the `sema` sweeps after it, the
+  server's sweeps, and `project-corpus-gate.sh`.
