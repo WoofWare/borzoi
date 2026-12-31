@@ -112,13 +112,14 @@ update them. I'll do it when I rebase #2171.
 
 ## Checks
 
-**This commit's checks are running, so please wait for them before a review.** So far, the 198
-tests of `borzoi-sema` with "pattern" in their names pass. `3449b9b`, on an older `main`, passed
-everything below:
+All on this commit:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
-  strict rustdoc, the `borzoi-assembly` and `borzoi-sema` suites, the sweep over packages, and
-  the project gate's first step (`resolution`).
+  strict rustdoc: clean.
+- `borzoi-assembly`: all pass (596 library, 501 others, 7 doctests).
+- `borzoi-sema`: all pass (377 library, 1,945 others, 4 doctests).
+- The new tests and the sweep over packages: pass.
+- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
   `sema` and `lsp` sweeps, and the gate's other steps.
 
