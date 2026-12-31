@@ -131,11 +131,30 @@ pub(crate) struct RawTypeForwarder {
     pub(crate) assembly: AssemblyIdentity,
 }
 
+/// `tdForwarder` (II.23.1.15).
+const TD_FORWARDER: u32 = 0x0020_0000;
+
+/// Whether this assembly has types that another of its files defines. The table
+/// of exported types has those as well as the types that the assembly forwards
+/// to another one (II.22.14).
+pub(crate) fn has_types_in_other_files(tables: &Tables) -> Result<bool, Error> {
+    for r in 0..tables.row_count(table::EXPORTED_TYPE) {
+        let row = tables.row(table::EXPORTED_TYPE, r)?;
+        // A nested type's row names that of the type around it, which says where both are.
+        let is_nested = matches!(
+            tables.decode_coded(Coded::Implementation, row.coded(4)),
+            Ok(Some(token)) if token.table == table::EXPORTED_TYPE
+        );
+        if !is_nested && row.int(0) & TD_FORWARDER == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Read the top-level types this assembly forwards to other assemblies.
 /// Skip nested types and types exported from other modules of this assembly.
 pub(crate) fn read_type_forwarders(tables: &Tables) -> Result<Vec<RawTypeForwarder>, Error> {
-    /// `tdForwarder` (II.23.1.15).
-    const TD_FORWARDER: u32 = 0x0020_0000;
     let count = tables.row_count(table::EXPORTED_TYPE);
     let mut out = Vec::new();
     for r in 0..count {
