@@ -271,6 +271,9 @@ type T() =
 type T with
     member _.N (q : int) = f q
     static member S (r : int) = f r
+module N =
+    type T with
+        member this.O (s : int) = f (this.M s)
 ";
     let parsed = parse(src);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
@@ -278,18 +281,18 @@ type T with
     assert!(silent.is_empty(), "{silent:#?}");
 }
 
-/// An augmentation outside the proven subset, here an optional extension in
-/// another module, is not walked: its heads are silent, bucketed by their host.
+/// An augmentation whose scope isn't known, here that of a generic type by
+/// another name for its parameter, is not walked: its heads are silent,
+/// bucketed by their host.
 #[test]
 fn unproven_augmentation_bodies_are_silent() {
     let src = "\
 module M
 let f (a : int) = a
-type T() =
+type T<'a>() =
     member _.M (p : int) = f p
-module N =
-    type T with
-        member this.O (s : int) = f (this.M s)
+type T<'b> with
+    member this.O (s : int) = f (this.M s)
 ";
     let parsed = parse(src);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);

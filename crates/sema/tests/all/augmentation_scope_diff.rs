@@ -28,10 +28,8 @@
 //!
 //! Each program declares one type, module values named like its cases or its
 //! constructor parameter and field, and a member that uses every one of those
-//! names and the member's own parameter. Every use FCS declares in the file
-//! must be committed to FCS's declaration where the resolver walks the member
-//! with a proven scope, and must never be committed elsewhere where it does
-//! not ([`SUBSET_ROWS`], [`Host::must_commit`]).
+//! names and the member's own parameter. A use we commit must be FCS's, and
+//! [`Host::must_commit`] says where we must commit every one.
 
 use std::path::PathBuf;
 
@@ -287,9 +285,8 @@ const KINDS: &[Kind] = &[
 /// The intrinsic-augmentation rows inside the subset whose scope sema proves
 /// (`Resolver::proven_augmentation_target`), by kind label: every graded use in
 /// them must commit, and the member's parameter and self identifier must be
-/// binders of the walk's own, which binder completeness then grades. Every
-/// other augmentation row is left unwalked, and every use in its members must
-/// decline. Listed by name, so a change that narrows the subset has to name
+/// binders of the walk's own, which binder completeness then grades. Listed by
+/// name, so a change that narrows the subset has to name
 /// each row it gives up rather than lower a count.
 const SUBSET_ROWS: &[&str] = &[
     "plain-class",
@@ -338,8 +335,10 @@ impl Host {
     fn must_commit(self, kind: &Kind) -> bool {
         match self {
             Host::Own => true,
-            // An extension is outside the subset whose scope sema proves.
-            Host::Optional => false,
+            // The programs reference no FSharp.Core, so whether a type's
+            // `[<RequireQualifiedAccess>]` keeps its cases from hiding the
+            // module's values isn't known there.
+            Host::Optional => !kind.decl.contains("RequireQualifiedAccess"),
             Host::Intrinsic | Host::IntrinsicRenamed => SUBSET_ROWS.contains(&kind.label),
             Host::AfterOpen | Host::RecForward | Host::StaticLet | Host::RecLaterValues => false,
         }
@@ -468,8 +467,6 @@ fn member_scopes_agree_with_fcs() {
     // Member binders interned per subset row.
     let mut subset_interned: std::collections::BTreeMap<&str, usize> =
         std::collections::BTreeMap::new();
-    // Uses graded inside unwalked augmentations' members.
-    let mut unwalked_graded = 0usize;
     for ((kind, host, src), file) in programs.iter().zip(&census) {
         let label = kind.label;
         if !file.ok || file.has_check_errors {
@@ -488,9 +485,6 @@ fn member_scopes_agree_with_fcs() {
         // The member's own line and body are graded, and the annotation after
         // an `open`.
         let member_at = src.find(kind.member).expect("the member");
-        // The member's line through its body, which is one line.
-        let member_end =
-            member_at + src[member_at..].find(kind.body).expect("the body") + kind.body.len();
         let in_subset = *host == Host::Intrinsic && SUBSET_ROWS.contains(&label);
         // Binder completeness over the whole program, and inside a walked
         // augmentation the member's own binders are the walk's.
@@ -542,21 +536,6 @@ fn member_scopes_agree_with_fcs() {
                     *n += 1;
                 }
             }
-            // Outside the subset an augmentation's member bodies are unwalked:
-            // every value-position use there declines. A type parameter or a
-            // type name in the member's signature is the type resolver's,
-            // which reads the header's frame whatever the subset says.
-            let in_augmentation = *host != Host::Own && (member_at..member_end).contains(&u.start);
-            if in_augmentation && !in_subset && !["'a", "T"].contains(&text) {
-                unwalked_graded += 1;
-                if res.is_some() {
-                    failures.push(format!(
-                        "{label} {host:?}: `{text}` at {at:?} in an augmentation outside the \
-                         subset recorded {res:?}\n{src}"
-                    ));
-                }
-                continue;
-            }
             match (u.decl, ours) {
                 (CensusDecl::InFile(s, e), Some(def)) if def == span(s, e) => committed += 1,
                 (_, None)
@@ -596,10 +575,7 @@ fn member_scopes_agree_with_fcs() {
         "subset rows with no must-commit use graded or no member binder interned: {unexercised:?}"
     );
     assert!(
-        graded >= programs.len() * 2
-            && must_graded > 0
-            && committed >= must_graded
-            && unwalked_graded > 0,
+        graded >= programs.len() * 2 && must_graded > 0 && committed >= must_graded,
         "the grid is vacuous: {committed} of {graded} uses committed, {must_graded} must commit"
     );
 }
