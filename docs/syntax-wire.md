@@ -11,11 +11,12 @@ syntax tree that `borzoi-cst` publishes for each version of F# and never breaks
 schema here, `crates/syntax-wire/schemas/<facade>.txt`, which `tools/astgen` writes
 from the facade's lock. `crates/syntax-wire` writes and reads the bytes.
 
-**Nothing here is promised yet.** A wire starts with the digest of the schema it
-is written to, and a reader refuses any other. A published facade's lock may gain
-an accessor, and if it answers with more than a range the schema is then another
-one, so a generator built before that refuses a wire written after it until it is
-built again.
+This format is part of [the protocol that generators speak](generator-protocol.md), and has the
+protocol's version. A wire starts with the digest of the schema it is written to, which says
+which facade it is of, and a reader refuses any other. In one version of the protocol, the schema of
+each version of F# is always the same. A published facade's lock may gain an accessor, and if it
+answers with more than a range then the schema is another one. That needs a new version of the
+protocol, and a generator that uses an older version is still given the older schema.
 
 ## Values
 

@@ -65,7 +65,7 @@ mod type_app;
 mod typed;
 mod unit_argument;
 mod unit_parameter;
-mod wire;
+pub mod wire;
 
 use std::collections::HashSet;
 use std::io::Write as _;

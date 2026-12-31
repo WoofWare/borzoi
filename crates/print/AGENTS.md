@@ -295,9 +295,15 @@ writes and reads (`docs/print-wire.md`, `crates/print-wire/AGENTS.md`). It is a
 crate of its own so that its reader can build a tree only through the
 constructors here. So a change to the tree is a change to the wire: a variant or
 a public field with no place on it does not compile, and
-`print_roundtrip::wire` fails until the document's grammar has the form, the
-crate names the changed grammar's schema, and each reason a constructor refuses
-for has a wire refused for it.
+`print_roundtrip::wire` fails until the document's grammar has the form, and
+each reason a constructor refuses for has a wire refused for it.
+
+Generators that people have already built go on using the wire, and must not stop
+working when Doggerel is upgraded. So once a version of their protocol is
+released, a change to the wire needs a new version ("Changing a format" in
+`crates/generator/AGENTS.md`), and **no constructor here may start to refuse a tree
+that it took before**, except one that never printed as working F#. "What stays the
+same" in `docs/generator-protocol.md` is the promise.
 
 ## Working here
 
@@ -305,5 +311,7 @@ Iterate with `nix develop -c cargo test -p borzoi-print`, which runs only the
 printer's own tests. Its FCS round-trip oracle lives in `borzoi-cst`'s tests, so
 a change to what it prints needs
 `nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::` as well
-(and `bash tools/ci/corpus-sweeps.sh print-roundtrip` for the corpus). The
-repository's root `AGENTS.md` has the pre-push gate.
+(and `bash tools/ci/corpus-sweeps.sh print-roundtrip` for the corpus). It also
+changes two files that `--test all generator::version_1::` compares with what is
+printed; `crates/cst/tests/all/generator/version_1/README.md` says how to update
+them. The repository's root `AGENTS.md` has the pre-push gate.

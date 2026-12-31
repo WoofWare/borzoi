@@ -20,7 +20,7 @@ pub const DOCUMENT: &str = include_str!("../../../../../docs/generator-protocol.
 pub static SCHEMA: LazyLock<Schema> = LazyLock::new(|| Schema::parse(DOCUMENT));
 
 pub struct Schema {
-    /// The digest a message of this schema starts with.
+    /// The digest of the table of values and the grammar.
     pub digest: u64,
     pub defs: BTreeMap<String, Def>,
 }
@@ -48,7 +48,7 @@ pub enum Ty {
 /// A value of the schema. A field has its name beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    Digest(u64),
+    Uint(u64),
     Int(i64),
     Bytes(Vec<u8>),
     Text(String),
@@ -115,7 +115,7 @@ impl Value {
             out.extend(text.bytes());
         };
         match self {
-            Value::Digest(digest) => out.extend(digest.to_le_bytes()),
+            Value::Uint(n) => encode_uint(usize::try_from(*n).expect("64 bits"), out),
             Value::Int(n) => {
                 let distance = 2 * u128::from(n.unsigned_abs());
                 let spelled = if *n < 0 { distance - 1 } else { distance };
@@ -158,7 +158,7 @@ fn encode_uint(mut n: usize, out: &mut Vec<u8>) {
 }
 
 fn is_primitive(name: &str) -> bool {
-    matches!(name, "digest" | "int" | "bytes" | "string")
+    matches!(name, "uint" | "int" | "bytes" | "string")
 }
 
 fn parse_ty(text: &str) -> Ty {
@@ -209,7 +209,7 @@ impl Ty {
 }
 
 impl Schema {
-    fn parse(document: &str) -> Schema {
+    pub fn parse(document: &str) -> Schema {
         let (_, rest) = document
             .split_once("```generator-protocol\n")
             .expect("the document has a grammar");
@@ -225,7 +225,7 @@ impl Schema {
             .expect("the document has a table of values");
         let table = table.lines().take_while(|line| line.starts_with('|'));
         let table: Vec<Vec<&str>> = table.map(|row| row.split_whitespace().collect()).collect();
-        assert_eq!(table.len(), 9, "the rows of the table of values");
+        assert_eq!(table.len(), 8, "the rows of the table of values");
         let words = table.iter().chain(&lines).flatten();
         let digest = words
             .flat_map(|word| word.bytes().chain(*b" "))
@@ -273,12 +273,20 @@ impl Schema {
     }
 }
 
+/// The version that the document is of.
+pub const VERSION: u64 = 1;
+
 /// `bytes` as one `message`, `Input` or `Output`, and no more, or `None` if they are
 /// not one.
 pub fn decode(message: &str, bytes: &[u8]) -> Option<Value> {
-    let mut decoder = Decoder { bytes };
+    decode_as(&SCHEMA, VERSION, message, bytes)
+}
+
+/// [`decode`], for a format like the document's with this grammar and version.
+pub fn decode_as(schema: &Schema, version: u64, message: &str, bytes: &[u8]) -> Option<Value> {
+    let mut decoder = Decoder { schema, bytes };
     let value = decoder.ty(&Ty::Name(message.to_owned()))?;
-    let whole = decoder.bytes.is_empty() && value["schema"] == Value::Digest(SCHEMA.digest);
+    let whole = decoder.bytes.is_empty() && value["version"] == Value::Uint(version);
     let is_one = whole && !answers_twice(message, &value) && has_right_tables(&value, 0);
     is_one.then_some(value)
 }
@@ -299,7 +307,7 @@ fn answers_twice(message: &str, value: &Value) -> bool {
 /// deeply values are nested. `value` is inside `depth` lists and tables.
 fn has_right_tables(value: &Value, depth: usize) -> bool {
     match value {
-        Value::Digest(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => true,
+        Value::Uint(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => true,
         Value::List(items) => {
             let key = |item: &Value| match item {
                 Value::Record(fields) if fields[0].0 == "key" => {
@@ -320,6 +328,7 @@ fn has_right_tables(value: &Value, depth: usize) -> bool {
 }
 
 struct Decoder<'a> {
+    schema: &'a Schema,
     bytes: &'a [u8],
 }
 
@@ -363,10 +372,7 @@ impl Decoder<'_> {
             Ty::Name(name) => name.as_str(),
         };
         match name {
-            "digest" => {
-                let bytes = self.take(8)?.try_into().expect("eight bytes");
-                Some(Value::Digest(u64::from_le_bytes(bytes)))
-            }
+            "uint" => self.uint().map(|n| Value::Uint(n as u64)),
             "bytes" => {
                 let n = self.uint()?;
                 self.take(n).map(Value::Bytes)
@@ -377,7 +383,7 @@ impl Decoder<'_> {
                 let n = if n % 2 == 0 { n / 2 } else { -(n + 1) / 2 };
                 Some(Value::Int(i64::try_from(n).expect("64 bits")))
             }
-            _ => match &SCHEMA.defs[name] {
+            _ => match &self.schema.defs[name] {
                 Def::Record(fields) => self.fields(fields).map(Value::Record),
                 Def::Union(variants) => {
                     let name = self.text()?;
@@ -434,7 +440,8 @@ fn any_of(ty: &Ty, depth: usize) -> BoxedStrategy<Value> {
         Ty::Name(name) => name.as_str(),
     };
     match name {
-        "digest" => Just(Value::Digest(SCHEMA.digest)).boxed(),
+        // The only one is a message's version.
+        "uint" => Just(Value::Uint(VERSION)).boxed(),
         "bytes" => prop::sample::select(BYTES)
             .prop_map(|bytes| Value::Bytes(bytes.to_vec()))
             .boxed(),

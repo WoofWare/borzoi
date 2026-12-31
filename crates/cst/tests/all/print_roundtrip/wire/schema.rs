@@ -2,7 +2,8 @@
 //! encoder, a decoder and a generator that know the format from it. How the
 //! document's table of values writes a number or a string is written out again
 //! here ([`encode_uint`], [`integer`], [`fixed`]): the table is prose, so a row
-//! changed there fails no test but the digest's, which covers it.
+//! changed there fails no test but the digest's
+//! ([`version_1`](crate::generator::version_1)), which covers it.
 //!
 //! Nothing here names a type of `borzoi-print` or `borzoi-print-wire`, so what
 //! this encodes is what a program with the document and no code of ours would.
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::iter::Peekable;
 use std::sync::LazyLock;
 
-// `super::the_crate_names_the_documents_schema_and_depth` holds it to the document.
+// `super::the_crate_has_the_documents_depth` holds it to the document.
 use borzoi_print_wire::MAX_DEPTH;
 
 /// The document.
@@ -22,7 +23,7 @@ pub static SCHEMA: LazyLock<Schema> = LazyLock::new(|| Schema::parse(DOCUMENT));
 
 #[derive(Debug)]
 pub struct Schema {
-    /// The digest a wire of this schema starts with.
+    /// The digest of the table of values and the grammar.
     pub digest: u64,
     pub defs: BTreeMap<String, Def>,
 }
@@ -66,7 +67,7 @@ pub enum Ty {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Uint(u64),
-    /// `digest`, `bits32` and `bits64`.
+    /// `bits32` and `bits64`.
     Fixed(Vec<u8>),
     Text(String),
     Option(Option<Box<Value>>),
@@ -256,7 +257,7 @@ fn integer(name: &str) -> Option<(u32, bool)> {
 /// How many bytes a fixed-size type of the document's table takes.
 fn fixed(name: &str) -> Option<usize> {
     match name {
-        "digest" | "bits64" => Some(8),
+        "bits64" => Some(8),
         "bits32" => Some(4),
         _ => None,
     }
@@ -331,11 +332,7 @@ impl Value {
 pub fn decode_file(bytes: &[u8]) -> Option<Value> {
     let mut decoder = Decoder { bytes, levels: 0 };
     let file = decoder.ty(&Ty::Name("File".to_owned()))?;
-    let Value::Record(fields) = &file else {
-        unreachable!("`File` is a record")
-    };
-    (decoder.bytes.is_empty() && fields[0] == Value::Fixed(SCHEMA.digest.to_le_bytes().to_vec()))
-        .then_some(file)
+    decoder.bytes.is_empty().then_some(file)
 }
 
 struct Decoder<'a> {
@@ -438,9 +435,6 @@ pub fn smallest(ty: &Ty) -> Value {
     if name == "bool" || integer(name).is_some() {
         // 1 is an array's rank, and true or false are as good as each other.
         return Value::Uint(u64::from(name == "u8"));
-    }
-    if name == "digest" {
-        return Value::Fixed(SCHEMA.digest.to_le_bytes().to_vec());
     }
     if let Some(n) = fixed(name) {
         return Value::Fixed(vec![0; n]);
@@ -722,8 +716,7 @@ impl<'a> Draw<'a> {
             };
             SCHEMA.defs.keys().filter_map(of).collect()
         });
-        let mut bytes = smallest(&Ty::Name("digest".to_owned())).encoded();
-        self.ty(&Ty::Name("Language".to_owned())).encode(&mut bytes);
+        let mut bytes = self.ty(&Ty::Name("Language".to_owned())).encoded();
         let choice = self.next().map_or(0, usize::from);
         let (name, before, after) = &AROUND[choice % AROUND.len()];
         bytes.extend(before);

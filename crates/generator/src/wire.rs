@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
-use crate::{Input, Language, MAX_VALUE_DEPTH, Output, Request, SCHEMA, Table, Value};
+use crate::{Input, Language, MAX_VALUE_DEPTH, Output, Request, Table, VERSION, Value};
 
 /// An error decoding an [`Input`] or [`Output`] message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +18,8 @@ pub struct ReadError {
 /// A problem with the format of a generator message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Malformed {
-    /// The message starts with this identifier instead of [`SCHEMA`].
-    Schema(u64),
+    /// The message is of this version of the protocol instead of [`VERSION`].
+    Version(u64),
     /// The message ends before the reader can finish a value or read
     /// the declared number of bytes or elements.
     Truncated,
@@ -50,9 +50,10 @@ pub enum Malformed {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.why {
-            Malformed::Schema(found) => write!(
+            Malformed::Version(found) => write!(
                 f,
-                "the message uses schema {found:#018x}, but this reader expects {SCHEMA:#018x}"
+                "the message uses version {found} of the protocol, but this reader expects \
+                 version {VERSION}"
             ),
             Malformed::Unknown { ty, name } => {
                 let what = match *ty {
@@ -178,6 +179,13 @@ impl Request {
     }
 }
 
+/// The start of every message.
+fn new_message() -> Vec<u8> {
+    let mut out = Vec::new();
+    write_uint(VERSION.into(), &mut out);
+    out
+}
+
 impl Input {
     /// Encodes the parameters and answers for a call to the generator.
     ///
@@ -185,7 +193,7 @@ impl Input {
     ///
     /// Panics if a parameter is inside more than [`MAX_VALUE_DEPTH`] lists and tables.
     pub fn write(&self) -> Vec<u8> {
-        let mut out = SCHEMA.to_le_bytes().to_vec();
+        let mut out = new_message();
         assert!(
             self.parameters.values().all(|value| value.fits(0)),
             "a parameter is inside too many lists and tables"
@@ -204,7 +212,7 @@ impl Input {
     ///
     /// # Errors
     ///
-    /// Returns a [`ReadError`] for an incompatible schema, a malformed
+    /// Returns a [`ReadError`] for another version of the protocol, a malformed
     /// message, a duplicate answer or extra bytes after the message.
     pub fn read(bytes: &[u8]) -> Result<Input, ReadError> {
         read_message(bytes, |reader| {
@@ -230,7 +238,7 @@ impl Input {
 impl Output {
     /// Encodes the generator's response for the host.
     pub fn write(&self) -> Vec<u8> {
-        let mut out = SCHEMA.to_le_bytes().to_vec();
+        let mut out = new_message();
         match self {
             Output::Need(first, rest) => {
                 write_string("need", &mut out);
@@ -255,7 +263,7 @@ impl Output {
     ///
     /// # Errors
     ///
-    /// Returns a [`ReadError`] for an incompatible schema, a malformed
+    /// Returns a [`ReadError`] for another version of the protocol, a malformed
     /// response or extra bytes after the response.
     pub fn read(bytes: &[u8]) -> Result<Output, ReadError> {
         read_message(bytes, |reader| {
@@ -292,13 +300,13 @@ struct Reader<'a> {
     at: usize,
 }
 
-/// Checks the schema, calls `read_body` and rejects any trailing bytes.
+/// Checks the version, calls `read_body` and rejects any trailing bytes.
 fn read_message<'a, T>(
     bytes: &'a [u8],
     read_body: impl FnOnce(&mut Reader<'a>) -> Read<T>,
 ) -> Result<T, ReadError> {
     let mut reader = Reader { bytes, at: 0 };
-    let read = reader.schema().and_then(|()| read_body(&mut reader));
+    let read = reader.version().and_then(|()| read_body(&mut reader));
     let read = read.and_then(|value| {
         let ended = reader.at == bytes.len();
         ended.then_some(value).ok_or(Malformed::Trailing)
@@ -316,12 +324,12 @@ impl<'a> Reader<'a> {
         Ok(taken)
     }
 
-    fn schema(&mut self) -> Read<()> {
-        let found = u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes"));
-        if found == SCHEMA {
+    fn version(&mut self) -> Read<()> {
+        let found = self.uint()?;
+        if found == u64::from(VERSION) {
             Ok(())
         } else {
-            Err(Malformed::Schema(found))
+            Err(Malformed::Version(found))
         }
     }
 

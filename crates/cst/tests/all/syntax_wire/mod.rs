@@ -339,6 +339,11 @@ static CASES: LazyLock<Vec<(&'static Case, Schema)>> = LazyLock::new(|| {
     table::FACADES.iter().map(schema).collect()
 });
 
+/// The digest of the schema for `lang`.
+pub fn digest(lang: LanguageVersion) -> Option<u64> {
+    case_of(lang).map(|(_, schema)| schema.digest)
+}
+
 /// The facade of `lang`, and its schema.
 fn case_of(lang: LanguageVersion) -> Option<&'static (&'static Case, Schema)> {
     CASES.iter().find(|(case, _)| case.versions.contains(&lang))

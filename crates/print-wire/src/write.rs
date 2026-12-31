@@ -18,7 +18,7 @@ use borzoi_print::tree::{
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
-use crate::{MAX_DEPTH, SCHEMA};
+use crate::MAX_DEPTH;
 
 /// [`write()`] reached a node beyond the [`MAX_DEPTH`] limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +49,6 @@ pub fn write<V: Version>(file: &ImplFile<V>) -> Result<Vec<u8>, TooDeep> {
         out: Vec::new(),
         depth: 0,
     };
-    w.out.extend(SCHEMA.to_le_bytes());
     w.tag(match V::LANGUAGE {
         LanguageVersion::V4_6 => 0,
         LanguageVersion::V4_7 => 1,

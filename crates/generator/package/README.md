@@ -5,8 +5,9 @@ your project. You list the files to generate in a manifest next to the project f
 Each one is produced by a *generator*, which is a WebAssembly module. Generators are sandboxed:
 a generator can read the syntax trees of the files you give it, and nothing else.
 
-**This is an early version.** Any release may change the manifest format, or the protocol that
-Doggerel uses to talk to generators.
+**This is an early version.** Any release may change the manifest format. However, upgrading Doggerel
+doesn't stop your generators from working: one that was built for Doggerel 0.2 or later also works
+with every later release. Generators for Doggerel 0.1 have to be built again.
 
 ## Getting started
 

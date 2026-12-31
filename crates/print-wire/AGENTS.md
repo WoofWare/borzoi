@@ -19,16 +19,18 @@ its shape.
   constructors cost is theirs (#1986 has the ones out of proportion). A `match` in a type that holds itself reads each arm in a frame of its
   own (`Reader::arm`), or an unoptimised build's stack for a level is the sum of
   the arms'.
-- **The document is the authority, and it is not promised.** `SCHEMA` is a
-  digest of its table of values and its grammar, so every change to either is
-  another schema and no older one is read. When the format is promised (#1742), that rule changes
-  first.
+- **The document is the authority**, and the format is part of the protocol that
+  generators speak. Generators that people have already built use it, so once a
+  version of the protocol is released its format can't change. The bytes don't
+  say which version they are of: the message that carries them does.
 
 ## Changing the format
 
+**First read "Changing a format" in `crates/generator/AGENTS.md`.** It says when
+a change needs a new version of the protocol, and how to add one.
+
 A new tree form needs a variant or a field in the grammar, in `src/write.rs` and
-in `src/read.rs`, at the end of its union (a tag is a position), and `SCHEMA`
-set to what the failing test names. A new reason to refuse needs a row in
+in `src/read.rs`, at the end of its union (a tag is a position). A new reason to refuse needs a row in
 `print_roundtrip::wire::refusals`.
 
 ## Its tests
