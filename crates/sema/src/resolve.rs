@@ -2300,6 +2300,7 @@ impl<'a> Resolver<'a> {
         walk: Walk,
     ) -> Self {
         Resolver {
+            open_fsharp_core: None,
             walk,
             preceding,
             assemblies,

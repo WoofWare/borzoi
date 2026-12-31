@@ -2570,6 +2570,105 @@ pub fn ensure_global_root_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **FSharp-root** fixture (`tests/fixtures/fsharp_root_env`,
+/// `SemaFSharpRootFixture.dll`) once per test binary and return its `.dll`
+/// path: a root `FSharp.Control`, and types under `Microsoft`
+/// (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_root_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build FSharp-root fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library with a type under `Microsoft.FSharp` (`tests/fixtures/fsharp_root_under_env`, `SemaFSharpRootUnderFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_under_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_under_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_under_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootUnderFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library that opens `Foo.Top`, with its `Foo.Top.FSharp.Reflection` (`tests/fixtures/fsharp_root_autoopen_env`, `SemaFSharpRootAutoOpenFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_autoopen_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_autoopen_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_autoopen_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootAutoOpenFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library that also declares `Foo.Top`
+/// (`tests/fixtures/fsharp_root_rival_env`, `SemaFSharpRootRivalFixture.dll`)
+/// once per test binary and return its `.dll` path
+/// (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_rival_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_rival_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_rival_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootRivalFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library with a root `FSharp.Tools` (`tests/fixtures/fsharp_root_tools_env`, `SemaFSharpRootToolsFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_tools_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_tools_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_tools_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootToolsFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **unmodelled-contributor** fixture
 /// (`tests/fixtures/contributor_env`, `SemaContributorFixture.dll`) once per
 /// test binary and return its `.dll` path: referenced statics reaching bare
