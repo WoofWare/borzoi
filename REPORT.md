@@ -1,8 +1,32 @@
 # #2278, points 2 and 3: a reference that asks for another build
 
-- **Branch:** `claude/reference-asks-for-a-build-2278`, one commit, `5f1861413`, on `origin/main` `7ffdad020`.
-- **Status:** pushed, ready for Codex's second round.
+- **Branch:** `claude/reference-asks-for-a-build-2278`, one commit, `482d602b0`, on `origin/main` `26fa99d03`.
+- **Status:** rebased, pushed, ready for Codex's second round.
 - This covers Codex's first round too. The report on point 1 is an earlier commit of this branch.
+
+## The rebase
+
+One conflict, in `item_pass.rs`, where #2507 put its rule for the web SDK's default beside a function that this change removes. I kept the rule and removed the function. Nothing else changed. `generic_item_verdicts.txt` needs no change any more: #2507 already made the five lines exact that this moved.
+
+## Your question: would a shorter rule cost much?
+
+**For properties, "any listed one" can't work as it stands. A shorter rule for the ones that matter costs little, and I'd take it.** For metadata, no: it would cost more, and mostly for metadata that Visual Studio wrote.
+
+I scanned the F# compiler's repository and Myriad again, going by the text of each project, the nearest `Directory.Build.*`, and what those import by a plain path. **63 projects have references, 211 in all.** This many would lose them:
+
+| Rule | Projects of 63 |
+|---|---|
+| **As it is now** | **7** |
+| now, and every property that isn't marked "always harmless" counts, whatever its value | 10 |
+| now, and any metadata at all counts | 12 |
+| both | 15 |
+| any listed property, taken literally | 63 |
+
+- **"Any listed property" hits every project,** because `TargetFramework`, `OutputType`, `RuntimeIdentifier` and `IsTestProject` are on the list. The targets read them, but 46 of the 77 change nothing about which build is used. They're there so that the test can say that the list is complete. So a rule needs that one distinction at least.
+- **What could go is the seven kinds of rule for the other 31.** They'd become one: nobody but the SDK writes it, except `TargetFramework`. That costs 3 more projects, all of which write `ShouldUnsetParentConfigurationAndPlatform=false`. It's also sounder: on #2504 I found that judging by the value at the end is wrong where a later file puts a value back, or where a condition goes the other way in a real build. **The same holes should be here**, for `EnableDynamicPlatformResolution`, `NuGetTargetMoniker` and others. I haven't tried them.
+- **Any metadata** costs 5 more projects. What they write is `Private`, `Name`, `Project`, `ExcludeAssets` and the like. The list of 32 names is long but simple, and each name has a real build behind it.
+
+I've changed nothing for this, as you asked. The numbers are from text alone, so a write under a condition counts too, and imports by a computed path are missed. An earlier version of this report spoke of 217 files and 194 references; that count had other kinds of file in it.
 
 ## Codex's first round
 
@@ -19,7 +43,7 @@ All four findings were right. Each is fixed the simple way.
    - One project referenced twice, with different `ExcludeAssets` or `IncludeAssets`. Restore goes by the first reference; we took the more permissive one. If the first has neither list, both agree and nothing changes. A test from #1181 (`an_entry_intersection_compares_each_target_by_its_strongest_edge`) expected the wrong answer for the other order, and I changed that case.
    - `TargetPlatformIdentifier` in the project. The SDK makes the platform moniker from it, and the moniker decides which build of a library is picked. The five properties that the monikers are made from are now on the list, and the test works them out too.
 
-**Cost of this round:** none in what I could scan (the 73 build files of the devshell's packages, and this repository). I had no checkout of the F# compiler's repository this time; earlier I'd counted two project files there that set `AssetTargetFallback`. Those two now decline.
+**Cost of this round:** two projects in the F# compiler's repository set `AssetTargetFallback`, and lose their references. An earlier version of this report said that I had no checkout of that repository. I did: it's in the devshell.
 
 ## What was wrong
 
@@ -97,17 +121,14 @@ Needless declines that it noted and I left: `Include="@(LocalRef)"` in a referen
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy, all 1,265 unit tests of `borzoi`, and the 35 tests of `reference_set_msbuild_diff`, most of them real builds. All passed.
+**On this commit,** which differs from the one that I tested only by a row in `boundaries.tsv`:
+- `cargo fmt --check`, clippy on all of both crates, `borzoi-msbuild`'s featureless clippy, and the hostile library's tests, which check that row;
+- all 1,693 unit tests of `borzoi-msbuild`, and its tests for the reference build, `generic_item_verdicts`, definitions, web SDKs and `Remove`s;
+- all 1,268 unit tests of `borzoi`, and 38 of its integration tests: every comparison of references with a real build, and the web projects end to end.
 
-**On `fa46f3245`,** which differs only in the rule about duplicate references: all 1,688 unit tests of `borzoi-msbuild`, and 195 integration tests of both crates that concern references, definitions and item lists. All passed. One unit test of `borzoi` failed there (the one from #1181), and led to the last change.
+All passed.
 
-**On an earlier version, before Codex's round:** every test of both crates and their corpus sweeps, all passed after two expected updates.
-
-**A mistake on the way:** for a short while the branch held a rule that declined in nearly every SDK project, because the SDK's own WebAssembly manifest writes `TargetPlatformVersion`. I'd pushed it before running the real builds, which would have caught it. That version is gone.
-
-**Left to CI:** the full integration suites, strict docs, the corpus sweeps, `project-corpus-gate.sh` (it clones repositories that this session can't reach), and the ignored `edge_grid_matches_msbuild`. No project that targets several frameworks was tested with real builds.
-
-**`generic_item_verdicts.txt`:** the second half of #2465 moves lines of the same file. Whichever is merged second has to regenerate it.
+**Left to CI:** the other integration tests of both crates, strict docs, the corpus sweeps, `project-corpus-gate.sh`, and the ignored `edge_grid_matches_msbuild`. No project that targets several frameworks was tested with real builds.
 
 ## Follow-ups
 
