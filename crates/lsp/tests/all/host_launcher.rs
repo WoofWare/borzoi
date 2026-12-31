@@ -84,11 +84,10 @@ fn record(scratch: &Path) -> PathBuf {
 /// `dir`, and the file name of its first argument (`restore`, or the sidecar's
 /// assembly).
 fn recording_install(scratch: &Path, dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
     let exe = dir.join("dotnet");
     let name = dir.file_name().unwrap().to_str().unwrap();
-    std::fs::write(
+    borzoi_oracle_harness::executable::write(
         &exe,
         format!(
             "#!/bin/sh\nprintf '%s %s\\n' '{name}' \"${{1##*/}}\" >> '{}'\nexit 1\n",
@@ -96,7 +95,6 @@ fn recording_install(scratch: &Path, dir: &Path) {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// An install at `dir`, with `launcher` as its `dotnet`.

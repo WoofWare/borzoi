@@ -515,12 +515,11 @@ fn lay_out(fixture: &Fixture, dir: &Path) -> std::path::PathBuf {
     for (name, contents) in fixture.files {
         let file = dir.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, contents).unwrap();
         // A script fixture is a program the build runs.
-        #[cfg(unix)]
         if name.ends_with(".sh") {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            borzoi_oracle_harness::executable::write(&file, contents).unwrap();
+        } else {
+            std::fs::write(&file, contents).unwrap();
         }
     }
     project

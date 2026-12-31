@@ -265,7 +265,6 @@ fn a_dead_server_is_dropped() {
 fn a_server_whose_response_cannot_be_read_is_dropped() {
     use borzoi::sdk_host::{Recorder, encode_answer};
     use borzoi::spawn::frame;
-    use std::os::unix::fs::PermissionsExt;
     let (_dir, scratch) = scratch();
     let unreadable = scratch.join("unreadable");
     std::fs::write(&unreadable, frame::encode(b"X\0\0\0\0").unwrap()).unwrap();
@@ -278,7 +277,7 @@ fn a_server_whose_response_cannot_be_read_is_dropped() {
     // A request for `/` and `/` is a frame of two one-byte fields
     // (4 + 2 * (4 + 1) bytes).
     let script = scratch.join("helper.sh");
-    std::fs::write(
+    borzoi_oracle_harness::executable::write(
         &script,
         format!(
             "#!/bin/sh\n\
@@ -291,7 +290,6 @@ fn a_server_whose_response_cannot_be_read_is_dropped() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut resident = ResidentHostfxr::new(script);
     let library = real_hostfxr();
     for asks in 1..=2 {

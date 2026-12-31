@@ -9661,8 +9661,6 @@ mod tests {
     /// `(root, app, workspace, sentinel)`; `root` owns the tree.
     #[cfg(unix)]
     fn csharp_ref_fixture_with_stub_dotnet() -> (TempDir, PathBuf, Workspace, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = TempDir::new().unwrap();
         let root = tmp.path().to_path_buf();
         write(&root.join("Cs/Cs.csproj"), "<Project />");
@@ -9689,14 +9687,15 @@ mod tests {
         let dotnet_root = root.join("dotnet");
         let sentinel = root.join("dotnet-was-run");
         let stub = dotnet_root.join("dotnet");
-        write(
+        fs::create_dir_all(&dotnet_root).unwrap();
+        borzoi_oracle_harness::executable::write(
             &stub,
-            &format!(
+            format!(
                 "#!/bin/sh\ntouch '{}'\nexit 1\n",
                 sentinel.to_str().expect("utf-8 temp path")
             ),
-        );
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        )
+        .unwrap();
         let workspace = Workspace::with_env(SdkDiscoveryEnv {
             dotnet_root: Some(dotnet_root),
             ..SdkDiscoveryEnv::default()

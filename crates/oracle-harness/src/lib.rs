@@ -26,6 +26,7 @@
 pub mod alloc_limit;
 pub mod assembly_entities;
 pub mod corpus_key;
+pub mod executable;
 pub mod fcs_position;
 pub mod fixture_store;
 pub mod fsc_args;

@@ -386,7 +386,7 @@ enum Host<'a> {
 /// none falls back without a diagnostic, so without the links no failure
 /// would reach FS3384.
 fn fake_host(root: &Path, name: &str, script: &str) -> PathBuf {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let dotnet_root = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT names the toolchain's dotnet"),
     );
@@ -398,9 +398,8 @@ fn fake_host(root: &Path, name: &str, script: &str) -> PathBuf {
         symlink(&target, dir.join(entry)).expect("link toolchain entry");
     }
     let dotnet = dir.join("dotnet");
-    std::fs::write(&dotnet, format!("#!/bin/sh\n{script}\n")).expect("write fake dotnet");
-    std::fs::set_permissions(&dotnet, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake dotnet executable");
+    borzoi_oracle_harness::executable::write(&dotnet, format!("#!/bin/sh\n{script}\n"))
+        .expect("write fake dotnet");
     dotnet
 }
 
