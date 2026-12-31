@@ -42,7 +42,8 @@
 //!   tree is a prefix application (or the address-of or from-the-end index
 //!   FCS builds instead), and where it accepts `(op) p` it is an application
 //!   of the path `op`.
-//! * **Our parser agrees with FCS.** No cell both accept has differing trees.
+//! * **Our parser agrees with FCS.** No cell both accept, or both reject with
+//!   FS1208 alone, has differing trees.
 //!   The manifest pins every cell's verdict on each side, and FCS's tree where
 //!   ours is compared with it, at every version; so the cells where the two
 //!   verdicts differ are pinned exactly. Each is a diagnostic of FCS's that our
@@ -50,9 +51,9 @@
 //!   checker:
 //!     * FS1208, an operator the grammar takes before an operand that is not a
 //!       valid prefix operator (`~-p`), or a `~` name that defines none
-//!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
-//!       rejects such an operator too (`++p`), for a reason of its own, the
-//!       trees are not compared;
+//!       (`(~++)`). Where FCS's only error is FS1208 we report it too, with
+//!       FCS's tree, but where our parser rejects such an operator for a
+//!       reason of its own (`++p`) the trees are not compared (#1639);
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`
@@ -261,6 +262,9 @@ struct Graded {
     fcs_errors: Vec<i64>,
     /// Whether our parser reports an error.
     we_reject: bool,
+    /// Whether each side's only error is FS1208: our trees are compared
+    /// there, as where both accept.
+    only_fs1208: bool,
     /// Whether our normalised tree equals FCS's.
     same_tree: bool,
     /// FCS's normalised tree, whole, for [`assert_currency_keeps_fcs_trees_apart`].
@@ -302,6 +306,12 @@ impl Graded {
     }
 }
 
+/// Our message for FS1208 at a prefix application.
+const FS1208_USE: &str = "Invalid prefix operator";
+
+/// Our message for FS1208 at a parenthesised operator name.
+const FS1208_DEFINITION: &str = "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.";
+
 /// `let x = <rhs>` through FCS and our parser at `lang`.
 fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
     let source = format!("let x = {rhs}\n");
@@ -340,8 +350,14 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
     );
     let ours = normalise_parse(&parse);
     Graded {
-        fcs_errors: fcs_errors.into_iter().collect(),
+        fcs_errors: fcs_errors.iter().copied().collect(),
         we_reject: !parse.errors.is_empty(),
+        only_fs1208: fcs_errors.iter().eq([&1208])
+            && !parse.errors.is_empty()
+            && parse
+                .errors
+                .iter()
+                .all(|e| e.message == FS1208_USE || e.message == FS1208_DEFINITION),
         same_tree: ours == fcs,
         fcs_tree: format!("{fcs:?}"),
         fcs_rhs: right_hand_side(&fcs).cloned(),
@@ -471,7 +487,8 @@ fn runs(
 
 /// Every cell at every version: the currency keeps FCS's trees apart, the
 /// two forms are read as what they are, our parser's tree is FCS's wherever
-/// both accept, and each cell's verdicts are pinned.
+/// both accept or both report FS1208 alone, and each cell's verdicts are
+/// pinned.
 #[test]
 fn diff_prefix_operator_grid() {
     let cells = cells();
@@ -484,7 +501,8 @@ fn diff_prefix_operator_grid() {
         assert_currency_keeps_fcs_trees_apart(lang, &cells, &at);
         assert_forms_read_as_they_are(lang, &cells, &at);
         for ((rhs, graded), pins) in cells.iter().zip(&at).zip(&mut pins) {
-            if !graded.fcs_rejects() && !graded.we_reject && !graded.same_tree {
+            let compared = (!graded.fcs_rejects() && !graded.we_reject) || graded.only_fs1208;
+            if compared && !graded.same_tree {
                 failures.push(format!("{rhs:?} at {lang}\n  {}", graded.both));
             }
             pins.push(graded.pin());
@@ -492,7 +510,7 @@ fn diff_prefix_operator_grid() {
     }
     assert!(
         failures.is_empty(),
-        "{} cells both parsers accept have different trees:\n{}",
+        "{} cells both parsers accept, or reject with FS1208 alone, have different trees:\n{}",
         failures.len(),
         failures.join("\n"),
     );

@@ -202,3 +202,40 @@ fn assert_no_nonempty_error_tokens(parse: &Parse) {
         }
     }
 }
+
+/// Every rule asks whether a part of it failed through
+/// `Parser::errors_added_since`, so that an error recovered in place, FS1208
+/// among them, fails none: no file of the parser but `cursor.rs`, which
+/// defines the pair, counts the errors or the in-place recoveries itself.
+#[test]
+fn no_rule_counts_errors_itself() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/parser");
+    let mut stack = vec![dir.clone()];
+    let mut checked = 0;
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == "tests") {
+                continue;
+            }
+            for entry in std::fs::read_dir(&path).expect("read parser dir") {
+                stack.push(entry.expect("dir entry").path());
+            }
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") || path.ends_with("cursor.rs") {
+            continue;
+        }
+        checked += 1;
+        let text = std::fs::read_to_string(&path).expect("read parser source");
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(
+                !code.contains("errors.len()") && !code.contains(".in_place_recoveries"),
+                "{}:{}: count errors with `error_mark` and `errors_added_since`",
+                path.display(),
+                n + 1
+            );
+        }
+    }
+    assert!(checked > 20, "only {checked} parser files found");
+}

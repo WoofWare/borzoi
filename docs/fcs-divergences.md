@@ -137,9 +137,24 @@ exists.
 - **Some semantic-validation diagnostics scoped out** — escape-validity and
   decimal mantissa overflow (>28 significant digits) are not surfaced at parse
   time (the integer out-of-32-bit-range check *is* now emitted). (`00e07d3`)
-- **Invalid prefix-operator shapes not diagnosed** — shapes like `??+` parse via
-  the normal grammar rule; FCS emits an "invalid prefix operator" diagnostic we
-  don't model at the parser layer. (`2c511cd`)
+- **FS1208 (invalid prefix operator) is reported only where nothing else
+  goes wrong** — we report it over the operand of a `PREFIX_OP` that
+  `IsValidPrefixOperatorUse` refuses (`~-p`, `.!p`) when reading the operand
+  gave no error of its own, and over a parenthesised `PREFIX_OP` name that
+  `IsValidPrefixOperatorDefinitionName` refuses (`(~++)`). Still different
+  from FCS, in code that both reject (#1639):
+  - other operators that FCS reads as invalid prefix operators (`++p`,
+    `.+p`, `??+p`, `@p`, `^^p`) get our own error and tree, not FS1208 and
+    FCS's tree;
+  - FS1208 can be missing beside another error (`~-(f !)`), or extra under
+    an outer operator whose rule FCS does not finish;
+  - for `~- ?a` our span starts at the `?`, FCS's at `a`;
+  - `a!.!p` is accepted (#1059).
+
+  Also still different, and accepted where FCS's only error is FS1208: a
+  `?`-led operator split off a type application's closing `>` (`f<int>?%p`,
+  `f<int>?=p`), which FCS's lex filter makes a `PREFIX_OP` and we read as
+  infix; this is the split of #2457.
 - **Non-block inline `use … in` and `let!`/`use!` operands are unsupported** — a
   *non-block* `let … in` (mid-expression: an infix RHS `a && let x = e in b`, a
   tuple element, a `lazy`/`assert`/`fixed` operand) now parses: `parse_minus_expr`
