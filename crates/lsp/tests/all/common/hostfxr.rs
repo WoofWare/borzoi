@@ -118,7 +118,7 @@ pub fn host_with(root: &Path, version: &str, library: &Path) {
 /// launcher does. Writable, as the store's is not, so a test can replace it.
 pub fn own_launcher(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::copy(install_root().join("dotnet"), path).unwrap();
+    borzoi_oracle_harness::executable::copy(&install_root().join("dotnet"), path).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 

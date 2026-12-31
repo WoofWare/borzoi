@@ -685,12 +685,8 @@ fn one_shot_children_count_against_the_budget() {
             .expect("canonicalise the probe directory");
         std::fs::create_dir(dir.join("live")).expect("create the live directory");
         let stand_in = dir.join("fcs-dump");
-        std::fs::write(&stand_in, BUDGET_STAND_IN).expect("write the stand-in");
-        std::fs::set_permissions(
-            &stand_in,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("make the stand-in executable");
+        borzoi_oracle_harness::executable::write(&stand_in, BUDGET_STAND_IN)
+            .expect("write the stand-in");
         let mut cmd = Command::new(std::env::current_exe().expect("this test binary"));
         cmd.args([
             "--exact",
@@ -787,12 +783,8 @@ fn a_types_project_request_gets_the_project_bound() {
         .canonicalize()
         .expect("canonicalise the probe directory");
     let stand_in = dir.join("fcs-dump");
-    std::fs::write(&stand_in, SLOW_PROJECT_STAND_IN).expect("write the stand-in");
-    std::fs::set_permissions(
-        &stand_in,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("make the stand-in executable");
+    borzoi_oracle_harness::executable::write(&stand_in, SLOW_PROJECT_STAND_IN)
+        .expect("write the stand-in");
     let mut cmd = Command::new(std::env::current_exe().expect("this test binary"));
     cmd.args([
         "--exact",
