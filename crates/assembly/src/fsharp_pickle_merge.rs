@@ -655,8 +655,9 @@ pub(crate) fn settle_record_properties(
 fn retain_published_union_properties(entity: &mut Entity, published: &[String]) {
     entity.members.retain(|m| match m {
         Member::Property(p) => {
-            let getter = format!("get_{}", p.name);
-            let setter = format!("set_{}", p.name);
+            let name = p.source_name.as_ref().unwrap_or(&p.name);
+            let getter = format!("get_{name}");
+            let setter = format!("set_{name}");
             published.iter().any(|n| *n == getter || *n == setter)
         }
         _ => true,
@@ -1766,6 +1767,10 @@ fn rebuild_module_member_list(
             ((name, shape), n)
         })
         .collect();
+    let mut literals_named: HashMap<&str, usize> = HashMap::new();
+    for v in target.vals.iter().filter(|v| v.is_literal) {
+        *literals_named.entry(v.il_name()).or_default() += 1;
+    }
     let mut members = Vec::new();
     // Per slot whose vals carry different doc keys, the positions in `members`
     // of the methods they claimed, which are paired with the keys once every
@@ -1782,29 +1787,29 @@ fn rebuild_module_member_list(
             // By name: a `decimal` literal's field carries `[DecimalConstantAttribute]`
             // rather than the CLI `Literal` flag, so `is_literal` is not the test (review
             // round 7). The projector keeps a module field only if it is one or the other.
-            let claimed = pool
-                .iter()
-                .position(|slot| matches!(slot, Some(Member::Field(f)) if f.name == name));
+            let mut fields = pool.iter().enumerate().filter_map(|(i, slot)| {
+                matches!(slot, Some(Member::Field(f)) if f.name == name).then_some(i)
+            });
+            // Two literals can share a compiled name if their types differ, and
+            // a field doesn't say which of them it is.
+            let claimed = match (fields.next(), fields.next()) {
+                (Some(i), None) if literals_named[name] == 1 => Some(i),
+                _ => None,
+            };
             match claimed {
-                // `Field` carries no `source_name`, so a `[<CompiledName>]`-renamed
-                // literal cannot be surfaced under its F# name — record it as a skip
-                // (which makes the consumer conservative) rather than surface it under
-                // the wrong one.
-                Some(i)
-                    if v.compiled_name
-                        .as_deref()
-                        .is_none_or(|c| c == v.logical_name) =>
-                {
-                    let Some(field) = pool[i].take() else {
+                Some(i) => {
+                    let Some(Member::Field(mut field)) = pool[i].take() else {
                         unreachable!("position only selects occupied literal Field slots");
                     };
-                    members.push(field);
+                    field.source_name = (v.logical_name != name).then(|| v.logical_name.clone());
+                    members.push(Member::Field(field));
                 }
-                _ => ecma.skipped_members.push(SkippedMember {
-                    name: name.to_string(),
+                None => ecma.skipped_members.push(SkippedMember {
+                    // The name that an `open` of the module brings into scope.
+                    name: v.logical_name.clone(),
                     reason: format!(
                         "pickled `[<Literal>]` module val `{}` has no claimable IL literal field \
-                         (absent, or `[<CompiledName>]`-renamed — `Field` carries no source name)",
+                         `{name}` (absent, or shared with another literal)",
                         v.logical_name
                     ),
                 }),
@@ -6077,6 +6082,7 @@ mod tests {
     /// A public static **literal** field — the shape fsc emits for `[<Literal>] let`.
     fn make_ecma_literal_field(name: &str) -> Member {
         Member::Field(crate::model::Field {
+            source_name: None,
             name: name.to_string(),
             access: Access::Public,
             ty: crate::model::TypeRef::Primitive(crate::model::Primitive::I4),
@@ -7767,7 +7773,7 @@ mod tests {
     /// IL member, and an IL member no val claims, are both recorded on
     /// `skipped_members` — loud, bounded uncertainty. A `[<Literal>]` val is **not**
     /// exempt: it claims the static literal field fsc emits, and a literal whose
-    /// field is absent (or `[<CompiledName>]`-renamed, which `Field` cannot carry) is
+    /// field is absent (or shared with another literal) is
     /// recorded like any other unclaimable val. It used to be elided silently, which
     /// left an *invisible* bare name — FCS resolves `open M; MaxValue` (fsi-verified),
     /// so a consumer could not even know to be conservative about it (Slice-A review

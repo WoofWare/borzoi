@@ -80,6 +80,7 @@ hit P:DocIdsFs.SPoint.S <= Field S()
 hit P:DocIdsFs.Shape.Area <= Property Area()
 hit P:DocIdsFs.Shape.Rect.height <= Property height()
 hit P:DocIdsFs.Shape.Rect.width <= Property width()
+hit P:DocIdsFs.SharedName.First <= Property Shared()
 hit P:DocIdsFs.StaticCompiledStruct.Value <= Field Value()
 hit P:DocIdsFs.Thing.V <= Field V()
 hit P:DocIdsFs.Widget.Count <= Property Count()
@@ -142,7 +143,6 @@ miss M:DocIdsFs.IShape.remove_Fired(System.EventHandler)
 miss M:DocIdsFs.Widget.add_Changed(Microsoft.FSharp.Control.FSharpHandler{System.Int32})
 miss M:DocIdsFs.Widget.remove_Changed(Microsoft.FSharp.Control.FSharpHandler{System.Int32})
 miss P:DocIdsFs.Hidden.SharedHidden.Second
-miss P:DocIdsFs.SharedName.First
 miss P:DocIdsFs.SharedName.Second
 miss P:DocIdsFs.StaticCompiledStruct.Doubled
 miss T:DocIdsFs.Dropped`1

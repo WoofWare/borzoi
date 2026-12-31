@@ -1,8 +1,8 @@
 // Fixture for the F#-kind property candidates `project_fsharp_members` keeps
 // on records, exceptions and unions: `[<CompiledName>]` renames an IL
 // *property* but not its accessors, so two renamed properties can trade IL
-// names. Not diffed against fcs-dump: the projection refuses the renamed
-// properties (it has no source name to give them), where FCS surfaces them.
+// names, and two can share one. Not diffed against fcs-dump, whose `entities`
+// spells a property by its F# name alone.
 namespace RenamedMembersNs
 
 /// A record whose member properties trade IL names, beside a plain one.

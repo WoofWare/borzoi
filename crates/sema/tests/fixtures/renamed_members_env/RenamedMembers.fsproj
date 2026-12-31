@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The library behind renamed_members_diff
+       (tests/all/renamed_members_diff.rs): properties and literals that
+       `[<CompiledName>]` compiles to a name other than their F# one. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>RenamedMembers</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Signed.fsi" />
+    <Compile Include="Signed.fs" />
+    <Compile Include="Library.fs" />
+  </ItemGroup>
+
+</Project>

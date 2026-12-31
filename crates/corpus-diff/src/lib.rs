@@ -6043,6 +6043,7 @@ mod tests {
 
     fn static_field(name: &str) -> borzoi_assembly::Member {
         borzoi_assembly::Member::Field(borzoi_assembly::Field {
+            source_name: None,
             name: name.to_string(),
             access: borzoi_assembly::Access::Public,
             ty: borzoi_assembly::TypeRef::Primitive(borzoi_assembly::Primitive::I4),
