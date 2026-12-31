@@ -848,7 +848,7 @@ fn a_call_ends_when_its_server_is_killed() {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = borzoi::spawn::spawn_serialised(&mut cmd).unwrap();
+    let mut child = borzoi::spawn::spawn_serialised(cmd).unwrap();
     let mut stdin = child.stdin.take().unwrap();
     std::io::Write::write_all(
         &mut stdin,

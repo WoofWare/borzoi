@@ -80,6 +80,10 @@ impl Job {
 
     /// A directory for a job that hasn't started, with its pipe open for
     /// reading.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the job's own files, in its temporary directory: not a workspace a server reads"
+    )]
     pub fn new() -> Job {
         let dir = tempfile::tempdir().expect("a temporary directory");
         std::fs::write(dir.path().join("alive"), b"").expect("the alive file");
@@ -110,6 +114,10 @@ impl Job {
     }
 
     /// Whether the job has written `started`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the job's own files, in its temporary directory: not a workspace a server reads"
+    )]
     pub fn has_started(&self) -> bool {
         self.dir.path().join("started").exists()
     }
@@ -155,6 +163,10 @@ impl Job {
     }
 
     /// Lets the job end by itself: removes `alive`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the job's own files, in its temporary directory: not a workspace a server reads"
+    )]
     pub fn release(&self) {
         std::fs::remove_file(self.dir.path().join("alive")).expect("the alive file");
     }
@@ -169,6 +181,10 @@ impl Job {
 
     /// The job, run here in Rust, in this process: for a copy of a test
     /// binary that is itself the job. `dir` is the job's directory.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the job's own files, in its temporary directory: not a workspace a server reads"
+    )]
     pub fn run_here(dir: &Path) {
         let mut life = std::fs::OpenOptions::new()
             .read(true)
