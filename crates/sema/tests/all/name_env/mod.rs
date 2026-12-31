@@ -12,6 +12,7 @@
 //! borzoi serves can come from it. It has a file here for each of its parts:
 //!
 //! - [`declared`]: what each file declares, as F#'s tree of entities;
+//! - [`library`]: what a reference declares, from what `borzoi-assembly` reads;
 //! - [`environment`]: the environment as a list of additions, and its tables;
 //! - [`lookup`]: how F# reads a path of names in them;
 //! - [`walk`]: a file's syntax in the order that F# checks it, which builds the
@@ -28,6 +29,7 @@
 pub mod compare;
 pub mod declared;
 pub mod environment;
+pub mod library;
 pub mod lookup;
 pub mod projects;
 pub mod walk;

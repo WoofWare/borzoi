@@ -14,7 +14,7 @@ use borzoi_oracle_harness::par_map::par_map;
 
 use crate::common::env_usize_or;
 use crate::common::name_tables::{Item, NameTables, Place};
-use crate::name_env::compare::{Compared, Project, compare, compare_tables, whole_text};
+use crate::name_env::compare::{Compared, NAMES, Project, compare, compare_tables, whole_text};
 use crate::name_env::declared::{Cause, Entity, Hides, Kind, Mark, Name, Named, Value};
 use crate::name_env::environment::Environment;
 use crate::name_env::projects::{Forms, project};
@@ -136,6 +136,21 @@ const HIDDEN: &[(&str, &[&str], &[&str])] = &[
         "the statics of an opened type",
         &["module P\ntype T() =\n    static member X = 1\nlet X = 2\nopen type T\nlet p () = id\n"],
         &["F0:6 Unqualified X"],
+    ),
+    (
+        "an active pattern that a class binds for itself",
+        &[
+            "module N\nmodule M =\n    let X = 1\n    type T() =\n        let (|X|_|) (a: int) = if a = 1 then Some a else None\n        member _.F a = match a with X b -> b | _ -> 1\n    let p () = id\nlet q () = id\n",
+            "module P\nopen N.M\nlet p () = id\n",
+        ],
+        &[
+            "F0:5 Unqualified X",
+            "F0:6 Pattern X",
+            "F0:6 Unqualified X",
+            "F0:7 Unqualified X",
+            "F1:3 Pattern X",
+            "F1:3 Unqualified X",
+        ],
     ),
     (
         "a module on a path, which is recursive",
@@ -483,7 +498,7 @@ fn the_comparison_sees_each_table() {
         labels: list("Y", 1),
         type_parameters: BTreeMap::new(),
     };
-    let difference = |theirs: &NameTables| compare_tables(&ours, theirs).difference;
+    let difference = |theirs: &NameTables| compare_tables(NAMES, &ours, theirs).difference;
     assert_eq!(difference(&same), None);
 
     type Change = fn(&mut NameTables, Place);

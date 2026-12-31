@@ -2494,6 +2494,29 @@ pub fn ensure_core_names_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the fixtures of names that a library's metadata has otherwise than F# once
+/// per test binary, and return their `.dll` paths: `tests/fixtures/name_env_library`
+/// (`SemaNameEnvLibrary.dll`), and two that have no F# signature,
+/// `tests/fixtures/name_env_unsigned` (`SemaNameEnvUnsigned.dll`) and
+/// `tests/fixtures/name_env_unsigned_opened` (`SemaNameEnvUnsignedOpened.dll`).
+pub fn ensure_name_env_fixtures_built() -> &'static [PathBuf; 3] {
+    static BUILT: OnceLock<[PathBuf; 3]> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut builds = lock_fixture_builds();
+        [
+            ("name_env_library", "SemaNameEnvLibrary.dll"),
+            ("name_env_unsigned", "SemaNameEnvUnsigned.dll"),
+            ("name_env_unsigned_opened", "SemaNameEnvUnsignedOpened.dll"),
+        ]
+        .map(|(directory, assembly)| {
+            let project = fixtures.join(directory);
+            builds.dotnet_build(&project, "dotnet build name-environment fixture");
+            project.join("bin/Release/net10.0").join(assembly)
+        })
+    })
+}
+
 /// Build the existence fixture (`tests/fixtures/existence_env`, assembly
 /// `SemaExistenceFixture.dll`), which declares every entity kind at every
 /// accessibility, once per test binary, and return its `.dll` path.

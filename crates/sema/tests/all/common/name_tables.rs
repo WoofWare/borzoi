@@ -131,6 +131,16 @@ pub fn name_tables(
     refs: &[&Path],
     wanted: Wanted<'_>,
 ) -> Vec<FileTables> {
+    name_tables_and_references(sources, refs, wanted).0
+}
+
+/// [`name_tables`], and the files of the project's references in the order that
+/// F# imported them.
+pub fn name_tables_and_references(
+    sources: &[(PathBuf, String)],
+    refs: &[&Path],
+    wanted: Wanted<'_>,
+) -> (Vec<FileTables>, Vec<PathBuf>) {
     let request = serde_json::json!({
         "paths": sources.iter().map(|(p, _)| p).collect::<Vec<_>>(),
         "refs": refs,
@@ -161,6 +171,7 @@ fn pool() -> &'static BatchPool {
 #[serde(rename_all = "PascalCase")]
 struct RawAnswer {
     files: Vec<RawFile>,
+    references: Vec<PathBuf>,
     lookups: Vec<RawLookup>,
     names: Vec<String>,
     entries: Vec<RawEntry>,
@@ -230,7 +241,7 @@ struct RawReferenced {
     path: Vec<String>,
 }
 
-fn decode(answer: &str, sources: &[(PathBuf, String)]) -> Vec<FileTables> {
+fn decode(answer: &str, sources: &[(PathBuf, String)]) -> (Vec<FileTables>, Vec<PathBuf>) {
     let raw: RawAnswer = serde_json::from_str(answer).expect("name-tables-batch's JSON shape");
     let indices: HashMap<&Path, LineIndex<'_>> = sources
         .iter()
@@ -269,7 +280,7 @@ fn decode(answer: &str, sources: &[(PathBuf, String)]) -> Vec<FileTables> {
                 tables: pools.tables(&lookup.tables),
             });
     }
-    files
+    (files, raw.references)
 }
 
 /// What the rows of an answer refer to.

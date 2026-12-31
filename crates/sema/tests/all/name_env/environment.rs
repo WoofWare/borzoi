@@ -78,6 +78,8 @@ enum Addition {
     /// All that a module or namespace holds, because of an `open` or of
     /// `[<AutoOpen>]` (`AddModuleOrNamespaceContentsToNameEnv`, 1674).
     Contents(Rc<Entity>),
+    /// The same, and it counts as a root too.
+    ContentsAsRoot(Rc<Entity>),
     /// `module N = ...` (`AddModuleAbbrevToNameEnv`, 1625), newest first.
     ModuleAbbreviation(Name, Vec<Rc<Entity>>),
     /// The cases of the active pattern whose body this is
@@ -100,9 +102,10 @@ pub struct Environment {
     newest: Option<Rc<Added>>,
     /// The modules and namespaces around this place, outermost first.
     pub inside: Rc<[Name]>,
-    /// The names that no library declares, by the word of whoever made this.
-    /// Any other name may be a library's.
-    in_no_library: Rc<BTreeSet<Name>>,
+    /// The names that no library declares, by the word of whoever made this. Any
+    /// other name may be a library's. `None` if the libraries are in the
+    /// environment themselves.
+    in_no_library: Option<Rc<BTreeSet<Name>>>,
 }
 
 /// An entry, or the mark that stands where there may be one.
@@ -118,8 +121,23 @@ impl Environment {
         Environment {
             newest: None,
             inside: Rc::from([]),
-            in_no_library: Rc::new(in_no_library.into_iter().collect()),
+            in_no_library: Some(Rc::new(in_no_library.into_iter().collect())),
         }
+    }
+
+    /// One with nothing in it, to which the libraries are added.
+    pub fn empty() -> Self {
+        Environment {
+            newest: None,
+            inside: Rc::from([]),
+            in_no_library: None,
+        }
+    }
+
+    /// Open what FSharp.Core has in `Microsoft`, whose namespaces may be named
+    /// after `global.` too (`ApplyAssemblyLevelAutoOpenAttributeToTcEnv`).
+    pub fn open_as_root(&mut self, entity: &Rc<Entity>) {
+        self.add(Addition::ContentsAsRoot(entity.clone()));
     }
 
     fn add(&mut self, addition: Addition) {
@@ -283,7 +301,9 @@ impl Environment {
                 Addition::Unknown(mark) if mark.may_hide(name, Hides::Members) => {
                     Some(mark.clone())
                 }
-                Addition::Contents(entity) => in_contents(entity, name),
+                Addition::Contents(entity) | Addition::ContentsAsRoot(entity) => {
+                    in_contents(entity, name)
+                }
                 _ => None,
             };
             if mark.is_some() {
@@ -295,11 +315,55 @@ impl Environment {
     }
 
     fn of_library(&self, name: &str) -> Option<Mark> {
-        (!self.in_no_library.contains(name)).then(|| Mark {
+        let names = self.in_no_library.as_ref()?;
+        (!names.contains(name)).then(|| Mark {
             cause: Cause::Library,
             hides: Hides::Anything,
             name: Some(name.into()),
         })
+    }
+
+    /// Every name that something was added for, whether or not it can be seen.
+    pub fn names(&self) -> BTreeSet<Name> {
+        fn of_entity(entity: &Entity, names: &mut BTreeSet<Name>) {
+            names.insert(entity.name.clone());
+            names.extend(entity.cases.borrow().iter().map(|c| c.name.clone()));
+            names.extend(entity.labels.iter().map(|l| l.name.clone()));
+        }
+        fn of_value(value: &Value, names: &mut BTreeSet<Name>) {
+            names.insert(value.name.clone());
+            names.extend(value.cases.iter().cloned());
+        }
+        fn of_contents(entity: &Entity, names: &mut BTreeSet<Name>) {
+            let contents = entity.contents.borrow();
+            contents.values.iter().for_each(|v| of_value(v, names));
+            for entity in &contents.entities {
+                of_entity(entity, names);
+                if entity.auto_open {
+                    of_contents(entity, names);
+                }
+            }
+        }
+        let mut names = BTreeSet::new();
+        let mut at = self.newest.as_deref();
+        while let Some(added) = at {
+            match &added.addition {
+                Addition::Value(value) => of_value(value, &mut names),
+                Addition::Type { entity, .. }
+                | Addition::TypeName(entity)
+                | Addition::Module { entity, .. } => of_entity(entity, &mut names),
+                Addition::Contents(entity) | Addition::ContentsAsRoot(entity) => {
+                    of_contents(entity, &mut names);
+                }
+                Addition::ModuleAbbreviation(name, _) => {
+                    names.insert(name.clone());
+                }
+                Addition::ActivePatternResults(cases) => names.extend(cases.iter().cloned()),
+                Addition::Unknown(_) => {}
+            }
+            at = added.older.as_deref();
+        }
+        names
     }
 
     /// What `table` has for `name`, back to the first thing that isn't known.
@@ -333,6 +397,7 @@ fn hides(mark: &Mark, table: Table, name: &str) -> bool {
             kinds.iter().any(|kind| mark.may_hide(name, *kind))
         }
         Table::Pattern => mark.may_hide(name, Hides::Items),
+        Table::Labels => mark.may_hide(name, Hides::Labels),
         _ => mark.may_hide(name, Hides::Anything),
     }
 }
@@ -352,7 +417,10 @@ impl Added {
                 }
                 type_entries(entity, table, name, &mut out);
             }
-            Addition::TypeName(entity) if table == Table::Types && *entity.name == *name => {
+            Addition::TypeName(entity)
+                if table == Table::Types
+                    && (*entity.name == *name || entity.is_named_in_full(name)) =>
+            {
                 out.push(Ok(Entry::Entity(entity.clone())));
             }
             Addition::Module { entity, root } => {
@@ -367,6 +435,14 @@ impl Added {
             }
             // An `open` adds nothing to what `global.` begins with.
             Addition::Contents(entity) if !of_root => {
+                contents_entries(entity, &self.from, table, name, &mut out);
+            }
+            Addition::ContentsAsRoot(entity) => {
+                let table = match table {
+                    Table::RootModules => Table::Modules,
+                    Table::RootTypes => Table::Types,
+                    table => table,
+                };
                 contents_entries(entity, &self.from, table, name, &mut out);
             }
             Addition::ModuleAbbreviation(short, modules) => {
@@ -413,12 +489,14 @@ fn type_entries(entity: &Rc<Entity>, table: Table, name: &str, out: &mut Vec<Fou
     let is_it = *entity.name == *name;
     let bare = !entity.require_qualified_access;
     match table {
-        Table::Types | Table::RootTypes if is_it => out.push(Ok(Entry::Entity(entity.clone()))),
+        Table::Types | Table::RootTypes if is_it || entity.is_named_in_full(name) => {
+            out.push(Ok(Entry::Entity(entity.clone())))
+        }
         Table::Unqualified | Table::Pattern => {
             if bare && entity.cases.borrow().iter().any(|c| *c.name == *name) {
                 out.push(Ok(Entry::UnionCase(entity.clone())));
             }
-            if table == Table::Unqualified && is_it {
+            if table == Table::Unqualified && is_it && entity.is_named_plainly() {
                 match entity.constructed() {
                     Ok(true) => out.push(Ok(Entry::Constructor(entity.clone()))),
                     Ok(false) => {}

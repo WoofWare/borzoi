@@ -165,9 +165,13 @@ fn place(entry: &Entry) -> Place {
     }
 }
 
-/// Compare the environment with F#'s tables for each of [`NAMES`]: all of them but
+/// Compare the environment with F#'s tables for each of `names`: all of them but
 /// that of type parameters, which the model has nothing of.
-pub fn compare_tables(ours: &Environment, theirs: &NameTables) -> Compared {
+pub fn compare_tables<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    ours: &Environment,
+    theirs: &NameTables,
+) -> Compared {
     let mut out = Compared::default();
     // Every table is named here, so that none is forgotten.
     let NameTables {
@@ -182,7 +186,7 @@ pub fn compare_tables(ours: &Environment, theirs: &NameTables) -> Compared {
         labels,
         type_parameters: _,
     } = theirs;
-    for name in NAMES {
+    for name in names {
         for (table, theirs) in [(Table::Unqualified, unqualified), (Table::Pattern, pattern)] {
             let ours = ours.entries(table, name);
             out.unknown += usize::from(ours.mark.is_some());
@@ -218,7 +222,7 @@ pub fn compare_tables(ours: &Environment, theirs: &NameTables) -> Compared {
                 _ => None,
             });
             for arity in theirs.chain(ours).collect::<BTreeSet<usize>>() {
-                let has = |e: &&Entry| matches!(e, Entry::Entity(e) if e.arity == arity);
+                let has = |e: &&Entry| matches!(e, Entry::Entity(e) if e.arity == arity && *e.name == *name);
                 let newest: Vec<Place> = known.iter().find(has).map(place).into_iter().collect();
                 let theirs = by_arity.get(&(name.to_owned(), arity));
                 let mark = mark.as_ref().filter(|_| newest.is_empty());
@@ -274,7 +278,7 @@ pub fn compare(label: &str, files: &Project) -> Option<Compared> {
     for file in &checked {
         let (path, text) = (&file.path, &file.text);
         for lookup in &file.theirs.lookups {
-            let mut here = compare_tables(file.environment(lookup.start), &lookup.tables);
+            let mut here = compare_tables(NAMES, file.environment(lookup.start), &lookup.tables);
             here.difference = here.difference.map(|difference| {
                 let line = text[..lookup.start].lines().count();
                 let file = path.file_name().unwrap().to_string_lossy();

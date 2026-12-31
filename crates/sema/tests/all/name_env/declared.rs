@@ -5,6 +5,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use borzoi_cst::lexer::{Token, lex};
+
 use crate::common::name_tables::Place;
 
 pub type Name = Rc<str>;
@@ -14,6 +16,21 @@ pub type Name = Rc<str>;
 pub enum Cause {
     /// A library may have the name, and none is read.
     Library,
+    /// The reader left something of a library out, and says so.
+    NotRead,
+    /// The reader gives a union without cases where its representation is private
+    /// and where its library's signature hides it. F# has the cases of the first in
+    /// its tables, and none of the second.
+    HiddenCases,
+    /// An F# library's signature may hide what a class or record is, and then F#
+    /// takes it for neither. The reader gives both alike.
+    HiddenRepresentation,
+    /// Only the library's F# signature has it, and the reader doesn't give it.
+    OnlyInSignature,
+    /// The project may see the internals of a library, which the reader doesn't say.
+    Internal,
+    /// What an abbreviation of a library stands for isn't followed.
+    Abbreviation,
     /// A form of declaration that the walk doesn't follow yet.
     NotCopied,
 }
@@ -29,6 +46,8 @@ pub enum Hides {
     Items,
     /// What is named in expressions alone, like a local value.
     Expressions,
+    /// A label of a record.
+    Labels,
     /// Members of a type, extensions included.
     Members,
 }
@@ -75,6 +94,8 @@ pub enum Kind {
     },
     /// Another name for a function.
     AbbreviatesNoClass,
+    /// A class, if its library's signature says so.
+    PerhapsConstructed(Mark),
     /// Another name for something that isn't known.
     AbbreviatesUnknown(Mark),
 }
@@ -141,6 +162,25 @@ impl Entity {
         self.labels.iter().chain(&self.other_fields)
     }
 
+    /// Whether it's the generic type ``X`1`` by that name (`KeyTyconByAccessNames`).
+    pub fn is_named_in_full(&self, name: &str) -> bool {
+        let short = name.strip_suffix(&format!("`{}", self.arity));
+        self.arity > 0 && short == Some(&*self.name)
+    }
+
+    /// Whether F# has a constructor of it in its tables by its name. One of a
+    /// generic type is there by the name as it would be written
+    /// (`Entity.GetDisplayName`), and so `` ``lazy`` `` is by no name that a path can
+    /// have.
+    pub fn is_named_plainly(&self) -> bool {
+        // F# writes these without backticks, though they are reserved.
+        if self.arity == 0 || ["mod", "fixed"].contains(&&*self.name) {
+            return true;
+        }
+        let mut tokens = lex(&self.name).map(|(token, _)| token);
+        matches!(tokens.next(), Some(Ok(Token::Ident(_)))) && tokens.next().is_none()
+    }
+
     pub fn is_exception(&self) -> bool {
         matches!(*self.kind.borrow(), Kind::Exception)
     }
@@ -177,7 +217,7 @@ impl Entity {
         match &*self.kind.borrow() {
             Kind::Constructed => Ok(true),
             Kind::Abbreviation(of) => of.constructed(),
-            Kind::AbbreviatesUnknown(mark) => Err(mark.clone()),
+            Kind::AbbreviatesUnknown(mark) | Kind::PerhapsConstructed(mark) => Err(mark.clone()),
             Kind::Namespace
             | Kind::Module
             | Kind::Plain
@@ -234,6 +274,17 @@ impl Entity {
         let mut contents = self.contents.borrow_mut();
         contents.values.extend(values);
         contents.marks.extend(marks);
+    }
+
+    /// The one of the name that F#'s signatures give it: for a module, that of its
+    /// class.
+    pub fn inside_by_logical_name(&self, name: &str) -> Option<Rc<Entity>> {
+        let contents = self.contents.borrow();
+        let is_it = |e: &&Rc<Entity>| match &e.place {
+            Place::Referenced { path, .. } => path.last().is_some_and(|n| n == name),
+            Place::Project { .. } => false,
+        };
+        contents.entities.iter().find(is_it).cloned()
     }
 
     /// One that is public, and has nothing yet.

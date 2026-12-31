@@ -8361,8 +8361,9 @@ let private capturedNameTables
 
 /// Resident oracle of F#'s name tables. One [`NameTablesRequest`] per stdin line,
 /// and one response line: what `uses-project-batch` answers for the project
-/// ([`projectCheckRecords`]), with `Lookups` ([`capturedNameTables`]) and the
-/// `Names` and `Entries` that their tables' rows refer to.
+/// ([`projectCheckRecords`]), with `Lookups` ([`capturedNameTables`]), the
+/// `Names` and `Entries` that their tables' rows refer to, and `References`, the
+/// files of the project's references in the order that FCS imported them.
 let private nameTablesBatchCore () =
     let checker = projectChecker ()
     let compact = buildOptionsCompact ()
@@ -8387,6 +8388,9 @@ let private nameTablesBatchCore () =
                         let lookups, entries = capturedNameTables checker options paths request
                         {| Files = records.Files
                            Diagnostics = records.Diagnostics
+                           References =
+                            results.ProjectContext.GetReferencedAssemblies()
+                            |> List.map (fun a -> a.FileName |> Option.defaultWith (fun () -> failwithf "name-tables: %s has no file" a.SimpleName))
                            Lookups = lookups
                            Names = entries.Names
                            Entries = entries.Entries |})

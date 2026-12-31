@@ -658,6 +658,9 @@ impl Walk<'_> {
             self.environment.add_type(entity);
         }
         marks.extend((!extensions.is_empty()).then_some(UNKNOWN_MEMBERS));
+        for definition in &definitions {
+            marks.extend(patterns_within(definition));
+        }
         for mark in marks {
             contents.marks.push(mark.clone());
             self.environment.add_unknown(mark);
@@ -914,4 +917,19 @@ impl Walk<'_> {
         }
         out
     }
+}
+
+/// What the active patterns that a class binds for itself hide in the module that
+/// it's in. F# has their cases there if a member of the class uses them, as each is
+/// then a member too (`AddValRefsToActivePatternsNameEnv`).
+fn patterns_within(definition: &TypeDefn) -> Vec<Mark> {
+    let names = definition.syntax().descendants();
+    let names = names.filter_map(ActivePatName::cast);
+    let cases = names.flat_map(|n| n.case_tokens().collect::<Vec<_>>());
+    let mark = |case: SyntaxToken| Mark {
+        cause: Cause::NotCopied,
+        hides: Hides::Items,
+        name: Some(text(&case)),
+    };
+    cases.map(mark).collect()
 }
