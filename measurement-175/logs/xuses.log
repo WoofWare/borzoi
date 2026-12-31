@@ -1,0 +1,82 @@
+  differs: FSharpEntity T at Sig.fsi:4:5
+     F#   [|"Use.fs:6:8"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_P at Sig.fsi:8:11
+     F#   [|"Use.fs:8:8"; "Use.fs:9:0"|]
+     key  [||]
+  differs: FSharpEntity T at Sig.fs:4:5
+     F#   [|"Use.fs:6:8"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_P at Sig.fs:8:13
+     F#   [|"Use.fs:8:8"; "Use.fs:9:0"|]
+     key  [||]
+  differs: FSharpActivePatternCase Even at Plain.fs:10:10
+     F#   [|"Use.fs:18:21"|]
+     key  [||]
+  differs: FSharpActivePatternCase Odd at Plain.fs:10:15
+     F#   [|"Use.fs:18:33"|]
+     key  [||]
+  differs: FSharpActivePatternCase Div at Plain.fs:11:10
+     F#   [|"Use.fs:19:21"|]
+     key  [||]
+  differs: FSharpEntity C at Plain.fs:19:5
+     F#   [|"Use.fs:26:8"; "Use.fs:27:9"; "Use.fs:32:8"; "Use.fs:37:17"|]
+     key  [|"Use.fs:32:8"; "Use.fs:37:17"|]
+  differs: FSharpMemberOrFunctionOrValue get_Auto at Plain.fs:24:15
+     F#   [|"Use.fs:29:8"; "Use.fs:30:0"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_Prop at Plain.fs:25:13
+     F#   [|"Use.fs:31:8"|]
+     key  [||]
+probe from source: 91 symbols the same, 10 differ; F# finds 91 uses in App
+  differs: FSharpEntity T at Sig.fsi:4:5
+     F#   [|"Use.fs:6:8"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_P at Sig.fsi:8:11
+     F#   [|"Use.fs:8:8"; "Use.fs:9:0"|]
+     key  [||]
+  differs: FSharpEntity T at Sig.fs:4:5
+     F#   [|"Use.fs:6:8"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_P at Sig.fs:8:13
+     F#   [|"Use.fs:8:8"; "Use.fs:9:0"|]
+     key  [||]
+  differs: FSharpActivePatternCase Even at Plain.fs:10:10
+     F#   [|"Use.fs:18:21"|]
+     key  [||]
+  differs: FSharpActivePatternCase Odd at Plain.fs:10:15
+     F#   [|"Use.fs:18:33"|]
+     key  [||]
+  differs: FSharpActivePatternCase Div at Plain.fs:11:10
+     F#   [|"Use.fs:19:21"|]
+     key  [||]
+  differs: FSharpEntity C at Plain.fs:19:5
+     F#   [|"Use.fs:26:8"; "Use.fs:27:9"; "Use.fs:32:8"; "Use.fs:37:17"|]
+     key  [|"Use.fs:32:8"; "Use.fs:37:17"|]
+  differs: FSharpMemberOrFunctionOrValue get_Auto at Plain.fs:24:15
+     F#   [|"Use.fs:29:8"; "Use.fs:30:0"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue get_Prop at Plain.fs:25:13
+     F#   [|"Use.fs:31:8"|]
+     key  [||]
+probe through the DLL: 91 symbols the same, 10 differ; F# finds 91 uses in App
+  differs: FSharpMemberOrFunctionOrValue get_Item at L.fs:9:13
+     F#   [|"Use.fs:6:8"; "Use.fs:7:9"; "Use.fs:8:0"|]
+     key  [||]
+  differs: FSharpEntity E at L.fs:21:5
+     F#   [|"Use.fs:21:0"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue add_Changed at L.fs:23:26
+     F#   [|"Use.fs:21:4"|]
+     key  [||]
+probe2 from source: 54 symbols the same, 3 differ; F# finds 28 uses in App
+  differs: FSharpMemberOrFunctionOrValue get_Item at L.fs:9:13
+     F#   [|"Use.fs:6:8"; "Use.fs:7:9"; "Use.fs:8:0"|]
+     key  [||]
+  differs: FSharpEntity E at L.fs:21:5
+     F#   [|"Use.fs:21:0"|]
+     key  [||]
+  differs: FSharpMemberOrFunctionOrValue add_Changed at L.fs:23:26
+     F#   [|"Use.fs:21:4"|]
+     key  [||]
+probe2 through the DLL: 54 symbols the same, 3 differ; F# finds 28 uses in App

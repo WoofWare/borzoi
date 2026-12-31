@@ -1,0 +1,36 @@
+start rss (5, 5) MB
+walk: 9 fsproj in 1 ms
+not evaluated 0, items uncertain 0
+evaluate all: 387 ms, rss (26, 26)
+graphs of all: 641 ms; 5 dependents (2 direct), 0 more whose references aren't certain
+| project | files | lines | resolve ms | infer ms | index ms | records | into target | rss MB |
+| WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj | 34 | 9059 | 454 | 21 | 7 | 16186 | 0 | 292 | shortfall none
+| WoofWare.PawPrint/WoofWare.PawPrint.fsproj | 114 | 53927 | 1400 | 44 | 35 | 101163 | 5920 | 931 | shortfall none
+| WoofWare.PawPrint.App/WoofWare.PawPrint.App.fsproj | 3 | 1640 | 647 | 9 | 1 | 3325 | 18 | 1158 | shortfall none
+| WoofWare.PawPrint.IlDump/WoofWare.PawPrint.IlDump.fsproj | 1 | 222 | 412 | 1 | 0 | 404 | 62 | 1320 | shortfall none
+| WoofWare.PawPrint.Performance/WoofWare.PawPrint.Performance.fsproj | 1 | 223 | 773 | 1 | 0 | 320 | 0 | 1874 | shortfall none
+| WoofWare.PawPrint.Test/WoofWare.PawPrint.Test.fsproj | 81 | 35902 | 1285 | 184 | 34 | 71502 | 3290 | 2533 | shortfall none
+dependents cold: resolve 4517 ms, infer 239 ms, index 70 ms; rss/peak (2533, 2533)
+keys: 503 distinct with a place
+records into the target with no place, by kind: {"field": 107, "method": 69, "property": 58}
+warm 0: 70 ms, 1070 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/TypeConcretisation.fs", 8, 5))
+warm 1: 55 ms, 1070 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/TypeConcretisation.fs", 8, 5))
+warm 2: 61 ms, 1070 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/TypeConcretisation.fs", 8, 5))
+word sets of every dependent: 33 ms
+start rss (5, 5) MB
+walk: 9 fsproj in 1 ms
+not evaluated 0, items uncertain 0
+evaluate all: 297 ms, rss (26, 26)
+graphs of all: 610 ms; 3 dependents (3 direct), 0 more whose references aren't certain
+| project | files | lines | resolve ms | infer ms | index ms | records | into target | rss MB |
+| WoofWare.PawPrint/WoofWare.PawPrint.fsproj | 114 | 53927 | 1500 | 55 | 44 | 101163 | 0 | 749 | shortfall none
+| WoofWare.PawPrint.App/WoofWare.PawPrint.App.fsproj | 3 | 1640 | 599 | 12 | 2 | 3325 | 231 | 1004 | shortfall none
+| WoofWare.PawPrint.Performance/WoofWare.PawPrint.Performance.fsproj | 1 | 223 | 726 | 1 | 0 | 320 | 17 | 1564 | shortfall none
+| WoofWare.PawPrint.Test/WoofWare.PawPrint.Test.fsproj | 81 | 35902 | 1309 | 188 | 35 | 71502 | 11503 | 2168 | shortfall none
+dependents cold: resolve 2635 ms, infer 201 ms, index 37 ms; rss/peak (2168, 2168)
+keys: 565 distinct with a place
+records into the target with no place, by kind: {"field": 477, "method": 264, "property": 32}
+warm 0: 36 ms, 657 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint/CliType.fs", 140, 5))
+warm 1: 29 ms, 657 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint/CliType.fs", 140, 5))
+warm 2: 29 ms, 657 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/ww/project-corpus/Smaug123/WoofWare.PawPrint/WoofWare.PawPrint/CliType.fs", 140, 5))
+word sets of every dependent: 12 ms

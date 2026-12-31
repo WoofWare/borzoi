@@ -1,0 +1,28 @@
+start rss (5, 5) MB
+walk: 18 fsproj in 0 ms
+not evaluated 0, items uncertain 0
+evaluate all: 620 ms, rss (37, 37)
+graphs of all: 2026 ms; 14 dependents (14 direct), 0 more whose references aren't certain
+| project | files | lines | resolve ms | infer ms | index ms | records | into target | rss MB |
+| FSharp.Compiler.Service/FSharp.Compiler.Service.fsproj | 428 | 332319 | 3950 | 384 | 198 | 597219 | 0 | 652 | shortfall none
+| EditorService/EditorService.fsproj | 1 | 47 | 2434 | 0 | 0 | 89 | 2 | 1617 | shortfall none
+| FSharp.Compiler.Benchmarks/FSharp.Compiler.Benchmarks.fsproj | 10 | 1690 | 3057 | 2 | 1 | 2856 | 23 | 2923 | shortfall none
+| FSharp.Compiler.ComponentTests/FSharp.Compiler.ComponentTests.fsproj | 527 | 141629 | 3752 | 57 | 38 | 130970 | 12 | 3708 | shortfall none
+| FSharp.Compiler.Private.Scripting.UnitTests/FSharp.Compiler.Private.Scripting.UnitTests.fsproj | 8 | 1955 | 3122 | 1 | 1 | 3518 | 0 | 4449 | shortfall none
+| FSharp.Compiler.Service.Tests/FSharp.Compiler.Service.Tests.fsproj | 178 | 57400 | 4342 | 41 | 24 | 64154 | 82 | 5676 | shortfall none
+| FSharp.Test.Utilities/FSharp.Test.Utilities.fsproj | 22 | 8021 | 3170 | 14 | 7 | 18602 | 34 | 6315 | shortfall none
+| FSharpSuite.Tests/FSharpSuite.Tests.fsproj | 77 | 30570 | 3403 | 7 | 3 | 8983 | 0 | 7397 | shortfall none
+| FscExe/FscExe.fsproj | 1 | 246 | 2690 | 1 | 0 | 88 | 0 | 7828 | shortfall none
+| FsiExe/FsiExe.fsproj | 3 | 724 | 2703 | 1 | 1 | 1253 | 0 | 8187 | shortfall none
+| InteractiveService/InteractiveService.fsproj | 1 | 39 | 2705 | 0 | 0 | 58 | 0 | 8608 | shortfall none
+| Tokenizer/Tokenizer.fsproj | 1 | 26 | 2554 | 0 | 0 | 72 | 0 | 9067 | shortfall none
+| UntypedTree/UntypedTree.fsproj | 1 | 91 | 3013 | 0 | 0 | 171 | 18 | 9902 | shortfall none
+| fsc/fsc.fsproj | 5 | 774 | 2815 | 1 | 0 | 995 | 17 | 10365 | shortfall none
+| fsi/fsi.fsproj | 6 | 1725 | 2720 | 2 | 1 | 2174 | 17 | 10813 | shortfall none
+dependents cold: resolve 42479 ms, infer 128 ms, index 78 ms; rss/peak (10813, 10813)
+keys: 51 distinct with a place
+records into the target with no place, by kind: {"method": 3, "property": 3}
+warm 0: 53 ms, 25 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/fsharp/src/Compiler/Utilities/FileSystem.fs", 863, 16))
+warm 1: 39 ms, 25 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/fsharp/src/Compiler/Utilities/FileSystem.fs", 863, 16))
+warm 2: 38 ms, 25 uses of Decl(("/tmp/claude-0/s/854233809383/scratchpad/fsharp/src/Compiler/Utilities/FileSystem.fs", 863, 16))
+word sets of every dependent: 83 ms

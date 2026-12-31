@@ -1,0 +1,4 @@
+symbols (by name) 681 number of dependents (of 5) whose text has the name: [(0, 126), (1, 100), (2, 406), (3, 34), (4, 11), (5, 4)]
+F# use in a project the text rules out: 0 []
+uses written another way 0 []
+names with a hit in some dependent 555 of which F# has a use there 517

@@ -1,0 +1,14 @@
+uses 2345
+Counter({'declined': 1322, 'silent': 903, 'same-place': 45, 'other-place': 33, 'case': 26, 'in-signature': 10, 'no-place': 6})
+| kind | symbols | uses | all found, provable | all found, but the name is open elsewhere | some missed, name says so | found, no place for the key | some missed, NOTHING says so |
+| ? | 20 | 50 | 0 | 0 | 20 | 0 | 0 |
+| activepatterncase | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
+| field/field | 34 | 147 | 0 | 0 | 34 | 0 | 0 |
+| member/member | 147 | 685 | 0 | 0 | 147 | 0 | 0 |
+| member/module | 16 | 76 | 0 | 0 | 15 | 0 | 1 |
+| module | 17 | 61 | 0 | 0 | 17 | 0 | 0 |
+| type | 51 | 555 | 2 | 7 | 42 | 0 | 0 |
+| unioncase | 27 | 318 | 2 | 10 | 15 | 0 | 0 |
+| all | 313 | 1893 | 4 | 17 | 291 | 0 | 1 |
+bad 1 [('member/module', 'equals', [(('other-place', 'equals'), 3)])]
+surface not used outside: {'Class': {'unused, name appears nowhere open': 39, 'unused, name open somewhere': 42}, 'Record': {'unused, name appears nowhere open': 81, 'unused, name open somewhere': 9}, 'Union': {'unused, name open somewhere': 63, 'unused, name appears nowhere open': 102}, 'Enum': {'unused, name open somewhere': 6, 'unused, name appears nowhere open': 4}, 'Method/Module': {'unused, name open somewhere': 88, 'unused, name appears nowhere open': 241}, 'Interface': {'unused, name appears nowhere open': 7, 'unused, name open somewhere': 4}, 'Module': {'unused, name open somewhere': 21, 'unused, name appears nowhere open': 12}, 'Struct': {'unused, name open somewhere': 5, 'unused, name appears nowhere open': 1}, 'Abbreviation': {'unused, name appears nowhere open': 24, 'unused, name open somewhere': 4}}

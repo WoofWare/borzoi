@@ -1,0 +1,75 @@
+== WoofWare.PawPrint (40 s, 114 files, 0 FCS errors)
+       543 activepatterncase/ declined
+       128 activepatterncase/ silent
+      2169 field/field declined
+         8 field/field no-place
+       122 field/field silent
+      1108 member/member declined
+        53 member/member no-place
+        13 member/member silent
+        30 member/module declined
+        19 member/module no-place
+       332 member/module same-place
+        30 module/ declined
+       334 module/ same-place
+        17 module/ silent
+         1 namespace/ declined
+         1 namespace/ in-signature
+        39 namespace/ silent
+        37 type/ declined
+        42 type/ in-signature
+      3939 type/ same-place
+       272 type/ silent
+      1710 unioncase/ case
+        10 unioncase/ declined
+       256 unioncase/ silent
+== WoofWare.PawPrint.App (8 s, 3 files, 0 FCS errors)
+         8 field/field declined
+         1 field/field no-place
+         5 member/member declined
+         5 member/module same-place
+         5 module/ same-place
+         7 type/ same-place
+== WoofWare.PawPrint.IlDump (4 s, 1 files, 0 FCS errors)
+        18 field/field declined
+         2 field/field no-place
+        18 member/module same-place
+        18 module/ same-place
+         5 namespace/ silent
+        17 type/ same-place
+         7 unioncase/ case
+   error TestHarness.fs The value, namespace, type or module 'Tuple' is not defined.
+   error TestNativeIntSource.fs The value 'cltVerbatim' is not accessible from this code location
+   error TestCliTypeBytes.fs The value, namespace, type or module 'IntrinsicHelpers' is not defined.
+   error TestNullaryIlOp.fs The value 'execute' is not accessible from this code location
+   error TestSwitchIlOp.fs The value, namespace, type or module 'SwitchIlOp' is not defined.
+   error TestUnaryConstIlOp.fs The type 'UnaryConstIlOp' does not define a field, constructor, or member named 'execute'.
+   error TestUnaryMetadataIlOp.fs The value, namespace, type or module 'UnaryMetadataIlOp' is not defined.
+   error TestMethodTableProjection.fs The value, namespace, type or module 'RuntimeFieldProjection' is not defined.
+   error TestNativeKernel32.fs The value 'planGetEnvironmentVariableW' is not accessible from this code location
+   error TestMethodHandleRegistry.fs The value, namespace, type or module 'UnaryMetadataIlOp' is not defined.
+   error TestExceptionHResults.fs The value, namespace, type or module 'ExceptionHResults' is not defined.
+   error TestFaultHandlers.fs The value 'endfilterAccepts' is not accessible from this code location
+   error TestDebuggerServer.fs The value 'createApp' is not accessible from this code location
+   error TestSyncBlockMonitor.fs The value 'setThreadStatus' is not accessible from this code location
+   error TestNativeEventSource.fs The value 'tryParseClrConfigDword' is not accessible from this code location
+== WoofWare.PawPrint.Test (34 s, 81 files, 124 FCS errors)
+       735 field/field declined
+        73 field/field no-place
+       276 field/field silent
+       250 member/member declined
+        74 member/member no-place
+        17 member/member silent
+       148 member/module declined
+         4 member/module no-place
+       378 member/module same-place
+       148 module/ declined
+       380 module/ same-place
+        15 module/ silent
+       132 namespace/ declined
+       331 type/ declined
+      1679 type/ same-place
+        29 type/ silent
+       777 unioncase/ case
+       233 unioncase/ declined
+        14 unioncase/ silent

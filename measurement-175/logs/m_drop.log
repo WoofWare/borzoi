@@ -1,0 +1,36 @@
+start rss (5, 5) MB
+walk: 18 fsproj in 0 ms
+not evaluated 0, items uncertain 0
+evaluate all: 717 ms, rss (37, 37)
+graphs of all: 2190 ms; 14 dependents (14 direct), 0 more whose references aren't certain
+| project | files | lines | resolve ms | infer ms | index ms | records | into target | rss MB |
+| FSharp.Compiler.Service/FSharp.Compiler.Service.fsproj | 428 | 332319 | 3927 | 476 | 253 | 597219 | 0 | 656 | shortfall none
+   after dropping it: (581, 656) MB
+| EditorService/EditorService.fsproj | 1 | 47 | 2899 | 1 | 0 | 89 | 2 | 1496 | shortfall none
+   after dropping it: (1423, 1496) MB
+| FSharp.Compiler.Benchmarks/FSharp.Compiler.Benchmarks.fsproj | 10 | 1690 | 3272 | 2 | 1 | 2856 | 23 | 2569 | shortfall none
+   after dropping it: (2421, 2568) MB
+| FSharp.Compiler.ComponentTests/FSharp.Compiler.ComponentTests.fsproj | 527 | 141629 | 4269 | 78 | 45 | 130970 | 12 | 3373 | shortfall none
+   after dropping it: (3180, 3373) MB
+| FSharp.Compiler.Private.Scripting.UnitTests/FSharp.Compiler.Private.Scripting.UnitTests.fsproj | 8 | 1955 | 3142 | 2 | 1 | 3518 | 0 | 3300 | shortfall none
+   after dropping it: (3207, 3373) MB
+| FSharp.Compiler.Service.Tests/FSharp.Compiler.Service.Tests.fsproj | 178 | 57400 | 3545 | 41 | 25 | 64154 | 82 | 3411 | shortfall none
+   after dropping it: (3221, 3411) MB
+| FSharp.Test.Utilities/FSharp.Test.Utilities.fsproj | 22 | 8021 | 3337 | 16 | 8 | 18602 | 34 | 3354 | shortfall none
+   after dropping it: (3260, 3411) MB
+| FSharpSuite.Tests/FSharpSuite.Tests.fsproj | 77 | 30570 | 3086 | 7 | 3 | 8983 | 0 | 3362 | shortfall none
+   after dropping it: (3279, 3411) MB
+| FscExe/FscExe.fsproj | 1 | 246 | 2601 | 0 | 0 | 88 | 0 | 3886 | shortfall none
+   after dropping it: (3886, 3886) MB
+| FsiExe/FsiExe.fsproj | 3 | 724 | 2447 | 2 | 1 | 1253 | 0 | 3932 | shortfall none
+   after dropping it: (3887, 3932) MB
+| InteractiveService/InteractiveService.fsproj | 1 | 39 | 2523 | 0 | 0 | 58 | 0 | 3896 | shortfall none
+   after dropping it: (3855, 3932) MB
+| Tokenizer/Tokenizer.fsproj | 1 | 26 | 2639 | 0 | 0 | 72 | 0 | 3881 | shortfall none
+   after dropping it: (3845, 3932) MB
+| UntypedTree/UntypedTree.fsproj | 1 | 91 | 2434 | 0 | 0 | 171 | 18 | 3927 | shortfall none
+   after dropping it: (3927, 3932) MB
+| fsc/fsc.fsproj | 5 | 774 | 2587 | 1 | 0 | 995 | 17 | 3993 | shortfall none
+   after dropping it: (3915, 3993) MB
+| fsi/fsi.fsproj | 6 | 1725 | 2540 | 2 | 1 | 2174 | 17 | 3940 | shortfall none
+   after dropping it: (3940, 3993) MB

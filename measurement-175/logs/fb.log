@@ -1,0 +1,25 @@
+/tmp/claude-0/s/854233809383/scratchpad/flat/FSharp.Compiler.Service.Tests/FSharp.Compiler.Service.Tests.fsproj: FCS Refused("/tmp/claude-0/s/854233809383/scratchpad/fsharp/tests/FSharp.Compiler.Service.Tests/ProjectAnalysisTests.fs may hold a line directive, which moves the ranges the project check reports to another place than the text")
+   error ControlledExecution.fs The namespace 'FSharpEnvironment' is not defined.
+   error DependencyManagerLineParserTests.fs The type 'FSharpDependencyManager' does not define a field, constructor, or member named 'parsePackageReference'.
+== FSharp.Compiler.Private.Scripting.UnitTests (14 s, 8 files, 29 FCS errors)
+         1 ?/ silent
+       180 member/member declined
+        11 member/member silent
+        24 member/member/ctor declined
+         2 module/ silent
+        29 namespace/ silent
+        75 type/ declined
+        32 type/ silent
+        32 unioncase/ silent
+== FSharpSuite.Tests (16 s, 77 files, 0 FCS errors)
+         1 field/field declined
+         7 field/field silent
+        34 member/member declined
+         1 member/member/ctor declined
+         5 member/module declined
+         2 module/ declined
+       101 namespace/ silent
+       173 type/ declined
+         3 type/ silent
+       172 unioncase/ declined
+         2 unioncase/ silent

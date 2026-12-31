@@ -1,0 +1,1 @@
+/tmp/claude-0/s/854233809383/scratchpad/flat/FSharp.Compiler.ComponentTests/FSharp.Compiler.ComponentTests.fsproj: FCS Refused("/tmp/claude-0/s/854233809383/scratchpad/fsharp/tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Line.fs may hold a line directive, which moves the ranges the project check reports to another place than the text")

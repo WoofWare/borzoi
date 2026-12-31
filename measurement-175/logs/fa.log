@@ -1,0 +1,122 @@
+   error LegacyMSBuildReferenceResolver.fs The value, namespace, type or module 'LegacyResolver' is not defined.
+   error fscmain.fs The namespace 'CompilerConfig' is not defined.
+== fsc (12 s, 5 files, 17 FCS errors)
+         5 field/field declined
+         3 field/field silent
+         3 member/member declined
+         3 member/member silent
+         1 member/member/ctor declined
+         1 member/module declined
+         3 member/module other-place
+         1 module/ declined
+         1 module/ silent
+         4 namespace/ in-signature
+        24 namespace/ silent
+         1 type/ declined
+         1 type/ in-signature
+         8 type/ same-place
+         6 unioncase/ case
+   error LegacyMSBuildReferenceResolver.fs The value, namespace, type or module 'LegacyResolver' is not defined.
+   error console.fs The namespace 'DiagnosticsLogger' is not defined.
+   error fsimain.fs The value 'GetStatistics' is not accessible from this code location
+== fsi (13 s, 6 files, 12 FCS errors)
+         2 ?/ silent
+         5 field/field declined
+         3 field/field silent
+        25 member/member declined
+        21 member/member silent
+         3 member/member/ctor declined
+         1 member/module declined
+         3 member/module other-place
+         1 module/ declined
+         4 module/ silent
+         4 namespace/ in-signature
+        32 namespace/ silent
+         9 type/ declined
+         1 type/ in-signature
+         8 type/ same-place
+         6 unioncase/ case
+   error TestFramework.fs The type 'BuildProperties' is not accessible from this code location
+   error CompilerAssert.fs The namespace 'BuildGraph' is not defined.
+   error ProjectGeneration.fs The namespace 'Extras' is not defined.
+   error Compiler.fs The value 'setTestSource' is not accessible from this code location
+== FSharp.Test.Utilities (23 s, 22 files, 23 FCS errors)
+        31 ?/ silent
+        11 field/field declined
+        45 field/field silent
+       219 member/member declined
+         3 member/member no-place
+        18 member/member silent
+         3 member/member/ctor declined
+         1 member/member/ctor other-place
+         1 member/member/ctor silent
+        18 member/module declined
+        25 member/module other-place
+         3 member/module silent
+        18 module/ declined
+         9 module/ silent
+         5 namespace/ declined
+       174 namespace/ silent
+        91 type/ declined
+         4 type/ same-place
+        57 type/ silent
+         1 unioncase/ case
+        16 unioncase/ declined
+        43 unioncase/ silent
+   error DecentlySizedStandAloneFileBenchmark.fs The namespace 'Benchmarks' is not defined.
+   error CompilerServiceBenchmarks.fs The namespace 'Benchmarks' is not defined.
+   error FileCascadeBenchmarks.fs The namespace 'Benchmarks' is not defined.
+   error GraphTypeCheckingBenchmarks.fs The namespace 'Benchmarks' is not defined.
+   error BackgroundCompilerBenchmarks.fs The namespace 'Common' is not defined.
+   error ComputationExpressionBenchmarks.fs The namespace 'Common' is not defined.
+   error NamespaceImportBenchmarks.fs The namespace 'Common' is not defined.
+== FSharp.Compiler.Benchmarks (13 s, 10 files, 83 FCS errors)
+        16 ?/ silent
+        17 field/field declined
+        50 field/field silent
+       111 member/member declined
+         3 member/member no-place
+        10 member/member silent
+        15 member/module declined
+         1 member/module other-place
+        15 module/ declined
+         1 module/ same-place
+         4 module/ silent
+        43 namespace/ silent
+        43 type/ declined
+        16 type/ same-place
+        20 type/ silent
+         4 unioncase/ case
+        11 unioncase/ declined
+        16 unioncase/ silent
+   error Program.fs The namespace 'SourceCodeServices' is not defined.
+== EditorService (9 s, 1 files, 15 FCS errors)
+         1 member/module other-place
+         1 module/ same-place
+         3 namespace/ declined
+         2 namespace/ silent
+   error Program.fs The namespace 'SourceCodeServices' is not defined.
+== UntypedTree (8 s, 1 files, 17 FCS errors)
+         1 activepatterncase/ declined
+         1 member/member declined
+         3 namespace/ silent
+         7 type/ same-place
+         9 unioncase/ case
+   error Program.fs The namespace 'SourceCodeServices' is not defined.
+== Tokenizer (9 s, 1 files, 9 FCS errors)
+         1 namespace/ silent
+== InteractiveService (9 s, 1 files, 0 FCS errors)
+         5 member/member declined
+         1 module/ silent
+         4 namespace/ silent
+         2 type/ declined
+   error fsiserver.fs The namespace 'Channels' is not defined.
+   error fsimain.fs The namespace 'Forms' is not defined.
+== FsiExe (10 s, 3 files, 19 FCS errors)
+        21 member/member declined
+        17 member/member silent
+         1 member/member/ctor declined
+         1 module/ silent
+         1 namespace/ declined
+        22 namespace/ silent
+         4 type/ declined

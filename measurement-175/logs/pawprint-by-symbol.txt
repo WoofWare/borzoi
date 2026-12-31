@@ -1,0 +1,13 @@
+uses 17022
+Counter({'same-place': 7112, 'declined': 5936, 'case': 2494, 'silent': 1203, 'no-place': 234, 'in-signature': 43})
+| kind | symbols | uses | all found, provable | all found, but the name is open elsewhere | some missed, name says so | found, no place for the key | some missed, NOTHING says so |
+| activepatterncase | 21 | 671 | 0 | 0 | 21 | 0 | 0 |
+| field/field | 196 | 3412 | 0 | 0 | 195 | 1 | 0 |
+| member/member | 30 | 1520 | 0 | 0 | 29 | 1 | 0 |
+| member/module | 86 | 934 | 48 | 15 | 21 | 2 | 0 |
+| module | 25 | 947 | 12 | 2 | 11 | 0 | 0 |
+| type | 60 | 6353 | 33 | 3 | 24 | 0 | 0 |
+| unioncase | 344 | 3007 | 118 | 28 | 198 | 0 | 0 |
+| all | 762 | 16844 | 211 | 48 | 499 | 4 | 0 |
+bad 0 []
+surface not used outside: {'Method/Module': {'unused, name appears nowhere open': 28, 'unused, name open somewhere': 24}, 'Record': {'unused, name appears nowhere open': 12, 'unused, name open somewhere': 1}, 'Module': {'unused, name appears nowhere open': 14, 'unused, name open somewhere': 8}, 'Union': {'unused, name appears nowhere open': 3}, 'Interface': {'unused, name appears nowhere open': 2}}
