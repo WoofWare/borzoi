@@ -1,7 +1,7 @@
 # #2465, second half: library names in web and worker projects
 
-- **Branch:** `claude/item-definition-defaults-2465`, one commit, `ecdf19e9c`, **on top of `claude/web-sdk-compile-remove-2465`** (`1abeb092b`). Its end-to-end test needs both, so please merge that one first.
-- **Status:** pushed, ready for review.
+- **Branch:** `claude/item-definition-defaults-2465`, one commit, `d11e297c4`, **on top of `claude/web-sdk-compile-remove-2465`** (`6c3ab8cd5`). Its end-to-end test needs both, so please merge that one first.
+- **Status:** pushed, ready for Codex's second round. Its one remark is in: `dotnet new` gets `--no-restore`, so each template is restored once, after the test has edited it.
 
 ## Done: a web project answers as a console project does
 
@@ -29,18 +29,30 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 60 real builds: web to worker to web, Razor, stacked defaults, comments and CDATA, late references. Nothing wrong came from this rule. It found two older gaps, which a console project has too:
 
 1. **A reference that only a target adds** is missing, and we don't say so. The branch for #2278 covers this.
-2. **A library that sets `RuntimeIdentifier`** builds into `bin/Debug/net10.0/linux-x64/`, and we don't find it there. The probe looks only at App's own flags, so I don't know if the server tells the user. Worth an issue.
+2. **A library that sets `RuntimeIdentifier`** builds into `bin/Debug/net10.0/linux-x64/`, and we don't find it there. I've since asked the server itself; see below.
 
 **It noted two needless declines that a real repository could have:** a `GlobalPropertiesToRemove` default that names `TargetFramework;RuntimeIdentifier`, and a `PrivateAssets=all` default.
 
 A project that targets several frameworks wasn't tested with real builds here.
 
+## What the server says about a library that sets `RuntimeIdentifier`
+
+I built App and Lib for real, and asked for hover and go-to-definition.
+
+- **If Lib was never built in the ordinary folder, the user is told.** Every name from a library answers "No definition available", says that a referenced project has no output in `bin/<configuration>/<target framework>/`, and names a `RuntimeIdentifier` folder as a possible reason. Building doesn't help, and the message says that too.
+- **If an older build is still in the ordinary folder, the answer can be silently wrong, and stays so after a rebuild.** I built Lib plain, then added `RuntimeIdentifier` and a `DefineConstants` that makes `Lib.value` a string, and built again. The build has a string. We say `val value: int`, and go to the wrong branch of the `#if`, without a word.
+- `OutputPath` in Lib does the same, in both halves. So this is about output folders, not `RuntimeIdentifier`. With `AppendRuntimeIdentifierToOutputPath=false` all is well.
+
+**How likely the second is:** the old build is left out as soon as one of Lib's source files changes, and the user is told then. So it takes a change that only the project file makes, such as a define. I'd expect a new source file or package to go unseen too, but haven't tried. I ran this on the branch for #2278. Nothing there or here touches where a build is looked for, so I expect the same of `main`. For comparison, an ordinary project is wrong in the same way between such a change and the next build, but the build puts it right.
+
+**The simple way out** would be to decline a library whose project sets one of these properties, since we know that we don't look where it builds.
+
 ## Checks
 
-**On this commit, built from its own source:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy, all unit tests of `borzoi-msbuild` (1,687) and `borzoi` (1,263), and 29 integration tests that concern Compile items, web projects and references. All passed. The end-to-end web tests are among them.
+**On this commit:** `cargo fmt --check`, clippy on all of `borzoi-msbuild`, and its tests for web SDKs, `Remove`s and generic items. All passed.
 
-**On an earlier version** (before the last rebase and two fixes to tests): every test of both crates, and strict docs. One failure belonged to this half. A unit test took `$(Names)` for a value that can't be harmless, but nothing set `Names`, so it was empty and harmless. It has a value now.
+**On `05de51c80`,** which differs only in the census of SDK files that belongs to `web-remove`: workspace clippy, `borzoi-msbuild`'s featureless clippy, all unit tests of `borzoi-msbuild` (1,687) and `borzoi` (1,263), and 36 integration tests of `borzoi`: every reference comparison and the end-to-end web tests. All passed. **`borzoi-msbuild`'s full integration suite was still running when I pushed.** If it finds something, I'll push the fix and say so here.
 
-**`generic_item_verdicts.txt` moves by 20 lines**, all from "not exact" to "exact, 0 rows": projects with a default for references and no reference. The test holds each to MSBuild. #2278 moves five lines of the same file, so whichever is merged second will have to regenerate it.
+**`generic_item_verdicts.txt` moves by 20 lines**, all from "not exact" to "exact, 0 rows": projects with a default for references and no reference. The test holds each to MSBuild. #2278 moves five lines of the same file, so whichever is merged second has to regenerate it.
 
-**Left to CI:** the corpus sweeps, `project-corpus-gate.sh`, and the full integration suites and strict docs on the rebased commit. The sweeps started on the earlier version, but the time limit stopped them before one had finished. Codex not run.
+**Left to CI:** the rest of `borzoi`'s integration tests, the corpus sweeps, `project-corpus-gate.sh` and strict docs.
