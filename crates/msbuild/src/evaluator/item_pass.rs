@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::build_added_symbols::first_to_write;
 use crate::document::{ParsedDocument, element_name, every_child};
 use crate::glob::SpecFragment;
 use crate::properties::escaping;
@@ -418,7 +419,7 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
     // ProjectReference item-definition (blank `Targets`, empty `OutputItemType`,
     // `ReferenceSourceTarget`) must not poison the list.
     if item_definition_defines_project_reference_metadata(node, state) {
-        state.project_references_uncertain = true;
+        state.project_reference_default_seen = true;
     }
     record_helper_item_definition_defaults(node, state);
 }
@@ -478,6 +479,11 @@ fn item_definition_defines_project_reference_metadata(
         // because the value read borrows `state` mutably.
         let names = potentially_edge_affecting_metadata_names_on(definition);
         for name in names {
+            if name.eq_ignore_ascii_case("GlobalPropertiesToRemove")
+                && is_the_web_sdks_harmless_default(definition, state)
+            {
+                continue;
+            }
             // Empty / absent ⇒ `Known(None)` (MSBuild's own default, inert);
             // a real value ⇒ `Known(Some(_))`; an untrusted read ⇒ `Unknown`.
             // Flag the latter two.
@@ -490,6 +496,51 @@ fn item_definition_defines_project_reference_metadata(
         }
     }
     false
+}
+
+/// Whether the `GlobalPropertiesToRemove` that `definition` gives to every
+/// reference is the web and worker SDKs' own, and changes nothing.
+///
+/// MSBuild builds a referenced project with the global properties of the
+/// project that refers to it, less the ones named here. Those SDKs write
+/// `%(GlobalPropertiesToRemove);WebPublishProfileFile`. The first part is what
+/// an earlier definition said, and we've looked at that one already. The
+/// second is a global property only when a publish profile is used, and taking
+/// away one that isn't there does nothing.
+///
+/// MSBuild puts `$(_GlobalPropertiesToRemoveFromProjectReferences)` straight
+/// behind the list, with nothing between them. The SDK sets that to nothing or
+/// to `;OutputPath`. From anybody else it could turn the last name into
+/// another one, so then this is `false`.
+///
+/// **Not covered:** a task output whose property name is worked out during the
+/// build (`<Output PropertyName="$(Name)" …/>`). It could write that property,
+/// and we take it that it doesn't. Packages such as Nerdbank.GitVersioning
+/// write their properties that way, so doubting it would cost every project
+/// that uses one its references.
+fn is_the_web_sdks_harmless_default(definition: Node<'_, '_>, state: &State<'_>) -> bool {
+    const LIST: &str = "GlobalPropertiesToRemove";
+    const BEHIND_IT: &str = "_GlobalPropertiesToRemoveFromProjectReferences";
+    let is_theirs = |value: &str| {
+        value.split(';').map(str::trim).all(|name| {
+            ["", "%(GlobalPropertiesToRemove)", "WebPublishProfileFile"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        })
+    };
+    let is_unset = |name| matches!(state.read_property(name), PropertyRead::Unset);
+    // Every one that is written, whether or not its condition holds.
+    definition
+        .attributes()
+        .filter(|attr| attr.name().eq_ignore_ascii_case(LIST))
+        .all(|attr| metadata_attribute(definition, &attr).is_some_and(|value| is_theirs(&value)))
+        && every_child(definition)
+            .filter(Node::is_element)
+            .filter(|child| element_name(*child).eq_ignore_ascii_case(LIST))
+            .all(|child| collect_element_text(child).is_some_and(|value| is_theirs(&value)))
+        && is_unset("WebPublishProfileFile")
+        && is_unset(BEHIND_IT)
+        && first_to_write(&state.foreign_definitions.properties, BEHIND_IT).is_none()
 }
 
 /// Metadata that is inert on a `<ProjectReference>` in MSBuild's P2P protocol
@@ -1710,7 +1761,10 @@ pub(super) fn item_list_view(item_type: &str, state: &State<'_>) -> Option<Vec<E
 }
 
 fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
-    if state.project_references_uncertain || state.project_reference_includes_hidden {
+    if state.project_references_uncertain
+        || state.reference_defaults_matter()
+        || state.project_reference_includes_hidden
+    {
         return None;
     }
     state

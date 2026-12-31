@@ -651,6 +651,36 @@ fn plain_project_matches_msbuild() {
     assert_reference_sets_match(&app, &[]);
 }
 
+/// The web and worker SDKs give every project reference a default
+/// `GlobalPropertiesToRemove`. It changes nothing: a web project is compiled
+/// against what we say, and we're sure of it.
+#[test]
+fn web_and_worker_project_refs_match_msbuild() {
+    for sdk in ["Microsoft.NET.Sdk.Web", "Microsoft.NET.Sdk.Worker"] {
+        let root = fixture_root("fs-web-ref");
+        write_fsproj(&root, "Deep", &[]);
+        write_fsproj(&root, "Lib", &["../Deep/Deep.fsproj"]);
+        let app = write_fsproj(&root, "App", &["../Lib/Lib.fsproj"]);
+        let project = crate::common::host_fs::read_to_string(&app).expect("read App.fsproj");
+        std::fs::write(
+            &app,
+            project.replace("Microsoft.NET.Sdk\"", &format!("{sdk}\"")),
+        )
+        .expect("write App.fsproj");
+        assert_reference_sets_match(&app, &["Lib", "Deep"]);
+        let workspace = server_workspace();
+        let graph = workspace.project_graph_with_producer_tfms(
+            &app,
+            &std::collections::BTreeMap::new(),
+            &workspace.reads_begin(),
+        );
+        assert!(
+            !graph.nodes[0].references_incomplete && !graph.nodes[0].references_uncertain,
+            "{sdk}: we're sure of App's references"
+        );
+    }
+}
+
 /// F# → F# → F# chain: pins 3.3a *including* the transitive edge — NuGet
 /// flattens `<ProjectReference>` closures into the entry's assets, and the
 /// .NET SDK makes project references transitive for compilation, so both
