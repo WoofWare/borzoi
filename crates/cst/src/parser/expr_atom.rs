@@ -328,7 +328,7 @@ impl<'src> Parser<'src> {
 
     /// `true` when the filtered token at `idx` is a `?` opening an
     /// optional-named-argument expression (`?ident`) — FCS's `QMARK nameop`
-    /// (`pars.fsy:5280`). The identifier must immediately follow the `?` in
+    /// (`pars.fsy:5280`). The name must immediately follow the `?` in
     /// **both** streams, ruling out the two dual-stream hazards:
     ///
     /// * **filtered** — an intervening layout virtual (`?⏎opt` across an offside
@@ -339,36 +339,52 @@ impl<'src> Parser<'src> {
     ///   stream; requiring a raw ident stops the parse draining that `)` and
     ///   stealing `opt` from the enclosing construct.
     ///
-    /// `nameop` also admits an operator name, but only the identifier form occurs
-    /// in real optional-arg code, so an operator after `?` stays a clean error (a
-    /// follow-up). Mirrors [`Self::at_dot_lambda`]'s offset-based two-token shape.
+    /// The name is any `nameop`: an identifier, an operator name (`?(+)`) or an
+    /// active-pattern name (`?(|A|_|)`). Mirrors [`Self::at_dot_lambda`]'s
+    /// offset-based two-token shape.
     pub(super) fn qmark_opens_optional_arg_at(&self, idx: usize) -> bool {
-        let Some((Ok(FilteredToken::Raw(Token::QMark)), qmark_span)) =
-            self.filtered.tokens().get(idx)
-        else {
+        let tokens = self.filtered.tokens();
+        let Some((Ok(FilteredToken::Raw(Token::QMark)), qmark_span)) = tokens.get(idx) else {
             return false;
         };
-        matches!(
-            self.next_non_trivia_filtered_after_index(idx),
-            Some(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_)))
-        ) && matches!(
-            self.next_non_trivia_raw_after(qmark_span.end),
-            Some(Token::Ident(_) | Token::QuotedIdent(_))
-        )
+        let Some((Ok(FilteredToken::Raw(name)), name_span)) = tokens.get(idx + 1) else {
+            return false;
+        };
+        let adjacent = self
+            .next_significant_raw_span_after(qmark_span.end)
+            .is_some_and(|(_, span)| span == name_span);
+        adjacent
+            && match name {
+                Token::Ident(_) | Token::QuotedIdent(_) | Token::LParenStarRParen => true,
+                Token::LParen => {
+                    self.paren_op_value_at(idx + 1, true) || self.at_active_pat_name_at(idx + 1)
+                }
+                _ => false,
+            }
     }
 
-    /// Parse a prefix `?ident` optional named argument → `LONG_IDENT_EXPR >
-    /// [QMARK_TOK, LONG_IDENT > [IDENT_TOK]]`, mirroring FCS's
-    /// `SynExpr.LongIdent(isOptional = true, SynLongIdent([ident]), …)`. The `?`
-    /// rides as a marker token, FCS's `isOptional`. A trailing `.member` /
-    /// application is left for the postfix tail, where FCS takes a member for
-    /// more of the path. Caller has verified
+    /// Parse a prefix `?name` optional named argument → `LONG_IDENT_EXPR >
+    /// [QMARK_TOK, LONG_IDENT > [<name>]]`, mirroring FCS's
+    /// `SynExpr.LongIdent(isOptional = true, SynLongIdent([ident]), …)`. The
+    /// name is an `IDENT_TOK`, or what an operator or active-pattern name is in
+    /// any other `LONG_IDENT`. The `?` rides as a marker token, FCS's
+    /// `isOptional`. A trailing `.member` / application is left for the postfix
+    /// tail, where FCS takes a member for more of the path. Caller has verified
     /// [`Self::qmark_opens_optional_arg`].
     fn parse_optional_named_arg_expr(&mut self) {
         self.builder.start_node(SyntaxKind::LONG_IDENT_EXPR);
         self.bump_into(SyntaxKind::QMARK_TOK);
         self.builder.start_node(SyntaxKind::LONG_IDENT);
-        self.bump_into(SyntaxKind::IDENT_TOK);
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::LParenStarRParen)), _)) => {
+                self.consume_star_op_value();
+            }
+            Some((Ok(FilteredToken::Raw(Token::LParen)), _)) if self.at_active_pat_name() => {
+                self.parse_active_pat_name();
+            }
+            Some((Ok(FilteredToken::Raw(Token::LParen)), _)) => self.consume_paren_op_value(),
+            _ => self.bump_into(SyntaxKind::IDENT_TOK),
+        }
         self.builder.finish_node(); // LONG_IDENT
         self.builder.finish_node(); // LONG_IDENT_EXPR
     }
