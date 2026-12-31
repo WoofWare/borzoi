@@ -1,12 +1,15 @@
-# Accept a type parameter's own header where F# moves it (sixth version)
+# Accept a type parameter's own header where F# moves it (seventh version)
 
-**The commit:** `e4fccf5` on `claude/accept-renamed-type-parameters`, on top of `main` at ba7d25d. It replaces 0aaefed. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
+**The commit:** `525ce28` on `claude/accept-renamed-type-parameters`, on top of `main` at ba7d25d. It replaces e4fccf5. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
 
-**New in this version: the test alone.** Codex's round 5 found it slow, because all 242 cells were in one file. Now each of the 11 owners has a file, the properties have one, and all share one `UsesProjectOracle`.
+**New in this version, for Codex's round 6:**
 
-- **Time:** the three tests take 25 s here, on a machine that was busy with other tests. Codex measured 115 s before and 11 s after.
-- **The same cells:** the test counts 11 owners by 22 shapes, each once, and still wants the same number of moves undone in all. The code that undoes them hasn't changed.
-- **Run again, on the new base:** the three tests, Clippy on `borzoi-corpus-diff`, formatting, and three undo checks, which each fail at least two tests. The rest below is from the version before.
+- **`member _.M< >(a: 'K)` is put back too.** It has a list of type parameters with nothing in it, so it has none of its own. `< .. >` is the same to us and to F#. Both are in the grid, crossed with all 22 shapes of parameters: 286 cells now, 242 before.
+- **An error that names no file fails the grid as well.**
+
+**The grid has a file for each owner** since the version before, because it was slow in one file. The three tests take 25 s here, on a machine that was busy with other tests. Codex measured 115 s before and 11 s after.
+
+**Run again:** the three tests, Clippy on `borzoi-corpus-diff`, formatting, and an undo check for the empty list and one for a list that isn't empty. Each makes the grid fail. The rest below is from the versions before.
 
 **All 14 of these false alarms in the study are still gone**, measured again with this version. No member among them writes a type parameter. Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
 
