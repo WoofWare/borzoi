@@ -97,8 +97,14 @@ says what a real F# module says, and the manifest is unchanged.
 - `borzoi`: 1,262 and 823 pass. `borzoi-corpus-diff` (105 and 47) and
   `borzoi-oracle-harness` pass.
 - The `sema` and `lsp` sweeps pass on this commit, and no manifest moved.
-- **Left to CI:** the whole-project gate. It is running here, and I'll push a fix
-  and say so if it finds something.
+- **The whole-project gate's first step (`resolution`) failed on this commit.**
+  There are no divergences, but two manifest lines moved, both a `KeyValue` with
+  no `open` (`DotUserInfo.fs:85` in WoofWare.Incremental and
+  `TypeConcretisation.fs:901` in WoofWare.PawPrint). borzoi declined them
+  without a reason. It now finds the pattern and declines with the reason that
+  it gives after an `open` (`assembly_case_untargeted`). No answer changed. I'm
+  regenerating the manifest now, and I'll push it and update this report.
+- **Left to CI:** the gate's other steps. I stopped the run after the first.
 
 ## Not checked
 
