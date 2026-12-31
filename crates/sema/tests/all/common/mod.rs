@@ -2863,6 +2863,30 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
         .as_path()
 }
 
+/// Build the library of the **own-module grids**
+/// (`tests/fixtures/own_module_grids_env`, `SemaOwnModuleGridsFixture.dll`)
+/// once per test binary from `fsharp`, which becomes its `Generated.fs`, and
+/// return its `.dll` path. The grids generate the source
+/// (`own_module_names_grid::rival_library`), so the library always matches the
+/// probes that use it.
+pub fn ensure_own_module_library_built(fsharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/own_module_grids_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build own-module grids fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaOwnModuleGridsFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.
@@ -3864,6 +3888,8 @@ struct RawUse {
     declaring_path: Option<Vec<RawDeclaringSegment>>,
     #[serde(rename = "DeclaringNamespace", default)]
     declaring_namespace: Option<String>,
+    #[serde(rename = "XmlDocSig", default)]
+    doc_id: Option<String>,
     #[serde(rename = "IsConstructor", default)]
     is_constructor: bool,
     #[serde(rename = "IsCompilerGenerated", default)]
@@ -4202,6 +4228,9 @@ pub struct NormalisedProjectUse {
     /// The namespace the declaring path's outermost entity sits in, `None` for
     /// the root namespace or when FCS reported no declaring entity.
     pub declaring_namespace: Option<String>,
+    /// A member's documentation comment id, by its name in the metadata and the types of
+    /// its parameters, which tell apart overloads and members of one name in F#.
+    pub doc_id: Option<String>,
     /// Whether the use is a constructor call (FCS names the constructed type).
     pub is_constructor: bool,
     /// For a value, where FCS says it lives: `local`, `module` or `member`.
@@ -4313,6 +4342,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                             path.into_iter().map(|seg| (seg.name, seg.arity)).collect()
                         }),
                         declaring_namespace: u.declaring_namespace,
+                        doc_id: u.doc_id.filter(|id| !id.is_empty()),
                         is_constructor: u.is_constructor,
                         value_kind: u.value.and_then(|v| v.kind),
                         is_compiler_generated: u.is_compiler_generated,
