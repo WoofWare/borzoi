@@ -23,10 +23,35 @@
 //! for the parent process). A descendant that leaves the group, with
 //! `setsid` or `setpgid`, is beyond our reach.
 //!
+//! A child in a group of its own doesn't get the signals sent to ours, such
+//! as a terminal's Ctrl-C, so a process that quits must end its children
+//! itself: [`end_every_tree`]. For that, one lock guards a list of the
+//! children we haven't reaped, whether the process is quitting, and how many
+//! starts are under way. No child is started under the lock, so a slow start
+//! holds up no deadline:
+//! - Starting: under the lock, refuse if quitting and count one more start;
+//!   start the child; under the lock again, count one less, and either list
+//!   the child or, if the process is quitting by now, kill it and refuse.
+//! - Ending ([`Tree::end`]): under the lock, kill the group and its leader
+//!   and take the child off the list; then reap it.
+//! - Quitting: under the lock, mark the process as quitting, kill every
+//!   listed child with its group, and wait, for at most [`QUIT_WAIT`], until
+//!   no start is under way.
+//!
+//! So a child is on the list from its start until just before we reap it,
+//! quitting never signals a group whose leader we have reaped, and a start
+//! that is under way when we quit is waited for and its child killed. A
+//! start that hangs for longer than [`QUIT_WAIT`] isn't: quitting goes on
+//! without it.
+//!
 //! Elsewhere, a `Tree` kills only the child.
 
 use std::io;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
+#[cfg(unix)]
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use crate::spawn_serialised;
 
@@ -45,12 +70,41 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// Starts `cmd`, as the leader of a new process group on Unix.
-    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<Tree> {
+    /// Starts `cmd`, as the leader of a new process group on Unix, unless
+    /// the process is quitting ([`end_every_tree`]).
+    pub(crate) fn spawn(mut cmd: Command) -> io::Result<Tree> {
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(cmd, 0);
+        let child = {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            {
+                let mut live = live();
+                if live.quitting {
+                    return Err(quitting());
+                }
+                live.starting += 1;
+            }
+            let started = spawn_serialised(cmd);
+            #[cfg(test)]
+            if let Ok(child) = &started {
+                pause(Point::Started, child.id());
+            }
+            let mut live = live();
+            live.starting -= 1;
+            STARTS.notify_all();
+            let mut child = started?;
+            if live.quitting {
+                kill_tree(child.id());
+                drop(live);
+                let _ = child.wait();
+                return Err(quitting());
+            }
+            live.ids.push(child.id());
+            child
+        };
+        #[cfg(not(unix))]
+        let child = spawn_serialised(cmd)?;
         Ok(Tree {
-            child: spawn_serialised(cmd)?,
+            child,
             over: false,
             reaped: None,
             #[cfg(test)]
@@ -104,8 +158,12 @@ impl Tree {
             return self.status();
         }
         self.over = true;
-        self.reaped = Some(self.child.wait()?);
-        self.status()
+        #[cfg(unix)]
+        {
+            let id = self.child.id();
+            live().ids.retain(|&live| live != id);
+        }
+        self.wait()
     }
 
     /// Kills the child and its group, then reaps the child, unless we have
@@ -116,15 +174,29 @@ impl Tree {
         }
         self.over = true;
         #[cfg(unix)]
-        kill_group(self.child.id());
+        {
+            let id = self.child.id();
+            let mut live = live();
+            kill_tree(id);
+            #[cfg(test)]
+            pause(Point::Signalled, id);
+            live.ids.retain(|&live| live != id);
+        }
+        #[cfg(not(unix))]
+        let _ = self.child.kill();
         #[cfg(test)]
         {
             self.signals += 1;
         }
-        // The leader itself, in case it has left its group. It isn't reaped
-        // yet, so its ID is still its own.
-        let _ = self.child.kill();
-        self.reaped = Some(self.child.wait()?);
+        self.wait()
+    }
+
+    /// Reaps the child, which is off the list.
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let waited = self.child.wait();
+        #[cfg(test)]
+        record(Step::Reaped, self.child.id());
+        self.reaped = Some(waited?);
         self.status()
     }
 
@@ -141,6 +213,134 @@ impl Drop for Tree {
     fn drop(&mut self) {
         let _ = self.end();
     }
+}
+
+/// The children we haven't tried to reap, by ID, whether the process is
+/// quitting, and how many starts are under way.
+#[cfg(unix)]
+struct Live {
+    ids: Vec<u32>,
+    quitting: bool,
+    starting: usize,
+}
+
+#[cfg(unix)]
+static LIVE: Mutex<Live> = Mutex::new(Live {
+    ids: Vec::new(),
+    quitting: false,
+    starting: 0,
+});
+
+/// Signalled each time a start under way ends.
+#[cfg(unix)]
+static STARTS: Condvar = Condvar::new();
+
+/// How long [`end_every_tree`] waits for starts under way to end.
+#[cfg(unix)]
+pub(crate) const QUIT_WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+fn quitting() -> io::Error {
+    io::Error::other("the process is quitting, so it starts no more children")
+}
+
+/// The list, even after a thread panicked holding it: each change is a
+/// single step, so it is never left half made.
+#[cfg(unix)]
+fn live() -> MutexGuard<'static, Live> {
+    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For a process that is quitting: kills every child this crate started
+/// and hasn't reaped, with its group, refuses to start any more, and waits
+/// up to five seconds for the starts under way, whose children it then
+/// kills. Each child is still reaped by whoever runs it. Does nothing
+/// except on Unix.
+pub fn end_every_tree() {
+    #[cfg(unix)]
+    {
+        let mut live = live();
+        live.quitting = true;
+        for &id in &live.ids {
+            kill_tree(id);
+        }
+        let deadline = Instant::now() + QUIT_WAIT;
+        while live.starting > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            live = STARTS
+                .wait_timeout(live, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// How many starts are under way, and whether the process is quitting, if
+/// the lock is free.
+#[cfg(all(test, unix))]
+fn try_state() -> Option<(usize, bool)> {
+    match LIVE.try_lock() {
+        Ok(live) => Some((live.starting, live.quitting)),
+        Err(std::sync::TryLockError::Poisoned(live)) => {
+            let live = live.into_inner();
+            Some((live.starting, live.quitting))
+        }
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Whether the child is on the list [`end_every_tree`] kills.
+#[cfg(all(test, unix))]
+fn is_listed(id: u32) -> bool {
+    live().ids.contains(&id)
+}
+
+/// Where the tests can stop a thread that is starting or ending a child.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Point {
+    /// A child has started, and isn't on the list yet (the lock isn't
+    /// held).
+    Started,
+    /// A group has been signalled, and is still on the list (the lock is
+    /// held).
+    Signalled,
+}
+
+/// What the tests record about a child, in order.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Killed,
+    Reaped,
+}
+
+/// A test's hook at each [`Point`], called with the child's ID. Called with
+/// no lock of its own held, so a hook that blocks one thread doesn't block
+/// another thread's points.
+#[cfg(test)]
+type Hook = std::sync::Arc<dyn Fn(Point, u32) + Send + Sync>;
+
+#[cfg(test)]
+static HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+static STEPS: std::sync::Mutex<Vec<(Step, u32)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn pause(point: Point, id: u32) {
+    let hook = HOOK.lock().unwrap().clone();
+    if let Some(hook) = hook {
+        hook(point, id);
+    }
+}
+
+#[cfg(test)]
+fn record(step: Step, id: u32) {
+    STEPS.lock().unwrap().push((step, id));
 }
 
 /// Whether the child `id` has exited, leaving it unreaped.
@@ -179,16 +379,23 @@ fn exited_unreaped(id: u32) -> io::Result<bool> {
         ))
 }
 
-/// Kills the process group `id`, whose leader we haven't reaped.
+/// Kills the process group `id` and its leader, which we haven't reaped,
+/// so the ID is still the leader's: the leader too, in case it has moved
+/// itself to another group.
 #[cfg(unix)]
-fn kill_group(id: u32) {
-    let Ok(group) = libc::pid_t::try_from(id) else {
+fn kill_tree(id: u32) {
+    let Ok(pid) = libc::pid_t::try_from(id) else {
         return;
     };
+    #[cfg(test)]
+    record(Step::Killed, id);
     // A group that has already gone, with only its zombie leader left, is
-    // no error worth reporting.
-    // SAFETY: `killpg` takes plain integers.
-    let _ = unsafe { libc::killpg(group, libc::SIGKILL) };
+    // no error worth reporting, nor is a leader that has exited.
+    // SAFETY: `killpg` and `kill` take plain integers.
+    unsafe {
+        let _ = libc::killpg(pid, libc::SIGKILL);
+        let _ = libc::kill(pid, libc::SIGKILL);
+    }
 }
 
 #[cfg(test)]
