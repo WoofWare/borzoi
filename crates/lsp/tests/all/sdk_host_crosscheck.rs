@@ -732,7 +732,7 @@ impl Tree {
                 std::os::unix::fs::symlink("dotnet-real", &launcher).unwrap();
             }
             Launcher::Copy => {
-                std::fs::copy(&other, &launcher).unwrap();
+                borzoi_oracle_harness::executable::copy(&other, &launcher).unwrap();
             }
             Launcher::HardLink => std::fs::hard_link(&other, &launcher).unwrap(),
             Launcher::Absent => {}

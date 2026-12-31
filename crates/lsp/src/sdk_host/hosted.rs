@@ -114,7 +114,7 @@ pub(crate) fn host(root: &Path) {
     if host_fs::symlink_metadata(&launcher).is_err() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(root).unwrap();
-        std::fs::copy(real_launcher(), &launcher).unwrap();
+        borzoi_oracle_harness::executable::copy(&real_launcher(), &launcher).unwrap();
         // Writable, as the store's is not, so a test can replace it.
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
     }

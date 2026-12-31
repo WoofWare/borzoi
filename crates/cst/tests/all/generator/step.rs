@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::executable;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name};
 use tempfile::TempDir;
 
@@ -65,11 +66,10 @@ impl Library {
                 .to_string()
                 .replace('\'', r"'\''"),
         );
-        library.put("command", command.as_bytes());
+        library.put_program("command", command.as_bytes());
         library.put(STEP_FILE, STEP.as_bytes());
         symlink(&*COMMAND, library.path(COMMAND_FILE)).unwrap();
         let command = library.path("command");
-        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         let project = format!(
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n<PropertyGroup>{frameworks}\
              <DoggerelCommand>{}</DoggerelCommand></PropertyGroup>\n<ItemGroup>\
@@ -100,6 +100,13 @@ impl Library {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
+    }
+
+    /// Like [`Library::put`], for a program that a build then runs.
+    fn put_program(&self, path: &str, contents: &[u8]) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        executable::write(&path, contents).unwrap();
     }
 
     fn project(&self) -> PathBuf {
@@ -316,8 +323,7 @@ fn a_refusal_is_an_error_of_the_build() {
     library.put("no such program", COMMAND_THAT_MAY_NOT_BE_RUN);
     refused(&[&set], &format!("{missing} ended with exit code 126"));
     // A shell runs a file with nothing in it, and is content.
-    library.put("no such program", b"");
-    fs::set_permissions(missing, fs::Permissions::from_mode(0o755)).unwrap();
+    library.put_program("no such program", b"");
     refused(&[&set], &format!("{missing} ended with exit code 126"));
     let check = dotnet("build", &library.project(), &[&set, "-t:DoggerelCheck"]);
     assert!(!check.status.success(), "{}", text_of(&check));
@@ -409,8 +415,7 @@ fn the_command_is_the_one_that_the_system_finds() {
     symlink("other/sub", library.path("P/linked")).unwrap();
     // Where the text of each path would lead.
     let wrong = library.path("P/command");
-    fs::write(&wrong, "#!/bin/sh\necho the wrong one\n").unwrap();
-    fs::set_permissions(&wrong, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&wrong, "#!/bin/sh\necho the wrong one\n").unwrap();
     fs::rename(library.path("command"), library.path("P/other/command")).unwrap();
     let set = "-p:DoggerelCommand=linked/../command";
     succeeds("build", &library.project(), &[set]);
@@ -483,10 +488,9 @@ fn every_name_is_handed_over_as_it_is() {
             said.display()
         );
         // One that is too long for the system, say, is of no program.
-        if fs::write(&command, program).is_err() {
+        if executable::write(&command, program).is_err() {
             continue;
         }
-        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         for (way, path) in [("whole", command.to_str().unwrap()), ("alone", &name)] {
             let text = format!(
                 "<Project><PropertyGroup><DoggerelCommand>{}</DoggerelCommand>\

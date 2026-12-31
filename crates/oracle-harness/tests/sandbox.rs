@@ -92,10 +92,7 @@ mod macos {
             std::fs::create_dir_all(d).expect("a directory");
         }
         for f in &files {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::write(f, script(f)).expect("a file");
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755))
-                .expect("an executable file");
+            borzoi_oracle_harness::executable::write(f, script(f)).expect("an executable file");
         }
         let mut all_dirs = vec![root.clone()];
         all_dirs.extend(dirs);
@@ -257,9 +254,8 @@ mod macos {
         let root = sandbox::judged(dir.path()).expect("a judged spelling");
         for n in 0..4 {
             let program = root.join(format!("p{n}"));
-            std::fs::write(&program, script(&program)).expect("a script");
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-                .expect("an executable file");
+            borzoi_oracle_harness::executable::write(&program, script(&program))
+                .expect("an executable script");
             let text = program.to_str().expect("UTF-8");
             // The entry grants `/tmp`'s metadata, and no other root entry's
             // the base does not.

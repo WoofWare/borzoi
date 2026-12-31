@@ -949,15 +949,13 @@ fn an_idle_server_outlives_its_calls_timer() {
 /// helper is asked and there is no answer.
 #[test]
 fn a_server_that_does_not_respond_is_abandoned_at_the_deadline() {
-    use std::os::unix::fs::PermissionsExt;
     let (_dir, scratch) = scratch();
     let script = scratch.join("helper.sh");
-    std::fs::write(
+    borzoi_oracle_harness::executable::write(
         &script,
         "#!/bin/sh\n[ \"$1\" = __hostfxr-serve ] || exit 1\nexec /bin/sleep 120\n",
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut resident = ResidentHostfxr::new(script);
     let start = Instant::now();
     let asked = ask_root(&mut resident, &real_hostfxr());
