@@ -651,6 +651,140 @@ fn a_type_extensions_members_agree_with_fcs() {
     );
 }
 
+/// What a `rec` block can declare the name `Name` as, apart from a value.
+const RIVALS: &[(&str, &str)] = &[
+    ("union case", "type U =\n    | Name\n    | Other\n"),
+    (
+        "union case, used in its group",
+        "type U =\n    | Name\n    | Other\nand InGroup() =\n    member _.M (p: int) = ignore (Name, p)\n    member _.P x = match x with Name -> 1 | _ -> 2\n",
+    ),
+    ("exception", "exception Name of int\n"),
+    ("class", "type Name() = class end\n"),
+    (
+        "value of a module that opens itself",
+        "[<AutoOpen>]\nmodule Inner =\n    let Name = 1\n",
+    ),
+    (
+        "case of a module that opens itself",
+        "[<AutoOpen>]\nmodule Inner =\n    type U =\n        | Name\n        | Other\n",
+    ),
+];
+
+/// The values that it can declare too.
+const VALUES: &[(&str, &str)] = &[
+    ("nothing", ""),
+    ("value", "let Name = 0\n"),
+    ("literal", "[<Literal>]\nlet Name = 0\n"),
+    (
+        "active pattern",
+        "let (|Name|_|) (n: int) = if n = 0 then Some () else None\n",
+    ),
+];
+
+/// Where the name is used.
+const USERS: &[(&str, &str)] = &[
+    (
+        "extension",
+        "type System.String with\n    member _.M (p: int) = ignore (Name, p)\n    member _.P x = match x with Name -> 1 | _ -> 2\n",
+    ),
+    (
+        "class",
+        "type User() =\n    member _.M (p: int) = ignore (Name, p)\n    member _.P x = match x with Name -> 1 | _ -> 2\n",
+    ),
+    (
+        "function",
+        "let user (p: int) = ignore (Name, p)\nlet matched x = match x with Name -> 1 | _ -> 2\n",
+    ),
+];
+
+/// F# adds a `rec` block's values after all else that it declares, wherever in
+/// the block they are. A plain block's names come in their written order.
+#[test]
+fn a_recursive_blocks_values_come_after_its_types() {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut sites: Vec<Site> = Vec::new();
+    let nested = |text: &str| -> String { text.lines().map(|l| format!("    {l}\n")).collect() };
+    for (container, header, indent) in [
+        ("plain", "module Program@\n", false),
+        ("rec", "module rec Program@\n", false),
+        ("inner rec", "module Program@\nmodule rec Block =\n", true),
+        (
+            "rec namespace",
+            "namespace rec Program@\nmodule Block =\n",
+            true,
+        ),
+        (
+            "rec around the value and an inner block",
+            "module rec Program@\nlet Name = 5\nmodule Block =\n",
+            true,
+        ),
+    ] {
+        for (rival, rival_text) in RIVALS {
+            for (value, value_text) in VALUES {
+                for (user, user_text) in USERS {
+                    for (order, parts) in [
+                        ("value, rival, use", [value_text, rival_text, user_text]),
+                        ("rival, value, use", [rival_text, value_text, user_text]),
+                        ("rival, use, value", [rival_text, user_text, value_text]),
+                        ("value, use, rival", [value_text, user_text, rival_text]),
+                        ("use, value, rival", [user_text, value_text, rival_text]),
+                    ] {
+                        let index = files.len();
+                        let mut file = FileBuilder::new(index);
+                        let text = parts.map(|p| if indent { nested(p) } else { p.to_string() });
+                        let text = format!(
+                            "{}{}",
+                            header.replace('@', &index.to_string()),
+                            text.concat()
+                        );
+                        for line in text.lines() {
+                            if line.contains("ignore (Name") || line.contains("with Name ->") {
+                                let end = line.find("Name").expect("a use") + "Name".len();
+                                let position = if line.contains("ignore") {
+                                    "expression"
+                                } else {
+                                    "pattern"
+                                };
+                                sites.push(file.site_in_next(
+                                    &line[..end],
+                                    "Name",
+                                    format!("{container} / {rival} / {value} / {user} / {order} / {position}"),
+                                ));
+                            }
+                            file.line(line);
+                        }
+                        files.push((format!("Program{index}.fs"), file.text));
+                    }
+                }
+            }
+        }
+    }
+    let files: Vec<(&str, String)> = files.iter().map(|(p, s)| (p.as_str(), s.clone())).collect();
+    let Answers {
+        wrong,
+        unanswered,
+        answered,
+    } = answers("recursive_block_order", &files, &sites);
+    eprintln!(
+        "{} names: {answered} answered, {} wrong, {} without our answer",
+        sites.len(),
+        wrong.len(),
+        unanswered.len(),
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    check_manifest(
+        "recursive_block_order",
+        &Manifest::from_entries(unanswered.into_keys().collect::<Vec<_>>())
+            .expect("manifest entries"),
+        &regenerate("type_extension_body_grid::a_recursive"),
+    );
+}
+
 /// Which extensions we look into, and whether F# does. F# stops at a form that
 /// it doesn't allow, and then has nothing for any member, nor for the other
 /// definitions of the same group or `rec` block. We only look into a lone
