@@ -89,6 +89,7 @@ pub(super) fn is_sealed(env: &AssemblyEnv, tys: &TyTable, ty: Ty) -> bool {
                 EntityKind::Interface
                 | EntityKind::Module
                 | EntityKind::Abbreviation
+                | EntityKind::SignatureOnly
                 | EntityKind::Measure => false,
             }
         }

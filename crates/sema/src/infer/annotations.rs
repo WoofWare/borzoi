@@ -288,7 +288,10 @@ impl<'a> FileFacts<'a> {
         }
         if matches!(
             entity.kind,
-            EntityKind::Module | EntityKind::Abbreviation | EntityKind::Measure
+            EntityKind::Module
+                | EntityKind::Abbreviation
+                | EntityKind::SignatureOnly
+                | EntityKind::Measure
         ) {
             return None;
         }
@@ -380,7 +383,10 @@ impl<'a> FileFacts<'a> {
         if entity.kind == EntityKind::Abbreviation {
             return crate::function_ty::fsharp_core_abbreviation_ty(self.env, tys, handle, args);
         }
-        if matches!(entity.kind, EntityKind::Module | EntityKind::Measure) {
+        if matches!(
+            entity.kind,
+            EntityKind::Module | EntityKind::SignatureOnly | EntityKind::Measure
+        ) {
             return None;
         }
         if entity.generic_parameters.iter().any(constrained_parameter) {

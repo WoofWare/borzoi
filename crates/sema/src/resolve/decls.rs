@@ -1752,14 +1752,7 @@ impl<'a> Resolver<'a> {
                             // be the head — is covered by the hidden-name blanket
                             // above; `module_may_hide_nested_modules` feeds the
                             // `incomplete_open_prefixes` veto separately.)
-                            if handles.iter().any(|&h| {
-                                self.assemblies
-                                    .children(h)
-                                    .iter()
-                                    .any(|&c| self.assemblies.is_public(c))
-                            }) {
-                                self.scope.opacity.raise_dotted();
-                            }
+                            self.open_nested_types_of(&handles);
                         }
 
                         // -- The project namespace half's direct cases/exceptions,

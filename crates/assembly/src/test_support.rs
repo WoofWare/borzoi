@@ -770,6 +770,7 @@ fn entity_kind_str(k: EntityKind) -> &'static str {
         EntityKind::Union => "Union",
         EntityKind::Record => "Record",
         EntityKind::Abbreviation => "Abbreviation",
+        EntityKind::SignatureOnly => "SignatureOnly",
         EntityKind::Exception => "Exception",
         EntityKind::Measure => "Measure",
     }

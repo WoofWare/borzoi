@@ -4024,7 +4024,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByRefParam_ExplicitInAttribute.fs	compared fcs-check-errors b1=5 assembly=6 external=3
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByRefParam_ExplicitInAttribute.fs:10:17 "typeof<C>.GetMethod"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByRefParam_ExplicitInAttribute.fs:5:28 "System.Runtime.InteropServices.In"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByRefParam_ExplicitInAttribute.fs:5:67 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByRefParam_ExplicitInAttribute.fs:7:18 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturn/TestMatchReturn.fs	compared fcs-check-errors b1=13 assembly=7 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturn/TestMatchReturn.fs:10:20 "&"	assembly-gap
@@ -4034,12 +4033,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafety
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs	compared fcs-check-errors b1=11 assembly=8 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs:12:30 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs:15:24 "&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs:5:40 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs:6:68 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/GenericTestNameRecursive.fs:8:15 "GenericTestNameRecursive"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestDelegateMethod.fs	compared fcs-check-errors b1=6 assembly=6 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestDelegateMethod.fs:10:20 "&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestDelegateMethod.fs:6:35 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestDelegateMethod.fs:9:17 "D"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestDelegateMethod.fs:9:29 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/ByrefReturnMember/TestReadOnlyAddressOfStaticField.fs	compared fcs-check-errors b1=4 assembly=2 external=0
@@ -4049,7 +4046,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafety
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_ByrefFieldEscapingLocalScope02.fs:7:20 "Span"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_ByrefFieldEscapingLocalScope02.fs:7:30 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_SetFieldToByref05.fs	compared fcs-check-errors b1=0 assembly=3 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/E_SetFieldToByref05.fs:9:18 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs	compared fcs-check-errors b1=11 assembly=14 external=5
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:11:18 "C"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:11:18 "C.M"	gap
@@ -4057,12 +4053,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafety
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:13:19 "C.M2"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:5:29 "System.DateTime"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:5:48 "x.AddDays"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:6:29 "inref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:6:35 "System.DateTime"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:6:55 "x.AddDays"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:7:30 "System.DateTime"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:7:57 "x.AddDays"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:8:30 "inref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:8:36 "System.DateTime"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/InRefParamOverload_ImplicitAddressOfAtCallSite2.fs:8:64 "x.AddDays"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs	compared fcs-clean b1=15 assembly=8 external=0
@@ -4412,7 +4406,6 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/DoNotBoxStruct/DoNotBoxStruct_NoA
 tests/FSharp.Compiler.ComponentTests/EmittedIL/DoNotBoxStruct/DoNotBoxStruct_NoArray_FSInterface.fs:6:28 "int"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/DoNotBoxStruct/DoNotBoxStruct_NoArray_FSInterface.fs:6:44 "x.Add"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinIntByrefOfParameter.fs	compared fcs-clean b1=6 assembly=8 external=3
-tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinIntByrefOfParameter.fs:4:19 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinIntByrefOfParameter.fs:5:21 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinIntByrefOfParameter.fs:9:19 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnString01.fs	compared fcs-clean b1=30 assembly=32 external=3
@@ -4522,7 +4515,6 @@ tests/FSharp.Compiler.ComponentTests/Language/AttributeResolutionInRecursiveScop
 tests/FSharp.Compiler.ComponentTests/Language/ExtensionMethodTests.fs	compared fcs-check-errors b1=15 assembly=128 external=2
 tests/FSharp.Compiler.ComponentTests/Language/FixedBindings/PinNakedArray.fs	compared fcs-clean b1=2 assembly=3 external=3
 tests/FSharp.Compiler.ComponentTests/Language/FixedBindings/PinTypeWithGetPinnableReferenceReturningInref.fs	compared fcs-clean b1=9 assembly=4 external=3
-tests/FSharp.Compiler.ComponentTests/Language/FixedBindings/PinTypeWithGetPinnableReferenceReturningInref.fs:6:43 "inref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/FixedBindings/PinTypeWithGetPinnableReferenceReturningInref.fs:6:55 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/FixedBindings/PinTypeWithGetPinnableReferenceReturningInref.fs:8:28 "'T"	gap
 tests/FSharp.Compiler.ComponentTests/Language/MultiDimensionalArrayTests.fs	compared fcs-check-errors b1=1 assembly=12 external=4
@@ -4738,7 +4730,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/Sign
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:12:3 "AbstractClass"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs	compared fcs-check-errors b1=6 assembly=4 external=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs:7:17 "^a"	gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs:7:28 "byref"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs:7:38 "^a"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs:7:58 "TryParse"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/E_ByRef02.fs:7:69 "string"	assembly-gap
@@ -4758,7 +4749,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeCon
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:22:14 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:25:6 "NoDynamicInvocation"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:26:25 "'T"	gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:26:37 "nativeptr"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:26:47 "'T"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:26:54 "'U"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/CheckingSyntacticTypes/NativePtrArrayElementUsage.fs:28:41 "&&"	assembly-gap
@@ -5329,11 +5319,9 @@ tests/fsharp/typecheck/sigs/neg97.fs:4:3 "Struct"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_16.fs	compared fcs-check-errors b1=9 assembly=1 external=0
 tests/fsharp/typecheck/sigs/neg_byref_16.fs:3:39 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs	compared fcs-check-errors b1=5 assembly=9 external=0
-tests/fsharp/typecheck/sigs/neg_byref_7.fs:2:13 "byref"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:2:38 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:2:41 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:2:47 "[pair].Length"	assembly-gap
-tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:12 "byref"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:34 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:40 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs	compared fcs-clean b1=50 assembly=103 external=6
@@ -5823,9 +5811,6 @@ vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:32:3 "Gui
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:32:8 "Constants"	gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:32:8 "Constants.FSharpEditorFactoryIdString"	gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:42:9 "serviceProvider.GetService"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:53:24 "byref"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:54:24 "byref"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:55:30 "byref"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:69:18 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/TextViewCreationListener.fs	compared fcs-check-errors b1=4 assembly=0 external=16
 vsintegration/src/FSharp.Editor/QuickInfo/QuickInfoProvider.fs	compared fcs-check-errors b1=8 assembly=4 external=19

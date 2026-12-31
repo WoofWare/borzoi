@@ -315,8 +315,7 @@ struct AttributeCensus {
     /// The declarations that one side leaves out on purpose:
     ///
     /// - the projection has none for an abbreviation that isn't public, nor for a
-    ///   representation that the reader doesn't know, such as ``float`1`` with its
-    ///   unit of measure (#2201);
+    ///   unit of measure defined through others (#2201);
     /// - FCS has none for a row of the IL that the assembly's own signature doesn't
     ///   describe: one that the signature leaves out, or one of a library that was
     ///   linked in. Only those with one of the two attributes are here.

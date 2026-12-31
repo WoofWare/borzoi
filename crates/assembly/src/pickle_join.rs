@@ -485,7 +485,7 @@ pub(crate) fn has_own_type_def(entity: &PickledEntity) -> bool {
 
 /// Whether a pickled entity is a namespace fragment, which owns no row and so
 /// claims none.
-fn is_namespace(entity: &PickledEntity) -> bool {
+pub(crate) fn is_namespace(entity: &PickledEntity) -> bool {
     entity.flags & ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE != 0
         && entity.module_type.is_type == IsType::Namespace
 }

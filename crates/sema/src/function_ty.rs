@@ -799,7 +799,10 @@ impl Bridge<'_> {
                     || !entity.generic_parameters.is_empty()
                     || matches!(
                         entity.kind,
-                        EntityKind::Module | EntityKind::Abbreviation | EntityKind::Measure
+                        EntityKind::Module
+                            | EntityKind::Abbreviation
+                            | EntityKind::SignatureOnly
+                            | EntityKind::Measure
                     )
                     || self.env.entity_full_name(handle) != path.join(".")
                 {
@@ -852,7 +855,10 @@ impl Bridge<'_> {
         if entity.is_byref_like
             || matches!(
                 entity.kind,
-                EntityKind::Module | EntityKind::Abbreviation | EntityKind::Measure
+                EntityKind::Module
+                    | EntityKind::Abbreviation
+                    | EntityKind::SignatureOnly
+                    | EntityKind::Measure
             )
         {
             return Err(FunctionTyGap::Type);

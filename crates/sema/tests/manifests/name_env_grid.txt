@@ -956,7 +956,7 @@ open-system/type/backgroundTask	fcs=- ours=denied
 open-system/type/bigint	fcs=FSharp.Core:Microsoft.FSharp.Core.bigint:type ours=deferred:alias_target_unchaseable@implicit_open
 open-system/type/bool	fcs=FSharp.Core:Microsoft.FSharp.Core.bool:type ours=ok
 open-system/type/box	fcs=- ours=denied
-open-system/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=denied
+open-system/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 open-system/type/byte	fcs=FSharp.Core:Microsoft.FSharp.Core.byte:type ours=ok
 open-system/type/ceil	fcs=- ours=denied
 open-system/type/char	fcs=FSharp.Core:Microsoft.FSharp.Core.char:type ours=ok
@@ -988,7 +988,7 @@ open-system/type/fst	fcs=- ours=denied
 open-system/type/hash	fcs=- ours=denied
 open-system/type/id	fcs=- ours=denied
 open-system/type/ignore	fcs=- ours=denied
-open-system/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=denied
+open-system/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 open-system/type/incr	fcs=- ours=denied
 open-system/type/infinity	fcs=- ours=denied
 open-system/type/infinityf	fcs=- ours=denied
@@ -1013,7 +1013,7 @@ open-system/type/nameof	fcs=- ours=denied
 open-system/type/nan	fcs=- ours=denied
 open-system/type/nanf	fcs=- ours=denied
 open-system/type/nativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeint:type ours=ok
-open-system/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=denied
+open-system/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 open-system/type/nonNull	fcs=- ours=denied
 open-system/type/nonNullV	fcs=- ours=denied
 open-system/type/nullArg	fcs=- ours=denied
@@ -1065,7 +1065,7 @@ open-system/type/unativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.unativeint:typ
 open-system/type/unbox	fcs=- ours=denied
 open-system/type/unit	fcs=FSharp.Core:Microsoft.FSharp.Core.unit:type ours=ok
 open-system/type/using	fcs=- ours=denied
-open-system/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=denied
+open-system/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=ok
 open-system/type/voption	fcs=FSharp.Core:Microsoft.FSharp.Core.voption:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 open-system/type/withNull	fcs=- ours=denied
 open-system/type/withNullV	fcs=- ours=denied
@@ -1536,7 +1536,7 @@ plain-module/type/backgroundTask	fcs=- ours=denied
 plain-module/type/bigint	fcs=FSharp.Core:Microsoft.FSharp.Core.bigint:type ours=deferred:alias_target_unchaseable@implicit_open
 plain-module/type/bool	fcs=FSharp.Core:Microsoft.FSharp.Core.bool:type ours=ok
 plain-module/type/box	fcs=- ours=denied
-plain-module/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=denied
+plain-module/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 plain-module/type/byte	fcs=FSharp.Core:Microsoft.FSharp.Core.byte:type ours=ok
 plain-module/type/ceil	fcs=- ours=denied
 plain-module/type/char	fcs=FSharp.Core:Microsoft.FSharp.Core.char:type ours=ok
@@ -1568,7 +1568,7 @@ plain-module/type/fst	fcs=- ours=denied
 plain-module/type/hash	fcs=- ours=denied
 plain-module/type/id	fcs=- ours=denied
 plain-module/type/ignore	fcs=- ours=denied
-plain-module/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=denied
+plain-module/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 plain-module/type/incr	fcs=- ours=denied
 plain-module/type/infinity	fcs=- ours=denied
 plain-module/type/infinityf	fcs=- ours=denied
@@ -1593,7 +1593,7 @@ plain-module/type/nameof	fcs=- ours=denied
 plain-module/type/nan	fcs=- ours=denied
 plain-module/type/nanf	fcs=- ours=denied
 plain-module/type/nativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeint:type ours=ok
-plain-module/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=denied
+plain-module/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 plain-module/type/nonNull	fcs=- ours=denied
 plain-module/type/nonNullV	fcs=- ours=denied
 plain-module/type/nullArg	fcs=- ours=denied
@@ -1645,7 +1645,7 @@ plain-module/type/unativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.unativeint:ty
 plain-module/type/unbox	fcs=- ours=denied
 plain-module/type/unit	fcs=FSharp.Core:Microsoft.FSharp.Core.unit:type ours=ok
 plain-module/type/using	fcs=- ours=denied
-plain-module/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=denied
+plain-module/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=ok
 plain-module/type/voption	fcs=FSharp.Core:Microsoft.FSharp.Core.voption:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 plain-module/type/withNull	fcs=- ours=denied
 plain-module/type/withNullV	fcs=- ours=denied
@@ -2116,7 +2116,7 @@ project-modules/type/backgroundTask	fcs=- ours=denied
 project-modules/type/bigint	fcs=FSharp.Core:Microsoft.FSharp.Core.bigint:type ours=deferred:alias_target_unchaseable@implicit_open
 project-modules/type/bool	fcs=FSharp.Core:Microsoft.FSharp.Core.bool:type ours=ok
 project-modules/type/box	fcs=- ours=denied
-project-modules/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=denied
+project-modules/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 project-modules/type/byte	fcs=FSharp.Core:Microsoft.FSharp.Core.byte:type ours=ok
 project-modules/type/ceil	fcs=- ours=denied
 project-modules/type/char	fcs=FSharp.Core:Microsoft.FSharp.Core.char:type ours=ok
@@ -2148,7 +2148,7 @@ project-modules/type/fst	fcs=- ours=denied
 project-modules/type/hash	fcs=- ours=denied
 project-modules/type/id	fcs=- ours=denied
 project-modules/type/ignore	fcs=- ours=denied
-project-modules/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=denied
+project-modules/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 project-modules/type/incr	fcs=- ours=denied
 project-modules/type/infinity	fcs=- ours=denied
 project-modules/type/infinityf	fcs=- ours=denied
@@ -2173,7 +2173,7 @@ project-modules/type/nameof	fcs=- ours=denied
 project-modules/type/nan	fcs=- ours=denied
 project-modules/type/nanf	fcs=- ours=denied
 project-modules/type/nativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeint:type ours=ok
-project-modules/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=denied
+project-modules/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 project-modules/type/nonNull	fcs=- ours=denied
 project-modules/type/nonNullV	fcs=- ours=denied
 project-modules/type/nullArg	fcs=- ours=denied
@@ -2225,7 +2225,7 @@ project-modules/type/unativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.unativeint
 project-modules/type/unbox	fcs=- ours=denied
 project-modules/type/unit	fcs=FSharp.Core:Microsoft.FSharp.Core.unit:type ours=ok
 project-modules/type/using	fcs=- ours=denied
-project-modules/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=denied
+project-modules/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=ok
 project-modules/type/voption	fcs=FSharp.Core:Microsoft.FSharp.Core.voption:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 project-modules/type/withNull	fcs=- ours=denied
 project-modules/type/withNullV	fcs=- ours=denied
@@ -2760,7 +2760,7 @@ shared-namespace/type/backgroundTask	fcs=- ours=denied
 shared-namespace/type/bigint	fcs=FSharp.Core:Microsoft.FSharp.Core.bigint:type ours=deferred:alias_target_unchaseable@implicit_open
 shared-namespace/type/bool	fcs=FSharp.Core:Microsoft.FSharp.Core.bool:type ours=ok
 shared-namespace/type/box	fcs=- ours=denied
-shared-namespace/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=denied
+shared-namespace/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 shared-namespace/type/byte	fcs=FSharp.Core:Microsoft.FSharp.Core.byte:type ours=ok
 shared-namespace/type/ceil	fcs=- ours=denied
 shared-namespace/type/char	fcs=FSharp.Core:Microsoft.FSharp.Core.char:type ours=ok
@@ -2792,7 +2792,7 @@ shared-namespace/type/fst	fcs=- ours=denied
 shared-namespace/type/hash	fcs=- ours=denied
 shared-namespace/type/id	fcs=- ours=denied
 shared-namespace/type/ignore	fcs=- ours=denied
-shared-namespace/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=denied
+shared-namespace/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 shared-namespace/type/incr	fcs=- ours=denied
 shared-namespace/type/infinity	fcs=- ours=denied
 shared-namespace/type/infinityf	fcs=- ours=denied
@@ -2817,7 +2817,7 @@ shared-namespace/type/nameof	fcs=- ours=denied
 shared-namespace/type/nan	fcs=- ours=denied
 shared-namespace/type/nanf	fcs=- ours=denied
 shared-namespace/type/nativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeint:type ours=ok
-shared-namespace/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=denied
+shared-namespace/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 shared-namespace/type/nonNull	fcs=- ours=denied
 shared-namespace/type/nonNullV	fcs=- ours=denied
 shared-namespace/type/nullArg	fcs=- ours=denied
@@ -2869,7 +2869,7 @@ shared-namespace/type/unativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.unativein
 shared-namespace/type/unbox	fcs=- ours=denied
 shared-namespace/type/unit	fcs=FSharp.Core:Microsoft.FSharp.Core.unit:type ours=ok
 shared-namespace/type/using	fcs=- ours=denied
-shared-namespace/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=denied
+shared-namespace/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=ok
 shared-namespace/type/voption	fcs=FSharp.Core:Microsoft.FSharp.Core.voption:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 shared-namespace/type/withNull	fcs=- ours=denied
 shared-namespace/type/withNullV	fcs=- ours=denied
@@ -3980,7 +3980,7 @@ tier/type/backgroundTask	fcs=- ours=denied
 tier/type/bigint	fcs=FSharp.Core:Microsoft.FSharp.Core.bigint:type ours=deferred:alias_target_unchaseable@implicit_open
 tier/type/bool	fcs=FSharp.Core:Microsoft.FSharp.Core.bool:type ours=ok
 tier/type/box	fcs=- ours=denied
-tier/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=denied
+tier/type/byref	fcs=FSharp.Core:Microsoft.FSharp.Core.byref:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 tier/type/byte	fcs=FSharp.Core:Microsoft.FSharp.Core.byte:type ours=ok
 tier/type/ceil	fcs=- ours=denied
 tier/type/char	fcs=FSharp.Core:Microsoft.FSharp.Core.char:type ours=ok
@@ -4012,7 +4012,7 @@ tier/type/fst	fcs=- ours=denied
 tier/type/hash	fcs=- ours=denied
 tier/type/id	fcs=- ours=denied
 tier/type/ignore	fcs=- ours=denied
-tier/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=denied
+tier/type/ilsigptr	fcs=FSharp.Core:Microsoft.FSharp.Core.ilsigptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 tier/type/incr	fcs=- ours=denied
 tier/type/infinity	fcs=- ours=denied
 tier/type/infinityf	fcs=- ours=denied
@@ -4037,7 +4037,7 @@ tier/type/nameof	fcs=- ours=denied
 tier/type/nan	fcs=- ours=denied
 tier/type/nanf	fcs=- ours=denied
 tier/type/nativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeint:type ours=ok
-tier/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=denied
+tier/type/nativeptr	fcs=FSharp.Core:Microsoft.FSharp.Core.nativeptr:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 tier/type/nonNull	fcs=- ours=denied
 tier/type/nonNullV	fcs=- ours=denied
 tier/type/nullArg	fcs=- ours=denied
@@ -4089,7 +4089,7 @@ tier/type/unativeint	fcs=FSharp.Core:Microsoft.FSharp.Core.unativeint:type ours=
 tier/type/unbox	fcs=- ours=denied
 tier/type/unit	fcs=FSharp.Core:Microsoft.FSharp.Core.unit:type ours=ok
 tier/type/using	fcs=- ours=denied
-tier/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=denied
+tier/type/voidptr	fcs=FSharp.Core:Microsoft.FSharp.Core.voidptr:type ours=ok
 tier/type/voption	fcs=FSharp.Core:Microsoft.FSharp.Core.voption:type`1 ours=deferred:wrong_arity_occupant@whole_walk
 tier/type/withNull	fcs=- ours=denied
 tier/type/withNullV	fcs=- ours=denied

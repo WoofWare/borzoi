@@ -59,6 +59,7 @@ const ANSWERED: &[EntityKind] = &[
     EntityKind::Union,
     EntityKind::Record,
     EntityKind::Abbreviation,
+    EntityKind::SignatureOnly,
 ];
 
 /// The types with one type parameter that is a unit of measure, which F# counts and
@@ -75,6 +76,19 @@ struct Spelling {
     entity: EntityHandle,
     path: String,
     arguments: Vec<&'static str>,
+}
+
+/// The name that FCS prints for FSharp.Core's array type `name`, such as `array2d`
+/// for `[,]`, which the program has to write.
+fn printed_array(name: &str) -> Option<String> {
+    let commas = name.strip_prefix('[')?.strip_suffix(']')?;
+    commas
+        .chars()
+        .all(|c| c == ',')
+        .then(|| match commas.len() {
+            0 => "array".to_string(),
+            n => format!("array{}d", n + 1),
+        })
 }
 
 /// `name` as an identifier.
@@ -160,6 +174,13 @@ fn grade(
             .is_some_and(|name| OVER_A_MEASURE.contains(&name))
         {
             u.generic_arity = u.generic_arity.map(|counted| counted - 1);
+        }
+        let written = source[u.start..u.end].rsplit("``").nth(1);
+        if let Some((name, printed)) = written.and_then(|n| Some((n, printed_array(n)?)))
+            && let Some(full) = &mut u.full_name
+            && let Some(namespace) = full.strip_suffix(&format!(".{printed}"))
+        {
+            *full = format!("{namespace}.{name}");
         }
     }
     let mut answered = BTreeSet::new();

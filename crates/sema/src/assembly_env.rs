@@ -727,6 +727,7 @@ fn type_name_is_value_slot_contestant(kind: EntityKind, is_struct: bool) -> bool
         | EntityKind::Union
         | EntityKind::Record
         | EntityKind::Module
+        | EntityKind::SignatureOnly
         | EntityKind::Measure => false,
     }
 }
@@ -2890,7 +2891,9 @@ impl AssemblyEnv {
     }
 
     /// The number of type parameters on each top-level declaration of `name` in
-    /// this namespace. Includes modules and non-public declarations.
+    /// this namespace. Includes modules and non-public declarations, but not a
+    /// type of [`EntityKind::SignatureOnly`], which no expression or pattern can
+    /// go through.
     pub fn type_arities_named(
         &self,
         namespace: &[String],
@@ -2898,7 +2901,9 @@ impl AssemblyEnv {
     ) -> impl Iterator<Item = usize> + '_ {
         self.types_named(namespace, name)
             .iter()
-            .map(|&handle| self.entity(handle).generic_parameters.len())
+            .map(|&handle| self.entity(handle))
+            .filter(|e| e.kind != EntityKind::SignatureOnly)
+            .map(|e| e.generic_parameters.len())
     }
 
     /// Does a referenced assembly declare a public top-level type of this name
@@ -2928,7 +2933,8 @@ impl AssemblyEnv {
 
     /// For every public top-level type of this name directly in `namespace`,
     /// return its kind and whether it's a struct. Includes types with any
-    /// number of type parameters.
+    /// number of type parameters, but not those of
+    /// [`EntityKind::SignatureOnly`], which take no place among values.
     pub fn public_types_named(&self, namespace: &[String], name: &str) -> Vec<(EntityKind, bool)> {
         let names = self.names();
         self.public_types_named_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -2951,6 +2957,7 @@ impl AssemblyEnv {
                 let entity = self.entity(handle);
                 (entity.kind, entity.is_struct)
             })
+            .filter(|&(kind, _)| kind != EntityKind::SignatureOnly)
             .collect()
     }
 
@@ -3031,8 +3038,10 @@ impl AssemblyEnv {
     }
 
     /// List every public top-level declaration with this name in this
-    /// namespace. For example, two assemblies can provide different members of
-    /// the same named module.
+    /// namespace that an expression, a pattern or a module path can go
+    /// through. For example, two assemblies can provide different members of
+    /// the same named module. A type of [`EntityKind::SignatureOnly`] isn't
+    /// listed, as F# never finds one there.
     pub fn public_entities_named(&self, namespace: &[String], name: &str) -> Vec<EntityHandle> {
         let names = self.names();
         self.public_entities_named_at(PathKey::of(names, namespace), NameKey::of(names, name))
@@ -3047,11 +3056,13 @@ impl AssemblyEnv {
         self.types_named_at(namespace, name)
             .iter()
             .copied()
-            .filter(|&handle| self.is_public(handle))
+            .filter(|&handle| {
+                self.is_public(handle) && self.entity(handle).kind != EntityKind::SignatureOnly
+            })
             .collect()
     }
 
-    /// [`Self::public_entities_named`] without the accessibility filter: every
+    /// [`Self::public_entities_named`] without either filter: every
     /// top-level entity at `(namespace, name)`, public or not. The attribute
     /// uncertainty scan's occupancy check — FCS resolves an *inaccessible*
     /// suffixed candidate and reports accessibility errors rather than falling
@@ -3928,6 +3939,7 @@ impl AssemblyEnv {
             | EntityKind::Union
             | EntityKind::Record
             | EntityKind::Abbreviation
+            | EntityKind::SignatureOnly
             | EntityKind::Measure => Some(SemanticClass::Type),
             EntityKind::Exception => None,
         }
@@ -4596,12 +4608,13 @@ impl AssemblyEnv {
             }
         }
 
-        // 2. The tycon tier, in declaration order.
+        // 2. The tycon tier, in declaration order. A type that only the signature
+        // has adds nothing to the names that expressions and patterns can use.
         for &child in children {
-            if !self.is_public(child) {
+            let c = self.entity(child);
+            if !self.is_public(child) || c.kind == EntityKind::SignatureOnly {
                 continue;
             }
-            let c = self.entity(child);
             // A type name occupies FCS's unqualified constructor slot. The module
             // fold pushes it for every kind (over-inclusive — a spurious deferral
             // is never a wrong target); the namespace fold pushes none (a namespace
@@ -5593,10 +5606,12 @@ impl AssemblyEnv {
     }
 
     /// Does this automatically opened module declare a public type or module
-    /// called `name`? Any number of type parameters counts.
+    /// called `name`? Any number of type parameters counts, but not a type of
+    /// [`EntityKind::SignatureOnly`].
     pub fn auto_open_module_shadows_type_named(&self, handle: EntityHandle, name: &str) -> bool {
         self.children(handle).iter().any(|child| {
             self.is_public(*child)
+                && self.entity(*child).kind != EntityKind::SignatureOnly
                 && match &self.entity(*child).source_name {
                     Some(src) => src == name,
                     None => self.entity(*child).name == name,
@@ -5627,6 +5642,37 @@ impl AssemblyEnv {
         self.auto_open_modules_in_namespace_at(namespace)
             .iter()
             .any(|handle| self.auto_open_module_shadows_type_named(*handle, name))
+    }
+
+    /// Does the module `handle` hold a public type of
+    /// [`EntityKind::SignatureOnly`] called `name`? `arity` is its number of
+    /// type parameters, or `None` for any.
+    pub(crate) fn has_signature_only_type(
+        &self,
+        handle: EntityHandle,
+        name: &str,
+        arity: Option<usize>,
+    ) -> bool {
+        self.children(handle).iter().any(|&child| {
+            let e = self.entity(child);
+            e.kind == EntityKind::SignatureOnly
+                && self.is_public(child)
+                && e.source_name.as_deref().unwrap_or(&e.name) == name
+                && arity.is_none_or(|arity| e.generic_parameters.len() == arity)
+        })
+    }
+
+    /// [`Self::has_signature_only_type`], for any module automatically opened
+    /// with `namespace`.
+    pub(crate) fn auto_open_modules_in_namespace_have_signature_only_type(
+        &self,
+        namespace: PathKey<'_>,
+        name: &str,
+        arity: Option<usize>,
+    ) -> bool {
+        self.auto_open_modules_in_namespace_at(namespace)
+            .iter()
+            .any(|&module| self.has_signature_only_type(module, name, arity))
     }
 
     /// Could this namespace contain a type abbreviation missing from the
@@ -5979,6 +6025,10 @@ impl AssemblyEnv {
         let Some(target) = target else {
             return false;
         };
+        // Such a type may be one with a unit, like FSharp.UMX's `string<'m>`.
+        if self.entity(target).kind == EntityKind::SignatureOnly {
+            return false;
+        }
         if !self.is_abbreviation(target) {
             return true;
         }
@@ -6825,7 +6875,9 @@ impl AssemblyEnv {
     /// reading (probed exhaustively — a class with only a private constructor, a
     /// struct with only the implicit default constructor, a non-constructible
     /// interface, and a delegate all keep the module; a record and a union do
-    /// not). So the rule is purely kind-based, *not* constructibility.
+    /// not). So the rule is purely kind-based, *not* constructibility. A type of
+    /// [`EntityKind::SignatureOnly`] has no expression or member either, so the
+    /// module's name goes on as past a record.
     ///
     /// An **abbreviation** child returns `true` here (it is not a record/union),
     /// making the module-qualified name [`StaticLookup::Uncertain`] — but
@@ -6844,7 +6896,10 @@ impl AssemblyEnv {
     /// FCS owns). The gate keeps this on authoritative pickle data, so the kind
     /// is trustworthy.
     fn child_type_keeps_module_qualifier(&self, entity: &Entity) -> bool {
-        !matches!(entity.kind, EntityKind::Record | EntityKind::Union)
+        !matches!(
+            entity.kind,
+            EntityKind::Record | EntityKind::Union | EntityKind::SignatureOnly
+        )
     }
 
     /// Get the declared type of a readable instance field or property such as
@@ -7397,6 +7452,7 @@ impl AssemblyEnv {
             | EntityKind::Record
             | EntityKind::Abbreviation
             | EntityKind::Exception
+            | EntityKind::SignatureOnly
             | EntityKind::Measure => return false,
         };
         levels.into_iter().all(|level| {
