@@ -465,6 +465,36 @@ fn fsc_task_cases() -> Vec<Case> {
             "task: OtherFlags -d:",
             property!("OtherFlags", "$(OtherFlags) -d:FLAGGED"),
         ),
+        ten(
+            "task: OtherFlags /define:",
+            property!("OtherFlags", "$(OtherFlags) /define:FLAGGED"),
+        ),
+        ten(
+            "task: OtherFlags /d:",
+            property!("OtherFlags", "$(OtherFlags) /d:FLAGGED"),
+        ),
+        ten(
+            "task: OtherFlags \\d:",
+            property!("OtherFlags", "$(OtherFlags) \\d:FLAGGED"),
+        ),
+        ten(
+            "task: OtherFlags with a slash and no define",
+            property!("OtherFlags", "$(OtherFlags) /nooptimizationdata"),
+        ),
+        ten(
+            "task: OtherFlags with a quoted path that holds a define",
+            property!(
+                "OtherFlags",
+                "$(OtherFlags) --doc:&quot;a --define:FLAGGED.xml&quot;"
+            ),
+        ),
+        ten(
+            "task: OtherFlags with a line break in quotes, before a define",
+            property!(
+                "OtherFlags",
+                "$(OtherFlags) &quot;--warnon:1182&#10;--define:FLAGGED&quot;"
+            ),
+        ),
     ]
 }
 

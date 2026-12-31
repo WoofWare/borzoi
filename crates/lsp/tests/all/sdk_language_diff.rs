@@ -43,7 +43,7 @@ use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::sdk_language::{
     COMPILER_ENVIRONMENT, COMPILER_SELECTORS, FEATURE_SWITCH_CARRIERS, FEATURE_SWITCH_ITEMS,
     FEATURE_SWITCHES, LangVersionDoubt, LangVersionReading, LangVersionSelection, ProjectCompiler,
-    RefusalKind, SdkLanguageFacts, VERSION_NEUTRAL_SWITCHES,
+    RefusalKind, SdkLanguageFacts, UNLISTED_NEUTRAL_SWITCHES, VERSION_NEUTRAL_SWITCHES,
 };
 use borzoi::uri::UriExt as _;
 use borzoi_cst::language_version::LanguageVersion;
@@ -1602,6 +1602,66 @@ fn every_compiler_switch_is_classified_for_the_floor() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Each graded SDK's compiler has every switch in
+/// [`UNLISTED_NEUTRAL_SWITCHES`], in the spellings that a project may use, and
+/// with all of them on it checks indentation as strictly as without.
+/// `--strict-indentation-` shows that the file can tell the difference.
+#[test]
+fn the_unlisted_switches_leave_the_language_alone() {
+    // From F# 8 it's an error that the list starts to the left of the `|`.
+    const SOURCE: &str =
+        "module M\nlet f x =\n    match x with\n    | 1 -> [\n  1; 2 ]\n    | _ -> []\n";
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("M.fs");
+    std::fs::write(&file, SOURCE).expect("write the source");
+    for compiler in graded_compilers() {
+        let codes = |switches: Vec<String>| -> BTreeSet<String> {
+            let mut args = vec![
+                OsString::from("--target:library"),
+                OsString::from(format!("--out:{}", dir.path().join("M.dll").display())),
+            ];
+            args.extend(switches.into_iter().map(OsString::from));
+            args.push(file.clone().into());
+            run(&compiler, &args, false)
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| {
+                    word.strip_prefix("FS")
+                        .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+                })
+                // "This option is for test purposes only": it's on the list
+                // for that reason.
+                .filter(|code| *code != "FS0075")
+                .map(str::to_string)
+                .collect()
+        };
+        let plain = codes(vec![]);
+        for prefix in ["-", "/"] {
+            let switches = UNLISTED_NEUTRAL_SWITCHES
+                .iter()
+                .map(|(name, argument)| {
+                    let argument = match (*name, argument.is_empty()) {
+                        ("o", _) => format!(":{}", dir.path().join(argument).display()),
+                        (_, true) => String::new(),
+                        (_, false) => format!(":{argument}"),
+                    };
+                    let prefix = match (prefix, name.len()) {
+                        ("-", 2..) => "--",
+                        _ => prefix,
+                    };
+                    format!("{prefix}{name}{argument}")
+                })
+                .collect();
+            assert_eq!(codes(switches), plain, "SDK {} with {prefix}", compiler.sdk);
+        }
+        assert_ne!(
+            codes(vec!["--strict-indentation-".into()]),
+            plain,
+            "SDK {}: the file shows how strict the compiler is",
+            compiler.sdk
+        );
+    }
+}
+
 /// The `Fsc` task parameters known not to carry a feature switch: everything
 /// `CoreCompile` hands the task but the language version itself,
 /// [`FEATURE_SWITCH_CARRIERS`] and [`FEATURE_SWITCH_ITEMS`].
@@ -1828,6 +1888,41 @@ const SWITCH_ROUTES: &[SwitchRoute] = &[
         "",
         "strict-indentation",
         SwitchVerdict::Neutral,
+    ),
+    route(
+        "neutral OtherFlags that start with a slash",
+        "<PropertyGroup><OtherFlags>/nooptimizationdata /O-</OtherFlags></PropertyGroup>",
+        "",
+        "strict-indentation",
+        SwitchVerdict::Neutral,
+    ),
+    route(
+        "OtherFlags defining a symbol by a short name",
+        "<PropertyGroup><OtherFlags>-d:X /d:Y</OtherFlags></PropertyGroup>",
+        "",
+        "strict-indentation",
+        SwitchVerdict::Neutral,
+    ),
+    route(
+        "a quoted path that holds a switch",
+        "<PropertyGroup><OtherFlags>--doc:&quot;a --strict-indentation-.xml&quot;</OtherFlags></PropertyGroup>",
+        "",
+        "strict-indentation",
+        SwitchVerdict::Neutral,
+    ),
+    route(
+        "a switch that starts with a slash",
+        "<PropertyGroup><OtherFlags>/strict-indentation-</OtherFlags></PropertyGroup>",
+        "",
+        "strict-indentation",
+        SwitchVerdict::Doubted,
+    ),
+    route(
+        "a switch after a line break in quotes",
+        "<PropertyGroup><OtherFlags>&quot;--warnon:1182&#10;--strict-indentation-&quot;</OtherFlags></PropertyGroup>",
+        "",
+        "strict-indentation",
+        SwitchVerdict::Doubted,
     ),
     route(
         "an item of another type",
@@ -2073,17 +2168,17 @@ fn a_feature_switch_doubts_a_trusted_version() {
                 .is_some();
 
             let arguments = compiler_arguments(&fsproj);
+            // The compiler reads them from a file, one to a line.
             let switches: Vec<String> = arguments
                 .iter()
+                .flat_map(|arg| arg.lines())
                 .filter(|arg| {
                     arg.starts_with('@')
-                        || FEATURE_SWITCHES.iter().any(|switch| {
-                            arg.strip_prefix("--")
-                                .or_else(|| arg.strip_prefix('-'))
-                                .is_some_and(|arg| arg.starts_with(switch))
-                        })
+                        || FEATURE_SWITCHES
+                            .iter()
+                            .any(|switch| arg.trim_start_matches(['-', '/']).starts_with(switch))
                 })
-                .cloned()
+                .map(str::to_string)
                 .collect();
             let version: Vec<String> = route
                 .lang
