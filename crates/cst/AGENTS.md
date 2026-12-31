@@ -24,7 +24,8 @@ test -p borzoi-cst --test all fsyacc_tables::`. On top of the tables,
 `fsyacc-engine` runs FsYacc's engine (`parser::fsyacc::engine`) over the
 terminals FCS's own lex filter returns (`common::fcs_terminals_at`), running no
 grammar action; `tests/all/fsyacc_engine.rs` holds it to where F# reports
-FS0010 and to how F#'s parse ends.
+FS0010 and to how F#'s parse ends, and `fsyacc-units` reads FCS's
+module-level declarations off the engine's reductions (`parser::fsyacc::units`).
 Self-contained: depends only on `logos` and
 `text-size` (and, behind that test-only feature, `rowan`). Intended to be
 reusable outside this repo, through its *substrate*: the untyped tree

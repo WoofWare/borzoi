@@ -13,7 +13,8 @@
 //! Each runs in a child copy of this binary ([`stack_probe`]) on a thread of
 //! half the deep stack, through what a corpus sweep runs on a file: the FCS
 //! normaliser, the range audit and the recovered-tree grader over that record
-//! and our parse of the same source, and our normaliser over the tallest tree
+//! and our parse of the same source (with the reader of module abbreviations'
+//! paths that `fsyacc_units` uses), and our normaliser over the tallest tree
 //! our parser returns cleanly for the shape. A reader that stops near the top of a
 //! tree survives any stack, so which stages ran to the end, and how deep each
 //! case's record is, are pinned exactly in
@@ -40,7 +41,7 @@ use crate::common::fcs_record::{
     DEEP_STACK_BYTES, FCS_DUMP_MAX_DEPTH, json_depth, on_stack_marked_deep, read_fcs_record,
 };
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
-use crate::common::recovery::grade;
+use crate::common::recovery::{fcs_abbreviation_paths, grade};
 use crate::common::{ast_ranges_match, catch_unwind_silent, fcs_ast_batch, par_map};
 
 /// The stack every case runs on: half of [`DEEP_STACK_BYTES`], the margin
@@ -331,7 +332,13 @@ fn probe_child() {
             fcs_normalise: ran(&|| drop(normalise_fcs_dump(&json))),
             our_normalise: ran(&|| drop(normalise_parse(&tallest))),
             ranges: ran(&|| drop(ast_ranges_match(&parse, &json, &src))),
-            recovery: ran(&|| drop(grade(&parse, &symbols, &json, &src))),
+            // The recovery stage covers both readers of F#'s declarations:
+            // the grader's, and the module abbreviations' paths that
+            // `fsyacc_units` reads beside it.
+            recovery: ran(&|| {
+                drop(grade(&parse, &symbols, &json, &src));
+                drop(fcs_abbreviation_paths(&json, &src));
+            }),
         }
     });
     stack_probe::report(&facts.spell());
