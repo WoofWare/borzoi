@@ -1,0 +1,26 @@
+# name	repository	revision	project	symbols	fcs-switches	msbuild-properties	edit
+Giraffe	giraffe-fsharp/Giraffe	92b3c14c942cc8323e71b548ef96814b33206448	src/Giraffe/Giraffe.fsproj	symbols	-	-	-
+Falco	FalcoFramework/Falco	1908545c8a0dbb09bee875334dc6f710931c33e6	src/Falco/Falco.fsproj	symbols	-	-	-
+Oxpecker	Lanayx/Oxpecker	31689f4ac1c339a24d7eae877193178f838a3881	src/Oxpecker/Oxpecker.fsproj	as-is	--checknulls+	-	-
+Suave	SuaveIO/suave	c4add008f65edf9b67d5a0560ebe7a2d043e9027	src/Suave/Suave.fsproj	as-is	-	-	-
+FParsec	stephan-tolksdorf/fparsec	156cbd751fac67ca7cc04cf661710f1f90a216a5	FParsec/FParsec.fsproj	as-is	--out:FParsec.dll	OtherFlags=	-
+Fantomas.Core	fsprojects/fantomas	964cfab984a7109ff0a686c9866f2b988e45cf12	src/Fantomas.Core/Fantomas.Core.fsproj	as-is	--out:Fantomas.Core.dll	-	no-artifacts
+Paket.Core	fsprojects/Paket	81b2e1ebb977f9083c2422f65daabedf2027ad19	src/Paket.Core/Paket.Core.fsproj	as-is	-	-	-
+FSharpLint.Core	fsprojects/FSharpLint	986c1be990d8dd4d37b62e133cbc8c12be24a3e0	src/FSharpLint.Core/FSharpLint.Core.fsproj	as-is	-	-	-
+Argu	fsprojects/Argu	8dcad5bab1f49dd1eaac77ef9895daa0c9ca5744	src/Argu/Argu.fsproj	symbols	--checknulls+	-	-
+Expecto	haf/expecto	20228dc9c7685948a3ba89d2bee7a6ae25a8ba43	Expecto/Expecto.fsproj	symbols	-	-	-
+FsCheck	fscheck/FsCheck	8d9b4eccbb40f2823c5dfd1bf67e79dec1bcbd4f	src/FsCheck/FsCheck.fsproj	symbols	-	-	in-dir
+Unquote	SwensenSoftware/unquote	db484646b683bf3d780d91e9a945821e77d84de4	src/Unquote/Unquote.fsproj	as-is	-	-	-
+Hedgehog	hedgehogqa/fsharp-hedgehog	21f554f68465c67de8d1cacf3eb66ade3f847b7c	src/Hedgehog/Hedgehog.fsproj	as-is	-	-	-
+FSharpPlus	fsprojects/FSharpPlus	e49f85e54e4814b9d498e21320507a741057df38	src/FSharpPlus/FSharpPlus.fsproj	symbols	-	-	-
+FSharpx.Collections	fsprojects/FSharpx.Collections	c2bb5e86b76fb2058ece7810d62d09b104281ed4	src/FSharpx.Collections/FSharpx.Collections.fsproj	as-is	-	-	-
+TaskSeq	fsprojects/FSharp.Control.TaskSeq	c88931119729343d6ee8234e6e35d4725962f1ce	src/FSharp.Control.TaskSeq/FSharp.Control.TaskSeq.fsproj	as-is	-	-	-
+MathNet.Numerics.FSharp	mathnet/mathnet-numerics	84e9432bc1e8a6b2ae7acd32cda4175abeaeaed1	src/FSharp/FSharp.fsproj	as-is	-	-	mathnet-package
+Deedle	fslaborg/Deedle	eaa64bdc867b7367594247f79cb223ef19ab10da	src/Deedle/Deedle.fsproj	as-is	-	-	deedle-utf8
+DiffSharp.Core	DiffSharp/DiffSharp	afee7e9c5c1ea872e233cca216cfd047da895863	src/DiffSharp.Core/DiffSharp.Core.fsproj	as-is	-	-	-
+Prime	bryanedds/Prime	4f42b4b83f005d85dde41fb53f083489b26964d7	Prime/Prime/Prime.fsproj	as-is	-	-	-
+B2R2.BinGraph	b2r2-org/B2R2	bc1236690f58379c05323335176e4d024aef4e39	src/MiddleEnd/BinGraph/B2R2.MiddleEnd.BinGraph.fsproj	as-is	-	-	net10
+Dapper.FSharp	Dzoukr/Dapper.FSharp	a83c9d5c4e396892d003aa512adc071ad5f7f2c6	src/Dapper.FSharp/Dapper.FSharp.fsproj	as-is	-	-	-
+Donald	pimbrouwers/Donald	5b07311fb60f35ec1b35e285afd1e9dfabddbca7	src/Donald/Donald.fsproj	as-is	-	-	-
+Hopac	Hopac/Hopac	b672500304a74335fcf0953b9b10ad2a09a5878c	Libs/Hopac/Hopac.fsproj	as-is	-	-	-
+TypeShape	eiriktsarpalis/TypeShape	7c982924e1800bc4a6961eed8f94e66f855b5ac9	src/TypeShape/TypeShape.fsproj	symbols	-	-	-

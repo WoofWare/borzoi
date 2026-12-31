@@ -338,6 +338,35 @@ pub fn load_lsp_project_with_options(
         .project(project)
         .cloned()
         .ok_or(LoadSkip::ProjectEvaluationFailed)?;
+    eprintln!(
+        "STUDY tfm {:?} lang {:?}",
+        workspace.served_tfm_for_project(project),
+        parsed.lang_version
+    );
+    if std::env::var_os("BORZOI_STUDY_SYMBOLS").is_some() {
+        let known = workspace.file_symbols_for_project(project);
+        let lang = workspace.lang_version_for_project(project);
+        for item in &parsed.items {
+            let Ok(text) = std::fs::read_to_string(&item.include) else {
+                eprintln!("STUDY unreadable {}", item.include.display());
+                continue;
+            };
+            let kind = if item.include.extension().is_some_and(|e| e == "fsi") {
+                borzoi_cst::parser::FileKind::Sig
+            } else {
+                borzoi_cst::parser::FileKind::Impl
+            };
+            let parse =
+                borzoi::parses::SourceParse::new(text.into(), kind, &known.symbols, lang);
+            let names = parse
+                .parse()
+                .map(|p| p.preprocessor.queried_symbols.clone())
+                .unwrap_or_default();
+            for name in names.iter().filter(|n| !known.decided.names(n)) {
+                eprintln!("STUDY undecided {name} {}", item.include.display());
+            }
+        }
+    }
     if parsed.items_uncertain {
         return Err(LoadSkip::ItemsUncertain {
             details: items_uncertainty_details(&parsed),
@@ -366,6 +395,14 @@ pub fn load_lsp_project_with_options(
         }
         ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
     };
+    let define_constants = match std::env::var("BORZOI_STUDY_DEFINES") {
+        Ok(list) => list
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Err(_) => define_constants,
+    };
     if let Some(max_files) = options.limits.max_files
         && parsed.items.len() > max_files.get()
     {
@@ -390,7 +427,10 @@ pub fn load_lsp_project_with_options(
             // The Compile items are certain, so what the evaluation leaves
             // unknown, if anything, is the defines.
             FoldOutcome::Refused(FoldRefusal::ProjectEvaluation) if !defines_decided => None,
-            _ => return Err(LoadSkip::SemanticUnavailable),
+            other => {
+                eprintln!("STUDY refused {other:?}");
+                return Err(LoadSkip::SemanticUnavailable);
+            }
         };
         return Err(LoadSkip::DefineConstantsUncertain {
             details: define_constants_uncertainty_details(&parsed, asked),
@@ -2957,10 +2997,22 @@ fn visit_project(
     oracle: &mut UsesProjectOracle,
     summary: &mut CorpusSummary,
 ) -> Result<ProjectComparison, (ProjectSkip, String)> {
+    let study_started = std::time::Instant::now();
     let loaded = load_lsp_project_with_options(project, load_options).map_err(|reason| {
         let text = reason.to_string();
         (ProjectSkip::Load(reason), text)
     })?;
+    eprintln!("STUDY load {:.1?} {}", study_started.elapsed(), project.display());
+    for (path, source) in loaded.parses.paths().iter().zip(loaded.parses.sources()) {
+        match source.parse() {
+            None => eprintln!("STUDY parser-panic {}", path.display()),
+            Some(parse) => {
+                if let Some(error) = parse.errors.first() {
+                    eprintln!("STUDY parse-error {} {error:?}", path.display());
+                }
+            }
+        }
+    }
     summary.record_project_assets(loaded.project.clone(), loaded.project_assets.clone());
     let json = oracle
         .uses_project(&loaded)
@@ -2988,6 +3040,17 @@ fn visit_project(
             reason,
         ));
     }
+    if std::env::var_os("BORZOI_STUDY_MEMBERS").is_some() {
+        study_members(&loaded, &comparison);
+    }
+    if std::env::var_os("BORZOI_STUDY_COMPARE_ONLY").is_some() {
+        return Ok((
+            loaded.project_assets,
+            sources,
+            comparison,
+            handler_diff::HandlerReport::default(),
+        ));
+    }
     let handlers = compare_project_handlers(
         &loaded,
         load_options,
@@ -2995,8 +3058,209 @@ fn visit_project(
         oracle,
         &fcs,
         &comparison,
+        std::env::var_os("BORZOI_STUDY_NO_PERTURB").is_none(),
     );
+    study_answers("given", &handlers);
+    if std::env::var_os("BORZOI_STUDY_TODAY").is_some() {
+        use std::sync::atomic::Ordering::SeqCst;
+        borzoi::workspace::STUDY_TODAY.store(true, SeqCst);
+        // BORZOI_STUDY_ORIGINAL holds the bytes BORZOI_STUDY_CLOSED has in the repository.
+        // BORZOI_STUDY_SWAP is `path=original;path=original`.
+        let mut swapped = Vec::new();
+        for pair in std::env::var("BORZOI_STUDY_SWAP").unwrap_or_default().split(';') {
+            if let Some((path, original)) = pair.split_once('=') {
+                swapped.push((path.to_owned(), std::fs::read(path).expect("read the edited file")));
+                std::fs::copy(original, path).expect("restore the original file");
+            }
+        }
+        let options = LoadOptions {
+            build_properties: HashMap::new(),
+            ..load_options.clone()
+        };
+        let today = compare_project_handlers(
+            &loaded,
+            &options,
+            handler_sample_stride,
+            oracle,
+            &fcs,
+            &comparison,
+            false,
+        );
+        for (path, edited) in swapped {
+            std::fs::write(path, edited).expect("restore the edited file");
+        }
+        borzoi::workspace::STUDY_TODAY.store(false, SeqCst);
+        study_answers("today", &today);
+        let answered = |report: &handler_diff::HandlerReport| {
+            use handler_diff::Outcome;
+            let mut map: BTreeMap<(PathBuf, (usize, usize), String), bool> = BTreeMap::new();
+            for p in &report.probes {
+                if p.variant.label() == "plain"
+                    && p.handler.label() == "hover"
+                    && p.probe.label() == "middle"
+                    && !p.expectation.label().starts_with("fresh")
+                {
+                    map.insert(
+                        (p.file.clone(), p.range, format!("{} {}", p.expectation.label(), p.name)),
+                        matches!(p.outcome, Outcome::Described | Outcome::DescribedUnread),
+                    );
+                }
+            }
+            map
+        };
+        let (was, now) = (answered(&handlers), answered(&today));
+        let mut both: BTreeMap<(&Path, bool), [usize; 4]> = BTreeMap::new();
+        for (key, yes) in &now {
+            if let Some(given) = was.get(key) {
+                let project = key.2.contains("project ");
+                let slot = both.entry((&key.0, project)).or_default();
+                slot[0] += 1;
+                slot[1] += usize::from(*given);
+                slot[2] += usize::from(*yes);
+                slot[3] += usize::from(*given && *yes);
+            }
+        }
+        for ((file, project), [n, given, now, kept]) in both {
+            eprintln!(
+                "STUDY both {} {n} {given} {now} {kept} {}",
+                if project { "project" } else { "assembly" },
+                file.display()
+            );
+        }
+        for d in &today.divergences {
+            eprintln!("STUDY today-wrong {}", d.render());
+        }
+    }
     Ok((loaded.project_assets, sources, comparison, handlers))
+}
+
+/// Study only: for each member accessed on a value, say how the value at the
+/// front of the path was bound.
+fn study_members(loaded: &LoadedProject, comparison: &Comparison) {
+    use borzoi_cst::syntax::{SyntaxKind, TextSize};
+    let index: HashMap<&Path, usize> = loaded
+        .parses
+        .paths()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.as_path(), i))
+        .collect();
+    for item in &comparison.ledger {
+        let ItemOutcome::Deferral {
+            cause: DeferralCause::Shape(shape),
+            graded,
+            ..
+        } = item.outcome
+        else {
+            continue;
+        };
+        if !matches!(
+            shape,
+            DeferralShape::MemberAccessOnValue
+                | DeferralShape::MemberAccessOnExpression
+                | DeferralShape::Indexer
+        ) {
+            continue;
+        }
+        let Some(&file) = index.get(item.file.as_path()) else {
+            continue;
+        };
+        let root = loaded.parses.files()[file].file.syntax();
+        let rf = loaded.resolved.file(file);
+        let at = |offset: usize| {
+            root.token_at_offset(TextSize::from(u32::try_from(offset).expect("small file")))
+                .right_biased()
+        };
+        let Some(token) = at(item.range.1.saturating_sub(1)) else {
+            continue;
+        };
+        let mut head = token.clone();
+        let mut nth = 0;
+        if shape == DeferralShape::MemberAccessOnValue
+            && let Some(path) = token.parent()
+        {
+            let segments: Vec<_> = path
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == SyntaxKind::IDENT_TOK)
+                .collect();
+            nth = segments.iter().position(|t| *t == token).unwrap_or(0);
+            if let Some(first) = segments.first() {
+                head = first.clone();
+            }
+        }
+        let def = rf
+            .committed_resolution_at(head.text_range())
+            .and_then(|res| resolution_def(loaded, file, res));
+        let (kind, own_file, chain, rhs) = match def {
+            None => ("none".to_owned(), true, Vec::new(), String::new()),
+            Some((f, def)) => {
+                let droot = loaded.parses.files()[f].file.syntax();
+                let dtok = droot.token_at_offset(def.range.start()).right_biased();
+                let mut chain = Vec::new();
+                let mut rhs = String::new();
+                if let Some(tok) = dtok {
+                    for a in tok.parent_ancestors().take(9) {
+                        chain.push(format!("{:?}", a.kind()));
+                        if a.kind() == SyntaxKind::BINDING && rhs.is_empty() {
+                            rhs = a
+                                .children()
+                                .last()
+                                .map_or(String::new(), |e| format!("{:?}", e.kind()));
+                        }
+                    }
+                }
+                (format!("{:?}", def.kind).replace(' ', ""), f == file, chain, rhs)
+            }
+        };
+        let around: Vec<String> = token
+            .parent_ancestors()
+            .take(60)
+            .map(|a| {
+                if a.kind() == SyntaxKind::IF_THEN_ELSE_EXPR
+                    && !a
+                        .descendants_with_tokens()
+                        .any(|t| t.kind() == SyntaxKind::ELSE_TOK)
+                {
+                    "ELSELESS_IF_EXPR".to_owned()
+                } else {
+                    format!("{:?}", a.kind())
+                }
+            })
+            .collect();
+        eprintln!(
+            "STUDY member {} {kind} own={own_file} nth={nth} rhs={rhs} {} {graded:?} {} | {}.{}",
+            shape.label(),
+            chain.join(">"),
+            around.join(">"),
+            head.text(),
+            item.name
+        );
+    }
+}
+
+/// Per file, how many sampled uses a hover at the middle character described,
+/// didn't describe, and described wrongly.
+fn study_answers(which: &str, report: &handler_diff::HandlerReport) {
+    use handler_diff::Outcome;
+    let mut files: BTreeMap<&Path, [usize; 3]> = BTreeMap::new();
+    for probe in &report.probes {
+        if probe.variant.label() != "plain"
+            || probe.handler.label() != "hover"
+            || probe.probe.label() != "middle"
+        {
+            continue;
+        }
+        let slot = match probe.outcome {
+            Outcome::Described | Outcome::DescribedUnread => 0,
+            Outcome::Wrong => 2,
+            _ => 1,
+        };
+        files.entry(&probe.file).or_default()[slot] += 1;
+    }
+    for (file, [yes, no, wrong]) in files {
+        eprintln!("STUDY {which} {yes} {no} {wrong} {}", file.display());
+    }
 }
 
 /// Check the server's replies against FCS for the original sources and
@@ -3008,9 +3272,10 @@ fn compare_project_handlers(
     oracle: &mut UsesProjectOracle,
     fcs: &[FileUses],
     comparison: &Comparison,
+    perturb: bool,
 ) -> handler_diff::HandlerReport {
     let started = std::time::Instant::now();
-    let perturbed = perturbed_project(loaded, oracle);
+    let perturbed = perturbed_project(loaded, if perturb { Some(oracle) } else { None });
     let perturbed_at = started.elapsed();
     let build_properties = load_options.build_properties.clone();
     let hostfxr_helper = load_options.hostfxr_helper.clone();
@@ -3077,7 +3342,7 @@ fn compare_project_handlers(
 /// Add non-ASCII text to a copy of the project and ask FCS to check it.
 fn perturbed_project(
     loaded: &LoadedProject,
-    oracle: &mut UsesProjectOracle,
+    oracle: Option<&mut UsesProjectOracle>,
 ) -> handler_diff::PerturbedProject {
     let files: Vec<perturb::Perturbed> = loaded
         .parses
@@ -3091,7 +3356,10 @@ fn perturbed_project(
             perturb::perturb(text, file.file.syntax(), append.then_some(index))
         })
         .collect();
-    let fcs = check_modified_sources_with_fcs(loaded, oracle, &files);
+    let fcs = match oracle {
+        Some(oracle) => check_modified_sources_with_fcs(loaded, oracle, &files),
+        None => Err(handler_diff::PerturbedSkip::Fcs("not asked".into())),
+    };
     handler_diff::PerturbedProject { files, fcs }
 }
 

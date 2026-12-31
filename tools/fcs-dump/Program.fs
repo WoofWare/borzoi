@@ -7200,7 +7200,7 @@ type private OracleRefusal(cause: string, message: string) =
 ///   (`parsed`), so one under `#if EDITING` is in no branch it parsed.
 let private refuseUndescribedSources (paths: string[]) (textOf: string -> string) (parsed: string -> ParsedInput) =
     for path in paths do
-        if mayHoldLineDirective (textOf path) then
+        if isNull (Environment.GetEnvironmentVariable "FCS_STUDY_ALLOW_LINE") && mayHoldLineDirective (textOf path) then
             raise (
                 OracleRefusal(
                     "LineDirective",
@@ -7686,7 +7686,11 @@ let private usesProjectFiles
                     [| "--noframework" |]
                 else
                     [||]
-            Array.concat [ switches; framework; refArgs; defineArgs; langVersionArgs ]
+            let study =
+                match Environment.GetEnvironmentVariable "FCS_STUDY_SWITCHES" |> Option.ofObj with
+                | None -> [||]
+                | Some s -> s.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            Array.concat [ switches; framework; refArgs; defineArgs; langVersionArgs; study ]
 
     let projOpts =
         { scriptOpts with

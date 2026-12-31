@@ -56,6 +56,18 @@ fn run() -> Result<(), String> {
     let run = run_project_corpus_diff_with_options(projects, options);
     eprint!("{}", render_project_corpus_run_report(&run));
 
+    if let (Some(out), Some(root)) = (
+        std::env::var_os("BORZOI_STUDY_DUMP"),
+        std::env::var_os("BORZOI_STUDY_ROOT"),
+    ) {
+        let manifest = borzoi_corpus_diff::manifest::project_corpus_manifest(
+            &run.projects,
+            &PathBuf::from(root),
+        )
+        .map_err(|err| err.to_string())?;
+        std::fs::write(PathBuf::from(out), manifest.render("study")).map_err(|e| e.to_string())?;
+    }
+
     if let Some(path) = std::env::var_os("BORZOI_INFERENCE_DEMAND_CENSUS") {
         eprint!(
             "{}",

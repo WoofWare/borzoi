@@ -57,6 +57,9 @@ pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
     HashSet::from([if is_script { INTERACTIVE } else { COMPILED }.to_string()])
 }
 
+/// Study only: ignore `BORZOI_STUDY_DEFINES`.
+pub static STUDY_TODAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The symbols to use when parsing a file and the names whose definitions we know.
 ///
 /// For example, a compiled file always has `COMPILED`. If project evaluation failed,
@@ -2271,6 +2274,18 @@ impl Workspace {
     /// don't, the only name we know is `COMPILED`.
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
+        if let (Ok(list), Some(study)) = (
+            std::env::var("BORZOI_STUDY_DEFINES"),
+            std::env::var_os("BORZOI_PROJECT_LIST"),
+        ) && Path::new(&study) == project_path
+            && !STUDY_TODAY.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            symbols.extend(list.split(';').filter(|s| !s.is_empty()).map(str::to_owned));
+            return FileSymbols {
+                symbols,
+                decided: DecidedSymbols::Every,
+            };
+        }
         let decided = match self.project_evaluation(project_path) {
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Certain(defines),

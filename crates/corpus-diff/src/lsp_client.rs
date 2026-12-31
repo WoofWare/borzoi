@@ -89,6 +89,11 @@ impl LspClient {
     /// Tell the server that the client has opened the F# file at `path`
     /// with contents `text`. Use an absolute path.
     pub fn open(&self, path: &Path, text: &str) {
+        if borzoi::workspace::STUDY_TODAY.load(std::sync::atomic::Ordering::SeqCst)
+            && std::env::var_os("BORZOI_STUDY_CLOSED").is_some_and(|closed| Path::new(&closed) == path)
+        {
+            return;
+        }
         let uri = file_uri(path);
         self.notify(
             "textDocument/didOpen",
@@ -111,6 +116,11 @@ impl LspClient {
     /// Panics if the server disconnects or goes ten minutes without
     /// sending a message.
     pub fn request(&mut self, method: &str, params: Value) -> Answer {
+        let started = Instant::now();
+        let slow_ms: Option<u128> = std::env::var("BORZOI_STUDY_SLOW_MS")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        let asked = slow_ms.map(|_| params.to_string());
         let id = RequestId::from(self.next_id);
         self.next_id += 1;
         self.client
@@ -134,6 +144,14 @@ impl LspClient {
                     id: rid,
                     response_result,
                 }) if rid == id => {
+                    if let (Some(limit), Some(asked)) = (slow_ms, &asked)
+                        && started.elapsed().as_millis() >= limit
+                    {
+                        eprintln!(
+                            "SLOW {} {method} {asked}",
+                            started.elapsed().as_millis()
+                        );
+                    }
                     return response_result.map_err(|error| ServerError {
                         code: error.code,
                         message: error.message,
