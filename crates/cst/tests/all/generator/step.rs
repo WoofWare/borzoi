@@ -14,11 +14,15 @@ use std::process::{Command, Output};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
+use borzoi_generator::Request;
+use borzoi_generator_fixture::file_of;
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::executable;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name};
+use borzoi_print::print_impl_file;
 use tempfile::TempDir;
 
+use super::generate::{FIXTURE, asking, output_of};
 use super::module::{bytes_of, program};
 
 const STEP: &str = include_str!("../../../../generator/command/msbuild/WoofWare.Doggerel.targets");
@@ -228,6 +232,53 @@ fn one_framework_builds() {
 #[test]
 fn several_frameworks_build() {
     builds(&Library::new(THREE), &[], 3);
+}
+
+/// An input may be of any kind, and no item of the project: here, a JSON file whose bytes the
+/// generator asks for. A change to it alone generates again, and compiles what is generated.
+#[test]
+fn a_change_to_an_input_that_is_not_fsharp_is_compiled() {
+    let library = Library::new(&format!("<OutputType>Exe</OutputType>{ONE}"));
+    let project = fs::read_to_string(library.project()).unwrap();
+    // The fixture gives a file with no module's name, which only a program's last file may be.
+    let last = "<Compile Include=\"Use.fs\" />";
+    let project = project.replace(
+        last,
+        &format!("{last}<Compile Include=\"Generated/Main.fs\" />"),
+    );
+    library.put("P/P.fsproj", project.as_bytes());
+    let input = "schema".to_owned();
+    let plan = asking(vec![Request::FileBytes { input }]);
+    let output = output_of("Main.fs", &[("schema", "api.json")], &plan);
+    let manifest = "P/P.fsproj.doggerel.toml";
+    let text = fs::read_to_string(library.path(manifest)).unwrap();
+    let text = text + "\n" + &output.replace("g.wasm", "fixture.wasm");
+    library.put(manifest, text.as_bytes());
+    library.put("P/fixture.wasm", &FIXTURE);
+
+    let mut compiled = Vec::new();
+    // The second is no text.
+    for json in [&b"{ \"a\": 1 }\r\n"[..], b"\xff\0"] {
+        library.put("P/api.json", json);
+        succeeds("build", &library.project(), &[]);
+        let expected = print_impl_file(&file_of([&plan.subject()[..], json], 0));
+        let generated = fs::read_to_string(library.path("P/Generated/Main.fs")).unwrap();
+        assert_eq!(generated, expected);
+        assert_ne!(library.compiled(), compiled, "it is not compiled");
+        compiled = library.compiled();
+        succeeds("build", &library.project(), &["-t:DoggerelCheck"]);
+        succeeds("build", &library.project(), &[]);
+        assert_eq!(library.compiled(), compiled, "it is compiled again");
+    }
+    library.put("P/api.json", b"[]");
+    let fails = |arguments: &[&str], says: &str| {
+        let output = dotnet("build", &library.project(), arguments);
+        let said = text_of(&output);
+        assert!(!output.status.success() && said.contains(says), "{said}");
+    };
+    fails(&["-t:DoggerelCheck"], "Generated/Main.fs is out of date");
+    fs::remove_file(library.path("P/api.json")).unwrap();
+    fails(&[], "api.json: ");
 }
 
 /// The generated file may be in `obj`, where the build has its own files. A check then passes, and

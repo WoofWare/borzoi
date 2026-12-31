@@ -174,6 +174,10 @@ impl Request {
                 write_string(input, out);
                 write_string(language.name(), out);
             }
+            Request::FileBytes { input } => {
+                write_string("file-bytes", out);
+                write_string(input, out);
+            }
         }
     }
 }
@@ -415,6 +419,9 @@ impl<'a> Reader<'a> {
             "syntax-tree" => Ok(Request::SyntaxTree {
                 input: self.string()?.to_owned(),
                 language: self.language()?,
+            }),
+            "file-bytes" => Ok(Request::FileBytes {
+                input: self.string()?.to_owned(),
             }),
             name => Err(unknown("Request", name)),
         }

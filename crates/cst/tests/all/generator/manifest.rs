@@ -84,6 +84,21 @@ fn the_documents_example_is_read() {
     );
 }
 
+/// The document's example of an input that is not F# is read as it says.
+#[test]
+fn the_documents_example_of_an_input_that_is_not_fsharp_is_read() {
+    let (_, example) = DOCUMENT
+        .split_once("## An input that is not F#\n")
+        .expect("the section");
+    let (_, example) = example.split_once("```toml\n").expect("an example");
+    let (example, _) = example.split_once("```").expect("its end");
+    let text = format!("version = 1\ndirectory = \"Generated\"\n{example}");
+    let manifest = Manifest::read(&text).unwrap();
+    let inputs = &manifest.outputs()[0].inputs;
+    let schema = Input::Source(SourcePath::new("api.json").unwrap());
+    assert_eq!(inputs, &BTreeMap::from([("schema".to_owned(), schema)]));
+}
+
 const DIRECTORIES: &[&str] = &[
     "Generated",
     "src",

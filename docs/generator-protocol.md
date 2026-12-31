@@ -22,7 +22,9 @@ waits until the tree a generator gives has stopped moving (WoofWare/borzoi#1742)
 To write a generator, read these documents in this order:
 
 1. This one says how a generator is run, and how to make one as a WebAssembly module.
-2. [`syntax-wire.md`](syntax-wire.md) says how to read an F# file that is an input.
+2. [`syntax-wire.md`](syntax-wire.md) says how to read an F# file that is an input. You don't
+   need it if none of your inputs is F#: a generator can ask for the bytes of any file, and
+   parse them itself.
 3. [`print-wire.md`](print-wire.md) says how to write the file that is generated.
 4. [`generator-manifest.md`](generator-manifest.md) says how a project runs a generator.
 
@@ -41,9 +43,10 @@ included. `done` and `refuse` end the run.
   runs from the top each time, and where an answer is missing it gives `need`.
 - **The order of `answers` means nothing.** A host may list them in any.
 - **An answer is always one.** What the host cannot answer ends the run, and `step` is
-  not called to hear of it: a file that the project does not declare for this output,
-  one that does not parse, one whose conditions ask about a symbol that the project gives no
-  value, or one longer than 64 MiB.
+  not called to hear of it. For any request, that is a file that the project does not declare
+  for this output, or one that is longer than 64 MiB. For a syntax tree, it is also a file that is
+  not F#, one that is not UTF-8, one that does not parse, or one whose conditions ask about a
+  symbol that the project gives no value.
 - **A run ends.** A `need` of nothing but what has been answered is refused, and so is
   one after the 1024th call. A generator that needs many files asks for them together.
 
@@ -93,6 +96,7 @@ Result =
 
 Request =
   | syntax-tree input:string language:Language
+  | file-bytes input:string
 
 Language =
   | 4.6
@@ -117,7 +121,7 @@ most 64 lists and tables, not counting `parameters` itself.
 These are the bytes of an `Input` with one parameter, `prefix = "My"`, and no answers:
 
 ```hex input
-b2 0c 5d 51 79 05 fc 03     -- schema
+9d bc 2b df ec f9 64 84     -- schema
 01                          -- parameters: one entry
 06 70 72 65 66 69 78        --   its key, "prefix"
 04 74 65 78 74              --   its value's variant, "text"
@@ -128,12 +132,24 @@ b2 0c 5d 51 79 05 fc 03     -- schema
 These are the bytes of an `Output` that asks for the input `source`, read as F# 10.0:
 
 ```hex output
-b2 0c 5d 51 79 05 fc 03                  -- schema
+9d bc 2b df ec f9 64 84                  -- schema
 04 6e 65 65 64                           -- the result's variant, "need"
 01                                       -- requests: one
 0b 73 79 6e 74 61 78 2d 74 72 65 65      --   its variant, "syntax-tree"
 06 73 6f 75 72 63 65                     --   input, "source"
 04 31 30 2e 30                           --   language, "10.0"
+```
+
+These are the bytes of an `Input` with no parameters, and one answer. The generator asked for the
+bytes of the input `schema`, and the file contains `{}`:
+
+```hex answered
+9d bc 2b df ec f9 64 84          -- schema
+00                               -- parameters: none
+01                               -- answers: one
+0a 66 69 6c 65 2d 62 79 74 65 73 --   its request's variant, "file-bytes"
+06 73 63 68 65 6d 61             --   input, "schema"
+02 7b 7d                         --   the answer, "{}"
 ```
 
 ## What the parts mean
@@ -157,6 +173,23 @@ b2 0c 5d 51 79 05 fc 03                  -- schema
 
   If a file has neither a namespace nor a module declaration at its top, F# names its module
   after the file. A generator doesn't know that name, so it can't refer to what the file defines.
+
+  A file is F# if its path in the project's manifest ends in `.fs` or `.fsi`, in upper or lower
+  case. Asking for the syntax tree of any other file ends the run.
+- `file-bytes` asks for the contents of a declared file, such as a JSON file. `input` is a name of
+  the generator's own, as for `syntax-tree`. The answer is exactly the bytes of the file. The host
+  doesn't decode them, so a text file can start with a byte-order mark, have Windows line endings,
+  or not be UTF-8. The project's conditional compilation symbols make no difference. An empty file
+  is answered with no bytes.
+
+  The file can be of any kind, including F#. A generator can ask for both the bytes and the syntax
+  tree of the same input. If the input is itself a generated file, its bytes are the text that was
+  just generated for it.
+
+  All the answers of a run are in the module's memory together, so a generator that asks for several
+  large files can go over the limit [below](#a-generator-as-a-webassembly-module), even though each
+  is shorter than 64 MiB. The Rust library in this repository copies each answer once, so it needs
+  twice the size of all the answers.
 
 ## A generator as a WebAssembly module
 
@@ -194,7 +227,7 @@ calls and extended constant expressions.
 
 Requests and results are what grows. A host that is given a kind of request it does
 not know refuses it, and with a name in the message it can say which: the
-generator's author reads `file-bytes`, and not that there is no request 1. It is also
+generator's author reads `type-of`, and not that there is no request 1. It is also
 what will let a kind be added, once the format is promised, with no change for a
 generator that does not ask for it.
 
@@ -206,4 +239,4 @@ followed by a space.
 
 The words are those of this file as it is written, so the `|` and the backticks of the table
 count. A word ends at any white space. The header is the table's first two rows. The hash is
-not started again for the grammar. It is now `0x03fc0579515d0cb2`.
+not started again for the grammar. It is now `0x8464f9ecdf2bbc9d`.

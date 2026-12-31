@@ -9,8 +9,8 @@ With the `host` feature there is the host's side of one too: `run`, and `Module`
 generator that is a WebAssembly module.
 
 - **It depends on nothing without `host`**, so a generator that links it links no
-  parser. The two things a message carries, a syntax tree and the file generated, are
-  bytes here: `crates/syntax-wire` and `crates/print-wire` read them.
+  parser. A syntax tree and the file generated are bytes here, as an input that is not F# is:
+  `crates/syntax-wire` and `crates/print-wire` read them.
 - **A variant is written by its name.** Requests and results are what grows, and what a
   reader has no name for it refuses by that name (`Malformed::Unknown`). It never skips.
 - **Any bytes are answered**, and a message is read only where the document's grammar
@@ -32,13 +32,18 @@ parameters, and the files the project declares, with their contents.
   be made again from any call's input, with no host.
 - **Containment.** `run` opens no file. A request for an input that is not declared, by
   its name to the letter, ends the run, naming it. A generator never sees a path.
-- **No symbol is assumed.** A file whose conditions ask about a symbol that `Declared` gives
-  no value ends the run, naming both. Read as undefined, it would give a tree that the
-  project's compiler does not see, and what is generated from it can still compile.
+- **A file is only decoded for its syntax tree.** A declared file is bytes. Whether it is F# matters
+  when a generator asks for its tree and not before, and a request for its bytes gives them as they are.
+- **No symbol is assumed.** If a generator asks for the syntax tree of a file whose conditions ask
+  about a symbol that `Declared` gives no value, that ends the run, naming both. Read as undefined,
+  it would give a tree that the project's compiler does not see, and what is generated from it can
+  still compile.
 - **Bounds.** A generator that asks only for what it has been given is refused at once,
   and one that is not finished after `MAX_ROUNDS` calls is refused then, whatever the
-  last of them asks for. So is a file longer than `MAX_SOURCE_BYTES`, unparsed. One call
-  is bounded if the generator is a `Module`; a native function that loops is not stopped.
+  last of them asks for. A request for a file longer than `MAX_INPUT_BYTES` is refused too, whether
+  it is for the file's tree or its bytes. The only bound on all of a run's answers together is a
+  `Module`'s memory. One call is bounded if the generator is a `Module`; a native function that
+  loops is not stopped.
 - **The edge.** What is given is a tree that `borzoi-print`'s constructors took. One they
   refuse is refused, naming the node.
 
@@ -144,8 +149,10 @@ crates keep its name, which no project sees.
 ## Changing the format
 
 A new kind of request needs a line in the grammar, a variant in `src/lib.rs`, its two
-places in `src/wire.rs`, an answer in `src/host.rs`, a place in the tests'
-`request_of`, and `SCHEMA` set to what the failing test names.
+places in `src/wire.rs`, an answer in `src/host.rs`, a method in `author/`, a place in the tests'
+`request_of`, one in `fixture/`'s `Plan` and in `expected` of `run.rs`, which says what the answer
+must be, and `SCHEMA` set to what the failing test names. Every generator has to be built again for
+a host of another schema, even if nothing in it changes.
 
 ## Updating Rust
 

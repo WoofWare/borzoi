@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_generate::{Contents, Manifest, Source, Why, generate};
-use borzoi_generator::{Language, Refusal, Request, Value};
+use borzoi_generator::{Language, MAX_INPUT_BYTES, Refusal, Request, Value};
 use borzoi_generator_fixture::{Plan, file_of};
 use borzoi_print::print_impl_file;
 use proptest::prelude::*;
@@ -21,22 +21,38 @@ use super::module::bytes_of;
 pub static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| bytes_of("borzoi-generator-fixture"));
 
 pub const FILES: [&str; 4] = ["A.fs", "B.fs", "sub-C.fs", "D.fs"];
-pub const SOURCES: [(&str, &str); 4] = [
-    ("one.fs", "module A\nlet x = 1\n"),
-    ("../two.fsi", "module B\nval x : int\n"),
+pub const SOURCES: [(&str, &[u8]); 8] = [
+    ("one.fs", b"module A\nlet x = 1\n"),
+    ("../two.fsi", b"module B\nval x : int\n"),
     // A file that starts with a byte-order mark, and has the ends of lines of Windows.
-    ("three.fs", "\u{feff}module C\r\nlet y = 2\r\n"),
+    ("three.fs", b"\xef\xbb\xbfmodule C\r\nlet y = 2\r\n"),
     (
         "if.fs",
-        "module D\n#if FLAG\nlet z = 1\n#else\nlet z = \"é\"\n#endif\n",
+        b"module D\n#if FLAG\nlet z = 1\n#else\nlet z = \"\xc3\xa9\"\n#endif\n",
     ),
+    // A file that has no tree, since it is not UTF-8, though its name is F#'s.
+    ("latin.fs", b"module E\nlet x = \"\xe9\"\n"),
+    // Files that are not F#, one of them not UTF-8.
+    ("api.json", b"{ \"a\": 1 }\n"),
+    ("../raw.bin", b"\xef\xbb\xbf\r\n\0\xff\r"),
+    ("empty", b""),
 ];
+
+/// Which of an input's two forms a generator asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Only declared, and never asked for.
+    Neither,
+    Tree,
+    Bytes,
+    Both,
+}
 
 /// A project. Its output `FILES[i]` is made from the sources and the other outputs that
 /// `made_from[i]` names, each of which its generator asks for by a name of its own.
 #[derive(Debug, Clone)]
 pub struct Project {
-    pub made_from: Vec<BTreeSet<String>>,
+    pub made_from: Vec<BTreeMap<String, Form>>,
     /// How many the generator asks for at a time.
     rounds: usize,
     flag: bool,
@@ -48,10 +64,30 @@ fn name_of(path: &str) -> String {
 }
 
 impl Project {
+    /// The path of each input that the generator of `FILES[i]` asks for, and whether it is for
+    /// the file's tree or its bytes.
+    fn asks(&self, i: usize) -> Vec<(&str, bool)> {
+        let forms = self.made_from[i].iter().flat_map(|(path, form)| {
+            let forms: &[bool] = match form {
+                Form::Neither => &[],
+                Form::Tree => &[true],
+                Form::Bytes => &[false],
+                Form::Both => &[true, false],
+            };
+            forms.iter().map(move |is_tree| (path.as_str(), *is_tree))
+        });
+        forms.collect()
+    }
+
     fn plan(&self, i: usize) -> Plan {
-        let asks = self.made_from[i].iter().map(|path| Request::SyntaxTree {
-            input: name_of(path),
-            language: Language::V9_0,
+        let asks = self.asks(i).into_iter().map(|(path, is_tree)| {
+            let input = name_of(path);
+            let language = Language::V9_0;
+            if is_tree {
+                Request::SyntaxTree { input, language }
+            } else {
+                Request::FileBytes { input }
+            }
         });
         Plan {
             asks: asks.collect(),
@@ -75,23 +111,24 @@ impl Project {
                 "[[output]]\nfile = {:?}\ngenerator = \"g.wasm\"\nparameters = {}\n[output.inputs]\n",
                 FILES[i], parameters
             );
-            for path in &self.made_from[i] {
+            for path in self.made_from[i].keys() {
                 out += &format!("{:?} = {path:?}\n", name_of(path));
             }
         }
         out
     }
 
-    /// The text of the file that an output is made from as `path`.
-    fn text(&self, path: &str) -> String {
+    /// The contents of the file that an output is made from as `path`.
+    fn contents(&self, path: &str) -> Vec<u8> {
         match path.strip_prefix("Gen/") {
-            Some(file) => self.expected(FILES.iter().position(|f| *f == file).unwrap()),
-            None => SOURCES
-                .iter()
-                .find(|(p, _)| *p == path)
-                .unwrap()
-                .1
-                .to_owned(),
+            Some(file) => {
+                let i = FILES.iter().position(|f| *f == file).unwrap();
+                self.expected(i).into_bytes()
+            }
+            None => {
+                let source = SOURCES.iter().find(|(p, _)| *p == path);
+                source.unwrap().1.to_vec()
+            }
         }
     }
 
@@ -99,7 +136,11 @@ impl Project {
     pub fn expected(&self, i: usize) -> String {
         let mut symbols = HashSet::from(["COMPILED".to_owned()]);
         symbols.extend(self.flag.then(|| "FLAG".to_owned()));
-        let answers = self.made_from[i].iter().map(|path| {
+        let answers = self.asks(i).into_iter().map(|(path, is_tree)| {
+            let contents = self.contents(path);
+            if !is_tree {
+                return contents;
+            }
             let options = ParseOptions {
                 file_kind: match path.ends_with(".fsi") {
                     true => FileKind::Sig,
@@ -108,7 +149,7 @@ impl Project {
                 symbols: &symbols,
                 lang: LanguageVersion::V9_0,
             };
-            let parse = parse_with_options(&self.text(path), options);
+            let parse = parse_with_options(std::str::from_utf8(&contents).unwrap(), options);
             borzoi_syntax_wire::write(&parse).unwrap()
         });
         let answers: Vec<Vec<u8>> = answers.collect();
@@ -124,8 +165,19 @@ pub fn project() -> impl Strategy<Value = Project> {
         let sources = SOURCES.iter().map(|(path, _)| (*path).to_owned());
         let all: Vec<String> = outputs.chain(sources).collect();
         let count = all.len();
-        prop::sample::subsequence(all, 0..=count)
-            .prop_map(|made_from| made_from.into_iter().collect())
+        prop::sample::subsequence(all, 0..=count).prop_flat_map(|paths| {
+            let forms = paths.into_iter().map(|path| {
+                let is_fsharp = path.ends_with(".fs") || path.ends_with(".fsi");
+                let forms = if is_fsharp && path != "latin.fs" {
+                    vec![Form::Neither, Form::Tree, Form::Bytes, Form::Both]
+                } else {
+                    vec![Form::Neither, Form::Bytes]
+                };
+                (Just(path), prop::sample::select(forms))
+            });
+            let forms = forms.collect::<Vec<_>>();
+            forms.prop_map(|forms| forms.into_iter().collect())
+        })
     };
     let made_from =
         (1..=FILES.len()).prop_flat_map(move |count| (0..count).map(made_from).collect::<Vec<_>>());
@@ -149,7 +201,7 @@ fn read_from<'a>(
 fn files() -> BTreeMap<&'static str, Vec<u8>> {
     let sources = SOURCES
         .iter()
-        .map(|(path, text)| (*path, text.as_bytes().to_vec()));
+        .map(|(path, contents)| (*path, contents.to_vec()));
     sources.chain([("g.wasm", FIXTURE.clone())]).collect()
 }
 
@@ -170,7 +222,8 @@ proptest! {
             read.push(path.to_string());
             from_files(path)
         });
-        let named = project.made_from.iter().flatten().filter(|path| !path.starts_with("Gen/"));
+        let named = project.made_from.iter().flat_map(BTreeMap::keys);
+        let named = named.filter(|path| !path.starts_with("Gen/"));
         let named: BTreeSet<String> = named.cloned().chain(["g.wasm".to_owned()]).collect();
         prop_assert_eq!(read.len(), named.len());
         prop_assert_eq!(read.into_iter().collect::<BTreeSet<_>>(), named);
@@ -225,19 +278,29 @@ pub fn toml_of(value: &Value) -> String {
     }
 }
 
-/// An output whose generator asks for each of `inputs`, by the names before their paths.
+/// The generator that makes `asks`, one at a time.
+pub fn asking(asks: Vec<Request>) -> Plan {
+    Plan {
+        asks,
+        rounds: vec![1],
+        again: false,
+        nested: 0,
+        rest: Value::Boolean(false),
+    }
+}
+
+/// An output whose generator asks for the tree of each of `inputs`, by the names before their
+/// paths.
 pub fn output(file: &str, inputs: &[(&str, &str)]) -> String {
     let asks = inputs.iter().map(|(name, _)| Request::SyntaxTree {
         input: (*name).to_owned(),
         language: Language::V9_0,
     });
-    let plan = Plan {
-        asks: asks.collect(),
-        rounds: vec![1],
-        again: false,
-        nested: 0,
-        rest: Value::Boolean(false),
-    };
+    output_of(file, inputs, &asking(asks.collect()))
+}
+
+/// An output of the generator `plan`.
+pub fn output_of(file: &str, inputs: &[(&str, &str)], plan: &Plan) -> String {
     let parameters = toml_of(&Value::Table(plan.parameters()));
     let inputs = inputs
         .iter()
@@ -296,15 +359,33 @@ fn a_failure_says_what_and_where() {
     let why = one(
         &output("A.fs", &[("a", "x.json")]),
         &[("x.json", b"{}")],
-        "x.json",
+        "the syntax tree of \"a\", which is not an F# file (it is x.json)",
     );
-    assert!(matches!(why, Why::NotFSharp(..)), "{why:?}");
+    let refusal = Refusal::NotFSharp("a".to_owned());
+    let about = Some("x.json".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
     let why = one(
         &output("A.fs", &[("a", "x.fs")]),
         &[("x.fs", b"\xff")],
-        "x.fs, which is not UTF-8",
+        "the syntax tree of \"a\", which is not UTF-8 (it is x.fs)",
     );
-    assert!(matches!(why, Why::NotUtf8(..)), "{why:?}");
+    let refusal = Refusal::NotUtf8("a".to_owned());
+    let about = Some("x.fs".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
+    let long = vec![b' '; MAX_INPUT_BYTES + 1];
+    let input = "a".to_owned();
+    let why = one(
+        &output_of(
+            "A.fs",
+            &[("a", "x.json")],
+            &asking(vec![Request::FileBytes { input }]),
+        ),
+        &[("x.json", &long)],
+        "(it is x.json)",
+    );
+    let refusal = Refusal::TooLong("a".to_owned());
+    let about = Some("x.json".to_owned());
+    assert_eq!(why, Why::Refused { refusal, about });
     let why = one(
         "[[output]]\nfile = \"A.fs\"\ngenerator = \"g.wasm\"\n",
         &[("g.wasm", b"no")],
@@ -335,7 +416,7 @@ fn each_failure_is_told_once() {
         .iter()
         .map(|(said, _)| said.split(' ').next().unwrap())
         .collect();
-    assert_eq!(files, ["A.fs", "C.fs", "E.fs", "F.fs"], "{said:?}");
+    assert_eq!(files, ["A.fs", "E.fs", "F.fs"], "{said:?}");
 }
 
 /// Every file that cannot be read is told, with the reader's error.

@@ -13,7 +13,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <PackageId>WoofWare.Doggerel</PackageId>
     <Authors>Patrick Stevens</Authors>
-    <Description>Generates F# source files from other F# files in your project, using generators written as WebAssembly modules. Runs as part of the build, or on request.</Description>
+    <Description>Generates F# source files from other files in your project, using generators written as WebAssembly modules. Runs as part of the build, or on request.</Description>
     <PackageTags>fsharp;source-generation;codegen</PackageTags>
     <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

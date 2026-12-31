@@ -18,8 +18,10 @@ use crate::{Input, Language, Output, ReadError, Request, Stopped, Table};
 /// needs several files can request them all in one call.
 pub const MAX_ROUNDS: usize = 1024;
 
-/// Maximum size in bytes of an individual source file requested by a generator.
-pub const MAX_SOURCE_BYTES: usize = 64 << 20;
+/// Maximum size in bytes of an input file, whether a generator asks for its
+/// syntax tree or its bytes. This leaves room for the answer in the memory of a
+/// WebAssembly generator, which has [`MAX_MEMORY`](crate::MAX_MEMORY).
+pub const MAX_INPUT_BYTES: usize = 64 << 20;
 
 /// The conditional compilation symbol F# defines when compiling a source file.
 pub const COMPILED: &str = "COMPILED";
@@ -29,7 +31,7 @@ pub const COMPILED: &str = "COMPILED";
 pub struct Declared {
     /// Maps each input name to its file contents. The host looks up names
     /// exactly as the generator supplies them and never sends it the file paths.
-    pub files: BTreeMap<String, SourceFile>,
+    pub files: BTreeMap<String, InputFile>,
     /// Set each symbol to `true` if defined or `false` if undefined.
     /// For example, if an input tests `#if DEBUG`, omitting `DEBUG` causes
     /// [`Refusal::Unassigned`]. Setting it to `false` selects the branch for
@@ -37,13 +39,16 @@ pub struct Declared {
     pub symbols: BTreeMap<String, bool>,
 }
 
-/// An F# file.
+/// A file that a generator can request. It doesn't have to be F#, or even text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceFile {
-    /// The complete source text.
-    pub text: String,
-    /// Whether to parse the text as an implementation or a signature.
-    pub kind: FileKind,
+pub struct InputFile {
+    /// The complete contents of the file. The host only decodes them if the
+    /// generator requests the file's syntax tree.
+    pub contents: Vec<u8>,
+    /// If this is an F# file, whether it is an implementation or a signature.
+    /// If this is `None`, the file has no syntax tree, and a request for it
+    /// causes [`Refusal::NotFSharp`].
+    pub kind: Option<FileKind>,
 }
 
 /// The reason [`run`] couldn't produce a file.
@@ -57,8 +62,12 @@ pub enum Refusal {
     Malformed(ReadError),
     /// The generator requested an input with no matching name in [`Declared::files`].
     Undeclared(String),
-    /// The named input exceeds [`MAX_SOURCE_BYTES`].
+    /// The named input exceeds [`MAX_INPUT_BYTES`].
     TooLong(String),
+    /// The generator requested the syntax tree of the named input, which isn't an F# file.
+    NotFSharp(String),
+    /// The generator requested the syntax tree of the named input, which isn't UTF-8.
+    NotUtf8(String),
     /// A conditional directive tested one or more symbols missing from
     /// [`Declared::symbols`].
     Unassigned {
@@ -109,9 +118,17 @@ impl fmt::Display for Refusal {
             Refusal::TooLong(input) => {
                 write!(
                     f,
-                    "the input {input:?} is longer than {MAX_SOURCE_BYTES} bytes"
+                    "the input {input:?} is longer than {MAX_INPUT_BYTES} bytes"
                 )
             }
+            Refusal::NotFSharp(input) => write!(
+                f,
+                "the generator requested the syntax tree of {input:?}, which is not an F# file"
+            ),
+            Refusal::NotUtf8(input) => write!(
+                f,
+                "the generator requested the syntax tree of {input:?}, which is not UTF-8"
+            ),
             Refusal::Unassigned { input, symbols } => write!(
                 f,
                 "the input {input:?} asks whether {} defined, and the project does not say",
@@ -209,25 +226,35 @@ pub fn run(
 }
 
 impl Declared {
+    fn file(&self, input: &str) -> Result<&InputFile, Refusal> {
+        match self.files.get(input) {
+            None => Err(Refusal::Undeclared(input.to_owned())),
+            Some(file) if file.contents.len() > MAX_INPUT_BYTES => {
+                Err(Refusal::TooLong(input.to_owned()))
+            }
+            Some(file) => Ok(file),
+        }
+    }
+
     fn answer(&self, request: &Request) -> Result<Vec<u8>, Refusal> {
         match request {
+            Request::FileBytes { input } => Ok(self.file(input)?.contents.clone()),
             Request::SyntaxTree { input, language } => {
-                let file = self.files.get(input);
-                let file = file.ok_or_else(|| Refusal::Undeclared(input.clone()))?;
                 // The parser uses 32-bit counts for bytes and tree elements.
-                // The size limit leaves room for about 64 elements per byte.
-                if file.text.len() > MAX_SOURCE_BYTES {
-                    return Err(Refusal::TooLong(input.clone()));
-                }
+                // The limit on a file's size leaves room for about 64 elements per byte.
+                let file = self.file(input)?;
+                let kind = file.kind.ok_or_else(|| Refusal::NotFSharp(input.clone()))?;
+                let text = std::str::from_utf8(&file.contents)
+                    .map_err(|_| Refusal::NotUtf8(input.clone()))?;
                 let defined = self.symbols.iter().filter(|(_, defined)| **defined);
                 let mut defined: HashSet<String> = defined.map(|(name, _)| name.clone()).collect();
                 defined.insert(COMPILED.to_owned());
                 let options = ParseOptions {
-                    file_kind: file.kind,
+                    file_kind: kind,
                     symbols: &defined,
                     lang: parser_version(*language),
                 };
-                let parse = parse_with_options(&file.text, options);
+                let parse = parse_with_options(text, options);
                 // Only symbols the preprocessor actually tested can affect
                 // this tree. Check them before returning any syntax errors,
                 // since a missing definition could change which branch we parsed.
