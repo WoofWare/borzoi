@@ -1,8 +1,8 @@
-# Decline a project's module where a library's is in scope too (#2476)
+# Decline a project's value where a library may have the path (#2476)
 
-**The commit:** `3b54084` on `claude/library-module-opened-later-2476`, on top of `main` at ba7d25d.
+**The commit:** `150c753` on `claude/library-module-opened-later-2476`, on top of `main` at 26fa99d.
 
-**All 8 wrong answers in FsCheck's tests go, and not one right answer goes with them**, on the 23 projects, FsToolkit.ErrorHandling, and the tests of FSharp.Data and FsCheck. This is the rule without the order, as you suggested after Codex's round 1.
+**The 8 wrong answers in FsCheck's tests go, and 45 right ones go with them** in 25 of the 26 projects. In the 26th, B2R2's BinGraph, another 90 go because our reader fails on one of its references. Without that failure, the rule costs nothing there.
 
 ## What was wrong, and what we do now
 
@@ -12,49 +12,59 @@ open L                      // a library's, with `module Gen = let constant (x: 
 let a = Gen.constant 1      // F#: the library's, opened last. We said the project's.
 ```
 
-- **F#'s rule:** it tries the modules of a name in the order that they came into scope, newest first, and takes the first that has the next name.
-- **We looked in the project first, whatever the order.** Now we give no answer if a library's module of that name is in reach and may have the next name.
-- **In reach** means by any `open` in scope, before or after, by the enclosing namespace, or in an `[<AutoOpen>]` module of one of those. We look at the name as written, so an alias of the project's module is covered too.
-- **Two are left out,** since F# has them in scope before anything of the project's: a library's module at the root, and FSharp.Core's own, unless the file opens them.
-- **A path that starts with `global.` keeps its answer.**
+- **One question, asked in one place.** Both ways to a project's value now end in one function, `record_project_value`, which asks first: could a library have this path?
+- **It's yes if some library has a module or a namespace of that name, and has the next name for anything at all.** Any depth and any accessibility count. We don't look at scope or order: that code is gone.
+- **It's exact about names.** #1996's question looks for pieces of names, so it finds `cons` in `const`. This one wants a whole entry of the library's signature data.
+- **A library that we couldn't read could have everything.** An auto-open that can't be resolved doesn't count as that, since it hides no names.
+- **`global.H.Leaf` keeps its answer only for a module of an earlier file.** One of the same file isn't there in F#, unless the file is `rec`.
 
 **Only answers are taken away.** We never give the library's.
+
+## Your findings, and the fresh subagent's
+
+| | in the tests |
+|---|---|
+| your 1, a path found in an earlier file | `a_path_written_in_full_agrees_with_fcs` |
+| your 2, 3 and 4: friends, a union's case, `namespace global` blocks | new kinds of cells in the grid |
+| your 5, the reason for a decline | looked up over the whole path, then its first name |
+
+**The subagent found three more ways to a library's module, and one to a library's namespace.** F# agrees with all of them, and they're in `other_ways_to_a_librarys_module_agree_with_fcs`, with seven variants:
+
+- **An abbreviation of a library's module** (`module Shared = Lib.Real`), and one of a name that both have. The question is now asked of what the abbreviation stands for too, unless that is written with `global.` and is an earlier file's module. #1996's question had the same gap for union cases, and it's closed there as well.
+- **`global.` and a module of the same file.**
+- **A library's namespace:** with `open Lib`, `Inner.T.x` can be a type `T` in the namespace `Lib.Inner`.
+
+I ran the subagent once. It hasn't seen the version with these fixes.
 
 ## The cost
 
 | | right | wrong | no answer |
 |---|---|---|---|
-| the 23 projects | 254,963 → 254,963 | 42 → 42 | 266,852 → 266,852 |
-| FsToolkit.ErrorHandling | 9,641 → 9,641 | 93 → 93 | 11,030 → 11,030 |
+| 22 projects | 248,405 → 248,374 | 38 → 38 | 263,906 → 263,937 |
+| BinGraph | 6,558 → 6,468 | 4 → 4 | 2,946 → 3,036 |
+| FsToolkit.ErrorHandling | 9,641 → 9,627 | 93 → 93 | 11,030 → 11,044 |
 | FSharp.Data.Core.Tests | 18,955 → 18,955 | 109 → 109 | 4,453 → 4,453 |
 | FsCheck.Test | 5,435 → 5,435 | 13 → 5 | 3,873 → 3,881 |
 
-By name only, with the study's harness on `main` at 8b51c73, with and without the fix. The 5 left in FsCheck's tests are #999.
+By name only, with the study's harness on `main` at ba7d25d, with and without the change.
+
+- **The 45:** 21 in FSharpPlus, 14 in FsToolkit, 7 in Prime, 2 in DiffSharp and 1 in Hedgehog. They're names like `Seq.split` or `Result.zip`, which the project defines and a library's module of that name has too, or mentions.
+- **The 90 in BinGraph:** `B2R2.Core.dll`'s signature stops our reader with "osgn tycons slot 59 was never linked by u_osgn_decl". Every dotted value of the project then has no answer. The same happens in any project with a reference that isn't built yet.
 
 ## The grids
 
-**`project_and_library_module_grid`** is new: 1,870 paths against F#.
+- **`project_and_library_module_grid`** is new: 2,308 paths against F#. None is wrong, but for 15 that are #2473: there we take the library's, as `main` does.
+- **8 lines pinned as wrong under #1355 go:** 6 in `dotted_head_order_grid` and 2 in `global_root_grid`. None is left under #1355 in either, so I took its excuse out of the second. So do 2 lines under #1778, and the 3 that `opened_module_head_grid` called `alias-then-open`, whose excuse is out as well.
+- **Right answers that go in the grids:** 72 lines in `dotted_head_order_grid`, 13 in `opened_module_head_grid`, 23 in `global_root_grid` and 19 in `union_rqa_attribute_grid`. In all of them the library has a module or a namespace of the very name.
+- **Signature tests:** where the project and the library both have the module `ProbeNs.Shared`, eight tests in `resolve_signature_exports` and `resolve_signatures` now want no answer. Those that aren't compared with F# also check that we find the project's without the library.
+- **Two floors are lower,** both because of those cells alone: 60 to 44 in the accessibility matrix, and 45 to 36 in the signature matrix. The second also has a new floor of 24 for its 26 answers without a library, which haven't changed.
+- **`resolve_fsharp_core`:** a project's `List.rev` in front of FSharp.Core's gets no answer now.
+- **`unread_reference_table`:** its 12 lines about a module in a dotted path now all say that both sides give no answer. Before, 6 of them lost an answer without the library.
 
-| in the grid | wrong | right answers lost against `main` |
-|---|---|---|
-| `main` | 72 | |
-| the version that Codex reviewed, with the order | 12, all with an alias above the `open` | 44 |
-| **this one** | **0** | 120 |
+## It doesn't cover
 
-- **It crosses** where the project declares its module (11 places), where the library does (5), what the library's has of the next name (4 kinds), whose `open` is last, which of the two has the next name, and whether the path goes on.
-- **New in it:** an alias above and below the `open`s, an earlier block of the same namespace, and `global.`.
-- **What Codex asked of #2475's grid is in this one too:** it starts with `unmodelled_project_binder_failures`, which finds nothing, and it asks for `Leaf` and for the module at their own names.
-- **Some cells are wrong the other way round, and stay:** the project's module is in an `[<AutoOpen>]` module of its own, and we take the library's. That's #2473, `main` does the same, and each line says so.
-
-**`dotted_head_order_grid`** had this shape already, pinned as wrong under #1355 and #1778. 8 of those lines now have no answer, and 12 lines lose a right one.
-
-**`opened_module_head_grid`**, #1996's grid: the 3 lines that it pinned as wrong under `alias-then-open` now have no answer, and 5 lines lose a right one. I took the excuse for those 3 out of the test.
-
-**Three tests in `resolve_signature_exports` move.** The project and a library both have `ProbeNs.Shared`, and the file is inside `ProbeNs`. F# takes the project's there, and we now give no answer. The tests pin that, and check too that we still find the project's module without the library. If you'd rather keep these, "a library's half of the very namespace that holds the project's module doesn't count" would do it. I left it out, since it's about the order again.
-
-**`unread_reference_table`** moves by 6 lines, all to no answer. In 2 of them the file's own module stands below the `open`, so `main` was right.
-
-**It doesn't cover** a path in a pattern or a type, or types of the project against a library's module (#1778).
+- a path in a pattern;
+- a project's union case or static member against a library's namespace: that's still #1996's question, which asks about modules only.
 
 ## Checks
 
@@ -62,12 +72,17 @@ By name only, with the study's harness on `main` at 8b51c73, with and without th
 |---|---|
 | formatting | passes |
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
-| all tests of `borzoi-sema` | 2,311 pass. 5 failed, all explained above, and those pass now |
-| the 5 sema sweeps that have a manifest | all pass, and no manifest moves |
-| `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of its manifest moves |
-| the pinned metric names of `borzoi-corpus-diff` | passes, with 14 new names for the new cause |
-| undoing 8 parts, one at a time | a test fails each time |
+| all tests of `borzoi-sema` | 2,322 pass, none fails |
+| the 5 sema sweeps that have a manifest | all pass. One line of `infer_corpus_dump` moves |
+| `project-corpus-gate.sh resolution` | passes: no wrong answers. One line of its manifest moves |
+| undoing 13 parts, one at a time | a test fails each time |
 
-The full tests, the sweeps, the gate and the undo checks ran on `main` at d722e38. After them I changed only those five tests and an unused name in the code, and rebased. Then I ran again, all passing: the whole Clippy, formatting, the 377 unit tests of `borzoi-sema`, and 150 of its other tests, with all the grids and signature tests that moved.
+**The two lines that move:** in WoofWare.Incremental, the project's own `Map.merge` gets no answer now, since FSharp.Core has a `Map` and that name too. In F#'s `Caches.fs`, the type inference gives up at one place for another reason than before. I compared all 15 MB of its output, and that reason is the only difference.
 
-**Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, a subagent and codex.
+The full tests and the undo checks ran on `main` at 9c524b0. I then recorded the two lines and rebased. After that I ran again, all passing: the whole Clippy, formatting, every group of tests that this change moves, the five sweeps and the gate's step.
+
+**Not run:** the other sweeps, the rest of the gate, the tests of `borzoi`, and codex.
+
+## Follow-up
+
+- **Our signature reader fails on `B2R2.Core.dll`** (0 of its declarations read), with the message above.
