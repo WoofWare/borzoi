@@ -1,3 +1,47 @@
+# 2502-cost, round 2: lever 1 (decline only where the use can reach the name)
+
+Still no branch for `2502`; this is a measuring build. The rule:
+- A use declines only if a library with any `InternalsVisibleTo` (whoever it names) declares the name where only its friends see it, **and the use can reach that declaration from where it is**.
+- A name with no qualifier is reachable through an `open` of a module or namespace that brings it in (matched by the end of its path, since an `open` may be relative), through an enclosing namespace or module, or through an assembly-level `[<AutoOpen>]`. A module that is `[<AutoOpen>]` passes this up to whatever holds it.
+- A dotted use is reachable through its written qualifier: the declaration's path must end with it. A member or field is reachable through any value.
+- The reader now keeps, for each friend-only name, the path a qualifier must end with and the paths that bring it in.
+- Every `open` in a file counts for every use in it, wherever it is, which only reaches more. The project's name isn't read.
+
+The `resolve_real_project_diff` figures below use the fixed harness (`claude/files-by-full-path`). The baseline is the oracle restart plus that fix, without the rule.
+
+## The cost
+
+**The six corpus projects:**
+
+| Project | Graded records | Lost with lever 1 | (The verdict's rule, for comparison) |
+|---|---|---|---|
+| WoofWare.Expect | 4,501 | **15 (0.33%)** | 510 (11.3%) |
+| WoofWare.Incremental | 20,051 | **4 (0.02%)** | 321 (1.6%) |
+| PawPrint.Domain, LiangHyphenation, WeakHashTable, TypeEquality | 23,292 | **0** | 0 |
+| **All six** | **47,844** | **19 (0.04%)** | 831 (1.7%) |
+
+- The manifest moves by 24 lines. The handler probes barely move.
+- There are 0 divergences, before and after.
+- **The names lost:**
+  - in Expect: `None` ×5, `TryWith`, `TryFinally`, `For`, `While`, `Exception`, `Error` ×2, `Default`, and the members `Length` and `Replace` (inference);
+  - in Incremental: `AlarmPrecision`, `aboutOneMillisecond`, `LevelBits`, `createThrowing'`.
+
+  These are uses whose namespace or module the project really does open, where a library with a grant (Fantomas.FCS, TimingWheel) declares an internal namesake.
+
+**The two friend projects**, matches in the project and in assemblies:
+
+| Project | Baseline | With lever 1 | Lost | Wrong answers |
+|---|---|---|---|---|
+| WoofWare.Expect.Test | 169 + 324 = 493 | 169 + 320 = 489 | 4 (0.8%) | 0 → 0 |
+| WoofWare.PawPrint.Test | 20,576 + 30,805 = 51,381 | 20,295 + 29,092 = 49,387 | 1,994 (3.9%) | **2 → 0** |
+
+- **PawPrint.Test's two wrong answers are #2502 in a real project.** `TestUnaryConstIlOp.fs` names `UnaryConstIlOp`. F# binds `WoofWare.PawPrint`'s internal module `WoofWare.PawPrint.UnaryConstIlOp`, because the library befriends the test project. We named `WoofWare.PawPrint.Domain`'s public type of that path. Lever 1 declines both.
+- A friend project pays more, because it really does open the namespaces of the library that befriends it. PawPrint.Test's 3.9% is that.
+
+So the six lose next to nothing, and Expect loses 0.33%, under your 1% line. I'm going on to finish `2502` on top of `claude/evaluated-assembly-name-2502`. It will leave namespace segments, indexers, constructors and builder methods out of its claim, and name them in the commit.
+
+---
+
 # 2502-cost: what the verdict's rule costs, measured
 
 There's no branch. I measured with my parked `2502` work, which implements the rule, with the project's name forced to unknown. So every library that has any `InternalsVisibleTo` counts, whoever it names, as the verdict asks.
