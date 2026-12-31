@@ -1,7 +1,7 @@
 # #2465, second half: library names in web and worker projects
 
-- **Branch:** `claude/item-definition-defaults-2465`, one commit, `cc1c2588e`, **on top of `claude/web-sdk-compile-remove-2465`** (`35edb277e`, as it stands in #2503). Its end-to-end test needs both, so please merge that one first.
-- **Status:** pushed, ready for Codex's fifth round. Both findings of the fourth are fixed. **One part is left for the user; see "Left for the user".**
+- **Branch:** `claude/item-definition-defaults-2465`, one commit, `86683e65a`, **on top of `claude/web-sdk-compile-remove-2465`** (`35edb277e`, as it stands in #2503). Its end-to-end test needs both, so please merge that one first.
+- **Status:** pushed, ready for Codex's sixth round. The fifth round's finding about speed is fixed.
 
 ## Done: a web project answers as a console project does
 
@@ -19,9 +19,7 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 
 **Not covered, and said so beside the rule:** a task output whose property name is worked out during the build (`<Output PropertyName="$(Name)" …/>`). It could write the property behind the list. Packages such as Nerdbank.GitVersioning write their properties that way, so doubting it would cost every project that uses one its references.
 
-**Left for the user:** I was also asked to say this in `crates/msbuild/AGENTS.md`, under what's out of domain. That file is part of the instructions that every Claude session and reviewer here follows, and I only have the ruling second-hand, so I didn't change it. There's no such sentence yet for the compiler's settings either. What I'd propose:
-
-> - **A property whose name is only worked out during the build**, such as `<Output PropertyName="$(Name)" …/>`. We take it not to be one of those that we look for (the compiler's settings, what reaches a reference), as packages such as Nerdbank.GitVersioning write their properties that way.
+**`AGENTS.md` is unchanged.** I was asked to say this there too. That file instructs every session and reviewer here, and I only had the ruling second-hand. The coordinator has since said that the comment is enough.
 
 **What the SDKs say themselves:** a new test, `the_sdks_take_no_other_global_property_from_references`, reads every props and targets file in all six. The default above is the only one that names global properties. The property behind it is written once, in a target, and only as `;OutputPath`. It starts with a separator, so it can't join onto the last name. The test compares names as MSBuild does now: in any case, and with an output's name decoded. The result is the same.
 
@@ -38,6 +36,7 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 **What we don't see:** globals from the command line, as everywhere; and an output whose name is worked out during the build (below).
 
 - **One function asks both records now**, `property_is_written_outside_the_sdk`, for the next rule to use. There was none.
+- **It's asked once in an evaluation**, however many defaults there are. `many_reference_defaults_read_the_records_once` counts.
 - **No SDK or workload in the devshell trips this:** none of the installed workload manifests names the property.
 - **My first version of that test missed the point.** Its manifest was taken for a user's file, so it passed even without the new record. An undo check showed it. The test now makes sure that the manifest is taken for one.
 
@@ -45,7 +44,7 @@ A second test does `dotnet new web`, `webapi` and `mvc` for F# with SDK 10.0.401
 
 - **`web_and_worker_project_refs_match_msbuild`:** App → Lib → Deep with the web and the worker SDK. Our references are a real build's, and we call them complete.
 - **Unit tests** for the rule: other names, joined names, escapes, computed values, the property set in the project, in a target, by a task's output or from outside.
-- **Undo checks:** nine, each caught: each part of the rule, each record, and the decoding of names.
+- **Undo checks:** ten, each caught: each part of the rule, each record, the decoding of names, and asking once.
 
 ## What the subagent found
 
@@ -72,9 +71,7 @@ I built App and Lib for real, and asked for hover and go-to-definition.
 
 ## Checks
 
-**On this commit:** `cargo fmt --check`, workspace clippy, the web-SDK, `Remove` and generic-item tests of `borzoi-msbuild`, and the tests of the hostile library. All passed.
-
-**Just before a last style fix in one test:** `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,688 unit tests, and in `borzoi` the end-to-end web tests and the real builds of web and worker projects. All passed.
+**On this commit:** `cargo fmt --check`, workspace clippy, `borzoi-msbuild`'s featureless clippy and strict docs, all its 1,689 unit tests, its web-SDK, `Remove` and generic-item tests, and in `borzoi` the end-to-end web tests and the real builds of web and worker projects. All passed.
 
 **On `667ca5882`, an earlier version of this change:** all of `borzoi`'s unit tests, and 36 integration tests: every comparison of references with a real build. Two unit tests failed because the disk was full, and passed when run again.
 
