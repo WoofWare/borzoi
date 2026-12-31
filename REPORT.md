@@ -1,113 +1,92 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `9dddaa8`, which merges
-cleanly with `main` at `7ffdad0`: `3bfc3b14737f6663910aaf8e2b55f6da307d8266`.
+Branch `claude/shared-compiled-names-2171`, one commit on `066dfe0`: `429c8f2e92274bc3e20d61df5eb18a7af9c6cadb`.
 
 ## What it claims
 
-Functions of a library's module that share a `[<CompiledName>]` each have their
-own F# name, type, documentation and source position. Active patterns too. Both
-programs in the issue now go to the library.
+- Functions of a library's module that share a `[<CompiledName>]` each have their
+  own F# name, type, documentation and source position. Active patterns too. Both
+  programs in the issue now go to the library.
+- **Nothing that `main` answers changes.** I dumped every member that `main`'s reader
+  and this one give for 191 DLLs of real packages. 39 methods differ, in 17 groups that
+  share a compiled name. `main` had no F# name for any of them, and none lost a fact.
 
-The compiler writes the F# name on each method that it renames, in a
-`[CompilationSourceName]` (`GenMethodForBinding` in `IlxGen.fs`). The reader
-matches the names in the F# signature to methods by it. It used to throw the
-attribute away and give up where the names of a group differed.
+## The rule
 
-Two rules keep that certain:
+As you wrote it. A group is matched as on `main`. Only where its functions have
+different F# names, which is where `main` gives up, does the reader look at the names
+that the methods record, all or nothing: every function is renamed, none is an
+extension member, and each name is recorded by exactly one method of the compiled name,
+of the right shape. Otherwise the group is as on `main`.
 
-- **Only a written attribute counts.** An extension member `Foo` of `String` and
-  ``let ``String.Foo`` `` both compile to a plain `String.Foo`, and nothing says
-  which is which.
-- **F# code can write the attribute by hand.** The compiler's own comes last, so
-  the last one is the name. If more methods claim a name than the signature has
-  functions of it, no method gets it.
+The recorded names come from the table of physical methods, which has hidden methods and
+ones that the reader leaves out. `main`'s projection of members isn't touched.
 
-Where a name's method is in doubt, the module records that it couldn't read the
-name, so nothing older answers it.
+**Can a hand-written attribute still swap two functions?** No, if fsc compiled the
+library. It writes its own attribute on each method that `[<CompiledName>]` renames, as
+the last one (`GenMethodForBinding`). So in a group where every function is renamed,
+each one's own method records its name. A forged copy makes two, and then the group is
+left alone. An unrenamed method could carry a forged one, so a group with an unrenamed
+function is left alone as well. F# in fact rejects a function whose compiled name is
+another function's own (FS0037), so only an extension member can be unrenamed there.
+
+## The findings
+
+1. **The hand-written attribute** and 2. **the hidden helper** and 3. **the second
+   overload**: each program is in the fixture. The first gets no answer, and the other two
+   get `main`'s, which is F#'s.
+4. **The unread probes** check the last identifier now, with its backticks, as every
+   dotted use does. Letting extension members through, which swaps the methods in the
+   first program, fails them.
+5. **`boundaries.tsv`** has the row.
 
 ## What it doesn't claim
 
-- Those doubtful names get no answer. No real package that I checked has one.
-- Renamed properties and literals: #2197, on its own branch.
+- **Groups with an extension member stay as wrong as on `main`.** `foo` renamed to
+  `String.Foo` beside `member s.Foo` has no F# name, and nothing marks it as missing, so
+  a bare `foo` can go to an older one. That is #1406. The test pins its two cases. Marking
+  the names as unread would close it, but every name under an `open` of such a module
+  would then lose its answer. None of the 99 packages has such a group.
+- A method of a *type* with a hand-written `[<CompilationSourceName>]` beside its
+  `[<CompiledName>]` still has the wrong name: `main` reads the first attribute, and the
+  compiler's is the last. My first version fixed that. It isn't about shared names, so
+  it's out. Worth an issue.
+- Renamed properties and literals: #2197.
 
 ## How I know
 
-`shared_compiled_names_diff` builds a library with the real compiler. Functions
-in it share a name and differ by parameters, by result alone, by grouping and by
-type parameters. It also has active patterns, private and signature-hidden
-functions, extension members, self-opened modules and attributes written by hand.
+- `shared_compiled_names_diff` builds a library with the real compiler, and compares every
+  public name's type with F#'s, the documentation and the position, and 92 uses.
+- 99 F# libraries: 23 shared compiled names, 55 F# names with F#'s type, none wrong, none
+  left untold, and 2 that can't be compared, since their types have a unit of measure.
+- A unit test goes through every group of two functions of three kinds, with every name
+  that a method could record, a hidden method or none, and the methods in different orders.
+  Each function that gets a name has its own method, and any other group is as it is without
+  the recorded names.
 
-- Every public name's type is F#'s. A mix-up of two methods shows, which a
-  comparison of names would miss.
-- Every name's source position and documentation key.
-- 83 uses, by `open` where an older name is in scope, and by dotted path.
+Undoing each part fails a test: the rule itself, the exclusion of extension members and
+unrenamed functions, the last attribute, and a name recorded twice. Looking at groups that
+`main` answers fails one too.
 
-In 99 F# libraries from NuGet, 23 compiled names are shared (Expecto, Logary,
-FsCheck, ExtCore, FSharpx.Collections and others): 55 F# names have F#'s type,
-none is wrong, and 2 can't be compared, since their types have a unit of measure.
-
-Undoing each of the five parts fails the tests.
-
-## What the subagent found
-
-It reviewed the first version and found regressions, all fixed and in the
-fixture:
-
-- Three shapes with an extension member gave a function another's method. I had
-  read a missing or doubled attribute as evidence.
-- A renamed method of a class with a second, hand-written attribute lost its
-  name, and an inherited method answered.
-- The fixture's hidden functions weren't in the DLL, because the compiler drops
-  one that nothing calls. They are kept now.
-- Nothing tested documentation or positions of shared names. That test is new.
-
-It also mutated three DLLs about 75,000 times without a panic, and compared 210
-real DLLs before and after: 39 methods changed, and all only gained facts. That
-was the first version. I didn't repeat either on the final one.
-
-## A manifest that moved
-
-One line of `doc_id_fsharp/DocIdsFs.txt`, `RankShared`, from a miss to a hit. A
-hidden helper of the same compiled name made its documentation key ambiguous, and
-the recorded name settles it. The match is right: `rank2` takes `int[,]`.
+No manifest moves. The line of `DocIdsFs.txt` that moved in the first version is back.
 
 ## Checks
 
-The commit was amended after these runs, to reword one comment. Only the format
-check was repeated.
-
-- `cargo fmt --check`: clean.
-- Clippy (workspace, and `assembly` and `sema` without features) and strict
-  rustdoc: clean.
-- `borzoi-assembly`: 595 library tests pass. Of the other 500, one failed, on the
-  manifest line above. I checked the line, regenerated it, and its group passes
-  (5).
-- `borzoi-sema`: all pass (374 library, 1,934 others, 4 doctests). The first run
-  was killed for lack of memory, because I ran too much at once; these figures are
-  from a run alone.
-- `borzoi`: 1,262 and 823 pass. `borzoi-corpus-diff` (105 and 47) and
-  `borzoi-oracle-harness` pass.
-- The whole-project gate's first step (`resolution`): passes on this commit, and
-  its manifest doesn't move.
-- **Left to CI:** the `sema` and `lsp` sweeps and the gate's other steps. None has
-  run on this branch.
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
+  features) and strict rustdoc: clean.
+- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
+- `borzoi-sema`: all pass (374 library, 1,933 others, 4 doctests).
+- The whole-project gate's first step (`resolution`): passes, and its manifest doesn't move.
+- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
 
 ## Not checked
 
-- The final version wasn't reviewed by a second subagent.
+- No subagent has reviewed this version. One reviewed the first.
 - `cst`, `msbuild`, `nuget` and `print` tests: nothing they use changed.
 
 ## For whoever merges
 
-**If `claude/library-active-patterns-108` lands first,** its test
-`the_reader_counts_what_each_pattern_takes` expects three rows for functions that
-share a compiled name to be unmatched. This change gives them their F# names, so
-those rows go. I'll rebase this branch and take them out when that happens.
-
-This branch, `claude/library-active-patterns-108` and
-`claude/renamed-members-2197` each add the same `library-members` request to
-`tools/fcs-dump/Program.fs` and its reader in `common/mod.rs`, word for word, so
-that each stands alone. #2197's branch has the same `type_writer.rs` too. #2171
-and #2197 both change `fsharp_pickle_merge.rs`'s `rebuild_module_member_list`
-and the same manifest, in different places.
+It conflicts with #2197 in one place of `fsharp_pickle_merge.rs`, and part 1 of #108 has a
+test that expects these functions to have no F# names. I'll rebase it on both when they
+land.
