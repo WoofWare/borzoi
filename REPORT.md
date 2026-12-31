@@ -102,13 +102,10 @@ coverage, each now fixed:
   `borzoi-cst`; strict rustdoc for `borzoi`; the `symbol_sets` tests and the
   undo checks above. On d21f3bf1, also strict rustdoc for `borzoi-cst`, and
   the `parses` and `project_deferral` unit tests.
-- Running: the whole of `cargo test -p borzoi`, `-p borzoi-cst` and
-  `-p borzoi-oracle-harness`, and the `lsp` sweeps. The first run was stopped
-  when the disk filled up, from two targets building at once. I cleared their
-  incremental caches and started it again. I'll add the results.
-  The scan is new code in `borzoi-cst` and changes nothing the parser does,
-  so I don't expect the `cst` sweeps' manifests to move. I haven't run them.
-- Left to CI: `tools/ci/project-corpus-gate.sh`.
+- Passed on c8fffe5d, the full gate: the whole of `cargo test -p borzoi`,
+  `-p borzoi-cst` and `-p borzoi-oracle-harness` (1,377 and 1,272 tests in the
+  two largest binaries), and the `lsp` sweeps. A first run was stopped when the
+  disk filled up, from two targets building at once; the second ran alone.
 
 ## Process
 
