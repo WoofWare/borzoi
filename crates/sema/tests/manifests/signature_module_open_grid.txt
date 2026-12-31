@@ -1,0 +1,1071 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all signature_module_open_grid::
+Some / AutoOpenModule / Case / Some in a pattern | the module's
+Some / AutoOpenModule / Case / declared before a dot | the program's
+Some / AutoOpenModule / Module / Some in a pattern | the module's
+Some / AutoOpenModule / Module / part of what was declared | the program's
+Some / AutoOpenModule / Value / Some in a pattern | the module's
+Some / Module / Case / Some in a pattern | the module's
+Some / Module / Case / declared before a dot | the program's
+Some / Module / Module / Some in a pattern | the module's
+Some / Module / Module / part of what was declared | the program's
+Some / Module / Value / Some in a pattern | the module's
+Some / ModuleInNamespace / Case / Some in a pattern | the module's
+Some / ModuleInNamespace / Case / declared before a dot | the program's
+Some / ModuleInNamespace / Module / Some in a pattern | the module's
+Some / ModuleInNamespace / Module / part of what was declared | the program's
+Some / ModuleInNamespace / Value / Some in a pattern | the module's
+Some / SameNamespace / Case / Some in a pattern | the module's
+Some / SameNamespace / Case / declared before a dot | the program's
+Some / SameNamespace / Module / Some in a pattern | the module's
+Some / SameNamespace / Module / part of what was declared | the program's
+Some / SameNamespace / Value / Some in a pattern | the module's
+abbreviation / AutoOpenModule / Case / declared before a dot | the module's
+abbreviation / AutoOpenModule / Case / declared | a library's
+abbreviation / AutoOpenModule / Module / declared before a dot | the module's
+abbreviation / AutoOpenModule / Module / declared | a library's
+abbreviation / AutoOpenModule / Module / part of what was declared | the program's
+abbreviation / AutoOpenModule / Value / declared before a dot | the module's
+abbreviation / AutoOpenModule / Value / declared | a library's
+abbreviation / Module / Case / declared before a dot | the module's
+abbreviation / Module / Case / declared | a library's
+abbreviation / Module / Module / declared before a dot | the module's
+abbreviation / Module / Module / declared | a library's
+abbreviation / Module / Module / part of what was declared | the program's
+abbreviation / Module / Value / declared before a dot | the module's
+abbreviation / Module / Value / declared | a library's
+abbreviation / ModuleInNamespace / Case / declared before a dot | the module's
+abbreviation / ModuleInNamespace / Case / declared | a library's
+abbreviation / ModuleInNamespace / Module / declared before a dot | the module's
+abbreviation / ModuleInNamespace / Module / declared | a library's
+abbreviation / ModuleInNamespace / Module / part of what was declared | the program's
+abbreviation / ModuleInNamespace / Value / declared before a dot | the module's
+abbreviation / ModuleInNamespace / Value / declared | a library's
+abbreviation / SameNamespace / Case / declared before a dot | the module's
+abbreviation / SameNamespace / Module / declared before a dot | the module's
+abbreviation / SameNamespace / Module / declared | a library's
+abbreviation / SameNamespace / Module / part of what was declared | the program's
+abbreviation of a union / AutoOpenModule / Case / declared before a dot | the program's
+abbreviation of a union / AutoOpenModule / Module / part of what was declared | the program's
+abbreviation of a union / Module / Case / declared before a dot | the program's
+abbreviation of a union / Module / Module / part of what was declared | the program's
+abbreviation of a union / ModuleInNamespace / Case / declared before a dot | the program's
+abbreviation of a union / ModuleInNamespace / Module / part of what was declared | the program's
+abbreviation of a union / SameNamespace / Case / declared before a dot | the program's
+abbreviation of a union / SameNamespace / Module / part of what was declared | the program's
+abbreviation that opens itself / AutoOpenModule / Case / Some in a pattern | a library's
+abbreviation that opens itself / AutoOpenModule / Case / Some | a library's
+abbreviation that opens itself / AutoOpenModule / Case / declared before a dot | the program's
+abbreviation that opens itself / AutoOpenModule / Case / declared in a pattern | the program's
+abbreviation that opens itself / AutoOpenModule / Case / declared | the program's
+abbreviation that opens itself / AutoOpenModule / Case / hidden in a pattern | the program's
+abbreviation that opens itself / AutoOpenModule / Case / hidden | the program's
+abbreviation that opens itself / AutoOpenModule / Case / id | a library's
+abbreviation that opens itself / AutoOpenModule / Case / the pipe | a library's
+abbreviation that opens itself / AutoOpenModule / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself / AutoOpenModule / Case / unmentioned | the shared file's
+abbreviation that opens itself / AutoOpenModule / Module / Some in a pattern | a library's
+abbreviation that opens itself / AutoOpenModule / Module / Some | a library's
+abbreviation that opens itself / AutoOpenModule / Module / id | a library's
+abbreviation that opens itself / AutoOpenModule / Module / part of what was declared | the program's
+abbreviation that opens itself / AutoOpenModule / Module / the pipe | a library's
+abbreviation that opens itself / AutoOpenModule / Module / unmentioned | the shared file's
+abbreviation that opens itself / AutoOpenModule / Value / Some in a pattern | a library's
+abbreviation that opens itself / AutoOpenModule / Value / Some | a library's
+abbreviation that opens itself / AutoOpenModule / Value / declared before a dot | the program's
+abbreviation that opens itself / AutoOpenModule / Value / declared | the program's
+abbreviation that opens itself / AutoOpenModule / Value / hidden | the program's
+abbreviation that opens itself / AutoOpenModule / Value / id | a library's
+abbreviation that opens itself / AutoOpenModule / Value / the pipe | a library's
+abbreviation that opens itself / AutoOpenModule / Value / unmentioned | the shared file's
+abbreviation that opens itself / Module / Case / Some in a pattern | a library's
+abbreviation that opens itself / Module / Case / Some | a library's
+abbreviation that opens itself / Module / Case / declared before a dot | the program's
+abbreviation that opens itself / Module / Case / declared in a pattern | the program's
+abbreviation that opens itself / Module / Case / declared | the program's
+abbreviation that opens itself / Module / Case / hidden in a pattern | the program's
+abbreviation that opens itself / Module / Case / hidden | the program's
+abbreviation that opens itself / Module / Case / id | a library's
+abbreviation that opens itself / Module / Case / the pipe | a library's
+abbreviation that opens itself / Module / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself / Module / Case / unmentioned | the shared file's
+abbreviation that opens itself / Module / Module / Some in a pattern | a library's
+abbreviation that opens itself / Module / Module / Some | a library's
+abbreviation that opens itself / Module / Module / id | a library's
+abbreviation that opens itself / Module / Module / part of what was declared | the program's
+abbreviation that opens itself / Module / Module / the pipe | a library's
+abbreviation that opens itself / Module / Module / unmentioned | the shared file's
+abbreviation that opens itself / Module / Value / Some in a pattern | a library's
+abbreviation that opens itself / Module / Value / Some | a library's
+abbreviation that opens itself / Module / Value / declared before a dot | the program's
+abbreviation that opens itself / Module / Value / declared | the program's
+abbreviation that opens itself / Module / Value / hidden | the program's
+abbreviation that opens itself / Module / Value / id | a library's
+abbreviation that opens itself / Module / Value / the pipe | a library's
+abbreviation that opens itself / Module / Value / unmentioned | the shared file's
+abbreviation that opens itself / ModuleInNamespace / Case / Some in a pattern | a library's
+abbreviation that opens itself / ModuleInNamespace / Case / Some | a library's
+abbreviation that opens itself / ModuleInNamespace / Case / declared before a dot | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / declared in a pattern | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / declared | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / hidden in a pattern | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / hidden | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / id | a library's
+abbreviation that opens itself / ModuleInNamespace / Case / the pipe | a library's
+abbreviation that opens itself / ModuleInNamespace / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself / ModuleInNamespace / Case / unmentioned | the shared file's
+abbreviation that opens itself / ModuleInNamespace / Module / Some in a pattern | a library's
+abbreviation that opens itself / ModuleInNamespace / Module / Some | a library's
+abbreviation that opens itself / ModuleInNamespace / Module / id | a library's
+abbreviation that opens itself / ModuleInNamespace / Module / part of what was declared | the program's
+abbreviation that opens itself / ModuleInNamespace / Module / the pipe | a library's
+abbreviation that opens itself / ModuleInNamespace / Module / unmentioned | the shared file's
+abbreviation that opens itself / ModuleInNamespace / Value / Some in a pattern | a library's
+abbreviation that opens itself / ModuleInNamespace / Value / Some | a library's
+abbreviation that opens itself / ModuleInNamespace / Value / declared before a dot | the program's
+abbreviation that opens itself / ModuleInNamespace / Value / declared | the program's
+abbreviation that opens itself / ModuleInNamespace / Value / hidden | the program's
+abbreviation that opens itself / ModuleInNamespace / Value / id | a library's
+abbreviation that opens itself / ModuleInNamespace / Value / the pipe | a library's
+abbreviation that opens itself / ModuleInNamespace / Value / unmentioned | the shared file's
+abbreviation that opens itself / SameNamespace / Case / Some in a pattern | a library's
+abbreviation that opens itself / SameNamespace / Case / Some | a library's
+abbreviation that opens itself / SameNamespace / Case / declared before a dot | the program's
+abbreviation that opens itself / SameNamespace / Case / id | a library's
+abbreviation that opens itself / SameNamespace / Case / the pipe | a library's
+abbreviation that opens itself / SameNamespace / Module / Some in a pattern | a library's
+abbreviation that opens itself / SameNamespace / Module / Some | a library's
+abbreviation that opens itself / SameNamespace / Module / id | a library's
+abbreviation that opens itself / SameNamespace / Module / part of what was declared | the program's
+abbreviation that opens itself / SameNamespace / Module / the pipe | a library's
+abbreviation that opens itself / SameNamespace / Module / unmentioned | the shared file's
+abbreviation that opens itself / SameNamespace / Value / Some in a pattern | a library's
+abbreviation that opens itself / SameNamespace / Value / Some | a library's
+abbreviation that opens itself / SameNamespace / Value / id | a library's
+abbreviation that opens itself / SameNamespace / Value / the pipe | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Case / Some in a pattern | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Case / Some | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Case / declared before a dot | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / declared in a pattern | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / declared | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / hidden in a pattern | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / hidden | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / id | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Case / the pipe | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Case / unmentioned | the shared file's
+abbreviation that opens itself, further in / AutoOpenModule / Module / Some in a pattern | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Module / Some | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Module / id | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Module / part of what was declared | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Module / the pipe | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Module / unmentioned | the shared file's
+abbreviation that opens itself, further in / AutoOpenModule / Value / Some in a pattern | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Value / Some | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Value / declared before a dot | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Value / declared | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Value / hidden | the program's
+abbreviation that opens itself, further in / AutoOpenModule / Value / id | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Value / the pipe | a library's
+abbreviation that opens itself, further in / AutoOpenModule / Value / unmentioned | the shared file's
+abbreviation that opens itself, further in / Module / Case / Some in a pattern | a library's
+abbreviation that opens itself, further in / Module / Case / Some | a library's
+abbreviation that opens itself, further in / Module / Case / declared before a dot | the program's
+abbreviation that opens itself, further in / Module / Case / declared in a pattern | the program's
+abbreviation that opens itself, further in / Module / Case / declared | the program's
+abbreviation that opens itself, further in / Module / Case / hidden in a pattern | the program's
+abbreviation that opens itself, further in / Module / Case / hidden | the program's
+abbreviation that opens itself, further in / Module / Case / id | a library's
+abbreviation that opens itself, further in / Module / Case / the pipe | a library's
+abbreviation that opens itself, further in / Module / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself, further in / Module / Case / unmentioned | the shared file's
+abbreviation that opens itself, further in / Module / Module / Some in a pattern | a library's
+abbreviation that opens itself, further in / Module / Module / Some | a library's
+abbreviation that opens itself, further in / Module / Module / id | a library's
+abbreviation that opens itself, further in / Module / Module / part of what was declared | the program's
+abbreviation that opens itself, further in / Module / Module / the pipe | a library's
+abbreviation that opens itself, further in / Module / Module / unmentioned | the shared file's
+abbreviation that opens itself, further in / Module / Value / Some in a pattern | a library's
+abbreviation that opens itself, further in / Module / Value / Some | a library's
+abbreviation that opens itself, further in / Module / Value / declared before a dot | the program's
+abbreviation that opens itself, further in / Module / Value / declared | the program's
+abbreviation that opens itself, further in / Module / Value / hidden | the program's
+abbreviation that opens itself, further in / Module / Value / id | a library's
+abbreviation that opens itself, further in / Module / Value / the pipe | a library's
+abbreviation that opens itself, further in / Module / Value / unmentioned | the shared file's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / Some in a pattern | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / Some | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / declared before a dot | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / declared in a pattern | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / declared | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / hidden in a pattern | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / hidden | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / id | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / the pipe | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / unmentioned in a pattern | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Case / unmentioned | the shared file's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / Some in a pattern | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / Some | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / id | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / part of what was declared | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / the pipe | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Module / unmentioned | the shared file's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / Some in a pattern | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / Some | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / declared before a dot | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / declared | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / hidden | the program's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / id | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / the pipe | a library's
+abbreviation that opens itself, further in / ModuleInNamespace / Value / unmentioned | the shared file's
+abbreviation that opens itself, further in / SameNamespace / Case / Some in a pattern | a library's
+abbreviation that opens itself, further in / SameNamespace / Case / Some | a library's
+abbreviation that opens itself, further in / SameNamespace / Case / declared before a dot | the program's
+abbreviation that opens itself, further in / SameNamespace / Case / id | a library's
+abbreviation that opens itself, further in / SameNamespace / Case / the pipe | a library's
+abbreviation that opens itself, further in / SameNamespace / Module / Some in a pattern | a library's
+abbreviation that opens itself, further in / SameNamespace / Module / Some | a library's
+abbreviation that opens itself, further in / SameNamespace / Module / id | a library's
+abbreviation that opens itself, further in / SameNamespace / Module / part of what was declared | the program's
+abbreviation that opens itself, further in / SameNamespace / Module / the pipe | a library's
+abbreviation that opens itself, further in / SameNamespace / Module / unmentioned | the shared file's
+abbreviation that opens itself, further in / SameNamespace / Value / Some in a pattern | a library's
+abbreviation that opens itself, further in / SameNamespace / Value / Some | a library's
+abbreviation that opens itself, further in / SameNamespace / Value / id | a library's
+abbreviation that opens itself, further in / SameNamespace / Value / the pipe | a library's
+abbreviation with an attribute / AutoOpenModule / Case / declared before a dot | the program's
+abbreviation with an attribute / AutoOpenModule / Module / part of what was declared | the program's
+abbreviation with an attribute / Module / Case / declared before a dot | the program's
+abbreviation with an attribute / Module / Module / part of what was declared | the program's
+abbreviation with an attribute / ModuleInNamespace / Case / declared before a dot | the program's
+abbreviation with an attribute / ModuleInNamespace / Module / part of what was declared | the program's
+abbreviation with an attribute / SameNamespace / Case / declared before a dot | the program's
+abbreviation with an attribute / SameNamespace / Module / part of what was declared | the program's
+active pattern / AutoOpenModule / Case / declared before a dot | the program's
+active pattern / AutoOpenModule / Case / declared in a pattern | the module's
+active pattern / AutoOpenModule / Case / declared | the program's
+active pattern / AutoOpenModule / Module / declared in a pattern | the module's
+active pattern / AutoOpenModule / Module / part of what was declared | the program's
+active pattern / AutoOpenModule / Value / declared before a dot | the program's
+active pattern / AutoOpenModule / Value / declared in a pattern | the module's
+active pattern / AutoOpenModule / Value / declared | the program's
+active pattern / Module / Case / declared before a dot | the program's
+active pattern / Module / Case / declared in a pattern | the module's
+active pattern / Module / Case / declared | the program's
+active pattern / Module / Module / declared in a pattern | the module's
+active pattern / Module / Module / part of what was declared | the program's
+active pattern / Module / Value / declared before a dot | the program's
+active pattern / Module / Value / declared in a pattern | the module's
+active pattern / Module / Value / declared | the program's
+active pattern / ModuleInNamespace / Case / declared before a dot | the program's
+active pattern / ModuleInNamespace / Case / declared in a pattern | the module's
+active pattern / ModuleInNamespace / Case / declared | the program's
+active pattern / ModuleInNamespace / Module / declared in a pattern | the module's
+active pattern / ModuleInNamespace / Module / part of what was declared | the program's
+active pattern / ModuleInNamespace / Value / declared before a dot | the program's
+active pattern / ModuleInNamespace / Value / declared in a pattern | the module's
+active pattern / ModuleInNamespace / Value / declared | the program's
+active pattern / SameNamespace / Case / declared before a dot | the program's
+active pattern / SameNamespace / Module / declared in a pattern | the module's
+active pattern / SameNamespace / Module / part of what was declared | the program's
+active pattern / SameNamespace / Value / declared in a pattern | the module's
+active pattern in double backticks / AutoOpenModule / Case / declared before a dot | the program's
+active pattern in double backticks / AutoOpenModule / Case / declared in a pattern | the module's
+active pattern in double backticks / AutoOpenModule / Case / declared | the program's
+active pattern in double backticks / AutoOpenModule / Module / declared in a pattern | the module's
+active pattern in double backticks / AutoOpenModule / Module / part of what was declared | the program's
+active pattern in double backticks / AutoOpenModule / Value / declared before a dot | the program's
+active pattern in double backticks / AutoOpenModule / Value / declared in a pattern | the module's
+active pattern in double backticks / AutoOpenModule / Value / declared | the program's
+active pattern in double backticks / Module / Case / declared before a dot | the program's
+active pattern in double backticks / Module / Case / declared in a pattern | the module's
+active pattern in double backticks / Module / Case / declared | the program's
+active pattern in double backticks / Module / Module / declared in a pattern | the module's
+active pattern in double backticks / Module / Module / part of what was declared | the program's
+active pattern in double backticks / Module / Value / declared before a dot | the program's
+active pattern in double backticks / Module / Value / declared in a pattern | the module's
+active pattern in double backticks / Module / Value / declared | the program's
+active pattern in double backticks / ModuleInNamespace / Case / declared before a dot | the program's
+active pattern in double backticks / ModuleInNamespace / Case / declared in a pattern | the module's
+active pattern in double backticks / ModuleInNamespace / Case / declared | the program's
+active pattern in double backticks / ModuleInNamespace / Module / declared in a pattern | the module's
+active pattern in double backticks / ModuleInNamespace / Module / part of what was declared | the program's
+active pattern in double backticks / ModuleInNamespace / Value / declared before a dot | the program's
+active pattern in double backticks / ModuleInNamespace / Value / declared in a pattern | the module's
+active pattern in double backticks / ModuleInNamespace / Value / declared | the program's
+active pattern in double backticks / SameNamespace / Case / declared before a dot | the program's
+active pattern in double backticks / SameNamespace / Module / declared in a pattern | the module's
+active pattern in double backticks / SameNamespace / Module / part of what was declared | the program's
+active pattern in double backticks / SameNamespace / Value / declared in a pattern | the module's
+active pattern in double backticks with an attribute / AutoOpenModule / Case / declared before a dot | the program's
+active pattern in double backticks with an attribute / AutoOpenModule / Case / declared in a pattern | the module's
+active pattern in double backticks with an attribute / AutoOpenModule / Case / declared | the program's
+active pattern in double backticks with an attribute / AutoOpenModule / Module / declared in a pattern | the module's
+active pattern in double backticks with an attribute / AutoOpenModule / Module / part of what was declared | the program's
+active pattern in double backticks with an attribute / AutoOpenModule / Value / declared before a dot | the program's
+active pattern in double backticks with an attribute / AutoOpenModule / Value / declared in a pattern | the module's
+active pattern in double backticks with an attribute / AutoOpenModule / Value / declared | the program's
+active pattern in double backticks with an attribute / Module / Case / declared before a dot | the program's
+active pattern in double backticks with an attribute / Module / Case / declared in a pattern | the module's
+active pattern in double backticks with an attribute / Module / Case / declared | the program's
+active pattern in double backticks with an attribute / Module / Module / declared in a pattern | the module's
+active pattern in double backticks with an attribute / Module / Module / part of what was declared | the program's
+active pattern in double backticks with an attribute / Module / Value / declared before a dot | the program's
+active pattern in double backticks with an attribute / Module / Value / declared in a pattern | the module's
+active pattern in double backticks with an attribute / Module / Value / declared | the program's
+active pattern in double backticks with an attribute / ModuleInNamespace / Case / declared before a dot | the program's
+active pattern in double backticks with an attribute / ModuleInNamespace / Case / declared in a pattern | the module's
+active pattern in double backticks with an attribute / ModuleInNamespace / Case / declared | the program's
+active pattern in double backticks with an attribute / ModuleInNamespace / Module / declared in a pattern | the module's
+active pattern in double backticks with an attribute / ModuleInNamespace / Module / part of what was declared | the program's
+active pattern in double backticks with an attribute / ModuleInNamespace / Value / declared before a dot | the program's
+active pattern in double backticks with an attribute / ModuleInNamespace / Value / declared in a pattern | the module's
+active pattern in double backticks with an attribute / ModuleInNamespace / Value / declared | the program's
+active pattern in double backticks with an attribute / SameNamespace / Case / declared before a dot | the program's
+active pattern in double backticks with an attribute / SameNamespace / Module / declared in a pattern | the module's
+active pattern in double backticks with an attribute / SameNamespace / Module / part of what was declared | the program's
+active pattern in double backticks with an attribute / SameNamespace / Value / declared in a pattern | the module's
+class / AutoOpenModule / Case / declared before a dot | the module's
+class / AutoOpenModule / Case / declared | the module's
+class / AutoOpenModule / Module / declared before a dot | the module's
+class / AutoOpenModule / Module / declared | the module's
+class / AutoOpenModule / Module / part of what was declared | the program's
+class / AutoOpenModule / Value / declared before a dot | the module's
+class / AutoOpenModule / Value / declared | the module's
+class / Module / Case / declared before a dot | the module's
+class / Module / Case / declared | the module's
+class / Module / Module / declared before a dot | the module's
+class / Module / Module / declared | the module's
+class / Module / Module / part of what was declared | the program's
+class / Module / Value / declared before a dot | the module's
+class / Module / Value / declared | the module's
+class / ModuleInNamespace / Case / declared before a dot | the module's
+class / ModuleInNamespace / Case / declared | the module's
+class / ModuleInNamespace / Module / declared before a dot | the module's
+class / ModuleInNamespace / Module / declared | the module's
+class / ModuleInNamespace / Module / part of what was declared | the program's
+class / ModuleInNamespace / Value / declared before a dot | the module's
+class / ModuleInNamespace / Value / declared | the module's
+class / SameNamespace / Case / declared before a dot | the module's
+class / SameNamespace / Module / declared before a dot | the module's
+class / SameNamespace / Module / declared | the module's
+class / SameNamespace / Module / part of what was declared | the program's
+class with only static members / AutoOpenModule / Case / declared before a dot | the program's
+class with only static members / AutoOpenModule / Module / part of what was declared | the program's
+class with only static members / Module / Case / declared before a dot | the program's
+class with only static members / Module / Module / part of what was declared | the program's
+class with only static members / ModuleInNamespace / Case / declared before a dot | the program's
+class with only static members / ModuleInNamespace / Module / part of what was declared | the program's
+class with only static members / SameNamespace / Case / declared before a dot | the program's
+class with only static members / SameNamespace / Module / part of what was declared | the program's
+delegate / AutoOpenModule / Case / declared before a dot | the module's
+delegate / AutoOpenModule / Case / declared | the module's
+delegate / AutoOpenModule / Module / declared before a dot | the module's
+delegate / AutoOpenModule / Module / declared | the module's
+delegate / AutoOpenModule / Module / part of what was declared | the program's
+delegate / AutoOpenModule / Value / declared before a dot | the module's
+delegate / AutoOpenModule / Value / declared | the module's
+delegate / Module / Case / declared before a dot | the module's
+delegate / Module / Case / declared | the module's
+delegate / Module / Module / declared before a dot | the module's
+delegate / Module / Module / declared | the module's
+delegate / Module / Module / part of what was declared | the program's
+delegate / Module / Value / declared before a dot | the module's
+delegate / Module / Value / declared | the module's
+delegate / ModuleInNamespace / Case / declared before a dot | the module's
+delegate / ModuleInNamespace / Case / declared | the module's
+delegate / ModuleInNamespace / Module / declared before a dot | the module's
+delegate / ModuleInNamespace / Module / declared | the module's
+delegate / ModuleInNamespace / Module / part of what was declared | the program's
+delegate / ModuleInNamespace / Value / declared before a dot | the module's
+delegate / ModuleInNamespace / Value / declared | the module's
+delegate / SameNamespace / Case / declared before a dot | the module's
+delegate / SameNamespace / Module / declared before a dot | the module's
+delegate / SameNamespace / Module / declared | the module's
+delegate / SameNamespace / Module / part of what was declared | the program's
+enum / AutoOpenModule / Case / declared before a dot | the program's
+enum / AutoOpenModule / Module / part of what was declared | the program's
+enum / Module / Case / declared before a dot | the program's
+enum / Module / Module / part of what was declared | the program's
+enum / ModuleInNamespace / Case / declared before a dot | the program's
+enum / ModuleInNamespace / Module / part of what was declared | the program's
+enum / SameNamespace / Case / declared before a dot | the program's
+enum / SameNamespace / Module / part of what was declared | the program's
+exception / AutoOpenModule / Case / declared before a dot | the module's
+exception / AutoOpenModule / Case / declared in a pattern | the module's
+exception / AutoOpenModule / Case / declared | the module's
+exception / AutoOpenModule / Module / declared before a dot | the module's
+exception / AutoOpenModule / Module / declared in a pattern | the module's
+exception / AutoOpenModule / Module / declared | the module's
+exception / AutoOpenModule / Module / part of what was declared | the program's
+exception / AutoOpenModule / Value / declared before a dot | the module's
+exception / AutoOpenModule / Value / declared in a pattern | the module's
+exception / AutoOpenModule / Value / declared | the module's
+exception / Module / Case / declared before a dot | the module's
+exception / Module / Case / declared in a pattern | the module's
+exception / Module / Case / declared | the module's
+exception / Module / Module / declared before a dot | the module's
+exception / Module / Module / declared in a pattern | the module's
+exception / Module / Module / declared | the module's
+exception / Module / Module / part of what was declared | the program's
+exception / Module / Value / declared before a dot | the module's
+exception / Module / Value / declared in a pattern | the module's
+exception / Module / Value / declared | the module's
+exception / ModuleInNamespace / Case / declared before a dot | the module's
+exception / ModuleInNamespace / Case / declared in a pattern | the module's
+exception / ModuleInNamespace / Case / declared | the module's
+exception / ModuleInNamespace / Module / declared before a dot | the module's
+exception / ModuleInNamespace / Module / declared in a pattern | the module's
+exception / ModuleInNamespace / Module / declared | the module's
+exception / ModuleInNamespace / Module / part of what was declared | the program's
+exception / ModuleInNamespace / Value / declared before a dot | the module's
+exception / ModuleInNamespace / Value / declared in a pattern | the module's
+exception / ModuleInNamespace / Value / declared | the module's
+exception / SameNamespace / Case / declared before a dot | the module's
+exception / SameNamespace / Module / declared before a dot | the module's
+exception / SameNamespace / Module / declared in a pattern | the module's
+exception / SameNamespace / Module / declared | the module's
+exception / SameNamespace / Module / part of what was declared | the program's
+exception / SameNamespace / Value / declared in a pattern | the module's
+exception abbreviation / AutoOpenModule / Case / declared before a dot | the module's
+exception abbreviation / AutoOpenModule / Case / declared in a pattern | the module's
+exception abbreviation / AutoOpenModule / Case / declared | the module's
+exception abbreviation / AutoOpenModule / Module / declared before a dot | the module's
+exception abbreviation / AutoOpenModule / Module / declared in a pattern | the module's
+exception abbreviation / AutoOpenModule / Module / declared | the module's
+exception abbreviation / AutoOpenModule / Module / part of what was declared | the program's
+exception abbreviation / AutoOpenModule / Value / declared before a dot | the module's
+exception abbreviation / AutoOpenModule / Value / declared in a pattern | the module's
+exception abbreviation / AutoOpenModule / Value / declared | the module's
+exception abbreviation / Module / Case / declared before a dot | the module's
+exception abbreviation / Module / Case / declared in a pattern | the module's
+exception abbreviation / Module / Case / declared | the module's
+exception abbreviation / Module / Module / declared before a dot | the module's
+exception abbreviation / Module / Module / declared in a pattern | the module's
+exception abbreviation / Module / Module / declared | the module's
+exception abbreviation / Module / Module / part of what was declared | the program's
+exception abbreviation / Module / Value / declared before a dot | the module's
+exception abbreviation / Module / Value / declared in a pattern | the module's
+exception abbreviation / Module / Value / declared | the module's
+exception abbreviation / ModuleInNamespace / Case / declared before a dot | the module's
+exception abbreviation / ModuleInNamespace / Case / declared in a pattern | the module's
+exception abbreviation / ModuleInNamespace / Case / declared | the module's
+exception abbreviation / ModuleInNamespace / Module / declared before a dot | the module's
+exception abbreviation / ModuleInNamespace / Module / declared in a pattern | the module's
+exception abbreviation / ModuleInNamespace / Module / declared | the module's
+exception abbreviation / ModuleInNamespace / Module / part of what was declared | the program's
+exception abbreviation / ModuleInNamespace / Value / declared before a dot | the module's
+exception abbreviation / ModuleInNamespace / Value / declared in a pattern | the module's
+exception abbreviation / ModuleInNamespace / Value / declared | the module's
+exception abbreviation / SameNamespace / Case / declared before a dot | the module's
+exception abbreviation / SameNamespace / Module / declared before a dot | the module's
+exception abbreviation / SameNamespace / Module / declared in a pattern | the module's
+exception abbreviation / SameNamespace / Module / declared | the module's
+exception abbreviation / SameNamespace / Module / part of what was declared | the program's
+exception abbreviation / SameNamespace / Value / declared in a pattern | the module's
+extension / AutoOpenModule / Case / declared before a dot | the program's
+extension / AutoOpenModule / Module / part of what was declared | the program's
+extension / Module / Case / declared before a dot | the program's
+extension / Module / Module / part of what was declared | the program's
+extension / ModuleInNamespace / Case / declared before a dot | the program's
+extension / ModuleInNamespace / Module / part of what was declared | the program's
+extension / SameNamespace / Case / declared before a dot | the program's
+extension / SameNamespace / Module / part of what was declared | the program's
+function / SameNamespace / Case / declared before a dot | the program's
+hidden union / AutoOpenModule / Case / declared before a dot | the program's
+hidden union / AutoOpenModule / Module / part of what was declared | the program's
+hidden union / Module / Case / declared before a dot | the program's
+hidden union / Module / Module / part of what was declared | the program's
+hidden union / ModuleInNamespace / Case / declared before a dot | the program's
+hidden union / ModuleInNamespace / Module / part of what was declared | the program's
+hidden union / SameNamespace / Case / declared before a dot | the program's
+hidden union / SameNamespace / Module / part of what was declared | the program's
+id / AutoOpenModule / Case / declared before a dot | the program's
+id / AutoOpenModule / Module / part of what was declared | the program's
+id / Module / Case / declared before a dot | the program's
+id / Module / Module / part of what was declared | the program's
+id / ModuleInNamespace / Case / declared before a dot | the program's
+id / ModuleInNamespace / Module / part of what was declared | the program's
+id / SameNamespace / Case / declared before a dot | the program's
+id / SameNamespace / Module / part of what was declared | the program's
+interface / AutoOpenModule / Case / declared before a dot | the module's
+interface / AutoOpenModule / Case / declared | the program's
+interface / AutoOpenModule / Module / declared before a dot | the module's
+interface / AutoOpenModule / Module / declared | the module's
+interface / AutoOpenModule / Module / part of what was declared | the program's
+interface / AutoOpenModule / Value / declared before a dot | the program's
+interface / AutoOpenModule / Value / declared | the program's
+interface / Module / Case / declared before a dot | the module's
+interface / Module / Case / declared | the program's
+interface / Module / Module / declared before a dot | the module's
+interface / Module / Module / declared | the module's
+interface / Module / Module / part of what was declared | the program's
+interface / Module / Value / declared before a dot | the program's
+interface / Module / Value / declared | the program's
+interface / ModuleInNamespace / Case / declared before a dot | the module's
+interface / ModuleInNamespace / Case / declared | the program's
+interface / ModuleInNamespace / Module / declared before a dot | the module's
+interface / ModuleInNamespace / Module / declared | the module's
+interface / ModuleInNamespace / Module / part of what was declared | the program's
+interface / ModuleInNamespace / Value / declared before a dot | the program's
+interface / ModuleInNamespace / Value / declared | the program's
+interface / SameNamespace / Case / declared before a dot | the module's
+interface / SameNamespace / Module / declared before a dot | the module's
+interface / SameNamespace / Module / declared | the module's
+interface / SameNamespace / Module / part of what was declared | the program's
+internal value / SameNamespace / Case / declared before a dot | the program's
+literal / AutoOpenModule / Case / declared in a pattern | the module's
+literal / AutoOpenModule / Module / declared in a pattern | the module's
+literal / AutoOpenModule / Value / declared in a pattern | the module's
+literal / Module / Case / declared in a pattern | the module's
+literal / Module / Module / declared in a pattern | the module's
+literal / Module / Value / declared in a pattern | the module's
+literal / ModuleInNamespace / Case / declared in a pattern | the module's
+literal / ModuleInNamespace / Module / declared in a pattern | the module's
+literal / ModuleInNamespace / Value / declared in a pattern | the module's
+literal / SameNamespace / Case / declared before a dot | the program's
+literal / SameNamespace / Module / declared in a pattern | the module's
+literal / SameNamespace / Value / declared in a pattern | the module's
+measure / AutoOpenModule / Case / declared before a dot | the module's
+measure / AutoOpenModule / Module / declared before a dot | the module's
+measure / AutoOpenModule / Module / part of what was declared | the program's
+measure / AutoOpenModule / Value / declared before a dot | the module's
+measure / Module / Case / declared before a dot | the module's
+measure / Module / Module / declared before a dot | the module's
+measure / Module / Module / part of what was declared | the program's
+measure / Module / Value / declared before a dot | the module's
+measure / ModuleInNamespace / Case / declared before a dot | the module's
+measure / ModuleInNamespace / Module / declared before a dot | the module's
+measure / ModuleInNamespace / Module / part of what was declared | the program's
+measure / ModuleInNamespace / Value / declared before a dot | the module's
+measure / SameNamespace / Case / declared before a dot | the module's
+measure / SameNamespace / Module / declared before a dot | the module's
+measure / SameNamespace / Module / part of what was declared | the program's
+module abbreviation / AutoOpenModule / Case / declared before a dot | the program's
+module abbreviation / AutoOpenModule / Module / part of what was declared | the program's
+module abbreviation / Module / Case / declared before a dot | the program's
+module abbreviation / Module / Module / part of what was declared | the program's
+module abbreviation / ModuleInNamespace / Case / declared before a dot | the program's
+module abbreviation / ModuleInNamespace / Module / part of what was declared | the program's
+module abbreviation / SameNamespace / Case / declared before a dot | the program's
+module abbreviation / SameNamespace / Module / part of what was declared | the program's
+nested module / AutoOpenModule / Case / declared before a dot | the program's
+nested module / AutoOpenModule / Case / declared | the program's
+nested module / AutoOpenModule / Module / part of what was declared | the program's
+nested module / AutoOpenModule / Value / declared before a dot | the program's
+nested module / AutoOpenModule / Value / declared | the program's
+nested module / Module / Case / declared before a dot | the program's
+nested module / Module / Case / declared | the program's
+nested module / Module / Module / part of what was declared | the program's
+nested module / Module / Value / declared before a dot | the program's
+nested module / Module / Value / declared | the program's
+nested module / ModuleInNamespace / Case / declared before a dot | the program's
+nested module / ModuleInNamespace / Case / declared | the program's
+nested module / ModuleInNamespace / Module / part of what was declared | the program's
+nested module / ModuleInNamespace / Value / declared before a dot | the program's
+nested module / ModuleInNamespace / Value / declared | the program's
+nested module / SameNamespace / Case / declared before a dot | the program's
+nested module / SameNamespace / Module / part of what was declared | the program's
+nested module that opens itself / AutoOpenModule / Case / declared before a dot | the module's
+nested module that opens itself / AutoOpenModule / Case / declared | the module's
+nested module that opens itself / AutoOpenModule / Module / declared before a dot | the module's
+nested module that opens itself / AutoOpenModule / Module / declared | the module's
+nested module that opens itself / AutoOpenModule / Value / declared before a dot | the module's
+nested module that opens itself / AutoOpenModule / Value / declared | the module's
+nested module that opens itself / Module / Case / declared before a dot | the module's
+nested module that opens itself / Module / Case / declared | the module's
+nested module that opens itself / Module / Module / declared before a dot | the module's
+nested module that opens itself / Module / Module / declared | the module's
+nested module that opens itself / Module / Value / declared before a dot | the module's
+nested module that opens itself / Module / Value / declared | the module's
+nested module that opens itself / ModuleInNamespace / Case / declared before a dot | the module's
+nested module that opens itself / ModuleInNamespace / Case / declared | the module's
+nested module that opens itself / ModuleInNamespace / Module / declared before a dot | the module's
+nested module that opens itself / ModuleInNamespace / Module / declared | the module's
+nested module that opens itself / ModuleInNamespace / Value / declared before a dot | the module's
+nested module that opens itself / ModuleInNamespace / Value / declared | the module's
+nested module that opens itself / SameNamespace / Case / declared before a dot | the program's
+nested module that opens itself / SameNamespace / Module / declared before a dot | the module's
+nested module that opens itself / SameNamespace / Module / declared | the module's
+nothing / AutoOpenModule / Case / declared before a dot | the program's
+nothing / AutoOpenModule / Module / part of what was declared | the program's
+nothing / Module / Case / declared before a dot | the program's
+nothing / Module / Module / part of what was declared | the program's
+nothing / ModuleInNamespace / Case / declared before a dot | the program's
+nothing / ModuleInNamespace / Module / part of what was declared | the program's
+nothing / SameNamespace / Case / declared before a dot | the program's
+nothing / SameNamespace / Module / part of what was declared | the program's
+open / AutoOpenModule / Case / declared before a dot | the program's
+open / AutoOpenModule / Module / part of what was declared | the program's
+open / Module / Case / declared before a dot | the program's
+open / Module / Module / part of what was declared | the program's
+open / ModuleInNamespace / Case / declared before a dot | the program's
+open / ModuleInNamespace / Module / part of what was declared | the program's
+open / SameNamespace / Case / declared before a dot | the program's
+open / SameNamespace / Module / part of what was declared | the program's
+operator / AutoOpenModule / Case / declared before a dot | the program's
+operator / AutoOpenModule / Module / part of what was declared | the program's
+operator / Module / Case / declared before a dot | the program's
+operator / Module / Module / part of what was declared | the program's
+operator / ModuleInNamespace / Case / declared before a dot | the program's
+operator / ModuleInNamespace / Module / part of what was declared | the program's
+operator / SameNamespace / Case / declared before a dot | the program's
+operator / SameNamespace / Module / part of what was declared | the program's
+partial active pattern / AutoOpenModule / Case / declared before a dot | the program's
+partial active pattern / AutoOpenModule / Case / declared in a pattern | the module's
+partial active pattern / AutoOpenModule / Case / declared | the program's
+partial active pattern / AutoOpenModule / Module / declared in a pattern | the module's
+partial active pattern / AutoOpenModule / Module / part of what was declared | the program's
+partial active pattern / AutoOpenModule / Value / declared before a dot | the program's
+partial active pattern / AutoOpenModule / Value / declared in a pattern | the module's
+partial active pattern / AutoOpenModule / Value / declared | the program's
+partial active pattern / Module / Case / declared before a dot | the program's
+partial active pattern / Module / Case / declared in a pattern | the module's
+partial active pattern / Module / Case / declared | the program's
+partial active pattern / Module / Module / declared in a pattern | the module's
+partial active pattern / Module / Module / part of what was declared | the program's
+partial active pattern / Module / Value / declared before a dot | the program's
+partial active pattern / Module / Value / declared in a pattern | the module's
+partial active pattern / Module / Value / declared | the program's
+partial active pattern / ModuleInNamespace / Case / declared before a dot | the program's
+partial active pattern / ModuleInNamespace / Case / declared in a pattern | the module's
+partial active pattern / ModuleInNamespace / Case / declared | the program's
+partial active pattern / ModuleInNamespace / Module / declared in a pattern | the module's
+partial active pattern / ModuleInNamespace / Module / part of what was declared | the program's
+partial active pattern / ModuleInNamespace / Value / declared before a dot | the program's
+partial active pattern / ModuleInNamespace / Value / declared in a pattern | the module's
+partial active pattern / ModuleInNamespace / Value / declared | the program's
+partial active pattern / SameNamespace / Case / declared before a dot | the program's
+partial active pattern / SameNamespace / Module / declared in a pattern | the module's
+partial active pattern / SameNamespace / Module / part of what was declared | the program's
+partial active pattern / SameNamespace / Value / declared in a pattern | the module's
+partial active pattern in double backticks / AutoOpenModule / Case / declared before a dot | the program's
+partial active pattern in double backticks / AutoOpenModule / Case / declared in a pattern | the module's
+partial active pattern in double backticks / AutoOpenModule / Case / declared | the program's
+partial active pattern in double backticks / AutoOpenModule / Module / declared in a pattern | the module's
+partial active pattern in double backticks / AutoOpenModule / Module / part of what was declared | the program's
+partial active pattern in double backticks / AutoOpenModule / Value / declared before a dot | the program's
+partial active pattern in double backticks / AutoOpenModule / Value / declared in a pattern | the module's
+partial active pattern in double backticks / AutoOpenModule / Value / declared | the program's
+partial active pattern in double backticks / Module / Case / declared before a dot | the program's
+partial active pattern in double backticks / Module / Case / declared in a pattern | the module's
+partial active pattern in double backticks / Module / Case / declared | the program's
+partial active pattern in double backticks / Module / Module / declared in a pattern | the module's
+partial active pattern in double backticks / Module / Module / part of what was declared | the program's
+partial active pattern in double backticks / Module / Value / declared before a dot | the program's
+partial active pattern in double backticks / Module / Value / declared in a pattern | the module's
+partial active pattern in double backticks / Module / Value / declared | the program's
+partial active pattern in double backticks / ModuleInNamespace / Case / declared before a dot | the program's
+partial active pattern in double backticks / ModuleInNamespace / Case / declared in a pattern | the module's
+partial active pattern in double backticks / ModuleInNamespace / Case / declared | the program's
+partial active pattern in double backticks / ModuleInNamespace / Module / declared in a pattern | the module's
+partial active pattern in double backticks / ModuleInNamespace / Module / part of what was declared | the program's
+partial active pattern in double backticks / ModuleInNamespace / Value / declared before a dot | the program's
+partial active pattern in double backticks / ModuleInNamespace / Value / declared in a pattern | the module's
+partial active pattern in double backticks / ModuleInNamespace / Value / declared | the program's
+partial active pattern in double backticks / SameNamespace / Case / declared before a dot | the program's
+partial active pattern in double backticks / SameNamespace / Module / declared in a pattern | the module's
+partial active pattern in double backticks / SameNamespace / Module / part of what was declared | the program's
+partial active pattern in double backticks / SameNamespace / Value / declared in a pattern | the module's
+private union / AutoOpenModule / Case / declared before a dot | the module's
+private union / AutoOpenModule / Case / declared in a pattern | the module's
+private union / AutoOpenModule / Case / declared | the module's
+private union / AutoOpenModule / Module / declared before a dot | the module's
+private union / AutoOpenModule / Module / declared in a pattern | the module's
+private union / AutoOpenModule / Module / declared | the module's
+private union / AutoOpenModule / Module / part of what was declared | the program's
+private union / AutoOpenModule / Value / declared before a dot | the module's
+private union / AutoOpenModule / Value / declared in a pattern | the module's
+private union / AutoOpenModule / Value / declared | the module's
+private union / Module / Case / declared before a dot | the module's
+private union / Module / Case / declared in a pattern | the module's
+private union / Module / Case / declared | the module's
+private union / Module / Module / declared before a dot | the module's
+private union / Module / Module / declared in a pattern | the module's
+private union / Module / Module / declared | the module's
+private union / Module / Module / part of what was declared | the program's
+private union / Module / Value / declared before a dot | the module's
+private union / Module / Value / declared in a pattern | the module's
+private union / Module / Value / declared | the module's
+private union / ModuleInNamespace / Case / declared before a dot | the module's
+private union / ModuleInNamespace / Case / declared in a pattern | the module's
+private union / ModuleInNamespace / Case / declared | the module's
+private union / ModuleInNamespace / Module / declared before a dot | the module's
+private union / ModuleInNamespace / Module / declared in a pattern | the module's
+private union / ModuleInNamespace / Module / declared | the module's
+private union / ModuleInNamespace / Module / part of what was declared | the program's
+private union / ModuleInNamespace / Value / declared before a dot | the module's
+private union / ModuleInNamespace / Value / declared in a pattern | the module's
+private union / ModuleInNamespace / Value / declared | the module's
+private union / SameNamespace / Case / declared before a dot | the program's
+private union / SameNamespace / Module / declared before a dot | the module's
+private union / SameNamespace / Module / declared in a pattern | the module's
+private union / SameNamespace / Module / declared | the module's
+private union / SameNamespace / Module / part of what was declared | the program's
+private union / SameNamespace / Value / declared in a pattern | the module's
+private value / AutoOpenModule / Case / declared before a dot | the program's
+private value / AutoOpenModule / Case / declared | the program's
+private value / AutoOpenModule / Module / part of what was declared | the program's
+private value / AutoOpenModule / Value / declared before a dot | the program's
+private value / AutoOpenModule / Value / declared | the program's
+private value / Module / Case / declared before a dot | the program's
+private value / Module / Case / declared | the program's
+private value / Module / Module / part of what was declared | the program's
+private value / Module / Value / declared before a dot | the program's
+private value / Module / Value / declared | the program's
+private value / ModuleInNamespace / Case / declared before a dot | the program's
+private value / ModuleInNamespace / Case / declared | the program's
+private value / ModuleInNamespace / Module / part of what was declared | the program's
+private value / ModuleInNamespace / Value / declared before a dot | the program's
+private value / ModuleInNamespace / Value / declared | the program's
+private value / SameNamespace / Case / declared before a dot | the program's
+private value / SameNamespace / Module / part of what was declared | the program's
+qualified union / AutoOpenModule / Case / declared before a dot | the program's
+qualified union / AutoOpenModule / Case / declared in a pattern | the program's
+qualified union / AutoOpenModule / Case / declared | the program's
+qualified union / AutoOpenModule / Module / part of what was declared | the program's
+qualified union / AutoOpenModule / Value / declared before a dot | the program's
+qualified union / AutoOpenModule / Value / declared | the program's
+qualified union / Module / Case / declared before a dot | the program's
+qualified union / Module / Case / declared in a pattern | the program's
+qualified union / Module / Case / declared | the program's
+qualified union / Module / Module / part of what was declared | the program's
+qualified union / Module / Value / declared before a dot | the program's
+qualified union / Module / Value / declared | the program's
+qualified union / ModuleInNamespace / Case / declared before a dot | the program's
+qualified union / ModuleInNamespace / Case / declared in a pattern | the program's
+qualified union / ModuleInNamespace / Case / declared | the program's
+qualified union / ModuleInNamespace / Module / part of what was declared | the program's
+qualified union / ModuleInNamespace / Value / declared before a dot | the program's
+qualified union / ModuleInNamespace / Value / declared | the program's
+qualified union / SameNamespace / Case / declared before a dot | the program's
+qualified union / SameNamespace / Module / part of what was declared | the program's
+record / AutoOpenModule / Case / declared before a dot | the program's
+record / AutoOpenModule / Module / part of what was declared | the program's
+record / Module / Case / declared before a dot | the program's
+record / Module / Module / part of what was declared | the program's
+record / ModuleInNamespace / Case / declared before a dot | the program's
+record / ModuleInNamespace / Module / part of what was declared | the program's
+record / SameNamespace / Case / declared before a dot | the program's
+record / SameNamespace / Module / part of what was declared | the program's
+struct / AutoOpenModule / Case / declared before a dot | the module's
+struct / AutoOpenModule / Case / declared | the module's
+struct / AutoOpenModule / Module / declared before a dot | the module's
+struct / AutoOpenModule / Module / declared | the module's
+struct / AutoOpenModule / Module / part of what was declared | the program's
+struct / AutoOpenModule / Value / declared before a dot | the module's
+struct / AutoOpenModule / Value / declared | the module's
+struct / Module / Case / declared before a dot | the module's
+struct / Module / Case / declared | the module's
+struct / Module / Module / declared before a dot | the module's
+struct / Module / Module / declared | the module's
+struct / Module / Module / part of what was declared | the program's
+struct / Module / Value / declared before a dot | the module's
+struct / Module / Value / declared | the module's
+struct / ModuleInNamespace / Case / declared before a dot | the module's
+struct / ModuleInNamespace / Case / declared | the module's
+struct / ModuleInNamespace / Module / declared before a dot | the module's
+struct / ModuleInNamespace / Module / declared | the module's
+struct / ModuleInNamespace / Module / part of what was declared | the program's
+struct / ModuleInNamespace / Value / declared before a dot | the module's
+struct / ModuleInNamespace / Value / declared | the module's
+struct / SameNamespace / Case / declared before a dot | the module's
+struct / SameNamespace / Module / declared before a dot | the module's
+struct / SameNamespace / Module / declared | the module's
+struct / SameNamespace / Module / part of what was declared | the program's
+the pipe / AutoOpenModule / Case / declared before a dot | the program's
+the pipe / AutoOpenModule / Module / part of what was declared | the program's
+the pipe / Module / Case / declared before a dot | the program's
+the pipe / Module / Module / part of what was declared | the program's
+the pipe / ModuleInNamespace / Case / declared before a dot | the program's
+the pipe / ModuleInNamespace / Module / part of what was declared | the program's
+the pipe / SameNamespace / Case / declared before a dot | the program's
+the pipe / SameNamespace / Module / part of what was declared | the program's
+the pipe by its compiled name / AutoOpenModule / Case / declared before a dot | the program's
+the pipe by its compiled name / AutoOpenModule / Module / part of what was declared | the program's
+the pipe by its compiled name / Module / Case / declared before a dot | the program's
+the pipe by its compiled name / Module / Module / part of what was declared | the program's
+the pipe by its compiled name / ModuleInNamespace / Case / declared before a dot | the program's
+the pipe by its compiled name / ModuleInNamespace / Module / part of what was declared | the program's
+the pipe by its compiled name / SameNamespace / Case / declared before a dot | the program's
+the pipe by its compiled name / SameNamespace / Module / part of what was declared | the program's
+type that opens itself / AutoOpenModule / Case / Some in a pattern | a library's
+type that opens itself / AutoOpenModule / Case / Some | a library's
+type that opens itself / AutoOpenModule / Case / declared before a dot | the module's
+type that opens itself / AutoOpenModule / Case / declared in a pattern | the program's
+type that opens itself / AutoOpenModule / Case / declared | the module's
+type that opens itself / AutoOpenModule / Case / hidden in a pattern | the program's
+type that opens itself / AutoOpenModule / Case / hidden | the program's
+type that opens itself / AutoOpenModule / Case / id | a library's
+type that opens itself / AutoOpenModule / Case / the pipe | a library's
+type that opens itself / AutoOpenModule / Case / unmentioned in a pattern | the program's
+type that opens itself / AutoOpenModule / Case / unmentioned | the program's
+type that opens itself / AutoOpenModule / Module / Some in a pattern | a library's
+type that opens itself / AutoOpenModule / Module / Some | a library's
+type that opens itself / AutoOpenModule / Module / declared before a dot | the module's
+type that opens itself / AutoOpenModule / Module / declared | the module's
+type that opens itself / AutoOpenModule / Module / id | a library's
+type that opens itself / AutoOpenModule / Module / part of what was declared | the program's
+type that opens itself / AutoOpenModule / Module / the pipe | a library's
+type that opens itself / AutoOpenModule / Value / Some in a pattern | a library's
+type that opens itself / AutoOpenModule / Value / Some | a library's
+type that opens itself / AutoOpenModule / Value / declared before a dot | the module's
+type that opens itself / AutoOpenModule / Value / declared | the module's
+type that opens itself / AutoOpenModule / Value / hidden | the program's
+type that opens itself / AutoOpenModule / Value / id | a library's
+type that opens itself / AutoOpenModule / Value / the pipe | a library's
+type that opens itself / AutoOpenModule / Value / unmentioned | the program's
+type that opens itself / Module / Case / Some in a pattern | a library's
+type that opens itself / Module / Case / Some | a library's
+type that opens itself / Module / Case / declared before a dot | the module's
+type that opens itself / Module / Case / declared in a pattern | the program's
+type that opens itself / Module / Case / declared | the module's
+type that opens itself / Module / Case / hidden in a pattern | the program's
+type that opens itself / Module / Case / hidden | the program's
+type that opens itself / Module / Case / id | a library's
+type that opens itself / Module / Case / the pipe | a library's
+type that opens itself / Module / Case / unmentioned in a pattern | the program's
+type that opens itself / Module / Case / unmentioned | the program's
+type that opens itself / Module / Module / Some in a pattern | a library's
+type that opens itself / Module / Module / Some | a library's
+type that opens itself / Module / Module / declared before a dot | the module's
+type that opens itself / Module / Module / declared | the module's
+type that opens itself / Module / Module / id | a library's
+type that opens itself / Module / Module / part of what was declared | the program's
+type that opens itself / Module / Module / the pipe | a library's
+type that opens itself / Module / Value / Some in a pattern | a library's
+type that opens itself / Module / Value / Some | a library's
+type that opens itself / Module / Value / declared before a dot | the module's
+type that opens itself / Module / Value / declared | the module's
+type that opens itself / Module / Value / hidden | the program's
+type that opens itself / Module / Value / id | a library's
+type that opens itself / Module / Value / the pipe | a library's
+type that opens itself / Module / Value / unmentioned | the program's
+type that opens itself / ModuleInNamespace / Case / Some in a pattern | a library's
+type that opens itself / ModuleInNamespace / Case / Some | a library's
+type that opens itself / ModuleInNamespace / Case / declared before a dot | the module's
+type that opens itself / ModuleInNamespace / Case / declared in a pattern | the program's
+type that opens itself / ModuleInNamespace / Case / declared | the module's
+type that opens itself / ModuleInNamespace / Case / hidden in a pattern | the program's
+type that opens itself / ModuleInNamespace / Case / hidden | the program's
+type that opens itself / ModuleInNamespace / Case / id | a library's
+type that opens itself / ModuleInNamespace / Case / the pipe | a library's
+type that opens itself / ModuleInNamespace / Case / unmentioned in a pattern | the program's
+type that opens itself / ModuleInNamespace / Case / unmentioned | the program's
+type that opens itself / ModuleInNamespace / Module / Some in a pattern | a library's
+type that opens itself / ModuleInNamespace / Module / Some | a library's
+type that opens itself / ModuleInNamespace / Module / declared before a dot | the module's
+type that opens itself / ModuleInNamespace / Module / declared | the module's
+type that opens itself / ModuleInNamespace / Module / id | a library's
+type that opens itself / ModuleInNamespace / Module / part of what was declared | the program's
+type that opens itself / ModuleInNamespace / Module / the pipe | a library's
+type that opens itself / ModuleInNamespace / Value / Some in a pattern | a library's
+type that opens itself / ModuleInNamespace / Value / Some | a library's
+type that opens itself / ModuleInNamespace / Value / declared before a dot | the module's
+type that opens itself / ModuleInNamespace / Value / declared | the module's
+type that opens itself / ModuleInNamespace / Value / hidden | the program's
+type that opens itself / ModuleInNamespace / Value / id | a library's
+type that opens itself / ModuleInNamespace / Value / the pipe | a library's
+type that opens itself / ModuleInNamespace / Value / unmentioned | the program's
+type that opens itself / SameNamespace / Case / Some in a pattern | a library's
+type that opens itself / SameNamespace / Case / Some | a library's
+type that opens itself / SameNamespace / Case / declared before a dot | the program's
+type that opens itself / SameNamespace / Case / id | a library's
+type that opens itself / SameNamespace / Case / the pipe | a library's
+type that opens itself / SameNamespace / Module / Some in a pattern | a library's
+type that opens itself / SameNamespace / Module / Some | a library's
+type that opens itself / SameNamespace / Module / declared before a dot | the module's
+type that opens itself / SameNamespace / Module / declared | the module's
+type that opens itself / SameNamespace / Module / id | a library's
+type that opens itself / SameNamespace / Module / part of what was declared | the program's
+type that opens itself / SameNamespace / Module / the pipe | a library's
+type that opens itself / SameNamespace / Value / Some in a pattern | a library's
+type that opens itself / SameNamespace / Value / Some | a library's
+type that opens itself / SameNamespace / Value / id | a library's
+type that opens itself / SameNamespace / Value / the pipe | a library's
+union / AutoOpenModule / Case / declared before a dot | the module's
+union / AutoOpenModule / Case / declared in a pattern | the module's
+union / AutoOpenModule / Module / declared before a dot | the module's
+union / AutoOpenModule / Module / declared in a pattern | the module's
+union / AutoOpenModule / Module / part of what was declared | the program's
+union / AutoOpenModule / Value / declared before a dot | the module's
+union / AutoOpenModule / Value / declared in a pattern | the module's
+union / Module / Case / declared before a dot | the module's
+union / Module / Case / declared in a pattern | the module's
+union / Module / Module / declared before a dot | the module's
+union / Module / Module / declared in a pattern | the module's
+union / Module / Module / part of what was declared | the program's
+union / Module / Value / declared before a dot | the module's
+union / Module / Value / declared in a pattern | the module's
+union / ModuleInNamespace / Case / declared before a dot | the module's
+union / ModuleInNamespace / Case / declared in a pattern | the module's
+union / ModuleInNamespace / Module / declared before a dot | the module's
+union / ModuleInNamespace / Module / declared in a pattern | the module's
+union / ModuleInNamespace / Module / part of what was declared | the program's
+union / ModuleInNamespace / Value / declared before a dot | the module's
+union / ModuleInNamespace / Value / declared in a pattern | the module's
+union / SameNamespace / Case / declared before a dot | the program's
+union / SameNamespace / Module / declared before a dot | the module's
+union / SameNamespace / Module / declared in a pattern | the module's
+union / SameNamespace / Module / part of what was declared | the program's
+union / SameNamespace / Value / declared in a pattern | the module's
+union in a nested module that opens itself / AutoOpenModule / Case / declared before a dot | the module's
+union in a nested module that opens itself / AutoOpenModule / Case / declared in a pattern | the module's
+union in a nested module that opens itself / AutoOpenModule / Case / declared | the module's
+union in a nested module that opens itself / AutoOpenModule / Module / declared before a dot | the module's
+union in a nested module that opens itself / AutoOpenModule / Module / declared in a pattern | the module's
+union in a nested module that opens itself / AutoOpenModule / Module / declared | the module's
+union in a nested module that opens itself / AutoOpenModule / Module / part of what was declared | the program's
+union in a nested module that opens itself / AutoOpenModule / Value / declared before a dot | the module's
+union in a nested module that opens itself / AutoOpenModule / Value / declared in a pattern | the module's
+union in a nested module that opens itself / AutoOpenModule / Value / declared | the module's
+union in a nested module that opens itself / Module / Case / declared before a dot | the module's
+union in a nested module that opens itself / Module / Case / declared in a pattern | the module's
+union in a nested module that opens itself / Module / Case / declared | the module's
+union in a nested module that opens itself / Module / Module / declared before a dot | the module's
+union in a nested module that opens itself / Module / Module / declared in a pattern | the module's
+union in a nested module that opens itself / Module / Module / declared | the module's
+union in a nested module that opens itself / Module / Module / part of what was declared | the program's
+union in a nested module that opens itself / Module / Value / declared before a dot | the module's
+union in a nested module that opens itself / Module / Value / declared in a pattern | the module's
+union in a nested module that opens itself / Module / Value / declared | the module's
+union in a nested module that opens itself / ModuleInNamespace / Case / declared before a dot | the module's
+union in a nested module that opens itself / ModuleInNamespace / Case / declared in a pattern | the module's
+union in a nested module that opens itself / ModuleInNamespace / Case / declared | the module's
+union in a nested module that opens itself / ModuleInNamespace / Module / declared before a dot | the module's
+union in a nested module that opens itself / ModuleInNamespace / Module / declared in a pattern | the module's
+union in a nested module that opens itself / ModuleInNamespace / Module / declared | the module's
+union in a nested module that opens itself / ModuleInNamespace / Module / part of what was declared | the program's
+union in a nested module that opens itself / ModuleInNamespace / Value / declared before a dot | the module's
+union in a nested module that opens itself / ModuleInNamespace / Value / declared in a pattern | the module's
+union in a nested module that opens itself / ModuleInNamespace / Value / declared | the module's
+union in a nested module that opens itself / SameNamespace / Case / declared before a dot | the program's
+union in a nested module that opens itself / SameNamespace / Module / declared before a dot | the module's
+union in a nested module that opens itself / SameNamespace / Module / declared in a pattern | the module's
+union in a nested module that opens itself / SameNamespace / Module / declared | the module's
+union in a nested module that opens itself / SameNamespace / Module / part of what was declared | the program's
+union in a nested module that opens itself / SameNamespace / Value / declared in a pattern | the module's
+union of one case / AutoOpenModule / Case / declared before a dot | the module's
+union of one case / AutoOpenModule / Case / declared in a pattern | the module's
+union of one case / AutoOpenModule / Module / declared before a dot | the module's
+union of one case / AutoOpenModule / Module / declared in a pattern | the module's
+union of one case / AutoOpenModule / Module / part of what was declared | the program's
+union of one case / AutoOpenModule / Value / declared before a dot | the module's
+union of one case / AutoOpenModule / Value / declared in a pattern | the module's
+union of one case / Module / Case / declared before a dot | the module's
+union of one case / Module / Case / declared in a pattern | the module's
+union of one case / Module / Module / declared before a dot | the module's
+union of one case / Module / Module / declared in a pattern | the module's
+union of one case / Module / Module / part of what was declared | the program's
+union of one case / Module / Value / declared before a dot | the module's
+union of one case / Module / Value / declared in a pattern | the module's
+union of one case / ModuleInNamespace / Case / declared before a dot | the module's
+union of one case / ModuleInNamespace / Case / declared in a pattern | the module's
+union of one case / ModuleInNamespace / Module / declared before a dot | the module's
+union of one case / ModuleInNamespace / Module / declared in a pattern | the module's
+union of one case / ModuleInNamespace / Module / part of what was declared | the program's
+union of one case / ModuleInNamespace / Value / declared before a dot | the module's
+union of one case / ModuleInNamespace / Value / declared in a pattern | the module's
+union of one case / SameNamespace / Case / declared before a dot | the program's
+union of one case / SameNamespace / Module / declared before a dot | the module's
+union of one case / SameNamespace / Module / declared in a pattern | the module's
+union of one case / SameNamespace / Module / part of what was declared | the program's
+union of one case / SameNamespace / Value / declared in a pattern | the module's
+union with an attribute and a static member / AutoOpenModule / Case / declared before a dot | the program's
+union with an attribute and a static member / AutoOpenModule / Case / declared in a pattern | the program's
+union with an attribute and a static member / AutoOpenModule / Case / declared | the program's
+union with an attribute and a static member / AutoOpenModule / Module / part of what was declared | the program's
+union with an attribute and a static member / AutoOpenModule / Value / declared before a dot | the program's
+union with an attribute and a static member / AutoOpenModule / Value / declared | the program's
+union with an attribute and a static member / Module / Case / declared before a dot | the program's
+union with an attribute and a static member / Module / Case / declared in a pattern | the program's
+union with an attribute and a static member / Module / Case / declared | the program's
+union with an attribute and a static member / Module / Module / part of what was declared | the program's
+union with an attribute and a static member / Module / Value / declared before a dot | the program's
+union with an attribute and a static member / Module / Value / declared | the program's
+union with an attribute and a static member / ModuleInNamespace / Case / declared before a dot | the program's
+union with an attribute and a static member / ModuleInNamespace / Case / declared in a pattern | the program's
+union with an attribute and a static member / ModuleInNamespace / Case / declared | the program's
+union with an attribute and a static member / ModuleInNamespace / Module / part of what was declared | the program's
+union with an attribute and a static member / ModuleInNamespace / Value / declared before a dot | the program's
+union with an attribute and a static member / ModuleInNamespace / Value / declared | the program's
+union with an attribute and a static member / SameNamespace / Case / declared before a dot | the program's
+union with an attribute and a static member / SameNamespace / Module / part of what was declared | the program's
+union with an operator for a case / AutoOpenModule / Case / declared before a dot | the program's
+union with an operator for a case / AutoOpenModule / Module / part of what was declared | the program's
+union with an operator for a case / Module / Case / declared before a dot | the program's
+union with an operator for a case / Module / Module / part of what was declared | the program's
+union with an operator for a case / ModuleInNamespace / Case / declared before a dot | the program's
+union with an operator for a case / ModuleInNamespace / Module / part of what was declared | the program's
+union with an operator for a case / SameNamespace / Case / declared before a dot | the program's
+union with an operator for a case / SameNamespace / Module / part of what was declared | the program's
+union with its own name / AutoOpenModule / Case / declared before a dot | the module's
+union with its own name / AutoOpenModule / Case / declared in a pattern | the module's
+union with its own name / AutoOpenModule / Module / declared before a dot | the module's
+union with its own name / AutoOpenModule / Module / declared in a pattern | the module's
+union with its own name / AutoOpenModule / Module / part of what was declared | the program's
+union with its own name / AutoOpenModule / Value / declared before a dot | the module's
+union with its own name / AutoOpenModule / Value / declared in a pattern | the module's
+union with its own name / Module / Case / declared before a dot | the module's
+union with its own name / Module / Case / declared in a pattern | the module's
+union with its own name / Module / Case / declared | the module's
+union with its own name / Module / Module / declared before a dot | the module's
+union with its own name / Module / Module / declared in a pattern | the module's
+union with its own name / Module / Module / declared | the module's
+union with its own name / Module / Module / part of what was declared | the program's
+union with its own name / Module / Value / declared before a dot | the module's
+union with its own name / Module / Value / declared in a pattern | the module's
+union with its own name / Module / Value / declared | the module's
+union with its own name / ModuleInNamespace / Case / declared before a dot | the module's
+union with its own name / ModuleInNamespace / Case / declared in a pattern | the module's
+union with its own name / ModuleInNamespace / Case / declared | the module's
+union with its own name / ModuleInNamespace / Module / declared before a dot | the module's
+union with its own name / ModuleInNamespace / Module / declared in a pattern | the module's
+union with its own name / ModuleInNamespace / Module / declared | the module's
+union with its own name / ModuleInNamespace / Module / part of what was declared | the program's
+union with its own name / ModuleInNamespace / Value / declared before a dot | the module's
+union with its own name / ModuleInNamespace / Value / declared in a pattern | the module's
+union with its own name / ModuleInNamespace / Value / declared | the module's
+union with its own name / SameNamespace / Case / declared before a dot | the module's
+union with its own name / SameNamespace / Module / declared before a dot | the module's
+union with its own name / SameNamespace / Module / declared in a pattern | the module's
+union with its own name / SameNamespace / Module / part of what was declared | the program's
+union with its own name / SameNamespace / Value / declared in a pattern | the module's
+union without a bar / AutoOpenModule / Case / declared before a dot | the module's
+union without a bar / AutoOpenModule / Case / declared in a pattern | the module's
+union without a bar / AutoOpenModule / Case / declared | the module's
+union without a bar / AutoOpenModule / Module / declared before a dot | the module's
+union without a bar / AutoOpenModule / Module / declared in a pattern | the module's
+union without a bar / AutoOpenModule / Module / declared | the module's
+union without a bar / AutoOpenModule / Module / part of what was declared | the program's
+union without a bar / AutoOpenModule / Value / declared before a dot | the module's
+union without a bar / AutoOpenModule / Value / declared in a pattern | the module's
+union without a bar / AutoOpenModule / Value / declared | the module's
+union without a bar / Module / Case / declared before a dot | the module's
+union without a bar / Module / Case / declared in a pattern | the module's
+union without a bar / Module / Case / declared | the module's
+union without a bar / Module / Module / declared before a dot | the module's
+union without a bar / Module / Module / declared in a pattern | the module's
+union without a bar / Module / Module / declared | the module's
+union without a bar / Module / Module / part of what was declared | the program's
+union without a bar / Module / Value / declared before a dot | the module's
+union without a bar / Module / Value / declared in a pattern | the module's
+union without a bar / Module / Value / declared | the module's
+union without a bar / ModuleInNamespace / Case / declared before a dot | the module's
+union without a bar / ModuleInNamespace / Case / declared in a pattern | the module's
+union without a bar / ModuleInNamespace / Case / declared | the module's
+union without a bar / ModuleInNamespace / Module / declared before a dot | the module's
+union without a bar / ModuleInNamespace / Module / declared in a pattern | the module's
+union without a bar / ModuleInNamespace / Module / declared | the module's
+union without a bar / ModuleInNamespace / Module / part of what was declared | the program's
+union without a bar / ModuleInNamespace / Value / declared before a dot | the module's
+union without a bar / ModuleInNamespace / Value / declared in a pattern | the module's
+union without a bar / ModuleInNamespace / Value / declared | the module's
+union without a bar / SameNamespace / Case / declared before a dot | the program's
+union without a bar / SameNamespace / Module / declared before a dot | the module's
+union without a bar / SameNamespace / Module / declared in a pattern | the module's
+union without a bar / SameNamespace / Module / declared | the module's
+union without a bar / SameNamespace / Module / part of what was declared | the program's
+union without a bar / SameNamespace / Value / declared in a pattern | the module's
+value / SameNamespace / Case / declared before a dot | the program's

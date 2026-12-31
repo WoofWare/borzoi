@@ -328,6 +328,10 @@ pub(super) struct AssemblyFoldGroup {
     /// not the path has any assembly half or project contestant, so this alone
     /// raises the barrier.
     project_ns_hidden: bool,
+    /// The project namespace half may bring names without our knowing what they
+    /// mean, and signature files list them all. The half hides those names, so
+    /// this raises no barrier. A name before a dot may still be one of them.
+    project_ns_listed: bool,
     /// Whether the path is also an in-project namespace — the caller's cue to
     /// fold the project half's own values after this group.
     pub(super) project_ns: bool,
@@ -358,7 +362,7 @@ impl AssemblyFoldGroup {
     /// contestant) hides nothing, so a group with only that keeps its dotted
     /// resolution.
     pub(super) fn hides_names(&self) -> bool {
-        self.demote || self.below_vals
+        self.demote || self.below_vals || self.project_ns_listed
     }
 }
 
@@ -602,7 +606,12 @@ impl<'a> Resolver<'a> {
         // `full_residue` exactly like an assembly surface's own residue does — a
         // colliding assembly value must defer, not stay wrongly definite, when the
         // project half might supply a name we cannot see.
-        let project_ns_hidden = project_ns && self.namespace_fold_has_hidden_values(gp);
+        //
+        // An `[<AutoOpen>]` module whose names a signature lists isn't residue.
+        // The project half hides exactly those names when it folds the module.
+        let project_ns_hidden = project_ns && self.namespace_fold_has_unlisted_values(gp);
+        let project_ns_listed =
+            project_ns && !project_ns_hidden && self.namespace_fold_has_hidden_values(gp);
         let full_residue = surfaces.iter().any(|s| s.residue) || path_dropped || project_ns_hidden;
         // Tycon-tier-confined residue (a case-nameless union): hidden names that
         // FCS folds *before* the vals. They shadow earlier opens (barrier) and
@@ -639,6 +648,7 @@ impl<'a> Resolver<'a> {
             path_dropped,
             cross_kind_ns_type,
             project_ns_hidden,
+            project_ns_listed,
             project_ns,
         }
     }
@@ -1530,24 +1540,19 @@ impl<'a> Resolver<'a> {
         // the project's `extern` — a wrong target, and one the *enumerable* case
         // does not expose, since there the project value simply out-positions it.
         //
-        // The bump's position splits on marker provenance exactly as the
+        // What it does splits on marker provenance exactly as the
         // explicit-`open` path's does (`docs/fsi-signature-restriction-plan.md`):
         // when every hidden marker for the path is sig-screened, the names the
-        // barrier fears are bounded by the signature text and
-        // `apply_assembly_fold_group`'s per-name screen already defers them, so
-        // bump BEFORE the fold and let the rest fall through to the assembly. A
+        // barrier fears are bounded by the signature text. Those are hidden by
+        // name BEFORE the fold, `apply_assembly_fold_group`'s per-name screen
+        // defers them in the fold, and the rest fall through to the assembly. A
         // borrowed-name marker keeps the bump after.
         let project_module_bump =
             self.is_project_module_path(&namespace) && self.module_has_hidden_values(&namespace);
-        let bump_covered_by_screen = project_module_bump
-            && !self
-                .index
-                .modules_with_hidden_values
-                .iter()
-                .any(|path| path.starts_with(namespace.as_slice()))
-            && !self.preceding.opaque_hidden_value_module(&namespace);
+        let bump_covered_by_screen =
+            project_module_bump && self.only_signatures_hide_values(&namespace);
         if bump_covered_by_screen {
-            self.scope.open_generation += 1;
+            self.hide_names_of_open(&namespace, 0);
         }
         // The reading's **shortening prefix**. Opening a container enters every
         // nested module of it under its short name and then recurses into the
@@ -1765,6 +1770,58 @@ impl<'a> Resolver<'a> {
             || self.preceding.modules_with_hidden_values.contains(mp)
     }
 
+    /// Whether nothing but a signature file is the reason that an `open` of
+    /// `path` can bring in names without our knowing them: no declaration of
+    /// this file, and no module without a signature, at `path` or under it.
+    pub(super) fn only_signatures_hide_values(&self, path: &[String]) -> bool {
+        !self
+            .index
+            .modules_with_hidden_values
+            .iter()
+            .any(|hidden| hidden.starts_with(path))
+            && !self.preceding.opaque_hidden_value_module(path)
+    }
+
+    /// The names that an `open` of module `path` can bring in without our
+    /// knowing what they mean, where signature files list them all.
+    fn names_listed_by_signatures(&self, path: &[String]) -> Option<Vec<&'a Contribution>> {
+        self.only_signatures_hide_values(path)
+            .then(|| self.preceding.signature_open_names(path))
+            .flatten()
+    }
+
+    /// For an `open` at `pos` of module `path`, which can bring in names
+    /// without our knowing what they mean: hide each earlier name that it may
+    /// be. Where signature files list them, those are the names they declare,
+    /// and every other name still means what it did. Otherwise it's every
+    /// earlier name.
+    pub(super) fn hide_names_of_open(&mut self, path: &[String], pos: u32) {
+        let Some(opened) = self.names_listed_by_signatures(path) else {
+            self.scope.open_generation += 1;
+            return;
+        };
+        let generation = self.scope.open_generation;
+        let names = self.assemblies.names();
+        let scopes = &self.lexical.scopes;
+        // Where nothing has the name yet, there is nothing to hide.
+        let is_taken = |entry: &ScopeEntry| {
+            let key = NameKey::new(Some(entry.name), names.text(entry.name));
+            scopes
+                .iter()
+                .any(|frame| frame.named_rev(key).next().is_some())
+        };
+        let marks: Vec<ScopeEntry> = opened
+            .into_iter()
+            .flat_map(|names_of| contribution_marks(names, names_of, generation, pos))
+            .filter(is_taken)
+            .map(|mark| ScopeEntry {
+                decline: Some(DeclineCause::SignatureScreened),
+                ..mark
+            })
+            .collect();
+        self.lexical.module_frame().extend(marks);
+    }
+
     /// The qualified paths of `[<AutoOpen>]` modules directly under `container`
     /// (see [`super::model::is_directly_in`]) — the **distinct paths**, from
     /// earlier files' non-`private` ones ([`ProjectItems::auto_open_modules_directly_in`](super::model::ProjectItems::auto_open_modules_directly_in),
@@ -1888,6 +1945,25 @@ impl<'a> Resolver<'a> {
                 .project_auto_open_submodules_in(namespace)
                 .iter()
                 .any(|sub| self.namespace_fold_has_hidden_values(sub))
+    }
+
+    /// [`Self::namespace_fold_has_hidden_values`], leaving out each
+    /// `[<AutoOpen>]` submodule whose names signature files list: the fold
+    /// hides those by name ([`Self::hide_names_of_open`]).
+    fn namespace_fold_has_unlisted_values(&self, namespace: &[String]) -> bool {
+        fn unlisted(resolver: &Resolver<'_>, module: &[String]) -> bool {
+            resolver.module_has_hidden_values(module)
+                && resolver.names_listed_by_signatures(module).is_none()
+                || resolver
+                    .project_auto_open_submodules_in(module)
+                    .iter()
+                    .any(|sub| unlisted(resolver, sub))
+        }
+        self.module_has_hidden_values(namespace)
+            || self
+                .project_auto_open_submodules_in(namespace)
+                .iter()
+                .any(|sub| unlisted(self, sub))
     }
 
     /// The names of **constructible project types** (`SlotClass::Evicts` /
@@ -3102,10 +3178,10 @@ impl<'a> Resolver<'a> {
                 self.lexical.module_frame().extend(entries);
             }
             // A fragment bringing value-space names we cannot enumerate (an active
-            // pattern, an alias, an `extern`) bumps the generation before it folds,
-            // so its unenumerable name shadows (stales) everything folded earlier.
+            // pattern, an alias, an `extern`) hides everything folded earlier
+            // before it folds, or only the names that its signature lists.
             if self.module_has_hidden_values(&frag_path) {
-                self.scope.open_generation += 1;
+                self.hide_names_of_open(&frag_path, open_pos);
             }
             count +=
                 self.open_module_values(&frag_path, open_pos, OpenedMembers::Fragment(frag_file));

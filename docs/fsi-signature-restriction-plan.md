@@ -496,6 +496,17 @@ with these mechanics settled in review/probing:
   (WoofWare.Incremental's `OnUpdateHandler.fsi`);
   `tests/all/sig_namespace_fold_diff.rs` grades a shape table and a pairwise
   grid of collisions against FCS.
+- **A signatured module shadows by name too.** An `open` of a module that has
+  a signature file can bring in only what the signature declares
+  (`SigScreen::opened`): the names of its `val`s, active patterns, types,
+  union cases, exceptions and nested modules. So each earlier name that is one
+  of those is hidden, and every other earlier name keeps its meaning
+  (`Resolver::hide_names_of_open`). The same goes for a signatured
+  `[<AutoOpen>]` module, when its namespace is opened. Two things still hide
+  every earlier name: a type that may be `[<AutoOpen>]`, which can bring in
+  another type's members, and a signature that didn't parse cleanly.
+  `tests/all/signature_module_open_grid.rs` holds each kind of declaration to
+  FCS.
 - **Incremental fold:** the stash joins `same_export_contribution`, so a
   `.fsi` surface edit invalidates the suffix; the impl-slot append runs in
   both folds before the in-sync comparison.

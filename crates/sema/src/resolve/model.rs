@@ -141,6 +141,19 @@ pub(super) struct SigRoot {
     pub(super) implicit: bool,
 }
 
+/// Paths of the containers in a signature that hold a type which is
+/// `[<AutoOpen>]` ([`SigScreen::auto_open_type_containers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct AutoOpenTypeContainers {
+    /// The type's attribute is spelled so, or the container brings in a name
+    /// that nothing can list.
+    pub(super) certain: Vec<Vec<String>>,
+    /// The type has static members and an attribute that is `[<AutoOpen>]`
+    /// only if something in the project or a library renames that
+    /// ([`ProjectItems::trusts_attribute_spellings_of`]).
+    pub(super) if_renamed: Vec<Vec<String>>,
+}
+
 /// What a `.fsi` signature file contributes to the Compile-order fold in
 /// Stage 1 of `docs/fsi-signature-restriction-plan.md`: not exports (Stage 2),
 /// but a **screen** — the roots it constrains plus a deliberately
@@ -174,7 +187,7 @@ pub(super) struct SigScreen {
     /// [`HiddenNames::Borrowed`]. Collected from the signature because its
     /// attribute is authoritative on its own (fsc-probed: it fires with a
     /// bare implementation type, exactly as for modules — conclusion 6).
-    pub(super) auto_open_type_containers: Vec<Vec<String>>,
+    pub(super) auto_open_type_containers: AutoOpenTypeContainers,
     /// Qualified paths of **value-namespace members the signature declares
     /// directly under a `namespace` fragment** — union/enum case names and
     /// exception constructors (a `val` cannot sit directly under a
@@ -230,6 +243,9 @@ pub(super) struct SigScreen {
     /// ([`ProjectItems::namespace_shadow_names`]) rather than hiding the whole
     /// namespace behind a generation barrier.
     pub(super) namespace_unexported_names: Vec<(Vec<String>, String)>,
+    /// The unqualified names that an `open` of one of its modules can bring
+    /// into scope ([`super::contributors::signature_open_names`]).
+    pub(super) opened: Contribution,
     /// Every attribute name the signature writes, as written
     /// ([`super::contributors::attribute_spellings`]) — what decides whether a
     /// referenced assembly's undecoded abbreviation could be one of its
@@ -1528,6 +1544,30 @@ impl ProjectItems {
         )
     }
 
+    /// The unqualified names that an `open` of module `path` can bring into
+    /// scope from modules with a signature file, or `None` if it can bring one
+    /// that no signature lists.
+    ///
+    /// This covers the signatures whose modules are at `path`, around it or
+    /// under it, and each gives the names of its whole file. The caller must
+    /// ask about what no signature covers
+    /// ([`Self::opaque_hidden_value_module`]).
+    pub(super) fn signature_open_names(&self, path: &[String]) -> Option<Vec<&Contribution>> {
+        let mut names = Vec::new();
+        for (screen, _) in &self.sig_screens {
+            let covers =
+                |root: &SigRoot| path.starts_with(&root.path) || root.path.starts_with(path);
+            if !screen.roots.iter().any(covers) {
+                continue;
+            }
+            if screen.opened.unlisted {
+                return None;
+            }
+            names.push(&screen.opened);
+        }
+        (!names.is_empty()).then_some(names)
+    }
+
     pub(super) fn sig_screened_path(&self, names: &[String]) -> bool {
         self.screened_path(names, false)
     }
@@ -2626,7 +2666,13 @@ impl FileExportIndices {
             // signature text need not name, and its verdict does not depend on
             // the implementation carrying the attribute — so the marker comes
             // from the screen rather than the implementation's own decl.
-            for path in &screen.auto_open_type_containers {
+            let containers = &screen.auto_open_type_containers;
+            let if_renamed = (!trust_attribute_spellings).then_some(&containers.if_renamed);
+            for path in containers
+                .certain
+                .iter()
+                .chain(if_renamed.into_iter().flatten())
+            {
                 push_hidden(&mut fi, DeclPath::new(names, path), HiddenNames::Borrowed);
             }
         } else {

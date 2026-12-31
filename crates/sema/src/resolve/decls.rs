@@ -1602,17 +1602,18 @@ impl<'a> Resolver<'a> {
                         // double-bump and stale names FCS resolves (the marker's
                         // declaration site documents exactly this split).
                         //
-                        // The bump's position splits on marker provenance
+                        // What it does splits on marker provenance
                         // (`docs/fsi-signature-restriction-plan.md`, the
                         // open-fold slice). When every hidden marker for `gp`
                         // is **sig-screened** — no marker from this file's own
                         // decls, none from an unscreened earlier file — the
                         // names the barrier fears are bounded by the signature
-                        // text, and THE FOLD's per-name screen demotion below
-                        // (`sig_screened_open_name`) already defers exactly
-                        // those among this open's own assembly entries. Bump
-                        // BEFORE the fold, so those entries carry the fresh
-                        // generation and the ones the signature provably cannot
+                        // text. Then only the earlier entries of those names
+                        // are hidden (`hide_names_of_open`), and THE FOLD's
+                        // per-name screen demotion below
+                        // (`sig_screened_open_name`) defers those among this
+                        // open's own assembly entries. That happens BEFORE the
+                        // fold, so the entries the signature provably cannot
                         // expose fall through to the assembly as FCS does
                         // (probed: a sig-`private` or sig-hidden name after
                         // `open` of the signatured module binds the colliding
@@ -1632,15 +1633,10 @@ impl<'a> Resolver<'a> {
                         let project_module_bump = has_project_module
                             && !resolved_alias
                             && self.module_has_hidden_values(gp);
-                        let bump_covered_by_screen = project_module_bump
-                            && !self
-                                .index
-                                .modules_with_hidden_values
-                                .iter()
-                                .any(|path| path.starts_with(gp.as_slice()))
-                            && !self.preceding.opaque_hidden_value_module(gp);
+                        let bump_covered_by_screen =
+                            project_module_bump && self.only_signatures_hide_values(gp);
                         if bump_covered_by_screen {
-                            self.scope.open_generation += 1;
+                            self.hide_names_of_open(gp, pos);
                         }
                         // A group that hides names we cannot LIST needs more than the
                         // per-head staleness veto: the hidden name could itself be a
