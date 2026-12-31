@@ -7747,7 +7747,7 @@ mod tests {
             .args(["build", "-c", "Release", "--nologo"])
             .args(properties)
             .arg(&project);
-        let status = crate::spawn::status_serialised(&mut build)
+        let status = crate::spawn::status_serialised(build)
             .expect("spawn dotnet build for MiniLibFs fixture");
         assert!(status.success(), "dotnet build MiniLibFs fixture failed");
         let dll = project.join("bin/Release/net10.0/MiniLibFs.dll");
