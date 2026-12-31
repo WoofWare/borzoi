@@ -2378,6 +2378,35 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
+    /// The name the F# compiler gives the project's assembly. A referenced
+    /// library's `InternalsVisibleTo` names a project by this.
+    ///
+    /// fsc names an assembly after its output file without the last extension
+    /// (`DecideNames`, CompilerConfig.fs), and the SDK passes it
+    /// `$(TargetName)$(TargetExt)` (`@(IntermediateAssembly)`). So the name is
+    /// `$(TargetName)` (which defaults to `$(AssemblyName)`) where `TargetExt`
+    /// is `.dll` or `.exe`, and `$(OtherFlags)` holds no output switch or
+    /// response file that could name another output. A project that never
+    /// sets `TargetExt` imports no SDK or common targets, so no build runs fsc
+    /// for it to name otherwise; the common targets would make it `.dll` or
+    /// `.exe`. `None` otherwise, and if the project failed to evaluate or the
+    /// evaluation can't be sure of the name.
+    pub fn assembly_name_for_project(&mut self, project_path: &Path) -> Option<String> {
+        let evaluated = self.evaluated(project_path)?;
+        let parsed = &evaluated.parsed;
+        match parsed.property("TargetExt") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(ext) if ext == ".dll" || ext == ".exe" => {}
+            _ => return None,
+        }
+        match parsed.property("OtherFlags") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(flags) if !may_name_the_output(&flags) => {}
+            _ => return None,
+        }
+        evaluated_output_name(project_path, evaluated)
+    }
+
     /// Which SDK supplies the project's F# compiler? Return `None` if the project
     /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
@@ -2946,6 +2975,19 @@ fn fsproj_entries(dir: &Path, observation: &Observation) -> Vec<PathBuf> {
     };
     hits.sort();
     hits
+}
+
+/// Whether `flags`, a `$(OtherFlags)` value, may give fsc an output file of
+/// its own: an `-o` or `--out` switch in any spelling fsc reads, or a
+/// response file (`@`), which may hold one.
+fn may_name_the_output(flags: &str) -> bool {
+    flags.contains('@')
+        || flags.split_whitespace().any(|token| {
+            let token = token.trim_matches('"').to_ascii_lowercase();
+            ["-o", "--out", "/o", "/out"]
+                .iter()
+                .any(|switch| token == *switch || token.starts_with(&format!("{switch}:")))
+        })
 }
 
 /// The node's effective output-file base name from one evaluation
