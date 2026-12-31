@@ -16,10 +16,11 @@ use borzoi_sema::FcsRange as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode, SyntaxToken};
+use borzoi_cst::syntax::{TextRange, TextSize};
+use borzoi_sema::{Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason_in;
@@ -30,7 +31,7 @@ use crate::handlers::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
-use crate::position::position_to_offset;
+use crate::position::{offset_to_position, position_to_offset};
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
@@ -59,6 +60,11 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// The symbol is a type, and its name is written in `file`, on the line
+    /// numbered `line` from one, where the analyzer resolved nothing. F#
+    /// counts a call of the type's constructor (`T 3`) as a use of the type,
+    /// and the analyzer doesn't resolve those, so it can't list every use.
+    UnresolvedSpelling { file: PathBuf, line: usize },
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -92,6 +98,12 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::UnresolvedSpelling { file, line } => format!(
+                "Find-references can't list every use of this type. Its name is written at \
+                 {}:{line}, where the analyzer couldn't tell what it means, and it may call the \
+                 type's constructor there (F# counts `T 3` as a use of `T`).",
+                file.display()
+            ),
         }
     }
 }
@@ -392,13 +404,202 @@ fn project_references(
         docs,
         watch,
     )?;
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved, in its own file or a later one.
+    let scan = match type_declared_at(&fold.resolved, target_res, idx) {
+        Some((decl_file, def)) => {
+            let mut refusal = None;
+            for file_idx in decl_file..fold.resolved.len() {
+                watch.check()?;
+                let Some(impl_file) = fold.parses.files()[file_idx].file.as_impl() else {
+                    continue;
+                };
+                let text = &fold.parses.texts()[file_idx];
+                if let Some(at) = unresolved_spelling(
+                    impl_file.syntax(),
+                    text,
+                    fold.resolved.file(file_idx),
+                    &type_names(
+                        fold.parses.texts()[decl_file]
+                            .get(usize::from(def.range.start())..usize::from(def.range.end()))
+                            .unwrap_or_default(),
+                    ),
+                    &|res| names_a_value(&fold.resolved, file_idx, res),
+                ) {
+                    refusal = Some(UsesUnknown::UnresolvedSpelling {
+                        file: fold.parses.paths()[file_idx].clone(),
+                        line: offset_to_position(text, at).line as usize + 1,
+                    });
+                    break;
+                }
+            }
+            refusal.map_or(Ok(scan), Err)
+        }
+        None => Ok(scan),
+    };
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
+        scan,
         label_cost: labels.cost,
     }))
+}
+
+/// The declaration of `target_res` (the target at a cursor in file `cursor`),
+/// and the file it's in, if it's a type declared in the project.
+fn type_declared_at(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    let (file, def) = match target_res {
+        Resolution::Local(id) => (cursor, resolved.file(cursor).def(id)),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+            resolved.item_def(target_res)?
+        }
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return None,
+    };
+    (def.kind == DefKind::Type).then_some((file, def))
+}
+
+/// The names a type declared as `declared` is written as: its name without
+/// backticks, and without `Attribute` too where it ends so, as an attribute
+/// is written.
+fn type_names(declared: &str) -> Vec<String> {
+    let name = unticked(declared);
+    let mut names = vec![name.to_string()];
+    if let Some(short) = name
+        .strip_suffix("Attribute")
+        .filter(|short| !short.is_empty())
+    {
+        names.push(short.to_string());
+    }
+    names
+}
+
+/// Remove the double backticks around `text`, if it has them.
+fn unticked(text: &str) -> &str {
+    text.strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(text)
+}
+
+/// The first token from `token` on, stepping with `step`, that isn't trivia.
+fn non_trivia(
+    mut token: Option<SyntaxToken>,
+    step: fn(&SyntaxToken) -> Option<SyntaxToken>,
+) -> Option<SyntaxToken> {
+    while token.as_ref().is_some_and(|t| t.kind().is_trivia()) {
+        token = token.as_ref().and_then(step);
+    }
+    token
+}
+
+/// Check whether `res` names a value: a local or an item declared as a
+/// value, a parameter or a pattern's variable.
+fn names_a_value(resolved: &ResolvedProject, file: usize, res: Resolution) -> bool {
+    let def = match res {
+        Resolution::Local(id) => Some(resolved.file(file).def(id)),
+        Resolution::Item(_) => resolved.item_def(res).map(|(_, def)| def),
+        _ => None,
+    };
+    def.is_some_and(|def| {
+        matches!(
+            def.kind,
+            DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+        )
+    })
+}
+
+/// Check whether `token` is the name a declaration gives something that
+/// isn't a value or a type the resolver records: a module or namespace
+/// (in its header or an abbreviation), a record's, class's or union case's
+/// field, a union or enum case.
+fn declares_another_name(token: &SyntaxToken) -> bool {
+    let Some(parent) = token.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        SyntaxKind::RECORD_FIELD_DECL
+        | SyntaxKind::UNION_CASE
+        | SyntaxKind::UNION_CASE_FIELD
+        | SyntaxKind::ENUM_CASE
+        | SyntaxKind::VAL_FIELD
+        | SyntaxKind::ANON_RECD_TYPE_FIELD => true,
+        SyntaxKind::LONG_IDENT => parent.parent().is_some_and(|header| {
+            matches!(
+                header.kind(),
+                SyntaxKind::NESTED_MODULE_DECL
+                    | SyntaxKind::MODULE_OR_NAMESPACE
+                    | SyntaxKind::MODULE_ABBREV_DECL
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Find the first identifier in `text` (whose tree is `root`, and whose
+/// resolutions are `file`'s) written as one of `names`, without backticks,
+/// that is no declaration and that the resolver left unresolved: with no
+/// resolution recorded, or a deferred one. Comments, strings and inactive
+/// code aren't identifiers, so they don't count.
+fn unresolved_spelling(
+    root: &SyntaxNode,
+    text: &str,
+    file: &ResolvedFile,
+    names: &[String],
+    is_value: &dyn Fn(Resolution) -> bool,
+) -> Option<usize> {
+    let declarations: HashSet<TextRange> = file.defs().map(|def| def.range).collect();
+    names
+        .iter()
+        .filter(|name| !name.is_empty())
+        .flat_map(|name| {
+            text.match_indices(name.as_str())
+                .map(move |(at, _)| (at, name))
+        })
+        .filter_map(|(at, name)| {
+            let offset = TextSize::new(u32::try_from(at).ok()?);
+            let token = root
+                .token_at_offset(offset)
+                .find(|token| token.kind() == SyntaxKind::IDENT_TOK)?;
+            if unticked(token.text()) != name.as_str() || declares_another_name(&token) {
+                return None;
+            }
+            // Beside a dot, a resolved value shows what the name is: after a
+            // value (`t.Status`) it's a member or field, and before one
+            // (`NodeId.invariant`) a module.
+            let beside_a_value = |step: fn(&SyntaxToken) -> Option<SyntaxToken>| {
+                let dot = non_trivia(step(&token), step)?;
+                if dot.kind() != SyntaxKind::DOT_TOK {
+                    return None;
+                }
+                let other = non_trivia(step(&dot), step)?;
+                let res = file.resolutions().get(&other.fcs_range())?;
+                Some(is_value(*res))
+            };
+            if beside_a_value(|t| t.prev_token()) == Some(true)
+                || beside_a_value(|t| t.next_token()) == Some(true)
+            {
+                return None;
+            }
+            let range = token.fcs_range();
+            let recorded = file
+                .resolutions()
+                .get(&range)
+                .or_else(|| file.attribute_resolutions().get(&range));
+            let unresolved = match recorded {
+                None => !declarations.contains(&range),
+                Some(res) => matches!(res, Resolution::Deferred(_) | Resolution::Unresolved),
+            };
+            unresolved.then_some(at)
+        })
+        .min()
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -718,15 +919,46 @@ fn single_file_references(
         });
     }
     scan_span.record("result_count", out.len() as i64);
-    ReferencesAnswer {
-        mode: "single_file",
-        target_kind: resolution_kind(target_res),
-        project_files: 1,
-        scan: Ok(ReferenceScan {
+    // A type's list holds its uses only where nothing written as its name is
+    // left unresolved ([`unresolved_spelling`]).
+    let unresolved = resolved
+        .resolved_def(target_res)
+        .filter(|def| def.kind == DefKind::Type)
+        .and_then(|def| {
+            let declared =
+                text.get(usize::from(def.range.start())..usize::from(def.range.end()))?;
+            unresolved_spelling(
+                file.syntax(),
+                text,
+                &resolved,
+                &type_names(declared),
+                &|res| {
+                    resolved.resolved_def(res).is_some_and(|def| {
+                        matches!(
+                            def.kind,
+                            DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal
+                        )
+                    })
+                },
+            )
+        });
+    let scan = match (unresolved, uri.to_file_path()) {
+        (Some(at), Ok(path)) => Err(UsesUnknown::UnresolvedSpelling {
+            file: path,
+            line: offset_to_position(text, at).line as usize + 1,
+        }),
+        (Some(_), Err(())) => Err(UsesUnknown::NotAnalysed),
+        (None, _) => Ok(ReferenceScan {
             locations: out,
             files_scanned,
             resolutions_scanned,
         }),
+    };
+    ReferencesAnswer {
+        mode: "single_file",
+        target_kind: resolution_kind(target_res),
+        project_files: 1,
+        scan,
         label_cost: LabelCost::default(),
     }
 }
