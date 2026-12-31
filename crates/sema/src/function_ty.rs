@@ -59,17 +59,8 @@ use crate::infer::{constrained_parameter, rejected_by_attributes};
 use crate::member_ty::primitive_to_ty;
 use crate::ty::{FSHARP_CORE_RENAMED, Ty, TyKind, TyPath, TyTable};
 
-/// FSharp.Core's public-key token.
-const FSHARP_CORE_PUBLIC_KEY_TOKEN: [u8; 8] = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a];
-
 /// F#'s `unit`, as FCS names it.
 const UNIT: &str = "Microsoft.FSharp.Core.Unit";
-
-/// Whether `id` is FSharp.Core: its name *and* its public-key token, so that
-/// an assembly that merely calls itself `FSharp.Core` is not believed.
-fn is_fsharp_core(id: &AssemblyIdentity) -> bool {
-    id.name == "FSharp.Core" && id.public_key_token == Some(FSHARP_CORE_PUBLIC_KEY_TOKEN)
-}
 
 /// Why the method signature in a referenced assembly didn't give us an F#
 /// function type.
@@ -234,7 +225,7 @@ pub(crate) fn builtin_operator(
         _ => return None,
     };
     let module = env.entity(handle);
-    if !is_fsharp_core(&module.assembly)
+    if !module.assembly.is_fsharp_core()
         || env.entity_full_name(handle) != "Microsoft.FSharp.Core.Operators"
     {
         return None;
@@ -678,7 +669,7 @@ impl Bridge<'_> {
                 name,
                 type_args,
                 segment_arities,
-            } if is_fsharp_core(assembly.as_ref().unwrap_or(self.declaring))
+            } if assembly.as_ref().unwrap_or(self.declaring).is_fsharp_core()
                 && is_fsharp_core_namespace(namespace)
                 && (type_args.is_empty() || name == "FSharpFunc") =>
             {
@@ -875,7 +866,7 @@ impl Bridge<'_> {
         let source = match &entity.source_name {
             None => entity.name.as_str(),
             Some(source)
-                if is_fsharp_core(&entity.assembly)
+                if entity.assembly.is_fsharp_core()
                     && FSHARP_CORE_RENAMED.iter().any(|&(ns, compiled, src, _)| {
                         ns == namespace && compiled == entity.name && src == source
                     }) =>
@@ -903,7 +894,7 @@ impl Bridge<'_> {
 /// `int array` is `System.Int32[]`) — or `None`.
 ///
 /// Read only for FSharp.Core's own abbreviation: the marker's assembly is
-/// FSharp.Core by name *and* public-key token ([`is_fsharp_core`]), never a
+/// FSharp.Core by name *and* public-key token ([`AssemblyIdentity::is_fsharp_core`]), never a
 /// name spelled `option`. Its target must be the array tycon, or a tycon one
 /// step away ([`AssemblyEnv::abbreviation_direct_tycon`]) applied to exactly
 /// the abbreviation's own parameters in order, whose path the signature
@@ -919,7 +910,7 @@ pub(crate) fn fsharp_core_abbreviation_ty(
 ) -> Option<Ty> {
     let entity = env.entity(marker);
     if entity.kind != EntityKind::Abbreviation
-        || !is_fsharp_core(&entity.assembly)
+        || !entity.assembly.is_fsharp_core()
         || entity.generic_parameters.len() != args.len()
         || entity.generic_parameters.iter().any(constrained_parameter)
     {

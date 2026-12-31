@@ -618,14 +618,9 @@ pub enum OpenFoldSpace {
 /// name FCS itself demangles, so `total` / `single_case` / the case list are
 /// exactly what FCS computes.
 ///
-/// [`ActivePatternShape::arity`] is always `None`. The metadata parameter count
-/// over-counts F#'s type-derived `paramCount` under argument tupling (the
-/// flattened IL signature of an F# assembly cannot distinguish a curried group
-/// from a tupled one — its `arg_group_count` is `None` for the same reason), and
-/// an *over*-estimated arity is a wrong commit (a use at `k = paramCount + 1`
-/// would treat the result binder as a parameter). So arity stays unknown, and
-/// only a **total single-case** recognizer — whose split is `frontAndBack`, arity
-/// -free — changes behaviour; a partial one keeps today's fabricate-a-binder.
+/// The name doesn't say how many parameters the pattern takes, so
+/// [`ActivePatternShape::arity`] is `None`, and the caller adds the count
+/// ([`MethodLike::arguments_taken`](borzoi_assembly::MethodLike::arguments_taken)).
 ///
 /// Used only by the fold ([`AssemblyEnv::fold_container_into`], for `open
 /// <module>` / `open <namespace>`); the caller has already established the
@@ -4714,22 +4709,16 @@ impl AssemblyEnv {
             if authoritative_module && name.starts_with('|') {
                 match active_pattern_banana(&name) {
                     Some((tags, shape)) => {
-                        // The banana name carries totality and the case list; the
-                        // *arity* comes from the val's argument-group count, which
-                        // the F# signature pickle supplies (`MethodLike::arg_group_count`
-                        // — FCS's own `ValReprInfo`, not the flattened IL parameter
-                        // list, which cannot tell `f a b` from `f (a, b)`). The last
-                        // group is the value being matched, so the recognizer's
-                        // parameter count is one fewer. Absent — a val the merge did
-                        // not claim, or a non-F# projection — the arity stays
-                        // unknown and only the arity-free total single-case split
-                        // applies, as before.
+                        // The name gives the cases and whether the pattern is
+                        // total. How many parameters it takes goes by its type:
+                        // the last argument is the value being matched, and the
+                        // parameters are the ones before it.
                         let arity = idx
                             .and_then(|idx| match self.member_at(handle, idx) {
-                                Member::Method(m) => m.arg_group_count,
+                                Member::Method(m) => m.arguments_taken(&entity.assembly),
                                 _ => None,
                             })
-                            .and_then(|groups| groups.checked_sub(1));
+                            .and_then(|taken| taken.checked_sub(1));
                         let shape = ActivePatternShape { arity, ..shape };
                         // The tags carry the recognizer shape. Whether that shape
                         // may actually drive a use-site split is decided at the

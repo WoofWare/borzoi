@@ -26,8 +26,8 @@
 use std::path::PathBuf;
 
 use borzoi_assembly::{
-    Access, CaseFields, Entity, EntityKind, Member, MethodLike, MethodSignature, Nullability,
-    Primitive, TypeRef, UnionCase, UnionCases, ValMeasures,
+    Access, ArgGroup, ArgGroups, CaseFields, CurriedArgs, Entity, EntityKind, Member, MethodLike,
+    MethodSignature, Nullability, Primitive, TypeRef, UnionCase, UnionCases, ValMeasures,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
@@ -39,7 +39,8 @@ use crate::resolve::{ProjectFile, Resolution, ResolvedProject, SourceFile, resol
 use crate::test_support::missing::{Gap, lacking};
 use crate::test_support::unread_reference_rows::{Probe, ProbeKind, Program, programs};
 
-/// A public static method of `X`, returning `int`, with `params` parameters.
+/// A public static method of `X` that F# code writes as `name ()` and that
+/// returns `int`.
 fn static_method(name: &str) -> Member {
     Member::Method(Box::new(MethodLike {
         val_facts: borzoi_assembly::ValFacts::NotFSharp,
@@ -52,7 +53,10 @@ fn static_method(name: &str) -> Member {
             return_nullability: Nullability::Oblivious,
         },
         arg_group_count: Some(1),
-        arg_groups: borzoi_assembly::ArgGroups::NotFSharp,
+        arg_groups: ArgGroups::Read(Box::new(CurriedArgs {
+            leading_receiver: false,
+            groups: vec![ArgGroup { args: vec![] }],
+        })),
         is_static: true,
         is_virtual: false,
         is_abstract: false,

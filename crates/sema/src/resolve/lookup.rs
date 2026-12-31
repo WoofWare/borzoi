@@ -3505,6 +3505,22 @@ impl<'a> Resolver<'a> {
             .map(|entry| (entry.resolution, entry.opened_ap_shape))
     }
 
+    /// Whether `name` is in scope as the case of a library's active pattern
+    /// that takes parameters, or may. For a head whose scan was stopped by an
+    /// `open` that may hide the pattern: F# may still find it.
+    pub(super) fn hidden_active_pattern_may_take_parameters(&self, name: &str) -> bool {
+        let key = NameKey::of(self.assemblies.names(), name);
+        self.lexical
+            .scopes
+            .iter()
+            .flat_map(|frame| frame.named_rev(key))
+            .any(|entry| match entry.opened_ap_shape {
+                OpenedApShape::NotATag => false,
+                OpenedApShape::Withheld => true,
+                OpenedApShape::Known(shape) => shape.single_case && shape.arity != Some(0),
+            })
+    }
+
     /// The scope entry [`case_reference`](Self::case_reference) resolves a
     /// pattern-position `name` to — the latest in-scope **case** entry (values do
     /// not shadow a case in the constructor namespace), or `None` when none is in
