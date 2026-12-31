@@ -1,0 +1,306 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_annotation_constraints_grid::
+"module M\nlet f x = [ yield g x : 'T list when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T list when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : 'T when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int * 'T when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int -> 'T when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : a:int / 2 ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> 'T when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> / 'T ]\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : (member M : int -> int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : comparison ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : comparison and 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : comparison and 'T :> A and 'U : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : delegate<int, unit> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : enum<int> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : equality ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : not null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : not struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : null ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : struct ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T : unmanaged ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when 'T :> System.IDisposable ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when (^T or ^U) : (static member M : ^T -> ^U) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when IDisposable<'T> ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int * 'T when ^T : (static member M : int) ]\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = [ yield g x : int -> int / 'T ]\nlet after = 1\n" | both accept, the trees differ
+"module M\nlet f x = async { return g x : 'T list when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T list when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int * 'T }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int -> 'T }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : a:int / 2 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> / 'T }\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int * 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = async { return g x : int -> int / 'T }\nlet after = 1\n" | both accept, the trees differ
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T list when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int * 'T }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int -> 'T }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : a:int / 2 }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> / 'T }\nlet after = 1\n" | we accept, FCS rejects
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : (member M : int -> int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : comparison and 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : comparison and 'T :> A and 'U : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : comparison }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : delegate<int, unit> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : enum<int> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : equality }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : not null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : not struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : null }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : struct }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T : unmanaged }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when 'T :> System.IDisposable }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when (^T or ^U) : (static member M : ^T -> ^U) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when IDisposable<'T> }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int * 'T when ^T : (static member M : int) }\nlet after = 1\n" | we reject, FCS accepts
+"module M\nlet f x = seq { yield! g x : int -> int / 'T }\nlet after = 1\n" | both accept, the trees differ

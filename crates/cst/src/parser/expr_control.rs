@@ -1184,12 +1184,29 @@ impl<'src> Parser<'src> {
         // Drain the one-sided SeqBlock close opened by `->`. Stamp zero-width
         // (no `bump_into`) so a surrounding closer / trailing trivia is not
         // pulled in, mirroring `parse_fun_expr`.
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::RightBlockEnd)), _)),
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
+        match self.peek().cloned() {
+            Some((Ok(FilteredToken::Virtual(Virtual::RightBlockEnd)), _)) => {
+                self.builder.token(SyntaxKind::ERROR, "");
+                self.filtered.advance();
+            }
+            // The body goes on to the end of what holds the `for`, unless an
+            // annotation ends it (`{ for y in x -> y : int; z }`). FCS takes
+            // nothing after one.
+            // (The lex filter gives an `in` and a `then` as layout tokens.)
+            Some((Ok(tok), span))
+                if self
+                    .next_non_trivia_raw_at_pos_with_span()
+                    .is_some_and(|(raw, at)| {
+                        matches!(raw, Token::In | Token::Then)
+                            || (at == span && matches!(tok, FilteredToken::Raw(_)))
+                    }) =>
+            {
+                self.errors.push(ParseError {
+                    message: "unexpected token after the body of a `for … ->`".to_string(),
+                    span,
+                });
+            }
+            _ => {}
         }
     }
 

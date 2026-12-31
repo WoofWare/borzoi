@@ -248,15 +248,12 @@ fn diff_raw_keyword_grid_line_breaks() {
 
 /// Offside-layout cells that diverge from FCS independently of the raw
 /// spellings (they diverge identically without the raw-keyword productions):
-/// a `try` directly nested in another `try`'s body, which FCS rejects; and a
-/// `: T` annotation after a `then` sequence, which FCS applies to the whole
-/// sequence.
+/// a `try` directly nested in another `try`'s body, which FCS rejects.
 const OFFSIDE_CONTROL_KNOWN: &[&str] = &[
     "let v = (try try 1 with _ -> 1 with _ -> 1)\n",
     "let v = (try try 1 finally 1 with _ -> 1)\n",
     "let v = (try try 1 with _ -> 1 finally 1)\n",
     "let v = (try try 1 finally 1 finally 1)\n",
-    "let v = (1 then 1 : int)\n",
 ];
 
 /// The same expressions in an ordinary offside position, as a control: there
