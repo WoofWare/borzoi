@@ -10,7 +10,7 @@ use crate::doc_id::DocIdDialect;
 use crate::fsharp_pickle::model::PickledCcu;
 use crate::fsharp_resource::{
     b_stream_signature_resource_for_host, classify_fsharp_resource, decompress_deflate,
-    foreign_signature_data_present, is_compressed_kind, primary_signature_resource_for_host,
+    is_compressed_kind, other_signature_data_present, primary_signature_resource_for_host,
 };
 use crate::model::{
     Access, AccessorSlot, ArgGroups, AssemblyIdentity, AssemblyProjectionSkips, Augmentation,
@@ -337,7 +337,7 @@ impl Ecma335Assembly {
         // contain types from dependencies that the signature omits.
         // Otherwise infer names from IL and report any gaps below.
         let authoritative = matches!(&decoded, Some((_, Ok((_, join)))) if join.is_total())
-            && !foreign_signature_data_present(&resources, &self.identity.name);
+            && !other_signature_data_present(&resources, &self.identity.name);
         let reading = if !self.fsharp_marker {
             FSharpReading::Il
         } else if authoritative {
@@ -807,9 +807,9 @@ impl Ecma335Assembly {
             let resources = self.fsharp_resources()?;
             match primary_signature_resource_for_host(&resources, &self.identity.name) {
                 None => crate::PickleLayer::Unreadable("no host signature resource".to_string()),
-                Some(_) if foreign_signature_data_present(&resources, &self.identity.name) => {
+                Some(_) if other_signature_data_present(&resources, &self.identity.name) => {
                     crate::PickleLayer::Unreadable(
-                        "foreign CCUs' signatures are embedded beside the host's".to_string(),
+                        "it has another F# signature beside its own".to_string(),
                     )
                 }
                 Some(sig) => {

@@ -157,16 +157,19 @@ pub(crate) fn b_stream_signature_resource_for_host<'a>(
         .map(|r| r.payload.as_slice())
 }
 
-/// Does this assembly contain a primary signature for another compilation
-/// unit? If so, the host signature alone cannot account for all the types
-/// in the assembly. Different units can even declare the same name.
-pub(crate) fn foreign_signature_data_present(
-    resources: &[FSharpResource],
-    host_name: &str,
-) -> bool {
-    resources
+/// Does this assembly contain a primary signature besides the host's
+/// ([`primary_signature_resource_for_host`])? F# reads all of them. If so, the
+/// host's alone cannot account for all the types in the assembly. Different
+/// signatures can even declare the same name.
+///
+/// Another one is usually that of a dependency (`fsc --standalone`). But a
+/// project can also embed a file under the resource name of its own signature.
+pub(crate) fn other_signature_data_present(resources: &[FSharpResource], host_name: &str) -> bool {
+    let primary = resources
         .iter()
-        .any(|r| is_primary_signature_kind(r.kind) && !resource_suffix_equals(&r.name, host_name))
+        .filter(|r| is_primary_signature_kind(r.kind));
+    let host = primary_signature_resource_for_host(resources, host_name);
+    primary.count() > usize::from(host.is_some())
 }
 
 fn is_primary_signature_kind(kind: ResourceKind) -> bool {
@@ -194,6 +197,51 @@ fn resource_suffix_equals(resource_name: &str, host_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F# reads every primary signature in an assembly, whatever its name and whether it is
+    /// compressed.
+    #[test]
+    fn any_primary_signature_besides_the_hosts_is_another() {
+        for (names, other) in [
+            (&["FSharpSignatureData.Lib"][..], false),
+            (
+                &[
+                    "FSharpSignatureCompressedData.Lib",
+                    "FSharpSignatureCompressedDataB.Lib",
+                    "FSharpOptimizationData.Lib",
+                ],
+                false,
+            ),
+            (
+                &["FSharpSignatureData.Lib", "FSharpSignatureData.Dependency"],
+                true,
+            ),
+            (&["FSharpSignatureData.Dependency"], true),
+            (
+                &[
+                    "FSharpSignatureData.Lib",
+                    "FSharpSignatureCompressedData.Lib",
+                ],
+                true,
+            ),
+            (
+                &["FSharpSignatureData.Lib", "FSharpSignatureData.Lib"],
+                true,
+            ),
+        ] {
+            let resources = names.iter().map(|name| {
+                let (kind, _) = classify_fsharp_resource(name).expect("an F# resource");
+                FSharpResource {
+                    name: name.to_string(),
+                    kind,
+                    payload: Vec::new(),
+                }
+            });
+            let resources: Vec<FSharpResource> = resources.collect();
+            let found = other_signature_data_present(&resources, "Lib");
+            assert_eq!(found, other, "{names:?}");
+        }
+    }
 
     fn deflate(bytes: &[u8]) -> Vec<u8> {
         use flate2::{Compression, write::DeflateEncoder};

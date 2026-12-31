@@ -602,6 +602,8 @@ mod tests {
             public: false,
             auto_open: false,
             extension: false,
+            union_cases: Vec::new(),
+            members: Vec::new(),
         }
     }
 

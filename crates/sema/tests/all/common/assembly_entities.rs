@@ -28,7 +28,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use borzoi_oracle_harness::assembly_entities::{
-    ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind, FcsExtensionMember,
+    ExtensionStyle, FcsAccess, FcsEntity, FcsEntityKind, FcsExtensionMember, FcsName,
 };
 
 /// The oracle's answer for one request: one entry per ref, in request order.

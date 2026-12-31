@@ -10039,8 +10039,13 @@ let private namespaceSegments (e: FSharpEntity) : string[] =
         else
             [||]
 
+/// A name by which F# finds something in an entity, and whether that thing is
+/// public. If a public thing and a hidden one share a name, each has a row.
+type private EntityNameRow = { Name: string; Public: bool }
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
-/// entity of a referenced assembly, at every accessibility.
+/// entity of a referenced assembly, at every accessibility. `UnionCases` and
+/// `Members` are empty for an entity of an assembly that is not F#'s.
 type private AssemblyEntityRow =
     { Namespace: string[]
       Enclosing: string[]
@@ -10050,7 +10055,9 @@ type private AssemblyEntityRow =
       Access: string
       AutoOpen: bool
       RequireQualifiedAccess: bool
-      Extension: bool }
+      Extension: bool
+      UnionCases: EntityNameRow[]
+      Members: EntityNameRow[] }
 
 /// The `assembly-entities` kind's spelling of an entity's kind, tested in a
 /// fixed order: an F# module, an abbreviation, an exception declaration, a
@@ -10082,6 +10089,48 @@ let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
     |> Seq.exists (fun a ->
         let t = a.AttributeType
         t.AccessPath + "." + t.LogicalName = logicalPath)
+
+/// The names of `e`'s union cases. None is public if `e`'s representation is not.
+let private unionCaseNames (e: FSharpEntity) : EntityNameRow[] =
+    let shown = e.RepresentationAccessibility.IsPublic
+    [| for case in e.UnionCases -> { Name = case.Name; Public = shown && case.Accessibility.IsPublic } |]
+    |> Array.distinct
+    |> Array.sort
+
+/// The names by which F# finds a value, a member or a field that `e` declares
+/// itself. The values and the members come from what F# looks names up in, which
+/// only FCS's internals show: FCS's public list of members leaves out some that F#
+/// finds, such as the `Equals` that F# adds to a record. A module can have two
+/// values of one name. A path into it finds the first, but an `open` of it brings
+/// both, so both are here. An active pattern is there by its function's name, and
+/// not by its cases'. No field is public if `e`'s representation is not.
+let private memberNames (e: FSharpEntity) : EntityNameRow[] =
+    let entity = internalValue e "Entity"
+    let row (nameOf: string) (v: obj) : EntityNameRow =
+        match internalProperty v nameOf, internalValue (internalValue v "Accessibility") "IsPublic" with
+        | (:? string as name), (:? bool as isPublic) -> { Name = name; Public = isPublic }
+        | _ -> failwithf "%s has no %s or no accessibility" (v.GetType().FullName) nameOf
+    let shown = e.RepresentationAccessibility.IsPublic
+    [| for field in e.FSharpFields do
+           if not field.IsCompilerGenerated then
+               { Name = field.Name; Public = shown && field.Accessibility.IsPublic }
+       for value in internalItems (internalValue entity "ModuleOrNamespaceType") "AllValsAndMembers" do
+           match internalValue value "IsMember" with
+           | :? bool as isMember when not isMember -> row "LogicalName" value
+           | _ -> ()
+       for overloads in internalItems entity "MembersOfFSharpTyconByName" do
+           for v in internalItems overloads "Value" do
+               row "LogicalName" v
+               let info = internalValue (internalValue v "MemberInfo") "Value"
+               match internalValue info "MemberFlags" with
+               | :? SynMemberFlags as flags when
+                   flags.MemberKind = SynMemberKind.PropertyGet
+                   || flags.MemberKind = SynMemberKind.PropertySet
+                   ->
+                   row "PropertyName" v
+               | _ -> () |]
+    |> Array.distinct
+    |> Array.sort
 
 /// One FCS row of the `assembly-entities` extension universe: a value in an F#
 /// assembly's signature that might be an extension, whatever its accessibility.
@@ -10221,8 +10270,12 @@ let rec private collectAssemblyEntityRows
                 let extension =
                     read "Extension" (fun () ->
                         entityHasAttribute "System.Runtime.CompilerServices.ExtensionAttribute" e)
-                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension with
-                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext ->
+                let names (field: string) (f: FSharpEntity -> EntityNameRow[]) =
+                    read field (fun () -> if e.IsFSharp then f e else [||])
+                let unionCases = names "UnionCases" unionCaseNames
+                let members = names "Members" memberNames
+                match ownNs, name, compiledName, kind, access, autoOpen, requireQualifiedAccess, extension, unionCases, members with
+                | Some namespc, Some n, Some c, Some k, Some a, Some ao, Some rqa, Some ext, Some cs, Some ms ->
                     rows.Add
                         { Namespace = namespc
                           Enclosing = List.rev enclosing |> List.toArray
@@ -10232,7 +10285,9 @@ let rec private collectAssemblyEntityRows
                           Access = a
                           AutoOpen = ao
                           RequireQualifiedAccess = rqa
-                          Extension = ext }
+                          Extension = ext
+                          UnionCases = cs
+                          Members = ms }
                 | _ -> ()
             let nested =
                 try Ok e.NestedEntities
