@@ -25,17 +25,13 @@
 //! that doesn't give a trusted Compile order, a project whose own defines are
 //! unknown (a target outside the SDK may change them, and so take a name
 //! away), and every other refusal of the fold.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no request is answered over symbol sets yet")
-)]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::{FoldKey, ParseInputs, ProjectId, SemanticState};
 use crate::inbox::{Superseded, Watch};
-use crate::project_deferral::FoldRefusal;
+use crate::project_deferral::{FoldRefusal, SymbolSetsVerdict};
 use crate::vfs::Vfs;
 use crate::workspace::{DecidedSymbols, SymbolSet, Workspace};
 
@@ -84,6 +80,10 @@ impl SemanticState {
     /// their [`FoldKey`]s, so that the next search finds them cached; every
     /// other set's are dropped, with the parses only they used, so a session
     /// that types one `#if` name after another holds only the last one's.
+    ///
+    /// What it finds is recorded on the refusal of the project's fold under
+    /// its evaluation's own symbols, so that the message that explains the
+    /// refusal says what the sets came to ([`SymbolSetsVerdict`]).
     pub(crate) fn symbol_sets(
         &mut self,
         project: &Path,
@@ -94,6 +94,25 @@ impl SemanticState {
         let mut round = Vec::new();
         let found = self.search(project, workspace, docs, watch, &mut round)?;
         self.drop_sets_but(project, &round, workspace);
+        let verdict = match &found {
+            SymbolSets::Found { names, sets } if !names.is_empty() => {
+                Some(SymbolSetsVerdict::Answered { sets: sets.len() })
+            }
+            SymbolSets::TooMany { names } => Some(SymbolSetsVerdict::TooMany {
+                names: names.iter().cloned().collect(),
+            }),
+            SymbolSets::TooDear { names, parses } => Some(SymbolSetsVerdict::TooDear {
+                names: names.iter().cloned().collect(),
+                parses: *parses,
+            }),
+            SymbolSets::Found { .. } | SymbolSets::Refused(_) => None,
+        };
+        if let Some((FoldRefusal::UndecidedSymbols { sets, .. }, _)) = self
+            .observed_fold_refusals
+            .get_mut(&FoldKey::new(project, &SymbolSet::served()))
+        {
+            *sets = verdict;
+        }
         Ok(found)
     }
 

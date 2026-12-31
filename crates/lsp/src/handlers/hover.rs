@@ -80,9 +80,14 @@ pub fn handle_watched(
         // before this one nor the project's assemblies, so a name it resolves
         // where the folds declined is one it resolved by not looking.
         Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
-        // No project serves the file, or it is a signature item, which the
-        // folds leave inert.
-        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+        // A signature item, which the folds leave inert.
+        Some(_) => single_file_hover(state, &uri, &text, byte),
+        // No project's own fold serves the file. Where its project is refused
+        // only for names its build may add, every symbol set's fold may agree.
+        None => match hover_over_symbol_sets(state, &uri, &text, byte, watch)? {
+            Some(hover) => Some(hover),
+            None => single_file_hover(state, &uri, &text, byte),
+        },
     };
     if let Some(hover) = described {
         return Ok(Some(hover));
@@ -146,6 +151,100 @@ fn file_prefix(
     };
     Ok(Some(FilePrefix { located, inference }))
 }
+
+/// The hover of the project's fold under each symbol set its build may use,
+/// where the project is refused under its evaluation's own symbols only
+/// because its files read names the evaluation leaves undecided (#1254), and
+/// every set gives the same hover, its text and range alike.
+///
+/// Where every set has a hover over the same range but they differ, and
+/// every set leads go-to-definition to the same place, the hover says so:
+/// the name is the same one under every set, and what the hover would show of
+/// it, such as its type, depends on which of the names the build defines.
+///
+/// `None` where a set has no hover at the cursor, a set's fold declines, or
+/// the file is a signature item under one: the caller then answers as for a
+/// refused project.
+fn hover_over_symbol_sets(
+    state: &mut State,
+    uri: &lsp_types::Uri,
+    text: &str,
+    byte: usize,
+    watch: &Watch,
+) -> Result<Option<Hover>, Superseded> {
+    let Ok(path) = uri.to_file_path() else {
+        return Ok(None);
+    };
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) = semantic.locate_file_over_symbol_sets(&path, workspace, docs, watch)? else {
+        return Ok(None);
+    };
+    let names: Vec<String> = sets
+        .first()
+        .map(|first| first.symbols().values().keys().cloned().collect())
+        .unwrap_or_default();
+    let mut agreed: Option<Hover> = None;
+    let mut differ = false;
+    for located in sets {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(inference) = semantic.file_inference_watched(&located, workspace, docs, watch)?
+        else {
+            return Ok(None);
+        };
+        let prefix = FilePrefix { located, inference };
+        if !prefix.serves_implementation() {
+            return Ok(None);
+        }
+        let Some(hover) = project_hover(state, &prefix, text, byte) else {
+            return Ok(None);
+        };
+        match &agreed {
+            None => agreed = Some(hover),
+            Some(first) if *first == hover => {}
+            Some(first) if first.range == hover.range => differ = true,
+            Some(_) => return Ok(None),
+        }
+    }
+    let Some(agreed) = agreed else {
+        return Ok(None);
+    };
+    if !differ {
+        return Ok(Some(agreed));
+    }
+    if !super::definition::agrees_over_symbol_sets(state, &path, uri, byte, watch)? {
+        return Ok(None);
+    }
+    Ok(Some(Hover {
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: format!(
+                "{DEPENDS_ON_SYMBOLS}\n\nThis name is the same declaration whichever of {} \
+                 the build defines, but what hover shows of it, such as its type, depends on \
+                 which it does. Go to definition still finds it.",
+                names
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        }),
+        range: agreed.range,
+    }))
+}
+
+/// The heading of a hover that says what it shows depends on the build's
+/// symbols ([`hover_over_symbol_sets`]).
+pub const DEPENDS_ON_SYMBOLS: &str = "**Depends on the build's `#if` symbols**";
 
 /// Whether a position was classified against a real evaluated project. Lets
 /// [`definition_unavailable_hover`] fall back to single-file classification
