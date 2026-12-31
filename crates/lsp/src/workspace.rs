@@ -3081,6 +3081,7 @@ fn resolve_node_uncached(
     let outer_edges = edges_of(outer, purpose, is_entry);
     let outer_suppressed = references_suppressed(outer);
     let outer_incomplete = references_incomplete(outer, purpose, is_entry);
+    let mut own_conflict_rules = conflict_rules_changed(outer);
     if outer.not_an_inner_build {
         // Ahead of the caller-owned fast path below, for the reason
         // `Workspace::served_tfm_for_project` states: caller ownership excuses
@@ -3099,6 +3100,7 @@ fn resolve_node_uncached(
             compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            own_conflict_rules,
         };
     }
     if caller_owns_target_framework(extra_build_properties) {
@@ -3112,6 +3114,7 @@ fn resolve_node_uncached(
             compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            own_conflict_rules,
         };
     }
     if outer.tfm_untrusted {
@@ -3133,6 +3136,7 @@ fn resolve_node_uncached(
             compiled: None,
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            own_conflict_rules,
         };
     }
     if let Some(body) = &outer.body_target_framework {
@@ -3145,6 +3149,7 @@ fn resolve_node_uncached(
             compiled: evaluated_compiled(outer),
             references_uncertain: outer_suppressed,
             references_incomplete: outer_incomplete,
+            own_conflict_rules,
         };
     }
     let declared = &outer.declared_tfms;
@@ -3174,6 +3179,7 @@ fn resolve_node_uncached(
                 tfm,
                 references_uncertain: outer_suppressed,
                 references_incomplete: outer_incomplete,
+                own_conflict_rules,
             };
         }
     }
@@ -3193,6 +3199,7 @@ fn resolve_node_uncached(
                     compiled: evaluated_compiled(outer),
                     references_uncertain: outer_suppressed,
                     references_incomplete: outer_incomplete,
+                    own_conflict_rules,
                 };
             }
             let mut map = extra_build_properties.clone();
@@ -3210,6 +3217,7 @@ fn resolve_node_uncached(
                     compiled: None,
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
+                    own_conflict_rules: own_conflict_rules || conflict_rules_changed(&inner),
                 },
                 Some(inner) => NodeResult::Resolved {
                     edges: edges_of(&inner, purpose, is_entry),
@@ -3222,6 +3230,7 @@ fn resolve_node_uncached(
                     // so it is the one whose suppression applies.
                     references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
+                    own_conflict_rules: own_conflict_rules || conflict_rules_changed(&inner),
                 },
                 None => NodeResult::resolved(Vec::new()),
             };
@@ -3311,10 +3320,12 @@ fn resolve_node_uncached(
                 // references nothing.
                 references_uncertain: true,
                 references_incomplete: false,
+                own_conflict_rules,
             };
         };
         any_suppressed |= references_suppressed(&branch);
         any_incomplete |= references_incomplete(&branch, purpose, is_entry);
+        own_conflict_rules |= conflict_rules_changed(&branch);
         let branch_kinds = by_target(
             &mut edges_of(&branch, purpose, is_entry)
                 .into_iter()
@@ -3347,7 +3358,21 @@ fn resolve_node_uncached(
         references_incomplete: purpose == GraphWalkPurpose::CompileClosure
             && (any_incomplete || intersection_short)
             && !any_suppressed,
+        own_conflict_rules,
     }
+}
+
+/// Whether a file outside the SDK may change how the SDK settles a clash of
+/// reference DLLs. Its `ResolvePackageFileConflicts` task reads the
+/// `PackageConflictOverrides` items, and leaves out a reference that has
+/// `Aliases`. The target that runs the task is one of
+/// `ResolveAssemblyReferencesDependsOn`.
+fn conflict_rules_changed(evaluated: &EvaluatedProject) -> bool {
+    let definitions = &evaluated.parsed.foreign_definitions;
+    definitions.defines_item("PackageConflictOverrides")
+        || definitions.defines_metadata("Aliases")
+        || definitions.defines_target("_HandlePackageFileConflicts")
+        || definitions.defines_property("ResolveAssemblyReferencesDependsOn")
 }
 
 /// Whether the assemblies this evaluation's kept edges contribute may lack

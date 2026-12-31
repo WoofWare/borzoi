@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::project_assets::io_error;
 
 use crate::project_assets::error::ProjectAssetsError;
+use borzoi_nuget::NuGetVersion;
 
 /// The package name used for .NET Standard reference assemblies.
 pub const NETSTANDARD_LIBRARY: &str = "NETStandard.Library";
@@ -124,6 +125,54 @@ fn package_ref_dlls(
         return dlls_in(&ref_dir, observer).map(Some);
     }
     Ok(None)
+}
+
+/// Could the framework that `framework_dll` belongs to say that it replaces
+/// version `version` of the package `id`? The build then uses the framework's DLL
+/// in place of the package's, even if the package's has the higher version.
+///
+/// A targeting pack lists the packages it replaces, each up to a version, in
+/// `data/PackageOverrides.txt`. The older frameworks, which are packages
+/// themselves, have no such file. The SDK holds their lists, which go no further
+/// than version 4.4.0 of any package
+/// (`Microsoft.NET.DefaultPackageConflictOverrides.targets`).
+pub(crate) fn may_replace(
+    framework_dll: &Path,
+    id: &str,
+    version: &str,
+    observer: &Observer,
+) -> bool {
+    let Ok(version) = NuGetVersion::parse(version) else {
+        return true;
+    };
+    let mut folders = framework_dll.ancestors().skip(1);
+    let folder = |folder: Option<&Path>, name: &str| {
+        folder
+            .and_then(Path::file_name)
+            .is_some_and(|folder| folder.eq_ignore_ascii_case(name))
+    };
+    // `netstandard.library/<version>/build/<tfm>/ref/<name>.dll`, or
+    // `microsoft.netcore.app/<version>/ref/<tfm>/<name>.dll`.
+    let is_package = folder(folders.clone().next(), "ref")
+        || folder(folders.clone().nth(3), "Microsoft.NETCore.App");
+    if is_package {
+        return version <= NuGetVersion::parse("4.4.0").expect("a version");
+    }
+    // `<pack>/ref/<tfm>/<name>.dll`.
+    let overrides = folders
+        .nth(2)
+        .map(|pack| pack.join("data").join("PackageOverrides.txt"));
+    let Some(Ok(overrides)) =
+        overrides.map(|path| msbuild_observed::read_to_string(observer, &path))
+    else {
+        return true;
+    };
+    // The SDK's task splits the file at these.
+    overrides
+        .split([';', ' ', '\r', '\n'])
+        .filter_map(|entry| entry.trim().split_once('|'))
+        .filter(|(replaced, _)| replaced.eq_ignore_ascii_case(id))
+        .any(|(_, up_to)| NuGetVersion::parse(up_to).map_or(true, |up_to| version <= up_to))
 }
 
 /// Scan each candidate `{name}.Ref` root for the highest version directory whose

@@ -1,0 +1,191 @@
+//! Which of a project's reference DLLs we use, where two of them share a name.
+//!
+//! The F# compiler reads one DLL of each simple name, and never sees a type that
+//! only another DLL of that name declares. Which one it reads depends on the
+//! order in which the build lists its references, on their paths, on F#'s own
+//! list of the framework's DLLs and more. We predict none of that.
+//!
+//! But the .NET SDK settles most clashes before the compiler starts. Its
+//! `ResolvePackageFileConflicts` task compares the packages' DLLs and the
+//! framework's, and of those with one file name it keeps the one with the
+//! highest assembly version. So a clash is **settled** if
+//!
+//! - every DLL in it comes from a package or from the framework,
+//! - they all have the same file name, assembly name and public key token, and
+//! - one has a higher assembly version than each of the others.
+//!
+//! Then we use that one. An exception to the task's rule is a framework's list
+//! of the packages it replaces, whose DLLs lose to the framework's whatever
+//! their versions. A clash that the list might decide against the highest
+//! version is not settled ([`ReferenceOrigin::Package`]).
+//!
+//! In any other clash we use none of the DLLs, and the project's references have
+//! to count as incomplete.
+//!
+//! `reference_choice_msbuild_diff` compares this with real builds.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::Path;
+
+use borzoi_assembly::AssemblyIdentity;
+
+/// Where a reference DLL comes from, as far as the SDK's rule depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReferenceOrigin {
+    /// A NuGet package's compile asset.
+    Package {
+        /// The framework may say that it replaces this package. The framework's
+        /// DLL then wins over a higher version.
+        may_be_replaced: bool,
+    },
+    /// A framework's reference assembly.
+    Framework,
+    /// Anything that the SDK's rule doesn't cover: a project's output, or a DLL
+    /// that we know nothing about.
+    Elsewhere,
+}
+
+/// What becomes of a reference DLL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fate {
+    /// We use it.
+    Used,
+    /// The build uses another DLL of its name. Or this is a second mention of
+    /// the same file.
+    Superseded,
+    /// Another DLL has its name, and we can't tell which one the compiler reads.
+    Unsettled,
+}
+
+/// One reference DLL. The identity is `None` if we couldn't read the DLL.
+pub(crate) type Reference<'a> = (&'a Path, ReferenceOrigin, Option<&'a AssemblyIdentity>);
+
+/// The fate of each of `refs`, a project's references in any order. A DLL we
+/// couldn't read is [`Fate::Used`]: whoever couldn't read it has to say so. It
+/// still clashes with the others that have its file name.
+pub(crate) fn choose(refs: &[Reference<'_>]) -> Vec<Fate> {
+    let mut fates = vec![Fate::Used; refs.len()];
+    // A file may be mentioned twice: a framework's folder can be a package that
+    // the project also references. That's one DLL.
+    let mut files: BTreeMap<&Path, (usize, Reference<'_>)> = BTreeMap::new();
+    for (index, reference) in refs.iter().enumerate() {
+        match files.entry(reference.0) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert((index, *reference));
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                fates[index] = Fate::Superseded;
+                let origin = &mut entry.get_mut().1.1;
+                *origin = of_one_file(*origin, reference.1);
+            }
+        }
+    }
+    let files: Vec<(usize, Reference<'_>)> = files.into_values().collect();
+    for clash in clashes(&files) {
+        let winner = settled(&clash);
+        for (index, (_, _, identity)) in clash {
+            fates[index] = match winner {
+                _ if identity.is_none() => Fate::Used,
+                Some(winner) if winner == index => Fate::Used,
+                Some(_) => Fate::Superseded,
+                None => Fate::Unsettled,
+            };
+        }
+    }
+    fates
+}
+
+fn of_one_file(a: ReferenceOrigin, b: ReferenceOrigin) -> ReferenceOrigin {
+    use ReferenceOrigin::{Elsewhere, Framework, Package};
+    match (a, b) {
+        (Elsewhere, _) | (_, Elsewhere) => Elsewhere,
+        (Framework, _) | (_, Framework) => Framework,
+        (Package { may_be_replaced: a }, Package { may_be_replaced: b }) => Package {
+            may_be_replaced: a || b,
+        },
+    }
+}
+
+/// The DLL that the SDK keeps of `clash`, by its index, if its rule settles the
+/// clash.
+fn settled(clash: &[(usize, Reference<'_>)]) -> Option<usize> {
+    clash
+        .iter()
+        .find(|(index, dll)| {
+            clash
+                .iter()
+                .all(|(other_index, other)| index == other_index || beats(dll, other))
+        })
+        .map(|(index, _)| *index)
+}
+
+/// Does the SDK's rule keep the first of these two DLLs and drop the second?
+fn beats(
+    (path, origin, identity): &Reference<'_>,
+    (other_path, other_origin, other): &Reference<'_>,
+) -> bool {
+    let (Some(identity), Some(other)) = (identity, other) else {
+        return false;
+    };
+    let named = |path: &Path, identity: &AssemblyIdentity| {
+        let file_name = path.file_name().map(OsStr::to_owned);
+        (file_name, identity.name.clone(), identity.public_key_token)
+    };
+    named(path, identity) == named(other_path, other)
+        && match (origin, other_origin) {
+            (ReferenceOrigin::Elsewhere, _) | (_, ReferenceOrigin::Elsewhere) => false,
+            (ReferenceOrigin::Package { may_be_replaced }, _) => {
+                !may_be_replaced && identity.version > other.version
+            }
+            (ReferenceOrigin::Framework, _) => identity.version > other.version,
+        }
+}
+
+/// The groups of two or more of `files` that share a file name or an assembly
+/// name, directly or through others.
+fn clashes<'a>(files: &[(usize, Reference<'a>)]) -> Vec<Vec<(usize, Reference<'a>)>> {
+    let mut group_of: Vec<usize> = (0..files.len()).collect();
+    let mut first_with: BTreeMap<(bool, String), usize> = BTreeMap::new();
+    for (i, (_, (path, _, identity))) in files.iter().enumerate() {
+        let file_name = path.file_name().map(OsStr::to_string_lossy);
+        let names = [
+            file_name.map(|name| (true, any_case(&name))),
+            identity.map(|identity| (false, any_case(&identity.name))),
+        ];
+        for name in names.into_iter().flatten() {
+            let other = *first_with.entry(name).or_insert(i);
+            let (from, to) = (group_of[i], group_of[other]);
+            if from != to {
+                for group in &mut group_of {
+                    if *group == from {
+                        *group = to;
+                    }
+                }
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<(usize, Reference<'a>)>> = BTreeMap::new();
+    for (file, group) in files.iter().zip(group_of) {
+        groups.entry(group).or_default().push(*file);
+    }
+    groups
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect()
+}
+
+/// `name` with its case taken away. Two names that any usual rule takes for one
+/// have the same result, and so do some that .NET tells apart, such as `Straße`
+/// and `Strasse`: MSBuild, NuGet, F# and the file system don't all have the same
+/// rule, and it costs little to treat two names as one.
+fn any_case(name: &str) -> String {
+    let lower = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
+    let upper = |text: &str| -> String { text.chars().flat_map(char::to_uppercase).collect() };
+    // `ẞ` only becomes `ss` by way of `ß`, hence lower, upper and lower. The
+    // dot above is what is left of a Turkish `İ` beside its `i`.
+    lower(&upper(&lower(name))).replace('\u{307}', "")
+}
+
+#[cfg(test)]
+mod tests;

@@ -2679,9 +2679,8 @@ public class U
 }
 
 /// Two DLLs of one identity, `Dupe` 1.0.0.0, the first defining `F.C0` and
-/// the second `F.C1`: the env keeps both, while Roslyn's compilation keeps
-/// one (the second), so no `cref` commits while two loaded DLLs share a
-/// simple name.
+/// the second `F.C1`: the env uses neither and says that it lacks an assembly,
+/// so no `cref` commits.
 #[test]
 fn a_cref_beside_two_dlls_of_one_name_declines() {
     let fx = fixture_with(
@@ -2711,7 +2710,7 @@ public class U
     .unwrap_or_else(|e| panic!("fixture does not compile: {e:#?}"));
     let v = sound_verdict(&fx, "two DLLs of one name", "M:G.U.Cref");
     assert!(
-        matches!(&v, Verdict::Declined { cause, .. } if cause == "Cref(DuplicateAssemblyName)"),
+        matches!(&v, Verdict::Declined { cause, .. } if cause == "Cref(IncompleteAssemblySet)"),
         "{v:?}"
     );
 }

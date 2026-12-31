@@ -86,11 +86,9 @@ fn bucket(why: &borzoi::xml_doc::inherit::Decline) -> String {
 }
 
 /// The env over `references`, and the references it was built from: the
-/// list less each lower-version duplicate it unifies away. MSBuild's conflict
-/// resolution removes those before any compiler sees the set, so Roslyn's
-/// compilation must be given this list, not the raw one — given both
-/// versions, Roslyn binds a reference to whichever it picks, an assembly no
-/// real build hands it.
+/// list less every DLL that shares its name with another. Roslyn's compilation
+/// must be given this list and not the raw one: given two DLLs of one name,
+/// Roslyn chooses between them by its own rules.
 pub fn build_env(
     references: &[PathBuf],
     cache: &AssemblyCache,

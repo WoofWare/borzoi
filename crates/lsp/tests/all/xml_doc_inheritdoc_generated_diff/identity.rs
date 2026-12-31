@@ -99,9 +99,8 @@ enum Patch {
 
 /// An assembly of the library's simple name at 1.0.0.0 (lower), 2.0.0.0
 /// (the library's own), or 3.0.0.0 (what [`Patch::HigherMajor`]
-/// references). The env unifies a lower duplicate of the same name and token
-/// away, as MSBuild's conflict resolution does before any compiler runs, and
-/// keeps an equal one beside the library.
+/// references). The env uses neither of two DLLs of one name, whatever their
+/// versions, so every entry with a decoy declines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Decoy {
     Lower,
@@ -294,10 +293,6 @@ fn expanding() -> Vec<Dim> {
         Dim::Target(Target::Fixture),
         Dim::Target(Target::Forwarder),
         Dim::Patch(Patch::Unchanged),
-        Dim::Decoy(Decoy::Lower),
-        Dim::Decoy(Decoy::Higher),
-        Dim::DecoyFirst,
-        Dim::DecoyAfter,
     ];
     out.extend(
         [
@@ -316,10 +311,15 @@ fn expanding() -> Vec<Dim> {
 
 /// The dimensions under which the expansion must decline, and some sampled
 /// entry does: a token no loaded assembly carries, so Roslyn's reference
-/// binds nothing; and a decoy of the library's own identity, which the env
-/// keeps beside it, so every type of the name binds twice (Roslyn keeps one
-/// of the two).
-const DECLINING: [Dim; 2] = [Dim::Patch(Patch::TokenOfNobody), Dim::Decoy(Decoy::Equal)];
+/// binds nothing; and a decoy.
+const DECLINING: [Dim; 6] = [
+    Dim::Patch(Patch::TokenOfNobody),
+    Dim::Decoy(Decoy::Lower),
+    Dim::Decoy(Decoy::Equal),
+    Dim::Decoy(Decoy::Higher),
+    Dim::DecoyFirst,
+    Dim::DecoyAfter,
+];
 
 fn types_source(version: &str, tag: &str) -> String {
     format!(

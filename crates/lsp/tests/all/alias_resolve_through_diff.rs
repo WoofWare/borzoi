@@ -31,13 +31,14 @@
 //!   both orders; a module both declare without colliding; a second assembly
 //!   declaring the alias *targets'* full names; a byte-identical sibling of
 //!   the target assembly and of the alias assembly; an assembly with the
-//!   target's simple name and no public types (a rootless projection) at a
-//!   lower, equal and higher version; the target assembly absent; an assembly
+//!   target's simple name and no public types (a rootless projection) beside it
+//!   at a lower and an equal version, and in its place; the target assembly absent; an assembly
 //!   the projector cannot read; and the alias assembly built without F#
 //!   signature data.
 //!
 //! Our side is what the LSP serves: the env is built by
-//! [`build_env_from_dll_paths`] (version unification, skip attribution and
+//! [`build_env_from_dll_paths`] (which uses no DLL that shares its name with
+//! another, skip attribution and
 //! all), the project is folded by `resolve_project_files` and inferred by
 //! `infer_project`, and each segment of each written path is read through
 //! [`served_resolution_with_range`] — the rule go-to-definition answers by.
@@ -613,7 +614,7 @@ fn configs() -> Vec<Config> {
         ),
         c(
             "rootless-higher",
-            &[("target", Both), ("lib", Both), ("rootless_higher", Both)],
+            &[("lib", Both), ("rootless_higher", Both)],
         ),
         c(
             "skipped",
@@ -935,9 +936,8 @@ enum Verdict {
 /// sets, the readings the hazard leaves provable — another assembly's
 /// collision does not poison an alias it does not touch, nor does a type at
 /// the target's full name in an assembly the CCU does not name, a merged
-/// parent the alias does not sit in, a duplicate of an assembly the alias does
-/// not chase into, a unified-away lower version, or a target CCU that is
-/// absent altogether.
+/// parent the alias does not sit in, or a target CCU that is absent
+/// altogether.
 const MUST_COMMIT: &[&str] = &[
     "base WidgetX Static Make@0",
     "base WidgetX OpenStatic Make@0",
@@ -965,9 +965,6 @@ const MUST_COMMIT: &[&str] = &[
     "merge WidgetHit Static Make@0",
     "twin-target WidgetX Static Make@0",
     "twin-target WidgetN Static Make@0",
-    "sibling-target WidgetL Static Make@0",
-    "rootless-lower WidgetX Static Make@0",
-    "rootless-equal WidgetL Static Make@0",
     "target-missing WidgetL Static Make@0",
 ];
 
