@@ -2378,6 +2378,71 @@ impl Workspace {
         self.lang_version_selection(project_path).version
     }
 
+    /// The name the project's evaluation gives its assembly, or none where a
+    /// sign says the build may name it otherwise. A referenced library's
+    /// `InternalsVisibleTo` names a project by this.
+    ///
+    /// fsc names an assembly after its output file without the last extension
+    /// (`DecideNames`, CompilerConfig.fs), and the SDK passes it
+    /// `@(IntermediateAssembly)`, which is `$(TargetName)$(TargetExt)` in its
+    /// output folder. So the name is `$(TargetName)` (which defaults to
+    /// `$(AssemblyName)`). A project that never sets `TargetExt` imports no SDK
+    /// or common targets, so no build runs fsc for it to name otherwise. The
+    /// signs that the build may give another name, each of which gives none:
+    ///
+    /// - the served evaluation isn't the inner build the real build compiles
+    ///   (`inner_build_discarded`);
+    /// - `TargetExt` is neither `.dll`, `.exe` nor unset;
+    /// - `$(OtherFlags)` may name an output (`may_name_the_output`);
+    /// - a file the evaluation read outside the .NET install (the project,
+    ///   its `Directory.Build.*`, a package's targets) mentions
+    ///   `IntermediateAssembly` other than as `@(IntermediateAssembly…)`
+    ///   (`mentions_intermediate_assembly`): a target may replace it. This
+    ///   only ever gives no name where one would do.
+    ///
+    /// `None` too if the project failed to evaluate or the evaluation can't be
+    /// sure of `$(TargetName)`.
+    pub fn assembly_name_for_project(&mut self, project_path: &Path) -> Option<String> {
+        let evaluated = self.evaluated(project_path)?;
+        if evaluated.inner_build_discarded {
+            return None;
+        }
+        let parsed = &evaluated.parsed;
+        match parsed.property("TargetExt") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(ext) if ext == ".dll" || ext == ".exe" => {}
+            _ => return None,
+        }
+        match parsed.property("OtherFlags") {
+            borzoi_msbuild::PropertyRead::Unset => {}
+            borzoi_msbuild::PropertyRead::Value(flags) if !may_name_the_output(&flags) => {}
+            _ => return None,
+        }
+        let name = evaluated_output_name(project_path, evaluated)?;
+        let install = evaluated.sdk_install_root.clone();
+        let read: Vec<PathBuf> = parsed
+            .read_set
+            .reads()
+            .iter()
+            .filter(|read| {
+                matches!(
+                    read.observation,
+                    borzoi_msbuild::observed::Observation::Text(Ok(_))
+                )
+            })
+            .map(|read| read.path.clone())
+            .filter(|path| install.as_ref().is_none_or(|root| !path.starts_with(root)))
+            .collect();
+        let reads = self.reads_begin();
+        for path in read {
+            match borzoi_msbuild::observed::read_to_string(reads.observer(), &path) {
+                Ok(text) if !mentions_intermediate_assembly(&text) => {}
+                _ => return None,
+            }
+        }
+        Some(name)
+    }
+
     /// Which SDK supplies the project's F# compiler? Return `None` if the project
     /// failed to evaluate or we couldn't identify the compiler.
     pub fn compiler_sdk_for_project(&mut self, project_path: &Path) -> Option<SdkVersion> {
@@ -2946,6 +3011,84 @@ fn fsproj_entries(dir: &Path, observation: &Observation) -> Vec<PathBuf> {
     };
     hits.sort();
     hits
+}
+
+/// Whether `text`, a file's, mentions `IntermediateAssembly`, in any case,
+/// other than as a reference `@(IntermediateAssembly…)`: an item a target
+/// writes, or a task's `ItemName`, by which a build may give fsc another
+/// output file.
+fn mentions_intermediate_assembly(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let word = "intermediateassembly";
+    lower
+        .match_indices(word)
+        .any(|(at, _)| !lower[..at].ends_with("@("))
+}
+
+/// Whether `flags`, a `$(OtherFlags)` value, may give fsc an output file of
+/// its own: an argument that, with its quotes taken out (the `Fsc` task takes
+/// them out wherever they are, so `"--out":A.dll` is `--out:A.dll`), starts
+/// with `-o` or `--out`, or `/o` or `/out`, which fsc may read as the same
+/// switch, or `@`, a response file that may hold one. Switches are
+/// case-sensitive: `-O` is optimisation. An argument that merely starts like
+/// one (`-optimize`) is counted too.
+fn may_name_the_output(flags: &str) -> bool {
+    flags.split_whitespace().any(|argument| {
+        let argument = argument.replace('"', "");
+        ["-o", "--out", "/o", "/out", "@"]
+            .iter()
+            .any(|start| argument.starts_with(start))
+    })
+}
+
+#[cfg(test)]
+mod output_switch_tests {
+    use super::{may_name_the_output, mentions_intermediate_assembly};
+
+    #[test]
+    fn only_a_reference_to_the_intermediate_assembly_is_allowed() {
+        for text in [
+            "<IntermediateAssembly Include=\"obj/Friend.dll\" />",
+            "<intermediateassembly Remove=\"@(IntermediateAssembly)\" />",
+            "<Output TaskParameter=\"Out\" ItemName=\"IntermediateAssembly\" />",
+            "@(Other);IntermediateAssembly",
+        ] {
+            assert!(mentions_intermediate_assembly(text), "{text:?}");
+        }
+        for text in [
+            "",
+            "<Copy SourceFiles=\"@(IntermediateAssembly)\" />",
+            "<X Include=\"@(intermediateassembly->'%(FullPath)')\" />",
+        ] {
+            assert!(!mentions_intermediate_assembly(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_output_switch_is_found_however_it_is_quoted() {
+        for flags in [
+            "--out:Friend.dll",
+            "\"--out\":Friend.dll",
+            "\"--out:Friend.dll\"",
+            "-o:Friend.dll",
+            "--warnon:1182 -o Friend.dll",
+            "/out:Friend.dll",
+            "@more.rsp",
+            "\"@more.rsp\"",
+            "-optimize+",
+        ] {
+            assert!(may_name_the_output(flags), "{flags:?}");
+        }
+        for flags in [
+            "",
+            "-O",
+            "--warnon:1182",
+            "--define:OUT",
+            "--nowarn:3370 -O+",
+        ] {
+            assert!(!may_name_the_output(flags), "{flags:?}");
+        }
+    }
 }
 
 /// The node's effective output-file base name from one evaluation

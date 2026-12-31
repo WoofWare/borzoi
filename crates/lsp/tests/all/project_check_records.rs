@@ -327,12 +327,14 @@ fn every_hostile_spelling_of_a_request_is_refused_or_means_it() {
     let a = dir.path().join("A.fs");
     write(&a, "module A\nlet y = 1\n");
     // Every field a project-check request has, each at its default but
-    // `paths`, so that dropping one leaves the request it was.
+    // `paths`, so that dropping one leaves the request it was. FCS names an
+    // assembly after its last source file unless it's told the name.
     let request = serde_json::json!({
         "paths": [a.display().to_string()],
         "refs": [],
         "defines": [],
         "langversion": null,
+        "assemblyName": "A",
         "exclusiveRefs": false,
         "inputsMayChange": false,
     });
@@ -383,6 +385,159 @@ fn every_hostile_spelling_of_a_request_is_refused_or_means_it() {
         "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all \
          project_check_records::every_hostile_spelling_of_a_request_is_refused_or_means_it",
     );
+}
+
+/// Every assembly name, hostile ones included (`hostile::value` and
+/// `hostile::name`), is refused, or is the name FCS checks the project under:
+/// every use of the project's own symbols reports it as their assembly. Both
+/// oracles refuse the same names. A library's `InternalsVisibleTo` is matched
+/// against this name, so a name FCS read otherwise would check the project as
+/// some other library's friend, or as nobody's.
+#[test]
+fn an_assembly_name_is_refused_or_is_the_one_fcs_checks_under() {
+    use std::collections::BTreeSet;
+
+    use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let a = dir.path().join("A.fs");
+    write(&a, "module A\nlet y = 1\nlet z = y\n");
+    let census = coverage::open(
+        file!(),
+        "project_check_assembly_names",
+        &[(
+            Dimension::NonUtf8,
+            "a request is JSON text, which holds no bytes that aren't UTF-8",
+        )],
+    );
+    let plain = "App";
+    let mut names: Vec<(BTreeSet<Dimension>, String)> = vec![(BTreeSet::new(), plain.to_owned())];
+    names.extend(
+        value::alphabet()
+            .entries()
+            .iter()
+            .map(|e| (BTreeSet::from([e.dimension]), e.value.render(plain))),
+    );
+    names.extend(
+        name::as_text(plain, "")
+            .into_iter()
+            .map(|e| (BTreeSet::from([e.dimension]), e.value)),
+    );
+    let mut uses = resident("uses-project-batch");
+    let mut xmldoc = resident("xmldoc-batch");
+    for (hostile, assembly) in &names {
+        let request = serde_json::json!({
+            "paths": [a.display().to_string()],
+            "assemblyName": assembly,
+        })
+        .to_string();
+        let answer = |child: &mut borzoi_oracle_harness::BatchChild| -> Value {
+            serde_json::from_str(&child.request(&request)).expect("a JSON response")
+        };
+        let checked = answer(&mut uses);
+        let refused = checked.get("BatchError").is_some();
+        assert_eq!(
+            answer(&mut xmldoc).get("BatchError").is_some(),
+            refused,
+            "the two oracles take the same names: {assembly:?}"
+        );
+        let outcome = if refused {
+            "refuse"
+        } else {
+            let own: Vec<&Value> = record(&checked, "A.fs")["Uses"]
+                .as_array()
+                .expect("Uses")
+                .iter()
+                .filter(|u| u["FullName"].as_str().is_some_and(|n| n.starts_with("A.")))
+                .map(|u| &u["Assembly"])
+                .collect();
+            assert!(!own.is_empty(), "A.fs uses its own symbols: {checked}");
+            assert!(
+                own.iter().all(|n| n.as_str() == Some(assembly.as_str())),
+                "FCS checks the project as {assembly:?}: {own:?}"
+            );
+            "named"
+        };
+        census.reached(hostile, outcome);
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all \
+         project_check_records::an_assembly_name_is_refused_or_is_the_one_fcs_checks_under",
+    );
+}
+
+/// The name each oracle is given is the one FCS checks the project under:
+/// a library that lets `App` see its internals lets a project checked as
+/// `App` use them, and not one checked under FCS's default name (its last
+/// source file's, `A`). So a project-check oracle that ignored the name would
+/// answer the second request as the first.
+#[test]
+fn a_friend_library_s_internals_are_seen_under_the_name_given() {
+    use borzoi_oracle_harness::project_graph::{
+        GraphProject, LangVersion, PlainName, Reference, Target, compile_request_line,
+        framework_references,
+    };
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = host_fs::canonicalize(dir.path()).expect("canonical temp dir");
+    let lib_source = root.join("Lib.fs");
+    write(
+        &lib_source,
+        "namespace L\nmodule internal Hidden =\n    let secret = 1\n\
+         [<assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")>]\ndo ()\n",
+    );
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).expect("mkdir out");
+    let library = GraphProject {
+        id: PlainName::new("lib").expect("a plain name"),
+        assembly_name: PlainName::new("Lib").expect("a plain name"),
+        target: Target::Library,
+        lang_version: LangVersion::new(9, 0),
+        sources: vec![lib_source],
+        defines: Vec::new(),
+        references: framework_references()
+            .iter()
+            .map(|dll| Reference::Dll(dll.clone()))
+            .collect(),
+    };
+    let request = compile_request_line(&library, &out).expect("a valid compile request");
+    let mut compiler = fcs_dump_batch_child("uses-project-graph-batch");
+    let compiled: Value =
+        serde_json::from_str(&compiler.request(request.as_line())).expect("a JSON response");
+    compiler.finish(Duration::from_secs(30));
+    let lib = PathBuf::from(
+        compiled["Output"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the library compiles: {compiled}")),
+    );
+    let a = root.join("A.fs");
+    write(&a, "module A\nlet y = L.Hidden.secret\n");
+    for oracle in ORACLES {
+        let mut child = resident(oracle);
+        let errors_as = |child: &mut borzoi_oracle_harness::BatchChild, name: Option<&str>| {
+            let mut request = serde_json::json!({
+                "paths": [a.display().to_string()],
+                "refs": [lib.display().to_string()],
+            });
+            if let Some(name) = name {
+                request["assemblyName"] = serde_json::json!(name);
+            }
+            let answer: Value = serde_json::from_str(&child.request(&request.to_string()))
+                .expect("a JSON response");
+            assert!(answer.get("BatchError").is_none(), "{oracle}: {answer}");
+            error_numbers(record(&answer, "A.fs"))
+        };
+        assert_eq!(
+            errors_as(&mut child, Some("App")),
+            Vec::<i64>::new(),
+            "{oracle}: a friend sees the internal module"
+        );
+        assert_ne!(
+            errors_as(&mut child, None),
+            Vec::<i64>::new(),
+            "{oracle}: under its default name, `A` is no friend"
+        );
+    }
 }
 
 /// A fixture reference rewritten in place breaks the precondition the
