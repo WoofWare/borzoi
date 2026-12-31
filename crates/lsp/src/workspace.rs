@@ -19,7 +19,9 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::named::Named;
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
-use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
+#[cfg(doc)]
+use crate::read_checks::Route;
+use crate::read_checks::{Basis, Check, Epoch, ReadChecks, SplitChecks, TrustedVersion, a_fact};
 use crate::vfs::{Mounts, Nanos, Stamp, Vfs};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
@@ -703,13 +705,13 @@ impl Evaluation {
     fn checks(&self, checker: &ReadChecks, committed: impl Fn(&Path) -> bool) -> Vec<Check> {
         partition_reads(self.reads.reads().reads(), &self.immutable, committed)
             .checks(checker, ReadsBegan::now(checker))
-            .0
+            .confirmed
     }
 
     /// The reads a cached copy must confirm: every read, except those
     /// inside a version directory some read showed to exist
-    /// ([`VersionDirs::placing`]), and for each such version, that it
-    /// still does. A read inside a version no read showed to exist (an
+    /// ([`VersionDirs::placing`]), and for each such version, that its path
+    /// still leads to that directory ([`Route`]). A read inside a version no read showed to exist (an
     /// `Exists` probe of a version not installed) is confirmed like any
     /// other, since installing the version moves it.
     ///
@@ -729,7 +731,7 @@ impl Evaluation {
         &self,
         checker: &ReadChecks,
         committed: impl Fn(&Path) -> bool,
-    ) -> (Vec<Check>, Vec<Check>) {
+    ) -> SplitChecks {
         partition_reads(self.reads.reads().reads(), &self.immutable, committed)
             .checks(checker, self.reads.began())
     }
@@ -740,33 +742,57 @@ impl Evaluation {
 struct Partition<'r> {
     /// The reads confirmed in every generation that reads the value.
     confirmed: Vec<&'r Read>,
-    /// For each version directory whose contents are trusted, that it still
-    /// exists: confirmed with `confirmed`.
-    versions: Vec<Read>,
-    /// The reads of trusted contents, confirmed only after a watch event.
-    exempt: Vec<&'r Read>,
+    /// Each version directory whose contents are trusted, and whether it is a
+    /// NuGet package's: confirmed to be where its path leads.
+    versions: Vec<(PathBuf, bool)>,
+    /// The reads of trusted contents, confirmed while their version's path leads
+    /// to another directory than it did, or after a watch event.
+    exempt: Vec<Exempt<'r>>,
+}
+
+/// A read of an installed version's contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Exempt<'r> {
+    read: &'r Read,
+    /// Which of [`Partition::versions`] has to be where its path leads. `None` if something
+    /// else holds the read's version.
+    version: Option<usize>,
 }
 
 impl Partition<'_> {
-    /// The confirmed reads with the version directories', and the exempt
-    /// reads, each as `checker`'s check of it as of `began`, the date of the
+    /// The confirmed reads, the exempt reads, and the way to each version that some of
+    /// those lies in, as `checker`'s checks of them as of `began`, the date of the
     /// set partitioned (the confirmed ones on [`Basis::Content`], the exempt
     /// ones on [`Basis::Installed`]).
-    fn checks(&self, checker: &ReadChecks, began: ReadsBegan) -> (Vec<Check>, Vec<Check>) {
+    fn checks(&self, checker: &ReadChecks, began: ReadsBegan) -> SplitChecks {
         let epoch = began.epoch_in(checker);
-        let confirmed = self
-            .confirmed
-            .iter()
-            .copied()
-            .chain(&self.versions)
-            .map(|read| checker.check(read, epoch, Basis::Content))
-            .collect();
-        let exempt = self
-            .exempt
-            .iter()
-            .map(|read| checker.check(read, epoch, Basis::Installed))
-            .collect();
-        (confirmed, exempt)
+        let check = |read: &Read, basis| checker.check(read, epoch, basis);
+        let mut below = vec![Vec::new(); self.versions.len()];
+        let mut apart = Vec::new();
+        for Exempt { read, version } in &self.exempt {
+            let check = check(read, Basis::Installed);
+            match version {
+                Some(version) => below[*version].push(check),
+                None => apart.push(check),
+            }
+        }
+        let versions = self.versions.iter().zip(below);
+        let versions = versions.filter(|(_, below)| !below.is_empty());
+        let confirmed = self.confirmed.iter();
+        SplitChecks {
+            confirmed: confirmed.map(|read| check(read, Basis::Content)).collect(),
+            routes: versions
+                .map(|((path, package), below)| {
+                    let version = TrustedVersion {
+                        path,
+                        package: *package,
+                        below,
+                    };
+                    checker.route(version, epoch, began.time())
+                })
+                .collect(),
+            apart: checker.apart(apart, epoch),
+        }
     }
 }
 
@@ -774,7 +800,8 @@ impl Partition<'_> {
 /// confirmed, except those inside a version directory under `immutable`
 /// that some read showed to exist (and, for a package version, that
 /// `committed` says was extracted before the reads began), which are
-/// exempt; and for each such version, that it still exists is confirmed.
+/// exempt; and for each such version, that its path still leads to it is
+/// confirmed.
 /// `committed` is asked once per package version.
 fn partition_reads<'r>(
     reads: &'r [Read],
@@ -788,15 +815,17 @@ fn partition_reads<'r>(
         .map(|read| versions.placing(&read.path))
         .collect();
     // Each version some read was answered inside, once, keyed by its
-    // spelling, which is the same for every read under one root.
-    let mut verdicts: HashMap<&std::ffi::OsStr, bool> = HashMap::new();
+    // spelling, which is the same for every read under one root: whether its
+    // contents are trusted, and whether it is a package's.
+    let mut verdicts: HashMap<&std::ffi::OsStr, (bool, bool)> = HashMap::new();
     for (read, version) in reads.iter().zip(&containing) {
         if let Some((version, layout)) = version
             && answered(&read.observation)
             && !verdicts.contains_key(version.as_os_str())
         {
-            let shown = *layout != Some(Layout::Package) || committed(version);
-            verdicts.insert(version.as_os_str(), shown);
+            let package = *layout == Some(Layout::Package);
+            let shown = !package || committed(version);
+            verdicts.insert(version.as_os_str(), (shown, package));
         }
     }
     // What a version holds is immutable; an I/O error reading it is
@@ -806,25 +835,31 @@ fn partition_reads<'r>(
             a_fact(&read.observation)
                 && version
                     .as_ref()
-                    .is_some_and(|(version, _)| verdicts.get(version.as_os_str()) == Some(&true))
+                    .and_then(|(version, _)| verdicts.get(version.as_os_str()))
+                    .is_some_and(|(shown, _)| *shown)
         });
-    let mut shown: Vec<&std::ffi::OsStr> = verdicts
+    let mut versions: Vec<(PathBuf, bool)> = verdicts
         .iter()
-        .filter(|(_, shown)| **shown)
-        .map(|(version, _)| *version)
+        .filter(|(_, (shown, _))| *shown)
+        .map(|(version, (_, package))| (PathBuf::from(version), *package))
         .collect();
-    shown.sort();
+    versions.sort();
+    let at: HashMap<&std::ffi::OsStr, usize> = versions
+        .iter()
+        .enumerate()
+        .map(|(at, (version, _))| (version.as_os_str(), at))
+        .collect();
+    let exempt = exempt
+        .into_iter()
+        .map(|(read, version)| Exempt {
+            read,
+            version: version.as_ref().map(|(version, _)| at[version.as_os_str()]),
+        })
+        .collect();
     Partition {
         confirmed: confirmed.into_iter().map(|(read, _)| read).collect(),
-        versions: shown
-            .into_iter()
-            .map(|version| Read {
-                // A read inside it succeeded, so it resolved to a directory.
-                path: PathBuf::from(version),
-                observation: Observation::Kind(Ok(msbuild_observed::EntryKind::Dir)),
-            })
-            .collect(),
-        exempt: exempt.into_iter().map(|(read, _)| read).collect(),
+        versions,
+        exempt,
     }
 }
 
@@ -843,13 +878,11 @@ pub struct WatchEvent {
 pub struct EnvChecks {
     /// The [`ReadChecks`] the checks' witnesses belong to.
     checker: u64,
-    /// The reads confirmed in every generation that reads the env.
-    checks: Vec<Check>,
-    /// The reads of installed contents the env trusts rather than confirms
-    /// (D3's axiom), confirmed only after a watch event
-    /// ([`Workspace::confirm_env`]'s `after_event`): an event is what covers
-    /// an in-place change to an installed version.
-    exempt: Vec<Check>,
+    /// The reads confirmed in every generation that reads the env, and those of
+    /// installed contents, which it trusts (D3's axiom) and confirms after a
+    /// watch event ([`Workspace::confirm_env`]'s `after_event`): an event is what
+    /// covers an in-place change to an installed version.
+    checks: SplitChecks,
     /// The package versions whose contents it trusts that were read through a
     /// handle ([`PackageDirs`]), each with the stamp of the directory its
     /// path must still lead to: confirmed in every generation that reads the
@@ -864,12 +897,12 @@ impl EnvChecks {
     /// The paths of the reads the env trusts rather than confirms.
     #[cfg(test)]
     pub(crate) fn exempt_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        self.exempt.iter().map(|check| check.read().path.clone())
+        self.checks.trusted().map(|check| check.read().path.clone())
     }
 
     /// The reads to confirm before reusing the references.
     pub fn reads(&self) -> impl Iterator<Item = &Read> {
-        self.checks.iter().map(Check::read)
+        self.checks.confirmed.iter().map(Check::read)
     }
 
     /// Did resolving the references read a DLL at this exact path?
@@ -916,17 +949,10 @@ pub(crate) fn path_key(path: &Path) -> crate::paths::PathKey {
     crate::paths::path_dedup_key(&lexically_normalize(path))
 }
 
-/// Whether the package version at `version` under the NuGet folder was
-/// extracted completely before `started`: its `.nupkg.metadata`, which NuGet
-/// writes last, is there, a regular file (one a link leads to, as NuGet follows
-/// it, and no directory: #2151), with a stamp no later than [`crate::vfs::RACY_WINDOW`]
-/// before `started`. Never outside a generation, where there is no `started`.
+/// [`ReadChecks::committed_before`] `started`. Never outside a generation, where there is
+/// no `started`.
 fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<Nanos>) -> bool {
-    started.is_some_and(|started| {
-        checker
-            .regular_stamp(&version.join(".nupkg.metadata"))
-            .is_some_and(|stamp| !stamp.is_racy(started))
-    })
+    started.is_some_and(|started| checker.committed_before(version, started))
 }
 
 /// The asker `env` names its hostfxr helper with, if it names one.
@@ -987,8 +1013,7 @@ struct ImmutableRoots {
 /// diagnostics so the workspace can tell when the client needs an update.
 #[derive(Debug)]
 pub struct BufferReads {
-    checks: Vec<Check>,
-    exempt: Vec<Check>,
+    checks: SplitChecks,
     generation: ProjectsGeneration,
 }
 
@@ -1016,8 +1041,7 @@ impl ShownBuffers {
 /// ([`Workspace::show_buffer_diagnostics`]), and whether a watch event has
 /// arrived since they were last confirmed.
 struct BufferChecks {
-    checks: Vec<Check>,
-    exempt: Vec<Check>,
+    checks: SplitChecks,
     event_since: bool,
 }
 
@@ -1651,10 +1675,8 @@ impl Workspace {
         let partition = partition_reads(reads.reads().reads(), &immutable, |version| {
             nuget_committed_before(checker, version, began.time())
         });
-        let (checks, exempt) = partition.checks(checker, began);
         BufferReads {
-            checks,
-            exempt,
+            checks: partition.checks(checker, began),
             generation: self.projects_generation,
         }
     }
@@ -1663,16 +1685,11 @@ impl Workspace {
     /// inputs.
     pub fn show_buffer_diagnostics(&mut self, shown: ShownBuffers) {
         for (uri, reads) in shown.0 {
-            let BufferReads {
-                checks,
-                exempt,
-                generation,
-            } = reads;
+            let BufferReads { checks, generation } = reads;
             self.buffers.insert(
                 uri,
                 BufferChecks {
                     checks,
-                    exempt,
                     event_since: generation != self.projects_generation,
                 },
             );
@@ -1703,9 +1720,7 @@ impl Workspace {
             .buffers
             .iter_mut()
             .filter_map(|(uri, buffer)| {
-                let holds = buffer.checks.iter().all(|check| checker.holds(check))
-                    && (!buffer.event_since
-                        || buffer.exempt.iter().all(|check| checker.holds(check)));
+                let holds = buffer.checks.hold(checker, buffer.event_since);
                 buffer.event_since = false;
                 (!holds).then(|| uri.clone())
             })
@@ -1849,6 +1864,11 @@ impl Workspace {
         self.counted_to_envs(|| self.checker.count(through.calls.opens, through.calls.stats));
     }
 
+    /// Count what an env's build asked of `mounts`, as [`Self::count_read_through`] does.
+    pub fn count_mounts(&self, mounts: &Mounts) {
+        self.counted_to_envs(|| self.checker.count(0, mounts.asked()));
+    }
+
     /// `asked`'s answer, what it cost the checker being the envs' to pay for,
     /// not the evaluations'.
     fn counted_to_envs<T>(&self, asked: impl FnOnce() -> T) -> T {
@@ -1864,11 +1884,9 @@ impl Workspace {
     /// The checks of `reads`, split as `partition` has them.
     fn env_checks_of(&self, reads: &DatedReads, partition: &Partition<'_>) -> EnvChecks {
         let checker = &self.checker;
-        let (checks, exempt) = partition.checks(checker, reads.began());
         EnvChecks {
             checker: checker.id(),
-            exempt,
-            checks,
+            checks: self.counted_to_envs(|| partition.checks(checker, reads.began())),
             directories: Vec::new(),
             stamped: reads
                 .reads()
@@ -1985,37 +2003,36 @@ impl Workspace {
         });
         let versions = immutable.versions(reads.reads().reads());
         let mut directories: BTreeMap<&Path, Stamp> = BTreeMap::new();
-        let (exempt, demoted): (Vec<&Read>, Vec<&Read>) =
-            partition.exempt.into_iter().partition(|read| {
-                if !matches!(
-                    versions.placing(&read.path),
-                    Some((_, Some(Layout::Package)))
-                ) {
-                    return true;
-                }
-                let stands = through
-                    .holds(&read.path)
-                    .then(|| packages.version_of(&read.path))
-                    .flatten()
-                    .and_then(|at| standing.get(&at));
-                if let Some((directory, stamp)) = stands {
-                    directories.insert(directory, *stamp);
-                }
-                stands.is_some()
-            });
-        partition.exempt = exempt;
-        partition.confirmed.extend(demoted);
+        let exempt = std::mem::take(&mut partition.exempt);
+        for Exempt { read, version } in exempt {
+            if !matches!(
+                versions.placing(&read.path),
+                Some((_, Some(Layout::Package)))
+            ) {
+                partition.exempt.push(Exempt { read, version });
+                continue;
+            }
+            let stands = through
+                .holds(&read.path)
+                .then(|| packages.version_of(&read.path))
+                .flatten()
+                .and_then(|at| standing.get(&at));
+            if let Some((directory, stamp)) = stands {
+                // It's held by the stamp its reads were made under.
+                directories.insert(directory, *stamp);
+                let version = None;
+                partition.exempt.push(Exempt { read, version });
+            } else {
+                partition.confirmed.push(read);
+            }
+        }
         let (cached, confirmed): (Vec<&Read>, Vec<&Read>) =
             partition.confirmed.into_iter().partition(|read| {
                 matches!(read.observation, Observation::Stamp(_)) && through.served(&read.path)
             });
         partition.confirmed = confirmed;
-        // Its directory's stamp says that it is one.
-        partition
-            .versions
-            .retain(|version| !directories.contains_key(version.path.as_path()));
         let mut checks = self.env_checks_of(reads, &partition);
-        checks.checks.extend(
+        checks.checks.confirmed.extend(
             cached
                 .into_iter()
                 .map(|read| self.checker.check(read, Epoch::FIRST, Basis::Content)),
@@ -2029,8 +2046,8 @@ impl Workspace {
         // the partition. Asserted in every build: eligibility and the partition
         // are two rules, which must place a DLL alike.
         let exempt: HashSet<&Path> = checks
-            .exempt
-            .iter()
+            .checks
+            .trusted()
             .map(|check| check.read().path.as_path())
             .collect();
         for read in reads.reads().reads() {
@@ -2075,8 +2092,7 @@ impl Workspace {
             .directories
             .iter()
             .all(|(path, stamp)| self.checker.stamp(path) == Some(*stamp))
-            && checks.checks.iter().all(|check| self.checker.holds(check))
-            && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
+            && checks.checks.hold(&self.checker, after_event);
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
         holds
@@ -4521,6 +4537,9 @@ pub use package_dirs::{OpenedDll, PackageDirs, PackageReader, ReadThrough};
 mod installed_dlls_tests;
 
 #[cfg(all(test, unix))]
+mod moved_versions_tests;
+
+#[cfg(all(test, unix))]
 mod place_tests;
 
 #[cfg(test)]
@@ -6606,6 +6625,8 @@ mod tests {
     #[test]
     fn an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp() {
         let tmp = TempDir::new().unwrap();
+        // So that nothing on the way to the installed DLL moves.
+        let _still = crate::observed::held_still::hold_ancestors_still(tmp.path());
         let root = tmp.path().join("dotnet");
         let installed =
             root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/System.Runtime.dll");
@@ -6641,7 +6662,10 @@ mod tests {
         let installed_checks = env_checks_of(&ws, &project, &root, &[installed_read]);
         let built_checks = env_checks_of(&ws, &project, &root, &[built_read]);
         assert_eq!(
-            (installed_checks.exempt.len(), built_checks.exempt.len()),
+            (
+                installed_checks.checks.trusted().count(),
+                built_checks.checks.trusted().count()
+            ),
             (1, 0),
             "precondition: the installed DLL's read is exempt, the built one's is not"
         );
@@ -6653,10 +6677,14 @@ mod tests {
                     .as_nanos() as i128,
             )
         };
-        ws.begin_generation(now());
-        assert!(ws.confirm_env(&built_checks, false), "no event yet");
-        assert!(ws.confirm_env(&installed_checks, false), "no event yet");
-        ws.end_generation();
+        // The first asks the installed DLL's stamp, and the second finds that nothing on the
+        // way to it moved.
+        for _ in 0..2 {
+            ws.begin_generation(now());
+            assert!(ws.confirm_env(&built_checks, false), "no event yet");
+            assert!(ws.confirm_env(&installed_checks, false), "no event yet");
+            ws.end_generation();
+        }
         ws.hint(
             &ws.watch_event(&Vfs::new()),
             [tmp.path().join("elsewhere").as_path()],
@@ -10856,12 +10884,11 @@ mod tests {
             // Committed just now: the evaluation may have raced it.
             let now = Nanos::of(std::time::SystemTime::now());
             assert_eq!(checks_at(now).len(), 2);
-            // Committed long before: the reads inside are trusted, and the
-            // version's existence is what is confirmed. A host whose stamps
+            // Committed long before: the reads inside are trusted. A host whose stamps
             // carry no change time can never show the marker settled
             // (`crate::vfs::Stamp::is_racy`), so there the reads stay.
             let expected = if cfg!(unix) {
-                vec![version.clone()]
+                vec![]
             } else {
                 inside(&evaluation.checks(&ReadChecks::default(), |_| false))
             };
@@ -10919,12 +10946,7 @@ mod tests {
             checked.sort();
             assert_eq!(
                 checked,
-                [
-                    "/d/sdk/1.0.0",
-                    "/d/sdk/1.0.0/Sdk.props",
-                    "/d/sdk/1.0.0/Sdks"
-                ]
-                .map(PathBuf::from)
+                ["/d/sdk/1.0.0/Sdk.props", "/d/sdk/1.0.0/Sdks"].map(PathBuf::from)
             );
         }
 
@@ -10953,7 +10975,8 @@ mod tests {
             let reads = [hostfxr("/d/sdk/1.0.0/libhostfxr"), shown];
             let partition = partition_reads(&reads, &immutable, |_| true);
             assert_eq!(partition.confirmed, [&reads[0]]);
-            assert_eq!(partition.exempt, [&reads[1]]);
+            let exempt: Vec<&Read> = partition.exempt.iter().map(|exempt| exempt.read).collect();
+            assert_eq!(exempt, [&reads[1]]);
             let alone = [hostfxr("/d/sdk/2.0.0/libhostfxr")];
             let partition = partition_reads(&alone, &immutable, |_| true);
             assert_eq!(
@@ -11546,7 +11569,7 @@ mod tests {
             reads: &[Read],
             immutable: &ImmutableRoots,
             committed: impl Fn(&Path) -> bool,
-        ) -> (Vec<Read>, Vec<Read>) {
+        ) -> (Vec<Read>, Vec<(PathBuf, bool)>, Vec<Read>) {
             let aliases = aliases_reference(immutable, reads);
             let containing = |path: &Path| containing_reference(immutable, &aliases, path);
             let is_package =
@@ -11565,10 +11588,6 @@ mod tests {
                 .iter()
                 .filter(|read| !trusted(read))
                 .cloned()
-                .chain(shown.iter().map(|version| Read {
-                    path: version.clone(),
-                    observation: Observation::Kind(Ok(msbuild_observed::EntryKind::Dir)),
-                }))
                 .collect();
             let confirmed: HashSet<&Read> = confirming.iter().collect();
             let exempt = reads
@@ -11576,7 +11595,11 @@ mod tests {
                 .filter(|read| !confirmed.contains(read))
                 .cloned()
                 .collect();
-            (confirming, exempt)
+            let versions = shown
+                .into_iter()
+                .map(|version| (version.clone(), is_package(&version)))
+                .collect();
+            (confirming, versions, exempt)
         }
 
         proptest! {
@@ -11641,19 +11664,13 @@ mod tests {
                 };
                 let committed = |version: &Path| !uncommitted.iter().any(|u| Path::new(u) == version);
                 let partition = partition_reads(reads.reads(), &immutable, committed);
-                let (mut confirming, exempt) =
+                let (confirming, versions, exempt) =
                     partition_reference(reads.reads(), &immutable, committed);
-                let mut confirmed: Vec<Read> = partition
-                    .confirmed
-                    .iter()
-                    .copied()
-                    .chain(&partition.versions)
-                    .cloned()
-                    .collect();
-                confirmed.sort();
-                confirming.sort();
+                let confirmed: Vec<Read> = partition.confirmed.into_iter().cloned().collect();
                 prop_assert_eq!(confirmed, confirming);
-                let partitioned: Vec<Read> = partition.exempt.into_iter().cloned().collect();
+                prop_assert_eq!(partition.versions, versions);
+                let partitioned = partition.exempt.iter().map(|exempt| exempt.read.clone());
+                let partitioned: Vec<Read> = partitioned.collect();
                 prop_assert_eq!(partitioned, exempt);
             }
         }
@@ -12160,13 +12177,18 @@ mod tests {
         fn an_sdk_version_is_trusted_but_its_listing_is_confirmed() {
             let tmp = TempDir::new().unwrap();
             let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            // Nothing below is trusted until the way to it has been still for a while.
+            let _still = crate::observed::held_still::hold_ancestors_still(&root);
             let (_, env) = world(&root, false);
             let file = root.join("repo/App/A.fs");
             let mut ws = Workspace::with_env(env);
             let generation = |ws: &mut Workspace, at: i128| ws.begin_generation(Nanos(at));
-            generation(&mut ws, i128::MAX / 2);
-            assert!(ws.symbols_for(&file).contains("SDK_ONE"));
-            ws.end_generation();
+            // The second finds that nothing moved while the first read.
+            for at in [-1, 0] {
+                generation(&mut ws, i128::MAX / 2 + at);
+                assert!(ws.symbols_for(&file).contains("SDK_ONE"));
+                ws.end_generation();
+            }
 
             install_sdk(&root.join("dotnet"), "10.0.100", "REWRITTEN");
             generation(&mut ws, i128::MAX / 2 + 1);

@@ -313,7 +313,7 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     nuget_committed_before(&ws.checker, version, began.time())
                 });
                 // Each check of the marker rule's is made, or follows from one that
-                // is; and a version is confirmed once.
+                // is; and the way to a version is held once if it is trusted.
                 let confirmed: Vec<&Read> = checks.reads().collect();
                 let exempt: Vec<PathBuf> = checks.exempt_paths().collect();
                 let implied = by_marker
@@ -323,12 +323,19 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                     && by_marker
                         .exempt
                         .iter()
-                        .all(|read| confirmed.contains(read) || exempt.contains(&read.path))
-                    && by_marker.versions.iter().all(|version| {
-                        let by_stamp = |(path, _): &(PathBuf, Stamp)| *path == version.path;
-                        confirmed.contains(&version) != checks.directories.iter().any(by_stamp)
+                        .map(|exempt| exempt.read)
+                        .all(|read| confirmed.contains(&read) || exempt.contains(&read.path))
+                    && by_marker.versions.iter().all(|(version, _)| {
+                        let by_stamp = checks.directories.iter().map(|(path, _)| path.as_path());
+                        let by_route = checks.checks.routes.iter().map(|route| route.version());
+                        let holding = by_stamp.chain(by_route).filter(|path| path == version);
+                        let trusted = exempt.iter().any(|path| path.starts_with(version));
+                        holding.count() == usize::from(trusted)
                     });
-                let by_marker = by_marker.exempt.iter().any(|read| read.path == dll);
+                let by_marker = by_marker
+                    .exempt
+                    .iter()
+                    .any(|exempt| exempt.read.path == dll);
                 if by_path.is_some() {
                     let was_through = through.is_some();
                     *trusts
