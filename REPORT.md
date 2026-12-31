@@ -117,7 +117,7 @@ Needless declines that it noted and I left: `Include="@(LocalRef)"` in a referen
 
 `a_restore_time_target_rewriting_a_reference_is_a_pinned_gap` pinned a wrong answer from #2138: a target that changes the project's references before restore. We now decline there, so I renamed the test and turned it around. The same target in Lib would still mislead us about App.
 
-`generic_item_verdicts.txt` moves by five lines, from "not exact" to "exact, 0 rows": lists of references with a harmless default (`Pack`) and no items in them.
+`generic_item_verdicts.txt` doesn't move: see the rebase.
 
 ## Checks
 
