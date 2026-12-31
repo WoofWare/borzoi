@@ -16,7 +16,7 @@ use std::ops::Range;
 use crate::directives::expr::Condition;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, recognise_directive,
-    recognise_warn_directive_mid_line,
+    recognise_directive_in_inactive_branch, recognise_warn_directive_mid_line,
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
@@ -220,23 +220,33 @@ fn cc_directive_marker<'a>(kind: DirectiveKind) -> TriviaToken<'a> {
     }
 }
 
-/// One entry on the `#if`-stack — the state of a single open `#if`-chain.
-#[derive(Debug, Clone)]
-struct Frame {
-    /// Span of the `#if` directive that opened this frame.
+/// Where a file is among its `#if`s. This is the state that FCS's lexer keeps.
+///
+/// While FCS skips an inactive branch, it only counts the `#if`s that it meets there.
+/// If it reports an error after a directive, it reads the next line as active code and
+/// forgets that count. The `#if`s that it has entered stay open.
+#[derive(Debug, Default)]
+struct Conditionals {
+    entered: Vec<EnteredIf>,
+    /// The nested `#if`s that are open in the branch that we're skipping, or `None` if
+    /// the code is active.
+    skipping: Option<Vec<Range<usize>>>,
+}
+
+#[derive(Debug)]
+struct EnteredIf {
     if_span: Range<usize>,
-    /// Is the current arm (the most recent of `#if` / `#elif` / `#else`)
-    /// lit? "Lit" means: this arm's expression evaluated to true *and*
-    /// no prior arm in the chain was lit. Whether the driver is in
-    /// active mode is the conjunction over all frames' `arm_lit`.
-    arm_lit: bool,
-    /// Has any arm in this chain ever been lit? Once true, no further
-    /// `#elif` / `#else` arm may light up — this mirrors FCS where a
-    /// chain has at most one selected arm.
-    any_arm_lit: bool,
-    /// Span of the `#else` directive in this chain, if any. Set means
-    /// subsequent `#elif`/`#else` are diagnostic errors.
-    else_span: Option<Range<usize>>,
+    /// The last directive of this `#if` that we read outside a nested branch.
+    arm: Arm,
+}
+
+#[derive(Debug)]
+enum Arm {
+    If,
+    /// An `#elif` that FCS entered, or that came after an active branch. No later branch
+    /// of this `#if` can be active.
+    Elif,
+    Else(Range<usize>),
 }
 
 /// Iterate over active tokens and errors with [`lex_with_symbols`].
@@ -327,7 +337,7 @@ struct DriverCore<'a, 'b> {
     /// Next byte to consider. Either at a line start (we may try to
     /// recognise a directive) or mid-token (we drive Logos).
     pos: usize,
-    stack: Vec<Frame>,
+    conditionals: Conditionals,
     /// One-shot flag: have we emitted the EOF unclosed-if errors yet?
     eof_done: bool,
     /// A `#` immediately following an FCS `ident` (keywords included).
@@ -574,7 +584,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             // in skip mode this is how we discover the closer.
             if self.pos < self.source.len()
                 && self.at_line_start()
-                && let Some(result) = recognise_directive(self.source, self.pos)
+                && let Some(result) = self.conditionals.directive_at(self.source, self.pos)
             {
                 self.handle_directive_result(result, out);
                 return true;
@@ -587,8 +597,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     // Full-trivia: cover a trailing dead region (a file ending
                     // mid-dead-branch) before the unclosed-`#if` errors.
                     self.fill_inactive_gap(eof, out);
-                    for frame in self.stack.drain(..) {
-                        let if_span = frame.if_span.clone();
+                    for if_span in std::mem::take(&mut self.conditionals).into_open_ifs() {
                         out.push((
                             Err(PreprocError::UnclosedIfAtEof { if_span, eof }),
                             eof..eof,
@@ -654,7 +663,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             source,
             symbols: QueriedSymbols::new(symbols),
             pos: 0,
-            stack: Vec::new(),
+            conditionals: Conditionals::default(),
             eof_done: false,
             ident_end: None,
             lexer: None,
@@ -707,7 +716,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
     }
 
     fn currently_active(&self) -> bool {
-        self.stack.iter().all(|f| f.arm_lit)
+        self.conditionals.is_active()
     }
 
     /// The `#line` directives seen so far in active branches, in source
@@ -775,6 +784,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             return;
         }
 
+        let has_text_after_it = has_text_after_it(self.source, &result);
         let (range, kind, expr_value, body_err, suppress_state) = match result {
             Ok(r) => {
                 // Trivia case handled above; `kind()` returns `Some` for the
@@ -793,7 +803,8 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             }
             Err(e) => {
                 let kind = e.keyword;
-                let range = e.range.clone();
+                // The error may cover only a part of what the directive takes.
+                let range = self.pos..e.range.end;
                 let expr_value = match kind {
                     DirectiveKind::If | DirectiveKind::Elif => Some(false),
                     DirectiveKind::Else | DirectiveKind::EndIf => None,
@@ -834,7 +845,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         // `ElifAfterElse`) and body parse errors must not fire inside such
         // a context. Orphan / EOF errors are emitted unconditionally —
         // they signal a structural problem that's still useful to report.
-        let parent_active = parent_active_for(&self.stack, kind);
+        let parent_active = !self.conditionals.only_counts(kind);
 
         // Full-trivia mode: emit the directive line as its CC-directive
         // trivia token when it is *visible* (its enclosing context is
@@ -845,23 +856,23 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             self.emit_trivia_marker(cc_directive_marker(kind), range.clone(), out);
         }
 
+        // FCS reports the extra text after a nested `#else` or `#endif` too.
         if let Some(e) = body_err
-            && parent_active
+            && (parent_active || e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective)
         {
             let r = e.range.clone();
             out.push((Err(PreprocError::Directive(e)), r));
         }
 
         if !suppress_state
-            && let Some((err, span)) = apply_directive(
-                &mut self.stack,
-                range.clone(),
-                kind,
-                expr_value,
-                parent_active,
-            )
+            && let Some(err) =
+                self.conditionals
+                    .apply(kind, expr_value.unwrap_or(false), range.clone())
         {
-            out.push((Err(err), span));
+            out.push((Err(err), range.clone()));
+        }
+        if has_text_after_it {
+            self.conditionals.resume();
         }
         self.pos = range.end;
         self.invalidate_lexer();
@@ -951,110 +962,131 @@ fn is_fcs_ident(text: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'' || !c.is_ascii())
 }
 
-/// Is the *enclosing* context (ignoring the frame this directive will
-/// modify) active? `#if` opens a new frame, so its parent is the full
-/// stack; `#elif`/`#else`/`#endif` act on the top frame, so the parent
-/// is everything below it. Empty stack ⇒ no parent ⇒ treated as active.
-fn parent_active_for(stack: &[Frame], kind: DirectiveKind) -> bool {
-    match kind {
-        DirectiveKind::If => stack.iter().all(|f| f.arm_lit),
-        DirectiveKind::Elif | DirectiveKind::Else | DirectiveKind::EndIf => {
-            if stack.is_empty() {
-                true
-            } else {
-                stack[..stack.len() - 1].iter().all(|f| f.arm_lit)
+/// Whether something other than a newline comes after the conditional directive in
+/// `result`: extra text, or a carriage return without a line feed. FCS reports FS1171.
+fn has_text_after_it(source: &str, result: &Result<Recognised, DirectiveError>) -> bool {
+    let end = match result {
+        Ok(r) => r.range.end,
+        Err(e) => match e.kind {
+            DirectiveErrorKind::UnexpectedTokensAfterDirective => return true,
+            // FCS doesn't read this as a directive.
+            DirectiveErrorKind::MissingSeparator => return false,
+            DirectiveErrorKind::MissingExpression | DirectiveErrorKind::ExpressionParse(_) => {
+                e.range.end
             }
-        }
-    }
+        },
+    };
+    let after = &source.as_bytes()[end..];
+    after.starts_with(b"\r") && !after.starts_with(b"\r\n")
 }
 
-/// Apply a recognised directive (well-formed or recovered) to the stack, and
-/// return the error it reports, if any. Free function so the reference
-/// implementation can reuse it.
-///
-/// `parent_active` (computed by [`parent_active_for`] before invocation)
-/// controls whether chain diagnostics — `DoubleElse`, `ElifAfterElse` —
-/// fire. Inside an inactive parent these are depth-skipped, matching FCS.
-/// Orphan and unmatched-endif errors are emitted regardless: they signal
-/// structural problems independent of containment.
-fn apply_directive(
-    stack: &mut Vec<Frame>,
-    range: Range<usize>,
-    kind: DirectiveKind,
-    expr_value: Option<bool>,
-    parent_active: bool,
-) -> Option<(PreprocError, Range<usize>)> {
-    match kind {
-        DirectiveKind::If => {
-            let arm_lit = parent_active && expr_value.unwrap_or(false);
-            stack.push(Frame {
-                if_span: range,
-                arm_lit,
-                any_arm_lit: arm_lit,
-                else_span: None,
-            });
-            None
+impl Conditionals {
+    fn is_active(&self) -> bool {
+        self.skipping.is_none()
+    }
+
+    /// Read the directive that starts at `pos`, if there is one.
+    fn directive_at(&self, source: &str, pos: usize) -> Option<Result<Recognised, DirectiveError>> {
+        if self.is_active() {
+            return recognise_directive(source, pos);
         }
-        DirectiveKind::Elif => {
-            let Some(top) = stack.last_mut() else {
-                return Some((
-                    PreprocError::OrphanElif {
-                        range: range.clone(),
-                    },
-                    range,
-                ));
-            };
-            let err = match &top.else_span {
-                Some(prev) if parent_active => Some((
-                    PreprocError::ElifAfterElse {
-                        range: range.clone(),
-                        prev_else: prev.clone(),
-                    },
-                    range,
-                )),
-                _ => None,
-            };
-            let new_arm_lit = parent_active && !top.any_arm_lit && expr_value.unwrap_or(false);
-            top.arm_lit = new_arm_lit;
-            top.any_arm_lit |= new_arm_lit;
-            err
+        // A carriage return without a line feed doesn't end a line in F#, so FCS skips
+        // what comes after one along with the rest of its line.
+        if pos > 0 && source.as_bytes()[pos - 1] == b'\r' {
+            return None;
         }
-        DirectiveKind::Else => {
-            let Some(top) = stack.last_mut() else {
-                return Some((
-                    PreprocError::OrphanElse {
-                        range: range.clone(),
-                    },
-                    range,
-                ));
-            };
-            let err = match &top.else_span {
-                Some(prev) if parent_active => Some((
-                    PreprocError::DoubleElse {
-                        range: range.clone(),
-                        prev_else: prev.clone(),
-                    },
-                    range.clone(),
-                )),
-                _ => None,
-            };
-            let new_arm_lit = parent_active && !top.any_arm_lit;
-            top.arm_lit = new_arm_lit;
-            top.any_arm_lit |= new_arm_lit;
-            top.else_span = Some(range);
-            err
+        recognise_directive_in_inactive_branch(source, pos)
+    }
+
+    /// Whether FCS would only count a directive of this `kind` here, because it belongs
+    /// to a nested `#if` in the branch that we're skipping.
+    fn only_counts(&self, kind: DirectiveKind) -> bool {
+        match (&self.skipping, kind) {
+            (None, _) => false,
+            (Some(_), DirectiveKind::If) => true,
+            (Some(nested), _) => !nested.is_empty(),
         }
-        DirectiveKind::EndIf => {
-            if stack.pop().is_none() {
-                return Some((
-                    PreprocError::UnmatchedEndIf {
-                        range: range.clone(),
-                    },
-                    range,
-                ));
+    }
+
+    /// Read a directive that covers `range`. `condition` is the value of the condition of
+    /// an `#if` or `#elif`. Returns the error if the directive doesn't belong here.
+    fn apply(
+        &mut self,
+        kind: DirectiveKind,
+        condition: bool,
+        range: Range<usize>,
+    ) -> Option<PreprocError> {
+        if self.only_counts(kind)
+            && let Some(nested) = &mut self.skipping
+        {
+            match kind {
+                DirectiveKind::If => nested.push(range),
+                DirectiveKind::EndIf => {
+                    nested.pop();
+                }
+                DirectiveKind::Elif | DirectiveKind::Else => {}
             }
-            None
+            return None;
         }
+        if kind == DirectiveKind::If {
+            self.entered.push(EnteredIf {
+                if_span: range,
+                arm: Arm::If,
+            });
+            self.skipping = (!condition).then(Vec::new);
+            return None;
+        }
+        let Some(open) = self.entered.last_mut() else {
+            return Some(match kind {
+                DirectiveKind::Elif => PreprocError::OrphanElif { range },
+                DirectiveKind::Else => PreprocError::OrphanElse { range },
+                _ => PreprocError::UnmatchedEndIf { range },
+            });
+        };
+        // Whether this branch can still be active. An earlier one may have been.
+        let can_be_active = self.skipping.is_some() && matches!(open.arm, Arm::If);
+        let active = match (kind, &open.arm) {
+            (DirectiveKind::Elif, Arm::Else(prev_else)) => {
+                let prev_else = prev_else.clone();
+                self.resume();
+                return Some(PreprocError::ElifAfterElse { range, prev_else });
+            }
+            (DirectiveKind::Else, Arm::Else(prev_else)) => {
+                let prev_else = prev_else.clone();
+                self.resume();
+                return Some(PreprocError::DoubleElse { range, prev_else });
+            }
+            (DirectiveKind::Elif, _) => {
+                let active = can_be_active && condition;
+                if active || !can_be_active {
+                    open.arm = Arm::Elif;
+                }
+                active
+            }
+            (DirectiveKind::Else, _) => {
+                open.arm = Arm::Else(range);
+                can_be_active
+            }
+            _ => {
+                self.entered.pop();
+                true
+            }
+        };
+        self.skipping = (!active).then(Vec::new);
+        None
+    }
+
+    /// Read the next line as active code, as FCS does after an error in a directive.
+    fn resume(&mut self) {
+        self.skipping = None;
+    }
+
+    /// The `#if`s that are still open, from the outermost.
+    fn into_open_ifs(self) -> impl Iterator<Item = Range<usize>> {
+        self.entered
+            .into_iter()
+            .map(|entered| entered.if_span)
+            .chain(self.skipping.into_iter().flatten())
     }
 }
 
@@ -1073,11 +1105,11 @@ mod reference {
     pub fn active_mask(source: &str, symbols: &HashSet<String>) -> Vec<bool> {
         let bytes = source.as_bytes();
         let mut active = vec![false; bytes.len()];
-        let mut stack: Vec<Frame> = Vec::new();
+        let mut conditionals = Conditionals::default();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
                 // Trivia directives: mark bytes inactive (they aren't real
                 // code) and advance, but don't touch the ifdef stack.
                 if let Ok(r) = &d
@@ -1089,6 +1121,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let has_text_after_it = has_text_after_it(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1107,7 +1140,7 @@ mod reference {
                         };
                         let suppress = matches!(e.kind, DirectiveErrorKind::MissingSeparator)
                             && matches!(e.keyword, DirectiveKind::If | DirectiveKind::Elif);
-                        (e.range, e.keyword, ev, suppress)
+                        (i..e.range.end, e.keyword, ev, suppress)
                     }
                 };
                 // Directive bytes are inactive by construction.
@@ -1115,14 +1148,16 @@ mod reference {
                     *slot = false;
                 }
                 if !suppress_state {
-                    let pa = parent_active_for(&stack, kind);
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    let _ = conditionals.apply(kind, expr_value.unwrap_or(false), range.clone());
+                }
+                if has_text_after_it {
+                    conditionals.resume();
                 }
                 i = range.end;
                 continue;
             }
-            let lit = stack.iter().all(|f| f.arm_lit);
+            let lit = conditionals.is_active();
             // A mid-line warn directive takes the rest of its line. Every
             // `#` in active code starts a token under the generators'
             // alphabet (no strings, comments or operators hold one).
@@ -1161,16 +1196,16 @@ mod reference {
         symbols: &HashSet<String>,
     ) -> LineDirectiveStore {
         let bytes = source.as_bytes();
-        let mut stack: Vec<Frame> = Vec::new();
+        let mut conditionals = Conditionals::default();
         let mut store = LineDirectiveStore::new();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
-                    if stack.iter().all(|f| f.arm_lit)
+                    if conditionals.is_active()
                         && let Directive::Line { number, file } = &r.directive
                     {
                         store.push(LineDirective {
@@ -1182,6 +1217,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let has_text_after_it = has_text_after_it(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1200,13 +1236,15 @@ mod reference {
                         };
                         let suppress = matches!(e.kind, DirectiveErrorKind::MissingSeparator)
                             && matches!(e.keyword, DirectiveKind::If | DirectiveKind::Elif);
-                        (e.range, e.keyword, ev, suppress)
+                        (i..e.range.end, e.keyword, ev, suppress)
                     }
                 };
                 if !suppress_state {
-                    let pa = parent_active_for(&stack, kind);
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    let _ = conditionals.apply(kind, expr_value.unwrap_or(false), range.clone());
+                }
+                if has_text_after_it {
+                    conditionals.resume();
                 }
                 i = range.end;
                 continue;
@@ -1227,16 +1265,16 @@ mod reference {
         symbols: &HashSet<String>,
     ) -> Vec<(SyntaxKind, Range<usize>)> {
         let bytes = source.as_bytes();
-        let mut stack: Vec<Frame> = Vec::new();
+        let mut conditionals = Conditionals::default();
         let mut out = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start && let Some(d) = conditionals.directive_at(source, i) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
-                    if stack.iter().all(|f| f.arm_lit) {
+                    if conditionals.is_active() {
                         let kind = match &r.directive {
                             Directive::Line { .. } => SyntaxKind::HASH_LINE,
                             Directive::NoWarn { .. } | Directive::WarnOn { .. } => {
@@ -1249,6 +1287,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let has_text_after_it = has_text_after_it(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1267,10 +1306,10 @@ mod reference {
                         };
                         let suppress = matches!(e.kind, DirectiveErrorKind::MissingSeparator)
                             && matches!(e.keyword, DirectiveKind::If | DirectiveKind::Elif);
-                        (e.range, e.keyword, ev, suppress)
+                        (i..e.range.end, e.keyword, ev, suppress)
                     }
                 };
-                let pa = parent_active_for(&stack, kind);
+                let pa = !conditionals.only_counts(kind);
                 // The driver emits a CC-directive trivia token over the
                 // directive line whenever it is visible (parent active),
                 // independent of `suppress_state` (a no-separator `#if(FOO)`
@@ -1286,13 +1325,16 @@ mod reference {
                 }
                 if !suppress_state {
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    let _ = conditionals.apply(kind, expr_value.unwrap_or(false), range.clone());
+                }
+                if has_text_after_it {
+                    conditionals.resume();
                 }
                 i = range.end;
                 continue;
             }
             // A mid-line warn directive, as in `active_mask`.
-            if stack.iter().all(|f| f.arm_lit)
+            if conditionals.is_active()
                 && let Some(r) = recognise_warn_directive_mid_line(source, i)
             {
                 out.push((SyntaxKind::WARN_DIRECTIVE, r.range.clone()));
