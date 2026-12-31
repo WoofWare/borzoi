@@ -129,6 +129,24 @@ const FLAT_FORMS: &[Shape] = &[
         "  member _.P = 0\n",
     ),
     flat("opens", "", "open System\n", ""),
+    // Uses of names a short `open` brings, and of names it doesn't, after
+    // one: a pass that looks each answer's written name up from the root
+    // grows with their product.
+    flat(
+        "uses_after_a_short_open",
+        "open FSharp.Collections\n",
+        "let v{i} (x : List<int>) = List.length x + id{i} 1\nlet id{i} x = x\n",
+        "",
+    ),
+    // Short `open`s and uses after each, one module apiece: a pass that
+    // looks through every `open` for each answer grows with their product.
+    // (Repeated `open`s in one block cost the walk their square already.)
+    flat(
+        "short_opens_in_modules",
+        "",
+        "module M{i} =\n    open FSharp.Collections\n    let v (x : List<int>) = List.length x\n",
+        "",
+    ),
     flat("records", "", "type R = { X: int }\n", ""),
     // Distinct names: a walk sets duplicate declarations aside, so identical
     // repeats never reach its per-declaration work.
@@ -216,7 +234,12 @@ fn instructions_in<T>(f: impl FnOnce() -> T) -> (T, u64) {
 
 /// What resolving, then (if `infer`) inferring, `src` as a one-file project
 /// cost, in instructions: `[resolution, inference]`.
-fn walk_work(kind: Kind, src: &str, infer: bool) -> [u64; 2] {
+/// The shapes of short `open FSharp.X`s, which need FSharp.Core to reach
+/// the work they name.
+const FSHARP_CORE_SHAPES: &[&str] = &["uses_after_a_short_open", "short_opens_in_modules"];
+
+fn walk_work(shape: &Shape, src: &str, infer: bool) -> [u64; 2] {
+    let kind = shape.kind;
     let parsed = parse_kind(kind, src);
     let root = parsed.root.clone();
     let (file, path) = match kind {
@@ -233,7 +256,17 @@ fn walk_work(kind: Kind, src: &str, infer: bool) -> [u64; 2] {
         .pop()
         .expect("one name per file");
     let files = vec![ProjectFile::new(file, qnof, SyntaxRecovery::of(&parsed))];
-    let env = AssemblyEnv::default();
+    let env = if FSHARP_CORE_SHAPES.contains(&shape.name) {
+        let view = borzoi_assembly::Ecma335Assembly::parse(crate::common::fsharp_core_bytes())
+            .expect("parse FSharp.Core.dll");
+        let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
+        // Build the table of FSharp.Core's opens before counting: it is
+        // built once per env, whatever the file's size.
+        drop(env.fsharp_core_open_table());
+        env
+    } else {
+        AssemblyEnv::default()
+    };
     let (resolved, resolving) = instructions_in(|| resolve_project_files(&files, &env));
     let ((), inferring) = instructions_in(|| {
         if infer {
@@ -283,8 +316,8 @@ impl Measured {
     ) -> Measured {
         let infer = !exempt(shape, Walk::Inference);
         let (short, long) = on_case_stack(|| {
-            let short = walk_work(shape.kind, short_src, infer);
-            let long = walk_work(shape.kind, long_src, infer);
+            let short = walk_work(shape, short_src, infer);
+            let long = walk_work(shape, long_src, infer);
             (short, long)
         });
         Measured {

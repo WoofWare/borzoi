@@ -9,7 +9,7 @@ use super::Walk;
 use crate::hash::HashMap;
 use crate::recovery::SyntaxRecovery;
 
-use borzoi_cst::syntax::TextRange;
+use borzoi_cst::syntax::{TextRange, TextSize};
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle};
 use crate::def::DefId;
@@ -655,6 +655,19 @@ pub(super) struct TypePathReading {
     pub(super) leaf: Option<EntityHandle>,
 }
 
+/// An `open FSharp.X` (or `open global.FSharp.X`), which also opens
+/// FSharp.Core's `Microsoft.FSharp.X`.
+pub(super) struct ShortFSharpOpen {
+    /// Where the `open` is, and where its block ends.
+    pub(super) range: TextRange,
+    pub(super) block_end: TextSize,
+    /// `Microsoft.FSharp.X`, dotted.
+    pub(super) full: String,
+    /// The dotted paths the `open`'s own interpretations read, whose
+    /// declarations F# ranks above FSharp.Core's.
+    pub(super) readings: Vec<String>,
+}
+
 /// The precedence tier a *project* cross-file `Type.Case` reading won at
 /// (`Resolver::cross_file_type_case`) — the one distinction
 /// `Resolver::record_qualified_case_pattern` needs to order that reading
@@ -1086,6 +1099,9 @@ pub struct ActivePatternShape {
 ///   file;
 /// - the [`Output`], which the walk publishes in one piece when it finishes.
 pub(super) struct Resolver<'a> {
+    /// The file's short `open FSharp.X`s so far, for
+    /// [`Resolver::withhold_short_fsharp_opens`].
+    pub(super) short_fsharp_opens: Vec<ShortFSharpOpen>,
     /// Whether the walk descends into expressions. [`Walk::Surface`] skips
     /// them all, so it publishes the file's surface and nothing a body
     /// decides.

@@ -1234,6 +1234,7 @@ impl<'a> Resolver<'a> {
                     } else {
                         self.open_interpretations(&path, rooted)
                     };
+                    self.note_short_fsharp_open(&path, &interps, li.syntax());
                     // **Veto through an incomplete prefix** (review round 9). An earlier
                     // `open Parent` whose surface is not provably complete may have
                     // brought in a nested module `Parent.Sub` that projection *dropped* —

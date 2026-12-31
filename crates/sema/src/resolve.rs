@@ -23,14 +23,14 @@ use crate::hash::{HashMap, HashSet};
 use crate::recovery::SyntaxRecovery;
 use std::sync::Arc;
 
-use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, ImplFile, LongIdent, ModuleDecl,
     ModuleOrNamespace, ModuleOrNamespaceKind, Pat, SigDecl, SigFile, SyntaxKind, SyntaxNode,
     SyntaxToken, Type, TypeDefn, TypeDefnRepr,
 };
+use borzoi_cst::syntax::{TextRange, TextSize};
 
-use crate::assembly_env::AssemblyEnv;
+use crate::assembly_env::{AssemblyEnv, CoreDecl};
 pub(crate) use crate::def::id_text;
 use crate::def::{Def, DefArena, DefId, DefKind, DefSpace};
 use crate::names::NameTable;
@@ -441,6 +441,7 @@ fn walk_file(
     #[cfg(feature = "otel")]
     let _phase = tracing::info_span!("resolve_finish").entered();
     let item_base = r.item_base;
+    r.withhold_short_fsharp_opens(file.syntax());
     let mut rf = r
         .finish()
         .into_resolved_file(prescan, item_base, recovery, walk);
@@ -2300,6 +2301,7 @@ impl<'a> Resolver<'a> {
         walk: Walk,
     ) -> Self {
         Resolver {
+            short_fsharp_opens: Vec::new(),
             walk,
             preceding,
             assemblies,
@@ -2577,6 +2579,295 @@ impl<'a> Resolver<'a> {
                 );
             }
         }
+    }
+
+    /// Note `open FSharp.X` (or `open global.FSharp.X`, whose `path` has
+    /// lost its marker) at `at`: it also opens FSharp.Core's
+    /// `Microsoft.FSharp.X`, which the walk doesn't read
+    /// ([`Self::withhold_short_fsharp_opens`]).
+    pub(super) fn note_short_fsharp_open(
+        &mut self,
+        path: &[String],
+        interps: &[state::OpenInterpretation],
+        at: &SyntaxNode,
+    ) {
+        if path.first().map(String::as_str) != Some("FSharp")
+            || !self.assemblies.withholds_fsharp_opens()
+        {
+            return;
+        }
+        let full = format!("Microsoft.{}", path.join("."));
+        if self.assemblies.fsharp_core_opens().names(&full).is_none() {
+            return;
+        }
+        let block_end = at
+            .ancestors()
+            .find(|a| {
+                borzoi_cst::syntax::NestedModuleDecl::can_cast(a.kind())
+                    || ModuleOrNamespace::can_cast(a.kind())
+            })
+            .map_or(at.text_range().end(), |b| b.text_range().end());
+        let readings = interps
+            .iter()
+            .map(|i| match i {
+                state::OpenInterpretation::Module(p)
+                | state::OpenInterpretation::AssemblyModule(p)
+                | state::OpenInterpretation::Reading(p) => p.join("."),
+            })
+            .collect();
+        self.short_fsharp_opens.push(state::ShortFSharpOpen {
+            range: at.text_range(),
+            block_end,
+            full,
+            readings,
+        });
+    }
+
+    /// Take away what a short `open FSharp.X` would change. F# also opens
+    /// FSharp.Core's `Microsoft.FSharp.X` there, which the walk doesn't
+    /// read, so an answer whose first written name that `open` brings
+    /// ([`FSharpCoreOpens`](crate::assembly_env::FSharpCoreOpens)) may be
+    /// the wrong one. Of the short `open`s before the answer and in scope,
+    /// the last that brings the name decides; an attribute's name counts
+    /// with `Attribute` added (alone, where the answer is so named), and
+    /// where F# reads a type only types,
+    /// modules and namespaces count. The answer stays if it is:
+    ///
+    /// - one of the declarations that `open` gives for the name, or, past
+    ///   the first written name, one under it;
+    /// - one the `open`'s own readings reach (a library's root `FSharp.X`,
+    ///   which F# ranks above FSharp.Core's), directly under the reading;
+    /// - a declaration of this file after the `open`.
+    ///
+    /// Otherwise it becomes [`DeferredReason::ShadowableType`]. Run once the
+    /// walk is over, so no answer the walk reads back changes: one pass over
+    /// the answers in the order of the file, beside the `open`s in scope.
+    fn withhold_short_fsharp_opens(&mut self, root: &SyntaxNode) {
+        let Some(first) = self.short_fsharp_opens.first() else {
+            return;
+        };
+        let from = first.range.end();
+        let table = self.assemblies.fsharp_core_opens();
+        let heads = written_heads(root, from);
+        let text = root.to_string();
+        let item_defs: crate::hash::HashMap<model::ItemId, DefId> = self
+            .out
+            .items
+            .iter()
+            .filter_map(|item| match item.def {
+                model::ExportDef::Own(def) => Some((item.id, def)),
+                _ => None,
+            })
+            .collect();
+        let mut answers: Vec<(TextRange, Resolution, bool)> = [
+            (false, &self.out.resolutions),
+            (true, &self.out.attribute_resolutions),
+        ]
+        .into_iter()
+        .flat_map(|(attribute, map)| {
+            map.iter()
+                .filter(move |(range, res)| {
+                    range.start() >= from
+                        && !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved)
+                })
+                .map(move |(&range, &res)| (range, res, attribute))
+        })
+        .collect();
+        answers.sort_by_key(|(range, _, attribute)| (range.start(), range.end(), *attribute));
+        let opens = &self.short_fsharp_opens;
+        let names_of = |i: usize| {
+            table
+                .names(&opens[i].full)
+                .into_iter()
+                .flat_map(|n| n.keys())
+        };
+        // The `open`s in scope, innermost last, and for each name the ones
+        // among them that bring it. Blocks nest, so the `open` whose block
+        // ends first is the last one in.
+        let mut active: Vec<usize> = Vec::new();
+        let mut bringing: crate::hash::HashMap<&str, Vec<usize>> = Default::default();
+        let mut next = 0;
+        let mut withheld: Vec<(bool, TextRange)> = Vec::new();
+        for (range, res, attribute) in answers {
+            let retire = |active: &mut Vec<usize>,
+                          bringing: &mut crate::hash::HashMap<&str, Vec<usize>>,
+                          pos: TextSize| {
+                while let Some(&top) = active.last() {
+                    if opens[top].block_end >= pos {
+                        break;
+                    }
+                    active.pop();
+                    for name in names_of(top) {
+                        if let Some(stack) = bringing.get_mut(name.as_str()) {
+                            stack.pop();
+                        }
+                    }
+                }
+            };
+            while next < opens.len() && opens[next].range.end() <= range.start() {
+                retire(&mut active, &mut bringing, opens[next].range.start());
+                active.push(next);
+                for name in names_of(next) {
+                    bringing.entry(name.as_str()).or_default().push(next);
+                }
+                next += 1;
+            }
+            retire(&mut active, &mut bringing, range.end());
+            let head = heads.get(&range.start()).cloned().unwrap_or_else(|| {
+                let written = text.get(usize::from(range.start())..usize::from(range.end()));
+                let name = written.map(|w| w.trim_start_matches("``").trim_end_matches("``"));
+                WrittenHead {
+                    name: name.map(str::to_string),
+                    first: true,
+                    single: true,
+                    in_type: false,
+                }
+            });
+            let Some(name) = head.name.as_deref() else {
+                continue;
+            };
+            // F# reads an attribute `[<X>]` as `XAttribute` first, and as
+            // `X` only where that finds nothing.
+            let suffixed = format!("{name}Attribute");
+            let read_suffixed = match res {
+                Resolution::Entity(h) => {
+                    let e = self.assemblies.entity(h);
+                    let spelled = e.source_name.as_deref().unwrap_or(&e.name);
+                    spelled.split('`').next() == Some(suffixed.as_str())
+                }
+                _ => false,
+            };
+            let candidates: &[&str] = match (attribute && head.single, read_suffixed) {
+                (true, true) => &[&suffixed],
+                (true, false) => &[name, &suffixed],
+                (false, _) => &[name],
+            };
+            // Where F# reads a type, only the types, modules and namespaces
+            // an `open` brings count.
+            let type_space = attribute || head.in_type;
+            let counts = |d: &&CoreDecl| {
+                !type_space || matches!(d, CoreDecl::Entity(_) | CoreDecl::Namespace(_))
+            };
+            let brings = |i: usize, c: &str| {
+                table
+                    .names(&opens[i].full)
+                    .and_then(|n| n.get(c))
+                    .is_some_and(|decls| !type_space || decls.iter().any(|d| counts(&d)))
+            };
+            let Some(decider) = candidates
+                .iter()
+                .filter_map(|c| {
+                    bringing
+                        .get(c)
+                        .and_then(|s| s.iter().rev().copied().find(|&i| brings(i, c)))
+                })
+                .max()
+            else {
+                continue;
+            };
+            let open = &opens[decider];
+            let names = table.names(&open.full);
+            let decls: Vec<&CoreDecl> = candidates
+                .iter()
+                .filter_map(|c| names.and_then(|n| n.get(*c)))
+                .flatten()
+                .filter(counts)
+                .collect();
+            let declared_after = match res {
+                Resolution::Local(def) => Some(def),
+                Resolution::Item(id) => item_defs.get(&id).copied(),
+                _ => None,
+            }
+            .is_some_and(|d| self.out.defs[d].range.start() > open.range.end());
+            let stands = declared_after
+                || if head.first {
+                    self.is_opened_declaration(res, &decls, &open.readings)
+                } else {
+                    self.is_under_opened_declaration(res, &decls, &open.readings, name)
+                };
+            if !stands {
+                withheld.push((attribute, range));
+            }
+        }
+        let site = model::DeclineSite::pre_walk(model::DeclineCause::OpaqueOpen);
+        for (attribute, range) in withheld {
+            let map = if attribute {
+                &mut self.out.attribute_resolutions
+            } else {
+                &mut self.out.resolutions
+            };
+            map.insert(range, Resolution::Deferred(DeferredReason::ShadowableType));
+            self.out.decline_sites.entry(range).or_insert(site);
+        }
+    }
+
+    /// Whether `res`, the answer at a short `open`'s name, is one of the
+    /// declarations `decls` it gives for it, or is directly under one of the
+    /// `open`'s own `readings`.
+    fn is_opened_declaration(
+        &self,
+        res: Resolution,
+        decls: &[&CoreDecl],
+        readings: &[String],
+    ) -> bool {
+        let env = self.assemblies;
+        let given = decls.iter().any(|d| match (*d, res) {
+            (CoreDecl::Entity(a), Resolution::Entity(b)) => *a == b,
+            (CoreDecl::Member { parent, idx }, Resolution::Member { parent: p, idx: i }) => {
+                *parent == p && *idx == i
+            }
+            (CoreDecl::UnionCase { union, case }, Resolution::UnionCase { union: u, case: c }) => {
+                *union == u && *case == c
+            }
+            _ => false,
+        });
+        let parent = |full: &str| {
+            full.rsplit_once('.')
+                .map_or(String::new(), |(p, _)| p.to_string())
+        };
+        let read = match res {
+            Resolution::Entity(h) | Resolution::UnionCase { union: h, .. } => {
+                let p = parent(&env.entity_full_name(h));
+                readings.contains(&p)
+            }
+            Resolution::Member { parent: h, .. } => {
+                let full = env.entity_full_name(h);
+                let p = parent(&full);
+                readings.iter().any(|r| *r == full || *r == p)
+            }
+            _ => false,
+        };
+        given || read
+    }
+
+    /// Whether `res`, an answer past a short `open`'s name `head`, is under
+    /// a type, module or namespace the `open` gives for `head` (`decls`), or
+    /// under `head` in one of its own `readings`.
+    fn is_under_opened_declaration(
+        &self,
+        res: Resolution,
+        decls: &[&CoreDecl],
+        readings: &[String],
+        head: &str,
+    ) -> bool {
+        let env = self.assemblies;
+        let owner = match res {
+            Resolution::Entity(h)
+            | Resolution::Member { parent: h, .. }
+            | Resolution::UnionCase { union: h, .. } => env.entity_full_name(h),
+            _ => return false,
+        };
+        let under = |p: &str| {
+            owner == p
+                || owner
+                    .strip_prefix(p)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        decls.iter().any(|d| match d {
+            CoreDecl::Entity(h) => under(&env.entity_full_name(*h)),
+            CoreDecl::Namespace(p) => under(p),
+            CoreDecl::Member { .. } | CoreDecl::UnionCase { .. } => false,
+        }) || readings.iter().any(|r| under(&format!("{r}.{head}")))
     }
 
     /// Close the walk: seal what it read from the assemblies, check what
@@ -3701,4 +3992,51 @@ mod export_decl_tests {
         let path = segs(&["A", "B", "C"]);
         assert!(pi.is_exact_project_module(names, crate::names::PathKey::of(names, &path)));
     }
+}
+
+/// The first name written in the path of a use, [`written_heads`] found.
+#[derive(Clone)]
+struct WrittenHead {
+    /// That name, or `None` for a path rooted at `global`, which no `open`
+    /// reaches ([`split_root`](rooting::split_root)).
+    name: Option<String>,
+    /// Whether the use is that name itself.
+    first: bool,
+    /// Whether the path is that one name.
+    single: bool,
+    /// Whether the path is written where F# reads a type.
+    in_type: bool,
+}
+
+/// The [`WrittenHead`] of each identifier of a long identifier at or after
+/// `from`, by where it starts: one pass over the tree.
+fn written_heads(root: &SyntaxNode, from: TextSize) -> crate::hash::HashMap<TextSize, WrittenHead> {
+    let mut out = crate::hash::HashMap::default();
+    for li in root
+        .descendants()
+        .filter(|n| n.text_range().end() > from)
+        .filter_map(borzoi_cst::syntax::LongIdent::cast)
+    {
+        let idents: Vec<_> = li.idents().collect();
+        let in_type = li
+            .syntax()
+            .parent()
+            .is_some_and(|p| p.kind() == SyntaxKind::LONG_IDENT_TYPE);
+        let name = match rooting::split_root(&idents) {
+            Ok((rooting::Rooting::Relative, [head, ..])) => Some(id_text(head).to_string()),
+            _ => None,
+        };
+        for (i, ident) in idents.iter().enumerate() {
+            out.insert(
+                ident.fcs_range().start(),
+                WrittenHead {
+                    name: name.clone(),
+                    first: i == 0,
+                    single: idents.len() == 1,
+                    in_type,
+                },
+            );
+        }
+    }
+    out
 }

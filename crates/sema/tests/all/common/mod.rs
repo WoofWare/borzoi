@@ -2570,6 +2570,147 @@ pub fn ensure_global_root_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **FSharp-root** fixture (`tests/fixtures/fsharp_root_env`,
+/// `SemaFSharpRootFixture.dll`) once per test binary and return its `.dll`
+/// path: a root `FSharp.Control`, and types under `Microsoft`
+/// (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_root_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build FSharp-root fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library with a type under `Microsoft.FSharp` (`tests/fixtures/fsharp_root_under_env`, `SemaFSharpRootUnderFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_under_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_under_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_under_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootUnderFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library that opens `Foo.Top`, with its `Foo.Top.FSharp.Reflection` (`tests/fixtures/fsharp_root_autoopen_env`, `SemaFSharpRootAutoOpenFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_autoopen_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_autoopen_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_autoopen_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootAutoOpenFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library that lets the probe see its internal
+/// `FSharp.Reflection.FSharpType` (`tests/fixtures/fsharp_root_friend_env`,
+/// `SemaFSharpRootFriendFixture.dll`) once per test binary and return its
+/// `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_friend_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_friend_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_friend_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootFriendFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library whose namespace `Rival` supplies names FSharp.Core's
+/// `Microsoft.FSharp.X` also has (`tests/fixtures/fsharp_root_names_env`,
+/// `SemaFSharpRootNamesFixture.dll`) once per test binary and return its
+/// `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_names_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_names_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_names_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootNamesFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library that also declares `Foo.Top`
+/// (`tests/fixtures/fsharp_root_rival_env`, `SemaFSharpRootRivalFixture.dll`)
+/// once per test binary and return its `.dll` path
+/// (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_rival_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_rival_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_rival_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootRivalFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library with a root `FSharp.Tools` (`tests/fixtures/fsharp_root_tools_env`, `SemaFSharpRootToolsFixture.dll`) once per test binary
+/// and return its `.dll` path (`tests/all/fsharp_root_open_grid.rs`).
+pub fn ensure_fsharp_root_tools_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/fsharp_root_tools_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build fsharp_root_tools_env fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaFSharpRootToolsFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **unmodelled-contributor** fixture
 /// (`tests/fixtures/contributor_env`, `SemaContributorFixture.dll`) once per
 /// test binary and return its `.dll` path: referenced statics reaching bare
@@ -3277,6 +3418,23 @@ pub fn ensure_ext_assembly_grid_built(source: impl FnOnce() -> Vec<String>) -> &
                 .join("Release")
                 .join("net10.0")
                 .join("ExtAssemblyGridFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library of `Rival.P<n>` modules that declare the names of each
+/// of FSharp.Core's opens (`tests/fixtures/fsharp_core_rivals_env`), from
+/// `source`, once per test binary, and return its `.dll` path
+/// (`tests/all/fsharp_core_open_table_grid.rs`).
+pub fn ensure_fsharp_core_rivals_built(source: impl FnOnce() -> Vec<String>) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build_generated_fixture(
+                "fsharp_core_rivals_env",
+                "SemaFSharpCoreRivalsFixture",
+                source(),
+            )
         })
         .as_path()
 }
@@ -4323,6 +4481,9 @@ pub struct FileUses {
     /// file and whose message every file shares — empty for a file that
     /// checked cleanly.
     pub errors: Vec<Arc<str>>,
+    /// The 1-based line each of [`Self::errors`] starts on, in the same
+    /// order: 0 for one FCS reported without a range or in no file.
+    pub error_lines: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -4351,6 +4512,20 @@ struct RawProjectDiagnostic {
     severity: String,
     #[serde(rename = "Message")]
     message: String,
+    #[serde(rename = "Range", default)]
+    range: Option<RawDiagnosticRange>,
+}
+
+#[derive(Deserialize)]
+struct RawDiagnosticRange {
+    #[serde(rename = "Start")]
+    start: RawDiagnosticPos,
+}
+
+#[derive(Deserialize)]
+struct RawDiagnosticPos {
+    #[serde(rename = "Line")]
+    line: u32,
 }
 
 /// Parse the `uses-project` subcommand's JSON into per-file, byte-offset-
@@ -4425,6 +4600,13 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
             FileUses {
                 path: path.to_path_buf(),
                 uses,
+                error_lines: f
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity == "Error")
+                    .map(|d| d.range.as_ref().map_or(0, |r| r.start.line))
+                    .chain(in_no_file.iter().map(|_| 0))
+                    .collect(),
                 errors: f
                     .diagnostics
                     .into_iter()
