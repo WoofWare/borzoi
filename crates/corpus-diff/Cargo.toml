@@ -12,7 +12,9 @@ publish = false
 surface-reference = ["borzoi-sema/surface-reference"]
 
 [dependencies]
-borzoi.workspace = true
+# `test-support` for `Workspace::dotnet_root_for_project`: the server finds
+# an install root only through a request's `SdkRoot`.
+borzoi = { workspace = true, features = ["test-support"] }
 # Find comments and strings where we can substitute non-ASCII text.
 borzoi-cst = { workspace = true, features = ["unstable-union"] }
 borzoi-msbuild.workspace = true
