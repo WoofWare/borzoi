@@ -23,6 +23,8 @@
 //!   FCS compiles must fail the decoder identically, or the in-memory layout
 //!   differs from the one compilers write and the reader panics.
 
+use std::collections::BTreeSet;
+
 use borzoi_assembly::existence::{
     ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer, PickledEntityKind, PickledEntityRow,
 };
@@ -250,6 +252,8 @@ struct EntityLine<'a> {
     public: bool,
     auto_open: bool,
     extension: bool,
+    union_cases: BTreeSet<(&'a str, bool)>,
+    members: BTreeSet<(&'a str, bool)>,
 }
 
 /// The decoded rows name exactly the entities FCS's view lists, and every
@@ -262,6 +266,7 @@ fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
         il: Vec::new(),
         pickle: PickleLayer::Read(rows.entities.clone()),
         extensions: rows.extensions.clone(),
+        may_have_a_type_provider: false,
     };
     let failures = crate::assembly_entities_diff::pickle_extension_failures(
         &index,
@@ -290,6 +295,8 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: e.access == FcsAccess::Public,
             auto_open: e.auto_open,
             extension: e.extension,
+            union_cases: e.union_cases.iter().map(|n| (&*n.name, n.public)).collect(),
+            members: e.members.iter().map(|n| (&*n.name, n.public)).collect(),
         })
         .collect();
     let mut decoded: Vec<EntityLine<'_>> = ours
@@ -304,6 +311,8 @@ fn entity_disagreement(ours: &[PickledEntityRow], theirs: &[FcsEntity]) -> Optio
             public: r.public,
             auto_open: r.auto_open,
             extension: r.extension,
+            union_cases: r.union_cases.iter().map(|n| (&*n.name, n.public)).collect(),
+            members: r.members.iter().map(|n| (&*n.name, n.public)).collect(),
         })
         .collect();
     theirs.sort();
@@ -383,6 +392,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         public: true,
         auto_open: false,
         extension: false,
+        union_cases: Vec::new(),
+        members: Vec::new(),
     };
     let theirs = FcsEntity {
         namespace,
@@ -393,6 +404,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         access: FcsAccess::Public,
         auto_open: false,
         extension: false,
+        union_cases: Vec::new(),
+        members: Vec::new(),
     };
     (ours, theirs)
 }

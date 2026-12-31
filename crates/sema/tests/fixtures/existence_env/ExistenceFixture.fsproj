@@ -2,9 +2,9 @@
 
   <!-- Fixture for the existence index differential
        (`assembly_entities_diff`): every entity kind F# declares, at every
-       accessibility, so the index is held to FCS and to
-       System.Reflection.Metadata on what name resolution's view filters
-       out. -->
+       accessibility, and everything that F# finds by a name inside one, so
+       the index is held to FCS and to System.Reflection.Metadata on what
+       name resolution's view filters out. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>SemaExistenceFixture</AssemblyName>
@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <Compile Include="Fixture.fs" />
+    <Compile Include="Twice.fsi" />
+    <Compile Include="Twice.fs" />
   </ItemGroup>
 
 </Project>

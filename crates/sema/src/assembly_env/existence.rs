@@ -423,6 +423,8 @@ mod tests {
             public: false,
             auto_open: false,
             extension: false,
+            union_cases: Vec::new(),
+            members: Vec::new(),
         }
     }
 
@@ -448,6 +450,7 @@ mod tests {
                 nested,
             ]),
             extensions: Vec::new(),
+            may_have_a_type_provider: false,
         };
         let mut set = ExistenceSet::default();
         set.add(&ExistenceInput::Read(index), &[]);

@@ -4684,11 +4684,11 @@ mod tests {
         CcuRef, FSharpTyparConstraint, IsType, Measure, Nullness, PickledAccess,
         PickledArgReprInfo, PickledCPath, PickledConst, PickledExnRepr, PickledHeader,
         PickledILScopeRef, PickledIdent, PickledMemberFlags, PickledMemberInfo, PickledMemberKind,
-        PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
-        PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
-        PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
-        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
-        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
+        PickledModulType, PickledNleRef, PickledNonLocalValRef, PickledOsgnTables,
+        PickledParentRef, PickledPos, PickledRange, PickledTcAug, PickledTcRef,
+        PickledTyconObjModelData, PickledTyconObjModelKind, PickledTyconRepr, PickledTycons,
+        PickledTyparReprInfo, PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVRef,
+        PickledVal, PickledValReprInfo, PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5424,6 +5424,54 @@ mod tests {
         // unlinked node cannot give, so the existence rows decline.
         let err = crate::existence::pickled_rows(&ccu).unwrap_err();
         assert!(err.contains("no declaration links"), "{err}");
+    }
+
+    /// F# adds overloads of `Equals` to a union. The type lists the one that
+    /// takes a comparer, and F# looks up only that. If the union's cases are
+    /// private, some earlier compilers hid the others and kept the listed one
+    /// public, so the number of arguments has to tell them apart. Today's
+    /// compiler treats all of them alike, so no fixture has this.
+    #[test]
+    fn a_member_counts_if_the_type_lists_it() {
+        let equals = |arguments, access| {
+            let mut val = ext_test_val_arity(None, 0, Some(true), &[1, arguments]);
+            val.logical_name = "Equals".to_string();
+            val.access = access;
+            let member = val.member_info.as_mut().expect("a member");
+            member.apparent_parent = PickledTcRef::Local(1);
+            val
+        };
+        let hidden = vec![PickledCPath {
+            scope: PickledILScopeRef::Local,
+            path: Vec::new(),
+        }];
+        let vals = vec![equals(1, hidden), equals(2, PickledAccess::new())];
+        let members_if_it_lists = |arguments: u32| {
+            let listed = PickledVRef::NonLocal(PickledNonLocalValRef {
+                enclosing_entity: PickledTcRef::Local(0),
+                member_parent_mangled_name: Some("U".to_string()),
+                member_is_override: false,
+                logical_name: "Equals".to_string(),
+                total_arg_count: 1 + arguments,
+                partial_type: None,
+            });
+            let mut union = make_entity("U", PickledTyconRepr::NoRepr, type_modul_typ());
+            union.tcaug.adhoc = vec![("Equals".to_string(), listed)];
+            let mut contents = module_with_vals(vec![0, 1]);
+            contents.entities = vec![1];
+            let root = make_entity("Library", PickledTyconRepr::NoRepr, contents);
+            let ccu = make_ccu(vec![root, union], vals.clone(), 0);
+            let (rows, _) = crate::existence::pickled_rows(&ccu)?;
+            Ok::<_, String>(rows[0].members.clone())
+        };
+        let equals = |public| {
+            let name = "Equals".to_string();
+            vec![crate::PickledName { name, public }]
+        };
+        assert_eq!(members_if_it_lists(2), Ok(equals(true)));
+        assert_eq!(members_if_it_lists(1), Ok(equals(false)));
+        let unknown = members_if_it_lists(3).unwrap_err();
+        assert!(unknown.contains("doesn't declare"), "{unknown}");
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {

@@ -93,6 +93,120 @@ module Suffixed =
 
 type Suffixed = { S: int }
 
+// Each kind of thing that F# finds by its name inside a module or a type, public
+// and hidden.
+namespace Existence.Names
+
+module Values =
+    let plain = 1
+    let internal hidden = 2
+    let private (++) (a: int) (b: int) = a + b
+    let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+    let ``two words`` = 3
+
+    let first, second = 4, 5
+
+    [<Literal>]
+    let Constant = 6
+
+    [<CompiledName("Renamed")>]
+    let original = 7
+
+    // An extension member isn't found in the module that declares it.
+    type System.String with
+        member s.Extended = s.Length
+
+type internal Shared =
+    abstract Get: int
+    abstract ToString: unit -> string
+
+type Class(argument: int) =
+    static let mutable count = 0
+
+    // Compiled as a method, which F# finds nowhere outside the type.
+    let bound (x: int) = x + argument + count
+
+    let event = Event<int>()
+
+    [<DefaultValue>]
+    val mutable Field: int
+
+    [<DefaultValue>]
+    val mutable internal HiddenField: int
+
+    member _.Get = bound 1
+
+    member _.GetSet
+        with get () = argument
+        and private set (_: int) = ()
+
+    member _.SetOnly
+        with set (_: int) = ()
+
+    member _.Item
+        with get (i: int) = i
+
+    member _.Overloaded(x: int) = x
+    member private _.Overloaded(x: string) = x
+    member internal _.Hidden() = ()
+    static member Create() = new Class(1)
+
+    [<CompiledName("Renamed")>]
+    member _.Original = 1
+
+    [<CLIEvent>]
+    member _.Event = event.Publish
+
+    override _.ToString() = ""
+
+    interface System.IDisposable with
+        member _.Dispose() = ()
+
+    // Hidden members with the names of public ones. F# finds them only in `Shared`.
+    interface Shared with
+        member _.Get = 2
+        member _.ToString() = ""
+
+type Record =
+    { Shown: int
+      mutable Changed: int }
+
+    member r.Sum = r.Shown + r.Changed
+
+type HiddenRecord = private { Kept: int }
+
+type Union =
+    | One
+    | Two of inner: int
+
+    static let count = 0
+    static member Count = count
+
+type HiddenUnion =
+    private
+    | Three
+    | Four
+
+type Enumeration =
+    | Low = 0
+    | High = 1
+
+type Interface =
+    abstract Method: int -> int
+    abstract Property: int with get, set
+
+type Delegate = delegate of int -> int
+
+[<Struct>]
+type Structure =
+    val X: int
+    new(x) = { X = x }
+
+exception Failed of reason: string
+
+// An abbreviation declares none of what its target does.
+type Abbreviated = Record
+
 // An extension holder in the global namespace, whose member vals the pickle
 // keeps in the CCU root, renamed so that only the pickle knows its logical
 // name.
