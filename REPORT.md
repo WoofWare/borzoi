@@ -82,6 +82,6 @@ It raised two minor points:
 
 - Passed: `cargo fmt --check`; `cargo clippy --workspace --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`.
 - Passed on 674adfdb: `cargo test -p borzoi` (1270 unit, 823 integration) and `cargo test -p borzoi-oracle-harness` (its `hostile::` table check among them). db4f4cd2 differs only by adding to `TooDear` how many files read the names, for step 4's message; I reran the `symbol_sets` tests on it (5 pass).
-- Still running when I pushed this: `tools/ci/corpus-sweeps.sh lsp`.
+- `tools/ci/corpus-sweeps.sh lsp`: every step passed, and no manifest moved.
 - The new generator has a row in `crates/oracle-harness/src/hostile/boundaries.tsv`.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
