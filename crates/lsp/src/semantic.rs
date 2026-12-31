@@ -47,7 +47,7 @@ use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
     CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, OpenedDll, PackageDirs,
-    PackageReader, ProjectsGeneration, ReadThrough, ServedTfm, Workspace,
+    PackageReader, ProjectsGeneration, ReadThrough, ServedTfm, SymbolSet, Workspace,
 };
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
@@ -387,6 +387,40 @@ struct PrevFold {
     env: Arc<AssemblyEnv>,
 }
 
+/// What one fold of a project is cached under: the project, and the symbol set
+/// its files are parsed under. Each cache of a project's fold (its parses, its
+/// resolution and inference, the previous fold kept for the next, and the
+/// refusal it met) is kept per key, so that a project can be folded under
+/// several symbol sets at once (#1254). The assembly env reads no symbols, so
+/// it is kept per project and shared between them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FoldKey {
+    project: ProjectId,
+    symbols: SymbolSet,
+}
+
+impl FoldKey {
+    /// `project`'s fold under `symbols`.
+    fn new(project: &Path, symbols: &SymbolSet) -> Self {
+        FoldKey {
+            project: ProjectId::new(project),
+            symbols: symbols.clone(),
+        }
+    }
+
+    /// `project`'s fold under the symbols of the build it is served as.
+    fn served(project: &ProjectId) -> Self {
+        FoldKey {
+            project: project.clone(),
+            symbols: SymbolSet::served(),
+        }
+    }
+
+    fn as_path(&self) -> &Path {
+        self.project.as_path()
+    }
+}
+
 /// Caches parses, name resolution, inferred types and assembly references for a
 /// server. Keep one instance across requests to reuse work after an edit.
 #[derive(Debug, Default)]
@@ -401,7 +435,7 @@ pub struct SemanticState {
     /// from ([`Self::validate_cached_fold`]). So an edit, a write on disk
     /// with or without a watch event, and a moved evaluation are all seen by
     /// the next read, and nothing has to call an invalidator.
-    project_parses: HashMap<ProjectId, CachedParses>,
+    project_parses: HashMap<FoldKey, CachedParses>,
     /// The last fold refusal per project, keyed by [`ProjectId`], with the
     /// project evaluation the refused fold read.
     ///
@@ -417,7 +451,7 @@ pub struct SemanticState {
     /// Read (not drained) by [`Self::fold_outcome`], which is what lets the
     /// shell's message be a function of current state rather than of the event
     /// that provoked it.
-    observed_fold_refusals: HashMap<ProjectId, (FoldRefusal, Option<EvaluationId>)>,
+    observed_fold_refusals: HashMap<FoldKey, (FoldRefusal, Option<EvaluationId>)>,
     /// Every source's parses ([`ParseMemo`]): the fold, the syntactic
     /// diagnostics and the single-file handlers each parse through it, so a
     /// text read by all of them is parsed once.
@@ -518,13 +552,13 @@ pub struct SemanticState {
     /// must use *this* env — see [`Self::resolved_project_and_env_for`]. And
     /// stored with the parses it was folded over, so a reader of an item's
     /// resolution finds the item in those parses ([`ResolvedPrefix`]).
-    resolved_projects: HashMap<ProjectId, ResolvedPrefix>,
+    resolved_projects: HashMap<FoldKey, ResolvedPrefix>,
     /// Per-project inference fold over the deepest resolved prefix inferred so
     /// far ([`Self::inferred_prefix_for`]). Never served stale — every hit
     /// re-checks the resolved files and env by pointer — and kept across edits
     /// so the next fold reuses the unchanged leading files. Cleared with the
     /// resolved projects to bound memory.
-    inferred_projects: HashMap<ProjectId, CachedInference>,
+    inferred_projects: HashMap<FoldKey, CachedInference>,
     /// Per-project *previous* fold, kept for incremental re-resolution (stage 2).
     /// Unlike `resolved_projects`, which goes with its parses, this
     /// **survives** an edit, so after a keystroke [`Self::resolved_project_for`] can fold the
@@ -539,7 +573,7 @@ pub struct SemanticState {
     /// clearing is for memory, not correctness. `PrevFold::resolved` shares the same `Arc` as the matching
     /// `resolved_projects` entry, so the extra state is one `Vec<ImplFile>` of
     /// syntax handles per project.
-    prev_resolved: HashMap<ProjectId, PrevFold>,
+    prev_resolved: HashMap<FoldKey, PrevFold>,
     /// Running tally of folds that took the *incremental* path (a reusable
     /// [`PrevFold`] whose env matched). A silently-cold fold — a fold that
     /// should reuse but doesn't — is a *performance* regression, not a
@@ -668,7 +702,7 @@ pub struct SemanticState {
     /// evaluation they were built from, kept until the rebuild that follows
     /// compares them with what it read, to decide whether the change owes a
     /// refresh (`Self::owe_refresh_for_unannounced`).
-    superseded: HashMap<ProjectId, CachedParses>,
+    superseded: HashMap<FoldKey, CachedParses>,
     /// What the standard-error lines last said about each env's references,
     /// by the key its env is cached under ([`Self::report_reference_shortfall`]).
     /// Kept apart from the env, which may be kept, dropped or rebuilt without
@@ -824,7 +858,7 @@ impl SemanticState {
     /// caches. Nothing in the server forgets them; a read confirms them.
     #[cfg(test)]
     fn forget_fold(&mut self, project: &Path) {
-        let key = ProjectId::new(project);
+        let key = FoldKey::served(&ProjectId::new(project));
         self.project_parses.remove(&key);
         self.resolved_projects.remove(&key);
     }
@@ -1743,7 +1777,28 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
-        let key = ProjectId::new(project);
+        self.resolved_prefix_in(
+            project,
+            &SymbolSet::served(),
+            up_to_index,
+            workspace,
+            docs,
+            watch,
+        )
+    }
+
+    /// [`Self::resolved_prefix_and_env_watched`], with the project's files
+    /// parsed under `symbols`.
+    fn resolved_prefix_in(
+        &mut self,
+        project: &Path,
+        symbols: &SymbolSet,
+        up_to_index: usize,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<ResolvedPrefix>, Superseded> {
+        let key = FoldKey::new(project, symbols);
         let project = key.as_path();
         let lookup_span = tracing::info_span!(
             "semantic.project_lookup",
@@ -1817,7 +1872,7 @@ impl SemanticState {
         // Parses — None if the Compile set is untrustworthy or it failed to
         // evaluate. Cloning a `ProjectParses` is cheap (the `ImplFile`s are syntax
         // handles, `texts` is `Arc<str>` per file). The file count clamps the slice.
-        let Some(parses) = self.parses_for_project_watched(project, workspace, docs, watch)? else {
+        let Some(parses) = self.parses_in(project, symbols, workspace, docs, watch)? else {
             return Ok(None);
         };
         let parses = parses.clone();
@@ -2003,10 +2058,10 @@ impl SemanticState {
         }))
     }
 
-    /// Drop `env`, and every fold of `key`'s against it, once its tables
-    /// are past [`Self::name_table_cap`]. The next request then builds a fresh
-    /// env, whose fold is cold through the existing [`Arc::ptr_eq`] checks.
-    fn drop_env_past_name_cap(&mut self, key: &ProjectId, env: &Arc<AssemblyEnv>) {
+    /// Drop `env`, and every fold against it, once its tables are past
+    /// [`Self::name_table_cap`]. The next request then builds a fresh env,
+    /// whose fold is cold through the existing [`Arc::ptr_eq`] checks.
+    fn drop_env_past_name_cap(&mut self, key: &FoldKey, env: &Arc<AssemblyEnv>) {
         let entries = env.interned_count();
         if entries <= self.name_table_cap.0 {
             return;
@@ -2019,9 +2074,12 @@ impl SemanticState {
         );
         self.assembly_envs
             .retain(|_, entry| !Arc::ptr_eq(&entry.cached.env, env));
-        self.resolved_projects.remove(key);
-        self.inferred_projects.remove(key);
-        self.prev_resolved.remove(key);
+        self.resolved_projects
+            .retain(|_, prefix| !Arc::ptr_eq(&prefix.env, env));
+        self.inferred_projects
+            .retain(|_, cached| !Arc::ptr_eq(&cached.env, env));
+        self.prev_resolved
+            .retain(|_, prev| !Arc::ptr_eq(&prev.env, env));
     }
 
     /// Resolve names and infer types through file `up_to_index`, inclusive. Return
@@ -2057,12 +2115,33 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
+        self.inferred_prefix_in(
+            project,
+            &SymbolSet::served(),
+            up_to_index,
+            workspace,
+            docs,
+            watch,
+        )
+    }
+
+    /// [`Self::inferred_prefix_watched`], with the project's files parsed
+    /// under `symbols`.
+    fn inferred_prefix_in(
+        &mut self,
+        project: &Path,
+        symbols: &SymbolSet,
+        up_to_index: usize,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<InferredPrefix>, Superseded> {
         let Some(prefix) =
-            self.resolved_prefix_and_env_watched(project, up_to_index, workspace, docs, watch)?
+            self.resolved_prefix_in(project, symbols, up_to_index, workspace, docs, watch)?
         else {
             return Ok(None);
         };
-        let key = ProjectId::new(project);
+        let key = FoldKey::new(project, symbols);
         let ResolvedPrefix {
             resolved,
             env,
@@ -2149,14 +2228,14 @@ impl SemanticState {
     /// How many files does the cached name resolution cover, if any?
     pub fn cached_resolved_len(&self, project: &Path) -> Option<usize> {
         self.resolved_projects
-            .get(&ProjectId::new(project))
+            .get(&FoldKey::served(&ProjectId::new(project)))
             .map(|prefix| prefix.resolved.len())
     }
 
     /// How many files does the cached type inference cover, if any?
     pub fn cached_inferred_len(&self, project: &Path) -> Option<usize> {
         self.inferred_projects
-            .get(&ProjectId::new(project))
+            .get(&FoldKey::served(&ProjectId::new(project)))
             .map(|cached| cached.inferred.len())
     }
 
@@ -2188,11 +2267,24 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<&'a ProjectParses>, Superseded> {
-        let key = ProjectId::new(project);
+        self.parses_in(project, &SymbolSet::served(), workspace, docs, watch)
+    }
+
+    /// [`Self::parses_for_project_watched`], with the project's files parsed
+    /// under `symbols`.
+    fn parses_in<'a>(
+        &'a mut self,
+        project: &Path,
+        symbols: &SymbolSet,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<&'a ProjectParses>, Superseded> {
+        let key = FoldKey::new(project, symbols);
         self.validate_cached_fold(&key, workspace, docs);
         if !self.project_parses.contains_key(&key) {
             let stale = self.superseded.remove(&key);
-            let (parses, inputs) = match self.fold(project, workspace, docs, watch) {
+            let (parses, inputs) = match self.fold(&key, workspace, docs, watch) {
                 Ok(Ok(folded)) => folded,
                 Err(Superseded) => {
                     // Settled with every other stale fold when the loop
@@ -2220,7 +2312,7 @@ impl SemanticState {
                     parses,
                     inputs,
                     // The fold read the evaluation the workspace serves now.
-                    evaluation: workspace.evaluation_id(&key),
+                    evaluation: workspace.evaluation_id(&key.project),
                     // Every text was read through `docs` just now.
                     validated_in: docs.generation(),
                 },
@@ -2270,8 +2362,8 @@ impl SemanticState {
     /// allocation it gave before. So an unchanged item compares by pointer,
     /// and only a re-read compares bytes. Comparing texts rather than stamps
     /// keeps the fold when an item is rewritten to the text it had.
-    fn validate_cached_fold(&mut self, key: &ProjectId, workspace: &mut Workspace, docs: &Vfs) {
-        workspace.validate(key);
+    fn validate_cached_fold(&mut self, key: &FoldKey, workspace: &mut Workspace, docs: &Vfs) {
+        workspace.validate(&key.project);
         self.sync_with_evaluations(workspace.projects_generation());
         let Some(cached) = self.project_parses.get_mut(key) else {
             return;
@@ -2279,11 +2371,11 @@ impl SemanticState {
         // The cutoff: an evaluation run again stands in for the one the
         // parses were found to agree with when it gives them the same
         // inputs, compared once per evaluation.
-        let same_inputs = cached.evaluation == workspace.evaluation_id(key) || {
-            let same =
-                ParseInputs::of(key.as_path(), workspace).is_ok_and(|now| now == cached.inputs);
+        let same_inputs = cached.evaluation == workspace.evaluation_id(&key.project) || {
+            let same = ParseInputs::of(key.as_path(), &key.symbols, workspace)
+                .is_ok_and(|now| now == cached.inputs);
             if same {
-                cached.evaluation = workspace.evaluation_id(key);
+                cached.evaluation = workspace.evaluation_id(&key.project);
             }
             same
         };
@@ -2382,13 +2474,12 @@ impl SemanticState {
     /// neither refused nor succeeded, and what was observed before stands.
     fn fold(
         &mut self,
-        project: &Path,
+        key: &FoldKey,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Result<(ProjectParses, ParseInputs), FoldRefusal>, Superseded> {
-        let key = ProjectId::new(project);
-        let outcome = match ParseInputs::of(key.as_path(), workspace) {
+        let outcome = match ParseInputs::of(key.as_path(), &key.symbols, workspace) {
             Ok(inputs) => build_parses(
                 key.as_path(),
                 &inputs,
@@ -2406,14 +2497,14 @@ impl SemanticState {
                 // from single-file to folded. An edit or a watch event owes
                 // that refresh itself; an unwatched disk write the fold
                 // itself noticed has nothing else to owe it.
-                if self.observed_fold_refusals.remove(&key).is_some() {
+                if self.observed_fold_refusals.remove(key).is_some() {
                     self.wants_refresh = true;
                 }
             }
             Err(refusal) => {
-                let evaluation = workspace.evaluation_id(&key);
+                let evaluation = workspace.evaluation_id(&key.project);
                 self.observed_fold_refusals
-                    .insert(key, (refusal.clone(), evaluation));
+                    .insert(key.clone(), (refusal.clone(), evaluation));
             }
         }
         Ok(outcome)
@@ -2440,14 +2531,15 @@ impl SemanticState {
         project: &ProjectId,
         evaluation: Option<EvaluationId>,
     ) -> FoldOutcome<'_> {
-        match self.observed_fold_refusals.get(project) {
+        let key = FoldKey::served(project);
+        match self.observed_fold_refusals.get(&key) {
             Some((refusal, refused_under)) if *refused_under == evaluation => {
                 FoldOutcome::Refused(refusal)
             }
             Some(_) => FoldOutcome::Unknown,
             None if self
                 .project_parses
-                .get(project)
+                .get(&key)
                 .is_some_and(|cached| cached.evaluation == evaluation) =>
             {
                 FoldOutcome::Succeeded
@@ -2518,7 +2610,11 @@ impl ParseInputs {
     /// What the evaluation of `project` the workspace serves now gives the
     /// parses, or the refusal of a project whose evaluation declines the
     /// fold.
-    fn of(project: &Path, workspace: &mut Workspace) -> Result<ParseInputs, FoldRefusal> {
+    fn of(
+        project: &Path,
+        symbols: &SymbolSet,
+        workspace: &mut Workspace,
+    ) -> Result<ParseInputs, FoldRefusal> {
         // Every exit below is a *value*, not a bare `None`: a refusal the user is
         // never told about is the defect `crate::project_deferral` exists to close,
         // and only a typed refusal makes "we went quiet" and "we said why" the same
@@ -2528,8 +2624,9 @@ impl ParseInputs {
             return Err(FoldRefusal::ProjectEvaluation);
         }
         // The fold parses under what the served defines verdict decides, as the
-        // single-file paths do.
-        let symbols = workspace.file_symbols_for_project(project);
+        // single-file paths do, with `symbols`' values for the names it leaves
+        // undecided.
+        let symbols = symbols.apply(workspace.file_symbols_for_project(project));
         let selection = workspace.lang_version_selection(project);
         let lang = selection.version;
         let compiler_floor = workspace.compiler_floor_for_project(project);
@@ -6515,6 +6612,100 @@ mod tests {
             .map(|e| e.name(&env).to_string())
             .collect();
         assert_eq!(names, vec!["on".to_string()]);
+    }
+
+    /// A project whose files read a name the build may add is refused under
+    /// the symbols it is served as, and folds under each symbol set that gives
+    /// the name a value, each set with its own parses and resolution, the
+    /// served refusal standing beside them.
+    #[test]
+    fn a_project_folds_under_each_symbol_set_apart() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("P.fsproj");
+        write(&proj, &fsproj(&["Lib.fs"]));
+        write(
+            &tmp.path().join("Lib.fs"),
+            "#if NET8_0_OR_GREATER\nlet on = 1\n#else\nlet off = 1\n#endif\n",
+        );
+        let mut ws = Workspace::default();
+        let mut sema = SemanticState::new();
+        let docs = Vfs::new();
+        let watch = Watch::unwatched();
+        let set = |value: bool| {
+            SymbolSet::new(
+                [("NET8_0_OR_GREATER".to_string(), value)]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        let mut exports = |symbols: &SymbolSet| {
+            let prefix = never_superseded(sema.resolved_prefix_in(
+                &proj,
+                symbols,
+                usize::MAX,
+                &mut ws,
+                &docs,
+                &watch,
+            ))?;
+            Some(
+                prefix.resolved.files()[0]
+                    .exports()
+                    .iter()
+                    .map(|export| export.name(&prefix.env).to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(exports(&SymbolSet::served()), None, "served: refused");
+        assert_eq!(exports(&set(true)), Some(vec!["on".to_string()]));
+        assert_eq!(exports(&set(false)), Some(vec!["off".to_string()]));
+        // Each again from its cache, none disturbed by the others.
+        assert_eq!(exports(&set(true)), Some(vec!["on".to_string()]));
+        assert_eq!(sema.project_parses.len(), 2);
+        assert_eq!(sema.resolved_projects.len(), 2);
+        let id = ProjectId::new(&proj);
+        assert!(matches!(
+            sema.fold_outcome(&id, ws.evaluation_id(&id)),
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. })
+        ));
+    }
+
+    /// A symbol set adds to what the evaluation decides and never overrides
+    /// it: a name the project defines stays defined, and one the build can't
+    /// add stays undefined, whatever value the set gives it.
+    #[test]
+    fn a_symbol_set_fills_in_only_undecided_names() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("P.fsproj");
+        write(
+            &proj,
+            r#"<Project>
+              <PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup>
+              <ItemGroup><Compile Include="Lib.fs" /></ItemGroup>
+            </Project>"#,
+        );
+        let mut ws = Workspace::default();
+        let served = ws.file_symbols_for_project(&proj);
+        let set = SymbolSet::new(
+            [
+                ("FOO".to_string(), false),
+                ("BAR".to_string(), true),
+                ("NET8_0_OR_GREATER".to_string(), true),
+                ("NET9_0_OR_GREATER".to_string(), false),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let applied = set.apply(served.clone());
+        assert!(applied.symbols.contains("FOO"));
+        assert!(!applied.symbols.contains("BAR"));
+        assert!(applied.symbols.contains("NET8_0_OR_GREATER"));
+        assert!(!applied.symbols.contains("NET9_0_OR_GREATER"));
+        for name in ["FOO", "BAR", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER"] {
+            assert!(applied.decided.names(name), "{name} is decided");
+        }
+        assert!(!served.decided.names("NET9_0_OR_GREATER"));
+        assert!(!applied.decided.names("NET7_0_OR_GREATER"));
+        assert_eq!(SymbolSet::served().apply(served.clone()), served);
     }
 
     fn text_contains(text: &Arc<str>, needle: &str) -> bool {

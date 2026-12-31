@@ -112,7 +112,8 @@ fn compiled_names() -> HashMap<&'static str, String> {
 }
 
 /// Whether `text` is a use site this harness grades: an operator spelling, an
-/// `op_*` name, or a quoted operator spelling (`` ``+`` ``).
+/// `op_*` name, a quoted operator spelling (`` ``+`` ``), or `mod`, quoted or
+/// not.
 fn is_operator_site(text: &str) -> bool {
     // FCS ranges a glued `(*)` over its parentheses.
     if text == "(*)" {
@@ -124,7 +125,8 @@ fn is_operator_site(text: &str) -> bool {
         .unwrap_or(text);
     // A qualified path (`op_Addition.w`) is graded segment by segment by FCS,
     // so only a single `op_*` identifier is a site here.
-    (text.starts_with("op_") && text.chars().all(|c| c.is_alphanumeric() || c == '_'))
+    text == "mod"
+        || (text.starts_with("op_") && text.chars().all(|c| c.is_alphanumeric() || c == '_'))
         || (!text.is_empty() && text.chars().all(|c| "!$%&*+-./<=>?@^|~:".contains(c)))
 }
 
@@ -613,4 +615,46 @@ fn a_glued_star_is_named_over_its_parentheses() {
     // and FSharp.Core's `*` wherever no definition is in scope.
     assert_eq!(tally.in_file_agreed, 35, "{tally:?}");
     assert_eq!(tally.assembly_agreed, 35, "{tally:?}");
+}
+
+/// `mod` is the one operator spelt as a word, and its compiled name is that
+/// word, so `(mod)` and `` ``mod`` `` are one name: whichever defines the
+/// value, an infix, a parenthesised, a quoted and a qualified use all reach it.
+#[test]
+fn the_word_operator_answers_to_its_quoted_name() {
+    let definitions = ["let (mod) a b = a", "let ``mod`` a b = a"];
+    let mut src = String::from("module Word\n");
+    for (i, def) in definitions.iter().enumerate() {
+        src.push_str(&format!(
+            "module M{i} =\n    {def}\n    let infix a b = a mod b\n    \
+             let paren a b = (mod) a b\n    let spaced a b = ( mod ) a b\n    \
+             let quoted a b = ``mod`` a b\n\
+             module N{i} =\n    let paren a b = M{i}.(mod) a b\n    \
+             let quoted a b = M{i}.``mod`` a b\n"
+        ));
+    }
+    let c = check("op_word", src);
+    let mut tally = Tally::default();
+    assert_agrees(&c, full_bcl_env(), &mut tally);
+    assert_eq!(tally.in_file_agreed, 4 * definitions.len(), "{tally:?}");
+    // `assert_agrees` passes over a qualified use, whose range is its path's.
+    let mut qualified = 0;
+    for u in &c.uses {
+        let text = &c.src[u.start..u.end];
+        if !(text.contains('.') && text.contains("mod")) {
+            continue;
+        }
+        let res = c.resolved.resolution_at(span(u.start, u.end));
+        assert_eq!(
+            res.and_then(|r| c.resolved.resolved_def(r))
+                .map(|d| d.range),
+            u.decl.map(|(a, b)| span(a, b)),
+            "{text:?} at {}..{}: we bind {res:?}\n{}",
+            u.start,
+            u.end,
+            c.src
+        );
+        qualified += 1;
+    }
+    assert_eq!(qualified, 2 * definitions.len());
 }

@@ -583,7 +583,9 @@ mod tests {
                         // turns on, whatever the two builds resolve to.
                         let rebuilt = !sema
                             .project_parses
-                            .get(&crate::semantic::ProjectId::new(&proj))
+                            .get(&crate::semantic::FoldKey::served(
+                                &crate::semantic::ProjectId::new(&proj),
+                            ))
                             .is_some_and(|cached| cached.parses.is_same_build(located.parses()));
                         let failure = failure.or(match (unchanged, rebuilt, some) {
                             (true, true, _) => Some("unchanged, and the parses rebuilt"),

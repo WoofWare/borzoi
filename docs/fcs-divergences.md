@@ -107,6 +107,19 @@ exists.
   the differential oracle (FCS 43.13.101), so it is not a divergence today. No
   differential coverage — FCS errors on `(or)`. (`is_paren_operator_name`,
   `crates/cst/src/parser/classify.rs`)
+- **A union or enum case named by an operator is an error** —
+  `type E = | (+) = 1`, `| (mod) of int`, `| (|A|_|)`. FCS's `unionCaseName:
+  nameop` takes every operator and active-pattern name; we take only `( :: )`
+  and `([])`. F# compiles such an enum, and such a union when it has
+  `[<RequireQualifiedAccess>]`. (`parse_union_or_enum_case`,
+  `crates/cst/src/parser/decls_repr.rs`; pinned by
+  `parser_diff_operator_name_grid::a_case_named_by_an_operator_is_our_error`)
+- **An optional argument named by an operator is an error** —
+  `C.M(?(+) = Some 1)`, `C.M(?(|A|) = Some 1)`. FCS's `QMARK nameop` takes
+  every operator and active-pattern name after a caller's `?`; we take only an
+  identifier. (`Parser::qmark_opens_optional_arg_at`,
+  `crates/cst/src/parser/expr_atom.rs`; pinned by
+  `parser_diff_operator_name_grid::an_optional_argument_named_by_an_operator_is_our_error`)
 - **A comment inside the range-step operator's name is an error** —
   `let ( .. (* c *) .. ) a b c = …`. FCS's `operatorName: DOT_DOT DOT_DOT`
   reads the two `..` tokens through any trivia; we take the name only when
@@ -137,9 +150,26 @@ exists.
 - **Some semantic-validation diagnostics scoped out** — escape-validity and
   decimal mantissa overflow (>28 significant digits) are not surfaced at parse
   time (the integer out-of-32-bit-range check *is* now emitted). (`00e07d3`)
-- **Invalid prefix-operator shapes not diagnosed** — shapes like `??+` parse via
-  the normal grammar rule; FCS emits an "invalid prefix operator" diagnostic we
-  don't model at the parser layer. (`2c511cd`)
+- **FS1208 (invalid prefix operator) is reported only where nothing else
+  goes wrong** — we report it over the operand of a `PREFIX_OP` that
+  `IsValidPrefixOperatorUse` refuses (`~-p`, `.!p`) when reading the operand
+  gave no error of its own, and over a parenthesised `PREFIX_OP` name that
+  `IsValidPrefixOperatorDefinitionName` refuses (`(~++)`). Still different
+  from FCS, in code that both reject (#1639):
+  - other operators that FCS reads as invalid prefix operators (`++p`,
+    `.+p`, `??+p`, `@p`, `^^p`) get our own error and tree, not FS1208 and
+    FCS's tree;
+  - FS1208 can be missing beside another error (`~-(f !)`), or extra under
+    an outer operator whose rule FCS does not finish;
+  - for `~- ?a` our span starts at the `?`, FCS's at `a`; otherwise the
+    span is the operand's range in our tree, so it is FCS's wherever the
+    tree is (not in `~-f<int>:> obj`, whose `>:>` we do not split: #2457);
+  - `a!.!p` is accepted (#1059).
+
+  Also still different, and accepted where FCS's only error is FS1208: a
+  `?`-led operator split off a type application's closing `>` (`f<int>?%p`,
+  `f<int>?=p`), which FCS's lex filter makes a `PREFIX_OP` and we read as
+  infix; this is the split of #2457.
 - **Non-block inline `use … in` and `let!`/`use!` operands are unsupported** — a
   *non-block* `let … in` (mid-expression: an infix RHS `a && let x = e in b`, a
   tuple element, a `lazy`/`assert`/`fixed` operand) now parses: `parse_minus_expr`

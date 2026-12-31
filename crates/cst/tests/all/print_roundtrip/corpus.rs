@@ -42,6 +42,10 @@
 //! we can't use F#'s parse of the file, the line says ` docs not read: REASON`,
 //! and the tree goes through the round trip without its comments.
 //!
+//! The check-level comparison keeps them too, and compares which symbols F#
+//! gives each comment to. It has no such fallback: the sweep fails if it can't
+//! read the comments of a file of the population.
+//!
 //! The decline census the round trip prints ranks what to model next.
 //!
 //! A second corpus is the files WoofWare.Myriad's source generators write, at
@@ -182,17 +186,51 @@ fn holds_a_conditional_directive(parse: &Parse) -> bool {
 /// The tree whose printing the check-level comparison checks against `src`,
 /// a text of `kind`: `src` parsed as the oracle reads it
 /// ([`read_as_checked`]: at its version and under its symbols) and lowered
-/// with no declaration dropped and at least one kept. `None` for a text with
-/// no such tree.
+/// with no declaration dropped and at least one kept. It has the text's doc
+/// comments, but for any that the tree has nowhere to put. `None` for a text
+/// with no such tree.
+///
+/// # Panics
+///
+/// Panics if the text's doc comments can't be read ([`whole_with_docs`]).
 pub fn lower_whole(src: &str, kind: SourceKind) -> Option<ImplFile<DefaultVersion>> {
-    whole_tree(&read_as_checked(src, kind).parse)
+    let parse = read_as_checked(src, kind).parse;
+    let whole = whole_tree(&parse)?;
+    let tree = whole_with_docs(src, &parse, &whole);
+    Some(tree.unwrap_or_else(|why| panic!("doc comments not read: {why}: {src}")))
+}
+
+/// The tree of a text that lowers whole, without its doc comments.
+struct Whole {
+    root: NormalisedRoot,
+    tree: ImplFile<DefaultVersion>,
+    tally: Tally,
 }
 
 /// The tree of the text `parse` is the parse of, if lowering it drops no
 /// declaration and keeps at least one.
-fn whole_tree(parse: &Parse) -> Option<ImplFile<DefaultVersion>> {
-    let (tree, tally) = lower_parse(parse).ok()?;
-    (tally.kept > 0 && tally.dropped.is_empty()).then_some(tree)
+fn whole_tree(parse: &Parse) -> Option<Whole> {
+    let root = normalised(parse).ok()?;
+    let (tree, tally) = lower_root(&root).ok()?;
+    (tally.kept > 0 && tally.dropped.is_empty()).then_some(Whole { root, tree, tally })
+}
+
+/// `whole` with the doc comments of `src`, or why they can't be read. `parse`
+/// is the parse of `src` that `whole` is the tree of.
+///
+/// The comments come from F#'s parse of `src`, which is not always under the
+/// symbols of `parse`. So a text that has both `///` and a
+/// conditional-compilation directive is refused: the two parses could read
+/// different comments on the same declaration.
+fn whole_with_docs(
+    src: &str,
+    parse: &Parse,
+    whole: &Whole,
+) -> Result<ImplFile<DefaultVersion>, &'static str> {
+    if src.contains("///") && holds_a_conditional_directive(parse) {
+        return Err("the file has a conditional directive");
+    }
+    with_docs(src, &whole.root, &whole.tree, &whole.tally).map(|read| read.file)
 }
 
 fn sweep_file(path: &std::path::Path) -> Outcome {
@@ -783,11 +821,18 @@ struct CheckLevel {
     asked: BTreeMap<String, bool>,
     /// Whether the file lowers whole.
     whole: bool,
-    /// The file's verdict, if it is of the population (the module docs
-    /// define it), with how many of its branches the reading printed was
-    /// held to the oracle on, or how the two readings differ
-    /// ([`hold_branches`]).
-    verdict: Option<(Verdict, Result<usize, String>)>,
+    /// What the comparison says, if the file is of the population (the module
+    /// docs define it). There is no verdict without the file's doc comments,
+    /// so an error says why they can't be read.
+    graded: Option<Result<Graded, &'static str>>,
+}
+
+/// What the check-level comparison says of a file of the population.
+struct Graded {
+    verdict: Verdict,
+    /// How many of the file's branches the reading printed was held to the
+    /// oracle on, or how the two readings differ ([`hold_branches`]).
+    branches: Result<usize, String>,
 }
 
 /// The check-level sweep's findings of the corpus file at `path`, or `None`
@@ -805,22 +850,23 @@ fn check_level_file(path: &std::path::Path) -> Option<CheckLevel> {
         Err(err) => panic!("{err}"),
     };
     let reading = read_as_checked(&src, kind);
-    let tree = whole_tree(&reading.parse);
-    let verdict = tree.as_ref().and_then(|tree| {
+    let whole = whole_tree(&reading.parse);
+    let graded = whole.as_ref().and_then(|whole| {
         let Check::Clean(original) = check(&src, kind) else {
             return None;
         };
-        Some((
-            compare(&original, &check(&print_impl_file(tree), kind)),
-            hold_branches(&src, kind, &reading),
-        ))
+        let tree = whole_with_docs(&src, &reading.parse, whole);
+        Some(tree.map(|tree| Graded {
+            verdict: compare(&original, &check(&print_impl_file(&tree), kind)),
+            branches: hold_branches(&src, kind, &reading),
+        }))
     });
     Some(CheckLevel {
         kind,
         conditional: holds_a_conditional_directive(&reading.parse),
         asked: reading.asked,
-        whole: tree.is_some(),
-        verdict,
+        whole: whole.is_some(),
+        graded,
     })
 }
 
@@ -835,8 +881,11 @@ fn a_file_with_a_conditional_directive_has_a_check_level_verdict() {
         let path = directory.path().join(name);
         std::fs::write(&path, text).expect("write the file");
         let found = check_level_file(&path).expect("a source file");
-        let (verdict, held) = found.verdict.expect("a file of the population");
-        (found.conditional, verdict.to_string(), held)
+        let Graded { verdict, branches } = found
+            .graded
+            .expect("a file of the population")
+            .expect("its doc comments are read");
+        (found.conditional, verdict.to_string(), branches)
     };
     assert_eq!(
         grade("Plain.fs", "let x = 1\n"),
@@ -863,6 +912,23 @@ fn a_file_with_a_conditional_directive_has_a_check_level_verdict() {
     }
 }
 
+/// F#'s parse doesn't read this file under the symbols that its check does, so
+/// it could give `x` the other comment. The file has no verdict.
+#[test]
+fn a_file_with_doc_comments_and_a_directive_is_refused() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("Both.fs");
+    let text = "#if INTERACTIVE\n/// one\n#else\n/// two\n#endif\nlet x = 1\n";
+    std::fs::write(&path, text).expect("write the file");
+    let found = check_level_file(&path).expect("a source file");
+    let refused = Some(Err("the file has a conditional directive"));
+    assert_eq!(
+        found.graded.map(|graded| graded.map(|_| ())),
+        refused,
+        "{text}"
+    );
+}
+
 /// The symbols FCS defines where it checks a corpus file, of those the
 /// corpus's directives read: its answers, pinned, so that a file comes to be
 /// read on another branch only with a change here.
@@ -880,13 +946,20 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
 
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut misread: Vec<String> = Vec::new();
+    let mut without_docs: Vec<String> = Vec::new();
     let mut held = 0;
     for (path, found) in files.iter().zip(&found) {
-        let Some((verdict, branches)) = found.as_ref().and_then(|found| found.verdict.as_ref())
-        else {
+        let Some(graded) = found.as_ref().and_then(|found| found.graded.as_ref()) else {
             continue;
         };
         let key = corpus_relative(&root, path);
+        let Graded { verdict, branches } = match graded {
+            Ok(graded) => graded,
+            Err(why) => {
+                without_docs.push(format!("{key}: {why}"));
+                continue;
+            }
+        };
         match branches {
             Ok(branches) => held += branches,
             Err(why) => misread.push(format!("{key}: {why}")),
@@ -916,11 +989,11 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
     let whole = conditional.iter().filter(|found| found.whole).count();
     let graded = conditional
         .iter()
-        .filter(|found| found.verdict.is_some())
+        .filter(|found| found.graded.is_some())
         .count();
     let on_a_defined_symbol = conditional
         .iter()
-        .filter(|found| found.verdict.is_some() && found.asked.values().any(|&defined| defined))
+        .filter(|found| found.graded.is_some() && found.asked.values().any(|&defined| defined))
         .count();
     // Each answer of the oracle's, by the kind of file it was asked for.
     let answers: BTreeSet<(SourceKind, &str, bool)> = found
@@ -956,6 +1029,12 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
         "the oracle does not read {} files as they are lowered:\n{}",
         misread.len(),
         misread.join("\n")
+    );
+    assert!(
+        without_docs.is_empty(),
+        "the doc comments of {} files can't be read:\n{}",
+        without_docs.len(),
+        without_docs.join("\n")
     );
     assert!(
         graded > 0,

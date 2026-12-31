@@ -1053,6 +1053,9 @@ fn walk_item_child_unattributed(node: Node<'_, '_>, state: &mut State<'_>) {
         walk_generic_item_child(node, state);
         return;
     };
+    if removes_from_no_compile_items(node, state) {
+        return;
+    }
     // Only a Compile-flavoured item's *inclusion* decisions (its condition,
     // item operations, and Include path) can change which sources compile —
     // and inside the SDK tree only when the operation can run at all (see
@@ -4550,8 +4553,28 @@ fn evaluate_item_condition(node: Node<'_, '_>, state: &mut State<'_>) -> CondGat
 /// inclusion, so it is Compile-affecting exactly when one of them is.
 fn item_group_has_compile_child_that_may_run(node: Node<'_, '_>, state: &State<'_>) -> bool {
     every_child(node).filter(Node::is_element).any(|child| {
-        compile_child_can_change_source_set(child) && sdk_compile_operation_may_run(child, state)
+        compile_child_can_change_source_set(child)
+            && !removes_from_no_compile_items(child, state)
+            && sdk_compile_operation_may_run(child, state)
     })
+}
+
+/// Whether `node` is a `<Compile Remove="…">` (or the same on `CompileBefore`
+/// or `CompileAfter`) that comes before every Compile item. It does nothing
+/// then, whatever it names and whether or not it runs. That's how it goes in
+/// an ordinary web project: the SDK's props remove `wwwroot\**` before the
+/// project has listed any files.
+///
+/// If we've captured no item, there is none, or the list is in doubt already.
+/// Everything that could hide one puts the list in doubt: an operation or a
+/// gate that we can't decide, and a file that we can't read or find. (An
+/// undecided `<Choose>` has done so before the items are walked at all.) That
+/// is for good, so passing over a `Remove` can't make a doubtful list certain.
+fn removes_from_no_compile_items(node: Node<'_, '_>, state: &State<'_>) -> bool {
+    modelled_item_kind_for_element(node).is_some_and(is_compile_item_kind)
+        && node.has_attribute("Remove")
+        && remove_stands_alone(node)
+        && compile_buckets(state).all(Vec::is_empty)
 }
 
 /// Whether a Compile-flavoured operation must be treated as deciding the

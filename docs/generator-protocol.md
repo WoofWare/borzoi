@@ -17,6 +17,19 @@ it is written to, and a reader refuses any other. So a change to the format is a
 schema, not a migration. Promising the format to anyone outside this repository
 waits until the tree a generator gives has stopped moving (WoofWare/borzoi#1742).
 
+## Where to start
+
+To write a generator, read these documents in this order:
+
+1. This one says how a generator is run, and how to make one as a WebAssembly module.
+2. [`syntax-wire.md`](syntax-wire.md) says how to read an F# file that is an input.
+3. [`print-wire.md`](print-wire.md) says how to write the file that is generated.
+4. [`generator-manifest.md`](generator-manifest.md) says how a project runs a generator.
+
+You can use any language that compiles to WebAssembly. In Rust, the crates of this repository
+can read and write the bytes for you: `crates/generator/remove-options` is a generator that
+uses them.
+
 ## A run
 
 The host calls `step` with no answers. While the result is `need`, it answers each
@@ -99,6 +112,30 @@ Each table has only one encoding. Its entries are sorted by key, comparing the k
 and no two entries have the same key. This also applies to `parameters`. A value can be inside at
 most 64 lists and tables, not counting `parameters` itself.
 
+## Examples
+
+These are the bytes of an `Input` with one parameter, `prefix = "My"`, and no answers:
+
+```hex input
+b2 0c 5d 51 79 05 fc 03     -- schema
+01                          -- parameters: one entry
+06 70 72 65 66 69 78        --   its key, "prefix"
+04 74 65 78 74              --   its value's variant, "text"
+02 4d 79                    --   the text, "My"
+00                          -- answers: none
+```
+
+These are the bytes of an `Output` that asks for the input `source`, read as F# 10.0:
+
+```hex output
+b2 0c 5d 51 79 05 fc 03                  -- schema
+04 6e 65 65 64                           -- the result's variant, "need"
+01                                       -- requests: one
+0b 73 79 6e 74 61 78 2d 74 72 65 65      --   its variant, "syntax-tree"
+06 73 6f 75 72 63 65                     --   input, "source"
+04 31 30 2e 30                           --   language, "10.0"
+```
+
 ## What the parts mean
 
 - `parameters` is a table of settings for the generator, which the project chooses. The host passes
@@ -106,7 +143,10 @@ most 64 lists and tables, not counting `parameters` itself.
   recognise. Otherwise, nobody would notice a misspelt key.
 - `done`'s `file` is the file generated, as a tree: a `File` of
   [`print-wire.md`](print-wire.md).
-- `refuse` is the generator's own refusal, and `why` is for a person to read.
+- `refuse` is the generator's own refusal, and `why` is for a person to read. Keep `why` to
+  one line, as a build's error shows only the first. A generator can't point at a place in the
+  source, because a syntax tree doesn't say where its nodes were. Name the declaration that
+  is wrong instead.
 - `syntax-tree` asks for the syntax tree of a declared F# file, read as F# of
   `language`. `input` is the generator's own name for the file, such as `source`, and
   is compared to the letter. Which file has that name is the project's to say, and a
@@ -114,6 +154,9 @@ most 64 lists and tables, not counting `parameters` itself.
   [`syntax-wire.md`](syntax-wire.md), of the facade of `language`. Which facade that
   is the wire says, by its digest; which language it is of only the request does,
   since a facade may be several's.
+
+  If a file has neither a namespace nor a module declaration at its top, F# names its module
+  after the file. A generator doesn't know that name, so it can't refer to what the file defines.
 
 ## A generator as a WebAssembly module
 
@@ -160,3 +203,7 @@ generator that does not ask for it.
 `schema` is the 64-bit FNV-1a hash of the words of the table of values above, its
 header left out, and then of the grammar's, its comments left out; each word is
 followed by a space.
+
+The words are those of this file as it is written, so the `|` and the backticks of the table
+count. A word ends at any white space. The header is the table's first two rows. The hash is
+not started again for the grammar. It is now `0x03fc0579515d0cb2`.

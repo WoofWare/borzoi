@@ -258,6 +258,39 @@ fn the_crate_names_the_documents_schema() {
     );
 }
 
+/// The bytes in `document`'s block of the kind `hex <name>`. What follows `--` in a line is a
+/// comment.
+pub fn example(document: &str, name: &str) -> Vec<u8> {
+    let (_, block) = document
+        .split_once(&format!("```hex {name}\n"))
+        .unwrap_or_else(|| panic!("the document has no example `{name}`"));
+    let lines = block.lines().take_while(|line| *line != "```");
+    lines
+        .flat_map(|line| line.split("--").next().unwrap_or("").split_whitespace())
+        .map(|byte| u8::from_str_radix(byte, 16).expect("a byte in hexadecimal"))
+        .collect()
+}
+
+/// The document's examples are what the crate writes, and it gives the digest.
+#[test]
+fn the_documents_examples_are_as_it_says() {
+    let input = Input {
+        parameters: Table::from([(
+            "prefix".to_owned(),
+            borzoi_generator::Value::Text("My".to_owned()),
+        )]),
+        answers: BTreeMap::new(),
+    };
+    assert_eq!(example(schema::DOCUMENT, "input"), input.write());
+    let request = Request::SyntaxTree {
+        input: "source".to_owned(),
+        language: Language::V10_0,
+    };
+    let output = Output::Need(request, Vec::new());
+    assert_eq!(example(schema::DOCUMENT, "output"), output.write());
+    assert!(schema::DOCUMENT.contains(&format!("It is now `{:#018x}`", SCHEMA.digest)));
+}
+
 /// The schema's digest, then each of `parts`, a string as the format writes it.
 fn message_of(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = SCHEMA.digest.to_le_bytes().to_vec();

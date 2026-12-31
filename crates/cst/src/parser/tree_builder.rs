@@ -115,6 +115,12 @@ impl TreeBuilder {
         self.open.last().map_or(self.top_max, |node| node.reach) as usize
     }
 
+    /// The text the elements finished since `checkpoint` cover, from their
+    /// first token that is not trivia to their last ([`Builder::range_since`]).
+    pub(super) fn range_since(&self, checkpoint: Checkpoint) -> Option<std::ops::Range<usize>> {
+        self.inner.range_since(checkpoint)
+    }
+
     /// The finished tree's root.
     pub(super) fn finish(self) -> SyntaxNode {
         self.inner.finish()

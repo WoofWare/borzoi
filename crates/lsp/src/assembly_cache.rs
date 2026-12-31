@@ -27,7 +27,7 @@ use serde::de::DeserializeOwned;
 /// covered separately by the binary-mtime component of [`AssemblyCache::tag`] (a
 /// projector change means a rebuilt binary), so this only needs bumping for
 /// changes to *this* module's framing.
-const CACHE_SCHEMA: u32 = 5;
+const CACHE_SCHEMA: u32 = 6;
 
 /// A file stamp old enough to distinguish a later write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]

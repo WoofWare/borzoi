@@ -116,8 +116,8 @@ declaration that it keeps: F# must read the same lines on the same declaration o
 The manifest line of a file with comments says how many were kept, and why any others were lost.
 The tree has nowhere to put a comment on a `let` or `use` inside an expression, or on a field of a union
 case or an exception, although F# shows both (#2448). It has nowhere to put one on a type extension
-either, but F# ignores those. The round trip doesn't check which symbols of a corpus file F#
-documents (#2447).
+either, but F# ignores those. The round trip compares parses, so it doesn't check which symbols of a
+corpus file F# documents. The check-level comparison below does, for the files that it covers.
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.

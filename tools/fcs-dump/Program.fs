@@ -9538,6 +9538,28 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
+/// The XML documentation FCS reports for a source-defined symbol, or `None` for
+/// a symbol kind that carries none (`FSharpParameter`, …).
+let private sourceSymbolXmlDoc (s: FSharpSymbol) : FSharpXmlDoc option =
+    match s with
+    | :? FSharpEntity as e -> Some e.XmlDoc
+    | :? FSharpUnionCase as c -> Some c.XmlDoc
+    | :? FSharpField as f -> Some f.XmlDoc
+    | :? FSharpGenericParameter as g -> Some g.XmlDoc
+    | :? FSharpMemberOrFunctionOrValue as m -> Some m.XmlDoc
+    | :? FSharpActivePatternCase as a -> Some a.XmlDoc
+    | _ -> None
+
+/// `record`, which is of the symbol `s`, with the lines of the doc comment on
+/// `s` as they are in the text; nothing if there is no comment. FCS has none
+/// for a symbol of a referenced assembly, as it says only where that symbol's
+/// documentation would be.
+let private documented (s: FSharpSymbol) (record: objnull) : objnull list =
+    match sourceSymbolXmlDoc s with
+    | Some(FSharpXmlDoc.FromXmlText doc) when doc.UnprocessedLines.Length > 0 ->
+        [ box {| Of = record; Lines = doc.UnprocessedLines |} ]
+    | _ -> []
+
 /// The type of each of `attributes`, in FCS's order, by its full name, which
 /// does not say its assembly. What an attribute is given is not held, as no
 /// constant's value is (#1609): two fields or parameters that exchange their
@@ -9606,7 +9628,8 @@ type private TreeCurrencies =
     { Definitions: ResizeArray<objnull>
       Binders: ResizeArray<objnull>
       Exprs: ResizeArray<objnull>
-      Calls: ResizeArray<objnull> }
+      Calls: ResizeArray<objnull>
+      Documentation: ResizeArray<objnull> }
 
 /// The values the node `e` binds: every value a case of FCS's expression
 /// tree (`E`, `Exprs.fs`) holds that is not one the node reads, calls or
@@ -9655,6 +9678,18 @@ let private definedSlots (uses: seq<FSharpSymbolUse>) : FSharpMemberOrFunctionOr
           | :? FSharpMemberOrFunctionOrValue as v when u.IsFromDefinition && v.IsDispatchSlot -> v
           | _ -> () ]
 
+/// The `Documentation` records of the fields and union cases of `e`, which are
+/// parts of the record of `e` in `Definitions`. FCS reports no use of a field
+/// that has no name.
+let private documentedParts (e: FSharpEntity) : objnull list =
+    let part (s: FSharpSymbol) (case: string) (field: objnull) =
+        documented s (box {| Signature = e.XmlDocSig; Case = case; Field = field |})
+    let field (case: string) (f: FSharpField) = part f case (box (currencyField f))
+    [ yield! e.FSharpFields |> Seq.collect (field "")
+      for c in e.UnionCases do
+          yield! part c c.Name null
+          yield! c.Fields |> Seq.collect (field c.Name) ]
+
 /// Add the declaration `d` and everything under it to `into`, each slot as
 /// the one of `slots` that defines it.
 let rec private addDeclarationCurrencies
@@ -9662,9 +9697,13 @@ let rec private addDeclarationCurrencies
     (into: TreeCurrencies)
     (d: FSharpImplementationFileDeclaration)
     : unit =
+    let define (s: FSharpSymbol) (record: objnull) =
+        into.Definitions.Add record
+        into.Documentation.AddRange(documented s record)
     match d with
     | FSharpImplementationFileDeclaration.Entity(e, sub) ->
-        into.Definitions.Add(currencyEntity e)
+        define e (currencyEntity e)
+        into.Documentation.AddRange(documentedParts e)
         // An abstract slot has no body, so it is no declaration of the file's:
         // only its type lists it. A method or an accessor says whether it was
         // declared `abstract`. A property or an event does not: FCS calls each
@@ -9673,15 +9712,15 @@ let rec private addDeclarationCurrencies
         for m in e.MembersFunctionsAndValues do
             if m.IsDispatchSlot && not m.IsProperty && not m.IsEvent then
                 match slots |> List.filter m.IsEffectivelySameAs with
-                | [ slot ] -> into.Definitions.Add(currencyValue slot)
+                | [ slot ] -> define slot (currencyValue slot)
                 // F# makes these of a `CLIEvent` slot, whose text names no
                 // parameter of theirs.
-                | [] when m.IsEventAddMethod || m.IsEventRemoveMethod -> into.Definitions.Add(currencyValue m)
+                | [] when m.IsEventAddMethod || m.IsEventRemoveMethod -> define m (currencyValue m)
                 | found ->
                     failwithf "check-currencies: %d definitions of the slot %s" found.Length (signatureOf m)
         List.iter (addDeclarationCurrencies slots into) sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
-        into.Definitions.Add(currencyValue v)
+        define v (currencyValue v)
         into.Binders.Add(currencyBinder v)
         for group in parameters do
             for parameter in group do
@@ -9752,7 +9791,7 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// What FCS's recovery makes of such a text is not the text's meaning, so no
 /// other currency is reported for it.
 ///
-/// A text with no error answers the six others, each a list in no order that
+/// A text with no error answers the seven others, each a list in no order that
 /// means anything, with nothing de-duplicated and nothing left out for where
 /// it sits or for who wrote it (the compiler's own names and nodes are in):
 ///
@@ -9783,6 +9822,11 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
 ///     called (its name, documentation signature and declaring type) and the
 ///     number of arguments it is given.
+///   * `Documentation`: each record of `Uses` and `Definitions` whose symbol
+///     has a doc comment, with the lines of the comment (`documented`). A
+///     field or a union case has one of its own here (`documentedParts`). So
+///     where two symbols have equal records, this doesn't say which of them
+///     has the comment.
 ///
 /// Of type parameters the records hold only this, and two texts that differ
 /// in anything else of them answer alike (#1594):
@@ -9856,16 +9900,20 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
             { Definitions = ResizeArray()
               Binders = ResizeArray()
               Exprs = ResizeArray()
-              Calls = ResizeArray() }
+              Calls = ResizeArray()
+              Documentation = ResizeArray() }
         let uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.toArray
         List.iter (addDeclarationCurrencies (definedSlots uses) tree) declarations
+        for u in uses do
+            tree.Documentation.AddRange(documented u.Symbol (box (currencyUse u)))
         JsonSerializer.Serialize(
             {| Warnings = codes others
                Uses = uses |> Array.map currencyUse
                Definitions = tree.Definitions.ToArray()
                Binders = tree.Binders.ToArray()
                Exprs = tree.Exprs.ToArray()
-               Calls = tree.Calls.ToArray() |},
+               Calls = tree.Calls.ToArray()
+               Documentation = tree.Documentation.ToArray() |},
             options
         )
 
@@ -10997,18 +11045,6 @@ let private dumpTypesCensusBatch () =
 // Source XML-doc oracle (`xmldoc-batch`): the `///` documentation FCS attaches
 // to the symbol of every use in the checked sources, keyed by the use's range.
 // ============================================================================
-
-/// The XML documentation FCS reports for a source-defined symbol, or `None` for
-/// a symbol kind that carries none (`FSharpParameter`, …).
-let private sourceSymbolXmlDoc (s: FSharpSymbol) : FSharpXmlDoc option =
-    match s with
-    | :? FSharpEntity as e -> Some e.XmlDoc
-    | :? FSharpUnionCase as c -> Some c.XmlDoc
-    | :? FSharpField as f -> Some f.XmlDoc
-    | :? FSharpGenericParameter as g -> Some g.XmlDoc
-    | :? FSharpMemberOrFunctionOrValue as m -> Some m.XmlDoc
-    | :? FSharpActivePatternCase as a -> Some a.XmlDoc
-    | _ -> None
 
 /// One symbol use — a defining occurrence or any other — and the documentation
 /// FCS attaches to the symbol it binds: what a tooltip at that use shows.

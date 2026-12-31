@@ -54,10 +54,14 @@ line for each variant. What follows `--` is a comment. Every schema has these:
 
 What a facade's accessors answer is written as it is, but for this:
 
-- A token is its text. The kind of a token is not versioned, so it is not here.
+- A token is its text. The kind of a token is not versioned, so it is not here. A name that
+  the file writes in double backticks has them here too. A [print tree](print-wire.md) has names
+  without them, so take them off a name before you copy it to one.
 - A range is not versioned either. An accessor that answers with a range alone,
   `ActivePatName`'s `name_range`, has no field, and one that answers with a name
   and its range has the name for its field.
+
+No comment is here, and that includes doc comments.
 
 A file whose parse has an error has no wire. The host refuses to answer with it,
 and says what the errors are.
@@ -85,3 +89,17 @@ followed by a space.
 It says which facade the wire is of. A facade may be of several versions of F#
 whose syntax trees are alike, and which of them the file was read as is not here:
 whoever asked for the tree named it.
+
+The words are those of the files as they are written, so the `|` and the backticks of the table
+count. A word ends at any white space. The table's header is its first two rows. The hash is not
+started again for the schema.
+
+These are the schemas, and the versions of F# that each is for:
+
+| F# | schema | digest |
+| --- | --- | --- |
+| 4.6, 4.7 | `v4_6.txt` | `0x8774ec2ee674af43` |
+| 5.0, 6.0, 7.0 | `v5.txt` | `0xd9ee52817a3e2685` |
+| 8.0 | `v8.txt` | `0x12c16f800c47506e` |
+| 9.0, 10.0 | `v9.txt` | `0x44515315598e7b22` |
+| 11.0 | `v11.txt` | `0xf47071835dbdc731` |

@@ -92,6 +92,9 @@ pub enum DecidedSymbols {
         added: BuildAddedSymbols,
         /// The symbols that we know are defined.
         defined: HashSet<String>,
+        /// Symbols that the build may define, but that a [`SymbolSet`] takes
+        /// as undefined. Empty for the symbols the build is served under.
+        absent: HashSet<String>,
     },
     /// We can rely only on the implicit symbols listed here. Project evaluation
     /// couldn't establish the remaining definitions.
@@ -115,11 +118,69 @@ impl DecidedSymbols {
     pub fn names(&self, name: &str) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::AllButAdded { added, defined } => {
-                defined.contains(name) || !added.may_add(name)
-            }
+            DecidedSymbols::AllButAdded {
+                added,
+                defined,
+                absent,
+            } => defined.contains(name) || absent.contains(name) || !added.may_add(name),
             DecidedSymbols::Only(decided) => decided.contains(name),
         }
+    }
+}
+
+/// Values for some of the `#if` names that a project's evaluation leaves
+/// undecided: one of the symbol sets the build may use (#1254). The empty set
+/// is the evaluation's own symbols, under which every project is served today.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SymbolSet {
+    values: BTreeMap<String, bool>,
+}
+
+impl SymbolSet {
+    /// The evaluation's own symbols, with no name given a value.
+    pub fn served() -> Self {
+        Self::default()
+    }
+
+    /// Take each name in `values` as defined (`true`) or undefined (`false`),
+    /// where the evaluation leaves it undecided.
+    pub fn new(values: BTreeMap<String, bool>) -> Self {
+        Self { values }
+    }
+
+    /// The names this set gives a value, with their values.
+    pub fn values(&self) -> &BTreeMap<String, bool> {
+        &self.values
+    }
+
+    /// `symbols` with this set's values put in for the names that `symbols`
+    /// leaves undecided. A name that `symbols` decides keeps its value: the
+    /// set adds to what the evaluation knows and never contradicts it. Only a
+    /// project whose own defines are known has names to fill in this way
+    /// ([`DecidedSymbols::AllButAdded`]); the symbols of any other are kept as
+    /// they are.
+    pub fn apply(&self, mut symbols: FileSymbols) -> FileSymbols {
+        let undecided: Vec<(&String, bool)> = self
+            .values
+            .iter()
+            .filter(|(name, _)| !symbols.decided.names(name))
+            .map(|(name, value)| (name, *value))
+            .collect();
+        let DecidedSymbols::AllButAdded {
+            defined, absent, ..
+        } = &mut symbols.decided
+        else {
+            return symbols;
+        };
+        for (name, value) in undecided {
+            if value {
+                defined.insert(name.clone());
+                symbols.symbols.insert(name.clone());
+            } else {
+                absent.insert(name.clone());
+            }
+        }
+        symbols
     }
 }
 
@@ -2296,6 +2357,7 @@ impl Workspace {
                 DecidedSymbols::AllButAdded {
                     added: parsed.build_added_symbols(),
                     defined: symbols.clone(),
+                    absent: HashSet::new(),
                 }
             }
             ProjectEvaluation::Evaluated {

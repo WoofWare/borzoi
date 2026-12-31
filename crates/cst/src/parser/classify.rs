@@ -727,6 +727,10 @@ pub(super) fn is_paren_operator_name(tok: &Token<'_>) -> bool {
             | Token::ColonEquals
             | Token::Dollar
             | Token::DotDot
+            // `(mod)`: FCS's lexer reads the keyword as an
+            // `INFIX_STAR_DIV_MOD_OP`, the token of `/`, so it is an operator
+            // name wherever `/` is one.
+            | Token::Mod
             // `(or)` — the ML-compat boolean operator name. `or` lexes to the
             // [`Token::Or`] keyword (not a `Token::Op`), so it needs an explicit
             // arm; `(&)` (`Token::Amp`) is already covered above. FCS's grammar
@@ -945,6 +949,39 @@ pub(super) fn ident_text_leads_uppercase(text: &str) -> bool {
     LEADS_UPPERCASE
         .get(i)
         .is_some_and(|&(first, _)| first <= unit)
+}
+
+/// `PrettyNaming.IsValidPrefixOperatorUse` (`PrettyNaming.fs:624`): the
+/// operator spellings valid before an operand. FCS reports FS1208 at a prefix
+/// application of any other.
+pub(super) fn is_valid_prefix_operator_use(text: &str) -> bool {
+    matches!(
+        text,
+        "?+" | "?-" | "+" | "-" | "+." | "-." | "%" | "%%" | "&" | "&&"
+    ) || text.starts_with('!')
+        || is_tilde_only(text)
+}
+
+/// `PrettyNaming.IsValidPrefixOperatorDefinitionName` (`PrettyNaming.fs:641`):
+/// the `PREFIX_OP` spellings valid as a parenthesised operator name. FCS's
+/// `operatorName: PREFIX_OP` reports FS1208 at any other.
+pub(super) fn is_valid_prefix_operator_definition_name(text: &str) -> bool {
+    match text.as_bytes().first() {
+        Some(b'~') => {
+            is_tilde_only(text)
+                || matches!(
+                    text,
+                    "~?+" | "~?-" | "~+" | "~-" | "~+." | "~-." | "~%" | "~%%" | "~&" | "~&&"
+                )
+        }
+        Some(b'!') => text != "!=",
+        _ => false,
+    }
+}
+
+/// `PrettyNaming.isTildeOnlyString`, on a non-empty text.
+fn is_tilde_only(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b == b'~')
 }
 
 /// `true` if `text` is a `PREFIX_OP` per `lex.fsl:986`

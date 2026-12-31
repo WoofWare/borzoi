@@ -4988,6 +4988,25 @@ impl AssemblyEnv {
         &self.existence
     }
 
+    /// Whether `self` and `other` hold the same existence set: what every
+    /// referenced assembly declares at every accessibility, the names its
+    /// signature data mentions, and which assemblies we couldn't read. For a
+    /// test that two builds of one env, such as a cold one and one served
+    /// from the LSP's on-disk cache, agree on more than their entities.
+    #[cfg(feature = "test-support")]
+    pub fn same_existence_set(&self, other: &AssemblyEnv) -> bool {
+        self.existence == other.existence
+    }
+
+    /// Whether an assembly we read declares a module that may take `path`
+    /// in an expression: for some segment but the last, it declares a module
+    /// of that name and its string table may contain the next segment. Only an
+    /// assembly whose strings we read can say yes.
+    #[cfg(feature = "test-support")]
+    pub fn a_read_module_may_take_the_path(&self, path: &[&str]) -> bool {
+        self.existence.a_module_may_take_the_path(path)
+    }
+
     /// Whether a referenced assembly carries, in `namespace`, an attribute
     /// whose owner its reader cannot name.
     fn namespace_has_unreadable_attribute(&self, namespace: &[String]) -> bool {
@@ -8084,6 +8103,78 @@ pub(crate) mod from_views_tests {
 
         fn fsharp_resources(&self) -> Result<Vec<FSharpResource>, ImportError> {
             Ok(vec![])
+        }
+    }
+
+    /// We find a module whose name already ends in `Module` by the name that
+    /// source writes (#1996). F# records `[<ModuleSuffix>] module DemoModule`
+    /// as `DemoModuleModule`, so we keep each name with and without one
+    /// suffix, and look up the written segment as it is.
+    #[test]
+    fn a_module_named_with_its_suffix_is_found_as_written() {
+        let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
+        module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        let take = |path: &[&str]| env.existence().a_module_may_take_the_path(path);
+        assert!(take(&["DemoModule", "Leaf"]));
+        assert!(take(&["DemoModuleModule", "Leaf"]));
+        assert!(!take(&["Demo", "Leaf"]));
+    }
+
+    /// A file's own case `T.X`, beside an assembly with a module `T`, gets no
+    /// answer if the assembly mentions a name that contains `X`, and names the
+    /// case if it doesn't (#1996). We ask about 500 different names of the
+    /// second kind, and find each use by its place.
+    #[test]
+    fn a_case_beside_a_library_module_needs_a_name_the_library_lacks() {
+        use borzoi_cst::syntax::AstNode as _;
+        let mut module = module_entity("A", &["Ns"], "T");
+        module.nested_types = vec![module_entity("A", &[], "LeafNodes")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        let resolve = |src: &str| {
+            let parsed = borzoi_cst::parser::parse(src);
+            let recovery = crate::recovery::SyntaxRecovery::of(&parsed);
+            let file = borzoi_cst::syntax::ImplFile::cast(parsed.root).expect("an impl file");
+            crate::resolve_file(&file, &Default::default(), &env, &recovery)
+        };
+        let mut src = String::from("module Probe\n\ntype T =\n    | LeafNode\n    | Other\n\n");
+        src.push_str("let x = T.LeafNode\n");
+        let resolved = resolve(&src);
+        let committed = resolved
+            .resolutions()
+            .iter()
+            .filter(|(range, res)| {
+                usize::from(range.len()) == "T.LeafNode".len()
+                    && !matches!(res, crate::resolve::Resolution::Deferred(_))
+            })
+            .count();
+        assert_eq!(committed, 0, "`T.LeafNode` gets no answer");
+
+        let mut src = String::from("module Probe\n\ntype T =\n");
+        for i in 0..500 {
+            src.push_str(&format!("    | UCase{i}\n"));
+        }
+        src.push('\n');
+        for i in 0..500 {
+            src.push_str(&format!("let y{i} = T.UCase{i}\n"));
+        }
+        let resolved = resolve(&src);
+        for i in 0..500 {
+            let case = format!("| UCase{i}\n");
+            let declared = src.find(&case).expect("the case") + 2;
+            let declared = declared..declared + case.len() - 3;
+            let written = format!("= T.UCase{i}\n");
+            let start = src.find(&written).expect("the use") + 2;
+            let end = start + written.len() - 3;
+            let named = resolved
+                .resolutions()
+                .iter()
+                .find(|(range, _)| {
+                    (usize::from(range.start()), usize::from(range.end())) == (start, end)
+                })
+                .and_then(|(_, res)| resolved.resolved_def(*res))
+                .map(|def| usize::from(def.range.start())..usize::from(def.range.end()));
+            assert_eq!(named, Some(declared), "`T.UCase{i}` names its own case");
         }
     }
 
