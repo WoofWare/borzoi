@@ -43,24 +43,24 @@
 //! types of other files, so FCS checks none of them alone and none has a
 //! check-level line.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use borzoi_cst::parser::{Parse, parse};
+use borzoi_cst::parser::{Parse, parse_with_symbols};
 use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_print::tree::ImplFile;
-use borzoi_print::version::DefaultVersion;
+use borzoi_print::version::{DefaultVersion, Version};
 use borzoi_print::{print_impl_file, print_impl_file_with_every_break};
 
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
-use super::lower::{Decline, Tally, lower_file_lossy};
+use super::lower::{Decline, Tally, lower_file_lossy, lower_file_strict};
 use super::symbols::{hold_branches, read_as_checked};
-use super::{CheckFailure, check_printed, panic_message};
+use super::{CheckFailure, check_printed, fcs_record_at, panic_message};
 use crate::common::corpus_manifest::{
     check_manifest, corpus_relative, regenerate_ignored, sort_by_corpus_key,
 };
-use crate::common::normalised_ast::normalise_parse;
+use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, myriad_corpus_root, par_map,
     read_corpus_source,
@@ -76,9 +76,12 @@ enum Outcome {
 }
 
 /// `src`, an implementation file's text, as a tree at the corpus's version,
-/// with what lowering it kept and dropped; or why it has no tree.
+/// with what lowering it kept and dropped; or why it has no tree. It is read
+/// under the symbols that F# defines when [`super::fcs_record_at`] parses a
+/// text, so that both take the same branch of an `#if`.
 fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
-    lower_parse(&parse(src))
+    let symbols = ["COMPILED", "EDITING"].map(str::to_owned);
+    lower_parse(&parse_with_symbols(src, &HashSet::from(symbols)))
 }
 
 /// [`lower_source`] of the text `parse` is the parse of.
@@ -451,6 +454,18 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let reasons: BTreeSet<&str> = table.iter().map(|(reason, _)| *reason).collect();
     assert_eq!(reasons.len(), table.len(), "two constructs share a reason");
+}
+
+/// The round trip and F# read the same branch of an `#if`.
+#[test]
+fn a_file_is_lowered_under_the_symbols_f_sharp_parses_it_with() {
+    for symbol in ["COMPILED", "EDITING", "INTERACTIVE", "DEBUG"] {
+        let src = format!("#if {symbol}\nlet x = 1\n#else\nlet x = 2\n#endif\n");
+        let theirs = normalise_fcs_dump(&fcs_record_at(&src, DefaultVersion::LANGUAGE));
+        let theirs = lower_file_strict::<DefaultVersion>(&theirs).expect("one binding");
+        let (ours, _) = lower_source(&src).expect("one binding");
+        assert_eq!(ours, theirs, "{symbol}");
+    }
 }
 
 /// What the check-level sweep finds of one `.fs` or `.fsx` file.
