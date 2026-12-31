@@ -6260,6 +6260,18 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
             with _ ->
                 null
         | _ -> null
+    // F#'s own link between a signature's declaration and its
+    // implementation's: each holds the symbol's own place where it has no
+    // partner, and `null` where reading it throws.
+    let located (read: unit -> FSharp.Compiler.Text.range option) : objnull =
+        try
+            match read () with
+            | Some r -> box r
+            | None -> null
+        with _ ->
+            null
+    let signatureRange = located (fun () -> u.Symbol.SignatureLocation)
+    let implementationRange = located (fun () -> u.Symbol.ImplementationLocation)
     {| SymbolName = u.Symbol.DisplayName
        LogicalName = identity.LogicalName
        XmlDocSig = xmlDocSig
@@ -6267,6 +6279,8 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
        Range = u.Range
        IsFromDefinition = u.IsFromDefinition
        DeclRange = declRange
+       SignatureRange = signatureRange
+       ImplementationRange = implementationRange
        Assembly = identity.Assembly
        FullName = identity.FullName
        SymbolKind = identity.SymbolKind
