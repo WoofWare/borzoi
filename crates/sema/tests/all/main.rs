@@ -173,6 +173,7 @@ mod resolve_type_qualified_cases;
 mod resolve_types;
 mod resolve_union_cases;
 mod root_marker_reads;
+mod shared_compiled_names_diff;
 mod sig_namespace_fold_diff;
 mod signature_attribute_grid;
 mod silent_region_sweep;

@@ -323,6 +323,7 @@ fn params(body: &str) -> String {
 
 /// One generated row: the application's source range, and whether it sits in
 /// a synth position whose operands are all modelled.
+#[derive(Clone, Copy)]
 pub(crate) struct Row {
     pub(crate) range: (usize, usize),
     pub(crate) synth: bool,
@@ -467,6 +468,18 @@ pub(crate) fn check_in(
     rows: &[Row],
     expect_clean: bool,
 ) -> Option<Checked> {
+    check_against(defs.references(), label, src, rows, expect_clean)
+}
+
+/// [`check`], with an env of the caller's and the libraries that FCS reads beside
+/// its own.
+pub(crate) fn check_against(
+    (env, refs): (&AssemblyEnv, Vec<&Path>),
+    label: &str,
+    src: &str,
+    rows: &[Row],
+    expect_clean: bool,
+) -> Option<Checked> {
     let parsed = parse(src);
     assert!(
         parsed.errors.is_empty(),
@@ -475,7 +488,6 @@ pub(crate) fn check_in(
     );
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("impl file");
-    let (env, refs) = defs.references();
     let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
     let inferred = infer_file(
         &file,
