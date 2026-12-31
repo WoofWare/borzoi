@@ -10,8 +10,10 @@
 //!   referenced assembly's `internal` as `private`, so accessibility is
 //!   compared as public or not. FCS lists no namespace as an entity, so the
 //!   index's namespace fragments are not compared.
+//! - Its extension rows from the pickle against the values that FCS reads there
+//!   and may take for extensions.
 //!
-//! Both comparisons are exact multisets: a row either side lacks is a
+//! All the comparisons are exact multisets: a row either side lacks is a
 //! failure, whichever side lacks it. An F# assembly whose pickle the index
 //! cannot read fails too, for the assemblies here, whose pickles are all
 //! sound.
@@ -20,11 +22,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, ExistenceIndex, IndexLayer, PickleLayer, PickledEntityKind,
+    Ecma335Assembly, EcmaView, ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer,
+    PickledEntityKind,
 };
 
 use crate::common::assembly_entities::{
-    AssemblyEntities, ExtensionStyle, FcsAccess, invoke_fcs_dump_assembly_entities,
+    AssemblyEntities, ExtensionStyle, FcsAccess, FcsExtensionMember,
+    invoke_fcs_dump_assembly_entities,
 };
 use crate::common::{
     ensure_abbrev_fixture_built, ensure_active_pattern_fixture_built,
@@ -157,72 +161,31 @@ fn il_extensions_theirs(entities: &AssemblyEntities) -> BTreeSet<String> {
         .collect()
 }
 
-/// One extension row's names and instance-ness.
-type RowNames<'a> = (&'a [String], Option<bool>);
-
-/// Every disagreement between the pickle layer's extension rows of `index`
-/// and FCS's extension members, both ways: each member FCS reads must be a
-/// row of the index at its place answering to its logical and compiled
-/// names (and, for an F# extension, of its instance-ness), and each row must
-/// answer to a member FCS reads there (when `every_row_read`: FCS's
-/// `MembersFunctionsAndValues` lists no class `let`, whose val the pickle
-/// holds, so a project read from source with a marked one has rows FCS's view
-/// lacks).
+/// How the pickle layer's `rows` differ from the values that FCS reads as extensions in
+/// the same signature. Each value is one row on either side, and has one line here, so no
+/// row can answer for a value that isn't its own.
 pub(crate) fn pickle_extension_failures(
-    index: &ExistenceIndex,
-    members: &[crate::common::assembly_entities::FcsExtensionMember],
-    every_row_read: bool,
+    rows: &[ExtensionRow],
+    values: &[FcsExtensionMember],
 ) -> Vec<String> {
-    // A place is the namespace and the enclosing entities, each as segments,
-    // so a quoted ``a.b`` is not `a` then `b`, nor a quoted `A+B` `A` then `B`.
-    let place = |ns: &[String], enclosing: &[String]| (ns.to_vec(), enclosing.to_vec());
-    let mut ours: BTreeMap<(Vec<String>, Vec<String>), Vec<RowNames<'_>>> = BTreeMap::new();
-    for row in index
-        .extensions
-        .iter()
-        .filter(|r| r.layer == IndexLayer::Pickle)
-    {
-        ours.entry(place(&row.namespace, &row.enclosing))
-            .or_default()
-            .push((&row.names, row.instance));
-    }
-    let mut failures = Vec::new();
-    for m in members {
-        let at = place(&m.namespace, &m.enclosing);
-        let found = ours.get(&at).is_some_and(|rows| {
-            rows.iter().any(|(names, instance)| {
-                names.contains(&m.logical_name)
-                    && names.contains(&m.compiled_name)
-                    && (m.style != ExtensionStyle::Fsharp || *instance == Some(m.is_instance))
-            })
-        });
-        if !found {
-            failures.push(format!(
-                "  FCS reads {:?} extension {} ({}, instance {}) at {at:?}; the index has no such row",
-                m.style, m.logical_name, m.compiled_name, m.is_instance
-            ));
-        }
-    }
-    let mut theirs: BTreeMap<(Vec<String>, Vec<String>), BTreeSet<&str>> = BTreeMap::new();
-    for m in members {
-        let names = theirs.entry(place(&m.namespace, &m.enclosing)).or_default();
-        names.insert(&m.logical_name);
-        names.insert(&m.compiled_name);
-    }
-    for (at, rows) in ours.iter().filter(|_| every_row_read) {
-        for (names, _) in rows {
-            let read = theirs
-                .get(at)
-                .is_some_and(|fcs| names.iter().any(|n| fcs.contains(n.as_str())));
-            if !read {
-                failures.push(format!(
-                    "  the index lists extension {names:?} at {at:?}; FCS reads none of them there"
-                ));
-            }
-        }
-    }
-    failures.truncate(20);
-    failures
+    // Each segment is quoted, so ``a.b`` is not `a` then `b`.
+    let line = |place: (&[String], &[String]), names: &[String], instance: Option<bool>| {
+        format!(
+            "{:?} | {:?} | {names:?} | instance={instance:?}",
+            place.0, place.1
+        )
+    };
+    let ours = rows.iter().filter(|r| r.layer == IndexLayer::Pickle);
+    let ours = ours.map(|r| line((&r.namespace, &r.enclosing), &r.names, r.instance));
+    let theirs = values.iter().map(|v| {
+        let mut names = vec![v.logical_name.clone(), v.compiled_name.clone()];
+        names.extend(v.property_name.clone());
+        names.sort();
+        names.dedup();
+        let instance = (v.style == ExtensionStyle::Fsharp).then_some(v.is_instance);
+        line((&v.namespace, &v.enclosing), &names, instance)
+    });
+    excess(&ours.collect::<Vec<_>>(), &theirs.collect::<Vec<_>>(), 20)
 }
 
 /// The lines one side has more often than the other, each with how many
@@ -340,7 +303,7 @@ fn compare(
                 pickle_rows += theirs.len();
                 extension_rows += entities.fcs.extension_members.len();
                 let moved =
-                    pickle_extension_failures(&index, &entities.fcs.extension_members, true);
+                    pickle_extension_failures(&index.extensions, &entities.fcs.extension_members);
                 if !moved.is_empty() {
                     failures.push(format!(
                         "{file}: the pickle layer's extension members differ\n{}",
@@ -512,43 +475,55 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     );
 }
 
-/// An extension row in `N`, `a`, `b` is not at the place of FCS's member in
-/// `N`, ``` ``a.b`` ```, though both are `N.a.b` dotted; the same segments
-/// agree.
+/// A module has two overloads of an extension property, and the module around it has a
+/// third. The index and FCS agree on them, and no longer do if a row of the index is lost,
+/// is there twice, is in another place, or says something else.
 #[test]
-fn an_extension_namespace_is_compared_segment_by_segment() {
+fn an_extension_row_answers_for_one_value() {
     let strings = |s: &[&str]| -> Vec<String> { s.iter().map(|s| (*s).to_owned()).collect() };
-    let index = |namespace: &[&str]| ExistenceIndex {
-        il: Vec::new(),
-        pickle: PickleLayer::Read {
-            rows: Vec::new(),
-            strings: Default::default(),
-        },
-        extensions: vec![borzoi_assembly::existence::ExtensionRow {
-            layer: IndexLayer::Pickle,
-            namespace: strings(namespace),
-            enclosing: strings(&["M"]),
-            names: strings(&["f"]),
-            instance: Some(false),
-        }],
-    };
-    let fcs = [crate::common::assembly_entities::FcsExtensionMember {
+    let row = |enclosing: &[&str]| ExtensionRow {
+        layer: IndexLayer::Pickle,
         namespace: strings(&["N", "a.b"]),
-        enclosing: strings(&["M"]),
-        logical_name: "f".to_owned(),
-        compiled_name: "f".to_owned(),
-        is_instance: false,
+        enclosing: strings(enclosing),
+        names: strings(&["P", "String.get_P", "get_P"]),
+        instance: Some(true),
+    };
+    let value = |enclosing: &[&str]| FcsExtensionMember {
+        namespace: strings(&["N", "a.b"]),
+        enclosing: strings(enclosing),
+        logical_name: "get_P".to_owned(),
+        compiled_name: "String.get_P".to_owned(),
+        property_name: Some("P".to_owned()),
+        is_instance: true,
         style: ExtensionStyle::Fsharp,
-    }];
-    assert_eq!(
-        pickle_extension_failures(&index(&["N", "a", "b"]), &fcs, true).len(),
-        2,
-        "FCS's member has no row at its place, and the row no member at its own"
-    );
-    assert_eq!(
-        pickle_extension_failures(&index(&["N", "a.b"]), &fcs, true),
-        Vec::<String>::new()
-    );
+    };
+    let places: [&[&str]; 3] = [&["M"], &["M", "Inner"], &["M", "Inner"]];
+    let rows = places.map(row).to_vec();
+    let values = places.map(value);
+    let failures = pickle_extension_failures(&rows, &values);
+    assert_eq!(failures, Vec::<String>::new());
+    let changes: [fn(&mut Vec<ExtensionRow>, usize); 8] = [
+        |rows, i| drop(rows.remove(i)),
+        |rows, i| rows.push(rows[i].clone()),
+        |rows, i| drop(rows[i].enclosing.pop()),
+        |rows, i| rows[i].enclosing.push("T".to_owned()),
+        // The same namespace, if its segments are joined with dots.
+        |rows, i| rows[i].namespace = ["N", "a", "b"].map(str::to_owned).to_vec(),
+        |rows, i| rows[i].instance = None,
+        |rows, i| drop(rows[i].names.pop()),
+        |rows, i| rows[i].names.push("other".to_owned()),
+    ];
+    for (which, change) in changes.iter().enumerate() {
+        for i in 0..rows.len() {
+            let mut changed = rows.clone();
+            change(&mut changed, i);
+            let failures = pickle_extension_failures(&changed, &values);
+            assert!(
+                !failures.is_empty(),
+                "change {which} to row {i} isn't noticed"
+            );
+        }
+    }
 }
 
 #[test]

@@ -7,11 +7,9 @@
 
 use serde::Deserialize;
 
-/// A member that FCS identifies as a possible extension.
-///
-/// For F# types and modules, FCS includes members at every access level.
-/// For IL types, FCS omits non-public types and any private, internal
-/// or family-and-assembly members.
+/// A value that FCS reads in an F# assembly's signature, and that may be an
+/// extension. Each such value has one of these, at every access level, even if
+/// two are alike. An assembly that isn't F#'s has none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct FcsExtensionMember {
@@ -22,19 +20,20 @@ pub struct FcsExtensionMember {
     pub enclosing: Vec<String>,
     pub logical_name: String,
     pub compiled_name: String,
+    /// The property's name, if this is a property's accessor.
+    pub property_name: Option<String>,
     pub is_instance: bool,
     pub style: ExtensionStyle,
 }
 
-/// How FCS or the assembly metadata identifies an extension.
+/// Why FCS may take a value for an extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExtensionStyle {
-    /// FCS sets `IsExtensionMember`. For an extension property `P`,
-    /// expect separate entries for the property and its getter `get_P`.
+    /// FCS marks it as an F# extension member (`IsExtensionMember`). A module
+    /// declares it. It may carry an `ExtensionAttribute` too.
     Fsharp,
-    /// The method or accessor has an `ExtensionAttribute`, or the
-    /// property or event that owns the accessor has one.
+    /// It carries an `ExtensionAttribute`, and is no F# extension member.
     Csharp,
 }
 
