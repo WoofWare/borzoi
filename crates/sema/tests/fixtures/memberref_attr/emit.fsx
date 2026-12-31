@@ -1,6 +1,9 @@
 // Emit MemberRefAttr.dll: a type `Probe.Marked` whose custom attribute's
 // constructor is a MemberRef whose parent is a *local* TypeDef
-// (`Microsoft.FSharp.Core.AutoOpenAttribute`, declared in this assembly).
+// (`Microsoft.FSharp.Core.AutoOpenAttribute`, declared in this assembly), and
+// an assembly-level attribute whose type is `TypeProviderAssemblyAttribute`
+// with its whole namespace moved into its name. Beside it, emit TwoFiles.dll,
+// whose one type is in another file.
 open System
 open System.Reflection
 open System.Reflection.Metadata
@@ -73,8 +76,43 @@ mb.AddPropertyMap(marked, property) |> ignore
 mb.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, getP)
 mb.AddCustomAttribute(property, extensionCtor, attrBlob) |> ignore
 
-let pe = ManagedPEBuilder(PEHeaderBuilder(imageCharacteristics = Characteristics.Dll), MetadataRootBuilder(mb), BlobBuilder())
-let blob = BlobBuilder()
-pe.Serialize blob |> ignore
-IO.File.WriteAllBytes(out, blob.ToArray())
-printfn "wrote %s" out
+// F# goes by the attribute's whole name, whichever part of it is the namespace, so
+// it takes this for a type provider's assembly. The design-time assembly that the
+// attribute names doesn't exist.
+let fsharpCore =
+    mb.AddAssemblyReference(
+        str "FSharp.Core", Version(10, 0, 0, 0), StringHandle(),
+        mb.GetOrAddBlob([| 0xb0uy; 0x3fuy; 0x5fuy; 0x7fuy; 0x11uy; 0xd5uy; 0x0auy; 0x3auy |]), enum 0, BlobHandle())
+let provider = mb.AddTypeReference(fsharpCore, StringHandle(), str "Microsoft.FSharp.Core.CompilerServices.TypeProviderAssemblyAttribute")
+let stringCtorSig =
+    let b = BlobBuilder()
+    BlobEncoder(b).MethodSignature(isInstanceMethod = true)
+        .Parameters(1, (fun r -> r.Void()), (fun p -> p.AddParameter().Type().String()))
+    mb.GetOrAddBlob b
+let designTime =
+    let b = BlobBuilder()
+    b.WriteUInt16 1us
+    b.WriteSerializedString "No.Such.DesignTime"
+    b.WriteUInt16 0us
+    mb.GetOrAddBlob b
+mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, mb.AddMemberReference(provider, str ".ctor", stringCtorSig), designTime) |> ignore
+
+let write (mb: MetadataBuilder) (out: string) =
+    let pe = ManagedPEBuilder(PEHeaderBuilder(imageCharacteristics = Characteristics.Dll), MetadataRootBuilder(mb), BlobBuilder())
+    let blob = BlobBuilder()
+    pe.Serialize blob |> ignore
+    IO.File.WriteAllBytes(out, blob.ToArray())
+    printfn "wrote %s" out
+
+write mb out
+
+// `Elsewhere.Public`, and `Nested` in it, are in the file Other.netmodule.
+let twoFiles = MetadataBuilder()
+let name (s: string) = twoFiles.GetOrAddString s
+twoFiles.AddModule(0, name "TwoFiles.dll", twoFiles.GetOrAddGuid(Guid("0b1c7f0e-93f1-4a53-8f0a-52b1de0c9a7d")), GuidHandle(), GuidHandle()) |> ignore
+twoFiles.AddAssembly(name "TwoFiles", Version(1, 0, 0, 0), StringHandle(), BlobHandle(), enum 0, AssemblyHashAlgorithm.Sha1) |> ignore
+twoFiles.AddTypeDefinition(enum 0, StringHandle(), name "<Module>", EntityHandle(), MetadataTokens.FieldDefinitionHandle 1, MetadataTokens.MethodDefinitionHandle 1) |> ignore
+let otherFile = twoFiles.AddAssemblyFile(name "Other.netmodule", twoFiles.GetOrAddBlob [| 0uy |], true)
+let exported = twoFiles.AddExportedType(TypeAttributes.Public, name "Elsewhere", name "Public", otherFile, 0)
+twoFiles.AddExportedType(TypeAttributes.NestedPublic, StringHandle(), name "Nested", exported, 0) |> ignore
+write twoFiles (IO.Path.Combine(nonNull (IO.Path.GetDirectoryName out), "TwoFiles.dll"))

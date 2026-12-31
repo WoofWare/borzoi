@@ -8,7 +8,8 @@
 //! [`crate::EcmaView::existence_index`] lets you check both places a type can
 //! appear. [`ExistenceIndex::il`] lists every .NET type definition, including
 //! nested types and compiler-generated types. [`ExistenceIndex::pickle`] records
-//! the declarations in the assembly's F# signature, including abbreviations.
+//! the declarations in the assembly's F# signature, including abbreviations, and
+//! the names of the values, members and union cases in each.
 //! Both include private declarations. Finding a name doesn't tell you whether
 //! the caller can use it.
 //!
@@ -18,13 +19,14 @@
 //! For extension members, check [`ExistenceIndex::extensions`]. A member can
 //! be an extension even when its enclosing type has no `ExtensionAttribute`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ImportError;
 use crate::ecma335_assembly::MAX_NESTING_DEPTH;
 use crate::fsharp_pickle::model::{
     IsType, PickledAttribute, PickledCcu, PickledEntity, PickledExnRepr, PickledMemberKind,
-    PickledTcRef, TyparKind,
+    PickledRecdField, PickledTcRef, PickledTyconRepr, PickledUnionCase, PickledVRef, PickledVal,
+    TyparKind,
 };
 use crate::reader::{Accessibility, Image, TypeDefId};
 
@@ -39,6 +41,11 @@ pub struct ExistenceIndex {
     /// Possible extension members from both sources. If [`Self::pickle`] is
     /// [`PickleLayer::Unreadable`], this list covers only .NET metadata.
     pub extensions: Vec<ExtensionRow>,
+    /// Whether F# may find types in the assembly that nothing in this index
+    /// lists. A type provider gives F# types and namespaces while it compiles a
+    /// project. And an assembly can have types in other files than its main one,
+    /// which is all that the reader reads.
+    pub may_have_unlisted_types: bool,
 }
 
 /// Which layer of the index a row comes from.
@@ -154,6 +161,40 @@ pub struct PickledEntityRow {
     pub public: bool,
     pub auto_open: bool,
     pub extension: bool,
+    /// The names of its union cases, sorted. F# finds no case that it declares
+    /// by any other name.
+    pub union_cases: Vec<PickledName>,
+    /// The names of the values that it declares, if it is a module, or of its
+    /// members and fields, if it is a type. Sorted. F# finds no value, member or
+    /// field that it declares by any other name.
+    ///
+    /// F# doesn't find everything that is here: for example, a member that
+    /// implements an interface's is here too. And it finds things in a module or
+    /// a type that are in other rows, or in none:
+    ///
+    /// - in a module, the cases and the fields of the module's types;
+    /// - in a type, what it inherits and what extends it;
+    /// - in an abbreviation of a type or an exception, what the target has;
+    /// - in a module's patterns, the cases of an active pattern, even one that a
+    ///   `let` in a class declares. An active pattern is here by its function's
+    ///   name alone (`|Even|Odd|`).
+    ///
+    /// These are F#'s names, not the .NET ones that `[<CompiledName>]` can
+    /// give. A property's accessor is here by its own name (`get_Size`) and by
+    /// its property's (`Size`).
+    pub members: Vec<PickledName>,
+}
+
+/// A name that one or more things in a module or a type have.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PickledName {
+    pub name: String,
+    /// Whether everything there that has the name is public. If not, F# may find
+    /// something by it that is hidden from most projects, for example in a
+    /// friend assembly. This doesn't say whether the module or the type is
+    /// public itself ([`PickledEntityRow::public`]).
+    pub all_public: bool,
 }
 
 const AUTO_OPEN: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
@@ -316,12 +357,15 @@ struct Frame {
 /// FCS's `ValFlags` bit for an extension member.
 const VAL_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 
-/// The entity layer of the host pickle `pickled` and its extension rows, or
-/// why it cannot be read. Public so a differential can read a signature that
-/// reaches it as raw streams rather than as a DLL (`fcs-dump`'s `referenced`
-/// op), in the currency [`Ecma335Assembly::existence_index`](crate::Ecma335Assembly::existence_index) reads a DLL in.
+/// The entity layer of `pickled`, which is the pickle of the assembly called
+/// `assembly`, and its extension rows, or why it cannot be read. Public so a
+/// differential can read a signature that reaches it as raw streams rather than
+/// as a DLL (`fcs-dump`'s `referenced` op), in the currency
+/// [`Ecma335Assembly::existence_index`](crate::Ecma335Assembly::existence_index)
+/// reads a DLL in.
 pub fn pickled_rows(
     pickled: &PickledCcu,
+    assembly: &str,
 ) -> Result<(Vec<PickledEntityRow>, Vec<ExtensionRow>), String> {
     // An unlinked tycon slot is an attribute's class (the decoder refuses one
     // any other reference names), whose path this scan cannot give. Rather
@@ -375,6 +419,12 @@ pub fn pickled_rows(
             .tycons
             .get(stamp)
             .map_err(|error| error.to_string())?;
+        if is_misnamed(entity) {
+            return Err(format!(
+                "F# finds the module {:?} by a name that its own doesn't show",
+                entity.logical_name
+            ));
+        }
         let (child_namespace, child_enclosing) = if is_root {
             (namespace.clone(), enclosing.clone())
         } else {
@@ -401,6 +451,14 @@ pub fn pickled_rows(
                 enclosing: child_enclosing.clone(),
                 depth: depth + 1,
             });
+        }
+    }
+    let holders = std::iter::once(pickled.root_entity).chain(
+        (0..pickled.tables.tycons.len() as u32).filter(|&stamp| paths[stamp as usize].is_some()),
+    );
+    for holder in holders {
+        if let Some(name) = twice_named(pickled, holder)? {
+            return Err(format!("two declarations in one place are called {name:?}"));
         }
     }
     let carries = |attribs: &[PickledAttribute], target: &[&str; 4]| {
@@ -451,6 +509,27 @@ pub fn pickled_rows(
         }
     };
     let mut extensions = Vec::new();
+    // Whether a reference is to something in this assembly.
+    let is_here = |tcref: &PickledTcRef| match tcref {
+        PickledTcRef::Local(_) => true,
+        PickledTcRef::NonLocal(index) => pickled
+            .header
+            .nlerefs
+            .get(*index as usize)
+            .and_then(|nle| pickled.header.ccu_refs.get(nle.ccu as usize))
+            .is_some_and(|ccu| ccu.name == assembly),
+    };
+    // The values of each module, by the module's path.
+    let mut values: HashMap<Vec<String>, Vec<&PickledVal>> = HashMap::new();
+    // What may be a member of each type, by the type's path. F# looks for a type's member
+    // among all the members that the module or namespace around the type holds, and goes by
+    // the name of the type that each is a member of. So beside a type `String`, it can take
+    // an extension member of another type `String` for one of that type's own.
+    let mut members: HashMap<Vec<String>, Vec<&PickledVal>> = HashMap::new();
+    // The extension members of other assemblies' types, by the path of the module that holds
+    // them. What F# calls such a type is for its own assembly to say, so each of these may
+    // be a member of any type beside it.
+    let mut of_other_assemblies: HashMap<Vec<String>, Vec<&PickledVal>> = HashMap::new();
     // The CCU root holds the vals declared under `namespace global`; the
     // walk's `order` leaves the root out, so it is read here first (the walk
     // already read it once).
@@ -484,6 +563,30 @@ pub fn pickled_rows(
                 .vals
                 .get(index)
                 .map_err(|error| error.to_string())?;
+            let mut holder = [&namespace[..], &enclosing].concat();
+            if let Some(member) = &v.member_info {
+                if is_here(&member.apparent_parent) {
+                    let parent = path_of(&member.apparent_parent);
+                    let parent = parent.filter(|path| declaring.contains_key(path));
+                    let Some(parent) = parent.and_then(|mut path| path.pop()) else {
+                        return Err(format!(
+                            "the member {:?} is of no type that is declared here",
+                            v.logical_name
+                        ));
+                    };
+                    holder.push(parent);
+                    members.entry(holder).or_default().push(v);
+                } else {
+                    of_other_assemblies.entry(holder).or_default().push(v);
+                }
+            } else if enclosing.is_empty() {
+                return Err(format!(
+                    "the value {:?} is directly in a namespace",
+                    v.logical_name
+                ));
+            } else {
+                values.entry(holder).or_default().push(v);
+            }
             let optional = v.flags & VAL_IS_EXTENSION_MEMBER != 0;
             if !optional && !carries(&v.attribs, &EXTENSION) {
                 continue;
@@ -535,27 +638,193 @@ pub fn pickled_rows(
             });
         }
     }
+    // F# finds a type's members through a list in the type. Compilers put only the
+    // type's own members in it, but a file may have something else there, and F# may find
+    // that too. These are the names of all such things in the list of the type `entity`,
+    // which is directly in `around` and may have the `members`.
+    let foreign_members = |entity: &PickledEntity, around: &[String], members: &[&PickledVal]| {
+        let members: HashSet<&str> = members.iter().map(|val| &*val.logical_name).collect();
+        let mut names: Vec<String> = Vec::new();
+        for (name, listed) in &entity.tcaug.adhoc {
+            let own_name = match listed {
+                PickledVRef::NonLocal(listed) => {
+                    let is_own = listed.logical_name == *name
+                        && listed.member_parent_mangled_name.as_ref() == Some(&entity.logical_name)
+                        && is_here(&listed.enclosing_entity)
+                        && path_of(&listed.enclosing_entity).is_some_and(|path| path == around)
+                        && members.contains(name.as_str());
+                    if is_own {
+                        continue;
+                    }
+                    Some(&listed.logical_name)
+                }
+                PickledVRef::Local(index) => {
+                    let val = pickled.tables.vals.get(*index).ok();
+                    val.map(|val| &val.logical_name)
+                }
+            };
+            names.push(name.clone());
+            names.extend(own_name.cloned());
+        }
+        names
+    };
     let entities = order
         .into_iter()
-        .map(|(entity, namespace, enclosing)| PickledEntityRow {
-            namespace,
-            enclosing,
-            logical_name: entity.logical_name.clone(),
-            compiled_name: entity
-                .compiled_name
-                .clone()
-                .unwrap_or_else(|| entity.logical_name.clone()),
-            kind: pickled_entity_kind(entity),
-            public: entity.access.is_empty(),
-            auto_open: carries(&entity.attribs, &AUTO_OPEN),
-            extension: carries(&entity.attribs, &EXTENSION),
+        .map(|(entity, namespace, enclosing)| {
+            let kind = pickled_entity_kind(entity);
+            let around = [&namespace[..], &enclosing].concat();
+            let path = [&around[..], std::slice::from_ref(&entity.logical_name)].concat();
+            let vals = match kind {
+                PickledEntityKind::Namespace => None,
+                PickledEntityKind::Module => values.get(&path),
+                _ => members.get(&path),
+            };
+            // F# starts from the names that the type lists.
+            let is_listed = |val: &&&PickledVal| {
+                let mut listed = entity.tcaug.adhoc.iter();
+                listed.any(|(name, _)| *name == val.logical_name)
+            };
+            let others = of_other_assemblies.get(&around).into_iter().flatten();
+            let others = others.filter(is_listed);
+            let vals: Vec<&PickledVal> =
+                vals.into_iter().flatten().chain(others).copied().collect();
+            let foreign = foreign_members(entity, &around, &vals);
+            PickledEntityRow {
+                namespace,
+                enclosing,
+                logical_name: entity.logical_name.clone(),
+                compiled_name: entity
+                    .compiled_name
+                    .clone()
+                    .unwrap_or_else(|| entity.logical_name.clone()),
+                kind,
+                public: entity.access.is_empty(),
+                auto_open: carries(&entity.attribs, &AUTO_OPEN),
+                extension: carries(&entity.attribs, &EXTENSION),
+                union_cases: union_case_names(entity),
+                members: member_names(entity, &vals, &foreign),
+            }
         })
         .collect();
     Ok((entities, extensions))
 }
 
+/// A name that two entities directly in the one at the stamp `holder` have, as a logical
+/// or a compiled name. F# looks an entity up by both, and finds only one of the two. No
+/// compiler writes entities like this.
+fn twice_named(pickled: &PickledCcu, holder: u32) -> Result<Option<&str>, String> {
+    let entity = |stamp| {
+        let entity = pickled.tables.tycons.get(stamp);
+        entity.map_err(|error| error.to_string())
+    };
+    let mut named: HashMap<&str, u32> = HashMap::new();
+    for &child in &entity(holder)?.module_type.entities {
+        let entity = entity(child)?;
+        for name in std::iter::once(&entity.logical_name).chain(&entity.compiled_name) {
+            if *named.entry(name).or_insert(child) != child {
+                return Ok(Some(name));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The names of `entity`'s union cases.
+fn union_case_names(entity: &PickledEntity) -> Vec<PickledName> {
+    let cases: &[PickledUnionCase] = match &entity.repr {
+        PickledTyconRepr::Union(cases) => cases,
+        PickledTyconRepr::UnionWithStaticFields { cases, .. } => cases,
+        _ => &[],
+    };
+    let shown = entity.repr_access.is_empty();
+    let cases = cases.iter();
+    each_name_once(cases.map(|c| (&*c.ident.name, shown && c.access.is_empty())))
+}
+
+/// The names of the fields of `entity`, and of `vals`: a module's values, or what may be a
+/// type's members. `foreign` has the names of whatever else F# may find there, which isn't
+/// taken for public.
+fn member_names(
+    entity: &PickledEntity,
+    vals: &[&PickledVal],
+    foreign: &[String],
+) -> Vec<PickledName> {
+    let of_an_exception: &[PickledRecdField] = match &entity.exn_repr {
+        PickledExnRepr::Fresh(fields) => fields,
+        _ => &[],
+    };
+    let fields: &[PickledRecdField] = match &entity.repr {
+        PickledTyconRepr::Record(fields) => fields,
+        PickledTyconRepr::FSharpObjectModel(model) => &model.rfields,
+        PickledTyconRepr::UnionWithStaticFields { objmodel, .. } => &objmodel.rfields,
+        _ => &[],
+    };
+    let shown = entity.repr_access.is_empty();
+    let fields = of_an_exception.iter().chain(fields);
+    let fields = fields.map(|f| (&*f.ident.name, shown && f.access.is_empty()));
+    let vals = vals.iter().flat_map(|val| {
+        let name = val.logical_name.as_str();
+        let is_an_accessor = val.member_info.as_ref().is_some_and(|member| {
+            matches!(
+                member.flags.kind,
+                PickledMemberKind::PropertyGet | PickledMemberKind::PropertySet
+            )
+        });
+        let property = accessed_property(name).filter(|_| is_an_accessor);
+        let names = std::iter::once(name).chain(property);
+        names.map(|name| (name, val.access.is_empty()))
+    });
+    // One of these may be a property's accessor.
+    let foreign = foreign.iter().flat_map(|name| {
+        let names = std::iter::once(name.as_str()).chain(accessed_property(name));
+        names.map(|name| (name, false))
+    });
+    each_name_once(fields.chain(vals).chain(foreign))
+}
+
+/// The property that `name` is the name of an accessor of. As F# does
+/// (`TryChopPropertyName`), it takes `Size` from `get_Size` and `set_Size`, and from either
+/// after a type's name and a dot.
+fn accessed_property<'a>(name: &'a str) -> Option<&'a str> {
+    let accessed = |name: &'a str| -> Option<&'a str> {
+        let prefixes = ["get_", "set_"].into_iter();
+        prefixes
+            .filter_map(|prefix| name.strip_prefix(prefix))
+            .next()
+    };
+    accessed(name).or_else(|| accessed(name.split_once('.')?.1))
+}
+
+/// Each name in `declared` once. That has the name of each of some things, and
+/// whether the thing is public.
+fn each_name_once<'a>(declared: impl Iterator<Item = (&'a str, bool)>) -> Vec<PickledName> {
+    let mut all_public: BTreeMap<&str, bool> = BTreeMap::new();
+    for (name, public) in declared {
+        *all_public.entry(name).or_insert(true) &= public;
+    }
+    let names = all_public.into_iter();
+    names
+        .map(|(name, all_public)| PickledName {
+            name: name.to_owned(),
+            all_public,
+        })
+        .collect()
+}
+
 /// FCS's `EntityFlags.IsModuleOrNamespace` bit.
 const MODULE_OR_NAMESPACE: i64 = 0b1;
+
+/// Whether `entity` is a module or a namespace that F# can find by a name which its logical
+/// name doesn't show. F# finds one by its compiled name too, and it drops six letters from
+/// the name of a module that is marked as having the suffix `Module`. No compiler writes a
+/// module with another compiled name, or with the mark and without the suffix.
+fn is_misnamed(entity: &PickledEntity) -> bool {
+    let name = &entity.logical_name;
+    let is_renamed = entity.compiled_name.as_ref().is_some_and(|n| n != name);
+    let is_marked = entity.module_type.is_type == IsType::FSharpModuleWithSuffix;
+    entity.flags & MODULE_OR_NAMESPACE != 0
+        && (is_renamed || is_marked && !name.ends_with("Module"))
+}
 
 fn pickled_entity_kind(entity: &PickledEntity) -> PickledEntityKind {
     if entity.flags & MODULE_OR_NAMESPACE != 0 {

@@ -140,9 +140,19 @@ pub(crate) fn primary_signature_resource_for_host<'a>(
     resources: &'a [FSharpResource],
     host_name: &str,
 ) -> Option<&'a FSharpResource> {
-    resources
-        .iter()
-        .find(|r| is_primary_signature_kind(r.kind) && resource_suffix_equals(&r.name, host_name))
+    primary_signature_resources_for_host(resources, host_name).next()
+}
+
+/// All of the host assembly's primary F# signatures. Compilers write one, and
+/// F# reads every one that there is.
+pub(crate) fn primary_signature_resources_for_host<'a>(
+    resources: &'a [FSharpResource],
+    host_name: &str,
+) -> impl Iterator<Item = &'a FSharpResource> {
+    let is_the_hosts = move |r: &&FSharpResource| {
+        is_primary_signature_kind(r.kind) && resource_suffix_equals(&r.name, host_name)
+    };
+    resources.iter().filter(is_the_hosts)
 }
 
 /// Find the host's optional secondary signature. F# 9 and later use this

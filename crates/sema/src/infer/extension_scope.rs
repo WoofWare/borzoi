@@ -390,6 +390,7 @@ mod tests {
                     il: Self::type_defs(rows),
                     pickle: PickleLayer::Read(Self::pickled_entities(rows)),
                     extensions: rows.iter().map(Row::extension_row).collect(),
+                    may_have_unlisted_types: false,
                 }),
                 Assemblies::SignatureUnread(rows) => {
                     assert!(rows.iter().all(|row| row.layer == IndexLayer::TypeDef));
@@ -398,6 +399,7 @@ mod tests {
                         il: Self::type_defs(rows),
                         pickle: PickleLayer::Unreadable("no signature resource".to_string()),
                         extensions: rows.iter().map(Row::extension_row).collect(),
+                        may_have_unlisted_types: false,
                     })
                 }
             };
@@ -462,6 +464,8 @@ mod tests {
                         public: true,
                         auto_open: false,
                         extension: false,
+                        union_cases: Vec::new(),
+                        members: Vec::new(),
                     });
                 }
                 for k in 1..=row.enclosing.len() {
@@ -474,6 +478,8 @@ mod tests {
                         public: true,
                         auto_open: false,
                         extension: false,
+                        union_cases: Vec::new(),
+                        members: Vec::new(),
                     });
                 }
             }

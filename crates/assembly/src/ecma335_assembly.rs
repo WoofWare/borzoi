@@ -11,6 +11,7 @@ use crate::fsharp_pickle::model::PickledCcu;
 use crate::fsharp_resource::{
     b_stream_signature_resource_for_host, classify_fsharp_resource, decompress_deflate,
     foreign_signature_data_present, is_compressed_kind, primary_signature_resource_for_host,
+    primary_signature_resources_for_host,
 };
 use crate::model::{
     Access, AccessorSlot, ArgGroups, AssemblyIdentity, AssemblyProjectionSkips, Augmentation,
@@ -806,18 +807,27 @@ impl Ecma335Assembly {
                         "foreign CCUs' signatures are embedded beside the host's".to_string(),
                     )
                 }
+                Some(_)
+                    if primary_signature_resources_for_host(&resources, &self.identity.name)
+                        .nth(1)
+                        .is_some() =>
+                {
+                    crate::PickleLayer::Unreadable("the host has two signatures".to_string())
+                }
                 Some(sig) => {
                     let stream_b =
                         b_stream_signature_resource_for_host(&resources, &self.identity.name);
                     match crate::fsharp_pickle::unpickle_signature(&sig.payload, stream_b) {
                         Err(error) => crate::PickleLayer::Unreadable(error.to_string()),
-                        Ok(ccu) => match crate::existence::pickled_rows(&ccu) {
-                            Ok((rows, pickled_extensions)) => {
-                                extensions.extend(pickled_extensions);
-                                crate::PickleLayer::Read(rows)
+                        Ok(ccu) => {
+                            match crate::existence::pickled_rows(&ccu, &self.identity.name) {
+                                Ok((rows, pickled_extensions)) => {
+                                    extensions.extend(pickled_extensions);
+                                    crate::PickleLayer::Read(rows)
+                                }
+                                Err(reason) => crate::PickleLayer::Unreadable(reason),
                             }
-                            Err(reason) => crate::PickleLayer::Unreadable(reason),
-                        },
+                        }
                     }
                 }
             }
@@ -826,7 +836,24 @@ impl Ecma335Assembly {
             il,
             pickle,
             extensions,
+            may_have_unlisted_types: self.may_have_unlisted_types(),
         })
+    }
+
+    /// [`crate::ExistenceIndex::may_have_unlisted_types`]. An attribute that the
+    /// reader can't identify may be the one that marks a type provider's assembly.
+    fn may_have_unlisted_types(&self) -> bool {
+        // F# goes by this name, whichever part of it is the namespace.
+        const PROVIDER: &str =
+            "Microsoft.FSharp.Core.CompilerServices.TypeProviderAssemblyAttribute";
+        let mut attributes = self.image.assembly_attributes.iter();
+        let may_hold_a_provider =
+            attributes.any(|raw| match self.image.attribute_owning_type(raw) {
+                Ok(owner) if owner.namespace.is_empty() => owner.name == PROVIDER,
+                Ok(owner) => format!("{}.{}", owner.namespace, owner.name) == PROVIDER,
+                Err(_) => true,
+            });
+        may_hold_a_provider || self.image.has_types_in_other_files
     }
 
     /// Read the three version numbers in `FSharpInterfaceDataVersionAttribute`.
@@ -5353,6 +5380,31 @@ mod tests {
         ] {
             assert_eq!(with_resource(name), DocIdDialect::FSharp, "{name}");
         }
+    }
+
+    /// F# reads every signature that an assembly holds of itself, and the existence index
+    /// has the declarations of one. No compiler writes two.
+    #[test]
+    fn the_existence_index_declines_an_assembly_with_two_signatures() {
+        use crate::reader::ManifestResource;
+
+        let dll = all_dlls()
+            .into_iter()
+            .find(|path| path.file_name().and_then(|n| n.to_str()) == Some("MiniLibFs.dll"))
+            .expect("the MiniLibFs fixture");
+        let bytes = std::fs::read(&dll).expect("the fixture's bytes");
+        let mut assembly = Ecma335Assembly::parse(&bytes).expect("parse");
+        let index = assembly.existence_index().expect("an index");
+        assert!(matches!(index.pickle, crate::PickleLayer::Read(_)));
+
+        let resources = &mut assembly.image.resources;
+        let is_the_signature =
+            |r: &&ManifestResource| r.name == "FSharpSignatureCompressedData.MiniLibFs";
+        let signature = resources.iter().find(is_the_signature);
+        let signature = signature.expect("its signature").clone();
+        resources.push(signature);
+        let index = assembly.existence_index().expect("an index");
+        assert!(matches!(index.pickle, crate::PickleLayer::Unreadable(_)));
     }
 
     #[test]

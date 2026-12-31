@@ -4684,11 +4684,11 @@ mod tests {
         CcuRef, FSharpTyparConstraint, IsType, Measure, Nullness, PickledAccess,
         PickledArgReprInfo, PickledCPath, PickledConst, PickledExnRepr, PickledHeader,
         PickledILScopeRef, PickledIdent, PickledMemberFlags, PickledMemberInfo, PickledMemberKind,
-        PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
-        PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
-        PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
-        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
-        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
+        PickledModulType, PickledNleRef, PickledNonLocalValRef, PickledOsgnTables,
+        PickledParentRef, PickledPos, PickledRange, PickledRecdField, PickledTcAug, PickledTcRef,
+        PickledTyconObjModelData, PickledTyconObjModelKind, PickledTyconRepr, PickledTycons,
+        PickledTyparReprInfo, PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVRef,
+        PickledVal, PickledValReprInfo, PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5422,8 +5422,327 @@ mod tests {
         assert!(pickled_attribute(&ccu, attribs, &AUTO_OPEN_PATH).is_none());
         // FCS's census of the entity reads the class's path, which an
         // unlinked node cannot give, so the existence rows decline.
-        let err = crate::existence::pickled_rows(&ccu).unwrap_err();
+        let err = crate::existence::pickled_rows(&ccu, "Library").unwrap_err();
         assert!(err.contains("no declaration links"), "{err}");
+    }
+
+    /// The pickle of the assembly `Library`. Its namespace `N` directly holds `entities`,
+    /// whose stamps start at 2, and those of `vals` that no entity holds. In a reference,
+    /// nleref 0 is `N`, 1 is another namespace, and 2 is the namespace `N` of another
+    /// assembly.
+    fn library(entities: Vec<PickledEntity>, vals: Vec<PickledVal>) -> PickledCcu {
+        let is_held = |val: &u32| entities.iter().any(|e| e.module_type.vals.contains(val));
+        let mut contents = empty_modul_typ();
+        contents.entities = (2..).take(entities.len()).collect();
+        contents.vals = (0..).take(vals.len()).filter(|val| !is_held(val)).collect();
+        let namespace = make_entity("N", PickledTyconRepr::NoRepr, contents);
+        let mut contents = empty_modul_typ();
+        contents.entities = vec![1];
+        let root = make_entity("Library", PickledTyconRepr::NoRepr, contents);
+        let tycons = [root, namespace].into_iter().chain(entities).collect();
+        let mut ccu = make_ccu(tycons, vals, 0);
+        ccu.header.strings = vec!["N".to_string(), "M".to_string()];
+        ccu.header.ccu_refs = ["Library", "Another"]
+            .map(|name| CcuRef { name: name.into() })
+            .into();
+        ccu.header.nlerefs = [(0, 0), (0, 1), (1, 0)]
+            .map(|(ccu, name)| PickledNleRef {
+                ccu,
+                path: vec![name],
+            })
+            .into();
+        ccu
+    }
+
+    /// The member `name` of the entity at the stamp `parent`.
+    fn member_of(parent: u32, name: &str) -> PickledVal {
+        let mut val = ext_test_val(None, 0, Some(true));
+        val.logical_name = name.to_string();
+        let info = val.member_info.as_mut().expect("a member");
+        info.apparent_parent = PickledTcRef::Local(parent);
+        val
+    }
+
+    /// The names of the values, members, fields and union cases in the existence row of
+    /// the entity called `entity`, with whether each is all public.
+    fn names_in(entity: &str, ccu: &PickledCcu) -> Result<Vec<(String, bool)>, String> {
+        let (rows, _) = crate::existence::pickled_rows(ccu, "Library")?;
+        let row = rows.into_iter().find(|row| row.logical_name == entity);
+        let row = row.expect("the entity's row");
+        let names = row.members.into_iter().chain(row.union_cases);
+        Ok(names.map(|name| (name.name, name.all_public)).collect())
+    }
+
+    /// The accessibility of what only the assembly itself can use.
+    fn hidden() -> PickledAccess {
+        vec![PickledCPath {
+            scope: PickledILScopeRef::Local,
+            path: Vec::new(),
+        }]
+    }
+
+    /// A public field called `name`.
+    fn field(name: &str) -> PickledRecdField {
+        PickledRecdField {
+            is_mutable: false,
+            is_volatile: false,
+            ty: PickledType::Tuple {
+                kind: TupleKind::Reference,
+                elems: Vec::new(),
+            },
+            is_static: false,
+            is_secret: false,
+            literal_value: None,
+            ident: PickledIdent {
+                name: name.to_string(),
+                range: dummy_range(),
+            },
+            property_attribs: Vec::new(),
+            field_attribs: Vec::new(),
+            xmldoc: None,
+            xmldoc_sig: String::new(),
+            access: PickledAccess::new(),
+        }
+    }
+
+    fn named(names: &[(&str, bool)]) -> Vec<(String, bool)> {
+        let names = names.iter();
+        names
+            .map(|(name, public)| (name.to_string(), *public))
+            .collect()
+    }
+
+    /// F# finds a type's members through a list in the type. If the list has anything but
+    /// the type's own members, which no compiler writes, the existence rows list the name
+    /// of that too, and not as public.
+    #[test]
+    fn a_member_from_elsewhere_in_a_types_list_is_not_called_public() {
+        // The types `A` and `B`, each with a member.
+        let names_in_b = |name: &str, listed: PickledVRef| {
+            let a = make_entity("A", PickledTyconRepr::NoRepr, type_modul_typ());
+            let mut b = make_entity("B", PickledTyconRepr::NoRepr, type_modul_typ());
+            b.tcaug.adhoc = vec![(name.to_string(), listed)];
+            let vals = vec![member_of(2, "get_Foo"), member_of(3, "Bar")];
+            names_in("B", &library(vec![a, b], vals)).expect("rows")
+        };
+        let listed = |enclosing: u32, parent: &str, name: &str| {
+            PickledVRef::NonLocal(PickledNonLocalValRef {
+                enclosing_entity: PickledTcRef::NonLocal(enclosing),
+                member_parent_mangled_name: Some(parent.to_string()),
+                member_is_override: false,
+                logical_name: name.to_string(),
+                total_arg_count: 1,
+                partial_type: None,
+            })
+        };
+        for (name, listed, names) in [
+            ("Bar", listed(0, "B", "Bar"), &[("Bar", true)][..]),
+            // The member of another type, namespace or assembly, or one that nothing declares.
+            ("Bar", listed(0, "A", "Bar"), &[("Bar", false)]),
+            ("Bar", listed(1, "B", "Bar"), &[("Bar", false)]),
+            ("Bar", listed(2, "B", "Bar"), &[("Bar", false)]),
+            (
+                "Baz",
+                listed(0, "B", "Baz"),
+                &[("Bar", true), ("Baz", false)],
+            ),
+            // Under another name than its own.
+            (
+                "Other",
+                listed(0, "B", "Bar"),
+                &[("Bar", false), ("Other", false)],
+            ),
+            // A property is found by its name too.
+            (
+                "get_Foo",
+                listed(0, "A", "get_Foo"),
+                &[("Bar", true), ("Foo", false), ("get_Foo", false)],
+            ),
+            (
+                "Other",
+                PickledVRef::Local(0),
+                &[
+                    ("Bar", true),
+                    ("Foo", false),
+                    ("Other", false),
+                    ("get_Foo", false),
+                ],
+            ),
+        ] {
+            assert_eq!(
+                names_in_b(name, listed.clone()),
+                named(names),
+                "{name}: {listed:?}"
+            );
+        }
+    }
+
+    /// A reference names the assembly that it is into. That is this one if it has this one's
+    /// name, whatever the signature's root entity is called.
+    #[test]
+    fn a_types_own_member_is_told_by_the_assemblys_name() {
+        let mut b = make_entity("B", PickledTyconRepr::NoRepr, type_modul_typ());
+        let bar = |enclosing: u32| {
+            PickledVRef::NonLocal(PickledNonLocalValRef {
+                enclosing_entity: PickledTcRef::NonLocal(enclosing),
+                member_parent_mangled_name: Some("B".to_string()),
+                member_is_override: false,
+                logical_name: "Bar".to_string(),
+                total_arg_count: 1,
+                partial_type: None,
+            })
+        };
+        // Into `Library` first, then into `Another`.
+        for (enclosing, of_another) in [(0, false), (2, true)] {
+            b.tcaug.adhoc = vec![("Bar".to_string(), bar(enclosing))];
+            let ccu = library(vec![b.clone()], vec![member_of(2, "Bar")]);
+            let (rows, _) = crate::existence::pickled_rows(&ccu, "Another").expect("rows");
+            let b = rows.iter().find(|row| row.logical_name == "B");
+            let [bar] = &b.expect("its row").members[..] else {
+                panic!("one member: {b:?}");
+            };
+            assert_eq!(bar.all_public, of_another);
+        }
+    }
+
+    /// No compiler writes any of these signatures, but F# reads them. It finds a property by
+    /// a part of its accessor's name, whichever accessor that is; a value that is marked as
+    /// an extension member; and the fields of an exception that is a record too.
+    #[test]
+    fn a_name_that_no_compiler_writes_is_in_the_existence_rows() {
+        for accessor in ["set_Foo", "Some.get_Foo", "Some.set_Foo"] {
+            let mut val = member_of(2, accessor);
+            let info = val.member_info.as_mut().expect("a member");
+            info.flags.kind = PickledMemberKind::PropertyGet;
+            let a = make_entity("A", PickledTyconRepr::NoRepr, type_modul_typ());
+            let names = names_in("A", &library(vec![a], vec![val])).expect("rows");
+            assert_eq!(names, named(&[("Foo", true), (accessor, true)]));
+        }
+
+        let mut module = make_entity("Mod", PickledTyconRepr::NoRepr, module_with_vals(vec![0]));
+        module.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+        let value = ext_test_val(None, VAL_FLAGS_IS_EXTENSION_MEMBER, None);
+        let names = names_in("Mod", &library(vec![module], vec![value])).expect("rows");
+        assert_eq!(names, named(&[("v", true)]));
+
+        let record = PickledTyconRepr::Record(vec![field("OfTheRecord")]);
+        let mut exception = make_entity("E", record, type_modul_typ());
+        exception.exn_repr = PickledExnRepr::Fresh(vec![field("OfTheException")]);
+        let names = names_in("E", &library(vec![exception], Vec::new())).expect("rows");
+        let both = [("OfTheException", true), ("OfTheRecord", true)];
+        assert_eq!(names, named(&both));
+    }
+
+    /// Nothing in a hidden representation is public, whatever is written beside it.
+    #[test]
+    fn a_field_or_a_case_of_a_hidden_representation_is_not_called_public() {
+        let case = PickledUnionCase {
+            fields: Vec::new(),
+            return_ty: field("A").ty,
+            ident: field("Case").ident,
+            attribs: Vec::new(),
+            xmldoc: None,
+            xmldoc_sig: String::new(),
+            access: PickledAccess::new(),
+        };
+        for repr in [
+            PickledTyconRepr::Record(vec![field("Case")]),
+            PickledTyconRepr::Union(vec![case]),
+        ] {
+            let mut entity = make_entity("A", repr, type_modul_typ());
+            let shown = names_in("A", &library(vec![entity.clone()], Vec::new()));
+            assert_eq!(shown, Ok(named(&[("Case", true)])));
+            entity.repr_access = hidden();
+            let names = names_in("A", &library(vec![entity], Vec::new()));
+            assert_eq!(names, Ok(named(&[("Case", false)])));
+        }
+    }
+
+    /// A module can extend a type of another assembly, and declare a type of its own. What
+    /// F# calls the first is for the other assembly to say. If that is the second's name, F#
+    /// can take an extension member for the second type's own, where that has one of the
+    /// member's name.
+    #[test]
+    fn a_member_of_another_assemblys_type_may_be_any_types_beside_it() {
+        let mut extension = member_of(2, "Bar");
+        extension.flags = VAL_FLAGS_IS_EXTENSION_MEMBER;
+        extension.access = hidden();
+        let info = extension.member_info.as_mut().expect("a member");
+        info.apparent_parent = PickledTcRef::NonLocal(2);
+        for (own, all_public) in [("Bar", false), ("Baz", true)] {
+            let mut a = make_entity("A", PickledTyconRepr::NoRepr, type_modul_typ());
+            let listed = PickledVRef::NonLocal(PickledNonLocalValRef {
+                enclosing_entity: PickledTcRef::NonLocal(0),
+                member_parent_mangled_name: Some("A".to_string()),
+                member_is_override: false,
+                logical_name: own.to_string(),
+                total_arg_count: 1,
+                partial_type: None,
+            });
+            a.tcaug.adhoc = vec![(own.to_string(), listed)];
+            let ccu = library(vec![a], vec![extension.clone(), member_of(2, own)]);
+            assert_eq!(names_in("A", &ccu), Ok(named(&[(own, all_public)])));
+        }
+    }
+
+    /// F# finds an entity by its logical name and by its compiled one. If those of two
+    /// entities in one place meet, or if a member's type is written by its compiled name, the
+    /// existence rows can't tell what F# finds. No compiler writes that.
+    #[test]
+    fn the_existence_rows_decline_a_name_that_two_entities_have() {
+        let entity = |logical: &str, compiled: Option<&str>| {
+            let mut entity = make_entity(logical, PickledTyconRepr::NoRepr, type_modul_typ());
+            entity.compiled_name = compiled.map(str::to_string);
+            entity
+        };
+        let both = |first, second| names_in("A", &library(vec![first, second], Vec::new()));
+        assert_eq!(
+            both(entity("A", Some("C")), entity("B", None)),
+            Ok(Vec::new())
+        );
+        for (first, second) in [
+            (entity("A", None), entity("A", None)),
+            (entity("A", Some("B")), entity("B", None)),
+            (entity("A", None), entity("B", Some("A"))),
+            (entity("A", Some("C")), entity("B", Some("C"))),
+        ] {
+            let error = both(first, second).unwrap_err();
+            assert!(error.contains("two declarations in one place"), "{error}");
+        }
+        // The type `M`, which nothing declares.
+        let mut member = member_of(2, "Bar");
+        let info = member.member_info.as_mut().expect("a member");
+        info.apparent_parent = PickledTcRef::NonLocal(1);
+        let error = names_in("A", &library(vec![entity("A", None)], vec![member])).unwrap_err();
+        assert!(error.contains("no type that is declared here"), "{error}");
+    }
+
+    /// F# finds these modules, and this value, by names or in places that the rows don't
+    /// have. No compiler writes any of them.
+    #[test]
+    fn the_existence_rows_decline_a_module_or_a_value_that_f_sharp_finds_elsewhere() {
+        let mut module = make_entity(
+            "Mod",
+            PickledTyconRepr::NoRepr,
+            module_modul_typ(Vec::new()),
+        );
+        module.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+        assert_eq!(
+            names_in("Mod", &library(vec![module.clone()], Vec::new())),
+            Ok(Vec::new())
+        );
+        let mut renamed = module.clone();
+        renamed.compiled_name = Some("Other".to_string());
+        let mut marked = module;
+        marked.module_type = module_suffix_modul_typ(Vec::new());
+        for module in [renamed, marked] {
+            let error = names_in("Mod", &library(vec![module], Vec::new())).unwrap_err();
+            assert!(error.contains("doesn't show"), "{error}");
+        }
+        let value = ext_test_val(None, 0, None);
+        let a = make_entity("A", PickledTyconRepr::NoRepr, type_modul_typ());
+        let error = names_in("A", &library(vec![a], vec![value])).unwrap_err();
+        assert!(error.contains("directly in a namespace"), "{error}");
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {
