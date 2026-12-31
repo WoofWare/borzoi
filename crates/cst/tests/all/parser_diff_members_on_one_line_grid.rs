@@ -1,0 +1,419 @@
+//! Differential test (`parser::parse` vs FCS): members that share a line, over
+//! every pair of member kinds, what stands between the two, the body that
+//! holds them, and what comes after it.
+//!
+//! The compiler's lex filter pops the body of a member when the next `member`
+//! (or `static`, `override`, `abstract`, `val`, …) arrives on its line, and
+//! hands that keyword on without opening a context for it. So the second
+//! member's `=` opens no block, and the block end after it belongs to whatever
+//! holds the members. A parser that takes it for the member's own reads the
+//! rest of the file into the type.
+//!
+//! Each cell is graded by [`assert_parse_verdicts_match`]: the verdicts, and
+//! the trees where both accept. Nothing here hard-codes which cells FCS
+//! accepts. The cells [`known`] names diverge for reasons outside this grid's
+//! subject, and must still diverge, so the predicate cannot outlive them.
+
+use crate::common::recovery::assert_recovered_trees_agree;
+use crate::common::{assert_parse_verdicts_match, assert_sig_parse_verdicts_match, par_map};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+
+/// A member, whole on its line, and whether an object expression or an
+/// interface implementation can hold one too. We accept every kind there, where
+/// FCS takes only those marked, so the grid keeps the others out of it.
+type Member = (&'static str, bool);
+
+/// Members by kind, then `member`s by the token that ends their bodies.
+const MEMBERS: &[Member] = &[
+    ("member _.M = 1", true),
+    ("member _.M(s)1 = ()", true),
+    ("member _.M(x: int) : int = x", true),
+    ("member _.P with get () = 1", true),
+    ("member _.P with get () = 1 and set (_: int) = ()", true),
+    ("member val V = 1", true),
+    ("member val V = 1 with get, set", true),
+    ("static member S = 1", true),
+    ("override _.ToString() = \"\"", true),
+    ("[<A>] member _.M = 1", true),
+    ("static member val W = 1", false),
+    ("new() = T(1)", false),
+    ("new x = T(1)", false),
+    ("abstract A : int", false),
+    ("abstract A : int with get, set", false),
+    ("val f : int", false),
+    ("static val mutable private g : int", false),
+    ("let x = 1", false),
+    ("let x = 1 in", false),
+    ("let rec f x = 1 and g x = 2", false),
+    ("static let x = 1", false),
+    ("do ()", false),
+    ("static do ()", false),
+    ("inherit B()", false),
+    ("interface I", false),
+    ("interface I with member _.Q = 1", false),
+    ("member _.M() = [1]", true),
+    ("member _.M() = begin 1 end", true),
+    ("member _.M() = fun x -> x", true),
+    ("member _.M() = if true then 1 else 2", true),
+    ("member _.M() = match 1 with _ -> 1", true),
+    ("member _.M() = let y = 1 in y", true),
+];
+
+const BETWEEN: &[&str] = &[" ", "; "];
+
+/// What holds the members.
+struct Body {
+    before: &'static str,
+    after: &'static str,
+    /// Whether it is an object expression or an interface implementation.
+    implementation: bool,
+    /// Whether a member four columns in, on the line below, is the type's.
+    takes_member_below: bool,
+}
+
+const fn body(before: &'static str, after: &'static str) -> Body {
+    Body {
+        before,
+        after,
+        implementation: false,
+        takes_member_below: false,
+    }
+}
+
+const BODIES: &[Body] = &[
+    Body {
+        takes_member_below: true,
+        ..body("type T() =\n    ", "\n")
+    },
+    body("type T() = ", "\n"),
+    body(WITH_ON_THE_LINE, "\n"),
+    body("type T() = class ", CLASS_END),
+    body("module N =\n    type T() =\n        ", "\n"),
+    Body {
+        implementation: true,
+        takes_member_below: true,
+        ..body("type T() =\n    interface J with\n        ", "\n")
+    },
+    Body {
+        implementation: true,
+        ..body("let o = { new J with ", " }\n")
+    },
+];
+
+const WITH_ON_THE_LINE: &str = "type T with ";
+const CLASS_END: &str = " end\n";
+
+const MEMBER_BELOW: &str = "    member _.Z = 3\n";
+
+/// What comes after the body: nothing, a declaration, which must not be read
+/// into it, or another member of the same type.
+const FOLLOWERS: &[&str] = &["", "let z = 3\n", "type U = int\n", MEMBER_BELOW];
+
+/// Members on one line and what is round them.
+struct Cell {
+    body: &'static Body,
+    first: &'static str,
+    between: &'static str,
+    second: &'static str,
+    /// What stands before a third member, and it. It has a block of its own again.
+    third: Option<(&'static str, &'static str)>,
+    follower: &'static str,
+}
+
+impl Cell {
+    fn source(&self) -> String {
+        let third = self
+            .third
+            .map_or_else(String::new, |(between, third)| format!("{between}{third}"));
+        [
+            self.body.before,
+            self.first,
+            self.between,
+            self.second,
+            &third,
+            self.body.after,
+            self.follower,
+        ]
+        .concat()
+    }
+}
+
+fn cells() -> Vec<Cell> {
+    let mut out = Vec::new();
+    for body in BODIES {
+        let members = MEMBERS
+            .iter()
+            .filter(|(_, anywhere)| *anywhere || !body.implementation)
+            .map(|&(text, _)| text);
+        for first in members.clone() {
+            for second in members.clone() {
+                let cell = |between, third, follower| Cell {
+                    body,
+                    first,
+                    between,
+                    second,
+                    third,
+                    follower,
+                };
+                for &between in BETWEEN {
+                    for &follower in FOLLOWERS {
+                        if follower != MEMBER_BELOW || body.takes_member_below {
+                            out.push(cell(between, None, follower));
+                        }
+                    }
+                }
+                let plain = MEMBERS[0].0;
+                if first == plain || second == plain {
+                    // The second has no block to end its body, so a `;` ends
+                    // that and another may follow, but not a third.
+                    for between in ["; ", "; ; ", "; ; ; "] {
+                        out.push(cell("; ", Some((between, "member _.R = 3")), "let z = 3\n"));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The cause of a cell's divergence, if this grid does not grade it.
+fn known(cell: &Cell) -> Option<&'static str> {
+    if cell.third.is_some() || cell.body.implementation {
+        return None;
+    }
+    let ends_its_line = cell.body.after != CLASS_END;
+    match (cell.first, cell.second) {
+        // To the compiler's lex filter the second `let` is not a light one, and
+        // whatever is offside of it gets an FS0058. Ours closes it instead.
+        ("inherit B()" | "interface I", "let x = 1")
+            if ends_its_line && !cell.follower.is_empty() =>
+        {
+            Some("#2118")
+        }
+        ("new x = T(1)", "let x = 1")
+            if cell.between == " " && ends_its_line && !cell.follower.is_empty() =>
+        {
+            Some("#2118")
+        }
+        ("let x = 1 in", "let x = 1")
+            if cell.between == "; " && ends_its_line && !cell.follower.is_empty() =>
+        {
+            Some("#2118")
+        }
+        // Nor is this one, which is valid where nothing is offside of it. We
+        // reject it: taking it would accept the rest as well, until the filter
+        // reports them.
+        ("[<A>] member _.M = 1", "static let x = 1")
+            if cell.body.before != WITH_ON_THE_LINE
+                && (!ends_its_line || cell.follower.is_empty()) =>
+        {
+            Some("#2118")
+        }
+        // The second member is still in the implementation, which can't hold one of
+        // these. We accept every kind there (see [`Member`]).
+        (
+            "interface I with member _.Q = 1",
+            "abstract A : int"
+            | "val f : int"
+            | "static val mutable private g : int"
+            | "static let x = 1"
+            | "static do ()",
+        ) if ends_its_line => Some("any member in an implementation"),
+        _ => None,
+    }
+}
+
+/// Members of a type in a signature file.
+const SIGNATURES: &[&str] = &[
+    "member A: int",
+    "member A: int = 1",
+    "[<A>] member A: int = 1",
+    "static member S: int = 1",
+    "override O: int = 1",
+    "abstract B: int",
+    "abstract B: int with get, set",
+    "member P: int with get, set",
+    "new: unit -> T",
+    "val f: int",
+    "inherit C",
+    "interface I",
+];
+
+/// What holds them, and whether a member four columns in, on the line below, is
+/// the type's.
+const SIGNATURE_BODIES: &[(&str, bool)] = &[
+    ("type T =\n    ", true),
+    ("type T = ", false),
+    ("type T with ", false),
+    ("module N =\n    type T =\n        ", false),
+    ("exception E with\n    ", true),
+];
+
+const SIGNATURE_FOLLOWERS: &[&str] = &["", "val z: int\n", "type U = int\n", "    member Z: int\n"];
+
+fn signature_cells() -> Vec<String> {
+    let mut out = Vec::new();
+    for &(before, takes_member_below) in SIGNATURE_BODIES {
+        for first in SIGNATURES {
+            for second in SIGNATURES {
+                for between in BETWEEN {
+                    // FCS takes no `;` after a literal value in a signature, on a
+                    // `val` either. We do, which is not this grid's subject.
+                    if between.starts_with(';') && first.ends_with("= 1") {
+                        continue;
+                    }
+                    for follower in SIGNATURE_FOLLOWERS {
+                        if !follower.starts_with(' ') || takes_member_below {
+                            out.push(format!("{before}{first}{between}{second}\n{follower}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Grade every source with `grade`, and hold it to agree with FCS wherever `known`
+/// names no cause.
+fn check(
+    sources: &[(String, Option<&'static str>)],
+    grade: impl Fn(&str) -> bool + Sync + std::panic::RefUnwindSafe,
+) {
+    let results: Vec<Result<bool, String>> = par_map(sources.len(), |i| {
+        catch_unwind_silent(|| grade(&sources[i].0)).map_err(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            message.lines().next().unwrap_or_default().to_owned()
+        })
+    });
+    let mut accepted = 0;
+    let mut failures = Vec::new();
+    let mut now_agreeing = Vec::new();
+    for ((source, known), result) in sources.iter().zip(&results) {
+        match (result, known) {
+            (Ok(accepts), None) => accepted += usize::from(*accepts),
+            (Ok(_), Some(cause)) => now_agreeing.push(format!("{cause}: {source:?}")),
+            (Err(message), None) => failures.push(message.clone()),
+            (Err(_), Some(_)) => {}
+        }
+    }
+    let total = sources.len();
+    assert!(
+        failures.is_empty(),
+        "{} of {total} cells diverge from FCS:\n{}",
+        failures.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        now_agreeing.is_empty(),
+        "these cells are recorded as known divergences but now agree with FCS; \
+         narrow `known`:\n{}",
+        now_agreeing.join("\n"),
+    );
+    // All-accept or all-reject would pass every cell while testing nothing.
+    assert!(
+        accepted > 0 && accepted < total,
+        "{accepted} of {total} cells accepted: the grid has degenerated",
+    );
+}
+
+#[test]
+fn members_that_share_a_line() {
+    let sources: Vec<_> = cells().iter().map(|c| (c.source(), known(c))).collect();
+    check(&sources, assert_parse_verdicts_match);
+}
+
+#[test]
+fn signatures_that_share_a_line() {
+    let sources: Vec<_> = signature_cells().into_iter().map(|s| (s, None)).collect();
+    check(&sources, assert_sig_parse_verdicts_match);
+}
+
+/// A member on the line below another, further right than it. The lex filter gives
+/// a `member` no block there either, as nothing separates the two.
+///
+/// This holds what FCS accepts. FCS also rejects some of these that we accept: a
+/// `let`, `do ()` or `interface I with …` needs an end before the next member, and
+/// we don't ask for it.
+#[test]
+fn a_member_further_right_than_the_one_before() {
+    let mut sources = Vec::new();
+    for (first, _) in MEMBERS {
+        for (second, _) in MEMBERS {
+            for indent in ["     ", "        "] {
+                for follower in ["let z = 3\n", MEMBER_BELOW] {
+                    sources.push(format!(
+                        "type T() =\n    {first}\n{indent}{second}\n{follower}"
+                    ));
+                }
+            }
+        }
+    }
+    let results = par_map(sources.len(), |i| {
+        catch_unwind_silent(|| assert_parse_verdicts_match(&sources[i]))
+            .map_err(|_| take_silenced_panic().map_or_else(String::new, |p| p.message))
+    });
+    let accepted = results.iter().filter(|r| matches!(r, Ok(true))).count();
+    let failures: Vec<_> = results
+        .into_iter()
+        .filter_map(Result::err)
+        .filter(|message| !message.contains("we accept, FCS rejects"))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(accepted > 1_000, "only {accepted} cells accepted");
+}
+
+/// Members whose bodies end below the line they share, at each column round theirs.
+#[test]
+fn a_shared_lines_last_body_may_end_below_it() {
+    let mut sources = Vec::new();
+    for (open, close) in [
+        ("[", "]"),
+        ("(", ")"),
+        ("async {", "}"),
+        ("f (fun () ->", ")"),
+        ("begin", "end"),
+    ] {
+        for first in [
+            "member _.A = 1; member _.M",
+            "member _.A = 1 member _.M",
+            "new x",
+        ] {
+            for end in ["", ";", " ;", ";;", "; ;", "; ; ;", "; member _.B = 2"] {
+                for column in 0..5 {
+                    for next in ["  member _.P = 1\n", ""] {
+                        let close = format!("{:column$}{close}{end}", "");
+                        sources.push((
+                            format!(
+                                "type T() =\n  {first} = {open}\n    1\n{close}\n{next}let z = 1\n"
+                            ),
+                            None,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    check(&sources, assert_parse_verdicts_match);
+}
+
+/// A member with no `=` opens no block either, so the block end after it is the
+/// type's, and what follows the type is still a declaration of its own.
+#[test]
+fn a_half_typed_member_leaves_the_types_end() {
+    for head in [
+        "member this.M x",
+        "member this.M (x)",
+        "member this.M",
+        "member this.",
+        "static member M x",
+        "override _.M x",
+        "member val V",
+    ] {
+        for body in ["type T() =\n    ", "type T with\n    ", "type T with "] {
+            for after in ["let after = 2\n", "type U = int\n", "open System\n"] {
+                assert_recovered_trees_agree(&format!("{body}{head}\n{after}let z = 3\n"), 2);
+            }
+        }
+    }
+}

@@ -1088,7 +1088,7 @@ impl<'src> Parser<'src> {
             if self.peek_is_member_sig_start() {
                 // A type-definition member-sig body admits a `= <literal>` value
                 // (phase 10.12 member-literal): `allow_literal = true`.
-                let had_literal_rhs = self.parse_member_sig_at(member_cp, true);
+                let has_rhs_block = self.parse_member_sig_at(member_cp, true);
                 // A `= <literal>` member value (phase 10.12 member-literal) leaves
                 // its offside RHS-block close `OBLOCKEND` then the item's
                 // `ODECLEND` (mirrors the impl loop's `has_rhs_block` terminator);
@@ -1097,7 +1097,7 @@ impl<'src> Parser<'src> {
                 // (A trailing `;` is absorbed by the RHS seq-block, as at module
                 // level; a newline-separated sibling's `OBLOCKSEP` is handled by
                 // the separator arm below on the next iteration.)
-                if had_literal_rhs {
+                if has_rhs_block {
                     if matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
@@ -1395,9 +1395,10 @@ impl<'src> Parser<'src> {
     /// LexFilter-swallowed so the *next* filtered token after the type is the
     /// enclosing binding's `=` — which must not be mistaken for a member literal.
     ///
-    /// Returns `true` iff a `= <literal>` value was consumed — its offside RHS
-    /// block leaves a close `OBLOCKEND` the caller's member-block loop must drain
-    /// (mirrors the impl-side `has_rhs_block`).
+    /// Returns `true` iff a `= <literal>` value opened an offside block, whose
+    /// close `OBLOCKEND` the caller's member-block loop must drain (mirrors the
+    /// impl-side `has_rhs_block`). A member that follows another on its line opens
+    /// none (see [`Self::parse_member_defn_at`]).
     pub(super) fn parse_member_sig_at(
         &mut self,
         cp: Option<Checkpoint>,
@@ -1632,14 +1633,13 @@ impl<'src> Parser<'src> {
         // exposes the enclosing binding's `=`) never claims it. (The `with
         // get/set` clause below is a distinct, mutually exclusive form, handled
         // after the close.)
-        let had_literal_rhs = if allow_literal
+        let opened_block = if allow_literal
             && !is_new_ctor
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Raw(Token::Equals)), _))
             ) {
-            self.parse_let_equals_rhs(false);
-            true
+            self.parse_let_equals_rhs(false)
         } else {
             false
         };
@@ -1670,7 +1670,7 @@ impl<'src> Parser<'src> {
             self.parse_member_sig_get_set_clause(is_abstract);
         }
         self.builder.finish_node(); // MEMBER_SIG
-        had_literal_rhs
+        opened_block
     }
 
     /// Parse a signature `inherit` member sig (`SynMemberSig.Inherit`) into the
