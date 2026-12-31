@@ -83,11 +83,11 @@ fn pickle_ours(index: &ExistenceIndex, fsharp: bool) -> Result<Option<Vec<String
             Err("F# marker present but index reports NotFSharp".into())
         }
         PickleLayer::NotFSharp => Ok(None),
-        PickleLayer::Read(_) if !fsharp => {
+        PickleLayer::Read { .. } if !fsharp => {
             Err("index reports a pickle without an F# marker".into())
         }
         PickleLayer::Unreadable(reason) => Err(reason.clone()),
-        PickleLayer::Read(rows) => Ok(Some(
+        PickleLayer::Read { rows, .. } => Ok(Some(
             rows.iter()
                 .filter(|r| r.kind != PickledEntityKind::Namespace)
                 .map(|r| {
@@ -520,7 +520,10 @@ fn an_extension_namespace_is_compared_segment_by_segment() {
     let strings = |s: &[&str]| -> Vec<String> { s.iter().map(|s| (*s).to_owned()).collect() };
     let index = |namespace: &[&str]| ExistenceIndex {
         il: Vec::new(),
-        pickle: PickleLayer::Read(Vec::new()),
+        pickle: PickleLayer::Read {
+            rows: Vec::new(),
+            strings: Default::default(),
+        },
         extensions: vec![borzoi_assembly::existence::ExtensionRow {
             layer: IndexLayer::Pickle,
             namespace: strings(namespace),

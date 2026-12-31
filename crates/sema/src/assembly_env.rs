@@ -4988,6 +4988,27 @@ impl AssemblyEnv {
         &self.existence
     }
 
+    /// Whether `self` and `other` hold the same existence set: what every
+    /// referenced assembly declares at every accessibility, the names its
+    /// signature data mentions, and which assemblies we couldn't read. For a
+    /// test that two builds of one env, such as a cold one and one served
+    /// from the LSP's on-disk cache, agree on more than their entities.
+    #[cfg(feature = "test-support")]
+    pub fn same_existence_set(&self, other: &AssemblyEnv) -> bool {
+        self.existence == other.existence
+    }
+
+    /// Whether an assembly we read declares a module that may take `path`
+    /// in an expression: for some segment but the last, it declares a module
+    /// of that name and its string table holds the next segment. The
+    /// existence set's own test, with a memo of its own. Only an assembly
+    /// whose strings we read can say yes.
+    #[cfg(feature = "test-support")]
+    pub fn a_read_module_may_take_the_path(&self, path: &[&str]) -> bool {
+        self.existence
+            .a_module_may_take_the_path(path, &mut Default::default())
+    }
+
     /// Whether a referenced assembly carries, in `namespace`, an attribute
     /// whose owner its reader cannot name.
     fn namespace_has_unreadable_attribute(&self, namespace: &[String]) -> bool {
@@ -8084,6 +8105,99 @@ pub(crate) mod from_views_tests {
 
         fn fsharp_resources(&self) -> Result<Vec<FSharpResource>, ImportError> {
             Ok(vec![])
+        }
+    }
+
+    /// We find a module whose name already ends in `Module` by the name that
+    /// source writes (#1996). F# records `[<ModuleSuffix>] module DemoModule`
+    /// as `DemoModuleModule`, so we keep each name with and without one
+    /// suffix, and look up the written segment as it is.
+    #[test]
+    fn a_module_named_with_its_suffix_is_found_as_written() {
+        let mut module = module_entity("A", &["Ns"], "DemoModuleModule");
+        module.nested_types = vec![module_entity("A", &[], "Leaf")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        let take = |path: &[&str]| {
+            env.existence()
+                .a_module_may_take_the_path(path, &mut Default::default())
+        };
+        assert!(take(&["DemoModule", "Leaf"]));
+        assert!(take(&["DemoModuleModule", "Leaf"]));
+        assert!(!take(&["Demo", "Leaf"]));
+    }
+
+    /// We search an assembly's string table at most once per pair of names
+    /// in a file, however often the file writes the pair, and not at all for
+    /// a name whose pieces the table lacks (#1996). 600 uses of a file's own
+    /// `T.LeafNode`, beside an assembly with a module `T` that mentions
+    /// `LeafNodes`, search once, and we give no answer for any of them. 500
+    /// different names `T.UCaseN` that the assembly doesn't mention search
+    /// not at all, and each names the file's case of its name.
+    #[test]
+    fn the_module_question_searches_once_per_pair_of_names() {
+        use borzoi_cst::syntax::AstNode as _;
+        let mut module = module_entity("A", &["Ns"], "T");
+        module.nested_types = vec![module_entity("A", &[], "LeafNodes")];
+        let env = AssemblyEnv::from_entities(vec![module]);
+        let resolve = |src: &str| {
+            let parsed = borzoi_cst::parser::parse(src);
+            let recovery = crate::recovery::SyntaxRecovery::of(&parsed);
+            let file = borzoi_cst::syntax::ImplFile::cast(parsed.root).expect("an impl file");
+            crate::resolve_file(&file, &Default::default(), &env, &recovery)
+        };
+        let mut src = String::from("module Probe\n\ntype T =\n    | LeafNode\n    | Other\n\n");
+        for i in 0..600 {
+            src.push_str(&format!("let x{i} = T.LeafNode\n"));
+        }
+        let before = env.existence().scans();
+        let resolved = resolve(&src);
+        assert_eq!(
+            env.existence().scans() - before,
+            1,
+            "one search for the one pair"
+        );
+        let committed = resolved
+            .resolutions()
+            .iter()
+            .filter(|(range, res)| {
+                usize::from(range.len()) == "T.LeafNode".len()
+                    && !matches!(res, crate::resolve::Resolution::Deferred(_))
+            })
+            .count();
+        assert_eq!(committed, 0, "every `T.LeafNode` declines");
+
+        let mut src = String::from("module Probe\n\ntype T =\n");
+        for i in 0..500 {
+            src.push_str(&format!("    | UCase{i}\n"));
+        }
+        src.push('\n');
+        for i in 0..500 {
+            src.push_str(&format!("let y{i} = T.UCase{i}\n"));
+        }
+        let before = env.existence().scans();
+        let resolved = resolve(&src);
+        assert_eq!(
+            env.existence().scans() - before,
+            0,
+            "no search for names the table lacks"
+        );
+        // Each use, found by its place, names the case of its own name.
+        for i in 0..500 {
+            let case = format!("| UCase{i}\n");
+            let declared = src.find(&case).expect("the case") + 2;
+            let declared = declared..declared + case.len() - 3;
+            let written = format!("= T.UCase{i}\n");
+            let start = src.find(&written).expect("the use") + 2;
+            let end = start + written.len() - 3;
+            let named = resolved
+                .resolutions()
+                .iter()
+                .find(|(range, _)| {
+                    (usize::from(range.start()), usize::from(range.end())) == (start, end)
+                })
+                .and_then(|(_, res)| resolved.resolved_def(*res))
+                .map(|def| usize::from(def.range.start())..usize::from(def.range.end()));
+            assert_eq!(named, Some(declared), "`T.UCase{i}` names its own case");
         }
     }
 

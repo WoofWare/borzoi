@@ -388,7 +388,10 @@ mod tests {
                 Assemblies::Unread => ExistenceInput::Unread,
                 Assemblies::Index(rows) => ExistenceInput::Read(ExistenceIndex {
                     il: Self::type_defs(rows),
-                    pickle: PickleLayer::Read(Self::pickled_entities(rows)),
+                    pickle: PickleLayer::Read {
+                        rows: Self::pickled_entities(rows),
+                        strings: Default::default(),
+                    },
                     extensions: rows.iter().map(Row::extension_row).collect(),
                 }),
                 Assemblies::SignatureUnread(rows) => {
