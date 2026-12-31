@@ -233,6 +233,7 @@ crates/lsp/tests/all/env_read_set_soundness.rs	pending	3
 crates/lsp/tests/all/evaluation_cutoff.rs	pending	3
 crates/lsp/tests/all/fcs_dump_request_lines.rs	not-applicable	handwritten regression lines for the fixes the fcs_dump_wire census found; the generated wire values are crates/corpus-diff/tests/project_resolution/fcs_dump_boundary.rs's
 crates/lsp/tests/all/fcs_dump_special_files.rs	not-applicable	handwritten regression cases for the fixes the fcs_dump_project census found; the generated file states are crates/corpus-diff/tests/project_resolution/fcs_dump_boundary.rs's
+crates/lsp/tests/all/fsc_arguments_diff.rs	not-applicable	a closed grid of one compiler argument (every combination of 10 prefixes, 10 option names, + and -, and 10 values with slashes, colons and paths), read by us and by the compiler service's own option parser; the grid is the parser's own alphabet, and how a project's text is split into arguments is fsc_defines_grid's
 crates/lsp/tests/all/fsharp_name_lexes_back.rs	pending	3
 crates/lsp/tests/all/handlers_document_symbol.rs	draws	document_symbol_source=source
 crates/lsp/tests/all/handlers_references_corpus_diff.rs	pending	3

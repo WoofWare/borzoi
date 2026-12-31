@@ -56,6 +56,7 @@ pub mod document;
 mod dotnet_io;
 mod evaluator;
 pub mod fsc;
+pub mod fsc_arguments;
 mod glob;
 pub mod glob_resolver;
 mod imports;
