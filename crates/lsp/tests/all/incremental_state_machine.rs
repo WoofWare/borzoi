@@ -200,7 +200,7 @@ const FILES: [FileId; 12] = [
     FileId::LibDll,
 ];
 
-/// Where the stub framework pack keeps its one assembly, under the session's
+/// Where the stub framework pack keeps the assembly that a session changes, under the session's
 /// `$DOTNET_ROOT` (`<root>/dotnet`).
 const DLL_REL: &str =
     "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/System.Runtime.dll";
@@ -2951,6 +2951,8 @@ fn write_initial_disk(root: &Path, disk: &[(FileId, Content)]) {
     // The install's hostfxr, which SDK discovery's host cross-check (#1455)
     // will ask about the SDK an SDK project picks there.
     crate::common::hostfxr::host(&root.join("dotnet"));
+    // No command touches it. Without it, no env would be complete.
+    crate::common::write_empty_fsharp_core(root.join(DLL_REL).parent().unwrap());
     for (file, content) in disk {
         let path = root.join(file.rel());
         fs::create_dir_all(path.parent().unwrap()).unwrap();

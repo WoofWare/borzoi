@@ -104,6 +104,34 @@ pub struct NormalisedGenericParameter {
     pub constraints: BTreeSet<String>,
 }
 
+/// Give the assembly in `dll` the shorter name `to` in place of `from`, for a
+/// test that needs an assembly of some name and nothing of its contents. Its
+/// file must hold the name once, but for the module's.
+///
+/// # Panics
+///
+/// Panics if `to` is longer, or if the name isn't there exactly once.
+pub fn rename_assembly(dll: &mut [u8], from: &str, to: &str) {
+    assert!(
+        to.len() <= from.len(),
+        "{to:?} fits in the place of {from:?}"
+    );
+    // The metadata's strings each end with a zero. Another string can be the
+    // end of this one, so only the start is written.
+    let old = [b"\0", from.as_bytes(), b"\0"].concat();
+    let places: Vec<usize> = dll
+        .windows(old.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == old)
+        .map(|(at, _)| at + 1)
+        .collect();
+    let [at] = places[..] else {
+        panic!("the assembly's name {from:?} is there once: {places:?}");
+    };
+    dll[at..at + to.len()].copy_from_slice(to.as_bytes());
+    dll[at + to.len()] = 0;
+}
+
 // ============================================================================
 // The reader's own model
 // ============================================================================

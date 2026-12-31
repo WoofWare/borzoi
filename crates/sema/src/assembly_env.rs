@@ -5005,6 +5005,15 @@ impl AssemblyEnv {
         self.assembly_identities_incomplete
     }
 
+    /// Is one of the referenced assemblies called `name` in its own manifest?
+    /// An assembly whose name we couldn't read counts as not called so.
+    pub fn has_assembly_named(&self, name: &str) -> bool {
+        self.assembly_identities
+            .iter()
+            .flatten()
+            .any(|identity| identity.name == name)
+    }
+
     /// Record that a DLL was skipped entirely. Call this before resolving names
     /// whenever the host couldn't load a reference. Assembly identities may now
     /// conflict, and the resolver withholds assembly references even if a

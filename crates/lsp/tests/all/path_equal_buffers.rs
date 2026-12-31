@@ -80,6 +80,7 @@ impl World {
         let pack = dotnet_root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0");
         std::fs::create_dir_all(&pack).unwrap();
         std::fs::copy(ensure_system_runtime_dll(), pack.join("System.Runtime.dll")).unwrap();
+        crate::common::write_empty_fsharp_core(&pack);
         let packages = root.join("pkgs");
         std::fs::create_dir_all(&packages).unwrap();
         std::fs::write(

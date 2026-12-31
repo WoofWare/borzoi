@@ -188,8 +188,13 @@ impl Fixture {
         let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
         std::fs::create_dir_all(root.join("home")).unwrap();
         // A dotnet root with no packs: App names no framework, so its env is
-        // Lib's DLL alone, which is all a cell asks after.
+        // Lib's DLL, which is all a cell asks after, and FSharp.Core's.
         std::fs::create_dir_all(root.join("dotnet")).unwrap();
+        write(
+            &root.join(format!("nuget/fsharp.core/1.0.0/lib/{TFM}/FSharp.Core.dll")),
+            &super::package_swap_tests::fsharp_core(),
+        );
+        write(&root.join("nuget/fsharp.core/1.0.0/.nupkg.metadata"), b"{}");
         let lib = root.join("Lib");
         write(
             &lib.join("Lib.fsproj"),
@@ -221,6 +226,10 @@ impl Fixture {
                     "type": "project",
                     "framework": ".NETCoreApp,Version=v10.0",
                     "compile": { "bin/placeholder/Lib.dll": {} },
+                },
+                "FSharp.Core/1.0.0": {
+                    "type": "package",
+                    "compile": { format!("lib/{TFM}/FSharp.Core.dll"): {} },
                 }
             } },
             "libraries": {
@@ -228,7 +237,8 @@ impl Fixture {
                     "type": "project",
                     "path": "../Lib/Lib.fsproj",
                     "msbuildProject": "../Lib/Lib.fsproj",
-                }
+                },
+                "FSharp.Core/1.0.0": { "type": "package", "path": "fsharp.core/1.0.0" }
             },
             "packageFolders": { root.join("nuget").to_str().unwrap(): {} },
             "project": { "frameworks": { TFM: {} } }
@@ -546,6 +556,8 @@ impl Point {
             BuildPoint::Judged(read) => Point::Judged(read),
             BuildPoint::ResolvedAgain => Point::ResolvedAgain,
             BuildPoint::Resolved => Point::Resolved,
+            // Nothing of Lib's is read between this and the point before it.
+            BuildPoint::BeforeRead(_, path) if path.ends_with("FSharp.Core.dll") => return None,
             BuildPoint::BeforeRead(_, path) => {
                 Point::BeforeRead(path.file_name().unwrap().to_string_lossy().into_owned())
             }
