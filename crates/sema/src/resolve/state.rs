@@ -1086,6 +1086,10 @@ pub struct ActivePatternShape {
 ///   file;
 /// - the [`Output`], which the walk publishes in one piece when it finishes.
 pub(super) struct Resolver<'a> {
+    /// What each dotted head's lent modules may hold, worked out on its first
+    /// use in the file ([`Resolver::auto_open_may_lend_module`]).
+    pub(super) lent_answers:
+        std::cell::RefCell<crate::hash::HashMap<String, Option<super::contributors::Lent>>>,
     /// Whether the walk descends into expressions. [`Walk::Surface`] skips
     /// them all, so it publishes the file's surface and nothing a body
     /// decides.
