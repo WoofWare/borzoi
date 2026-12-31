@@ -769,6 +769,78 @@ fn another_run_at_any_moment_is_no_error() {
     assert!(most > 20, "{most}");
 }
 
+/// Another program can make any directory on the way at any moment, and it can be anything: under
+/// another spelling, with any permissions, or not a directory at all. If the run succeeds all the
+/// same, then a check passes.
+#[test]
+fn a_directory_that_another_program_makes_is_checked() {
+    #[derive(Debug, Clone, Copy)]
+    enum Made {
+        Directory(u32),
+        InCapitals,
+        File,
+        Link,
+        DanglingLink,
+    }
+    let made = (0..8).map(Made::Directory);
+    let made = made.chain([Made::InCapitals, Made::File, Made::Link, Made::DanglingLink]);
+    let places = DIRECTORIES.into_iter().flat_map(|directory| {
+        let places = on_the_way(directory).into_iter();
+        places.map(move |place| (directory, place))
+    });
+    // How many runs succeeded and failed after something was made.
+    let (mut succeeded, mut refused) = (0, 0);
+    for ((directory, place), made) in places.flat_map(|p| made.clone().map(move |m| (p, m))) {
+        for at in 0.. {
+            let on_disk = OnDisk::new(&one_output_in(directory));
+            on_disk.put("elsewhere/.keep", b"");
+            let path = on_disk.path(place);
+            let times = Cell::new(0);
+            let is_made = Cell::new(false);
+            let other = || {
+                if times.replace(times.get() + 1) != at || path.symlink_metadata().is_ok() {
+                    return;
+                }
+                let parent = path.parent().unwrap();
+                fs::create_dir_all(parent).unwrap();
+                match made {
+                    Made::Directory(bits) => {
+                        fs::create_dir(&path).unwrap();
+                        on_disk.allow(place, bits << 6);
+                    }
+                    Made::InCapitals => {
+                        let name = path.file_name().unwrap().to_ascii_uppercase();
+                        fs::create_dir(parent.join(name)).unwrap();
+                    }
+                    Made::File => fs::write(&path, b"").unwrap(),
+                    Made::Link => symlink(on_disk.path("elsewhere"), &path).unwrap(),
+                    Made::DanglingLink => symlink("nowhere", &path).unwrap(),
+                }
+                is_made.set(true);
+            };
+            let manifest = on_disk.manifest.clone();
+            let check = false;
+            let done = execute_among_others(&Run { check, manifest }, &other);
+            let what = format!("{made:?} at {place} of {directory}, {at}: {done:?}");
+            if done.errors.is_empty() {
+                assert_eq!(on_disk.run(true), Done::default(), "{what}");
+                assert_eq!(fs::read_dir(on_disk.path("elsewhere")).unwrap().count(), 1);
+                succeeded += usize::from(is_made.get());
+            } else {
+                assert_eq!(done.said, "", "{what}");
+                refused += 1;
+            }
+            if let (Made::Directory(_), true) = (made, is_made.get()) {
+                on_disk.allow(place, 0o755);
+            }
+            if times.get() <= at {
+                break;
+            }
+        }
+    }
+    assert!(succeeded > 20 && refused > 20, "{succeeded} {refused}");
+}
+
 /// Two manifests can share the directories that lead to their outputs. A run of the other one at any
 /// moment is no error, and both are up to date afterwards.
 #[test]

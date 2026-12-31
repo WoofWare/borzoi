@@ -117,9 +117,11 @@ crates keep its name, which no project sees.
 - **Each fact about the disk is learned once**, by `Present::look`, and all that touches the
   disk is in `disk.rs`. What is seen there is still true when it is used if nothing but
   another run is at work, since a run takes nothing away; so it needs no lock and no second
-  look. (That run can be of another manifest, if the two spell the directories that they share in
-  the same way. The document says so, and Doggerel doesn't check it.) For each directory that leads to the outputs, the order of two looks is what makes that so,
+  look. For each directory that leads to the outputs, the order of two looks is what makes that so,
   and is said there.
+- **A directory that was missing is the exception.** Any program can make it, and not in the way
+  that Doggerel would. So `Plan::write` first makes the directories that are missing, and then looks
+  at all of them again, before it writes anything in them. After that none is missing.
 - **Only the last part of `directory` is Doggerel's.** Of any other directory on the way, such as
   `obj`, it uses its list of names and what is at the name of the next one, and nothing else. So
   what other programs do to their own files there makes no difference.

@@ -3,6 +3,7 @@
 //! missing and out-of-date files.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -256,6 +257,11 @@ impl Plan {
                 return (written, Some(Error::Write(directory.clone(), error)));
             }
         }
+        // Another program may have made one of the directories since we first looked. Now that
+        // they all exist, make sure that a later --check will accept them.
+        if let Err(error) = output_names(disk, &self.directories) {
+            return (written, Some(error));
+        }
         let directory = self.directories.last().expect("the root is there");
         for Change {
             name, shown, text, ..
@@ -283,6 +289,46 @@ fn directories(root: &Path, output: &OutputDirectory) -> Vec<PathBuf> {
     directories
 }
 
+/// Returns a function that adds `path` to an error from reading it.
+fn read_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
+    let path = path.to_owned();
+    move |error| Error::Read(path, error)
+}
+
+/// Returns the names of everything in the output directory, or `None` if it doesn't exist.
+///
+/// `directories` is what [`directories`] returns. We check that each one is a real directory, spelt
+/// as in the manifest. Only the last belongs to Doggerel. The others, such as `obj`, can contain
+/// files that other programs are using, so we ignore everything in them except for the next
+/// directory.
+fn output_names(disk: &Disk<'_>, directories: &[PathBuf]) -> Result<Option<Vec<OsString>>, Error> {
+    let directory = directories.last().expect("the root is there");
+    for (parent, child) in directories.iter().zip(&directories[1..]) {
+        // Check whether each directory exists before listing its parent.
+        // If we listed the parent first and a second Doggerel run then
+        // created the directory, we'd find it on disk but miss its name
+        // in the listing and wrongly report a spelling mismatch.
+        let kind = disk.kind(child).map_err(read_error(child))?;
+        // Even if we need to create the directory, check that we can list
+        // its parent. Otherwise a subsequent --check would fail.
+        let names = disk.names(parent).map_err(read_error(parent))?;
+        match kind {
+            // Any directories inside this one are missing too.
+            None => return Ok(None),
+            Some(Kind::Directory) => {}
+            Some(Kind::File | Kind::Other) => return Err(Error::NoDirectory(child.clone())),
+        }
+        if !names.iter().any(|name| Some(&**name) == child.file_name()) {
+            return Err(Error::OtherSpelling {
+                path: child.clone(),
+                is_output: child == directory,
+            });
+        }
+    }
+    let names = disk.names(directory).map_err(read_error(directory))?;
+    Ok(Some(names))
+}
+
 fn read_manifest(disk: &Disk<'_>, path: &Path) -> Result<Manifest, Error> {
     let text = disk
         .read(path)
@@ -302,53 +348,24 @@ struct Present {
 
 impl Present {
     /// Reads the outputs of `manifest`. A missing output directory counts as empty. Entries whose
-    /// names start with a dot are ignored.
-    ///
-    /// `directories` is what [`directories`] returns. Only the last belongs to Doggerel. The others,
-    /// such as `obj`, can contain files that other programs are using, so we ignore everything in
-    /// them except for the next directory.
+    /// names start with a dot are ignored. `directories` is what [`directories`] returns.
     fn look(
         disk: &Disk<'_>,
         directories: &[PathBuf],
         manifest: &Manifest,
     ) -> Result<Present, Error> {
-        let read_error = |path: &Path| {
-            let path = path.to_owned();
-            move |error| Error::Read(path, error)
-        };
         let mut present = Present {
             outputs: BTreeMap::new(),
             in_the_way: Vec::new(),
         };
         let directory = directories.last().expect("the root is there");
-        for (parent, child) in directories.iter().zip(&directories[1..]) {
-            // Check whether each directory exists before listing its parent.
-            // If we listed the parent first and a second Doggerel run then
-            // created the directory, we'd find it on disk but miss its name
-            // in the listing and wrongly report a spelling mismatch.
-            let kind = disk.kind(child).map_err(read_error(child))?;
-            // Even if we need to create the directory, check that we can list
-            // its parent. Otherwise a subsequent --check would fail.
-            let names = disk.names(parent).map_err(read_error(parent))?;
-            match kind {
-                // Any directories inside this one are missing too. Another run may
-                // create them before we do, but `docs/generator-manifest.md`
-                // requires it to use the same spelling, so we don't check again.
-                None => return Ok(present),
-                Some(Kind::Directory) => {}
-                Some(Kind::File | Kind::Other) => return Err(Error::NoDirectory(child.clone())),
-            }
-            if !names.iter().any(|name| Some(&**name) == child.file_name()) {
-                return Err(Error::OtherSpelling {
-                    path: child.clone(),
-                    is_output: child == directory,
-                });
-            }
-        }
+        let Some(names) = output_names(disk, directories)? else {
+            return Ok(present);
+        };
         // Another run may write an output between listing it and reading
         // it. Doggerel replaces files atomically and never removes outputs,
         // so we can read either complete version.
-        for name in disk.names(directory).map_err(read_error(directory))? {
+        for name in names {
             if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
