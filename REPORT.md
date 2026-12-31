@@ -72,19 +72,20 @@ The tests ran on `39acbb9`. I then moved the commit to the newest `main`, with n
 conflicts, and didn't repeat them. CI will.
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
-  features) and strict rustdoc: clean before the last amendment, which changed
-  only the test file below. Being rerun on this commit.
+  features) and strict rustdoc: clean on this commit.
+- The whole-project gate's first step (`resolution`): passes on this commit, and
+  its manifest doesn't move.
 - `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- `renamed_members_diff` and the seven undo checks: as described above. They ran
-  before the helper moved.
+- The seven undo checks ran before the last edits, which moved a test helper and
+  changed a comment, a manifest line and `fsharp_member_diff`.
 - `borzoi-sema`: 374 library tests and 4 doctests pass. Of the others, 1,930
   passed and two failed, both in `fsharp_member_diff`: they expected no answer for
   a property renamed by `[<CompiledName>]`, which this change answers. F# binds
   both uses and agrees on the member and its type. I moved the two pins, and the
   group passes (5).
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the whole-project
-  gate. None has run on this branch. This branch adds a field to struct literals
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other
+  steps. None has run on this branch. This branch adds a field to struct literals
   in `lsp` and `corpus-diff`, and Clippy compiled those.
 
 ## Not checked
