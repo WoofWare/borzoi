@@ -50,9 +50,9 @@
 //!   checker:
 //!     * FS1208, an operator the grammar takes before an operand that is not a
 //!       valid prefix operator (`~-p`), or a `~` name that defines none
-//!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
-//!       rejects such an operator too (`++p`), for a reason of its own, the
-//!       trees are not compared;
+//!       (`(~++)`). Where FCS's only error is FS1208 we report it too, with
+//!       FCS's tree, but where our parser rejects such an operator for a
+//!       reason of its own (`++p`) the trees are not compared (#1639);
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`

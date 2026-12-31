@@ -148,6 +148,7 @@ use crate::syntax::Checkpoint;
 use classify::{
     byte_interp_lit_kind, classify_op_text, ident_text_leads_uppercase, ident_token_text,
     int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text,
+    is_valid_prefix_operator_definition_name, is_valid_prefix_operator_use,
     raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
     raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
     raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,

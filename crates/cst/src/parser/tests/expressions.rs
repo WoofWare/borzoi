@@ -3711,3 +3711,78 @@ fn spaced_amp_names_no_operator() {
         );
     }
 }
+
+/// FS1208: F# reads a `PREFIX_OP` before an operand as a prefix operator, and
+/// reports one that `IsValidPrefixOperatorUse` refuses over its operand
+/// (`~-p`). In parentheses, as an operator name, it reports a `PREFIX_OP`
+/// that `IsValidPrefixOperatorDefinitionName` refuses over the name
+/// (`(~++)`). Each case's errors are FCS's, place for place.
+#[test]
+fn invalid_prefix_operator_reports_fs1208() {
+    const USE: &str = "Invalid prefix operator";
+    const DEFINITION: &str = "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.";
+    for (source, expected) in [
+        ("let x = ~-p\n", vec![(10..11, USE)]),
+        ("let x = .!p\n", vec![(10..11, USE)]),
+        ("let x = ~-p.q\n", vec![(10..13, USE)]),
+        ("let x = .!f(p)\n", vec![(10..14, USE)]),
+        // A chain of two: the inner one over its operand, the outer one over
+        // the inner application.
+        ("let x = ~- ~-p\n", vec![(11..14, USE), (13..14, USE)]),
+        ("let x = f ~- ~- p\n", vec![(13..17, USE), (16..17, USE)]),
+        ("let (~++) x = x\n", vec![(5..8, DEFINITION)]),
+        ("let x = (~++) p\n", vec![(9..12, DEFINITION)]),
+    ] {
+        let parsed = parse(source);
+        assert_lossless(source, &parsed);
+        let mut errors: Vec<_> = parsed
+            .errors
+            .iter()
+            .map(|e| (e.span.clone(), e.message.as_str()))
+            .collect();
+        errors.sort_by_key(|(span, _)| (span.start, span.end));
+        assert_eq!(errors, expected, "{source:?}");
+    }
+    for source in [
+        "let x = !p\n",
+        "let x = ~~p\n",
+        "let x = !+p\n",
+        "let x = -1\n",
+        "let (~-) x = x\n",
+        "let (!+) x = x\n",
+        "let x = (~-) p\n",
+    ] {
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+    }
+}
+
+/// An operand with an error of its own. Where the error is recovered inside
+/// brackets, the operand is still read, and we report FS1208 as FCS does
+/// (`~-(a +)`). Otherwise we report no FS1208: FCS sometimes does
+/// (`~-(f !)`), but which recovery finishes its rule is not modelled.
+#[test]
+fn invalid_prefix_operator_beside_another_error() {
+    let source = "let x = ~-(a +)\n";
+    let parsed = parse(source);
+    let spans: Vec<_> = parsed
+        .errors
+        .iter()
+        .filter(|e| e.message == "Invalid prefix operator")
+        .map(|e| e.span.clone())
+        .collect();
+    assert_eq!(spans, vec![10..15], "{source:?}: {:?}", parsed.errors);
+    assert_eq!(parsed.errors.len(), 2, "{source:?}: {:?}", parsed.errors);
+    for source in ["let x = ~-(f !)\n", "let x = [~-] p\n"] {
+        let parsed = parse(source);
+        assert!(!parsed.errors.is_empty(), "{source:?}");
+        assert!(
+            parsed
+                .errors
+                .iter()
+                .all(|e| e.message != "Invalid prefix operator"),
+            "{source:?}: {:?}",
+            parsed.errors
+        );
+    }
+}

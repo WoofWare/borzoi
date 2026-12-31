@@ -4583,6 +4583,18 @@ impl<'src> Parser<'src> {
                 }
             }
         } else {
+            // FCS's `operatorName: PREFIX_OP` reports FS1208 over a name that
+            // `IsValidPrefixOperatorDefinitionName` refuses (`(~++)`).
+            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+                && is_prefix_op_text(text)
+                && !is_valid_prefix_operator_definition_name(text)
+            {
+                let span = span.clone();
+                self.push_in_place_recovery_error(ParseError {
+                    message: "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.".to_string(),
+                    span,
+                });
+            }
             self.bump_into(SyntaxKind::IDENT_TOK);
         }
         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);
