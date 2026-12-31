@@ -1,6 +1,7 @@
 # Written by hand; no environment variable rewrites it.
-# Losses `parser_diff_record_field_grid` is knowingly worse on than its base,
-# under docs/parser-recovery-oracle.md, "What recovery must match": each is
+# Losses that `parser_diff_record_field_grid` accepts, under
+# docs/parser-recovery-oracle.md, "What recovery must match". `main` has them
+# too, so they are in the base file as well. Each is
 # WoofWare/borzoi#1493's. After a record that keeps its indented `let`, a
 # second indented `let` (`let w`), or a `let` on a line that starts with `;`
 # (`let z`), loses its declaration, as on `main` after a whole record. Each

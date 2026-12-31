@@ -1428,8 +1428,8 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
 /// What is inside a declaration is not looked at, and one that we alone have is not
 /// reported. The tree of a source that both accept has both.
 ///
-/// The base file (`tools/cst-grid-base.sh`) has the keys of the base parser, and the
-/// digest of `cases`, which must be the same ones. A key that we have and it does
+/// The base file (`tools/cst-grid-base.sh`) has the keys of the base parser, less
+/// those that have gone since, and the digest of `cases`, which must be the same ones. A key that we have and it does
 /// not is a failure, by "What recovery must match" in
 /// `docs/parser-recovery-oracle.md`:
 ///
