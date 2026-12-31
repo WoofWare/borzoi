@@ -95,8 +95,7 @@ impl Model {
     /// What a client would hold for `path` if it opened it now.
     fn truth(&self, path: &Path) -> Option<String> {
         let file = self.files.get(path)?;
-        let text = String::from_utf8(file.bytes.clone()).ok()?;
-        Some(crate::disk_text::without_bom(text))
+        Some(crate::disk_text::decode(file.bytes.clone()))
     }
 }
 
@@ -133,15 +132,58 @@ impl Disk for Rc<RefCell<Model>> {
 const PATHS: [&str; 3] = ["/w/A.fs", "/w/B.fs", "/w/sub/C.fs"];
 
 /// Contents, several of one size, one an earlier one behind a byte-order mark
-/// (so the same text again), one not UTF-8.
-const CONTENTS: [&[u8]; 6] = [
+/// (so the same text again), one UTF-16 and one no encoding's.
+const CONTENTS: [&[u8]; 7] = [
     b"let a = 1\n",
     b"let b = 1\n",
     b"let a = 2\n",
     b"\xef\xbb\xbflet a = 1\n",
     b"x\n",
-    b"\xff\xfe\n",
+    b"\xff\xfex\0",
+    b"x\x96\n",
 ];
+
+/// The text that a fold reads for `path`.
+fn text_of(vfs: &Vfs<Rc<RefCell<Model>>>, path: &Path) -> Option<Arc<str>> {
+    vfs.text_of(path).map(|read| read.text)
+}
+
+/// Only an F# source is read as the F# compiler reads one. A project file that isn't UTF-8
+/// has no text, and an evaluation's read of either records that it isn't.
+#[test]
+fn only_a_source_is_read_as_the_compiler_reads_it() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    let vfs = Vfs::with_disk(Rc::clone(&model));
+    for (name, text) in [
+        ("/w/A.fs", Some("x\u{fffd}\n")),
+        ("/w/A.FSI", Some("x\u{fffd}\n")),
+        ("/w/A.fsx", Some("x\u{fffd}\n")),
+        ("/w/A.fsproj", None),
+        ("/w/A.props", None),
+    ] {
+        let path = Path::new(name);
+        model.borrow_mut().write(path, b"x\x96\n");
+        let uri = Uri::from_file_path(path).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the subject is what this reader makes of a file that isn't open"
+        )]
+        let read = vfs.document_text(&uri);
+        assert_eq!(read.as_ref().map(|read| &*read.text), text, "{name}");
+        assert!(
+            read.is_none_or(|read| read.encoding == Encoding::NotUtf8),
+            "{name}"
+        );
+        let recorded = borzoi_msbuild::observed::text_answer(Ok(b"x\x96\n".to_vec()));
+        let answer = vfs.disk.text_answer(path);
+        assert_eq!(
+            answer,
+            borzoi_msbuild::observed::text_digest(&recorded),
+            "{name}"
+        );
+        assert!(answer.is_err());
+    }
+}
 
 fn path(i: usize) -> PathBuf {
     PathBuf::from(PATHS[i])
@@ -264,7 +306,7 @@ fn run(granularity: i128, ops: &[Op], exercised: &mut Exercised) -> Result<(), T
                 #[allow(clippy::needless_range_loop)] // `p` names a path, not only an index
                 for p in 0..PATHS.len() {
                     let before = vfs.generation_counts();
-                    let got = vfs.text_of(&path(p));
+                    let got = text_of(&vfs, &path(p));
                     let after = vfs.generation_counts();
                     let (opens, stats) = (after.opens - before.opens, after.stats - before.stats);
                     if let Some(buffer) = buffers.get(&p) {
@@ -345,7 +387,7 @@ fn run(granularity: i128, ops: &[Op], exercised: &mut Exercised) -> Result<(), T
                     if buffers.contains_key(q) {
                         continue;
                     }
-                    let got = vfs.text_of(&path(*q));
+                    let got = text_of(&vfs, &path(*q));
                     match (&got, seen) {
                         (Some(got), Some(seen)) => prop_assert!(
                             Arc::ptr_eq(got, seen),
@@ -432,7 +474,7 @@ fn a_same_size_write_within_the_window_of_the_stamp_is_not_missed() {
     let generation_at = |vfs: &mut Vfs<Rc<RefCell<Model>>>, at: i128| {
         model.borrow_mut().clock = at;
         vfs.begin_generation(Nanos(at));
-        let text = vfs.text_of(&a);
+        let text = text_of(vfs, &a);
         let counts = vfs.end_generation().counts;
         (
             text.as_deref().map(str::to_string),
@@ -474,10 +516,10 @@ fn a_re_read_of_unchanged_text_keeps_its_allocation() {
     model.borrow_mut().write(&a, b"let a = 1\n");
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     vfs.begin_generation(Nanos(model.borrow().clock));
-    let first = vfs.text_of(&a).unwrap();
+    let first = text_of(&vfs, &a).unwrap();
     vfs.end_generation();
     vfs.begin_generation(Nanos(model.borrow().clock));
-    let second = vfs.text_of(&a).unwrap();
+    let second = text_of(&vfs, &a).unwrap();
     assert_eq!(vfs.end_generation().counts.opens, 1, "the stamp is racy");
     assert!(Arc::ptr_eq(&first, &second));
 }
@@ -512,12 +554,12 @@ fn a_disk_read_drops_a_leading_mark() {
         .write(&path(0), "\u{feff}let x = \"\u{feff}\"\n".as_bytes());
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     assert_eq!(
-        vfs.text_of(&path(0)).as_deref(),
+        text_of(&vfs, &path(0)).as_deref(),
         Some("let x = \"\u{feff}\"\n")
     );
     vfs.insert(uri(1), "\u{feff}let y = 1\n".to_string());
     assert_eq!(
-        vfs.text_of(&path(1)).as_deref(),
+        text_of(&vfs, &path(1)).as_deref(),
         Some("\u{feff}let y = 1\n")
     );
 }
@@ -532,10 +574,10 @@ fn a_hint_reads_a_text_again() {
     model.borrow_mut().write(&a, b"let a = 1\n");
     let mut vfs = Vfs::with_disk(Rc::clone(&model));
     vfs.begin_generation(Nanos(model.borrow().clock));
-    assert_eq!(vfs.text_of(&a).as_deref(), Some("let a = 1\n"));
+    assert_eq!(text_of(&vfs, &a).as_deref(), Some("let a = 1\n"));
     // Rewritten behind an identical stamp, as a remote clock could.
     model.borrow_mut().files.get_mut(&a).unwrap().bytes = b"let b = 1\n".to_vec();
-    assert_eq!(vfs.text_of(&a).as_deref(), Some("let a = 1\n"));
+    assert_eq!(text_of(&vfs, &a).as_deref(), Some("let a = 1\n"));
     let file = EntryId::of(&model.stat(&a).unwrap());
     let named = Named::of([(
         a.clone(),
@@ -546,11 +588,11 @@ fn a_hint_reads_a_text_again() {
         },
     )]);
     vfs.hint(&named);
-    let reread = vfs.text_of(&a).unwrap();
+    let reread = text_of(&vfs, &a).unwrap();
     assert_eq!(&*reread, "let b = 1\n");
     vfs.hint(&named);
     let opens = vfs.generation_counts().opens;
-    assert!(Arc::ptr_eq(&vfs.text_of(&a).unwrap(), &reread));
+    assert!(Arc::ptr_eq(&text_of(&vfs, &a).unwrap(), &reread));
     assert_eq!(vfs.generation_counts().opens, opens + 1);
 }
 
@@ -568,13 +610,13 @@ fn text_and_uri_agree_on_which_spelling_is_read() {
     vfs.insert(second.clone(), "let second = 2\n".to_string());
     for _ in 0..2 {
         assert_eq!(vfs.buffer_uri(&path(0)), Some(&first));
-        assert_eq!(vfs.text_of(&path(0)).as_deref(), Some("let first = 1\n"));
+        assert_eq!(text_of(&vfs, &path(0)).as_deref(), Some("let first = 1\n"));
         // Editing the first keeps it first.
         vfs.insert(first.clone(), "let first = 1\n".to_string());
     }
     vfs.remove(&first);
     assert_eq!(vfs.buffer_uri(&path(0)), Some(&second));
-    assert_eq!(vfs.text_of(&path(0)).as_deref(), Some("let second = 2\n"));
+    assert_eq!(text_of(&vfs, &path(0)).as_deref(), Some("let second = 2\n"));
     vfs.remove(&second);
     assert_eq!(vfs.buffer_uri(&path(0)), None);
 }
@@ -618,7 +660,7 @@ fn a_non_file_buffer_is_not_the_text_of_its_path() {
     assert_ne!(DocumentKey::of(&revision), DocumentKey::of(&uri(0)));
     vfs.insert(uri(0), "let now = 1\n".to_string());
     assert_eq!(vfs.buffer_uri(&path(0)), Some(&uri(0)));
-    assert_eq!(vfs.text_of(&path(0)).as_deref(), Some("let now = 1\n"));
+    assert_eq!(text_of(&vfs, &path(0)).as_deref(), Some("let now = 1\n"));
     assert_eq!(vfs.request_text(&uri(0)).as_deref(), Some("let now = 1\n"));
     assert_eq!(
         vfs.request_text(&revision).as_deref(),
@@ -665,7 +707,7 @@ proptest! {
                 }
             }
             for (j, path) in SPELLINGS.iter().enumerate() {
-                let folds_read = vfs.text_of(Path::new(path));
+                let folds_read = text_of(&vfs, Path::new(path));
                 let expected = buffers
                     .get(&j)
                     .filter(|buffer| folds_read.as_deref() == Some(buffer.as_str()));
@@ -704,8 +746,8 @@ fn distinct_non_utf8_file_names_keep_their_own_buffers() {
     let mut vfs = Vfs::with_disk(Rc::new(RefCell::new(Model::new(1))));
     vfs.insert(first_uri.clone(), "let first = 1\n".to_string());
     vfs.insert(later_uri.clone(), "let later = 2\n".to_string());
-    assert_eq!(vfs.text_of(&first).as_deref(), Some("let first = 1\n"));
-    assert_eq!(vfs.text_of(&later).as_deref(), Some("let later = 2\n"));
+    assert_eq!(text_of(&vfs, &first).as_deref(), Some("let first = 1\n"));
+    assert_eq!(text_of(&vfs, &later).as_deref(), Some("let later = 2\n"));
     assert_eq!(vfs.buffer_uri(&later), Some(&later_uri));
     assert_eq!(
         vfs.request_text(&first_uri).as_deref(),

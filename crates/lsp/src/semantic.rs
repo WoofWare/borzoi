@@ -10,7 +10,7 @@
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::parses::{ParseMemo, SourceParse};
-use crate::vfs::Vfs;
+use crate::vfs::{DocumentText, Encoding, Vfs};
 use borzoi_cst::parser::FileKind;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -2385,8 +2385,11 @@ impl SemanticState {
                 && ((generation.is_some() && cached.validated_in == generation)
                     || cached.parses.paths().iter().zip(cached.parses.texts()).all(
                         |(path, text)| {
-                            docs.text_of(path)
-                                .is_some_and(|now| Arc::ptr_eq(&now, text) || *now == **text)
+                            docs.text_of(path).is_some_and(|now| {
+                                (Arc::ptr_eq(&now.text, text) || *now.text == **text)
+                                    && !(cached.inputs.codepage
+                                        && now.encoding != Encoding::Certain)
+                            })
                         },
                     ));
         if current {
@@ -2594,6 +2597,9 @@ struct ParseInputs {
     /// file whose tree the rules may shape, since the ladder's shape bands do
     /// not bracket such a set.
     off_ladder: Option<FeatureSwitchRoute>,
+    /// Whether the build may read a source file by another code page than UTF-8's
+    /// ([`may_pass_codepage`](crate::sdk_language::may_pass_codepage)).
+    codepage: bool,
 }
 
 impl ParseInputs {
@@ -2630,6 +2636,7 @@ impl ParseInputs {
         let selection = workspace.lang_version_selection(project);
         let lang = selection.version;
         let compiler_floor = workspace.compiler_floor_for_project(project);
+        let codepage = workspace.may_pass_codepage(project);
         let parsed = workspace
             .project(project)
             .expect("the evaluation gate above accepted this project");
@@ -2696,6 +2703,7 @@ impl ParseInputs {
             lang_version_untrust,
             compiler_floor,
             off_ladder,
+            codepage,
         })
     }
 }
@@ -2749,6 +2757,7 @@ fn build_parses(
         lang_version_untrust,
         compiler_floor,
         off_ladder,
+        codepage,
     } = inputs;
     let lang = *lang;
     let guessed_from = inputs.guessed_from();
@@ -2773,13 +2782,17 @@ fn build_parses(
         // module — a *wrong* go-to-def, not just under-resolution. Per
         // correctness-over-availability we refuse the project; handlers fall
         // back to single-file `resolve_file` for orphan-style queries.
-        let Some(text) = docs.text_of(&include) else {
+        let Some(DocumentText { text, encoding }) = docs.text_of(&include) else {
             tracing::warn!(
                 file = %include.display(),
                 "Compile item unreadable from buffer and disk; refusing to resolve project"
             );
             return Ok(Err(FoldRefusal::UnreadableCompileItem { file: include }));
         };
+        // By another code page, its characters may be others, and more of them.
+        if *codepage && encoding != Encoding::Certain {
+            return Ok(Err(FoldRefusal::UnknownCodePage { file: include }));
+        }
         // A `.fsi` Compile item parses under the signature grammar
         // (`docs/fsi-signature-restriction-plan.md` Stage 1); everything else
         // is an implementation file.
