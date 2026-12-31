@@ -18,9 +18,6 @@
 //! cell; its `*_abbreviation_qualified_case_field` rows are the accepted
 //! counterpart, a qualified head FCS resolves and the walk declines.
 //!
-//! A module value a deconstruction exports (`let (Q.R x) = …`) is the one
-//! exception, interned as before ([`Expect::ExportedGap`]).
-//!
 //! A qualified head the walk declines only because it cannot tell which of
 //! several same-named types FCS binds it to still binds its arguments when
 //! every other type of that name in scope finds nothing of the case's name:
@@ -57,11 +54,6 @@ enum Expect {
     Opaque,
     /// FCS binds nothing here; the walk declines it.
     Abandoned,
-    /// FCS binds nothing here, but the walk interns it: a module value the
-    /// deconstruction exports, which the walk cannot decline through every
-    /// `open` of its module (see `prepare_binding`). FCS binds it whenever the
-    /// head resolves, so the gap is confined to code that does not compile.
-    ExportedGap,
 }
 
 /// A program with its binders marked `«n»` and its uses marked `‹n›`. Each
@@ -139,11 +131,9 @@ const CELLS: &[Cell] = &[
         uses_commit: false,
     },
     Cell {
-        // FCS binds nothing, so its use of `x` is the decoy's; the walk
-        // commits the exported value (and its use) instead.
         id: "qualified_module_let_head",
-        template: "module Inner =\n    let (Q.R «x») = 1\n    do ignore x\n",
-        binders: &[Expect::ExportedGap],
+        template: "module Inner =\n    let (Q.R «x») = 1\n    do ignore ‹x›\n",
+        binders: &[Expect::Abandoned],
         uses_commit: false,
     },
     Cell {
@@ -214,18 +204,6 @@ fn binders_under_an_unresolved_head_follow_fcs() {
                 .iter()
                 .find(|b| b.range == range && b.introduces_a_name());
             match (expect, oracle) {
-                (Expect::ExportedGap, Some(_)) => failures.push(format!(
-                    "{}: FCS binds {range:?}, which the cell says it abandons",
-                    cell.id
-                )),
-                (Expect::ExportedGap, None) => {
-                    if !rf.defs().any(|d| d.range == range) {
-                        failures.push(format!(
-                            "{}: the exported value {range:?} is no longer interned",
-                            cell.id
-                        ));
-                    }
-                }
                 (Expect::Abandoned, Some(_)) => failures.push(format!(
                     "{}: FCS binds {range:?}, which the cell says it abandons",
                     cell.id

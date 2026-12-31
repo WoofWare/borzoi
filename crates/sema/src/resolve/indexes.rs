@@ -333,11 +333,10 @@ pub(super) struct Indexes {
     /// it rejects or in a parameter, and binds the arguments as usual otherwise,
     /// so whether each occurrence binds is unknown: the binder-interning loops
     /// make each an [opaque binder](super::ResolvedFile::opaque_binders) whose name
-    /// declines in the scope it would have bound, except a module value the
-    /// deconstruction exports
-    /// ([`Resolver::prepare_binding`](crate::resolve::Resolver::prepare_binding);
-    /// #1847)
-    /// ([`Resolver::undecided_pattern_name`](crate::resolve::Resolver::undecided_pattern_name)).
+    /// declines in the scope it would have bound
+    /// ([`Resolver::undecided_pattern_name`](crate::resolve::Resolver::undecided_pattern_name)),
+    /// and for whatever reaches the module that a value of it would be exported
+    /// from ([`ExportDef::Opaque`](super::model::ExportDef::Opaque)).
     /// Keyed and kept like [`Self::excluded_param_ranges`].
     pub(super) undecided_pattern_binders: HashSet<TextRange>,
     /// How many undecided pattern heads enclose the arguments being walked:

@@ -1274,6 +1274,28 @@ fn a_signature_screens_every_value_of_its_implementation() {
     }
 }
 
+/// The walk can't place `Q.R`, so `port` may be a parameter of an active pattern, and then the
+/// module doesn't declare it. It has no type, and that is the reason.
+#[test]
+fn a_name_that_a_module_may_not_declare_has_no_type() {
+    let folded = fold(&[("A.fs", "module A\n\nlet sure = 1\nlet (Q.R port) = 1\n")]);
+    let exports = folded.resolved.file(0).exports().iter();
+    let types: Vec<_> = exports
+        .map(|item| {
+            let ty = folded.inferred.item_type(item.id());
+            (
+                item.name(full_bcl_env()),
+                ty.map(|ty| ty.render(full_bcl_env())),
+            )
+        })
+        .collect();
+    let expected = [
+        ("sure", Ok("System.Int32".to_string())),
+        ("port", Err(PrecedingGap::Opaque)),
+    ];
+    assert_eq!(types, expected);
+}
+
 /// A declaration after a syntax error is not walked, so a later file's use of
 /// it declines as such; one before it is typed.
 #[test]

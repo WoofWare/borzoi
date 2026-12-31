@@ -43,6 +43,10 @@ pub enum PrecedingGap {
     RejectedUse,
     /// The declaration is a case or active pattern rather than a `let` binding.
     NotAValue,
+    /// The file may declare the name, or not ([`crate::ExportedItem::is_opaque`]).
+    /// For example, `port` in `let (Q.R port) = 1` may be a parameter of an
+    /// active pattern.
+    Opaque,
 }
 
 /// What one file publishes for a top-level binder, before the export boundary
@@ -299,6 +303,9 @@ impl<'a> FileContribution<'a> {
             .map(|export| {
                 let verdict = match (export.case_kind(), export.def()) {
                     (Some(_), _) => Cow::Owned(ModuleValue::Declined(PrecedingGap::NotAValue)),
+                    (None, None) if export.is_opaque() => {
+                        Cow::Owned(ModuleValue::Declined(PrecedingGap::Opaque))
+                    }
                     // A signature-derived export: its def is the `.fsi`'s ident.
                     (None, None) => Cow::Owned(ModuleValue::Declined(PrecedingGap::Signature)),
                     (None, Some(_)) if screened => {
