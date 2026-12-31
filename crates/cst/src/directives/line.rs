@@ -128,6 +128,8 @@ pub struct DirectiveError {
     /// Which directive to recover from.
     pub keyword: DirectiveKind,
     pub kind: DirectiveErrorKind,
+    /// The bytes that the error is about. For extra text after an `#else` or `#endif`,
+    /// this is that text. Otherwise it starts at the start of the line.
     pub range: Range<usize>,
 }
 
@@ -170,6 +172,15 @@ pub fn recognise_directive(
         }
     }
 
+    recognise_directive_mid_line(source, line_start)
+}
+
+/// Like [`recognise_directive`], but `line_start` may be anywhere in a line. FCS reads a
+/// directive there too, and reports that it should come first on its line.
+pub(super) fn recognise_directive_mid_line(
+    source: &str,
+    line_start: usize,
+) -> Option<Result<Recognised, DirectiveError>> {
     let bytes = source.as_bytes();
     let mut pos = line_start;
 
@@ -328,7 +339,7 @@ pub fn recognise_directive(
                 Some(Err(DirectiveError {
                     keyword: directive_kind,
                     kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
-                    range,
+                    range: pos..line_end,
                 }))
             }
         }
@@ -370,6 +381,55 @@ pub fn recognise_directive(
         // falls through here), …
         _ => None,
     }
+}
+
+/// Read a line of an inactive branch as FCS does: as a directive, or as text to skip.
+///
+/// In an inactive branch, FCS's lexer rules for directives compete with a rule that
+/// skips a word, which is a run of anything but spaces and line endings. The longest
+/// match wins, and a tie goes to the directive. So `#endif!` is a word, but `#endif !`
+/// is a directive with extra text after it. The word rule can't match a space, so
+/// ` #endif!` and ` #endifX` are directives with extra text too.
+///
+/// `line_start` must be the start of a line.
+pub(super) fn recognise_directive_in_inactive_branch(
+    source: &str,
+    line_start: usize,
+) -> Option<Result<Recognised, DirectiveError>> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let line = &source[line_start..end_of_line(source.as_bytes(), line_start)];
+    let directive = line.trim_start_matches(BLANK);
+    for (word, keyword) in [
+        ("#else", DirectiveKind::Else),
+        ("#endif", DirectiveKind::EndIf),
+    ] {
+        let Some(after) = directive.strip_prefix(word) else {
+            continue;
+        };
+        let extra = after.trim_start_matches(BLANK);
+        if extra.is_empty() || extra.starts_with("//") {
+            break;
+        }
+        let directive_len = line.len() - extra.len();
+        let first_word_len = line.find(' ').unwrap_or(line.len());
+        return (directive_len >= first_word_len).then(|| {
+            Err(DirectiveError {
+                keyword,
+                kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
+                range: line_start + directive_len..line_start + line.len(),
+            })
+        });
+    }
+    // FCS has no rule here for an `#if` or `#elif` without a space after it.
+    recognise_directive(source, line_start).filter(|result| {
+        !matches!(
+            result,
+            Err(DirectiveError {
+                kind: DirectiveErrorKind::MissingSeparator,
+                ..
+            })
+        )
+    })
 }
 
 /// Parse and validate the tail of a `#line N` / `# N` directive against FCS's
@@ -777,6 +837,21 @@ mod tests {
         let err = recognise_directive("#elif !", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::Elif);
         assert!(matches!(err.kind, DirectiveErrorKind::ExpressionParse(_)));
+    }
+
+    #[test]
+    fn the_error_for_extra_text_covers_only_that_text() {
+        for (source, range) in [
+            ("#else!", 5..6),
+            ("#endif X", 7..8),
+            ("  #endif \t X y \n#else", 11..15),
+            ("#else X\r\n", 6..7),
+        ] {
+            let err = recognise_directive(source, 0).unwrap().unwrap_err();
+            assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+            assert_eq!(err.range, range, "{source:?}");
+            check_range_is_within_line(source, 0).unwrap();
+        }
     }
 
     #[test]
@@ -1478,10 +1553,22 @@ mod tests {
     fn check_range_is_within_line(s: &str, offset: usize) -> Result<(), TestCaseError> {
         if let Some(r) = recognise_directive(s, offset) {
             let range = match &r {
-                Ok(ok) => ok.range.clone(),
-                Err(err) => err.range.clone(),
+                Ok(ok) => {
+                    prop_assert_eq!(ok.range.start, offset);
+                    ok.range.clone()
+                }
+                Err(err) => {
+                    // The error for extra text covers that text, up to the end of the
+                    // line. Any other error starts where the directive does.
+                    if err.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective {
+                        prop_assert!(err.range.start > offset);
+                        prop_assert_eq!(err.range.end, end_of_line(s.as_bytes(), offset));
+                    } else {
+                        prop_assert_eq!(err.range.start, offset);
+                    }
+                    err.range.clone()
+                }
             };
-            prop_assert_eq!(range.start, offset);
             prop_assert!(range.end <= s.len());
             prop_assert!(range.start <= range.end);
             prop_assert!(!s[range.start..range.end].contains('\n'));

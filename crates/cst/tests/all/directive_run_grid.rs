@@ -20,7 +20,7 @@
 //! `tests/manifests/directive_run_grid.txt`; a cell that agrees has no line.
 //! The manifest says that a facet differs, not how.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write as _;
 
 use borzoi_cst::directives::{
@@ -31,6 +31,7 @@ use borzoi_cst::lexer::LexError;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 
 use crate::common::corpus_manifest::manifest_path;
+use crate::common::recovery::{Unit, fcs_units, our_units};
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_parse_had_errors,
     fcs_tokens_raw_batch, is_trivia, par_map, parse_fcs_dump, rust_kind_name,
@@ -69,7 +70,8 @@ enum Fault {
     ElifAfterElse,
     /// This directive after other text on its line.
     Misplaced(DirectiveKind),
-    /// Text after a directive (FS1171).
+    /// Something other than a comment or a newline after a directive, such as more
+    /// text or a carriage return without a line feed (FS1171).
     TrailingText,
     /// The source ends with an `#if` open.
     Unclosed,
@@ -141,6 +143,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
+        PreprocError::LoneCarriageReturn { .. } => Fault::TrailingText,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
             DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
@@ -169,6 +172,7 @@ const PARSER_MESSAGES: &[&str] = &[
     "Incomplete value or function definition",
     "Incomplete structured construct at or before this point",
     "The block following this 'let' is unfinished",
+    "Unmatched '['",
 ];
 
 /// How a cell spells the run it holds.
@@ -248,6 +252,10 @@ fn cells() -> Vec<Cell> {
 struct Verdict {
     /// The facets that differ, or none.
     differs: Vec<&'static str>,
+    /// The errors that FCS reports and we don't, or report in another place.
+    missing: Vec<Fault>,
+    /// Whether we report the same extra text after directives as FCS, in the same places.
+    same_extra_text: bool,
     fcs_rejects: bool,
 }
 
@@ -285,7 +293,8 @@ fn grade(source: &str) -> Verdict {
         (true, false) => differs.push("we-reject"),
         (true, true) | (false, false) => {}
     }
-    let (mut error_missing, mut condition_error_missing) = (false, false);
+    let mut missing = Vec::new();
+    let mut fcs_extra_text = Vec::new();
     for (span, message, severity) in fcs_all_diagnostics(&json, source) {
         let known = PREPROCESSOR_MESSAGES
             .iter()
@@ -297,22 +306,28 @@ fn grade(source: &str) -> Verdict {
             );
             continue;
         };
-        if !errors.contains(&(*fault, span.start, span.end)) {
-            if fault.is_in_a_condition() {
-                condition_error_missing = true;
-            } else {
-                error_missing = true;
-            }
+        let error = (*fault, span.start, span.end);
+        if !errors.contains(&error) {
+            missing.push(*fault);
+        }
+        if *fault == Fault::TrailingText {
+            fcs_extra_text.push(error);
         }
     }
-    if error_missing {
+    if missing.iter().any(|fault| !fault.is_in_a_condition()) {
         differs.push("errors");
     }
-    if condition_error_missing {
+    if missing.iter().any(|fault| fault.is_in_a_condition()) {
         differs.push("condition-errors");
     }
+    let our_extra_text = errors
+        .iter()
+        .filter(|(fault, _, _)| *fault == Fault::TrailingText);
+    let same_extra_text = our_extra_text.eq(&fcs_extra_text);
     Verdict {
         differs,
+        missing,
+        same_extra_text,
         fcs_rejects,
     }
 }
@@ -343,4 +358,133 @@ fn diff_every_short_run_of_directive_lines() {
              directive_run_grid::"
         ),
     );
+}
+
+/// In an inactive branch, FCS reads some lines that look like directives as text to
+/// skip. For example, `#endif!` is text, but ` #endif!` is a directive with extra text
+/// after it. Check that we read the same lines as directives, for each directive word
+/// with each character that can follow it.
+///
+/// The branch is one or two `#if`s deep. The number of `#endif`s after the line shows
+/// whether the line opened or closed a branch: if we disagree with FCS about that, we
+/// also disagree about whether the file is valid.
+///
+/// Check the places of the errors too, but not for an `#if` that is never closed. FCS
+/// puts that error on the last directive that it read in the inactive branch, and we put
+/// it on the `#if`.
+#[test]
+fn we_find_the_same_directives_as_fcs_in_an_inactive_branch() {
+    let indents = ["", " ", "\t", "\t ", " \t"];
+    let glued = (' '..='~').map(String::from).chain(
+        [
+            "", "\t", "é", "\u{a0}x", "//c", "// c d", "/ /c", "!\tX", "! X",
+        ]
+        .map(String::from),
+    );
+    let spaced = [
+        " X", "\tX", " !", "\t!", " // c", "\t//c d", "\t! // c", " \tX",
+    ]
+    .map(String::from);
+    // An `#if` or `#elif` with a space needs a valid condition after it. We don't
+    // report a bad condition in a nested branch, and FCS does.
+    let conditions = [" X", "\tX", " !X", " X // c", " \tX", " X&&(Y)"].map(String::from);
+    let glued: Vec<String> = glued.collect();
+    let mut cases = Vec::new();
+    for (word, spaced) in [
+        ("#if", &conditions[..]),
+        ("#elif", &conditions),
+        ("#else", &spaced),
+        ("#endif", &spaced),
+    ] {
+        let takes_condition = word == "#if" || word == "#elif";
+        let after = glued
+            .iter()
+            .filter(|after| !(takes_condition && after.trim().is_empty() && !after.is_empty()))
+            .chain(spaced);
+        for after in after {
+            for indent in indents {
+                for depth in 1..=2 {
+                    for closers in 0..=3 {
+                        let open = "#if U\n".repeat(depth);
+                        let close: String = (0..closers)
+                            .map(|i| format!("#endif\nlet b{i} = 1\n"))
+                            .collect();
+                        cases.push(format!("{open}{indent}{word}{after}\nlet a = 1\n{close}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let graded = par_map(cases.len(), |i| grade(&cases[i]));
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&graded)
+        .filter(|(_, v)| {
+            let only_unclosed = v.missing.iter().all(|fault| *fault == Fault::Unclosed);
+            !v.same_extra_text || !only_unclosed || v.differs.iter().any(|facet| *facet != "errors")
+        })
+        .map(|(source, v)| {
+            format!(
+                "{source:?}: {}; missing {:?}; same extra text: {}",
+                v.differs.join(" "),
+                v.missing,
+                v.same_extra_text
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    let valid = graded.iter().filter(|v| !v.fcs_rejects).count();
+    assert!(
+        valid > cases.len() / 10,
+        "FCS accepts only {valid} of {} sources",
+        cases.len()
+    );
+}
+
+/// Each of these files has a mistake in a directive. Check that we find the same
+/// top-level `let`s as FCS after it, no fewer and no more.
+#[test]
+fn we_find_the_same_declarations_as_fcs_after_a_bad_directive() {
+    let starts = |units: Vec<Unit>| -> BTreeSet<usize> {
+        units
+            .into_iter()
+            .filter(|unit| unit.key.kind == "Let")
+            .map(|unit| unit.key.start)
+            .collect()
+    };
+    for source in [
+        // FCS reads the rest of the file as active code after each of these.
+        "#if U\n#if U\n#endif!\n#else X\nlet x = 1\n",
+        "#if U\n#if U\n#endif X\nlet x = 1\n#endif\n",
+        "#if U\n #endifX\nlet x = 1\n",
+        "#if U\r#endif\nlet x = 1\n",
+        "let x =\n#if U\r    1\n#endif\n",
+        // FCS forgets the inner `#if`, so the `#else` belongs to the outer one.
+        "#if U\n#if V\n #elseif W\n#else\nlet ghost = 1\n#endif\nlet real = 2\n",
+        // FCS reads the text after a second `#else` as code, so the quotes are one string.
+        "let l = [\n#if !U\n    1\n#else\n#else \"\"\"\n\"\"\"\n#endif\n    3 ]\nlet z = 1\n",
+        // The `#elif` makes FCS skip again, so `#else!` and `(*` are text.
+        "#if !U\r\r\n#elif U\n#else!\n(*\n#endif\nlet real = 2\n",
+        // FCS also reports the second `#else`, but it still finds the end of the list.
+        "let l = [\n#if U\n    1\n #elseif V\n    2\n#else\n    3 ]\n#endif\nlet z = 1\n",
+    ] {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
+        let fcs = starts(fcs_units(&json, source));
+        let ours = starts(our_units(&borzoi_cst::parser::parse(source)));
+        assert!(!fcs.is_empty(), "FCS keeps nothing of {source:?}");
+        assert_eq!(ours, fcs, "ours and FCS's `let`s in {source:?}");
+        let v = grade(source);
+        assert!(v.same_extra_text, "FS1171 in {source:?}");
+        assert!(!v.differs.contains(&"we-accept"), "we accept {source:?}");
+    }
 }
