@@ -29,7 +29,7 @@ use borzoi_print::version::{
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::{MAX_DEPTH, SCHEMA};
+use crate::MAX_DEPTH;
 
 /// A generated F# file. The variant identifies the F# version the generator
 /// targeted and contains the syntax tree for that version.
@@ -125,8 +125,6 @@ pub enum Why {
 /// A problem with the binary encoding of a generated file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Malformed {
-    /// The file starts with this identifier instead of [`SCHEMA`].
-    Schema(u64),
     /// The input ends partway through a value or is too short for the
     /// declared length of a string or list.
     Truncated,
@@ -200,12 +198,6 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.why {
             Why::Malformed(why) => match why {
-                Malformed::Schema(found) => {
-                    return write!(
-                        f,
-                        "the file uses schema {found:#018x}, but this reader expects {SCHEMA:#018x}"
-                    );
-                }
                 Malformed::Truncated => write!(f, "unexpected end of input")?,
                 Malformed::Trailing => write!(f, "unexpected data after the file")?,
                 Malformed::Number => write!(f, "invalid integer encoding")?,
@@ -511,13 +503,8 @@ impl<'a, V> Reader<'a, V> {
         self.gate(Refusal::Unavailable(feature))
     }
 
-    /// Checks the schema and returns the target F# version and the byte
-    /// offset where the tree starts.
+    /// Returns the target F# version and the byte offset where the tree starts.
     fn header(&mut self) -> Read<(LanguageVersion, usize)> {
-        let schema = u64::from_le_bytes(self.array().at("schema")?);
-        if schema != SCHEMA {
-            return Err(self.malformed(Malformed::Schema(schema))).at("schema");
-        }
         let language = match self.uint().at("language")? {
             0 => LanguageVersion::V4_6,
             1 => LanguageVersion::V4_7,

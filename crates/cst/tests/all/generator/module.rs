@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use borzoi_generator::{
     MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Output, Refusal, Stopped, TABLE_ELEMENT_BYTES,
-    Table, Value, run,
+    Table, VERSION_EXPORT, Value, run,
 };
 use borzoi_generator_fixture::{Plan, step};
 use borzoi_oracle_harness::BoundedCommand;
@@ -114,8 +114,16 @@ const MEMORY: &str = r#"(memory (export "memory") 1)"#;
 const ALLOCATE: &str = r#"(func (export "allocate") (param i32) (result i32) i32.const 8)"#;
 const STEP: &str = r#"(func (export "step") (param i32 i32) (result i64) i64.const 0)"#;
 
+/// A module of version 1 with these fields, one of them a function.
 fn module_of(fields: &[&str]) -> String {
-    format!("(module {})", fields.join(" "))
+    module_naming(&["1"], fields)
+}
+
+/// The same, naming each of `versions` in an export.
+fn module_naming(versions: &[&str], fields: &[&str]) -> String {
+    let export = |version| format!(r#"(export "{VERSION_EXPORT}{version}" (func 0))"#);
+    let exports: Vec<String> = versions.iter().map(export).collect();
+    format!("(module {} {})", fields.join(" "), exports.join(" "))
 }
 
 /// The module whose `step` has this body, with `fields` before it.
@@ -148,6 +156,49 @@ fn a_module_that_imports_is_refused_naming_the_import() {
             refused.to_string(),
             r#"the module imports "clock \"get" from "wasi_snapshot_preview1", and a generator imports nothing"#
         );
+    }
+}
+
+/// The host knows a module's version before it calls it. One that says none, or says several, is
+/// refused, and so is one of a version that the host doesn't know, whatever else is in it.
+#[test]
+fn a_module_is_of_one_version_that_the_host_knows() {
+    let whole = [MEMORY, ALLOCATE, STEP];
+    for named in [
+        &["1"][..],
+        &[
+            "1",
+            "",
+            "0",
+            "01",
+            "+1",
+            "1a",
+            "one",
+            "18446744073709551616",
+        ],
+    ] {
+        let module = load(&module_naming(named, &whole));
+        assert!(module.is_ok(), "{named:?}: {module:?}");
+    }
+    let import = r#"(import "wasi" "clock" (func))"#;
+    for fields in [&whole[..], &[ALLOCATE], &[import, MEMORY]] {
+        let refused = |named: &[&str]| load(&module_naming(named, fields)).expect_err("a refusal");
+        for none in [&[][..], &["0"], &["02"]] {
+            let why = refused(none);
+            assert_eq!(why, NotAGenerator::NoVersion);
+            let says = why.to_string();
+            assert!(says.contains("\"doggerel_protocol_1\""), "{says}");
+            assert!(says.contains("build it again"), "{says}");
+        }
+        for newer in [2, 10, u64::from(u32::MAX) + 2, u64::MAX] {
+            let why = refused(&[&newer.to_string()]);
+            assert_eq!(why, NotAGenerator::TooNew(newer));
+            let says = why.to_string();
+            assert!(says.contains(&format!("version {newer} of")), "{says}");
+            assert!(says.contains("Upgrade Doggerel"), "{says}");
+        }
+        let several = NotAGenerator::SeveralVersions(vec![1, 2]);
+        assert_eq!(refused(&["1", "2"]), several);
     }
 }
 
@@ -225,7 +276,7 @@ fn bytes_that_are_no_module_are_refused() {
         match Module::load(&bytes) {
             Err(NotAGenerator::NoModule(why)) => assert!(!why.is_empty()),
             // A cut between two sections is a module, of fewer.
-            Err(NotAGenerator::NoExport(_)) if good.starts_with(&bytes) => {}
+            Err(NotAGenerator::NoVersion) if good.starts_with(&bytes) => {}
             other => panic!("{bytes:?}: {other:?}"),
         }
     }

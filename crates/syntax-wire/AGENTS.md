@@ -22,10 +22,13 @@ the host turns on the `write` feature, which brings `borzoi-cst`.
 - **Any bytes are answered**: what is no wire of the facade is refused, and what is
   read is of the schema, so an accessor cannot fail. The memory a read holds is in
   proportion to the bytes.
-- **The schema is not promised.** A wire names its schema by a digest of
-  `docs/syntax-wire.md`'s table of values and the facade's schema, and a reader
-  takes no other. An accessor a lock gains is another schema, unless it answers
-  with a range alone.
+- **The schemas are part of the protocol that generators speak.** A wire names
+  its schema by a digest of `docs/syntax-wire.md`'s table of values and the
+  facade's schema, and a reader takes no other. An accessor a lock gains is
+  another schema, unless it answers with a range alone. Generators that people
+  have already built can only read the schemas of their version of the protocol,
+  so another schema needs a new version. Read "Changing a format" in
+  `crates/generator/AGENTS.md` before you change a lock or the table.
 
 ## Its tests
 

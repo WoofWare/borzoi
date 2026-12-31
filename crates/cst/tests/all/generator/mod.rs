@@ -21,6 +21,8 @@ mod remove_options;
 mod run;
 mod schema;
 mod step;
+pub mod version_1;
+mod versions;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -207,27 +209,33 @@ proptest! {
     }
 }
 
+/// Adds the name of each variant in `value` to `seen`.
+fn variants_in(value: &Value, seen: &mut BTreeSet<String>) {
+    match value {
+        Value::Uint(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => {}
+        Value::List(items) => items.iter().for_each(|v| variants_in(v, seen)),
+        Value::Record(fields) => fields.iter().for_each(|(_, v)| variants_in(v, seen)),
+        Value::Variant(name, fields) => {
+            seen.insert(name.clone());
+            fields.iter().for_each(|(_, v)| variants_in(v, seen));
+        }
+    }
+}
+
+/// The name of each variant in the document's grammar.
+fn variants_of_the_grammar() -> BTreeSet<String> {
+    let unions = SCHEMA.defs.values().filter_map(|def| match def {
+        Def::Record(_) => None,
+        Def::Union(variants) => Some(variants.iter().map(|(name, _)| name.clone())),
+    });
+    unions.flatten().collect()
+}
+
 /// Every variant of the grammar is in a message drawn from it that is read, so each
 /// has its place in [`request_of`] and [`output_of`].
 #[test]
 fn the_messages_drawn_reach_every_variant_of_the_grammar() {
-    fn variants_in(value: &Value, seen: &mut BTreeSet<String>) {
-        match value {
-            Value::Digest(_) | Value::Int(_) | Value::Bytes(_) | Value::Text(_) => {}
-            Value::List(items) => items.iter().for_each(|v| variants_in(v, seen)),
-            Value::Record(fields) => fields.iter().for_each(|(_, v)| variants_in(v, seen)),
-            Value::Variant(name, fields) => {
-                seen.insert(name.clone());
-                fields.iter().for_each(|(_, v)| variants_in(v, seen));
-            }
-        }
-    }
-    let mut wanted = BTreeSet::new();
-    for def in SCHEMA.defs.values() {
-        if let Def::Union(variants) = def {
-            wanted.extend(variants.iter().map(|(name, _)| name.clone()));
-        }
-    }
+    let wanted = variants_of_the_grammar();
     assert!(wanted.contains("syntax-tree"));
     for name in ["Input", "Output"] {
         let mut runner = TestRunner::deterministic();
@@ -248,14 +256,16 @@ fn the_messages_drawn_reach_every_variant_of_the_grammar() {
 }
 
 #[test]
-fn the_crate_names_the_documents_schema() {
-    assert_eq!(
-        borzoi_generator::SCHEMA,
-        SCHEMA.digest,
-        "the format in docs/generator-protocol.md has changed: set `SCHEMA` in \
-         crates/generator/src/lib.rs to {:#018x}",
-        SCHEMA.digest
-    );
+fn the_crate_and_the_document_are_of_one_version() {
+    let version = u64::from(borzoi_generator::VERSION);
+    assert_eq!(version, schema::VERSION);
+    for says in [
+        format!("version, which is now {version}."),
+        format!("the version of the protocol, {version}."),
+        format!("| `{}{version}` |", borzoi_generator::VERSION_EXPORT),
+    ] {
+        assert!(schema::DOCUMENT.contains(&says), "{says}");
+    }
 }
 
 /// The bytes in `document`'s block of the kind `hex <name>`. What follows `--` in a line is a
@@ -271,7 +281,7 @@ pub fn example(document: &str, name: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The document's examples are what the crate writes, and it gives the digest.
+/// The document's examples are what the crate writes.
 #[test]
 fn the_documents_examples_are_as_it_says() {
     let input = Input {
@@ -288,12 +298,11 @@ fn the_documents_examples_are_as_it_says() {
     };
     let output = Output::Need(request, Vec::new());
     assert_eq!(example(schema::DOCUMENT, "output"), output.write());
-    assert!(schema::DOCUMENT.contains(&format!("It is now `{:#018x}`", SCHEMA.digest)));
 }
 
-/// The schema's digest, then each of `parts`, a string as the format writes it.
+/// The version, then each of `parts`, a string as the format writes it.
 fn message_of(parts: &[&[u8]]) -> Vec<u8> {
-    let mut out = SCHEMA.digest.to_le_bytes().to_vec();
+    let mut out = vec![1];
     parts.iter().for_each(|part| out.extend(*part));
     out
 }
@@ -348,10 +357,15 @@ fn each_malformed_message_is_refused_for_its_own_reason() {
         input: "a.fs".to_owned(),
         language: Language::V9_0,
     };
-    let other_schema = [&(!SCHEMA.digest).to_le_bytes()[..], b"\x06refuse\x00"].concat();
+    let refusing = |version: &[u8]| [version, b"\x06refuse\x00"].concat();
+    assert_eq!(refused(&refusing(&[1]))[1], None);
     let long_zero = message_of(&[b"\x06refuse", b"\x80\x00"]);
     let outputs = [
-        (other_schema, Malformed::Schema(!SCHEMA.digest)),
+        (refusing(&[0]), Malformed::Version(0)),
+        (refusing(&[2]), Malformed::Version(2)),
+        (refusing(&[0x81, 0x01]), Malformed::Version(129)),
+        (refusing(&[0x81, 0x00]), Malformed::Number),
+        (Vec::new(), Malformed::Truncated),
         (message_of(&[]), Malformed::Truncated),
         (message_of(&[b"\x06refuse", b"\x01"]), Malformed::Truncated),
         (

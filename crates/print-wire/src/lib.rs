@@ -7,8 +7,9 @@
 //! check the target version with [`File::language`] before printing.
 //!
 //! Generators written in other languages can produce the same bytes by
-//! following `docs/print-wire.md`. The format can change between releases.
-//! The generator and host must agree on the [`SCHEMA`] identifier.
+//! following `docs/print-wire.md`. The bytes don't say which version of the
+//! format they use: the message that carries them does
+//! (`docs/generator-protocol.md`).
 //!
 //! # Reading a generator's output
 //!
@@ -36,13 +37,6 @@ mod write;
 
 pub use read::{Constructor, File, Malformed, Place, ReadError, Refusal, Why, read};
 pub use write::{TooDeep, write};
-
-/// Identifies the binary format. [`write()`] puts this value in the first
-/// eight bytes and [`read()`] rejects any other value.
-///
-/// The identifier is a digest of the table of values and the grammar in
-/// `docs/print-wire.md`.
-pub const SCHEMA: u64 = 0x2a9a_d642_b9b8_970a;
 
 /// Maximum nesting depth of a tree that [`read()`] or [`write()`] accepts.
 ///

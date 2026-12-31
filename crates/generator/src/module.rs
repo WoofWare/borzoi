@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::VERSION;
+use crate::migrate::{self, STEPS};
 use wasmi::errors::{ErrorKind, InstantiationError, LimiterError, MemoryError, TableError};
 use wasmi::{
     CompilationMode, Config, Engine, Error, ExternType, FuncType, Instance, ResourceLimiter, Store,
@@ -36,10 +38,18 @@ const MAX_CALLS: usize = 1 << 16;
 /// Total stack space in bytes for the interpreter's local values.
 const MAX_LOCALS: usize = 16 << 20;
 
+/// The start of the name of the export that says which version of the protocol a
+/// module uses. The rest is the version, as in `doggerel_protocol_1`.
+pub const VERSION_EXPORT: &str = "doggerel_protocol_";
+
 /// A WebAssembly generator. Load the module once with [`Module::load`],
 /// then pass `|input| module.step(input)` to [`run`](crate::run).
 #[derive(Debug)]
-pub struct Module(wasmi::Module);
+pub struct Module {
+    module: wasmi::Module,
+    /// The version of the protocol that the module was built for.
+    version: u32,
+}
 
 /// Why [`Module::load`] couldn't load a generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +57,13 @@ pub enum NotAGenerator {
     /// The module is invalid or uses an unsupported WebAssembly feature.
     /// The string contains the interpreter's explanation.
     NoModule(String),
+    /// The module doesn't say which version of the protocol it uses. Generators
+    /// for Doggerel 0.1 didn't.
+    NoVersion,
+    /// The module says that it uses several versions of the protocol.
+    SeveralVersions(Vec<u64>),
+    /// The module uses this version of the protocol, which is newer than [`VERSION`].
+    TooNew(u64),
     /// The generator tried to import an external item. Generators must
     /// receive everything they need through their input.
     Import {
@@ -86,12 +103,40 @@ pub enum Stopped {
         /// Requested or returned length in bytes.
         len: u32,
     },
+    /// The generator was built for an older version of the protocol, and a message
+    /// has no equivalent in one of the versions between the two.
+    Untranslatable {
+        /// Which message (`input` or `output`).
+        message: &'static str,
+        /// The version that the message is of.
+        from: u32,
+        /// The version that has no equivalent.
+        to: u32,
+        /// What has no equivalent.
+        why: String,
+    },
 }
 
 impl fmt::Display for NotAGenerator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             NotAGenerator::NoModule(why) => write!(f, "cannot load WebAssembly module: {why}"),
+            NotAGenerator::NoVersion => write!(
+                f,
+                "the module does not say which version of Doggerel's protocol it uses (it \
+                 exports no \"{VERSION_EXPORT}{VERSION}\"). If it was built for Doggerel 0.1, \
+                 update the package that it comes from, or build it again"
+            ),
+            NotAGenerator::SeveralVersions(versions) => write!(
+                f,
+                "the module says that it uses several versions of Doggerel's protocol: \
+                 {versions:?}"
+            ),
+            NotAGenerator::TooNew(version) => write!(
+                f,
+                "the module uses version {version} of Doggerel's protocol, and this version of \
+                 Doggerel only knows versions up to {VERSION}. Upgrade Doggerel to use it"
+            ),
             NotAGenerator::Import { module, name } => write!(
                 f,
                 "the module imports {name:?} from {module:?}, and a generator imports nothing"
@@ -120,6 +165,16 @@ impl fmt::Display for Stopped {
                 "{function:?} returned a range outside the module's memory \
                  ({len} bytes starting at offset {at})"
             ),
+            Stopped::Untranslatable {
+                message,
+                from,
+                to,
+                why,
+            } => write!(
+                f,
+                "its {message} cannot be translated from version {from} of the protocol to \
+                 version {to}: {why}"
+            ),
         }
     }
 }
@@ -133,13 +188,14 @@ const STEP: &str = "step";
 impl Module {
     /// Loads a generator from a binary WebAssembly module. The module must
     /// export `memory` and two functions, `allocate(i32) -> i32` and
-    /// `step(i32, i32) -> i64`. See `docs/generator-protocol.md` for the
+    /// `step(i32, i32) -> i64`, and say which version of the protocol it uses. See `docs/generator-protocol.md` for the
     /// calling convention.
     ///
     /// # Errors
     ///
-    /// Returns [`NotAGenerator`] for invalid or unsupported WebAssembly,
-    /// any import, or a missing or incorrectly typed export.
+    /// Returns [`NotAGenerator`] for invalid or unsupported WebAssembly, a
+    /// version that this host doesn't know, any import, or a missing or
+    /// incorrectly typed export.
     pub fn load(bytes: &[u8]) -> Result<Module, NotAGenerator> {
         let mut config = Config::default();
         config
@@ -152,6 +208,8 @@ impl Module {
             .set_max_stack_height(MAX_LOCALS);
         let module = wasmi::Module::new(&Engine::new(&config), bytes)
             .map_err(|error| NotAGenerator::NoModule(error.to_string()))?;
+        // Look at the version first. A newer one may have other rules for the rest.
+        let version = version_of(&module)?;
         if let Some(import) = module.imports().next() {
             return Err(NotAGenerator::Import {
                 module: import.module().to_owned(),
@@ -175,11 +233,15 @@ impl Module {
         check_export(STEP, "a function (i32, i32) -> (i64)", |ty| {
             matches_signature(ty, &[ValType::I32, ValType::I32], ValType::I64)
         })?;
-        Ok(Module(module))
+        Ok(Module { module, version })
     }
 
     /// Passes the input bytes to a fresh instance of the generator and
     /// returns the output bytes. The module keeps no state between calls.
+    ///
+    /// Both are messages of the newest version of the protocol. If the generator
+    /// was built for an older one, this translates between the two.
+    ///
     /// Use [`run`](crate::run) to handle requests and validate the output.
     ///
     /// # Errors
@@ -203,7 +265,14 @@ impl Module {
     }
 
     fn step_with_fuel(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
-        let mut store = Store::new(self.0.engine(), MemoryUsage::default());
+        let steps = &STEPS[self.version as usize - 1..];
+        migrate::call(self.version, steps, input, |input| {
+            self.step_of_its_version(fuel, input)
+        })
+    }
+
+    fn step_of_its_version(&self, fuel: u64, input: &[u8]) -> Result<Vec<u8>, Stopped> {
+        let mut store = Store::new(self.module.engine(), MemoryUsage::default());
         store.limiter(|used| used);
         store.set_fuel(fuel).expect("the engine takes fuel");
         self.call(&mut store, input)
@@ -222,7 +291,7 @@ impl Module {
 
     fn call(&self, store: &mut Store<MemoryUsage>, input: &[u8]) -> Result<Vec<u8>, Failure> {
         let len = u32::try_from(input.len()).map_err(|_| Failure::Stopped(Stopped::Memory))?;
-        let instance = Instance::new(&mut *store, &self.0, &[])?;
+        let instance = Instance::new(&mut *store, &self.module, &[])?;
         let memory = instance
             .get_memory(&*store, MEMORY)
             .expect("Module::load checked the memory export");
@@ -240,6 +309,25 @@ impl Module {
         let from = at as usize;
         let output = memory.data(&*store).get(from..from + len as usize);
         Ok(output.ok_or_else(|| invalid_range(STEP, at, len))?.to_vec())
+    }
+}
+
+/// Finds the version of the protocol that a module says it uses.
+fn version_of(module: &wasmi::Module) -> Result<u32, NotAGenerator> {
+    let versions = module.exports().filter_map(|export| {
+        let written = export.name().strip_prefix(VERSION_EXPORT)?;
+        let version: u64 = written.parse().ok()?;
+        // A version has only one spelling, so `01` and `+1` aren't versions.
+        (version > 0 && version.to_string() == written).then_some(version)
+    });
+    let versions: Vec<u64> = versions.collect();
+    match versions[..] {
+        [] => Err(NotAGenerator::NoVersion),
+        [version] => match u32::try_from(version) {
+            Ok(version) if version <= VERSION => Ok(version),
+            _ => Err(NotAGenerator::TooNew(version)),
+        },
+        _ => Err(NotAGenerator::SeveralVersions(versions)),
     }
 }
 

@@ -25,13 +25,18 @@
 //!
 //! # Message format
 //!
-//! The format in `docs/generator-protocol.md` can change (WoofWare/borzoi#1744).
-//! Both readers return a [`ReadError`] for malformed messages or a different
-//! [`SCHEMA`]. If a request, result or language version is unknown,
-//! [`Malformed::Unknown`] includes the name from the message.
+//! `docs/generator-protocol.md` describes the format. A new version of Doggerel
+//! still runs a generator that was built for an old one. To make that possible,
+//! the format has a [`VERSION`], which each message starts with.
+//!
+//! Both readers return a [`ReadError`] for malformed messages or another version.
+//! If a request, result or language version is unknown, [`Malformed::Unknown`]
+//! includes the name from the message.
 
 #[cfg(feature = "host")]
 mod host;
+#[cfg(feature = "host")]
+mod migrate;
 #[cfg(feature = "host")]
 mod module;
 mod wire;
@@ -42,15 +47,20 @@ use std::collections::BTreeMap;
 pub use host::{
     COMPILED, Declared, MAX_ROUNDS, MAX_SOURCE_BYTES, Refusal, SourceFile, SyntaxErrors, run,
 };
+#[cfg(all(feature = "host", feature = "test-support"))]
+pub use migrate::{Step, call};
 #[cfg(feature = "host")]
-pub use module::{MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES};
+pub use module::{
+    MAX_FUEL, MAX_MEMORY, Module, NotAGenerator, Stopped, TABLE_ELEMENT_BYTES, VERSION_EXPORT,
+};
 pub use wire::{Malformed, ReadError};
 
-// The tests compute the digest from the value table and grammar in
-// docs/generator-protocol.md so that a format change requires a new schema.
-/// The first eight bytes of every message encode this number in little-endian
-/// order. The generator and host must agree on it.
-pub const SCHEMA: u64 = 0x03fc_0579_515d_0cb2;
+// "Changing a format" in AGENTS.md says when to change this, and what to do then.
+/// The version of the protocol that this crate reads and writes.
+///
+/// One number covers everything that a generator and its host say to each other:
+/// these messages, the syntax trees in the answers, and the generated file.
+pub const VERSION: u32 = 1;
 
 /// An F# version the host can use to parse a requested file. Each version
 /// has a published syntax tree API (see `docs/ast-versioning-plan.md`).

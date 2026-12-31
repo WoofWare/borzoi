@@ -160,17 +160,27 @@ pub fn step<V: Version>(
     output.write()
 }
 
+const _: () = assert!(
+    borzoi_generator::VERSION == 1,
+    "`export!` has to export the name of the protocol's new version"
+);
+
 /// Exports a generator for a WebAssembly host.
 ///
 /// Invoke `borzoi_generator_author::export!()` in the module that defines
-/// your `fn step(&[u8]) -> Vec<u8>`. On `wasm32`, this exports the `allocate`
-/// and `step` functions described in `docs/generator-protocol.md`. On other
+/// your `fn step(&[u8]) -> Vec<u8>`. On `wasm32`, this exports the functions
+/// described in `docs/generator-protocol.md`: `allocate`, `step`, and one whose
+/// name tells the host which version of the protocol the generator uses. On other
 /// targets the macro expands to nothing.
 #[macro_export]
 macro_rules! export {
     () => {
         #[cfg(target_arch = "wasm32")]
         mod exports {
+            /// The host only looks at this function's name, and never calls it.
+            #[unsafe(no_mangle)]
+            extern "C" fn doggerel_protocol_1() {}
+
             /// Allocates `len` bytes for the host to write the input into.
             /// Pass the returned pointer and the same length to [`step`].
             #[unsafe(no_mangle)]

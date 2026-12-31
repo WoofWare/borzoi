@@ -1,0 +1,11 @@
+protocol 0xcd8adf1d1e7c2358
+print-wire 0x1927bcd144bf925f
+syntax-wire 4.6 0x8774ec2ee674af43
+syntax-wire 4.7 0x8774ec2ee674af43
+syntax-wire 5.0 0xd9ee52817a3e2685
+syntax-wire 6.0 0xd9ee52817a3e2685
+syntax-wire 7.0 0xd9ee52817a3e2685
+syntax-wire 8.0 0x12c16f800c47506e
+syntax-wire 9.0 0x44515315598e7b22
+syntax-wire 10.0 0x44515315598e7b22
+syntax-wire 11.0 0xf47071835dbdc731
