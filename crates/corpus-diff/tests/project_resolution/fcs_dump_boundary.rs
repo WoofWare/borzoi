@@ -228,13 +228,21 @@ fn driver_must_refuse(text: &str) -> bool {
     text.trim().is_empty() || text.contains(['\n', '\r'])
 }
 
-/// Return the default value of an optional field. Omitting a field
-/// with that value should leave the reply unchanged.
-fn default_of(field: &str) -> Option<Value> {
+/// Return the default value of an optional field of the request `good`.
+/// Omitting a field with that value should leave the reply unchanged.
+fn default_of(field: &str, good: &Value) -> Option<Value> {
     match field {
         "refs" | "defines" => Some(json!([])),
         "langversion" => Some(Value::Null),
         "exclusiveRefs" => Some(json!(false)),
+        // FCS names the assembly after the last source file unless it's
+        // told the name.
+        "assemblyName" => good["paths"]
+            .as_array()?
+            .last()?
+            .as_str()
+            .and_then(|p| Path::new(p).file_stem()?.to_str())
+            .map(|stem| json!(stem)),
         _ => None,
     }
 }
@@ -270,7 +278,7 @@ fn expected_for_line(dimension: Dimension, line: &[u8], good: &Value) -> Expect 
                 .collect();
             assert_eq!(missing.len(), 1, "one field is left out: {mutated}");
             let field = missing[0];
-            if default_of(field).as_ref() == good.get(field.as_str()) {
+            if default_of(field, good).as_ref() == good.get(field.as_str()) {
                 Expect::SameAnswer
             } else {
                 Expect::Error
@@ -290,6 +298,21 @@ fn check_line(answer: &str, expect: Expect, good_answer: &str) -> Result<&'stati
     }
 }
 
+/// A good request of a project-check op for `files`, which names the
+/// assembly as FCS would name it untold (after the last file), so that
+/// leaving the name out keeps the answer.
+fn project_check_request(files: &[String]) -> Value {
+    let last = files.last().expect("a request checks a file");
+    let stem = Path::new(last)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .expect("a source file has a UTF-8 stem");
+    json!({
+        "paths": files, "refs": [], "defines": [], "langversion": null,
+        "assemblyName": stem, "exclusiveRefs": false,
+    })
+}
+
 /// A command, a function that builds a valid JSON request for the
 /// given files, and the fields expected in a successful reply.
 struct JsonOp {
@@ -306,12 +329,12 @@ const JSON_OPS: &[JsonOp] = &[
     },
     JsonOp {
         name: "uses-project-batch",
-        good: |files| json!({"paths": files, "refs": [], "defines": [], "langversion": null, "exclusiveRefs": false}),
+        good: project_check_request,
         payload: &["Files", "Diagnostics"],
     },
     JsonOp {
         name: "xmldoc-batch",
-        good: |files| json!({"paths": files, "refs": [], "defines": [], "langversion": null, "exclusiveRefs": false}),
+        good: project_check_request,
         payload: &["Files", "Diagnostics"],
     },
     JsonOp {

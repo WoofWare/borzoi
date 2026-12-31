@@ -53,6 +53,9 @@ struct Loaded {
     refs: Vec<PathBuf>,
     symbols: Vec<String>,
     lang_version: Option<String>,
+    /// The name the evaluation gives the project's assembly, which FCS is told: a
+    /// referenced library's `InternalsVisibleTo` names the project by it.
+    assembly_name: String,
 }
 
 fn load(project: &Path, workspace: &mut Workspace, sema: &mut SemanticState) -> Loaded {
@@ -64,6 +67,9 @@ fn load(project: &Path, workspace: &mut Workspace, sema: &mut SemanticState) -> 
     // The version our side parsed at, always threaded: the oracle's own
     // default need not be ours.
     let lang_version = Some(workspace.lang_version_for_project(project).to_string());
+    let assembly_name = workspace
+        .assembly_name_for_project(project)
+        .unwrap_or_else(|| panic!("the evaluation isn't sure of {project:?}'s assembly name"));
     let mut symbols: Vec<String> = workspace.symbols_for_project(project).into_iter().collect();
     symbols.sort();
     let dotnet_root = workspace.dotnet_root_for_project(project);
@@ -98,6 +104,7 @@ fn load(project: &Path, workspace: &mut Workspace, sema: &mut SemanticState) -> 
         refs,
         symbols,
         lang_version,
+        assembly_name,
     }
 }
 
@@ -118,6 +125,7 @@ fn oracle(loaded: &Loaded, exclusive: bool) -> Vec<OracleFile> {
         &refs,
         exclusive,
         loaded.lang_version.as_deref(),
+        Some(&loaded.assembly_name),
         exclusive,
     )
 }
