@@ -123,6 +123,11 @@ const REACHED: &[Case] = &[
         typed: TypeFrom::Nowhere,
     },
     Case::Described {
+        kind: "local",
+        by_inference: false,
+        typed: TypeFrom::OwnFile,
+    },
+    Case::Described {
         kind: "member",
         by_inference: false,
         typed: TypeFrom::Nowhere,
