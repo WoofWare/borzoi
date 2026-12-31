@@ -734,7 +734,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 /// `internal` header. Every export inherits the floor; a `val private`
 /// deepens it to its own container.
 /// Record every container **at or under** `container` whose signature
-/// declares an `[<AutoOpen>]` type.
+/// declares a type that is or may be `[<AutoOpen>]`.
 ///
 /// Recursive because an `open` publishes the module's own names *and* those
 /// of its `[<AutoOpen>]` descendants: a borrowed name can therefore arrive
@@ -744,7 +744,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 fn collect_auto_open_type_containers(
     container: &[String],
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     collect_auto_open_type_containers_under(&mut container.to_vec(), decls, out);
 }
@@ -755,7 +755,7 @@ fn collect_auto_open_type_containers(
 fn collect_auto_open_type_containers_under(
     container: &mut Vec<String>,
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     for decl in decls {
         match decl {
@@ -763,17 +763,18 @@ fn collect_auto_open_type_containers_under(
                 // Before any of the export walker's `continue`s: a type it
                 // skips (an accessibility modifier, a dotted name) still
                 // publishes members if it is auto-open.
-                if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
-                    out.push(container.to_vec());
+                for defn in types.defns() {
+                    sig_type_may_be_auto_open(&defn).record(container, out);
                 }
             }
             // An exception is a type too, and may carry static members.
             SigDecl::Exception(exn) => {
-                if may_publish_statics(exn.attributes(), exn.syntax(), false) {
-                    out.push(container.to_vec());
-                }
+                may_publish_statics(exn.attributes(), exn.syntax(), false).record(container, out);
             }
             SigDecl::NestedModule(nm) => {
+                if contributors::module_may_open_itself(nm.attributes()) {
+                    out.of_modules.push(container.to_vec());
+                }
                 let Some(li) = nm.long_id() else { continue };
                 let depth = container.len();
                 container.extend(li.idents().map(|t| id_text(&t).to_string()));
@@ -789,13 +790,36 @@ fn collect_auto_open_type_containers_under(
     }
 }
 
+/// Whether a type of a signature is `[<AutoOpen>]`, and so publishes its static
+/// members where its container is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MayOpenItself {
+    /// It has an attribute spelled so.
+    Yes,
+    /// It has another attribute, which is `AutoOpenAttribute` only if
+    /// something renames that, and it has static members to publish.
+    IfRenamed,
+    No,
+}
+
+impl MayOpenItself {
+    /// Record that `container` holds a type with this answer.
+    fn record(self, container: &[String], out: &mut model::AutoOpenTypeContainers) {
+        match self {
+            MayOpenItself::Yes => out.certain.push(container.to_vec()),
+            MayOpenItself::IfRenamed => out.if_renamed.push(container.to_vec()),
+            MayOpenItself::No => {}
+        }
+    }
+}
+
 /// Whether a signature type may be `[<AutoOpen>]` and publish static members
 /// where its container is opened: spelled so, or carrying any attribute at all
 /// (an abbreviation can rename `AutoOpenAttribute`) while having statics to
 /// publish — a `static` member in its signature, or an abbreviation's
 /// borrowed ones. A type whose signature declares no static member publishes
 /// none, auto-open or not.
-fn sig_type_may_be_auto_open(defn: &TypeDefn) -> bool {
+fn sig_type_may_be_auto_open(defn: &TypeDefn) -> MayOpenItself {
     may_publish_statics(
         defn.attributes(),
         defn.syntax(),
@@ -811,17 +835,23 @@ fn may_publish_statics(
     attrs: impl Iterator<Item = AttributeList>,
     syntax: &SyntaxNode,
     abbreviation: bool,
-) -> bool {
+) -> MayOpenItself {
     let attrs: Vec<AttributeList> = attrs.collect();
     if attrs_auto_open(attrs.iter().cloned()) {
-        return true;
+        return MayOpenItself::Yes;
     }
-    !attrs.is_empty()
-        && (abbreviation
+    let statics = || {
+        abbreviation
             || syntax
                 .tokens_where(|k| k == SyntaxKind::STATIC_TOK)
                 .next()
-                .is_some())
+                .is_some()
+    };
+    if !attrs.is_empty() && statics() {
+        MayOpenItself::IfRenamed
+    } else {
+        MayOpenItself::No
+    }
 }
 
 /// Whether a signature type's cases are **certainly** in bare scope where
@@ -890,7 +920,8 @@ fn sig_type_slot_name(defn: &TypeDefn) -> Option<SyntaxToken> {
 /// cases, a single-ident abbreviation target (FCS reads one that names no
 /// type as a nullary union case), and exception constructors. Counted
 /// syntactically, modelled or not, since a declaration the export walk skips
-/// still occupies its name.
+/// still occupies its name. A name that an `[<AutoOpen>]` module among `decls`
+/// brings in is one of them, as it comes after the names around that module.
 fn contested_bare_value_names(decls: &[SigDecl]) -> HashSet<String> {
     let mut seen: HashSet<String> = HashSet::default();
     let mut contested: HashSet<String> = HashSet::default();
@@ -928,6 +959,9 @@ fn contested_bare_value_names(decls: &[SigDecl]) -> HashSet<String> {
             _ => {}
         }
     }
+    let opened = contributors::names_of_opened_modules(decls);
+    contested.extend(opened.names);
+    contested.extend(opened.values);
     contested
 }
 
@@ -938,7 +972,7 @@ fn collect_sig_container_exports(
     access_floor: Option<usize>,
     defs: &mut DefArena,
     exports: &mut Vec<model::SigExport>,
-    auto_open_type_containers: &mut Vec<Vec<String>>,
+    auto_open_type_containers: &mut model::AutoOpenTypeContainers,
 ) {
     let decls: Vec<SigDecl> = decls.collect();
     // Every container shape — a named `module M.N` header, a namespace-direct
@@ -1154,11 +1188,12 @@ fn mark_under_attributed_module(
 fn signature_surface(
     sig: &SigFile,
     qnof: &QualifiedNameOfFile,
+    recovery: &SyntaxRecovery,
     names: &NameTable,
 ) -> SignatureSurface {
     let mut roots = Vec::new();
     let mut auto_open_nested = Vec::new();
-    let mut auto_open_type_containers = Vec::new();
+    let mut auto_open_type_containers = model::AutoOpenTypeContainers::default();
     let mut value_paths = Vec::new();
     let mut bare_value_paths: Vec<Vec<String>> = Vec::new();
     let mut namespaces: HashSet<Vec<String>> = HashSet::default();
@@ -1260,7 +1295,7 @@ fn signature_surface(
                             // cannot list: the namespace hides behind the
                             // barrier, as an `[<AutoOpen>]` type's does.
                             if types.defns().any(|defn| sig_has_unnamed_case(&defn)) {
-                                auto_open_type_containers.push(ns.clone());
+                                auto_open_type_containers.certain.push(ns.clone());
                             }
                             for defn in types.defns() {
                                 if let Some(ident) = sig_type_slot_name(&defn) {
@@ -1316,14 +1351,14 @@ fn signature_surface(
                                     bare_value_paths.push(path.clone());
                                     value_paths.push(path);
                                 }
-                                None => auto_open_type_containers.push(ns.clone()),
+                                None => auto_open_type_containers.certain.push(ns.clone()),
                             }
                         }
                         // A `val` cannot sit directly under a namespace (FCS
                         // rejects it); if one parses, nothing here lists
                         // the name it would bring, so the namespace is
                         // treated as publishing names it cannot list.
-                        SigDecl::Val(_) => auto_open_type_containers.push(ns.clone()),
+                        SigDecl::Val(_) => auto_open_type_containers.certain.push(ns.clone()),
                         // An `open`, a directive, and a module abbreviation
                         // (file-local) put nothing in the namespace.
                         SigDecl::Open(_) | SigDecl::HashDirective(_) | SigDecl::ModuleAbbrev(_) => {
@@ -1409,6 +1444,7 @@ fn signature_surface(
         namespaces,
         namespace_slot_type_names,
         namespace_unexported_names,
+        opened: contributors::signature_open_names(sig, recovery),
         attribute_spellings,
     });
     SignatureSurface {
@@ -1936,7 +1972,7 @@ fn signature_slot(
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
 ) -> ResolvedFile {
-    let surface = signature_surface(sig, &pf.qnof, assemblies.names());
+    let surface = signature_surface(sig, &pf.qnof, &pf.recovery, assemblies.names());
     let mut rf = ResolvedFile::signature_slot(
         preceding.next_base(),
         surface.screen,
@@ -3151,6 +3187,7 @@ mod signature_surface_tests {
         ] {
             let parsed = parse_sig(src);
             assert!(parsed.errors.is_empty(), "{label}: {:?}", parsed.errors);
+            let recovery = SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -3159,9 +3196,13 @@ mod signature_surface_tests {
             .pop()
             .expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = signature_surface(&sig, &qnof, env.names());
+            let surface = signature_surface(&sig, &qnof, &recovery, env.names());
             assert!(
-                surface.screen.auto_open_type_containers.contains(&expected),
+                surface
+                    .screen
+                    .auto_open_type_containers
+                    .certain
+                    .contains(&expected),
                 "{label}: {expected:?} missing from {:?}",
                 surface.screen.auto_open_type_containers
             );

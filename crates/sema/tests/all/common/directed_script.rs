@@ -151,7 +151,8 @@ pub const DIRECTED: &[DirectedScript] = &[
     // After the edit an earlier file's `T` has a namesake whose place the
     // fold does not record (a headerless signature's types are at `M1`, but
     // the fold keeps no place for them), so a cold fold declines the
-    // reader's qualified case `N.T.X`.
+    // reader's qualified case `N.T.X`. The two `val`s keep the names that the
+    // signature declares the same, which are part of its `SigScreen`.
     DirectedScript {
         name: "headerless_signature_renames_a_type_to_a_namesake",
         field: FoldField::UnplacedTypes,
@@ -159,13 +160,13 @@ pub const DIRECTED: &[DirectedScript] = &[
         snapshots: &[
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type S = { T : int }\n",
+                "type S = { T : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type T = { S : int }\n",
+                "type T = { S : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],
