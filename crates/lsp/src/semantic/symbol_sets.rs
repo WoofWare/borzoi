@@ -22,11 +22,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use borzoi_cst::directives::names_in_conditions;
+use borzoi_sema::AssemblyEnv;
+
+use super::ReferenceShortfall;
 use crate::project_deferral::SymbolSetsVerdict;
 use crate::vfs::Vfs;
 use crate::workspace::{DecidedSymbols, SymbolSet};
-use borzoi_cst::directives::names_in_conditions;
 
 /// The most undecided names a project's files may mention for it to be folded
 /// under every set of values for them: 2⁵ = 32 sets.
@@ -35,6 +39,13 @@ pub(crate) const MOST_UNDECIDED_NAMES: usize = 5;
 /// The most files read over all of a project's sets, where that is more than
 /// four times its files.
 pub(crate) const MOST_FILES_READ: usize = 1024;
+
+/// The assembly env the first set's fold was given, which the request gives
+/// every other set's: the env reads no symbols, so it is the same for all of
+/// them, and references that took long to resolve (a restore) are resolved
+/// once, even where a transient failure keeps the env from being cached (the
+/// flag).
+pub(crate) type RequestEnv = Option<(Arc<AssemblyEnv>, Option<ReferenceShortfall>, bool)>;
 
 /// What reading the project whose Compile items are `files` under every
 /// symbol set comes to.
@@ -74,10 +85,6 @@ pub(super) fn symbol_sets(
 
 /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
 /// first giving every name `false`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no request is answered over symbol sets yet")
-)]
 pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
     (0..1u64 << names.len())
         .map(|bits| {
