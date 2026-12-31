@@ -629,8 +629,10 @@ impl<'src> Parser<'src> {
     /// (`hashDirectiveArg: string | INT32 | IDENT`) is a string literal or `int32`
     /// (a `CONST_EXPR`, reusing [`Self::parse_const_expr`]) or a source identifier
     /// such as `__SOURCE_DIRECTORY__` (an `IDENT_TOK`). Caller has verified the
-    /// cursor is at the raw `#` (`Token::Hash`).
-    pub(super) fn parse_hash_directive(&mut self) {
+    /// cursor is at the raw `#` (`Token::Hash`). `numbers` says whether this
+    /// reports a number F# rejects among the arguments, or leaves it to the
+    /// caller.
+    pub(super) fn parse_hash_directive(&mut self, numbers: DirectiveNumbers) {
         let hash_span = self
             .peek()
             .map(|(_, s)| s.clone())
@@ -638,6 +640,8 @@ impl<'src> Parser<'src> {
         self.drain_raw_up_to(hash_span.start);
         self.builder.start_node(SyntaxKind::HASH_DIRECTIVE_DECL);
         self.bump_into(SyntaxKind::HASH_TOK);
+        // F# reports at most one syntax error in a directive.
+        let mut reported = false;
         // Directive name.
         if matches!(
             self.peek(),
@@ -656,7 +660,12 @@ impl<'src> Parser<'src> {
                 message: "expected a directive name after `#`".to_string(),
                 span,
             });
+            reported = true;
         }
+        // F#'s lexer reads some forms of `#light` and `#indent` itself (see
+        // `fsharp_lexer_reads_directive`). We still parse them as directives,
+        // so after them we report nothing about numbers.
+        let lexer_reads_it = fsharp_lexer_reads_directive(&self.source[hash_span.start..]);
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
         // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
@@ -684,6 +693,30 @@ impl<'src> Parser<'src> {
                     )),
                     _,
                 )) => self.bump_into(SyntaxKind::IDENT_TOK),
+                // F#'s grammar takes only an `INT32` among a directive's
+                // numbers (`hashDirectiveArg` in `pars.fsy`), and reports a
+                // syntax error over any other number, or over a `..`. We end
+                // the directive there and report that error, but only for a
+                // number on the directive's own line: on a later line, layout
+                // can make the number a declaration of its own, which F#
+                // accepts. A number whose value its type can't hold already
+                // gets that error from `parse_const_payload`, which is the
+                // one error F# reports there.
+                Some((Ok(FilteredToken::Raw(tok)), span))
+                    if numbers == DirectiveNumbers::Report
+                        && !reported
+                        && !lexer_reads_it
+                        && !self.source[hash_span.start..span.start].contains(['\n', '\r'])
+                        && fsharp_rejects_in_directive(tok)
+                        && literal_value_error(tok).is_none() =>
+                {
+                    self.errors.push(ParseError {
+                        message: "only `int32` numbers are allowed in a directive's arguments"
+                            .to_string(),
+                        span: span.clone(),
+                    });
+                    break;
+                }
                 _ => break,
             }
         }
@@ -1001,6 +1034,89 @@ impl<'src> Parser<'src> {
                 Some((Ok(tok), _)) => return pred(&tok),
                 _ => return false,
             }
+        }
+    }
+}
+
+/// `true` if F#'s grammar rejects `tok` as a directive's argument: a number
+/// that isn't an `INT32` (an integer with no suffix or with `l`, even out of
+/// range), or a `..`.
+/// Whether [`Parser::parse_hash_directive`] reports a number F# rejects
+/// among a directive's arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DirectiveNumbers {
+    /// Report it, and end the directive there.
+    Report,
+    /// End the directive there and report nothing: the caller reports the
+    /// number itself, as the signature-file loop does.
+    LeaveToCaller,
+}
+
+fn fsharp_rejects_in_directive(tok: &Token<'_>) -> bool {
+    match tok {
+        Token::IntSuffixed(t) | Token::XIntSuffixed(t) => !(t.ends_with('l') && !t.ends_with("ul")),
+        Token::BigNum(_)
+        | Token::Decimal(_)
+        | Token::Float32(_)
+        | Token::Float64(_)
+        | Token::XIEEE32(_)
+        | Token::XIEEE64(_)
+        | Token::DotDot => true,
+        _ => false,
+    }
+}
+
+/// `true` if `text`, which begins at a `#`, begins with a form of `#light` or
+/// `#indent` that F#'s lexer reads itself (`lex.fsl`), so that F#'s parser
+/// never sees it:
+///
+/// - `#light`, then only spaces and tabs before the line break;
+/// - `#light` or `#indent`, then at least one space or tab, then `"on"` or
+///   `"off"`.
+///
+/// Any other directive, including `# light`, ``#``light`` ``, `#light "yes"`
+/// and `#light` at the end of the file, reaches F#'s parser as an ordinary
+/// directive.
+fn fsharp_lexer_reads_directive(text: &str) -> bool {
+    let (rest, is_light) = match text.strip_prefix("#light") {
+        Some(rest) => (rest, true),
+        None => match text.strip_prefix("#indent") {
+            Some(rest) => (rest, false),
+            None => return false,
+        },
+    };
+    let after_white = rest.trim_start_matches([' ', '\t']);
+    let has_white = after_white.len() < rest.len();
+    (is_light && (after_white.starts_with('\n') || after_white.starts_with("\r\n")))
+        || (has_white && (after_white.starts_with("\"on\"") || after_white.starts_with("\"off\"")))
+}
+
+#[cfg(test)]
+mod fsharp_lexer_reads_directive_tests {
+    use super::fsharp_lexer_reads_directive;
+
+    #[test]
+    fn forms_that_fsharps_lexer_reads_itself() {
+        for (text, expected) in [
+            ("#light\n", true),
+            ("#light \t\r\n", true),
+            ("#light \"on\"", true),
+            ("#light\t\"off\" 1", true),
+            ("#indent \"on\"", true),
+            ("#indent \"off\"", true),
+            ("#indent\n", false),
+            ("#light", false),
+            ("#light\r", false),
+            ("#light // a comment\n", false),
+            ("#light\"on\"", false),
+            ("#light \"onx\"", false),
+            ("#light @\"on\"", false),
+            ("#lighter \"on\"", false),
+            ("# light\n", false),
+            ("#``light``\n", false),
+            ("#foo\n", false),
+        ] {
+            assert_eq!(fsharp_lexer_reads_directive(text), expected, "{text:?}");
         }
     }
 }

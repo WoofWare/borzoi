@@ -839,3 +839,62 @@ proptest! {
         }
     }
 }
+
+/// Our types for the expressions in `source`, and for its definitions by
+/// name, whether or not it parses cleanly.
+fn expression_and_definition_types(source: &str) -> (usize, Vec<(String, String)>) {
+    let parsed = parse(source);
+    let recovery = SyntaxRecovery::of(&parsed);
+    let file = ImplFile::cast(parsed.root).expect("impl file");
+    let env = crate::common::empty_env();
+    let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+    let inferred = infer_file(
+        &file,
+        &resolved,
+        env,
+        &borzoi_sema::PrecedingTypes::default(),
+    );
+    let mut definitions: Vec<(String, String)> = (inferred.def_types().iter())
+        .map(|(def, ty)| {
+            (
+                resolved.def(*def).spelling(env).into_owned(),
+                ty.render(env),
+            )
+        })
+        .collect();
+    definitions.sort();
+    (inferred.types().len(), definitions)
+}
+
+/// A directive with a number F# rejects among its arguments (#2152), such as
+/// `#foo 1I`, is a syntax error, so inference publishes no type after it,
+/// neither for an expression nor for `y`, and F# publishes none either. With
+/// an `int32` argument (`#foo 1`), which F# accepts, `y` gets its type as
+/// usual.
+#[test]
+fn no_types_after_a_directive_with_a_number_fsharp_rejects() {
+    for arg in ["1I", "1L", "1uy", "1.0", "1m", "0x1L"] {
+        let source = format!("module M\n#foo {arg}\nlet y = 1\n");
+        assert!(
+            !parse(&source).errors.is_empty(),
+            "{source:?}: we should report an error"
+        );
+        let (expressions, definitions) = expression_and_definition_types(&source);
+        assert_eq!(expressions, 0, "{source:?}: we publish expression types");
+        assert!(
+            definitions.is_empty(),
+            "{source:?}: we publish definition types {definitions:?}"
+        );
+        let path = fixture_file("infer_lit", &source);
+        let fcs = parse_fcs_types(&invoke_fcs_dump("types", &path), &source);
+        assert!(fcs.is_empty(), "{source:?}: F# publishes types {fcs:?}");
+    }
+    let source = "module M\n#foo 1\nlet y = 1\n";
+    assert!(parse(source).errors.is_empty(), "{source:?} parses cleanly");
+    let (expressions, definitions) = expression_and_definition_types(source);
+    assert!(expressions > 0, "{source:?}: `1` should get a type");
+    assert!(
+        definitions.contains(&("y".to_string(), "System.Int32".to_string())),
+        "{source:?}: `y` should be an `int`, but we publish {definitions:?}"
+    );
+}

@@ -3,7 +3,91 @@
 //! numeric token to its `*_LIT` [`SyntaxKind`]. Split out of `parser/mod.rs`;
 //! every entry is a pure function over the literal's source text.
 
+use crate::lexer::Token;
 use crate::syntax::SyntaxKind;
+
+/// The node kind a number becomes, with the error for a number whose value
+/// its type can't hold, as F#'s lexer reports it. `None` for a token that
+/// isn't a number. Each number is read once, here.
+///
+/// - A bare integer must fit in `i32`. A hex, octal or binary one is read in
+///   32-bit two's complement (`lex.fsl`:411-419), so `0x80000000` is
+///   `i32::MIN` and only magnitudes past `u32` fail.
+/// - A suffixed integer must fit its suffix's type, and its suffix must be one
+///   we classify. If not, it is an `ERROR` token, so the tree stays lossless.
+/// - A float is read with its suffix and underscores removed (`evalFloat`,
+///   `lex.fsl`:212 and 283-285).
+/// - A hex float is a bit pattern (`lex.fsl`:498-509), so it must fit in 32
+///   bits for `lf` and in 64 bits for `LF`. The normaliser does the bit-cast.
+pub(super) fn classify_number(tok: &Token<'_>) -> Option<(SyntaxKind, Option<String>)> {
+    let error = |bad: bool, message: &dyn Fn() -> String| bad.then(message);
+    Some(match *tok {
+        Token::Int(text) => (
+            SyntaxKind::INT32_LIT,
+            error(validate_decimal_int(text).is_err(), &|| {
+                format!("integer literal {text:?} outside 32-bit signed range")
+            }),
+        ),
+        // The text keeps its `0x`/`0o`/`0b` prefix; the normaliser decodes
+        // the bit pattern.
+        Token::XInt(text) => (
+            SyntaxKind::INT32_LIT,
+            error(validate_xint_int32(text).is_err(), &|| {
+                format!("integer literal {text:?} outside 32-bit signed range")
+            }),
+        ),
+        Token::IntSuffixed(text) | Token::XIntSuffixed(text) => match classify_suffixed_int(text) {
+            Ok(kind) => (kind, None),
+            Err(IntSuffixedError::UnsupportedSuffix) => (
+                SyntaxKind::ERROR,
+                Some(format!(
+                    "integer suffix in {text:?} not yet supported in phase 2"
+                )),
+            ),
+            Err(IntSuffixedError::OutOfRange) => (
+                SyntaxKind::ERROR,
+                Some(format!("integer literal {text:?} outside its type's range")),
+            ),
+        },
+        Token::Float64(text) => (
+            SyntaxKind::IEEE64_LIT,
+            error(
+                text.chars()
+                    .filter(|c| *c != '_')
+                    .collect::<String>()
+                    .parse::<f64>()
+                    .is_err(),
+                &|| format!("invalid float literal {text:?}"),
+            ),
+        ),
+        Token::Float32(text) => (
+            SyntaxKind::IEEE32_LIT,
+            error(!float32_body_parses(text), &|| {
+                format!("invalid float32 literal {text:?}")
+            }),
+        ),
+        Token::XIEEE32(text) => (
+            SyntaxKind::IEEE32_LIT,
+            error(validate_xieee32(text).is_err(), &|| {
+                format!("hex float32 literal {text:?} body doesn't fit 32 bits")
+            }),
+        ),
+        Token::XIEEE64(text) => (
+            SyntaxKind::IEEE64_LIT,
+            error(validate_xieee64(text).is_err(), &|| {
+                format!("hex float literal {text:?} body doesn't fit 64 bits")
+            }),
+        ),
+        _ => return None,
+    })
+}
+
+/// The error for a number whose value its type can't hold
+/// ([`classify_number`]), or `None` for a number it can and for any other
+/// token.
+pub(super) fn literal_value_error(tok: &Token<'_>) -> Option<String> {
+    classify_number(tok).and_then(|(_, error)| error)
+}
 
 /// `Ok(())` if the lexer's decimal-int text fits in `i32`; FCS reports
 /// `lexOutsideThirtyTwoBitSigned` for out-of-range literals such as
