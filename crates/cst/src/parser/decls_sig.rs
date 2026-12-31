@@ -1056,6 +1056,8 @@ impl<'src> Parser<'src> {
     /// `OBLOCKEND`, the explicit `end` keyword, a module-separator `OBLOCKSEP`, or
     /// a deferred member kind), leaving it for the caller.
     pub(super) fn parse_sig_member_block_items(&mut self) {
+        // Whether a `;` has come since the last member. `opt_seps` holds one.
+        let mut after_semi = false;
         loop {
             // Leading attribute lists on a member sig (slice 8). In member position
             // a leading `[<` can only be an attributed member sig, so parse the
@@ -1085,19 +1087,27 @@ impl<'src> Parser<'src> {
                 None
             };
 
+            if !matches!(
+                self.peek(),
+                Some((
+                    Ok(FilteredToken::Virtual(Virtual::BlockSep) | FilteredToken::Raw(Token::Semi)),
+                    _
+                ))
+            ) {
+                after_semi = false;
+            }
             if self.peek_is_member_sig_start() {
                 // A type-definition member-sig body admits a `= <literal>` value
                 // (phase 10.12 member-literal): `allow_literal = true`.
-                let had_literal_rhs = self.parse_member_sig_at(member_cp, true);
+                let has_rhs_block = self.parse_member_sig_at(member_cp, true);
                 // A `= <literal>` member value (phase 10.12 member-literal) leaves
                 // its offside RHS-block close `OBLOCKEND` then the item's
                 // `ODECLEND` (mirrors the impl loop's `has_rhs_block` terminator);
                 // drain both so the next member sig — or the body-close — is
                 // reached rather than the loop breaking on the RHS-close virtual.
-                // (A trailing `;` is absorbed by the RHS seq-block, as at module
-                // level; a newline-separated sibling's `OBLOCKSEP` is handled by
-                // the separator arm below on the next iteration.)
-                if had_literal_rhs {
+                // (A newline-separated sibling's `OBLOCKSEP` is handled by the
+                // separator arm below on the next iteration.)
+                if has_rhs_block {
                     if matches!(
                         self.peek(),
                         Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
@@ -1174,7 +1184,15 @@ impl<'src> Parser<'src> {
                 }
                 // A `;` / `;;` top separator (FCS's `opt_seps`) between member
                 // sigs on one line (`abstract A : int; abstract B : int`).
-                Some((Ok(FilteredToken::Raw(Token::Semi)), _)) => {
+                Some((Ok(FilteredToken::Raw(Token::Semi)), span)) => {
+                    let span = span.clone();
+                    if after_semi {
+                        self.errors.push(ParseError {
+                            message: "expected a member after `;`".to_string(),
+                            span,
+                        });
+                    }
+                    after_semi = true;
                     self.bump_into(SyntaxKind::SEMI_TOK);
                 }
                 Some((Ok(FilteredToken::Raw(Token::SemiSemi)), _)) => {
@@ -1395,9 +1413,10 @@ impl<'src> Parser<'src> {
     /// LexFilter-swallowed so the *next* filtered token after the type is the
     /// enclosing binding's `=` — which must not be mistaken for a member literal.
     ///
-    /// Returns `true` iff a `= <literal>` value was consumed — its offside RHS
-    /// block leaves a close `OBLOCKEND` the caller's member-block loop must drain
-    /// (mirrors the impl-side `has_rhs_block`).
+    /// Returns `true` iff a `= <literal>` value opened an offside block, whose
+    /// close `OBLOCKEND` the caller's member-block loop must drain (mirrors the
+    /// impl-side `has_rhs_block`). A member that follows another on its line opens
+    /// none (see [`Self::parse_member_defn_at`]).
     pub(super) fn parse_member_sig_at(
         &mut self,
         cp: Option<Checkpoint>,
@@ -1621,8 +1640,7 @@ impl<'src> Parser<'src> {
         // Optional `= <literal>` value (phase 10.12 member-literal) — FCS's
         // `classMemberSpfn` member arm ends in the same `optLiteralValueSpfn =
         // EQUALS declExpr` as the module-level `valSpfn`, storing the RHS in this
-        // member's `SynValSig.synExpr`. Reuse `parse_let_equals_rhs` exactly as
-        // `parse_val_sig_decl_at` does: consume the `=` + opening `OBLOCKBEGIN`,
+        // member's `SynValSig.synExpr`. Consume the `=` and any `OBLOCKBEGIN`,
         // gather the expression into the open `VAL_SIG`, and leave the closing
         // `OBLOCKEND` for the enclosing member-block loop so a following sibling
         // sig is reached. Gated on `!is_new_ctor`: FCS's `new`-ctor production
@@ -1632,14 +1650,13 @@ impl<'src> Parser<'src> {
         // exposes the enclosing binding's `=`) never claims it. (The `with
         // get/set` clause below is a distinct, mutually exclusive form, handled
         // after the close.)
-        let had_literal_rhs = if allow_literal
+        let opened_block = if allow_literal
             && !is_new_ctor
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Raw(Token::Equals)), _))
             ) {
-            self.parse_let_equals_rhs(false);
-            true
+            self.parse_member_sig_literal()
         } else {
             false
         };
@@ -1670,7 +1687,39 @@ impl<'src> Parser<'src> {
             self.parse_member_sig_get_set_clause(is_abstract);
         }
         self.builder.finish_node(); // MEMBER_SIG
-        had_literal_rhs
+        opened_block
+    }
+
+    /// Parse a member signature's `= <literal>`, FCS's `optLiteralValueSpfn`: one
+    /// `declExpr`. Without a block of its own, a `;` after it is the member list's,
+    /// and with one it is an error.
+    ///
+    /// Returns whether the `=` opened a block, whose `OBLOCKEND` it leaves.
+    fn parse_member_sig_literal(&mut self) -> bool {
+        self.bump_into(SyntaxKind::EQUALS_TOK);
+        let opened_block = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _))
+        );
+        if opened_block {
+            self.bump_into(SyntaxKind::ERROR);
+        }
+        if self.peek_is_expr_start() {
+            self.parse_expr();
+        } else {
+            let span = self
+                .peek()
+                .map(|(_, span)| span.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "expected expression after `=`".to_string(),
+                span,
+            });
+        }
+        if opened_block {
+            self.drain_let_rhs_block();
+        }
+        opened_block
     }
 
     /// Parse a signature `inherit` member sig (`SynMemberSig.Inherit`) into the
