@@ -1,6 +1,6 @@
 # pawprint-268: the harness fix
 
-**Commit:** `5c62aae95` on `claude/files-by-full-path`, one commit on `origin/main`.
+**Commit:** `29e3ff32c` on `claude/files-by-full-path`, one commit on `origin/main`.
 
 ## What it claims
 
