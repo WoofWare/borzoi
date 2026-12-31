@@ -598,8 +598,7 @@ fn a_renamed_symbol_drops_its_sets_folds() {
         };
         for set in every_set(&names) {
             never_superseded(sema.resolved_prefix_in(
-                &proj,
-                &set,
+                &FoldKey::new(&proj, &set),
                 usize::MAX,
                 &mut ws,
                 &docs,
