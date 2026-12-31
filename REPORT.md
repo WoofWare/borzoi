@@ -1,8 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (a00b3cf8),
-on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d). **Not pushed yet:** a
-fresh subagent is reviewing it first, as you asked. This restarts the parked
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (ad1678b2),
+on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d). Pushed after the
+fresh review below; ready for Codex round 1. This restarts the parked
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
 alone).
@@ -64,6 +64,33 @@ It's the verdict's sketch, checked:
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
 
+## The fresh review
+
+A fresh subagent was given the commit, the verdict and the issue, but not my
+reasoning. It found **no defect**.
+- **Hand-written shapes:** 20 shapes and 5 edit sequences on one long-lived
+  server, 4,102 positions, 298 definitions given. It covered paths split in
+  three ways, declarations only some sets have, conditional `[<AutoOpen>]` and
+  `[<RequireQualifiedAccess>]`, `(*` and triple-quoted strings swallowing
+  directives, `.fsi` pairs, and `DefineConstants` deciding a name and then not.
+- **Generated projects:** 600 cases with a split path in each, 1,991
+  definitions over the sets.
+- **Results:** 0 definitions that differ from a told server's, 0 in skipped
+  code, 0 hovers saying "No definition available" where definition answered.
+- It disabled the transient rule, and its test failed: the test is honest.
+
+Concerns from reading, none of them wrong answers:
+- **Cost.** It checked whether a set skips the cursor's code only as the loop
+  reached that set, after folding the earlier sets. Fixed in ad1678b2: every
+  set is checked before any is folded. The undo check still fails without it.
+- **Lost explanations.** Where the sets are tried, hover no longer explains a
+  missing definition, also in a `.fsi` file or at a position where the sets
+  decline. The verdict accepted this.
+- **The single-file fallback** still answers where the sets decline, but only in
+  files that read no undecided name. Probed, no violation.
+- **The env's name table** doesn't grow per set: 508 to 512 entries over 16
+  sets.
+
 ## SDK searches in a cold request
 
 Item 5 of your message. A project with no recorded SDK root and 5 names (32
@@ -93,7 +120,7 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on a00b3cf8: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on ad1678b2: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
