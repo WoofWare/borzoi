@@ -833,3 +833,399 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     let (mut state, uri) = orphan_state(src);
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
+
+/// A one-project world: `project` as the project file, and `files` (name,
+/// text) on disk and open, in a fresh state.
+fn project_state(project: &str, files: &[(&str, &str)]) -> (TempDir, State, Vec<Uri>) {
+    let tmp = TempDir::new().unwrap();
+    write(&tmp.path().join("P.fsproj"), project);
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    let mut uris = Vec::new();
+    for (name, text) in files {
+        let path = tmp.path().join(name);
+        write(&path, text);
+        let uri = Uri::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), (*text).to_string());
+        uris.push(uri);
+    }
+    (tmp, state, uris)
+}
+
+/// A project that evaluates, compiling `items` in order.
+fn plain_project(items: &[&str]) -> String {
+    let items: String = items
+        .iter()
+        .map(|item| format!("<Compile Include=\"{item}\" />"))
+        .collect();
+    format!("<Project><ItemGroup>{items}</ItemGroup></Project>")
+}
+
+/// In a project the folds serve, a use the resolver leaves undecided
+/// (`limit` in `not (limit = 2)`, where `not` is not known to be a function,
+/// so `limit` may be a named argument) keeps the binder's empty list from
+/// being given: FCS reads an equality there and reports a use
+/// (handlers_references_diff's `viaCallee`). The answer names the line.
+#[test]
+fn an_undecided_use_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "let limit = 2\nlet r = not (limit = 2)\n")],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 0, 4, false));
+    let path = uris[0].to_file_path().unwrap();
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: path,
+            line: 2
+        })
+    );
+}
+
+/// The line an undecided use is named by is counted as the client counts
+/// lines, a carriage return alone ending one too: each line end of the
+/// file, spelled every way the server reads one.
+#[test]
+fn an_undecided_use_is_named_by_the_clients_line() {
+    for (end, line) in [("\n", 4), ("\r\n", 4), ("\r", 4)] {
+        let text = format!("module Q{end}let limit = 2{end}{end}let r = not (limit = 2){end}");
+        let (_tmp, mut state, uris) =
+            project_state(&plain_project(&["Lib.fs"]), &[("Lib.fs", &text)]);
+        let answer = references::handle(&mut state, params(&uris[0], 1, 4, false));
+        let path = uris[0].to_file_path().unwrap();
+        assert_eq!(
+            answer,
+            Err(references::UsesUnknown::NameWrittenElsewhere { file: path, line }),
+            "line ends {end:?}"
+        );
+    }
+    // The review's example: a carriage return alone, after a `\r\n`.
+    let text = "module Q\nlet limit = 2\r\n\rlet r = not (limit = 2)\n";
+    let (_tmp, mut state, uris) = project_state(&plain_project(&["Lib.fs"]), &[("Lib.fs", text)]);
+    let answer = references::handle(&mut state, params(&uris[0], 1, 4, false));
+    let path = uris[0].to_file_path().unwrap();
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: path,
+            line: 4
+        })
+    );
+}
+
+/// Inside a token that spans many lines (the `ERROR` token parser recovery
+/// drains the rest of a file into, after 300 nested parentheses on line 3),
+/// the undecided use is named by the line the spelling is on, 54, not the
+/// line the token starts on.
+#[test]
+fn an_undecided_use_in_recovered_text_is_named_by_its_own_line() {
+    let filler: String = (0..50).map(|i| format!("let f{i} = {i}\n")).collect();
+    let later = format!(
+        "module B\nopen A\nlet r = {}1{}\n{filler}let a = limit\n",
+        "(".repeat(300),
+        ")".repeat(300)
+    );
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["A.fs", "B.fs"]),
+        &[("A.fs", "module A\nlet limit = 2\n"), ("B.fs", &later)],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 4, false));
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: uris[1].to_file_path().unwrap(),
+            line: 54
+        })
+    );
+}
+
+/// The control: alone in the same project, `limit` has no use, and every
+/// name spelled like it was answered, so the empty list is given.
+#[test]
+fn an_unused_value_in_a_served_project_answers_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "let limit = 2\n")],
+    );
+    assert_eq!(
+        references::handle(&mut state, params(&uris[0], 0, 4, false)),
+        Ok(Vec::new())
+    );
+}
+
+/// A file analysed alone never gives an empty list: in a project that does
+/// not evaluate (a missing import), a later file could use `limit`.
+#[test]
+fn a_file_analysed_alone_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        "<Project><Import Project=\"missing.props\" /><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+        &[("Lib.fs", "let limit = 2\n")],
+    );
+    assert_eq!(
+        references::handle(&mut state, params(&uris[0], 0, 4, false)),
+        Err(references::UsesUnknown::OneFileSearched)
+    );
+}
+
+/// Nor does a project's signature file, which is analysed alone.
+#[test]
+fn a_signature_file_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Sig.fsi", "Sig.fs"]),
+        &[
+            ("Sig.fsi", "module Sig\ntype Inner = int\n"),
+            ("Sig.fs", "module Sig\ntype Inner = int\n"),
+        ],
+    );
+    assert_eq!(
+        references::handle(&mut state, params(&uris[0], 1, 5, false)),
+        Err(references::UsesUnknown::OneFileSearched)
+    );
+}
+
+/// A name no cursor is served at its use (`π` between two `+`) keeps the
+/// binder's empty list from being given.
+#[test]
+fn a_use_no_cursor_is_served_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "let π = 10\nlet c = 1+π+1\n")],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 0, 4, false));
+    assert!(
+        matches!(
+            &answer,
+            Err(references::UsesUnknown::NameWrittenElsewhere { line: 2, .. })
+        ),
+        "{answer:?}"
+    );
+}
+
+/// A numeric literal with a suffix calls its module's `FromOne` (`1N` is
+/// `NumericLiteralN.FromOne ()`) without writing the name, and FCS reports
+/// no use there, so those members are not searched by name.
+#[test]
+fn a_numeric_literals_member_is_not_searched_by_name() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module Lib\nmodule NumericLiteralN =\n    let FromZero () = 0\n    \
+             let FromOne () = 1\n    let FromInt32 (n: int) = n\nlet x = 1N\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 3, 8, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// A declaration written in backticks may hold what no plain name can, so it
+/// is not searched by name.
+#[test]
+fn a_backticked_declaration_is_not_searched_by_name() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "module Lib\nlet ``limit`` = 1\n")],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 6, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// A type whose name ends in `Attribute` is used without that ending too, so
+/// a type is not searched by its name: `FooAttribute`'s empty list is not
+/// given.
+#[test]
+fn an_attribute_type_is_not_searched_by_name() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "type FooAttribute() = class end\nlet y = Foo.Bar\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 0, 5, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// A use is compared without its backticks: an unrecorded ``` ``limit`` ```
+/// keeps `limit`'s empty list from being given.
+#[test]
+fn a_backticked_use_is_looked_for() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "let limit = 2\nlet r = not (``limit`` = 2)\n")],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 0, 4, false));
+    assert!(
+        matches!(
+            &answer,
+            Err(references::UsesUnknown::NameWrittenElsewhere { line: 2, .. })
+        ),
+        "{answer:?}"
+    );
+}
+
+/// An operator is used by other spellings than its declaration's, so its
+/// empty list is never given.
+#[test]
+fn an_operator_is_not_searched_by_spelling() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[("Lib.fs", "let (~-.) (x: float) = x\nlet r = 1\n")],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 0, 6, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// A method's parameter is used by a named argument in another file, where
+/// no record names it: FCS reports `used = 2` in B.fs as a use of the
+/// parameter, so the parameter's empty list is not given.
+#[test]
+fn a_parameter_set_by_name_in_another_file_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["A.fs", "B.fs"]),
+        &[
+            (
+                "A.fs",
+                "module A\ntype C =\n    static member M(used: int) = 1\n",
+            ),
+            ("B.fs", "module B\nlet r = A.C.M(used = 2)\n"),
+        ],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 2, 20, false));
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: uris[1].to_file_path().unwrap(),
+            line: 2
+        })
+    );
+}
+
+/// So is a primary constructor's parameter set by name from another file.
+#[test]
+fn a_constructor_parameter_set_by_name_in_another_file_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["A.fs", "B.fs"]),
+        &[
+            (
+                "A.fs",
+                "module A\ntype C(timeout: int) =\n    member _.X = 1\n",
+            ),
+            ("B.fs", "module B\nlet c = A.C(timeout = 3)\n"),
+        ],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 7, false));
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: uris[1].to_file_path().unwrap(),
+            line: 2
+        })
+    );
+}
+
+/// A headerless script's types and cases are named from a later file through
+/// its implicit module (`Helpers.Colour`, `Helpers.Red`); a type and a case
+/// are not searched by name, so their empty lists are not given.
+#[test]
+fn a_headerless_scripts_type_used_from_a_later_file_refuses_the_empty_list() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Helpers.fsx", "Main.fs"]),
+        &[
+            ("Helpers.fsx", "type Colour = Red | Green\n"),
+            (
+                "Main.fs",
+                "module Main\nlet c : Helpers.Colour = Helpers.Red\n",
+            ),
+        ],
+    );
+    for (character, what) in [(6, "Colour"), (15, "Red")] {
+        let answer = references::handle(&mut state, params(&uris[0], 0, character, false));
+        assert_eq!(
+            answer,
+            Err(references::UsesUnknown::UnsearchableName),
+            "{what}"
+        );
+    }
+}
+
+/// `(?)` is used as `?`, a token of another kind, so it is not searched by
+/// spelling: the empty list is not given.
+#[test]
+fn the_dynamic_operator_is_not_searched_by_spelling() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module Ops\nlet (?) (m: Map<string, int>) (key: string) = m.[key]\nlet v = (Map.ofList [ \"a\", 1 ])?a\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 5, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// An active pattern's case at its definition and at its uses are separate
+/// symbols, so a case's empty list is not given even where every token
+/// spelled like it is answered (the body here never spells `Big`).
+#[test]
+fn an_active_pattern_case_is_not_searched_by_spelling() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module Lib\nlet (|Big|_|) n = if n > 10 then Some () else None\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 7, false));
+    assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
+}
+
+/// In a dot-lambda's method call (`_.Substring(startIndex = …)`) the left of
+/// the `=` may be the method's parameter, as FCS reads it: it is no use of the
+/// module value `startIndex`, so the binder's list is not given as one.
+#[test]
+fn a_dot_lambda_methods_named_argument_is_not_a_use() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module M\nlet startIndex = 1\nlet f (xs: string list) = xs |> List.map _.Substring(startIndex = startIndex)\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 1, 6, false));
+    // The value side, after the `=`, is the one use.
+    let starts: Vec<Position> = answer
+        .expect("the value side is listed")
+        .iter()
+        .map(|l| l.range.start)
+        .collect();
+    assert_eq!(
+        starts,
+        vec![Position {
+            line: 2,
+            character: 66
+        }]
+    );
+}
+
+/// `Circle(radius = 2.0)` over a case with no field `radius`, and a field
+/// type neither `bool` nor a type variable: FCS rejects it and records no use
+/// of the module value `radius`, so it is not listed as one.
+#[test]
+fn a_mistyped_case_field_label_is_not_a_use() {
+    let (_tmp, mut state, uris) = project_state(
+        &plain_project(&["Lib.fs"]),
+        &[(
+            "Lib.fs",
+            "module M\ntype Shape = Circle of r: float\nlet radius = 1.0\nlet c = Circle(radius = 2.0)\n",
+        )],
+    );
+    let answer = references::handle(&mut state, params(&uris[0], 2, 6, false));
+    assert_eq!(
+        answer,
+        Err(references::UsesUnknown::NameWrittenElsewhere {
+            file: uris[0].to_file_path().unwrap(),
+            line: 4
+        })
+    );
+}

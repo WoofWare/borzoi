@@ -9,6 +9,12 @@
 //! Only count it as a reference to a value when we can rule out a label. If we can't
 //! identify the cursor's symbol, [`UsesUnknown`] explains why. The server reports
 //! `RequestFailed` so clients can distinguish a failed search from an empty result.
+//!
+//! Asked without the declaration, we answer an empty list only for a value,
+//! a parameter or a pattern's local that we analyse as part of a project, and
+//! only when its name's text appears nowhere in the project except at its
+//! declaration (`written_only_at_declaration`). Otherwise we say why we can't
+//! answer. We don't claim to find uses in other projects (#175).
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -18,8 +24,9 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_sema::{DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
+use borzoi_sema::{Def, DefKind, InferredFile, ItemId, Resolution, ResolvedFile, ResolvedProject};
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason_in;
@@ -30,7 +37,7 @@ use crate::handlers::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
-use crate::position::position_to_offset;
+use crate::position::{offset_to_position, position_to_offset};
 use crate::semantic::{PrefixInference, ProjectParses, ReferenceShortfall};
 use crate::server::State;
 use crate::vfs::Vfs;
@@ -59,6 +66,27 @@ pub enum UsesUnknown {
     /// of the value it names. The filter is a coarser test than the
     /// resolver's, so hover and definition may know the name.
     PossibleLabel,
+    /// We found no uses, but we analysed the file on its own rather than as
+    /// part of a project, so another file may use the symbol.
+    OneFileSearched,
+    /// We found no uses, but the symbol's name also appears somewhere other
+    /// than its declaration, and we don't check what it means there. `file`
+    /// and `line` (counted from 1) give the first such place.
+    NameWrittenElsewhere { file: PathBuf, line: usize },
+    /// We found no uses, but `file` is a script, which can load another file
+    /// with `#load`. The build compiles the loaded file, and we don't search
+    /// it.
+    ScriptInProject { file: PathBuf },
+    /// We found no uses, but the build might compile the project for more
+    /// than one target framework (or we can't tell), and each can compile
+    /// different files. We only analyse one of them.
+    SeveralFrameworks,
+    /// We found no uses, but we only look for uses of a symbol by searching
+    /// for its name, and we can't do that for this one. Either it isn't a
+    /// value, a parameter or a pattern's local, or its declaration isn't one
+    /// plain identifier (it's in backticks, it's an operator's compiled name
+    /// `op_…`, or it's a member that a numeric literal calls).
+    UnsearchableName,
 }
 
 /// Introduction to the message shown when the symbol at the cursor is unknown.
@@ -92,6 +120,32 @@ impl UsesUnknown {
                                            go-to-definition do, so they may know more here. This \
                                            doesn't mean the name has no uses."
                 .to_string(),
+            UsesUnknown::OneFileSearched => "Find-references found no uses in this file, but \
+                                             it couldn't search the rest of the project, so \
+                                             another file may use this symbol."
+                .to_string(),
+            UsesUnknown::NameWrittenElsewhere { file, line } => format!(
+                "Find-references found no uses, but this symbol's name also appears at \
+                 {}:{line}, and find-references doesn't check what it means there. So it can't \
+                 tell whether the symbol is unused.",
+                file.display()
+            ),
+            UsesUnknown::ScriptInProject { file } => format!(
+                "Find-references found no uses, but {} is a script, which can load other \
+                 files with `#load`. The build compiles those files, but find-references \
+                 doesn't search them, so it can't tell whether the symbol is unused.",
+                file.display()
+            ),
+            UsesUnknown::SeveralFrameworks => "Find-references found no uses, but this project \
+                                               may be built for more than one target framework, \
+                                               and each build can compile different files. \
+                                               Find-references only searches one of them, so it \
+                                               can't tell whether the symbol is unused."
+                .to_string(),
+            UsesUnknown::UnsearchableName => "Find-references found no uses, but it can't \
+                                              search for this kind of symbol by name, so it \
+                                              can't tell whether the symbol is unused."
+                .to_string(),
         }
     }
 }
@@ -118,6 +172,8 @@ pub fn handle_watched(
         resolutions_scanned = tracing::field::Empty,
         label_head_steps = tracing::field::Empty,
         label_export_entries = tracing::field::Empty,
+        spelling_files_searched = tracing::field::Empty,
+        spelling_matches_examined = tracing::field::Empty,
         result_count = tracing::field::Empty,
     );
     let _guard = span.enter();
@@ -132,6 +188,8 @@ pub fn handle_watched(
         span.record("project_files", 0_i64);
         span.record("files_scanned", 0_i64);
         span.record("resolutions_scanned", 0_i64);
+        span.record("spelling_files_searched", 0_i64);
+        span.record("spelling_matches_examined", 0_i64);
         span.record("result_count", 0_i64);
         return Ok(Err(UsesUnknown::NoText));
     };
@@ -155,31 +213,48 @@ pub fn handle_watched(
             project_reason,
         ),
     };
-    let scan = answer.scan.as_ref().ok();
+    let work = answer.work;
     span.record("mode", answer.mode);
     span.record("target_kind", answer.target_kind);
     span.record("project_files", answer.project_files as i64);
-    span.record("files_scanned", scan.map_or(0, |s| s.files_scanned) as i64);
+    span.record("files_scanned", work.files_scanned as i64);
+    span.record("resolutions_scanned", work.resolutions_scanned as i64);
     span.record(
-        "resolutions_scanned",
-        scan.map_or(0, |s| s.resolutions_scanned) as i64,
+        "spelling_files_searched",
+        work.spelling.files_searched as i64,
     );
-    span.record("result_count", scan.map_or(0, |s| s.locations.len()) as i64);
-    span.record("label_head_steps", answer.label_cost.head_steps as i64);
     span.record(
-        "label_export_entries",
-        answer.label_cost.export_entries as i64,
+        "spelling_matches_examined",
+        work.spelling.matches_examined as i64,
     );
-    Ok(answer.scan.map(|scan| scan.locations))
+    span.record("label_head_steps", work.label.head_steps as i64);
+    span.record("label_export_entries", work.label.export_entries as i64);
+    span.record(
+        "result_count",
+        answer.answer.as_ref().map_or(0, Vec::len) as i64,
+    );
+    Ok(answer.answer)
 }
 
 struct ReferencesAnswer {
     mode: &'static str,
     target_kind: &'static str,
     project_files: usize,
-    scan: Result<ReferenceScan, UsesUnknown>,
+    /// What the answer searched, whatever it came to.
+    work: ScanWork,
+    answer: Result<Vec<Location>, UsesUnknown>,
+}
+
+/// What a references answer searched: the files and records we collected the
+/// list from ([`ReferenceScan`]), and the files we searched for the name
+/// before answering an empty list ([`SpellingSweep`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct ScanWork {
+    files_scanned: usize,
+    resolutions_scanned: usize,
+    spelling: SpellingSweep,
     /// What the project's label filter cost; nothing where it did not run.
-    label_cost: LabelCost,
+    label: LabelCost,
 }
 
 /// What [`project_references`] found.
@@ -280,6 +355,7 @@ fn project_references(
         return Ok(alone);
     };
     watch.check()?;
+    let several_frameworks = state.workspace.may_build_several_frameworks(&project);
     let State {
         semantic,
         workspace,
@@ -368,8 +444,8 @@ fn project_references(
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
-            scan: Err(project_reason()),
-            label_cost: LabelCost::default(),
+            work: ScanWork::default(),
+            answer: Err(project_reason()),
         }));
     }
     let mut labels = ProjectLabels::new(&fold);
@@ -378,8 +454,11 @@ fn project_references(
             mode: "project",
             target_kind: resolution_kind(target_res),
             project_files,
-            scan: Err(UsesUnknown::PossibleLabel),
-            label_cost: labels.cost,
+            work: ScanWork {
+                label: labels.cost,
+                ..ScanWork::default()
+            },
+            answer: Err(UsesUnknown::PossibleLabel),
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
@@ -392,13 +471,202 @@ fn project_references(
         docs,
         watch,
     )?;
+    // An empty list means "no uses", so give one only when the target's name
+    // appears nowhere except at its declaration.
+    let (verdict, spelling) = if scan.locations.is_empty() && several_frameworks {
+        (
+            Err(UsesUnknown::SeveralFrameworks),
+            SpellingSweep::default(),
+        )
+    } else if scan.locations.is_empty() {
+        written_only_at_declaration(&fold, target_res, idx, watch)?
+    } else {
+        (Ok(()), SpellingSweep::default())
+    };
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(scan),
-        label_cost: labels.cost,
+        work: ScanWork {
+            files_scanned: scan.files_scanned,
+            resolutions_scanned: scan.resolutions_scanned,
+            spelling,
+            label: labels.cost,
+        },
+        answer: verdict.map(|()| scan.locations),
     }))
+}
+
+/// What [`written_only_at_declaration`] did: how many files it searched for
+/// the target's name, and how many places it found the name at.
+#[derive(Debug, Clone, Copy, Default)]
+struct SpellingSweep {
+    files_searched: usize,
+    /// The places where we found the name ([`written_elsewhere`]): at most two
+    /// per file, the declaration itself and the first other place.
+    matches_examined: usize,
+}
+
+/// The members F# calls for a numeric literal with a suffix (`1N` calls
+/// `NumericLiteralN.FromOne ()`). The source never writes these names, and
+/// FCS doesn't report the call as a use.
+const NUMERIC_LITERAL_MEMBERS: [&str; 5] = [
+    "FromZero",
+    "FromOne",
+    "FromInt32",
+    "FromInt64",
+    "FromString",
+];
+
+/// Decide whether we can answer an empty list for `target_res` (the target
+/// at a cursor in file `cursor`). We can only when its name appears nowhere in
+/// the project except at its declaration. We never check what another place
+/// that writes the name refers to. All of these must hold:
+///
+/// - The target is declared in the project ([`target_def`]) as a value, a
+///   parameter or a pattern's local. Other kinds of symbol can be used
+///   without writing their name as declared: a type with its arity or
+///   without `Attribute`, a union case through its tester `IsCase` or
+///   `get_IsCase`, a member through its accessor.
+/// - Its declaration is one identifier without backticks. It isn't an
+///   operator's compiled name (`op_…`) or a member that a numeric literal
+///   calls ([`NUMERIC_LITERAL_MEMBERS`]).
+/// - No Compile item is a script. A script can load a file that isn't a
+///   Compile item, and the build compiles it
+///   ([`UsesUnknown::ScriptInProject`]). (`#load` is an error outside
+///   scripts.)
+/// - The name's text appears in no Compile item (signature files included)
+///   except at the declaration ([`written_elsewhere`]). That includes
+///   comments, strings, inactive code and longer words. Every use of these
+///   kinds of symbol is an identifier written as the name, with or without
+///   backticks, so it contains the name's text. (`corpus-diff`'s
+///   `name_premise` checks that against FCS.) So we never need to know where
+///   a word, a comment or a string ends.
+///
+/// Otherwise we return the first script, or the first other place where the
+/// name appears, by file and line.
+///
+/// The caller also gives no empty list when the build might compile the
+/// project for more than one target framework
+/// ([`UsesUnknown::SeveralFrameworks`]).
+fn written_only_at_declaration(
+    fold: &ProjectFold,
+    target_res: Resolution,
+    cursor: usize,
+    watch: &Watch,
+) -> Result<(Result<(), UsesUnknown>, SpellingSweep), Superseded> {
+    let mut sweep = SpellingSweep::default();
+    let Some((decl_file, def)) = target_def(&fold.resolved, target_res, cursor) else {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    };
+    match def.kind {
+        DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal => {}
+        DefKind::Type
+        | DefKind::UnionCase
+        | DefKind::ExceptionCase
+        | DefKind::ActivePattern
+        | DefKind::ActivePatternCase
+        | DefKind::EnumCase
+        | DefKind::Member
+        | DefKind::TypeParam => return Ok((Err(UsesUnknown::UnsearchableName), sweep)),
+    }
+    let Some(declaration) = fold.parses.files()[decl_file]
+        .file
+        .syntax()
+        .token_at_offset(def.range.start())
+        .find(|token| token.kind() == SyntaxKind::IDENT_TOK && token.fcs_range() == def.range)
+    else {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    };
+    // The declaration's own text. A declaration in backticks starts with a
+    // backtick, so it isn't a plain name.
+    let name = declaration.text();
+    if !is_plain_name(name) || NUMERIC_LITERAL_MEMBERS.contains(&name) {
+        return Ok((Err(UsesUnknown::UnsearchableName), sweep));
+    }
+    for file_idx in 0..fold.resolved.len() {
+        watch.check()?;
+        sweep.files_searched += 1;
+        let text = &fold.parses.texts()[file_idx];
+        let written_at = |offset: usize| {
+            Err(UsesUnknown::NameWrittenElsewhere {
+                file: fold.parses.paths()[file_idx].clone(),
+                line: offset_to_position(text, offset).line as usize + 1,
+            })
+        };
+        // A script can load a file that isn't a Compile item, and the build
+        // compiles it, but we don't search it.
+        let path = &fold.parses.paths()[file_idx];
+        let script = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("fsx") || e.eq_ignore_ascii_case("fsscript"));
+        if script {
+            return Ok((
+                Err(UsesUnknown::ScriptInProject { file: path.clone() }),
+                sweep,
+            ));
+        }
+        let own = (file_idx == decl_file).then(|| usize::from(def.range.start()));
+        let (other, examined) = written_elsewhere(text, name, own);
+        sweep.matches_examined += examined;
+        if let Some(at) = other {
+            return Ok((written_at(at), sweep));
+        }
+    }
+    Ok((Ok(()), sweep))
+}
+
+/// Find the first place in `text` where `name`'s text appears, other than
+/// `own` (the declaration's place, if it's in this file). Also return how
+/// many places we found: at most two.
+///
+/// `name` is the whole text of an identifier, so every character of it can
+/// continue an identifier, while the character after the declaration can't
+/// (the lexer ended the identifier there). So no match can start inside the
+/// declaration and run past its end, and it's safe to search on from the
+/// declaration's end. A match that starts before the declaration, whether
+/// it overlaps it or not, is found first.
+fn written_elsewhere(text: &str, name: &str, own: Option<usize>) -> (Option<usize>, usize) {
+    let Some(first) = text.find(name) else {
+        return (None, 0);
+    };
+    if Some(first) != own {
+        return (Some(first), 1);
+    }
+    let after = first + name.len();
+    match text[after..].find(name) {
+        Some(at) => (Some(after + at), 2),
+        None => (None, 1),
+    }
+}
+
+/// Find the declaration of `target_res` (the target at a cursor in file
+/// `cursor`), and the file it is in.
+fn target_def(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    match target_res {
+        Resolution::Local(id) => Some((cursor, resolved.file(cursor).def(id))),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => resolved.item_def(target_res),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => None,
+    }
+}
+
+/// Check that `name`, a declaration's own text, is a plain name: it starts
+/// with a letter or `_` (not a backtick), and isn't an operator's compiled
+/// name (`op_…`).
+fn is_plain_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !name.starts_with("op_")
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -426,9 +694,11 @@ fn declaration_anchor(
 
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
-/// cursor's file can match (locals never escape their file), so the
-/// iteration is bounded to one file in that case. Each file starts at a
-/// checkpoint of `watch`.
+/// cursor's file has records naming it (no other file's record is a `Local` of
+/// this file), so the iteration is bounded to one file in that case; a use
+/// another file makes without a record (a named argument setting a parameter)
+/// is not listed, and is why an empty list is checked against every file
+/// (`written_only_at_declaration`). Each file starts at a checkpoint of `watch`.
 fn collect_locations(
     labels: &mut ProjectLabels<'_>,
     request_uri: &Uri,
@@ -449,10 +719,8 @@ fn collect_locations(
         // A type is used by its own file and every later one.
         Resolution::EarlierFileType { file, .. } => file as usize..resolved.len(),
         Resolution::Local(_) => {
-            // Only the cursor's file can have references to a local. Find
-            // it via the same path-lookup we used in `project_references`;
-            // we already know which one it is via `decl_anchor`'s file_idx,
-            // so just use that.
+            // Only the cursor's file records a local. We already know which
+            // one it is via `decl_anchor`'s file_idx, so just use that.
             if let Some((idx, _)) = decl_anchor {
                 idx..idx + 1
             } else {
@@ -561,7 +829,8 @@ fn same_path(path: &std::path::Path, request_uri: &Uri) -> bool {
 /// it and [`Resolution::EarlierFileType`] in every later one, so a `Local`
 /// naming a type the file places for later files is keyed the second way.
 /// Every other resolution is its own key; a `Local` stays file-scoped because
-/// nothing outside its file names it.
+/// no record outside its file names it (a named argument setting a parameter
+/// in another file is left unrecorded there).
 fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Resolution {
     match res {
         Resolution::Local(def) => match file.placed_type_index(def) {
@@ -645,8 +914,8 @@ fn single_file_references(
         mode: "single_file",
         target_kind,
         project_files: 1,
-        scan: Err(project_reason.clone().unwrap_or(why)),
-        label_cost: LabelCost::default(),
+        work: ScanWork::default(),
+        answer: Err(project_reason.clone().unwrap_or(why)),
     };
     // A parse the defines verdict does not decide declines (#1246).
     let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
@@ -722,12 +991,19 @@ fn single_file_references(
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
+        work: ScanWork {
             files_scanned,
             resolutions_scanned,
-        }),
-        label_cost: LabelCost::default(),
+            spelling: SpellingSweep::default(),
+            label: LabelCost::default(),
+        },
+        // The file alone says nothing of the others, so no list from it is
+        // known to be empty.
+        answer: if out.is_empty() {
+            Err(UsesUnknown::OneFileSearched)
+        } else {
+            Ok(out)
+        },
     }
 }
 
@@ -820,7 +1096,7 @@ fn ambiguous_argument_label_ranges(
 /// (`label_head_steps`, `label_export_entries`): the steps its walks take
 /// ([`ambiguous_argument_label_ranges`]), and the exported items visited to
 /// build the map of other files' items ([`ProjectLabels::exported`]).
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct LabelCost {
     head_steps: usize,
     export_entries: usize,
@@ -1242,9 +1518,12 @@ mod tests {
     /// application, and visits every export once, to build the map of other
     /// files' items, where a call has a label, and none where none does.
     /// Asked from `F0.fs`'s `g`, so the scan reads every file.
-    /// In [`chain`], from `F1.fs`'s `x`: the left of `g (x = true)` is listed
-    /// where `g` is `F0.fs`'s own export, and left out, as before, where it
-    /// is exported through `F0.fsi`, whose def the map does not follow.
+    /// In [`chain`], ask from `F1.fs`'s `x` without its declaration. When
+    /// `g` is `F0.fs`'s own export, we list the left of `g (x = true)`. When
+    /// `F0.fsi` exports `g`, we can't follow that, so we leave the label out.
+    /// It's `x`'s only use, so the list would be empty, but the name `x` also
+    /// appears elsewhere (first as `F0.fs`'s parameter, on line 2), so we
+    /// refuse instead.
     #[test]
     fn a_head_exported_through_a_signature_is_not_proved() {
         for signatures in [false, true] {
@@ -1256,16 +1535,26 @@ mod tests {
                 line: 2,
                 character: 4,
             };
-            let locations = handle(&mut state, params).unwrap();
+            let answer = handle(&mut state, params);
             let label = Position {
                 line: 3,
                 character: 11,
             };
-            assert_eq!(
-                locations.iter().any(|l| l.range.start == label),
-                !signatures,
-                "signatures = {signatures}: {locations:#?}"
-            );
+            if signatures {
+                assert!(
+                    matches!(
+                        &answer,
+                        Err(UsesUnknown::NameWrittenElsewhere { line: 2, .. })
+                    ),
+                    "{answer:#?}"
+                );
+            } else {
+                let locations = answer.unwrap();
+                assert!(
+                    locations.iter().any(|l| l.range.start == label),
+                    "{locations:#?}"
+                );
+            }
         }
     }
 
@@ -1421,5 +1710,215 @@ mod tests {
         assert_eq!(lookup.i64_field("requested_files"), Some(2));
         assert_eq!(lookup.i64_field("cached_files"), Some(2));
         assert!(trace.spans_named("resolve_project").is_empty());
+    }
+
+    /// A project of `files` (name, text), on disk and open, and a state
+    /// whose env's root is the host's, as the server names its helper.
+    fn project(files: &[(&str, &str)]) -> (TempDir, State, Vec<Uri>) {
+        let tmp = TempDir::new().unwrap();
+        let items: String = files
+            .iter()
+            .map(|(name, _)| format!("<Compile Include=\"{name}\" />"))
+            .collect();
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            format!("<Project><ItemGroup>{items}</ItemGroup></Project>"),
+        )
+        .unwrap();
+        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                crate::sdk_host::hosted::helper(),
+            ));
+        let mut uris = Vec::new();
+        for (name, text) in files {
+            let path = tmp.path().join(name);
+            fs::write(&path, text).unwrap();
+            let uri = Uri::from_file_path(path).unwrap();
+            state.docs.insert(uri.clone(), (*text).to_string());
+            uris.push(uri);
+        }
+        (tmp, state, uris)
+    }
+
+    /// Before answering an empty list, we search every file's text for the
+    /// name. Here we find it once, at the declaration, however many other
+    /// names the unrelated file holds.
+    #[test]
+    fn an_empty_list_searches_every_file_and_finds_the_name_once() {
+        let unrelated: String = (0..200).map(|i| format!("let v{i} = {i}\n")).collect();
+        let unrelated = format!("module B\n{unrelated}");
+        let (_tmp, mut state, uris) = project(&[
+            ("A.fs", "module A\nlet f unused = 1\n"),
+            ("B.fs", &unrelated),
+        ]);
+        let mut params = params(uris[0].clone(), false);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 6,
+        };
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert_eq!(locations, Ok(Vec::new()));
+        let request = trace.only_span("find_references");
+        assert_eq!(request.i64_field("spelling_files_searched"), Some(2));
+        // Only the declaration itself.
+        assert_eq!(request.i64_field("spelling_matches_examined"), Some(1));
+    }
+
+    /// When a Compile item is a script, we don't answer an empty list, even
+    /// though the name appears in no Compile item: a script can load a file
+    /// (`Extra.fs`, which uses the target) that the build compiles. F# reads
+    /// `#load` written with a space after `#` or with `load` in backticks, so
+    /// we don't look for the directive at all.
+    #[test]
+    fn a_project_with_a_script_refuses_an_empty_list() {
+        for main in [
+            "#load \"Extra.fs\"\nlet m = Extra.e\n",
+            "# load \"Extra.fs\"\nlet m = Extra.e\n",
+            "#``load`` \"Extra.fs\"\nlet m = Extra.e\n",
+            "let m = 1\n",
+        ] {
+            let (tmp, mut state, uris) =
+                project(&[("A.fs", "module A\nlet qqlimit = 1\n"), ("Main.fsx", main)]);
+            std::fs::write(
+                tmp.path().join("Extra.fs"),
+                "module Extra\nlet e = A.qqlimit + 1\n",
+            )
+            .unwrap();
+            let mut params = params(uris[0].clone(), false);
+            params.text_document_position.position = Position {
+                line: 1,
+                character: 4,
+            };
+            let answer = handle(&mut state, params);
+            assert!(
+                matches!(
+                    &answer,
+                    Err(UsesUnknown::ScriptInProject { file }) if file.ends_with("Main.fsx")
+                ),
+                "{main:?}: {answer:?}"
+            );
+        }
+    }
+
+    /// When the project targets several frameworks, each build can compile
+    /// different files (here `B.fs`, only for `net10.0`, which uses the
+    /// target), so we don't answer an empty list. With one framework we do.
+    #[test]
+    fn a_project_with_several_frameworks_refuses_an_empty_list() {
+        for (frameworks, several) in [("net8.0;net10.0", true), ("net8.0", false)] {
+            let tmp = TempDir::new().unwrap();
+            fs::write(
+                tmp.path().join("P.fsproj"),
+                format!(
+                    "<Project><PropertyGroup><TargetFrameworks>{frameworks}</TargetFrameworks>\
+                     </PropertyGroup><ItemGroup><Compile Include=\"A.fs\" />\
+                     <Compile Include=\"B.fs\" Condition=\"'$(TargetFramework)' == \
+                     'net10.0'\" /></ItemGroup></Project>"
+                ),
+            )
+            .unwrap();
+            let mut state = State::default().with_ownership_ceiling(tmp.path());
+            state
+                .workspace
+                .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                    crate::sdk_host::hosted::helper(),
+                ));
+            let a = tmp.path().join("A.fs");
+            let text = "module A\nlet qqlimit = 1\n";
+            fs::write(&a, text).unwrap();
+            fs::write(tmp.path().join("B.fs"), "module B\nlet e = A.qqlimit + 1\n").unwrap();
+            let uri = Uri::from_file_path(&a).unwrap();
+            state.docs.insert(uri.clone(), text.to_string());
+            let mut params = params(uri, false);
+            params.text_document_position.position = Position {
+                line: 1,
+                character: 4,
+            };
+            let answer = handle(&mut state, params);
+            if several {
+                assert_eq!(answer, Err(UsesUnknown::SeveralFrameworks), "{frameworks}");
+            } else {
+                assert_eq!(answer, Ok(Vec::new()), "{frameworks}");
+            }
+        }
+    }
+
+    /// [`written_elsewhere`] finds the same first place as trying every
+    /// start. We check every text of up to seven characters from `a`, `B`, a
+    /// space and a quote, for names that overlap themselves, with the
+    /// declaration at each place where the name stands as a whole token.
+    #[test]
+    fn the_first_other_place_is_that_of_a_search_of_every_start() {
+        let alphabet = ['a', 'B', ' ', '"'];
+        let goes_on = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let mut texts = vec![String::new()];
+        let mut checked = 0;
+        for _ in 0..7 {
+            texts = texts
+                .iter()
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            for text in &texts {
+                for name in ["a", "BB", "aa", "aBa", "aaa"] {
+                    let starts: Vec<usize> = (0..text.len())
+                        .filter(|&i| text[i..].starts_with(name))
+                        .collect();
+                    let whole = |&i: &usize| {
+                        !text[..i].chars().next_back().is_some_and(goes_on)
+                            && !text[i + name.len()..].chars().next().is_some_and(goes_on)
+                    };
+                    let owns = starts.iter().copied().filter(whole).map(Some);
+                    for own in std::iter::once(None).chain(owns) {
+                        let expected = starts.iter().copied().find(|&i| Some(i) != own);
+                        assert_eq!(
+                            written_elsewhere(text, name, own).0,
+                            expected,
+                            "{text:?} {name:?} {own:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+    }
+
+    /// When we refuse to answer an empty list, the telemetry still counts the
+    /// search we did first: the files scanned for records, and the name
+    /// search's own counts.
+    #[test]
+    fn telemetry_counts_the_search_behind_a_refused_empty_list() {
+        let (_tmp, mut state, uris) = project(&[
+            ("A.fs", "module A\nlet limit = 2\nlet r = not (limit = 2)\n"),
+            ("B.fs", "module B\nlet x = 1\n"),
+        ]);
+        let mut params = params(uris[0].clone(), false);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 4,
+        };
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert!(
+            matches!(
+                locations,
+                Err(UsesUnknown::NameWrittenElsewhere { line: 3, .. })
+            ),
+            "{locations:?}"
+        );
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("project"));
+        // `limit` is the module's, so every file is scanned for its records.
+        assert_eq!(request.i64_field("files_scanned"), Some(2));
+        assert!(
+            request
+                .i64_field("resolutions_scanned")
+                .is_some_and(|n| n > 0)
+        );
+        // We find the name again in the first file, so we never reach the
+        // second.
+        assert_eq!(request.i64_field("spelling_files_searched"), Some(1));
+        assert_eq!(request.i64_field("result_count"), Some(0));
     }
 }
