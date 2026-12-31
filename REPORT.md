@@ -1,119 +1,114 @@
-# #108: how many parameters a library's active pattern takes
+# #108, part 1: count a library's pattern's parameters by its type
 
-Branch `claude/library-active-patterns-108`, one commit on `39acbb9`: `3cf7d9aaca33d11ce64a1a9a5e2462d892589627`.
+Branch `claude/library-active-patterns-108`, one commit on `7ffdad0`: `a76f9bfc9f604599b9369045891bf3d065851850`.
 
-## What had already landed
-
-A library's pattern already had its cases and totality, and split its arguments
-where a file opens its module or namespace. The count came from the parameters
-that the definition writes, which is the bug.
+This is the split that you asked for. Patterns that a library opens itself are out
+of it, and are on `claude/self-opened-active-patterns-108`, on top of this one.
 
 ## What it claims
 
 - **The count goes by the type.** `let (|Above|_|) (p: int) = above p` writes one
   argument and takes two. In `Above limit x`, borzoi declared a new `limit`;
   F# reads the outer value.
-- **Patterns that a library opens itself split too** (`[<assembly:
-  AutoOpen("Library.Patterns")>]`, FSharp.Core's `KeyValue`). borzoi read all of
-  their arguments as new names, even for a total pattern. They are now in the
-  implicit scope beside `Some` and `Ok`.
-- **Where an `open` may hide a pattern, or two self-opened patterns share a
-  name, the names under it get no answer.** The first used to be wrong.
+- **Where a later `open` may hide the pattern, the names under it get no answer.**
+  They were read as new names. This was in round 1 too, with no finding.
 
 The count is `MethodLike::arguments_taken`: the argument groups in the F#
-signature, plus one for each function type that the compiled method returns. The
-compiled type has every abbreviation expanded, other libraries' included.
+signature, plus one for each function type that the compiled method returns.
+
+## The findings
+
+- **`FSharpFunc` must be FSharp.Core's.** Fixed. The count now asks which assembly
+  the type is from, and a reference with no assembly is the declaring one's own
+  type, which covers FSharp.Core's references to itself. An assembly called
+  FSharp.Core without its public key token gives no count. `sema` had that check
+  already, so I moved it to `AssemblyIdentity::is_fsharp_core` and both use it.
+  The library that the test builds now has a record of that full name.
+- **The test compares declaration by declaration.** Fixed. It matches module,
+  compiled name and F# name, and lists whatever stays unmatched. The generated
+  library has two functions with one compiled name that take 1 and 2 arguments,
+  and the test expects exactly those rows to be unmatched.
+
+**#2171 will change that list.** This branch's reader gives such functions no F#
+name. Whichever lands second must take the three rows out of
+`the_reader_counts_what_each_pattern_takes`.
+
+## The 99 libraries again
+
+21,369 counts agree, each matched to its own declaration. None is wrong, and no
+matched declaration lacks a count. FSharp.Core has none unmatched. 57 rows weren't
+compared:
+
+- 41 are functions that share a compiled name (Expecto, ExtCore, FsCheck,
+  FSharpx.Collections): #2171.
+- 16 are values that the reader doesn't have as public methods: 13 constants in
+  Expecto and ExtCore, one in FParsec (`NoErrorMessages`, a field), and one in each
+  of FSharp.Compiler.Service and Fantomas.FCS. The ones I looked at are recorded as
+  unread, or are fields, or are internal in the metadata. None is a pattern.
+
+The figure in my first report, 22,382, counted differently: it had internal
+modules too, which F# doesn't list. 15 libraries can't be read by F# without
+references I didn't have, as before.
+
+## How else I know
+
+`library_active_patterns_diff` crosses the ways to define a pattern with seven ways
+to reach it, in a `match` and in a module-level `let`: 5,142 names, none wrong but
+the two below.
+
+Undoing each part fails the tests: the count (680 names), the assembly check, and
+the hidden patterns (268 names).
+
+## Known wrong, pinned in the test
+
+borzoi can't decline a value that a module exports (`Resolver::prepare_binding`),
+so a module's own `let` with a head that it can't settle is still wrong. The
+smallest program that I have, for you to file:
+
+```fsharp
+namespace Lib
+[<assembly: AutoOpen("Lib.Patterns")>]
+do ()
+module Patterns =
+    let (|Add|) (p: int) (n: int) = n + p
+```
+
+```fsharp
+module Use
+let limit = 3
+module M =
+    let (Add limit r) = 5
+    let copy = limit
+```
+
+I compiled and ran it. F# gives `copy = 3` and `r = 8`, and says that `M.limit`
+isn't defined: `limit` in the pattern is the outer value. borzoi declares a new
+`M.limit` and sends `copy` to it. I haven't run borzoi on this exact text. The test
+on part 2's branch pins the same shape, and this branch's pins it with an `open`
+that may hide the pattern.
+
+It was wrong before this branch too.
 
 ## What it doesn't claim
 
-- A project's own patterns still go by what they write (#2156). It didn't come
-  for free.
+- A project's own patterns still go by what they write (#2156).
 - A dotted head (`Patterns.Above limit x`) still gets no answer.
-- **Known wrong, pinned in the test (4 names):** a module-level `let (Case a r) =
-  …` whose head borzoi can't settle still reads `a` as a new value of the module.
-  That is the old gap that `Resolver::prepare_binding` describes: borzoi has no
-  way to decline a value that a module exports. Worth an issue.
-- A self-opened pattern named like a case of FSharp.Core's (`(|Some|_|)`)
-  declines.
-
-## How I know
-
-`library_active_patterns_diff` builds a library with the real compiler and checks
-a project of uses with FCS. It crosses:
-
-- 0 to 3 written arguments, 0 to 2 more from the type, by a lambda and by a call;
-- three result types, abbreviations, tuples, `unit`, generics, structs, `bool`,
-  `inline`, `CompiledName`, total patterns and a signature file;
-- eight ways to reach the pattern, in a `match` and in a module-level `let`.
-
-6,372 names compared: none wrong but the four pinned.
-
-The count alone, compared with F#'s for every public value of every module:
-
-- the generated library and FSharp.Core: all agree;
-- 99 F# libraries from 81 NuGet packages and their dependencies: 22,382 counts
-  agree, none wrong. F# couldn't read 15 more without references I didn't have.
-  That run was before the last changes to the scope code, and the count hasn't
-  changed since.
-
-Undoing each part fails the tests: the count (886 names), the self-opened
-patterns (540), the hidden ones (268), and the check for a shared name.
-
-My first grid passed with the count undone. F# takes a lambda's arguments as
-written ones, so most rows never needed the type. The rows with a call do.
-
-## What the subagent found
-
-It reviewed the first version, which declined by name wherever any library had a
-pattern of that name.
-
-- That lost right answers, even to patterns internal to FSharp.Core. Replaced by
-  the implicit scope.
-- A module-level `let` was wrong for a self-opened pattern. Fixed, but for the
-  pinned case above.
-- Two patterns that share a `CompiledName` keep no F# name, so they aren't found.
-  That is #2171, fixed on its own branch.
-- A comment said that F# doesn't treat `FSharpFunc<_, _>` as a function. It does.
-  Corrected, with a row.
-
-## A fixture I changed
-
-`unread_reference.rs` builds its library by hand, and described F# functions as
-C# methods. They have no count then, and 12 cells of its manifest moved. It now
-says what a real F# module says, and the manifest is unchanged.
+- Patterns that a library opens itself are as wrong here as on `main`.
 
 ## Checks
 
-The last amendment changed only the project manifest, described below.
-
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
-  features) and strict rustdoc: clean on the final code.
-- `borzoi-assembly`: 595 library, 500 other and 7 doctests pass.
-- `borzoi-sema`: 374 library tests pass. Of the others, 1,931 passed and one
-  failed: a test in `resolve_fsharp_core.rs` that expected no answer for `KeyValue`
-  with no `open`, which this change answers. I rewrote it, and its group passes
-  (26). The first run of this suite was killed for lack of memory, because I ran
-  too much at once; these figures are from a run alone.
-- `borzoi`: 1,262 and 823 pass. `borzoi-corpus-diff` (105 and 47) and
-  `borzoi-oracle-harness` pass.
-- The `sema` and `lsp` sweeps pass on the final code, and none of their manifests moved.
-- **The whole-project gate's first step (`resolution`) failed at first.** There
-  were no divergences, but two manifest lines moved, both a `KeyValue` with
-  no `open` (`DotUserInfo.fs:85` in WoofWare.Incremental and
-  `TypeConcretisation.fs:901` in WoofWare.PawPrint). borzoi declined them
-  without a reason. It now finds the pattern and declines with the reason that
-  it gives after an `open` (`assembly_case_untargeted`). No answer changed. The
-  manifest is regenerated, and those two lines are its whole diff.
-- **Left to CI:** the gate's other steps. I stopped the run after the first.
+  features) and strict rustdoc: clean. Clippy ran before the last amendment, which
+  changed one link in a comment.
+- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
+- `borzoi-sema`: all pass (374 library, 1,932 others, 4 doctests).
+- The whole-project gate's first step (`resolution`): passes, and its manifest
+  doesn't move. The `KeyValue` lines of round 1 aren't in this part.
+- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
+  They passed on round 1's version where I ran them, and none has run on this one.
 
 ## Not checked
 
-- The final version wasn't reviewed by a second subagent.
+- No subagent has reviewed this version. One reviewed the first.
 - `cst`, `msbuild`, `nuget` and `print` tests: nothing they use changed.
-
-## For whoever merges
-
-This branch, `claude/shared-compiled-names-2171` and
-`claude/renamed-members-2197` each add the same `library-members` request to
-`tools/fcs-dump/Program.fs` and its reader in `common/mod.rs`, word for word, so
-that each stands alone.
