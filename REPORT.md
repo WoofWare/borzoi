@@ -1,8 +1,8 @@
 # #1254 step 4: go-to-definition over every symbol set (restart)
 
-Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (ad1678b2),
-on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d). Pushed after the
-fresh review below; ready for Codex round 1. This restarts the parked
+Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (3af835dc),
+on step 3 (`claude/find-the-symbol-sets-1254`, c8fffe5d; not on main yet). Round
+1's findings are fixed; ready for round 2. This restarts the parked
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
 alone).
@@ -64,6 +64,66 @@ It's the verdict's sketch, checked:
    after the grading step 4b: "the hover every world gives, or none", with
    "found, but nothing to describe" as a case of its own.
 
+## Codex round 1
+
+Three findings, all fixed in 3af835dc.
+
+1. **Declined over the sets fell back to the single file.**
+   `definition_over_symbol_sets` now returns the handler's own three results:
+   - **the location**, where every set gives the same one;
+   - **no answer and no fallback**, where a set declines, gives another
+     location, or skips the cursor's code (a told server would give none);
+   - **the fallback**, where the sets aren't tried, the file is a signature
+     item, or a set can't be read (refused for another reason, or its
+     references failed for a moment) and nothing declined.
+
+   The new fixed case, `where_the_sets_differ_no_single_file_answer_is_given`,
+   is the reviewer's shape: a module only one set has, beside a local module of
+   the same path. **It passes with the old fallback too.** I tried four shapes,
+   and the single-file analysis answered nowhere that a told server disagreed.
+   It declines every name after an `open` it can't resolve alone, and nothing
+   from an earlier file can reach a local declared before its use without one.
+   So the fix is right by construction, but I have no input it changes.
+2. **`tries_symbol_sets` asked only the project.** Hover now also asks whether
+   the first Compile item naming the file is an implementation file, the same
+   check definition makes, using one shared `first_item_named`. Test:
+   `hover_explains_where_definition_tries_no_set` checks a `.fsi`, an
+   implementation file and a file beside the project that it doesn't compile.
+   Only the implementation file stays silent. Undo check: asking only the
+   project fails it.
+3. **`with_assumed_symbols` after evaluation.** It now panics unless no project
+   has been found or evaluated, as `with_ownership_ceiling` does. A
+   `should_panic` unit test checks it.
+
+### What finding 1 costs on real projects
+
+Main's answers came from a probe of the step 3 build (main plus step 3, which
+changes no answer), at every identifier of every Compile item. This branch's
+answers came from the same probe on 3af835dc, beside servers told each
+assignment. All runs used a real SDK and restored projects.
+
+| project | names | served over sets? | positions | main | this branch | lost | gained |
+|---|---|---|---|---|---|---|---|
+| Elmish (`netstandard/Elmish.fsproj`) | `NETSTANDARD2_0`, `NET8_0_OR_GREATER` | no: `DefineConstants` untrusted (`DecidedSymbols::Only`) | 2,802 | 520 | 520 | 0 | 0 |
+| FSharp.Control.AsyncSeq | `NETSTANDARD`, `NET` | yes | 20,845 | 0 | 5,941 | 0 | 5,941 |
+| Farkle's calculator sample | `NULLABLE` | no: `Only`, as Elmish | (not run) | | | | |
+
+- **No right answer is lost.** Elmish isn't served over its sets, so it
+  answers as main does. On AsyncSeq, main answers nothing: both files read the
+  names, so the single-file analysis declines them both. Each of this branch's
+  5,941 answers equals the answer of every told server, and 1,169 of them
+  point into the other file.
+- **Lost answers are possible only in a file that reads no undecided name, in
+  a project served over its sets, at a name where the sets disagree.** Neither
+  project had one.
+- **Most of these projects aren't served over their sets yet.** Two of the
+  three are `DecidedSymbols::Only` under a real SDK: the evaluation doesn't
+  trust their `DefineConstants`. The count of 71 read `DefineConstants` from
+  MSBuild itself, so it overstates what step 4 serves; the rest wait for
+  step 7. Aether, FSharp.Data, TypeShape, Fantomas and Equinox wouldn't
+  restore here (Paket, fetched sources, an incompatible package), so I
+  couldn't add a third project served over its sets.
+
 ## The fresh review
 
 A fresh subagent was given the commit, the verdict and the issue, but not my
@@ -120,14 +180,17 @@ so it isn't a few lines. I left it.
 
 ## Checks
 
-- Passed on ad1678b2: `cargo fmt --check`; `cargo clippy --workspace
+- Passed on 3af835dc: `cargo fmt --check`; `cargo clippy --workspace
   --all-targets --all-features -D warnings`; strict rustdoc for `borzoi`; the
   five `symbol_sets_*` integration tests; the `symbol_sets`,
   `project_deferral` and `file_folds` unit tests, and the new one; and the undo
   checks above.
-- To run: the whole of `cargo test -p borzoi`, `-p borzoi-corpus-diff` and
-  `-p borzoi-oracle-harness`, and the `lsp` sweeps. The disk is tight with step
-  3's checks still running, so this goes after them.
+- Running on 3af835dc: the whole of `cargo test -p borzoi`,
+  `-p borzoi-corpus-diff` and `-p borzoi-oracle-harness`, and the `lsp` sweeps.
+  I'll add the results.
+- Step 3's full gate passed on c8fffe5d: formatting, Clippy, rustdoc, every
+  test of `borzoi`, `borzoi-cst` and `borzoi-oracle-harness`, and the `lsp`
+  sweeps.
 
 ## The hunt on the parked version
 
