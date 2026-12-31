@@ -1,5 +1,25 @@
 # Treat a missing FSharp.Core as a reference that wasn't read (#2472)
 
+## Please don't land this branch as it is: the rule costs far too much
+
+You asked how many wrong answers go in Fable's files, beside the right ones. I compared every hover with F#'s own answer, in `Fable.AST` and in 25 of the 26 source files of `Fable.Transforms`. (The last has no names to compare.)
+
+| rule, if we read no FSharp.Core | wrong answers that go | right answers lost |
+|---|---|---|
+| **this branch:** no library name gets an answer | 18 | **about 10,000 of 81,900** |
+| no name that FSharp.Core has, whatever it is | 18 | about 1,600 |
+| **what I propose:** no .NET *type* whose name a module or a type of FSharp.Core has | 18 | **23** |
+
+- **The two figures I gave before were changed hovers, which nobody had compared with F#.** Of the 17 in `Fable.AST`, all were right. `Prelude.fs` loses 28 right names and one wrong one.
+- **All 18 wrong ones are `System.String`,** where F# takes FSharp.Core's module `String`. The issue's own examples, `List.toArray` and `Array.zeroCreate`, are the same kind.
+- **How the narrow rule would work:** a fixed list of the names of FSharp.Core's modules and types, and a test that compares it with the real FSharp.Core, so that it can't go stale.
+- **What it wouldn't cover:** a function such as `failwith`, which the project declares too, with an `open` after it. Fable has no such case.
+- **The other way** is to wait until we read the FSharp.Core that a project names in its `<Reference>`. That would fix these answers and cost nothing.
+
+**Your three findings of round 1** are done, but not pushed, because the narrow rule changes two of them. The C# tests got past my search because I gave a stand-in only to projects whose *answers* are checked, and those three check only that the references are incomplete. To find any others, I'd switch off the other reasons for "incomplete" and run the suite with the rule and without it.
+
+**The decision I need: the narrow rule, or wait for `<Reference>`? I recommend the narrow rule.** The rest of this report is about the branch as it is.
+
 **The commit:** `ca29f35` on `claude/no-fsharp-core-2472`, on top of `main` at 8b51c73.
 
 **If we read no FSharp.Core for a project, no library name gets an answer now, and hover says why.** Before, we took FSharp.Core's names for .NET's:
