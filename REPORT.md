@@ -1,6 +1,6 @@
 # #175: a design for find-references across projects
 
-**Commit:** `6be0bca6b` on `claude/cross-project-references-design-175`, on top of `9dddaa8f2` (the newest `origin/main`). It adds one document, `docs/cross-project-references-plan.md`, and no code. The evidence is on `claude/cloud-report/175-measured`.
+**Commit:** `6be0bca6b` on `claude/cross-project-references-design-175`, on top of `9dddaa8f7` (the newest `origin/main`). It adds one document, `docs/cross-project-references-plan.md`, and no code. The evidence is on `claude/cloud-report/175-measured`.
 
 ## The recommendation
 
