@@ -193,7 +193,7 @@ fn start_child<'scope>(scope: &'scope std::thread::Scope<'scope, '_>) -> HeldChi
                 Ok(())
             });
         }
-        borzoi_spawn::status_serialised(&mut command).unwrap();
+        borzoi_spawn::status_serialised(command).unwrap();
         drop((tell, released));
     });
     HeldChild {
