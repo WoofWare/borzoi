@@ -33,6 +33,7 @@ use crate::lexfilter::{
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
 use dual_keyword::{DualKeyword, KeywordForm};
+use error_list::{ErrorMark, ParseErrors};
 use expr::decl_expr_keyword;
 use filtered_cursor::FilteredCursor;
 
@@ -124,6 +125,7 @@ mod decls_repr;
 mod decls_sig;
 mod decls_type;
 mod dual_keyword;
+mod error_list;
 mod escapes;
 mod expr;
 mod expr_app;
@@ -148,6 +150,7 @@ use crate::syntax::Checkpoint;
 use classify::{
     byte_interp_lit_kind, classify_op_text, ident_text_leads_uppercase, ident_token_text,
     int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text,
+    is_valid_prefix_operator_definition_name, is_valid_prefix_operator_use,
     raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_atomic_expr,
     raw_starts_atomic_pat, raw_starts_atomic_type, raw_starts_attribute_arg,
     raw_starts_const_payload, raw_starts_minus_expr, raw_starts_pat_element,
@@ -746,6 +749,7 @@ fn parse_tree(
     // their diagnostics; every other producer finds recovery diagnostics.
     let mut errors: Vec<ParseDiagnostic> = parser
         .errors
+        .into_vec()
         .into_iter()
         .chain(directive_errors)
         .map(ParseError::recovery)
@@ -1332,7 +1336,9 @@ struct Parser<'src> {
     /// ([`Self::in_member_head`]), where a glued list is not an argument.
     in_member_head: bool,
     builder: TreeBuilder,
-    errors: Vec<ParseError>,
+    /// Every error so far, which a rule cannot count: it asks
+    /// [`Self::errors_added_since`] whether a part of it failed.
+    errors: ParseErrors,
     /// Whether the binding [`Self::parse_binding_with_modifiers`] finished
     /// last owns the `OBLOCKEND` at the cursor: its RHS opened an offside
     /// block after the `=` and closed it cleanly ([`Self::rhs_closed_cleanly`]).
@@ -1344,16 +1350,6 @@ struct Parser<'src> {
     /// block and its gatherer stopped exactly at that block's `BlockEnd`,
     /// with nothing left for the recovery drain.
     rhs_closed_cleanly: bool,
-    /// How many of [`Self::errors`] report a construct FCS's grammar recovers
-    /// in place ([`Self::push_in_place_recovery_error`]): an unfinished
-    /// operator, a guardless `when`, a pattern path ending in a dot, an
-    /// expression `let` with nothing between its bindings and its body. FCS's
-    /// parser reduces the first three without entering an error state, so they
-    /// leave a binding as clean as FCS's for what follows it. It does enter
-    /// one for the `let`. Where the lex filter gave that `let` a block, FCS
-    /// keeps it, its body and the declarations after it; elsewhere (`e, let x
-    /// = 1⏎ x`) FCS drops it, and we keep it and read on as if it were clean.
-    in_place_recoveries: usize,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
     warnings: Vec<ParseError>,

@@ -40,14 +40,14 @@ impl<'src> Parser<'src> {
         ) {
             self.bump_into(SyntaxKind::LESS_TOK);
         }
-        let errors_before = self.errors.len();
+        let errors_before = self.error_mark();
         self.parse_measure_type_arg();
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Raw(Token::Greater(_))), _))
         ) {
             self.bump_into(SyntaxKind::GREATER_TOK);
-        } else if self.errors.len() == errors_before {
+        } else if !self.errors_added_since(errors_before) {
             // The `>` is in the stream (LexFilter found it before firing the
             // marker), so the measure grammar stopped short of it at a token no
             // `measureTypeExpr` production accepts — FCS's parse error, reported

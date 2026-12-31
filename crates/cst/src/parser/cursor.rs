@@ -34,10 +34,9 @@ impl<'src> Parser<'src> {
             raw_consumed_end: 0,
             in_member_head: false,
             builder,
-            errors: Vec::new(),
+            errors: ParseErrors::default(),
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
-            in_place_recoveries: 0,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
             obj_brace_base_new: None,
@@ -388,10 +387,24 @@ impl<'src> Parser<'src> {
     /// current token (or end-of-source) and emits the same zero-width ERROR
     /// placeholder, so the enclosing node still closes losslessly.
     /// Record a diagnostic for a construct FCS's grammar recovers in place
-    /// (see [`Self::in_place_recoveries`]).
+    /// (see [`ParseErrors`]).
     pub(super) fn push_in_place_recovery_error(&mut self, error: ParseError) {
-        self.errors.push(error);
-        self.in_place_recoveries += 1;
+        self.errors.push_in_place(error);
+    }
+
+    /// Where the errors stand now, for [`Self::errors_added_since`]. Every
+    /// rule that asks whether a part of it failed goes through the pair, so
+    /// that none counts the errors recovered in place by accident.
+    pub(super) fn error_mark(&self) -> ErrorMark {
+        self.errors.mark()
+    }
+
+    /// Whether an error has been recorded since `mark`, other than one for a
+    /// construct FCS recovers in place
+    /// ([`Self::push_in_place_recovery_error`]): such an error leaves the
+    /// rule around it as clean as FCS's.
+    pub(super) fn errors_added_since(&self, mark: ErrorMark) -> bool {
+        self.errors.added_since(mark)
     }
 
     pub(super) fn push_missing_operand_error_with(&mut self, message: &str) {
@@ -1245,9 +1258,10 @@ mod tests {
                 (SyntaxKind::IDENT_TOK, "a".to_string())
             ]
         );
-        assert_eq!(parser.errors.len(), 1);
+        let errors = parser.errors.into_vec();
+        assert_eq!(errors.len(), 1);
         assert!(
-            parser.errors[0]
+            errors[0]
                 .message
                 .starts_with("internal parser error: bump_into stamped IDENT_TOK")
         );
@@ -1258,6 +1272,6 @@ mod tests {
         let mut parser = parser_parked_on_a_virtual();
         parser.bump_into(SyntaxKind::ERROR);
         parser.bump_into(SyntaxKind::IDENT_TOK);
-        assert!(parser.errors.is_empty());
+        assert!(parser.errors.into_vec().is_empty());
     }
 }
