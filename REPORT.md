@@ -1,8 +1,9 @@
 # F#'s own name tables, printed: report
 
-31 December 2026. Branch `claude/name-table-oracle`, one commit on `origin/main` f118943: `6a25ade38b693492c569ef24fd290956fad87265`. It touches tests and `fcs-dump` only. Nothing in the product changes.
+31 December 2026. Branch `claude/name-table-oracle`, one commit on `origin/main`: `0338299752778f5ebecfcd4ec8c77a64a336f990`. It touches tests and `fcs-dump` only. Nothing in the product changes.
 
-`main` has one commit more since (7ffdad0, reusing parses). It touches none of these files, and the branch merges with it cleanly; I haven't run the checks on the two together.
+**Moved.** The branch is now based on `main` at `648a77b90`. Its change is line for line what it was as `6a25ade38`. Alone on the new base, it passes fmt, clippy on sema and the harness, and the tests of the model, the oracle and the hostile inputs' table. The other checks below ran before the move; the last branch's report has the full ones for the stack.
+
 
 ## In short
 
