@@ -1867,11 +1867,9 @@ impl AssemblyEnv {
                 if entity.kind != EntityKind::Union {
                     return None;
                 }
-                let cases = match &entity.union_cases {
-                    UnionCases::Known(cases) => {
-                        Cases::Known(cases.iter().map(|c| c.name.clone()).collect())
-                    }
-                    UnionCases::Unknowable => Cases::Unknowable,
+                let cases = match entity.union_cases.accessible() {
+                    Some(cases) => Cases::Known(cases.iter().map(|c| c.name.clone()).collect()),
+                    None => Cases::Unknowable,
                 };
                 Some((handle, cases, entity.generic_parameters.len()))
             })
@@ -4074,6 +4072,8 @@ impl AssemblyEnv {
                             }
                         }
                     }
+                    // Nothing under a private case has an answer anyway.
+                    (EntityKind::Union, UnionCases::Private(_) | UnionCases::Hidden) => {}
                     (EntityKind::Union, UnionCases::Unknowable) => out.unknown = true,
                     (EntityKind::Exception, _) if self.use_rejected_on_path(handle) => {
                         // Whichever of its names the head spells: its IL
@@ -4298,7 +4298,7 @@ impl AssemblyEnv {
     pub fn union_case_name(&self, union: EntityHandle, case: UnionCaseIndex) -> &str {
         match &self.entity(union).union_cases {
             UnionCases::Known(cases) => &cases[case.index()].name,
-            UnionCases::Unknowable => {
+            UnionCases::Private(_) | UnionCases::Hidden | UnionCases::Unknowable => {
                 unreachable!("a UnionCaseIndex is only made over a Known case list")
             }
         }
@@ -4628,9 +4628,24 @@ impl AssemblyEnv {
                             out.residue = true;
                         }
                     }
-                    // The complete accessible-case list — possibly empty (a
-                    // private representation contributes nothing to a
-                    // cross-assembly open, and is NOT residue).
+                    // To another assembly the type has no cases, and that is
+                    // certain: not residue.
+                    UnionCases::Hidden => {}
+                    // The names come into scope, and a use of one is an error.
+                    // So where a program is right, a name never means such a
+                    // case, and the entry only takes answers away: from the
+                    // name, and from all that a pattern has under it.
+                    UnionCases::Private(cases) => {
+                        out.entries.extend(cases.iter().map(|case| OpenFoldName {
+                            name: case.name.clone(),
+                            target: OpenFoldTarget::Opaque(DeclineCause::AssemblyCaseInaccessible),
+                            space: OpenFoldSpace::Both,
+                            is_case: true,
+                            ap_shape: None,
+                            constant_pattern: false,
+                            from_type: Some(child),
+                        }));
+                    }
                     // Each case names its definite target when the union is one we
                     // may act on ([`Self::union_case_index`]); otherwise it is in
                     // scope and opaque.
@@ -6674,10 +6689,10 @@ impl AssemblyEnv {
                     sibling_exception = true;
                 }
                 EntityKind::Union => {
-                    let declares = match &ent.union_cases {
-                        UnionCases::Unknowable => true,
-                        UnionCases::Known(cases) => cases.iter().any(|c| c.name == name),
-                    };
+                    let declares = ent
+                        .union_cases
+                        .accessible()
+                        .is_none_or(|cases| cases.iter().any(|c| c.name == name));
                     if !declares {
                         continue;
                     }
@@ -6766,12 +6781,10 @@ impl AssemblyEnv {
     ///   *first* child union declaring the case and only then checks
     ///   representation accessibility, so two child unions sharing a case name
     ///   where the first has a private representation would make FCS fall through
-    ///   — but a private representation contributes no names to `union_cases`
-    ///   at all, so we cannot see the first union declared it, and this `any`
-    ///   accepts the later union. The scenario (two module-level unions with a
+    ///   — but this `any` asks only for accessible cases, so it accepts the
+    ///   later union. The scenario (two module-level unions with a
     ///   shared case name, the first private, colliding with a same-named type's
-    ///   static) is vanishingly rare and unmodellable from the accessible-case
-    ///   list alone.
+    ///   static) is vanishingly rare.
     ///
     /// **Public-only is deliberate**, as in the type rule: FCS filters
     /// accessibility during the module search (`IsValAccessible` /
@@ -6801,10 +6814,9 @@ impl AssemblyEnv {
                 return true;
             }
             c.kind == EntityKind::Union
-                && match &c.union_cases {
-                    UnionCases::Unknowable => true,
-                    UnionCases::Known(cases) => cases.iter().any(|case| case.name == name),
-                }
+                && c.union_cases
+                    .accessible()
+                    .is_none_or(|cases| cases.iter().any(|case| case.name == name))
         })
     }
 

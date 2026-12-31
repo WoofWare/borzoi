@@ -396,6 +396,8 @@ fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
         access: FcsAccess::Public,
         auto_open: false,
         extension: false,
+        opaque: false,
+        union_cases: None,
     };
     (ours, theirs)
 }

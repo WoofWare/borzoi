@@ -3920,6 +3920,7 @@ impl<'a> Resolver<'a> {
                 // active pattern whose arguments the walk cannot split.
                 let mut undecided = false;
                 // Set where the walk committed a bare head to nothing.
+                let mut unread_args = false;
                 let mut unfound = false;
                 if let Some(head) = p.head().filter(|_| !head_names_active_pat) {
                     let segs: Vec<SyntaxToken> = head.idents().collect();
@@ -4019,6 +4020,7 @@ impl<'a> Resolver<'a> {
                             }
                         }
                         undecided |= split_unknown;
+                        unread_args = opened_shape == OpenedApShape::Withheld;
                     }
                     // An applied single-segment head that committed nothing:
                     // name the guard that declined it, if one did.
@@ -4064,7 +4066,9 @@ impl<'a> Resolver<'a> {
                     if undecided && self.index.undecided_pattern_depth == 0 {
                         self.mark_undecided_pattern(arg);
                     }
-                    if !split_applied {
+                    // Where nothing is known about the arguments, a head nested in one
+                    // may be an expression, so it isn't read as a pattern either.
+                    if !split_applied && !unread_args {
                         // A constructor / function-head application (`Some (x : T)`,
                         // `f (x : T)`): the head names a value, but the argument
                         // patterns may carry annotations.
