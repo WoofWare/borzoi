@@ -88,7 +88,7 @@ fn render(decl: &[(isize, &str)], col: usize) -> Option<String> {
     Some(out)
 }
 
-fn cells() -> Vec<String> {
+pub fn cells() -> Vec<String> {
     let mut out = Vec::new();
     for &(header, col) in BODIES {
         for &first in DECLS {

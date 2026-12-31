@@ -258,6 +258,21 @@ placement follows from its error states rather than from the layout:
   keeps every later declaration, a column-0 one included, in the innermost
   module.
 
+## FCS's own engine as a grader
+
+`borzoi_cst::parser::fsyacc` holds FCS's parser tables (the test-only
+`fsyacc-reference` feature), runs FsYacc's engine over the terminals FCS's own
+lex filter returns for a file, running no grammar action (`engine`, graded
+on where it reports syntax errors and how it ends), and reads FCS's
+module-level declarations off its reductions by a table of the module
+family's productions (`units`, the `fsyacc-units` feature: each declaration's kind, enclosing module and
+start; not abbreviations, nor where a declaration ends). Each step is graded
+against FCS: `tests/all/fsyacc_tables.rs`, `fsyacc_oracle_terminals.rs`,
+`fsyacc_engine.rs` and `fsyacc_units.rs`, with the corpus halves in
+`parser_corpus_diff.rs`. A source whose units differ is pinned with why
+(`fsyacc_units.txt`, `fsyacc_units_corpus.txt`,
+`fsyacc_units_hostile.txt`).
+
 ## What remains
 
 These were measured on 2026-10-30, after the fixes in this change. Of the 731
