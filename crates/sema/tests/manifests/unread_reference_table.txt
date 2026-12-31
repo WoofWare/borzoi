@@ -110,7 +110,7 @@ alone/function/no_open/bare/use	agrees with=File0.fs:13-18 without=File0.fs:13-1
 alone/module/after_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 alone/module/after_open/dotted_head/use/go	agrees with=File0.fs:42-44 without=File0.fs:42-44
 alone/module/before_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
-alone/module/before_open/dotted_head/use/go	lost with=File0.fs:34-36 without=decline(IncompleteAssemblies)
+alone/module/before_open/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(IncompleteAssemblies)
 alone/module/before_open_type/dotted_head/use/Helpers	agrees with=decline(UnboundName) without=decline(UnboundName)
 alone/module/before_open_type/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 alone/module/earlier_file_no_open/dotted_head/use/Helpers	agrees with=decline(UnboundName) without=decline(UnboundName)
@@ -122,7 +122,7 @@ alone/module/global_block/dotted_head/use/go	lost with=File0.fs:42-44 without=de
 alone/module/nested_open_use_after/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 alone/module/nested_open_use_after/dotted_head/use/go	agrees with=File0.fs:34-36 without=File0.fs:34-36
 alone/module/nested_open_use_inside/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
-alone/module/nested_open_use_inside/dotted_head/use/go	lost with=File0.fs:34-36 without=decline(IncompleteAssemblies)
+alone/module/nested_open_use_inside/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(IncompleteAssemblies)
 alone/module/no_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 alone/module/no_open/dotted_head/use/go	agrees with=File0.fs:34-36 without=File0.fs:34-36
 alone/nested_type/after_open/annotation/use/Shapes	agrees with=decline(unrecorded) without=decline(unrecorded)
@@ -378,7 +378,7 @@ unrelated/function/no_open/bare/use	agrees with=File0.fs:13-18 without=File0.fs:
 unrelated/module/after_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 unrelated/module/after_open/dotted_head/use/go	agrees with=File0.fs:42-44 without=File0.fs:42-44
 unrelated/module/before_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
-unrelated/module/before_open/dotted_head/use/go	lost with=File0.fs:34-36 without=decline(IncompleteAssemblies)
+unrelated/module/before_open/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(IncompleteAssemblies)
 unrelated/module/before_open_type/dotted_head/use/Helpers	agrees with=decline(UnboundName) without=decline(UnboundName)
 unrelated/module/before_open_type/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 unrelated/module/earlier_file_no_open/dotted_head/use/Helpers	agrees with=decline(UnboundName) without=decline(UnboundName)
@@ -390,7 +390,7 @@ unrelated/module/global_block/dotted_head/use/go	lost with=File0.fs:42-44 withou
 unrelated/module/nested_open_use_after/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 unrelated/module/nested_open_use_after/dotted_head/use/go	agrees with=File0.fs:34-36 without=File0.fs:34-36
 unrelated/module/nested_open_use_inside/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
-unrelated/module/nested_open_use_inside/dotted_head/use/go	lost with=File0.fs:34-36 without=decline(IncompleteAssemblies)
+unrelated/module/nested_open_use_inside/dotted_head/use/go	agrees with=decline(QualifiedAccess) without=decline(IncompleteAssemblies)
 unrelated/module/no_open/dotted_head/use/Helpers	agrees with=decline(QualifiedAccess) without=decline(QualifiedAccess)
 unrelated/module/no_open/dotted_head/use/go	agrees with=File0.fs:34-36 without=File0.fs:34-36
 unrelated/nested_type/after_open/annotation/use/Shapes	agrees with=decline(unrecorded) without=decline(unrecorded)

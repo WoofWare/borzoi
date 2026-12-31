@@ -1,0 +1,1193 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all project_and_library_module_grid::
+project AutoOpened, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Both has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Both has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Both has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=deferred:no-claim
+project AutoOpened, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Class, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Class, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Enclosing Class, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Class, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Enclosing Module, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Enclosing Module, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Library opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Enclosing Value, Project opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedModule Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project AutoOpened, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Class, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Class, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Root Class, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Class, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Root Module, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Root Module, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Root UnionCase, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root UnionCase, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Root UnionCase, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root UnionCase, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project AutoOpened, library Root Value, Library opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Value, Library opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Root Value, Library opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Value, Project opened last, Both has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project AutoOpened, library Root Value, Project opened last, Library has it	fcs=L ours=L
+project AutoOpened, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project AutoOpened, library Root Value, Project opened last, Project has it	fcs=P ours=L wrong=#2473
+project AutoOpened, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=P
+project Enclosing, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=P
+project Enclosing, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Class, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Enclosing Class, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Enclosing Module, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Enclosing Module, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Library opened last, Project has it	fcs=P ours=P
+project Enclosing, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Enclosing Value, Project opened last, Project has it	fcs=P ours=P
+project Enclosing, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule Class, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule UnionCase, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Enclosing, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=L
+project Enclosing, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=L
+project Enclosing, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=- ours=L
+project Enclosing, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=L
+project Enclosing, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=P
+project Enclosing, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library OpenedNamespace Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Enclosing, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=L
+project Enclosing, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=P
+project Enclosing, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Class, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Root Class, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Root Module, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Root Module, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Root UnionCase, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Root UnionCase, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Enclosing, library Root Value, Library opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Root Value, Library opened last, Project has it	fcs=P ours=P
+project Enclosing, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Value, Project opened last, Both has it	fcs=P ours=P
+project Enclosing, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Enclosing, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@enclosing_namespace
+project Enclosing, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Enclosing, library Root Value, Project opened last, Project has it	fcs=P ours=P
+project Enclosing, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library AutoOpened Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Class, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Enclosing Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Enclosing Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Enclosing Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Enclosing Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedModule Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Class, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Root Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Root Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Root Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Root UnionCase, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Root UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedModule, library Root Value, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Root Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedModule, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedModule, library Root Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedModule, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Class, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Class, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Module, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Module, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Library opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Enclosing Value, Project opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project OpenedNamespace, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=L
+project OpenedNamespace, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=L
+project OpenedNamespace, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=L
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=L
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=L
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Class, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Root Class, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Root Module, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Root Module, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Root UnionCase, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Root UnionCase, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Library opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Library opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Project opened last, Both has it	fcs=P ours=P
+project OpenedNamespace, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@explicit_open
+project OpenedNamespace, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project OpenedNamespace, library Root Value, Project opened last, Project has it	fcs=P ours=P
+project OpenedNamespace, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=P
+project Root, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library AutoOpened Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=P
+project Root, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Enclosing Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Enclosing Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Value, Library opened last, Project has it	fcs=P ours=P
+project Root, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Enclosing Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library Enclosing Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Enclosing Value, Project opened last, Project has it	fcs=P ours=P
+project Root, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule Class, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule UnionCase, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedModule Value, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project Root, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=P
+project Root, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project Root, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=P
+project Root, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Class, Library opened last, Both has it	fcs=P ours=P
+project Root, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Root Class, Project opened last, Both has it	fcs=P ours=P
+project Root, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Root Module, Library opened last, Both has it	fcs=P ours=P
+project Root, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Root Module, Project opened last, Both has it	fcs=P ours=P
+project Root, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Root UnionCase, Library opened last, Both has it	fcs=P ours=P
+project Root, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Root UnionCase, Project opened last, Both has it	fcs=P ours=P
+project Root, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project Root, library Root Value, Library opened last, Both has it	fcs=P ours=P
+project Root, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Root Value, Library opened last, Project has it	fcs=P ours=P
+project Root, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Value, Project opened last, Both has it	fcs=P ours=P
+project Root, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project Root, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project Root, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project Root, library Root Value, Project opened last, Project has it	fcs=P ours=P
+project Root, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library AutoOpened Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=P
+project ThisAbove, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=P
+project ThisAbove, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Class, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Enclosing Class, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Enclosing Module, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Enclosing Module, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Library opened last, Project has it	fcs=P ours=P
+project ThisAbove, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Enclosing Value, Project opened last, Project has it	fcs=P ours=P
+project ThisAbove, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedModule Class, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule Class, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule UnionCase, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule UnionCase, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Library opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Project opened last, Both has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisAbove, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Class, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Class, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Library opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=P
+project ThisAbove, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Project opened last, Both has it	fcs=L ours=deferred:later_library_module@pre_walk
+project ThisAbove, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=P
+project ThisAbove, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Class, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Root Class, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Root Module, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Root Module, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Root UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Root UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisAbove, library Root Value, Library opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Root Value, Library opened last, Project has it	fcs=P ours=P
+project ThisAbove, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Value, Project opened last, Both has it	fcs=P ours=P
+project ThisAbove, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisAbove, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisAbove, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisAbove, library Root Value, Project opened last, Project has it	fcs=P ours=P
+project ThisAbove, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Class, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library AutoOpened Class, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library AutoOpened Module, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library AutoOpened Module, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library AutoOpened UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library AutoOpened UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Library opened last, Project has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library AutoOpened Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library AutoOpened Value, Project opened last, Project has it	fcs=P ours=P
+project ThisBelow, library AutoOpened Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Class, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Enclosing Class, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Enclosing Module, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Enclosing Module, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Enclosing UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Enclosing UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Library opened last, Project has it	fcs=P ours=P
+project ThisBelow, library Enclosing Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Enclosing Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Enclosing Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Enclosing Value, Project opened last, Project has it	fcs=P ours=P
+project ThisBelow, library Enclosing Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Class, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Class, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedModule Class, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Class, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedModule Module, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedModule Module, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedModule UnionCase, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule UnionCase, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedModule UnionCase, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule UnionCase, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Library opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Library opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Library opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Project opened last, Both has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Project opened last, Library has it	fcs=L ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedModule Value, Project opened last, Project has it	fcs=P ours=deferred:opaque_value_head@pre_walk
+project ThisBelow, library OpenedModule Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Class, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Class, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Module, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Module, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Library opened last, Project has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library OpenedNamespace Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library OpenedNamespace Value, Project opened last, Project has it	fcs=P ours=P
+project ThisBelow, library OpenedNamespace Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Class, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Class, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Class, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root Class, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Root Class, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Class, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Class, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root Class, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Root Module, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Module, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Module, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Root Module, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Module, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Module, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Root UnionCase, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root UnionCase, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root UnionCase, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root UnionCase, Library opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Root UnionCase, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root UnionCase, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root UnionCase, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root UnionCase, Project opened last, Library has it, goes on	fcs=- ours=deferred:no-claim
+project ThisBelow, library Root Value, Library opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Value, Library opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Value, Library opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root Value, Library opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Root Value, Library opened last, Project has it	fcs=P ours=P
+project ThisBelow, library Root Value, Library opened last, Project has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Value, Project opened last, Both has it	fcs=P ours=P
+project ThisBelow, library Root Value, Project opened last, Both has it, goes on	fcs=P ours=deferred:no-claim
+project ThisBelow, library Root Value, Project opened last, Library has it	fcs=L ours=deferred:project_path_shadow@root
+project ThisBelow, library Root Value, Project opened last, Library has it, goes on	fcs=L ours=deferred:no-claim
+project ThisBelow, library Root Value, Project opened last, Project has it	fcs=P ours=P
+project ThisBelow, library Root Value, Project opened last, Project has it, goes on	fcs=P ours=deferred:no-claim

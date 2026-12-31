@@ -10,6 +10,7 @@ use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
     EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    StaticLookup,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -3299,6 +3300,83 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether F# may take the path `written` into a referenced assembly's
+    /// module instead of the project's member `id`, whose full path is `found`
+    /// (#2476). F# tries the modules of the head's name in the order that they
+    /// came into scope, newest first, and takes the first that has the next
+    /// name.
+    ///
+    /// Everything that this file doesn't itself declare or `open` was in scope
+    /// before anything that it does. An earlier file's module at the root was
+    /// there before the enclosing namespace. Where one namespace holds both, the
+    /// project's is the newer.
+    fn a_later_library_module_may_have(
+        &self,
+        written: &[String],
+        found: &[String],
+        id: ItemId,
+    ) -> bool {
+        // What was put in front of the written path to find it. Nothing was
+        // where a module alias was followed instead.
+        let Some(container) = found.strip_suffix(written) else {
+            return false;
+        };
+        let opens = &self.scope.explicit_open_prefixes;
+        let this_files = self.out.items.iter().find(|item| item.id == id);
+        // Where the project's module came into scope, if this file says.
+        let since = match this_files {
+            // Its last binding ends the module, and F# enters it after that.
+            // An `open` between the two would be inside it.
+            Some(item) => match item.def {
+                super::model::ExportDef::Own(def) => {
+                    Some(u32::from(self.out.defs[def].range.start()))
+                }
+                super::model::ExportDef::Sig { .. } => None,
+            },
+            None => opens
+                .iter()
+                .chain(&self.scope.module_open_prefixes)
+                .filter(|open| open.path == container)
+                .map(|open| open.pos)
+                .max(),
+        };
+        let later_open = opens
+            .iter()
+            .filter(|open| since.is_none_or(|since| open.pos > since))
+            .any(|open| self.library_module_under_may_have(&open.path, written));
+        let enclosing = self.enclosing_namespace();
+        later_open
+            || (since.is_none()
+                && container.is_empty()
+                && !enclosing.is_empty()
+                && self.library_module_under_may_have(enclosing, written))
+    }
+
+    /// Whether opening `namespace` brings in a referenced assembly's module
+    /// that may have the path `written`: one directly in it, or in an
+    /// `[<AutoOpen>]` module that it folds.
+    fn library_module_under_may_have(&self, namespace: &[String], written: &[String]) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        std::iter::once(namespace)
+            .chain(
+                self.assemblies
+                    .auto_open_module_paths_in_namespace(namespace)
+                    .iter()
+                    .map(Vec::as_slice),
+            )
+            .any(|container| {
+                let mut path = container.to_vec();
+                path.push(head.clone());
+                self.opened_assembly_modules(&path)
+                    .into_iter()
+                    .any(|module| {
+                        self.assemblies.static_lookup(module, next) != StaticLookup::Absent
+                    })
+            })
+    }
+
     /// Every declaration of a member at `path` (container + name) the walk
     /// knows of: earlier files' ([`ProjectItems::member_decl_files`](super::model::ProjectItems::member_decl_files))
     /// and this file's so far ([`Indexes::member_decl_counts`](crate::resolve::indexes::Indexes::member_decl_counts)), accessible or
@@ -4145,7 +4223,18 @@ impl<'a> Resolver<'a> {
                 {
                     let whole =
                         TextRange::new(first.fcs_range().start(), value_seg.fcs_range().end());
+                    let mut full = module_path;
+                    full.push(id_text(value_seg).to_string());
                     match found {
+                        QualifiedMember::Bound(id)
+                            if self.a_later_library_module_may_have(&written_path, &full, id) =>
+                        {
+                            self.defer_with_cause(
+                                whole,
+                                segments,
+                                DeclineSite::pre_walk(DeclineCause::LaterLibraryModule),
+                            );
+                        }
                         QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
                         _ => self.defer_with_cause(
                             whole,

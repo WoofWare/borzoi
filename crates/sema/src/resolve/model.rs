@@ -3359,6 +3359,10 @@ pub enum DeclineCause {
     /// For example, two unions can share a case name. Which case F# chooses may
     /// depend on whether the use is in a pattern or an expression.
     QualifiedNameDeclaredTwice,
+    /// The project has a module of the path's head, and so does a referenced
+    /// assembly, whose module came into scope later and may have the next
+    /// name. F# tries the modules of a name newest first (#2476).
+    LaterLibraryModule,
 }
 
 impl DeclineCause {
@@ -3432,6 +3436,7 @@ impl DeclineCause {
         DeclineCause::EarlierTypeOutsideNamespace,
         DeclineCause::CaseRepresentationInaccessible,
         DeclineCause::QualifiedNameDeclaredTwice,
+        DeclineCause::LaterLibraryModule,
     ];
 
     /// A stable snake_case name for comparing counts across runs.
@@ -3504,6 +3509,7 @@ impl DeclineCause {
             DeclineCause::EarlierTypeOutsideNamespace => "earlier_type_outside_namespace",
             DeclineCause::CaseRepresentationInaccessible => "case_representation_inaccessible",
             DeclineCause::QualifiedNameDeclaredTwice => "qualified_name_declared_twice",
+            DeclineCause::LaterLibraryModule => "later_library_module",
         }
     }
 }
