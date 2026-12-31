@@ -2,7 +2,7 @@
 
 Branch: `claude/definition-alone-over-symbol-sets-1254`, one commit (45486bfb),
 on step 3 (2ad8f65d, on today's main). Round 2's findings are fixed; ready for
-round 3.
+round 3. This restarts
 `claude/parked-definition-over-symbol-sets-1254` (55c6faff), which took 5 Codex
 rounds, as round 1, following the independent review's verdict (definition
 alone).
