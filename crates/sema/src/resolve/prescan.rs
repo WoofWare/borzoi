@@ -46,6 +46,10 @@ pub(super) struct Prescan {
     /// `MeasureAttribute` or an abbreviation of one
     /// ([`FileContributions::declares_slot_attribute_alias`](super::contributors::FileContributions::declares_slot_attribute_alias)).
     pub(super) declares_slot_attribute_alias: bool,
+    /// Whether the file declares a module or namespace called `FSharp`
+    /// anywhere but at the root
+    /// ([`declares_fsharp_off_root`](super::contributors::declares_fsharp_off_root)).
+    pub(super) declares_fsharp_off_root: bool,
     /// The names the custom operations the file's type augmentations declare
     /// may take, which extend every builder in every later computation
     /// expression, this file's included
@@ -156,6 +160,7 @@ impl Prescan {
             declares_core_attribute_alias: declares_core_attribute_alias(file.syntax()),
             declares_custom_operation_alias: false,
             declares_slot_attribute_alias: false,
+            declares_fsharp_off_root: contributors::declares_fsharp_off_root(file.syntax()),
             custom_operations: CustomOperationNames::default(),
             dropped_decls: dropped_in_namespace(file),
             own_type_simple_names: HashSet::default(),
