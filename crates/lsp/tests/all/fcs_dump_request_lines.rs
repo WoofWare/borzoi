@@ -105,6 +105,13 @@ const JSON_OPS: &[JsonOp] = &[
         },
     },
     JsonOp {
+        op: "name-tables-batch",
+        good: name_tables_request,
+        fields: Fields::Request {
+            path_field: "paths",
+        },
+    },
+    JsonOp {
         op: "xmldoc-batch",
         good: project_request,
         fields: Fields::Request {
@@ -124,6 +131,14 @@ fn file_request(a: &str) -> Value {
 
 fn project_request(a: &str) -> Value {
     json!({"paths": [a], "refs": [], "defines": [], "langversion": null, "exclusiveRefs": false})
+}
+
+/// The name asked about keeps the tables small.
+fn name_tables_request(a: &str) -> Value {
+    let mut request = project_request(a);
+    request["names"] = json!(["a"]);
+    request["usesPerFile"] = json!(1);
+    request
 }
 
 fn graph_request(a: &str) -> Value {

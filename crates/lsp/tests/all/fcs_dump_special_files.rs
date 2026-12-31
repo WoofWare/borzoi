@@ -74,7 +74,12 @@ fn a_source_or_reference_that_is_not_a_regular_file_is_refused_unopened() {
     let file = |path: String, refs: Vec<String>| {
         json!({"kind": "uses", "path": path, "refs": refs}).to_string()
     };
-    for op in ["uses-project-batch", "xmldoc-batch", "file-batch"] {
+    for op in [
+        "uses-project-batch",
+        "name-tables-batch",
+        "xmldoc-batch",
+        "file-batch",
+    ] {
         let mut oracle = child(op);
         let ask = |source: &Path, reference: Option<&Path>| {
             let refs: Vec<String> = reference.map(text).into_iter().collect();
@@ -163,7 +168,12 @@ fn a_source_not_named_as_fsharp_source_is_refused() {
     for name in names {
         std::fs::write(dir.path().join(name), "module Lib\nlet b = A.a\n").expect("write");
     }
-    for op in ["uses-project-batch", "xmldoc-batch", "file-batch"] {
+    for op in [
+        "uses-project-batch",
+        "name-tables-batch",
+        "xmldoc-batch",
+        "file-batch",
+    ] {
         let mut oracle = child(op);
         for name in names {
             let lib = dir.path().join(name);
