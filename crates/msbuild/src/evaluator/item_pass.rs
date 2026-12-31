@@ -418,7 +418,7 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
     // ProjectReference item-definition (blank `Targets`, empty `OutputItemType`,
     // `ReferenceSourceTarget`) must not poison the list.
     if item_definition_defines_project_reference_metadata(node, state) {
-        state.project_references_uncertain = true;
+        state.project_reference_default_seen = true;
     }
     record_helper_item_definition_defaults(node, state);
 }
@@ -478,6 +478,11 @@ fn item_definition_defines_project_reference_metadata(
         // because the value read borrows `state` mutably.
         let names = potentially_edge_affecting_metadata_names_on(definition);
         for name in names {
+            if name.eq_ignore_ascii_case("GlobalPropertiesToRemove")
+                && removes_no_global_property(definition, state)
+            {
+                continue;
+            }
             // Empty / absent ⇒ `Known(None)` (MSBuild's own default, inert);
             // a real value ⇒ `Known(Some(_))`; an untrusted read ⇒ `Unknown`.
             // Flag the latter two.
@@ -490,6 +495,61 @@ fn item_definition_defines_project_reference_metadata(
         }
     }
     false
+}
+
+/// Whether the `GlobalPropertiesToRemove` that `definition` gives to every
+/// reference changes nothing.
+///
+/// MSBuild builds a referenced project with the global properties of the
+/// project that refers to it, less the ones named here. So a name matters
+/// only if there's a global property of that name. We know the globals that
+/// this evaluation has. MSBuild also sets a few itself while it builds a
+/// reference, for example `TargetFramework`, and those we don't look into.
+///
+/// The web and worker SDKs do this with `WebPublishProfileFile`, which is a
+/// global only when a publish profile is used. They write
+/// `%(GlobalPropertiesToRemove);WebPublishProfileFile`, where the first part
+/// is what an earlier definition said. We have looked at that one already.
+fn removes_no_global_property(definition: Node<'_, '_>, state: &State<'_>) -> bool {
+    const NAME: &str = "GlobalPropertiesToRemove";
+    const SET_BY_MSBUILD: [&str; 5] = [
+        "Configuration",
+        "Platform",
+        "RuntimeIdentifier",
+        "SelfContained",
+        "TargetFramework",
+    ];
+    let removes_none = |value: &str| {
+        value
+            .split(';')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .all(|name| {
+                let earlier = name
+                    .strip_prefix("%(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .is_some_and(|name| {
+                        let name = name.strip_prefix("ProjectReference.").unwrap_or(name);
+                        name.eq_ignore_ascii_case(NAME)
+                    });
+                let plain = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                earlier
+                    || plain
+                        && !state.sticky_globals.contains(&name.to_ascii_lowercase())
+                        && !SET_BY_MSBUILD
+                            .iter()
+                            .any(|set| name.eq_ignore_ascii_case(set))
+            })
+    };
+    // Every one that is written, whether or not its condition holds.
+    definition
+        .attributes()
+        .filter(|attr| attr.name().eq_ignore_ascii_case(NAME))
+        .all(|attr| metadata_attribute(definition, &attr).is_some_and(|value| removes_none(&value)))
+        && every_child(definition)
+            .filter(Node::is_element)
+            .filter(|child| element_name(*child).eq_ignore_ascii_case(NAME))
+            .all(|child| collect_element_text(child).is_some_and(|value| removes_none(&value)))
 }
 
 /// Metadata that is inert on a `<ProjectReference>` in MSBuild's P2P protocol
@@ -1710,7 +1770,10 @@ pub(super) fn item_list_view(item_type: &str, state: &State<'_>) -> Option<Vec<E
 }
 
 fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
-    if state.project_references_uncertain || state.project_reference_includes_hidden {
+    if state.project_references_uncertain
+        || state.reference_defaults_matter()
+        || state.project_reference_includes_hidden
+    {
         return None;
     }
     state

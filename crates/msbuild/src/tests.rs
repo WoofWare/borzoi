@@ -4779,6 +4779,67 @@ fn item_definition_group_project_reference_edge_affecting_default_marks_uncertai
     }
 }
 
+/// A default for `<ProjectReference>` that removes global properties matters
+/// only if the evaluation has one of them, or MSBuild sets it for a reference.
+#[test]
+fn a_reference_default_that_removes_no_global_property_is_harmless() {
+    let uncertain = |default: &str, globals: &[&str]| {
+        let text = format!(
+            r#"<Project><PropertyGroup><Names>A</Names></PropertyGroup>
+<ItemDefinitionGroup><ProjectReference>{default}</ProjectReference></ItemDefinitionGroup>
+<ItemGroup><ProjectReference Include="../B/B.fsproj" /></ItemGroup></Project>"#
+        );
+        let globals: Vec<(&str, &str)> = globals.iter().map(|name| (*name, "x")).collect();
+        parse_with(&text, &globals).project_references_uncertain
+    };
+    let web = "<GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove>";
+    assert!(!uncertain(web, &[]));
+    assert!(!uncertain(web, &["Configuration", "Other"]));
+    assert!(uncertain(web, &["webpublishprofilefile"]));
+    for (value, harmless) in [
+        ("", true),
+        (" A ; b_1 ;;", true),
+        ("%(ProjectReference.GlobalPropertiesToRemove)", true),
+        ("TargetFramework", false),
+        ("A;configuration", false),
+        ("%(Filename)", false),
+        ("$(Names)", false),
+        ("@(Names)", false),
+        ("%41", false),
+    ] {
+        let default = format!("<GlobalPropertiesToRemove>{value}</GlobalPropertiesToRemove>");
+        assert_eq!(uncertain(&default, &[]), !harmless, "{value:?}");
+    }
+    // Each one that's written counts, and so does any other default.
+    assert!(uncertain(
+        "<GlobalPropertiesToRemove>TargetFramework</GlobalPropertiesToRemove>\
+         <GlobalPropertiesToRemove>A</GlobalPropertiesToRemove>",
+        &[]
+    ));
+    assert!(uncertain(&format!("{web}<Targets>Clean</Targets>"), &[]));
+}
+
+/// A default that would change references is of no account in a project that
+/// has none.
+#[test]
+fn a_reference_default_matters_only_beside_a_reference() {
+    for (items, uncertain) in [
+        ("", false),
+        (r#"<PackageReference Include="A" Version="1.0" />"#, false),
+        (r#"<ProjectReference Include="../B/B.fsproj" />"#, true),
+        (
+            r#"<ProjectReference Include="../B/B.fsproj" /><ProjectReference Remove="../B/B.fsproj" />"#,
+            false,
+        ),
+    ] {
+        let p = parse(&format!(
+            r#"<Project><ItemDefinitionGroup><ProjectReference><Targets>Clean</Targets></ProjectReference></ItemDefinitionGroup>
+<ItemGroup>{items}</ItemGroup></Project>"#
+        ));
+        assert_eq!(p.project_references_uncertain, uncertain, "{items}");
+    }
+}
+
 #[test]
 fn untrusted_group_condition_hiding_a_reference_mutation_marks_uncertain() {
     // dotnet 10 probe (2026-07-10): an `<ItemGroup>` gated on a condition
