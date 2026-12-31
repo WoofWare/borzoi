@@ -727,6 +727,10 @@ pub(super) fn is_paren_operator_name(tok: &Token<'_>) -> bool {
             | Token::ColonEquals
             | Token::Dollar
             | Token::DotDot
+            // `(mod)`: FCS's lexer reads the keyword as an
+            // `INFIX_STAR_DIV_MOD_OP`, the token of `/`, so it is an operator
+            // name wherever `/` is one.
+            | Token::Mod
             // `(or)` — the ML-compat boolean operator name. `or` lexes to the
             // [`Token::Or`] keyword (not a `Token::Op`), so it needs an explicit
             // arm; `(&)` (`Token::Amp`) is already covered above. FCS's grammar
