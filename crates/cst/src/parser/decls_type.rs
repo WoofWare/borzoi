@@ -1411,6 +1411,40 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Parse a type into a [`SyntaxKind::TYPE_ABBREV`]. Returns whether it is a lone
+    /// identifier, quoted or not. That could still be a bar-less union's first case,
+    /// so it alone declines a member behind a separator.
+    pub(super) fn parse_type_abbrev(&mut self) -> bool {
+        let start = self.filtered.pos();
+        self.builder.start_node(SyntaxKind::TYPE_ABBREV);
+        self.parse_type();
+        self.builder.finish_node();
+        self.filtered.pos() == start + 1
+            && matches!(
+                self.filtered.tokens().get(start),
+                Some((
+                    Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
+                    _
+                ))
+            )
+    }
+
+    /// Skip an `OBLOCKSEP` that has nothing between it and the `OBLOCKEND` of a
+    /// type's body, zero-width: the grammar's `opt_OBLOCKSEP` with no member after
+    /// it. One before a stray `)` or `}`, which LexFilter swallows, stays for the
+    /// module loop, with the stray.
+    pub(super) fn skip_separator_before_block_end(&mut self) {
+        if self.filtered.tokens().kind_at(self.filtered.pos() + 1)
+            == Some(FilteredKind::Virtual(Virtual::BlockEnd))
+            && !matches!(
+                self.next_non_trivia_raw_at_pos(),
+                Some(Token::RParen | Token::RBrace)
+            )
+        {
+            self.eat_zero_width_virtual(Virtual::BlockSep);
+        }
+    }
+
     /// Parse `= OBLOCKBEGIN <repr> OBLOCKEND` after a type definition's name —
     /// the `SynTypeDefnSimpleRepr`. Dispatches on the body's first token:
     /// * `{` → a record (`SynTypeDefnSimpleRepr.Record`, phase 9.4), via
@@ -1563,22 +1597,7 @@ impl<'src> Parser<'src> {
             // `parse_type`. Object-model bodies are a later phase-9 slice, so any
             // other non-type body produces the clean "expected type" error below
             // (never a panic); `parse_type` self-guards and self-drains.
-            let start = self.filtered.pos();
-            self.builder.start_node(SyntaxKind::TYPE_ABBREV);
-            self.parse_type();
-            self.builder.finish_node();
-            // A lone identifier, quoted or not, could still be a bar-less
-            // union's first case, so only it declines a member behind the
-            // separator.
-            let lone_ident = self.filtered.pos() == start + 1
-                && matches!(
-                    self.filtered.tokens().get(start),
-                    Some((
-                        Ok(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_))),
-                        _
-                    ))
-                );
-            admits_bare_members = !lone_ident;
+            admits_bare_members = !self.parse_type_abbrev();
         } else {
             let span = self
                 .peek()
@@ -1648,31 +1667,24 @@ impl<'src> Parser<'src> {
             }
         }
 
-        // The explicit `class`/`struct`/`interface … end` form emits an extra
-        // `OBLOCKSEP` (the indentation before `end`) inside the type-defn block,
-        // appearing in the filtered stream *after* `end` and *before* the
-        // block's closing `OBLOCKEND`. Its raw bytes were already drained as
-        // `end`'s leading trivia, so it is a pure virtual marker here — skip it
-        // (zero-width, advancing only `pos`, the `closed_block` discipline) so
-        // the closing `OBLOCKEND` below is reached. Without this the type-defn
-        // block's `OBLOCKEND` leaks to the enclosing module loop, which misreads
-        // it as the *module body's* close and pops the following sibling decls
-        // (`let …` / `and …`) out a nesting level. The lightweight/union/record
-        // forms leave no such separator, so this is gated on the explicit-end
-        // form. It is *also* gated on `opened_block` (like `closed_block` below):
-        // in the column-0 offside-attribute regime (`type [<A>]⏎T = class … end`)
-        // the body is blockless, so there is no type-defn block — and the
-        // `OBLOCKSEP` after `end` is then the *module* declaration separator
-        // before the sibling decl, which must be left for the module loop.
-        if opened_block
-            && explicit_end_form
-            && matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
-            )
-        {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
+        // The grammar's `opt_OBLOCKSEP` with no member after it. A line at the
+        // body's own column gets one, though it closes the block too: the `end`
+        // of `class … end`, or the `with` under a record's field
+        // (`type R = {⏎    Q : int }⏎    with …`). Skip it (zero-width, advancing
+        // only `pos`, the `closed_block` discipline) so the closing `OBLOCKEND`
+        // below is reached. Without this that `OBLOCKEND` leaks to the enclosing
+        // module loop, which misreads it as the *module body's* close and pops the
+        // following sibling decls (`let …` / `and …`) out a nesting level.
+        //
+        // A blockless body (`type [<A>]⏎T = class … end`) has no such separator: the
+        // one after it is the *module*'s, before the sibling decl, which must be
+        // left for the module loop.
+        if opened_block {
+            if explicit_end_form {
+                self.eat_zero_width_virtual(Virtual::BlockSep);
+            } else {
+                self.skip_separator_before_block_end();
+            }
         }
 
         // Closing `OBLOCKEND` — consume as a zero-width ERROR advancing only

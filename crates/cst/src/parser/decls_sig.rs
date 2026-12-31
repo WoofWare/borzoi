@@ -509,12 +509,14 @@ impl<'src> Parser<'src> {
         // augmentation on a delegate (`parsAugmentationsIllegalOnDelegateType`), so
         // a trailing bare-member / `with` run below is flagged rather than accepted.
         let mut is_delegate = false;
+        // Whether a member may follow the repr behind a separator
+        // (`admits_bare_members` in `parse_type_defn_repr`).
+        let mut admits_bare_members = false;
         if self.peek_is_record_repr_start() {
             self.parse_record_repr();
+            admits_bare_members = true;
         } else if self.peek_is_union_or_enum_repr_start() {
-            // Returns whether bare trailing members are admitted; the sig side
-            // skips any trailing member sigs uniformly below, so it is unused.
-            let _ = self.parse_union_or_enum_repr();
+            admits_bare_members = self.parse_union_or_enum_repr();
         } else if self.peek_is_inline_il_repr_start() {
             // FSharp.Core's inline-IL type body — `( # "instr" # )`
             // (`SynTypeDefnSimpleRepr.LibraryOnlyILAssembly`). Appears in
@@ -528,9 +530,7 @@ impl<'src> Parser<'src> {
             && !self.peek_is_object_model_start()
             && self.peek_starts_type()
         {
-            self.builder.start_node(SyntaxKind::TYPE_ABBREV);
-            self.parse_type();
-            self.builder.finish_node(); // TYPE_ABBREV
+            admits_bare_members = !self.parse_type_abbrev();
         } else if opened_block && self.peek_is_sig_member_block_start() {
             // An object-model body of member signatures — `member`/`abstract`/
             // `static member` (slice 3a) plus `inherit T` / `interface I` /
@@ -629,6 +629,7 @@ impl<'src> Parser<'src> {
         // rejects that whole regime; leaving the `val` for the module loop keeps it
         // a sibling (and the regime is flagged elsewhere).
         let at_sep_then_item = opened_block
+            && (admits_bare_members || is_delegate)
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
@@ -655,6 +656,10 @@ impl<'src> Parser<'src> {
                     span: aug_span,
                 });
             }
+        }
+
+        if opened_block {
+            self.skip_separator_before_block_end();
         }
 
         // Whether the body's offside block opened and closed — the `and`-chain
