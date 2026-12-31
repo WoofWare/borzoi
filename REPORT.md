@@ -1,6 +1,6 @@
 # #108, part 1: count a library's pattern's parameters by its type
 
-Branch `claude/library-active-patterns-108`, one commit on `ba7d25d`: `3449b9b31edc219d676d1ed4ba4d9134c8aa1586`.
+Branch `claude/library-active-patterns-108`, one commit on `9c524b0`: `bead8d78211958c031f78868f30ea698064c2d21`.
 
 Patterns that a library opens itself are part 2, on a branch of their own.
 
@@ -108,7 +108,9 @@ update them. I'll do it when I rebase #2171.
 
 ## Checks
 
-All on this commit:
+**These are of `3449b9b`, the same change on `ba7d25d`.** I've since rebased it over #1989, which
+changed the same code, and resolved four small conflicts. The tests of the rebased commit are
+still to run, so please wait for them before a review. I'll update this report.
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
   strict rustdoc: clean.
