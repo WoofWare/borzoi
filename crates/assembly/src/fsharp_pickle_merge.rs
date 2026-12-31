@@ -4687,8 +4687,8 @@ mod tests {
         PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
         PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
         PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
-        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
-        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
+        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVRef, PickledVal,
+        PickledValReprInfo, PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5424,6 +5424,55 @@ mod tests {
         // unlinked node cannot give, so the existence rows decline.
         let err = crate::existence::pickled_rows(&ccu).unwrap_err();
         assert!(err.contains("no declaration links"), "{err}");
+    }
+
+    /// A module can extend a type of another assembly, and declare a type of its own. What
+    /// F# calls the first is for the other assembly to say. If that is the second's name, F#
+    /// can take an extension member for the second type's own, where that has one of the
+    /// member's name.
+    #[test]
+    fn a_member_of_another_assemblys_type_may_be_any_types_beside_it() {
+        let member = |name: &str, parent: PickledTcRef| {
+            let mut val = ext_test_val(None, 0, Some(true));
+            val.logical_name = name.to_string();
+            val.member_info.as_mut().expect("a member").apparent_parent = parent;
+            val
+        };
+        let mut extension = member("Bar", PickledTcRef::NonLocal(0));
+        extension.flags = VAL_FLAGS_IS_EXTENSION_MEMBER;
+        extension.access = vec![PickledCPath {
+            scope: PickledILScopeRef::Local,
+            path: Vec::new(),
+        }];
+        for (own, all_public) in [("Bar", false), ("Baz", true)] {
+            // The module `M` has the extension and the type `A`, whose member is `own`.
+            let mut a = make_entity("A", PickledTyconRepr::NoRepr, type_modul_typ());
+            a.tcaug.adhoc = vec![(own.to_string(), PickledVRef::Local(1))];
+            let mut contents = module_modul_typ(vec![2]);
+            contents.vals = vec![0, 1];
+            let mut module = make_entity("M", PickledTyconRepr::NoRepr, contents);
+            module.flags = ENTITY_FLAGS_IS_MODULE_OR_NAMESPACE;
+            let mut contents = empty_modul_typ();
+            contents.entities = vec![1];
+            let root = make_entity("Library", PickledTyconRepr::NoRepr, contents);
+            let vals = vec![extension.clone(), member(own, PickledTcRef::Local(2))];
+            let mut ccu = make_ccu(vec![root, module, a], vals, 0);
+            ccu.header.strings = vec!["Extended".to_string()];
+            let another = CcuRef {
+                name: "Another".to_string(),
+            };
+            ccu.header.ccu_refs = vec![another];
+            ccu.header.nlerefs = vec![PickledNleRef {
+                ccu: 0,
+                path: vec![0],
+            }];
+            let (rows, _) = crate::existence::pickled_rows(&ccu).expect("rows");
+            let a = rows.iter().find(|row| row.logical_name == "A");
+            let [name] = &a.expect("its row").members[..] else {
+                panic!("one member: {a:?}");
+            };
+            assert_eq!((name.name.as_str(), name.all_public), (own, all_public));
+        }
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {
