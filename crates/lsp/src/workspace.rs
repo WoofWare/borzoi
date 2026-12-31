@@ -280,6 +280,9 @@ pub struct Workspace {
     /// harness. These override the LSP's default `Configuration`/`Platform`
     /// seeds and are cached with the workspace instance.
     extra_build_properties: HashMap<String, String>,
+    /// Values for undecided `#if` names that every project is served under
+    /// ([`Self::with_assumed_symbols`]). Empty in the language server.
+    assumed_symbols: SymbolSet,
 }
 
 /// A project's evaluation plus the .NET install root the SDK resolver
@@ -1491,7 +1494,27 @@ impl Workspace {
             next_evaluation: Cell::new(0),
             env,
             extra_build_properties,
+            assumed_symbols: SymbolSet::served(),
         }
+    }
+
+    /// Serve every project as if its build defined the names `symbols` gives
+    /// values, where its evaluation leaves them undecided
+    /// ([`SymbolSet::apply`]). A test tells a server the real build's symbols
+    /// this way, to compare what it answers with what a server answers over
+    /// every symbol set. The language server never sets it.
+    ///
+    /// # Panics
+    ///
+    /// Set it before any project is evaluated: a fold built under other
+    /// symbols would otherwise still be served.
+    pub fn with_assumed_symbols(mut self, symbols: SymbolSet) -> Self {
+        assert!(
+            self.next_evaluation.get() == 0 && self.dir_listings.next == 0,
+            "the assumed symbols are set before any project is found or evaluated"
+        );
+        self.assumed_symbols = symbols;
+        self
     }
 
     /// Stop the search for an owning project after checking `ceiling`. A test can set
@@ -2351,7 +2374,7 @@ impl Workspace {
             }
             | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
-        FileSymbols { symbols, decided }
+        self.assumed_symbols.apply(FileSymbols { symbols, decided })
     }
 
     /// Which F# language version should we use for `file`? Use its project's version
@@ -4361,6 +4384,21 @@ mod tests {
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// The symbols a test assumes are set before any project is evaluated,
+    /// so no fold built under others is cached.
+    #[test]
+    #[should_panic(expected = "before any project is found or evaluated")]
+    fn assumed_symbols_are_set_before_any_evaluation() {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("P.fsproj");
+        fs::write(&project, "<Project></Project>").unwrap();
+        let mut ws = Workspace::default();
+        ws.file_symbols_for_project(&project);
+        let _ = ws.with_assumed_symbols(SymbolSet::new(
+            [("NET8_0".to_string(), true)].into_iter().collect(),
+        ));
+    }
 
     /// Every point of [`served_build`]'s domain the callers can reach: each
     /// TFM choice, with and without a caller-supplied `TargetFramework`

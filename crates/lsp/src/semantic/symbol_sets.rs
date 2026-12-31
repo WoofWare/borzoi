@@ -120,10 +120,6 @@ impl ScannedNames {
 
 /// Every way of giving `names` values, each a [`SymbolSet`]: 2ⁿ of them, the
 /// first giving every name `false`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no request is answered over symbol sets yet")
-)]
 pub(super) fn every_set(names: &[String]) -> Vec<SymbolSet> {
     (0..1u64 << names.len())
         .map(|bits| {

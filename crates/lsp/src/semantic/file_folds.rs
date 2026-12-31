@@ -11,18 +11,34 @@ use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
 };
 
+use super::symbol_sets::every_set;
 use super::{
     InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
     SemanticState,
 };
 use crate::inbox::{Superseded, Watch};
+use crate::project_deferral::FoldOutcome;
 use crate::vfs::Vfs;
-use crate::workspace::Workspace;
+use crate::workspace::{SymbolSet, Workspace};
+
+/// Whether the first Compile item of `project` that names `path`, the one a
+/// fold locates it at ([`ProjectParses::index_of`]), is an implementation
+/// file: not a signature file, and not a file the project doesn't compile.
+fn compiles_as_implementation(project: &Path, path: &Path, workspace: &mut Workspace) -> bool {
+    // The Compile items are the evaluation's, whatever the symbols.
+    let Ok(inputs) = super::ParseInputs::of(project, &SymbolSet::served(), workspace) else {
+        return false;
+    };
+    super::first_item_named(&inputs.items, path)
+        .is_some_and(|idx| !super::is_signature_file(&inputs.items[idx]))
+}
 
 /// A source file's position in a particular set of project parses.
 #[derive(Debug, Clone)]
 pub struct LocatedFile {
     project: PathBuf,
+    /// The symbol set the project's files were parsed under.
+    symbols: SymbolSet,
     parses: ProjectParses,
     idx: usize,
 }
@@ -30,12 +46,29 @@ pub struct LocatedFile {
 impl LocatedFile {
     /// The first item of `parses` that names `path`
     /// ([`ProjectParses::index_of`]), or `None` when no item does.
-    fn locate(project: PathBuf, parses: &ProjectParses, path: &Path) -> Option<Self> {
+    fn locate(
+        project: PathBuf,
+        symbols: &SymbolSet,
+        parses: &ProjectParses,
+        path: &Path,
+    ) -> Option<Self> {
         let idx = parses.index_of(path)?;
         Some(LocatedFile {
             project,
+            symbols: symbols.clone(),
             parses: parses.clone(),
             idx,
+        })
+    }
+
+    /// Whether this item's parse reads the code at `byte`: no `#if` skips it.
+    pub(crate) fn reads(&self, byte: usize) -> bool {
+        let root = self.file().file.syntax();
+        borzoi_cst::syntax::TextSize::try_from(byte).is_ok_and(|offset| {
+            offset <= root.text_range().end()
+                && !root
+                    .token_at_offset(offset)
+                    .any(|token| token.kind() == borzoi_cst::syntax::SyntaxKind::INACTIVECODE)
         })
     }
 
@@ -69,10 +102,17 @@ pub struct FileResolution {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    retryable: bool,
     idx: usize,
 }
 
 impl FileResolution {
+    /// Whether a transient failure left the env incomplete, so the next
+    /// request builds it again.
+    pub(crate) fn retryable(&self) -> bool {
+        self.retryable
+    }
+
     /// The located item's resolution. A prefix fold up to the item covers it
     /// ([`SemanticState::resolved_prefix_and_env_watched`]), and
     /// [`ResolvedProject::file`] panics on a fold that does not.
@@ -157,7 +197,84 @@ impl SemanticState {
         else {
             return Ok(None);
         };
-        Ok(LocatedFile::locate(project, parses, path))
+        Ok(LocatedFile::locate(
+            project,
+            &SymbolSet::served(),
+            parses,
+            path,
+        ))
+    }
+
+    /// The names whose every set of values is tried for `project`, as its own
+    /// fold, which the caller has just asked, recorded with its refusal.
+    fn names_tried(&self, project: &Path, workspace: &Workspace) -> Option<&[String]> {
+        let id = super::ProjectId::new(project);
+        match self.fold_outcome(&id, workspace.evaluation_id(&id)) {
+            FoldOutcome::Refused(refusal) => refusal.names_tried(),
+            _ => None,
+        }
+    }
+
+    /// Whether go-to-definition tries symbol sets for the file at `path`
+    /// ([`Self::locate_file_over_symbol_sets`]): its project's refusal says
+    /// to, and the first Compile item that names `path` is an implementation
+    /// file, as definition locates it, not a signature file or a file the
+    /// project doesn't compile.
+    pub(crate) fn tries_symbol_sets(
+        &self,
+        path: &Path,
+        workspace: &mut Workspace,
+        watch: &Watch,
+    ) -> Result<bool, Superseded> {
+        let Some(project) = workspace.owning_project_watched(path, watch)? else {
+            return Ok(false);
+        };
+        Ok(self.names_tried(&project, workspace).is_some()
+            && compiles_as_implementation(&project, path, workspace))
+    }
+
+    /// The Compile item `path` names, located under each symbol set its
+    /// project's files may be read under (`symbol_sets`), where the project is
+    /// refused under its evaluation's own symbols only because its files read
+    /// names the evaluation leaves undecided. `None` where it is refused for
+    /// anything else, the names can't be closed, there are too many of them,
+    /// or no item names `path`. The project's own fold is asked first
+    /// ([`Self::locate_file_watched`]), so a caller asks this only where that
+    /// found nothing.
+    ///
+    /// Which sets those are is the refusal's own record
+    /// (`FoldRefusal::names_tried`), which the project's own fold, asked
+    /// first in the same request ([`Self::locate_file_watched`]), recorded:
+    /// so the project's files are scanned once in a request.
+    pub(crate) fn locate_file_over_symbol_sets(
+        &mut self,
+        path: &Path,
+        workspace: &mut Workspace,
+        docs: &Vfs,
+        watch: &Watch,
+    ) -> Result<Option<Vec<LocatedFile>>, Superseded> {
+        let Some(project) = workspace.owning_project_watched(path, watch)? else {
+            return Ok(None);
+        };
+        watch.check()?;
+        let Some(sets) = self.names_tried(&project, workspace).map(every_set) else {
+            return Ok(None);
+        };
+        // A file the sets' folds can't answer in is asked before any is read.
+        if !compiles_as_implementation(&project, path, workspace) {
+            return Ok(None);
+        }
+        let mut located = Vec::with_capacity(sets.len());
+        for set in &sets {
+            let Some(parses) = self.parses_in(&project, set, workspace, docs, watch)? else {
+                return Ok(None);
+            };
+            let Some(file) = LocatedFile::locate(project.clone(), set, parses, path) else {
+                return Ok(None);
+            };
+            located.push(file);
+        }
+        Ok(Some(located))
     }
 
     /// Resolve names through `located` in compilation order. Return `None` if
@@ -171,7 +288,13 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<FileResolution>, Superseded> {
         Ok(self
-            .resolved_prefix_and_env_watched(&located.project, located.idx, workspace, docs, watch)?
+            .resolved_prefix_in(
+                &super::FoldKey::new(&located.project, &located.symbols),
+                located.idx,
+                workspace,
+                docs,
+                watch,
+            )?
             .and_then(|prefix| FileResolution::of(located, prefix)))
     }
 
@@ -184,8 +307,13 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileInference>, Superseded> {
-        let Some(InferredPrefix { prefix, inference }) =
-            self.inferred_prefix_watched(&located.project, located.idx, workspace, docs, watch)?
+        let Some(InferredPrefix { prefix, inference }) = self.inferred_prefix_in(
+            &super::FoldKey::new(&located.project, &located.symbols),
+            located.idx,
+            workspace,
+            docs,
+            watch,
+        )?
         else {
             return Ok(None);
         };
@@ -223,6 +351,7 @@ impl FileResolution {
             resolved: prefix.resolved,
             env: prefix.env,
             shortfall: prefix.shortfall,
+            retryable: prefix.retryable,
             idx: located.idx,
         })
     }
@@ -359,7 +488,12 @@ mod tests {
         for paths in every_compile_list() {
             let parses = parses_of(&paths);
             for query in QUERIES.map(Path::new) {
-                let located = LocatedFile::locate(project.clone(), &parses, query);
+                let located = LocatedFile::locate(
+                    project.clone(),
+                    &crate::workspace::SymbolSet::served(),
+                    &parses,
+                    query,
+                );
                 let Some(idx) = parses.index_of(query) else {
                     assert!(located.is_none(), "{query:?} in {paths:?}");
                     missed += 1;
@@ -397,13 +531,26 @@ mod tests {
         let parses = parses_of(&paths);
         let project = PathBuf::from("/proj/App.fsproj");
         for (idx, path) in paths.iter().enumerate() {
-            let located = LocatedFile::locate(project.clone(), &parses, path)
-                .expect("an item of the project");
+            let located = LocatedFile::locate(
+                project.clone(),
+                &crate::workspace::SymbolSet::served(),
+                &parses,
+                path,
+            )
+            .expect("an item of the project");
             assert_eq!(located.index(), idx);
             assert_eq!(located.parses().paths()[located.index()], *path);
             assert_eq!(&**located.text(), format!("// item {idx}\n"));
         }
-        assert!(LocatedFile::locate(project, &parses, Path::new("/proj/D.fs")).is_none());
+        assert!(
+            LocatedFile::locate(
+                project,
+                &crate::workspace::SymbolSet::served(),
+                &parses,
+                Path::new("/proj/D.fs")
+            )
+            .is_none()
+        );
     }
 
     /// The files [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`]

@@ -1,0 +1,536 @@
+//! Go-to-definition over every symbol set (#1254, `docs/symbol-sets-plan.md`,
+//! step 4): a project refused because its files read `#if` names its build
+//! may add is answered where every symbol set the build may use gives the
+//! same definition, and that definition is the one a server told the real
+//! build's symbols gives.
+//!
+//! The reference is the same server told the real symbols
+//! (`Workspace::with_assumed_symbols`), under which the project folds as any
+//! other does. Over generated projects, each with a random real set, every
+//! definition the plain server gives at any position must be the
+//! reference's, and where it gives one, hover must not say there is none.
+//! The generator is held to reaching definitions in projects served over
+//! symbol sets, and positions where the reference answers and the plain
+//! server doesn't. Two fixed shapes are held at every character to every
+//! assignment: a path split by an `#if`, and a module two files declare.
+
+use std::cell::RefCell;
+use std::fs;
+
+use borzoi::handlers::{definition, hover};
+use borzoi::server::State;
+use borzoi::workspace::SymbolSet;
+use lsp_types::{
+    GotoDefinitionParams, HoverParams, PartialResultParams, Position, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri, WorkDoneProgressParams,
+};
+use proptest::prelude::*;
+use tempfile::TempDir;
+
+use crate::common::host_fs;
+
+/// A name the project defines.
+const DEFINED: &str = "FOO";
+/// Names the build may add, so undecided.
+const UNDECIDED: [&str; 3] = ["NET8_0", "TRACE", "NULLABLE"];
+/// The names bindings take. Several bindings share one, so a use may resolve
+/// to either branch's.
+const BINDINGS: [&str; 3] = ["a", "b", "c"];
+
+#[derive(Debug, Clone)]
+enum Value {
+    Int,
+    Text,
+    /// A use of a binding of this file or an earlier one's.
+    Use {
+        file: Option<usize>,
+        name: usize,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum Item {
+    Let {
+        name: usize,
+        value: Value,
+    },
+    If {
+        cond: usize,
+        negated: bool,
+        then: Vec<Item>,
+        otherwise: Option<Vec<Item>>,
+    },
+}
+
+fn value() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        Just(Value::Int),
+        Just(Value::Text),
+        (prop::option::of(0..3usize), 0..BINDINGS.len())
+            .prop_map(|(file, name)| Value::Use { file, name }),
+    ]
+}
+
+fn items() -> impl Strategy<Value = Vec<Item>> {
+    let leaf = (0..BINDINGS.len(), value()).prop_map(|(name, value)| Item::Let { name, value });
+    let item = leaf.prop_recursive(2, 8, 3, |inner| {
+        let block = prop::collection::vec(inner, 1..3);
+        (
+            0..1 + UNDECIDED.len(),
+            any::<bool>(),
+            block.clone(),
+            prop::option::of(block),
+        )
+            .prop_map(|(cond, negated, then, otherwise)| Item::If {
+                cond,
+                negated,
+                then,
+                otherwise,
+            })
+    });
+    prop::collection::vec(item, 1..5)
+}
+
+fn render(items: &[Item], file: usize, out: &mut String) {
+    for item in items {
+        match item {
+            Item::Let { name, value } => {
+                let value = match value {
+                    Value::Int => "1".to_string(),
+                    Value::Text => "\"s\"".to_string(),
+                    Value::Use {
+                        file: Some(other),
+                        name,
+                    } if *other < file => format!("M{other}.{}", BINDINGS[*name]),
+                    Value::Use { name, .. } => BINDINGS[*name].to_string(),
+                };
+                out.push_str(&format!("let {} = {value}\n", BINDINGS[*name]));
+            }
+            Item::If {
+                cond,
+                negated,
+                then,
+                otherwise,
+            } => {
+                let name = if *cond == 0 {
+                    DEFINED
+                } else {
+                    UNDECIDED[cond - 1]
+                };
+                let bang = if *negated { "!" } else { "" };
+                out.push_str(&format!("#if {bang}{name}\n"));
+                render(then, file, out);
+                if let Some(block) = otherwise {
+                    out.push_str("#else\n");
+                    render(block, file, out);
+                }
+                out.push_str("#endif\n");
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    files: Vec<Vec<Item>>,
+    real: Vec<bool>,
+}
+
+fn case() -> impl Strategy<Value = Case> {
+    (
+        prop::collection::vec(items(), 1..4),
+        prop::collection::vec(any::<bool>(), UNDECIDED.len()),
+    )
+        .prop_map(|(files, real)| Case { files, real })
+}
+
+#[derive(Debug, Default)]
+struct Exercised {
+    /// Projects the plain server refuses under its own symbols.
+    refused: u64,
+    /// Answers the plain server gave in such projects.
+    answered_over_sets: u64,
+    /// Positions where the reference answers and the plain server doesn't.
+    declined: u64,
+}
+
+fn at(uri: &Uri, position: Position) -> TextDocumentPositionParams {
+    TextDocumentPositionParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        position,
+    }
+}
+
+/// What the two handlers say at `position`, as text, `None` where they say
+/// nothing of the code there.
+fn answers(state: &mut State, uri: &Uri, position: Position) -> [Option<String>; 2] {
+    let definition = match definition::handle(
+        state,
+        GotoDefinitionParams {
+            text_document_position_params: at(uri, position),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    ) {
+        definition::DefinitionOutcome::Ready(None) => None,
+        outcome => Some(format!("{outcome:?}")),
+    };
+    let hover = hover::handle(
+        state,
+        HoverParams {
+            text_document_position_params: at(uri, position),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+        },
+    )
+    .map(|hover| format!("{hover:?}"));
+    [definition, hover]
+}
+
+/// The heading of hover's explanation that there is no definition.
+const UNAVAILABLE: &str = "**No definition available**";
+
+/// Every position at which an identifier starts.
+fn identifier_starts(text: &str) -> Vec<Position> {
+    let mut positions = Vec::new();
+    for (line, content) in text.lines().enumerate() {
+        let bytes = content.as_bytes();
+        for (column, byte) in bytes.iter().enumerate() {
+            let starts = byte.is_ascii_alphabetic()
+                && (column == 0
+                    || !(bytes[column - 1].is_ascii_alphanumeric() || bytes[column - 1] == b'_'));
+            if starts {
+                positions.push(Position::new(line as u32, column as u32));
+            }
+        }
+    }
+    positions
+}
+
+fn run(case: &Case, exercised: &mut Exercised) -> Result<(), TestCaseError> {
+    let tmp = TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+    let project = dir.join("P.fsproj");
+    let compile: String = (0..case.files.len())
+        .map(|i| format!("<Compile Include=\"F{i}.fs\" />"))
+        .collect();
+    fs::write(
+        &project,
+        format!(
+            "<Project><PropertyGroup><DefineConstants>{DEFINED}</DefineConstants></PropertyGroup><ItemGroup>{compile}</ItemGroup></Project>"
+        ),
+    )
+    .unwrap();
+    let mut files = Vec::new();
+    for (i, items) in case.files.iter().enumerate() {
+        let mut text = format!("module M{i}\n");
+        render(items, i, &mut text);
+        let path = dir.join(format!("F{i}.fs"));
+        fs::write(&path, &text).unwrap();
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
+        files.push((uri, text));
+    }
+
+    let mut plain = crate::common::state().with_ownership_ceiling(&dir);
+    let mut told = crate::common::state().with_ownership_ceiling(&dir);
+    let real = SymbolSet::new(
+        UNDECIDED
+            .iter()
+            .zip(&case.real)
+            .map(|(name, value)| (name.to_string(), *value))
+            .collect(),
+    );
+    told.workspace = std::mem::take(&mut told.workspace).with_assumed_symbols(real);
+    for (uri, text) in &files {
+        plain.docs.insert(uri.clone(), text.clone());
+        told.docs.insert(uri.clone(), text.clone());
+    }
+    {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = &mut told;
+        prop_assert!(
+            semantic
+                .parses_for_project(&project, workspace, docs)
+                .is_some(),
+            "the reference folds"
+        );
+    }
+    let refused = {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = &mut plain;
+        semantic
+            .parses_for_project(&project, workspace, docs)
+            .is_none()
+    };
+    if refused {
+        exercised.refused += 1;
+    }
+    for (uri, text) in &files {
+        for position in identifier_starts(text) {
+            let [definition, hover] = answers(&mut plain, uri, position);
+            let reference = answers(&mut told, uri, position)[0].clone();
+            let Some(definition) = definition else {
+                if reference.is_some() {
+                    exercised.declined += 1;
+                }
+                continue;
+            };
+            prop_assert_eq!(
+                Some(&definition),
+                reference.as_ref(),
+                "at {:?} of\n{}",
+                position,
+                text
+            );
+            prop_assert!(
+                !hover.is_some_and(|hover| hover.contains(UNAVAILABLE)),
+                "hover says there is no definition at {:?} of\n{}",
+                position,
+                text
+            );
+            if refused {
+                exercised.answered_over_sets += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every definition over the symbol sets is the one under the real symbols,
+/// and the generator reaches definitions over sets and declines.
+#[test]
+fn answers_over_symbol_sets_are_the_real_symbols_answers() {
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            cases: 32,
+            failure_persistence: None,
+            ..Config::default()
+        },
+        TestRng::from_seed(RngAlgorithm::ChaCha, &[13; 32]),
+    );
+    let exercised = RefCell::new(Exercised::default());
+    runner
+        .run(&case(), |case| run(&case, &mut exercised.borrow_mut()))
+        .unwrap();
+    let e = exercised.into_inner();
+    eprintln!("{e:?}");
+    assert!(
+        e.refused > 0 && e.answered_over_sets > 0 && e.declined > 0,
+        "{e:?}"
+    );
+}
+
+/// The lines inside an `#if NET8_0` or its `#else`: code one assignment of
+/// `NET8_0` skips. The fixed cases nest no `#if`.
+fn skipped_by_some_assignment(text: &str) -> Vec<bool> {
+    let mut inside = false;
+    text.lines()
+        .map(|line| match line.trim_start() {
+            directive if directive.starts_with("#if") || directive.starts_with("#else") => {
+                inside = true;
+                false
+            }
+            directive if directive.starts_with("#endif") => {
+                inside = false;
+                false
+            }
+            _ => inside,
+        })
+        .collect()
+}
+
+/// Hold every position of a project of `files` (the last is asked) to what
+/// a server told each assignment of `NET8_0` says: a definition given is
+/// every assignment's, is given in no code one assignment skips (where a
+/// told server may still answer, as its range for the path around it covers
+/// the skipped lines), and hover never says there is none where definition
+/// answers. Returns how many positions were answered, and how many a told
+/// server answers that the plain one doesn't.
+fn every_position_as_told(files: &[&str]) -> (usize, usize) {
+    let tmp = TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+    let compile: String = (0..files.len())
+        .map(|i| format!("<Compile Include=\"F{i}.fs\" />"))
+        .collect();
+    fs::write(
+        dir.join("P.fsproj"),
+        format!("<Project><ItemGroup>{compile}</ItemGroup></Project>"),
+    )
+    .unwrap();
+    let uris: Vec<Uri> = files
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let path = dir.join(format!("F{i}.fs"));
+            fs::write(&path, text).unwrap();
+            <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap()
+        })
+        .collect();
+    let serve = |assumed: Option<bool>| {
+        let mut state = crate::common::state().with_ownership_ceiling(&dir);
+        if let Some(value) = assumed {
+            state.workspace = std::mem::take(&mut state.workspace).with_assumed_symbols(
+                SymbolSet::new([("NET8_0".to_string(), value)].into_iter().collect()),
+            );
+        }
+        for (uri, text) in uris.iter().zip(files) {
+            state.docs.insert(uri.clone(), text.to_string());
+        }
+        state
+    };
+    let mut plain = serve(None);
+    let mut told = [serve(Some(false)), serve(Some(true))];
+    let (mut answered, mut declined) = (0, 0);
+    for (uri, text) in uris.iter().zip(files) {
+        let skipped = skipped_by_some_assignment(text);
+        for (line, content) in text.lines().enumerate() {
+            for column in 0..=content.len() {
+                let position = Position::new(line as u32, column as u32);
+                let [definition, hover] = answers(&mut plain, uri, position);
+                let references = told
+                    .each_mut()
+                    .map(|told| answers(told, uri, position)[0].clone());
+                if let Some(definition) = &definition {
+                    answered += 1;
+                    assert!(
+                        !skipped[line],
+                        "an answer in code one assignment skips, at {line}:{column} of\n{text}"
+                    );
+                    for (value, reference) in [false, true].iter().zip(&references) {
+                        assert_eq!(
+                            Some(definition),
+                            reference.as_ref(),
+                            "at {line}:{column} of\n{text}\ntold NET8_0 = {value}"
+                        );
+                    }
+                    assert!(
+                        !hover
+                            .as_ref()
+                            .is_some_and(|hover| hover.contains(UNAVAILABLE)),
+                        "hover says there is no definition at {line}:{column} of\n{text}"
+                    );
+                } else if references.iter().any(Option::is_some) {
+                    declined += 1;
+                }
+            }
+        }
+    }
+    (answered, declined)
+}
+
+/// A path split by an `#if`, each branch reading the same name: definition
+/// answers on the path's head, and at the name in each branch only where
+/// every assignment reads that branch, which none does.
+#[test]
+fn a_path_split_by_an_if_is_answered_where_every_set_reads_it() {
+    for files in [
+        [
+            "module A\nlet a = 1\n",
+            "module B\nlet b =\n    A.\n#if NET8_0\n        a\n#else\n        a\n#endif\n",
+        ],
+        [
+            "module A\nlet a = 1\n",
+            "module B\nlet b =\n    A\n#if NET8_0\n        .a\n#else\n        .a\n#endif\n",
+        ],
+    ] {
+        let (answered, declined) = every_position_as_told(&files);
+        assert!(
+            answered > 0 && declined > 0,
+            "{answered} {declined}: {files:?}"
+        );
+    }
+}
+
+/// Two files declare the same module, one reading `NET8_0`: definition
+/// answers only as a server told the real symbols does.
+#[test]
+fn a_repeated_module_is_answered_as_told() {
+    for files in [
+        &[
+            "module A\n#if NET8_0\n#endif\nlet a = 1\n",
+            "module B\nlet z = 1\n",
+            "module B\nlet b = A.a\n",
+        ][..],
+        &[
+            "module Twin\n#if NET8_0\n#endif\nlet q = 1\n",
+            "module Twin\nlet f x = x\nlet g = f q\n",
+        ][..],
+    ] {
+        let (answered, _) = every_position_as_told(files);
+        assert!(answered > 0, "{files:?}");
+    }
+}
+
+/// Hover keeps its explanation of a missing definition in files
+/// go-to-definition doesn't try the sets for, though their project's sets
+/// are tried: a signature file, and a file beside the project that it
+/// doesn't compile.
+#[test]
+fn hover_explains_where_definition_tries_no_set() {
+    let tmp = TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+    fs::write(
+        dir.join("P.fsproj"),
+        "<Project><ItemGroup><Compile Include=\"A.fsi\" /><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+    )
+    .unwrap();
+    let files = [
+        (
+            "A.fsi",
+            "module A\nval a : int\nval c : Nope\n",
+            Position::new(2, 8),
+        ),
+        (
+            "A.fs",
+            "module A\n#if NET8_0\n#endif\nlet a = 1\nlet c = nope\n",
+            Position::new(4, 8),
+        ),
+        (
+            "Loose.fs",
+            "module Loose\nlet d = nope\n",
+            Position::new(1, 8),
+        ),
+    ];
+    let mut state = crate::common::state().with_ownership_ceiling(&dir);
+    let mut uris = Vec::new();
+    for (name, text, _) in files {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), text.to_string());
+        uris.push(uri);
+    }
+    {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = &mut state;
+        assert!(
+            semantic
+                .parses_for_project(&dir.join("P.fsproj"), workspace, docs)
+                .is_none(),
+            "the project is refused"
+        );
+    }
+    let said: Vec<bool> = files
+        .iter()
+        .zip(&uris)
+        .map(|((_, _, position), uri)| {
+            answers(&mut state, uri, *position)[1]
+                .as_ref()
+                .is_some_and(|hover| hover.contains(UNAVAILABLE))
+        })
+        .collect();
+    // The implementation file is where the sets are tried: no explanation.
+    assert_eq!(said, [true, false, true]);
+}
