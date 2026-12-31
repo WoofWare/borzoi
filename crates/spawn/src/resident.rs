@@ -79,7 +79,7 @@ impl ResidentChild {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = Tree::spawn(&mut cmd)?;
+        let mut child = Tree::spawn(cmd)?;
         let stdin = child.take_stdin().expect("stdin piped");
         let mut stdout = child.take_stdout().expect("stdout piped");
         // A descendant that left the child's group can keep these threads

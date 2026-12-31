@@ -133,7 +133,7 @@ impl RawChild {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        let mut child = borzoi_spawn::spawn_serialised(&mut cmd)
+        let mut child = borzoi_spawn::spawn_serialised(cmd)
             .unwrap_or_else(|e| panic!("start fcs-dump {op}: {e}"));
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");

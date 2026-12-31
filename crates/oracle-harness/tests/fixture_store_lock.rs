@@ -61,7 +61,7 @@ fn the_lock_is_free_as_soon_as_the_store_is_dropped() {
                     Err(std::io::Error::from_raw_os_error(libc::ETIMEDOUT))
                 });
             }
-            borzoi_spawn::status_serialised(&mut command).unwrap();
+            borzoi_spawn::status_serialised(command).unwrap();
             drop((tell, released));
         });
         told.set_read_timeout(Some(AT_MOST)).unwrap();
