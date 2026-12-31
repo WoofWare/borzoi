@@ -107,6 +107,19 @@ exists.
   the differential oracle (FCS 43.13.101), so it is not a divergence today. No
   differential coverage — FCS errors on `(or)`. (`is_paren_operator_name`,
   `crates/cst/src/parser/classify.rs`)
+- **A union or enum case named by an operator is an error** —
+  `type E = | (+) = 1`, `| (mod) of int`, `| (|A|_|)`. FCS's `unionCaseName:
+  nameop` takes every operator and active-pattern name; we take only `( :: )`
+  and `([])`. F# compiles such an enum, and such a union when it has
+  `[<RequireQualifiedAccess>]`. (`parse_union_or_enum_case`,
+  `crates/cst/src/parser/decls_repr.rs`; pinned by
+  `parser_diff_operator_name_grid::a_case_named_by_an_operator_is_our_error`)
+- **An optional argument named by an operator is an error** —
+  `C.M(?(+) = Some 1)`, `C.M(?(|A|) = Some 1)`. FCS's `QMARK nameop` takes
+  every operator and active-pattern name after a caller's `?`; we take only an
+  identifier. (`Parser::qmark_opens_optional_arg_at`,
+  `crates/cst/src/parser/expr_atom.rs`; pinned by
+  `parser_diff_operator_name_grid::an_optional_argument_named_by_an_operator_is_our_error`)
 - **A comment inside the range-step operator's name is an error** —
   `let ( .. (* c *) .. ) a b c = …`. FCS's `operatorName: DOT_DOT DOT_DOT`
   reads the two `..` tokens through any trivia; we take the name only when
