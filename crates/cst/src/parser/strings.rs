@@ -269,7 +269,7 @@ impl<'src> Parser<'src> {
                 }
             }
         }
-        self.errors.append(&mut diags);
+        self.errors.extend(diags);
     }
 
     /// Multi-fill chains (`$"a={x}b={y}"`) are handled by the fill-loop

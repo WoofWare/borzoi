@@ -1575,19 +1575,46 @@ impl<'src> Parser<'src> {
     /// minus-level prefixes belong to [`Parser::parse_minus_expr`] one
     /// level up.
     ///
+    /// Reports FS1208 over the operand when `IsValidPrefixOperatorUse`
+    /// refuses the operator (`~-p`), as FCS's action for this rule does. FCS
+    /// runs that action only if it finishes reading the operand, so the error
+    /// is reported only when reading the operand added no error that was not
+    /// recovered in place. FCS reports it in some of the other cases too
+    /// (`~-(f !)`); there we report the operand's errors alone.
+    ///
     /// Returns the operand's [`EndsInAdjacentApp`] flag, which FCS's
     /// production passes on (`!f(x)` ends in an adjacent application).
     pub(super) fn parse_prefix_op_app(&mut self) -> EndsInAdjacentApp {
+        let invalid = match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) => {
+                !is_valid_prefix_operator_use(text)
+            }
+            _ => unreachable!("parse_prefix_op_app called off a PREFIX_OP"),
+        };
         let cp = self.builder.checkpoint();
         self.emit_prefix_op_as_long_ident();
+        let operand = self.builder.checkpoint();
+        let before = self.error_mark();
         let ends = if self.peek_starts_atomic_expr() {
             self.parse_atomic_expr_flagged()
         } else {
             self.push_missing_operand_error();
             EndsInAdjacentApp::No
         };
+        // FCS reports FS1208 over the operand's range, which is the
+        // operand's node's in the tree.
+        let operand = self.builder.range_since(operand);
         self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
         self.builder.finish_node();
+        if invalid
+            && !self.errors_added_since(before)
+            && let Some(span) = operand
+        {
+            self.push_in_place_recovery_error(ParseError {
+                message: "Invalid prefix operator".to_string(),
+                span,
+            });
+        }
         ends
     }
 }

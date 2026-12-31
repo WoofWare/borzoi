@@ -528,6 +528,23 @@ impl Builder {
         self.pending.push(id);
     }
 
+    /// The text the elements finished since `checkpoint` cover, from their
+    /// first token that is not trivia to their last; `None` if they hold no
+    /// such token. The elements must still await a parent.
+    pub(crate) fn range_since(&self, checkpoint: Checkpoint) -> Option<std::ops::Range<usize>> {
+        let elements = &self.pending[checkpoint.pending..];
+        let (&first, &last) = (elements.first()?, elements.last()?);
+        // The finished elements' subtrees are the contiguous tail of the
+        // postorder record, and in postorder the tokens are in text order.
+        let subtree_start = (first + 1 - self.post[first as usize].size) as usize;
+        let mut tokens = self.post[subtree_start..=last as usize]
+            .iter()
+            .filter(|e| e.is_token && !e.kind.is_trivia());
+        let first = tokens.next()?;
+        let last = tokens.next_back().unwrap_or(first);
+        Some(first.start as usize..last.end as usize)
+    }
+
     /// The finished tree's root. Exactly one node, and nothing open, must
     /// remain.
     pub(crate) fn finish(self) -> SyntaxNode {
