@@ -3886,6 +3886,14 @@ impl AssemblyEnv {
         self.entity(handle).kind == EntityKind::Module && !self.fsharp_signature_unreliable(handle)
     }
 
+    /// Whether `handle` may be the class that a union case with fields compiles
+    /// to, nested in the union's class. F# has the case there, and no type. If we
+    /// couldn't read the union's cases, any class nested in it may be a case's.
+    pub(crate) fn may_be_a_case(&self, handle: EntityHandle) -> bool {
+        self.union_case_carriers.contains(&handle)
+            || self.undecidable_union_case_carriers.contains(&handle)
+    }
+
     /// How should a reference to this type, module or union case be
     /// highlighted? Returns `None` if the available metadata doesn't establish
     /// its F# meaning.
