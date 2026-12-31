@@ -1,10 +1,12 @@
 # How right is borzoi on F# code by other people? (fifth version)
 
-**Withdrawn: wrong answer 7 (#2472). It was my mistake, and SDK 11 projects are not affected.** With the real FSharp.Core 11.0.101 from nuget.org, borzoi gets both programs right (13 library names right, none wrong). My package folder held a copy of 11.0.101 with no DLL in it: one of my first scripts restored into it from the devshell's offline source. So borzoi had no FSharp.Core at all in B2R2, and F#'s compiler used its own. I should have looked at the package before I blamed its version. I've checked the other projects' packages: only B2R2 was affected, and its figures are being measured again. What is left of #2472 is much smaller: see 7 below.
+**Withdrawn: wrong answer 7 (#2472). It was my mistake, and SDK 11 projects are not affected.** With the real FSharp.Core 11.0.101 from nuget.org, borzoi gets both programs right (13 library names right, none wrong). My package folder held a copy of 11.0.101 with no DLL in it: one of my first scripts restored into it from the devshell's offline source. So borzoi had no FSharp.Core at all in B2R2, and F#'s compiler used its own. I should have looked at the package before I blamed its version. Only B2R2 was affected. I've measured it again with the real package: 69% right, and those 28 wrong answers are gone.
+
+**The packages are sound now, checked against the builds.** For each of the 23 projects, and FsToolkit.ErrorHandling, I compared the DLLs that borzoi read with those that the real build hands fsc (`ReferencePathWithRefAssemblies`): the same set, by file name, in every one. The one difference is FParsec's own C# project, which our helper compiles itself under another file name. What is left of #2472 is much smaller: see 7 below.
 
 **Correction for #2465:** web applications have two obstacles, not one. The second version said that applying the SDK's `Remove` would bring them back. It wouldn't: see point 1.
 
-This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 22 projects have figures, over 512,000 names. Nothing in the product changes.
+This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 23 projects have figures, over 522,000 names. Nothing in the product changes.
 
 ## What matters most
 
@@ -12,7 +14,7 @@ This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 22 projects have 
    - The SDK says `<Compile Remove="wwwroot\**" />` (`Sdk.StaticWebAssets.StaticAssets.ProjectSystem.props`, line 48). We don't apply that, and give up on the project.
    - Without that line (`EnableDefaultContentItems=false`), the project is read, but **still no library name is answered**. `Microsoft.NET.Sdk.Publish.targets`, line 195, gives every `ProjectReference` a default: `<GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove>`. We then distrust the whole reference list, say "no specific cause was recorded", and answer nothing from any library. Adding just that `ItemDefinitionGroup` to a plain project takes it from 5 library names answered of 6 to none, though it has no project reference. The Worker SDK imports the same file, so it loses its library names too.
 2. **A framework symbol in one file refuses the project (#1254).** Library names go from answered to none; names of the same project fall by about a third, because each file is read alone.
-3. **When we do read a project, 1 answer in 7,300 is wrong, but we answer only half the names:** 49%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 145,000 of the 268,000: #1981, #2466, #2467, and members whose type is written down (#2471).
+3. **When we do read a project, 1 answer in 6,700 is wrong, but we answer only half the names:** 49%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 145,000 of the 268,000: #1981, #2466, #2467, and members whose type is written down (#2471).
    - **The most serious wrong answer is in ordinary code:** `Result.map` goes to FSharp.Core's function where the project's own auto-opened module defines it (4 below).
 4. **The parser is in very good shape.** Of 12,541 files, 12,471 give F#'s tree, none gives a different tree, and 31 are rejected that F# accepts, for about 12 reasons.
 5. **No crash or hang.** The slowest request took 4.9 s, on a busy machine; memory stayed at 310 MB over 1,600 requests on Suave.
@@ -58,6 +60,7 @@ Reasons that don't refuse the project, but lose its references:
 |---|---|---|---|---|---|---|
 | Giraffe | symbols | 6200 | 4474 | 0 | 1726 | 72% |
 | Prime (Nu game engine) | as is | 31816 | 22188 | 6 | 9622 | 70% |
+| B2R2.MiddleEnd.BinGraph | as is | 9508 | 6558 | 4 | 2946 | 69% |
 | Argu | symbols | 7701 | 4978 | 0 | 2723 | 65% |
 | FSharpx.Collections | as is | 17601 | 11291 | 2 | 6308 | 64% |
 | Unquote | as is | 6122 | 3778 | 3 | 2341 | 62% |
@@ -65,7 +68,6 @@ Reasons that don't refuse the project, but lose its references:
 | Expecto | symbols | 11840 | 7073 | 8 | 4759 | 60% |
 | Hedgehog | as is | 14126 | 8402 | 0 | 5724 | 59% |
 | MathNet.Numerics.FSharp | package | 6321 | 3730 | 0 | 2591 | 59% |
-| B2R2.MiddleEnd.BinGraph | being measured again | | | | | |
 | Oxpecker | as is | 7015 | 4069 | 0 | 2946 | 58% |
 | Dapper.FSharp | as is | 19683 | 11258 | 0 | 8425 | 57% |
 | Deedle | odd byte replaced | 50766 | 25858 | 2 | 24906 | 51% |
@@ -79,7 +81,7 @@ Reasons that don't refuse the project, but lose its references:
 | FSharpPlus | symbols | 66895 | 23709 | 0 | 43186 | 35% |
 | Donald | as is | 1507 | 532 | 0 | 975 | 35% |
 | FSharp.Control.TaskSeq | as is | 8147 | 2321 | 0 | 5826 | 28% |
-| **all, without B2R2** | | **512349** | **248405** | **34** | **263910** | **48%** |
+| **all** | | **521857** | **254963** | **38** | **266856** | **49%** |
 
 Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generated sources). Not built: FAKE's process library, FsPickler, Chiron, Legivel, Farkle (each fails under SDK 10).
 
@@ -90,7 +92,7 @@ Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generate
 | 1 | a type parameter named again in an override or an interface's member | 14 | Prime, B2R2, FSharpx.Collections, FSharpLint | the comparator will accept ours |
 | 2 | an extension's overload is missed | 12 | FsCheck, Unquote | #2114 |
 | 3 | `open FSharp.Core` is ignored | 7 | Expecto | #2212 |
-| 4 | the project's own auto-opened `module Array` or `Result` loses to the library's | 1, and 93 in FsToolkit.ErrorHandling (not one of the 23) | Expecto | none found; #2142 is near |
+| 4 | the project's own auto-opened `module Array` or `Result` loses to the library's | 1, and 93 in FsToolkit.ErrorHandling (not one of the 23): 43 uses of `map`, `mapError` and `bind`, and 50 of `Result` | Expecto | none found; #2142 is near |
 | 5a | an active pattern whose body is `function` | 2 | FSharpLint, Deedle | #2156 |
 | 5b | an active pattern from an opened or auto-opened module: its argument is taken for a new name | 2 | Deedle, Fantomas | #1989 for a module that opens itself; the forms with a written `open` or a signature file are more |
 | 6 | a hover shows `'a` where the argument's type isn't known | 1 | FSharpLint | #2470 |
@@ -106,7 +108,7 @@ type A<'K>() =
 - My grid agrees: it happens for interface members and for overrides of a base class. It doesn't for an ordinary member, `'K list`, a return type, or an annotation in the body. With two parameters `a: 'K, b: 'K`, both are placed at the second.
 - It is the same type parameter to the compiler, so our answer is the useful one. FCS's place is a side effect.
 
-**4. The project's own `Array` (or `List`, or `Seq`) in an auto-opened module.**
+**4** (checked again with sound packages and FsToolkit's real symbols: the same 93; and the small program is wrong with FSharp.Core 6.0.4, 10.1.401 and 11.0.102 alike). **The project's own `Array` (or `List`, or `Seq`) in an auto-opened module.**
 ```fsharp
 [<AutoOpen>]
 module Helpers =
