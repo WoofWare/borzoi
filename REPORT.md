@@ -1,171 +1,107 @@
-# 2124g: a token the filter hides still ends the fetch it is in
+# 2124g: end the step at a token that the layout filter hides
 
 Model: Claude Opus 5.6 (`claude-opus-5-6`, as this session is configured).
 
-**Ready for its fifth review.** Branch `claude/swallowed-closer-2124g`, one commit, `dded69968`, on `main` at `863d1f4dc`. No file is accepted, rejected or given another tree than on `main`.
-
-## Since its fourth review: the grid's columns
-
-The parser is as it was. `recover_mismatched_closer_grid` is put right, and has 29,032 sources.
-
-- **The body of a `let` has its column from the `let` as it came out.** It is a dimension now: beside the `let`, further right, or further left.
-- **I looked at every layout with your question,** whether each is what a person would write but for the one bracket. For that I gave F# each cell's
-  twin, with the right closer: 224 sources, for every place, layout and follower. F# accepts a `let` there in one case: **it starts a line, in the
-  column of the line that the bracket is on.** No cell of the old grid was like that. Each of its cells with a `let` had two mistakes. So four
-  layouts are new: that one, with the closer beside the bracket, below it in the host's column, or below and indented, and one with the closer in
-  the host's column and the `let` beside it.
-- `struct (` is gone from the openers. Its closer is that of `(`.
-
-**The result against `main`:**
-
-| the cell's mistakes | back | lost |
-|---|---|---|
-| **the closer alone** | **0** | **0** |
-| the closer, and the `let` is on the closer's line or indented | 702 | 394 |
-| the same, and the `let`'s body is left of it | 24 | 342 |
-
-All of it is code that F# rejects. So in the layouts that people write, this branch changes nothing after a mismatched closer.
-
-| class | cells | smallest example |
-|---|---|---|
-| #2273 | 342 | `let x = (] let y =⏎  a`. It has shrunk as you expected: **every cell has a body left of its `let`**. With the body beside `y` or right of it, F# has two `let`s, and so do we |
-| #1493 | 364 | `module M =⏎    f (] let y = 2⏎let z = 3` loses `z` |
-| #2275 | 30 | `let x = [⏎    )⏎    let y = 2⏎let z = 3`: `x` becomes an expression |
-
-**For #2273's text:** the smallest example is
-
-```fsharp
-let x = (] let y =
-  a
-let z = 3
-```
-
-F# reports `a` as offside of `y`, and reads `x` and `y` as one expression.
-
-## Since its second review
-
-**1. Several stray closers: fixed.** The parser now asks whether the token that ends the `let` is itself a hidden closer
-(`swallowed_closer_starts_at`). It asked about the first closer that was still waiting. The change to `expr_atom.rs` is
-smaller for it: one line in the condition, and nothing else in that function differs from `main`.
-`recover_a_let_that_a_stray_closer_ended_is_a_declaration` now has 1,280 sources: none, one or two closers on the `let`'s own line, then one,
-two or three on one line or on several, then five things that may follow.
-
-**2. Mismatched closers:** see above.
-
-**The aimed search,** 13 minutes. Three edits in four put in a closer that closes nothing or the wrong thing, or an empty pair that
-doesn't match:
-
-| input | sources | differ | worse | better |
-|---|---|---|---|---|
-| edited files | 4,000,000 | 35,749 | 400 | 4,499 |
-| composed programs, some of them edited | 900,000 | 1,800 | 25 | 211 |
-
-I shrank a sample of the 425. Of 67 results:
-
-- **45 are #1493,** which more files now reach: after a `let` on a closer's line, the next declaration has no separator before
-  it, and our declaration loop refuses it. The smallest is `module A =⏎ }let x=⏎    let`. The change to module declarations is for
-  this.
-- **14 are #2273.**
-- 8 are neither, and I didn't trace them. The smallest is `let a=end let=⏎*`.
-
-33 of the 425 are #2263.
+**A restart, ready for its first review.** Branch `claude/hidden-tokens-end-a-step-2124`, one commit, `bae3d7aa2`, on top of #2275's `7b4d8fbd0`.
 
 ## What it does
 
-The compiler's filter returns a `)`, a `}`, a `type` or a `module` and ends its fetch there; its outer wrapper then hides
-the token or gives it other names. We dropped it inside the filter and carried on in the same fetch.
+F# rejects this file, and `main` accepts it:
 
 ```fsharp
+[<A>]
 type
-T() =
-    do ()
+T = int
 ```
 
-We put no separator before the `T`, and F# does.
+F#'s layout filter hides some tokens from the parser: `)` and `}`, and `type` and `module`, which it passes on under other names. For its layout rules they're still tokens. We went on as if they weren't there, so we put no separator before the `T`. Now such a token ends the step, as in F#. And a closer that closes nothing is an ordinary token.
 
-**It also changes the parser, in one condition.** With the stream right, the search found the declaration loop taking
-what follows a stray closer for the body of the `let` before it (`let w =⏎)let y = 2`). The closer ended that `let`, so it no longer does. Without that condition the edits had 53 worse and 45 better in two million.
+**The parser has a fix of its own.** In `let x = 1⏎) y`, we took the `y` for the body of the `let` and lost `x`. My old commit message said that the change to the filter needs this. It doesn't: the tokens are the same before and after. I kept both, as you asked on the 27th. If you'd rather have two branches, they come apart cleanly.
 
-**What it's for.** Mostly groundwork, for deciding broken files with F#'s own parser tables, which read these tokens. It
-also comes before 2124e, which without it breaks two valid attribute lists that `main` reads. By itself it keeps a few
-more declarations of broken files than `main`:
+`recover_mismatched_closer_grid` and its three files are gone. The new stream test is `a_closer_of_another_kind_is_an_ordinary_token`: each opener with each wrong closer, and a `let` after it on the same line or the next.
 
-```fsharp
-async {
-)
-let y = 1
-```
+## What the subagent and the search changed
 
-`main` takes `y` into the braces, and it is a declaration now, as in F#.
+The subagent compared about 6.2 million sources, and F# judged about 210,000 of them. **It found no valid file that's read wrong, no newly accepted invalid file, and no new panic or slowdown.** I fixed two things that it or the search found:
+
+1. **A false sentence.** The message said that this accepts and rejects the same files as before. The file at the top shows that it doesn't.
+2. **Lost `let`s.** We took the last `}` here for a stray one:
+
+   ```fsharp
+   [<A>] let y =
+       { new I with member _.M = 1 } y
+   ```
+
+   A closer that closes a bracket of the `let` itself no longer counts. The new test is `recover_a_let_that_ends_at_a_closer_of_its_own_is_a_declaration`.
+
+It also found a line that no test could cover. The rule is now in one place, `Filter::swallow`, which returns the step to take.
 
 ## The random search
 
-75 minutes, with both kinds of input, against `main`. It compares verdicts, trees, the declarations kept, and also what is inside
-them, by kind and place. Edits start from 60,000 real sources that F# accepts; the composed programs are nested
-declarations, members and expressions, a good third of them valid. It ran on `main` at `62ba4c1f5`, before #2247 and
-before the condition was put right.
+46 minutes on new seeds, against #2275:
 
 | input | sources | differ | worse | better |
 |---|---|---|---|---|
-| edited files | 14,000,000 | 24,584 | 187 | 1,537 |
-| composed programs | 4,200,000 | 221 | 4 | 72 |
+| edited files | 22,000,000 | 38,672 | 310 | 2,459 |
+| composed programs | 6,600,000 | 334 | 4 | 87 |
 
-**The 191 worse ones are all files that F# rejects.** Nearly all have a closer that closes nothing, or an unfinished
-`type`, and then a second break. By class:
+Before the second fix, 320 composed programs were worse, out of as many.
 
-| class | how many | smallest example | on `main` |
-|---|---|---|---|
-| #2263: a `namespace` after the broken line | 75 | `[⏎)⏎namespace` loses the `[` | `x⏎)⏎namespace P` throws away the `x` |
-| #2264: a declaration after a stray closer in a block, or what is inside one | 114 | `type T() =⏎    x.⏎    }⏎    let x = 1` loses the last `let` | `type T() =⏎    x⏎    let x = 1` loses it: an expression ends the type's body |
-| the panic of #2231 | 2 | a line with only a backtick | the same panic |
+**All 314 worse files are ones that F# rejects, and so do we before and after.** Each loses a declaration that F# keeps:
 
-In 55 of all 191, `main` loses the very same declaration once the lines above it are gone. In the second class I looked at the
-smallest ones alone. One of those I haven't seen `main` do: `[<A>]⏎}⏎   module` loses the attribute.
+| files | our tokens | |
+|---|---|---|
+| 123 | were wrong, now F#'s | our parser isn't ready for them. In 92 there's a `namespace` after a closer or a `type`, as in `[⏎)⏎namespace P` (like #2263) |
+| 175 | wrong before and after | mostly `type`, `module` or `namespace` with a bracket open around them, or a deeper line after a stray closer |
+| 13 | were F#'s, now wrong | the same gaps, which this change now reaches |
+| 3 | F#'s before and after | |
 
-## Over the fixed sets
+The subagent's sets show the same: of 30,000 edited files that changed, 77 lose something and 3,682 only gain. In one of its grids the two are closer, 235 and 368.
 
-Every source our `cst` tests send to F# (205,753), the corpus (6,761 files), 27,000 pairs of class members and a grid of
-broken files: no verdict, tree or declaration is worse. In the filter's stream, 1,045 sources that differed from F#'s now agree, and none that agreed differs.
+## Older gaps in the token stream
 
-## Moved manifest lines
+You asked which later branch covers these three:
 
-691 lines go and none come. Every one is an improvement, from the condition in the parser.
+| gap | covered by |
+|---|---|
+| `type` and `module` don't close the brackets open around them (`pushes.rs`) | `type-and-module-lines-2124m` |
+| hiding a token doesn't update `last_real_was_atomic_end` | nothing: 2124f does it for relabelled keywords only |
+| an unmatched end of an interpolated string opens no context (`interp_parens.rs`) | nothing |
 
-- **680 leave `record_field_grid`, which came with #2247.** In `let x = { A = { r with global.a = }`, the closer left over after the
-  broken field made the `let` an expression. It is a declaration now, as in F#.
-- **Nine leave `module_recover_grid`:** a `let` indented under a definition, after a stray `)`, is in that definition's
-  module. It was taken into the definition's expression.
+**The last two are worth an issue.** I found no valid file that either one breaks. The subagent found two more gaps, both older than this branch:
 
-- **Two leave `random_edits_recovery`** (2428 and 8968), each a `let` that had become an expression.
+- We put a separator before a `>]` that starts a line after a closer, as in `]⏎>]`. 2124e may cover it; I haven't checked.
+- We put one after `let!` in `x let! a⏎b = do`, and F# doesn't.
 
-- **`operator_field_grid`, from #2260:** nothing moves in it, with this commit merged into `main` at `265d09cfd` in a scratch
-  worktree.
-
-None of the three new sets has anything worse than `main`, with a loss in valid code counted too.
-
-## Tests
-
-`lexfilter_diff::swallowed_tokens` (the streams), and `recover_a_let_that_a_stray_closer_ended_is_a_declaration` (the parser). They pass with the change and fail without it.
+It also saw that parsing takes time with the square of the size for many nested openers with wrong closers, such as `(]` repeated. #2275 does too.
 
 ## Checks
 
-All on this commit's code:
+On the pushed commit:
 
-- `cargo fmt --check`; clippy over the workspace, and for `borzoi-cst`'s library alone; the docs of `borzoi-cst`
-- `borzoi-cst`: 1,369 unit tests and all 4,246 integration tests
-- the sweeps `recovery` (with the three new sets), `parser-corpus`, `parser-corpus-diff`, `decl-sequence-streams` and `layout-perturbation`
-- `borzoi-oracle-harness` (290 tests)
+| check | result |
+|---|---|
+| `cargo fmt --check`, workspace Clippy, featureless Clippy for `borzoi-cst`, strict rustdoc | pass |
+| `borzoi-cst`: unit tests | 1,374 pass |
+| `borzoi-cst`: all other tests | 4,360 pass |
+| the `recovery` sweep, whose manifest moves | 7 pass |
 
-The third and fourth rounds changed the mismatched grid alone. For the last I ran it again, on `main` at `863d1f4dc`, with every grid with a base file and the stream tests (309 tests), `fmt` and clippy.
+I ran the first three one step before the pushed commit. The `recovery` sweep then failed on one line of `composed_programs`: my first version of the parser's fix had removed it, and the narrower one doesn't. I put the line back as it is on `main`, and ran the two tests of that sweep that use composed programs again. Nothing else has changed since.
 
-Without the parser's condition, `recover_a_let_that_a_stray_closer_ended_is_a_declaration` fails.
+**Each part undone by itself:**
 
-On `main` at `73edd2cdc`, on 26 December:
+| undone | what fails |
+|---|---|
+| the step ends at a hidden token | all three tests in `swallowed_tokens.rs` |
+| a closer that closes nothing is an ordinary token | `a_closer_of_another_kind_is_an_ordinary_token` |
+| a stray closer ends the `let` | `recover_a_let_that_a_stray_closer_ended_is_a_declaration` and two grids |
+| a closer of the `let`'s own doesn't | `recover_a_let_that_ends_at_a_closer_of_its_own_is_a_declaration` |
 
-- on this branch: the other eight `cst` sweeps, `borzoi-oracle-harness` (285 tests) and `borzoi-print` (60)
-- on the five filter branches together, and not on each: `borzoi-sema` (2,295 tests), its eight sweeps, and `borzoi`
-  (1,980). One line moved, in `infer_corpus_dump`. It is 2124d's, and that branch has it.
+## Moved manifest lines
 
-## What I didn't check
+480 lines leave `record_field_grid`, nine `module_recover_grid` and two `random_edits_recovery`. In each, a closer had turned a `let` into an expression. No line is new, and `composed_programs` no longer moves.
 
-- The whole-project gate (`project-corpus-gate.sh`), `borzoi-corpus-diff`, and anything on macOS.
+## Left to CI
+
+- The tests of `borzoi-sema`, the server, the generator and the printer.
+- All corpus sweeps except `recovery`, the project gate, and macOS.
