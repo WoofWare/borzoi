@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The library behind library_active_patterns_diff
+       (tests/all/library_active_patterns_diff.rs): active patterns that take
+       their arguments every way F# lets a definition write them.
+
+       `Generated.fs` is NOT checked in: the test writes it before it builds
+       this project, so the library and the uses of it can't drift apart. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>LibraryActivePatterns</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Signed.fsi" />
+    <Compile Include="Signed.fs" />
+    <Compile Include="Generated.fs" />
+    <Compile Include="Lookalike.fs" />
+  </ItemGroup>
+
+</Project>
