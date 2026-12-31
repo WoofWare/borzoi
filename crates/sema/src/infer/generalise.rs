@@ -7,16 +7,12 @@ impl<'a> Gen<'a> {
     /// Whether every variable the current binding's head declares
     /// ([`Scope::rigid_typars`]) is, as solved, an unbound variable distinct
     /// from the others: FCS rejects the binding otherwise.
-    fn rigid_typars_hold(&mut self, scope: &Scope) -> bool {
-        let mut roots = Vec::new();
-        for v in scope.rigid_typars.clone() {
+    pub(super) fn rigid_typars_hold(&mut self, scope: &Scope) -> bool {
+        let mut roots = HashSet::default();
+        scope.rigid_typars.iter().all(|&v| {
             let resolved = self.solver.table.resolve(self.solver.tys.var(v));
-            match self.solver.tys.kind(resolved) {
-                TyKind::Var(r) if !roots.contains(r) => roots.push(*r),
-                _ => return false,
-            }
-        }
-        true
+            matches!(self.solver.tys.kind(resolved), TyKind::Var(r) if roots.insert(*r))
+        })
     }
 
     /// Whether every variable still open in the resolved type `ty` is one the

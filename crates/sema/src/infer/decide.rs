@@ -27,6 +27,13 @@ pub(super) enum Expected {
     /// against it is one inference models: equality first, undone when it
     /// fails ([`Gen::decide`]).
     Known(TyVid),
+    /// Like [`Self::Known`], but F# makes this type for this expression alone,
+    /// so nothing has fixed it yet. The type of a statement is one. Only
+    /// [`Gen::inside`] treats the two differently.
+    ///
+    /// If several expressions are checked against the type, only the first gets
+    /// it as this. That one may fix it, so the others get [`Self::Known`].
+    Fresh(TyVid),
     /// The expected type is this variable's, related by equality alone
     /// (`MustEqual`: a `let` pattern's type against its right-hand side), so
     /// no coercion can make the node's type another, and the node is recorded
@@ -38,6 +45,10 @@ pub(super) enum Expected {
     /// against it [taints](Gen::taint) what it touches, at the point FCS
     /// takes it.
     Unknown,
+    /// Like [`Self::Unknown`], but F# makes this type for this expression
+    /// alone, so nothing has fixed it yet. The type of a loop's body is one.
+    /// Only [`Gen::inside`] treats the two differently.
+    FreshUnknown,
 }
 
 /// What becomes of a tuple's expected type when its elements' are split from
@@ -100,11 +111,40 @@ impl Expected {
         matches!(self, Expected::Synth | Expected::Equal(_))
     }
 
+    /// The expected type for the second of two branches that are checked
+    /// against the same type. The first branch may have fixed that type.
+    pub(super) fn after_the_first(self) -> Expected {
+        match self {
+            // Under an equality only the first is exact: the rest are checked
+            // against the type it fixed, which admits a coercion.
+            Expected::Equal(d) | Expected::Fresh(d) => Expected::Known(d),
+            Expected::FreshUnknown => Expected::Unknown,
+            Expected::Synth | Expected::Known(_) | Expected::Unknown => self,
+        }
+    }
+
+    /// The expected type for a part of this expression, when it is `v`. The
+    /// part's type is as new as the whole.
+    fn known_part(self, v: TyVid) -> Expected {
+        match self {
+            Expected::Fresh(_) => Expected::Fresh(v),
+            _ => Expected::Known(v),
+        }
+    }
+
+    /// The same as [`Self::known_part`], for a part whose type we don't know.
+    pub(super) fn unknown_part(self) -> Expected {
+        match self {
+            Expected::Fresh(_) | Expected::FreshUnknown => Expected::FreshUnknown,
+            _ => Expected::Unknown,
+        }
+    }
+
     /// The expected type's variable, where it is known.
     pub(super) fn target(self) -> Option<TyVid> {
         match self {
-            Expected::Known(d) | Expected::Equal(d) => Some(d),
-            Expected::Synth | Expected::Unknown => None,
+            Expected::Known(d) | Expected::Fresh(d) | Expected::Equal(d) => Some(d),
+            Expected::Synth | Expected::Unknown | Expected::FreshUnknown => None,
         }
     }
 }
@@ -197,9 +237,9 @@ impl<'a> Gen<'a> {
     ) -> (Option<Decision>, Discharged) {
         let decision = match expected {
             Expected::Synth => None,
-            Expected::Known(d) => Some(self.decide(scope, actual, d)),
+            Expected::Known(d) | Expected::Fresh(d) => Some(self.decide(scope, actual, d)),
             Expected::Equal(d) => Some(self.decide_equal(scope, actual, d)),
-            Expected::Unknown => {
+            Expected::Unknown | Expected::FreshUnknown => {
                 self.taint(scope, self.solver.tys.var(actual));
                 None
             }
@@ -322,8 +362,11 @@ impl<'a> Gen<'a> {
     ) -> (Vec<Expected>, TupleSplit) {
         let (d, wrap): (TyVid, fn(TyVid) -> Expected) = match expected {
             Expected::Synth => return (vec![expected; arity], TupleSplit::Split(Discharged(()))),
-            Expected::Unknown => return (vec![expected; arity], TupleSplit::ByElements),
+            Expected::Unknown | Expected::FreshUnknown => {
+                return (vec![expected; arity], TupleSplit::ByElements);
+            }
             Expected::Known(d) => (d, Expected::Known),
+            Expected::Fresh(d) => (d, Expected::Fresh),
             Expected::Equal(d) => (d, Expected::Equal),
         };
         let tys = self.solver.tys;
@@ -358,13 +401,13 @@ impl<'a> Gen<'a> {
                 match decision {
                     Decision::Taken => (vars.into_iter().map(wrap).collect(), split),
                     Decision::Declined | Decision::Failed => {
-                        (vec![Expected::Unknown; arity], split)
+                        (vec![expected.unknown_part(); arity], split)
                     }
                 }
             }
             _ => {
                 let fresh = (0..arity)
-                    .map(|_| Expected::Known(self.solver.table.fresh()))
+                    .map(|_| Expected::Fresh(self.solver.table.fresh()))
                     .collect();
                 (fresh, TupleSplit::AtEnd)
             }
@@ -403,12 +446,12 @@ impl<'a> Gen<'a> {
                 };
                 return (split, Discharged(()));
             }
-            Expected::Unknown => {
+            Expected::Unknown | Expected::FreshUnknown => {
                 let domain = self.solver.table.fresh();
                 let result = self.solver.table.fresh();
                 self.taint(scope, tys.var(domain));
                 self.taint(scope, tys.var(result));
-                let rest = Expected::Unknown;
+                let rest = expected;
                 let split = FunctionSplit::Split {
                     domain,
                     result,
@@ -417,7 +460,7 @@ impl<'a> Gen<'a> {
                 };
                 return (split, Discharged(()));
             }
-            Expected::Known(k) => (k, false),
+            Expected::Known(k) | Expected::Fresh(k) => (k, false),
             Expected::Equal(k) => (k, true),
         };
         let resolved = self.solver.table.resolve(tys.var(k));
@@ -434,7 +477,7 @@ impl<'a> Gen<'a> {
                 FunctionSplit::Split {
                     domain,
                     result,
-                    rest: Expected::Known(result),
+                    rest: expected.known_part(result),
                     fresh: false,
                 }
             }
@@ -451,7 +494,7 @@ impl<'a> Gen<'a> {
                     Decision::Taken => FunctionSplit::Split {
                         domain,
                         result,
-                        rest: Expected::Known(result),
+                        rest: expected.known_part(result),
                         fresh: false,
                     },
                     // Not applied: FCS's parts are what it bound them to,
@@ -459,7 +502,7 @@ impl<'a> Gen<'a> {
                     Decision::Declined => FunctionSplit::Split {
                         domain,
                         result,
-                        rest: Expected::Unknown,
+                        rest: expected.unknown_part(),
                         fresh: false,
                     },
                     Decision::Failed => FunctionSplit::NotAFunction,
@@ -504,14 +547,14 @@ impl<'a> Gen<'a> {
     pub(super) fn taint_expected(&mut self, scope: &mut Scope, expected: Expected) -> Discharged {
         let tys = self.solver.tys;
         match expected {
-            Expected::Known(d) => self.taint(scope, tys.var(d)),
+            Expected::Known(d) | Expected::Fresh(d) => self.taint(scope, tys.var(d)),
             Expected::Equal(d) => {
                 let resolved = self.solver.table.resolve(tys.var(d));
                 if !matches!(tys.kind(resolved), TyKind::Var(_)) {
                     self.taint(scope, resolved);
                 }
             }
-            Expected::Synth | Expected::Unknown => {}
+            Expected::Synth | Expected::Unknown | Expected::FreshUnknown => {}
         }
         Discharged(())
     }

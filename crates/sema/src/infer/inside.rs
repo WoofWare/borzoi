@@ -1,0 +1,644 @@
+//! Code that F# may skip.
+//!
+//! F# checks a few kinds of expression, such as a lambda or a tuple, against
+//! the type that the surrounding code expects before it looks inside them. If
+//! that check fails, F# reports the expression and skips everything inside it.
+//! We often don't know the expected type, so we can't always tell whether F#
+//! skipped the inside.
+//!
+//! [`Gen::inside`] says whether F# checks the inside of an expression, and
+//! [`Gen::walk_inside`] infers code that F# may skip. [`Assumption`] explains
+//! what we do about it.
+
+use super::*;
+use crate::FcsRange as _;
+use crate::resolve::may_name_a_field;
+use crate::unify::Head as Shallow;
+
+/// Whether F# checks some code. [`Gen::walk_inside`] uses the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Inside {
+    /// It does. Or it doesn't, and the code that infers the expression sees to
+    /// that itself.
+    Checked,
+    /// It doesn't.
+    Skipped,
+    /// We can't tell.
+    Uncertain,
+}
+
+impl Inside {
+    /// [`Self::Checked`] if we know that F# checks the code.
+    pub(super) fn if_known(known: bool) -> Inside {
+        if known {
+            Inside::Checked
+        } else {
+            Inside::Uncertain
+        }
+    }
+}
+
+/// The kinds of expression that F# checks against the expected type before it
+/// looks inside them. If the check fails, F# has no type, binder or member for
+/// anything inside.
+enum Form<'e> {
+    /// A lambda (`UnifyFunctionType`). The expected type must be a function
+    /// type, and each parameter's pattern must fit the type of that parameter.
+    Lambda(&'e FunExpr),
+    /// A tuple (`TcPossiblyPropagatingExprLeafThenConvert`). The expected type
+    /// must be a tuple type. For any other type, F# checks the elements only if
+    /// a tuple might convert to it, and we don't model that.
+    Tuple,
+    /// An `if` without an `else`, or a `while` (`UnifyTypes`). The expected
+    /// type must be `unit`.
+    Unit,
+    /// A union case applied to its fields (`UnifyOverallType`). The expected
+    /// type must be the case's union. The range is that of the case's name.
+    Case(TextRange),
+    /// An `exception` constructor applied to its fields. The expected type must
+    /// be the type of exceptions, which we don't model.
+    Exception,
+}
+
+/// What we know about an expected type, looking only at its outermost part.
+#[derive(Debug, Clone, Copy)]
+enum Head {
+    /// F# expects nothing in particular, so any type fits.
+    Fresh,
+    /// It is this type variable, which nothing has fixed. It can become any one
+    /// type that satisfies the constraints on it.
+    Free(TyVid),
+    /// It is this type, which is not a variable.
+    Is(Ty),
+    /// F# may know the type, but we don't.
+    Unknown,
+}
+
+impl<'a> Gen<'a> {
+    /// Whether F# checks the inside of `e`, where the type `expected` is
+    /// expected. It always does unless `e` is a [`Form`].
+    ///
+    /// This looks only at the outermost part of the expected type, and only for
+    /// a form. So if many expressions are checked against one large type, we
+    /// don't read the whole type for each of them.
+    pub(super) fn inside(&mut self, scope: &Scope, e: &Expr, expected: Expected) -> Inside {
+        let Some(form) = self.form(e) else {
+            return Inside::Checked;
+        };
+        let head = self.expected_head(scope, expected);
+        if self.fits(scope, &form, head) {
+            return Inside::Checked;
+        }
+        // If we know that the expected type is not the case's union, then
+        // [`Self::apply`] deals with the case.
+        match (&form, head, expected) {
+            (Form::Case(_), Head::Is(_), Expected::Known(_) | Expected::Equal(_)) => {
+                Inside::Checked
+            }
+            _ => Inside::Uncertain,
+        }
+    }
+
+    /// Whether F# checks `args`, which the union case named at `at` is applied
+    /// to. The first of them holds the case's fields. The relation of the
+    /// result to `expected` was `decision`.
+    pub(super) fn inside_case(
+        &mut self,
+        at: TextRange,
+        args: &[Expr],
+        expected: Expected,
+        decision: Option<Decision>,
+    ) -> Inside {
+        if let (Some(Decision::Failed), [arg]) = (decision, args) {
+            // F# still checks the fields if it can convert the union to the
+            // expected type. That type may be a supertype of the union, or
+            // either type may have an `op_Implicit`. We don't look for those.
+            return match expected {
+                Expected::Equal(_) if !self.is_function(at, arg) => Inside::Skipped,
+                _ => Inside::Uncertain,
+            };
+        }
+        if self.has_unreadable_fields(at, &args[0]) {
+            return Inside::Uncertain;
+        }
+        // Unless we declined that relation, [`Self::inside`] has already
+        // answered.
+        let (Some(Decision::Declined), Some(d), [_]) = (decision, expected.target(), args) else {
+            return Inside::Checked;
+        };
+        let another = match self.solver.table.head(self.solver.tys.var(d)) {
+            Shallow::Term(t) => !self.is_union_of(at, t),
+            Shallow::Root(_) => false,
+        };
+        Inside::if_known(!another)
+    }
+
+    /// Whether F# checks the inside of `rhs`, the right-hand side of a `let`
+    /// whose pattern is not just a name. The pattern has type `t`.
+    ///
+    /// This is for a `let` after the prefix has ended. There we infer `rhs`
+    /// with no expected type, and relate it to the pattern afterwards
+    /// ([`Self::pattern_rhs`]). But F# checks `rhs` against the pattern's type,
+    /// so every form that could give `rhs` its value must fit that type.
+    pub(super) fn inside_pattern(&mut self, scope: &Scope, rhs: &Expr, t: Ty) -> Inside {
+        Inside::if_known(self.value_fits(scope, rhs, t))
+    }
+
+    /// Whether every form that could give `e` its value fits the pattern's type
+    /// `t`. If an earlier one of them fixes the type that a later one is
+    /// checked against, inferring `rhs` takes care of that.
+    fn value_fits(&mut self, scope: &Scope, e: &Expr, t: Ty) -> bool {
+        let t = match self.solver.table.head(t) {
+            // A variable of the pattern itself, which can be any type.
+            Shallow::Root(_) => return true,
+            Shallow::Term(t) => t,
+        };
+        let mut value = |e: Option<Expr>| e.is_none_or(|e| self.value_fits(scope, &e, t));
+        match e {
+            Expr::Paren(p) => value(p.inner()),
+            Expr::LetOrUse(l) => value(l.body()),
+            Expr::Sequential(s) => value(s.statements().last()),
+            Expr::IfThenElse(i) if i.else_branch().is_some() => {
+                value(i.then_branch()) && value(i.else_branch())
+            }
+            Expr::Match(m) => m.clauses().all(|c| value(c.result())),
+            Expr::Tuple(tuple) => {
+                let elements: Vec<Expr> = tuple.elements().collect();
+                match self.solver.tys.kind(t) {
+                    // If the tuple has another length, F# still checks its
+                    // elements, and expects nothing of them.
+                    TyKind::Tuple(types) if types.len() != elements.len() => true,
+                    TyKind::Tuple(types) => elements
+                        .iter()
+                        .zip(types.to_vec())
+                        .all(|(e, t)| self.value_fits(scope, e, t)),
+                    _ => false,
+                }
+            }
+            _ => match self.form(e) {
+                Some(form) => self.fits(scope, &form, Head::Is(t)),
+                None => true,
+            },
+        }
+    }
+
+    /// Which [`Form`] `e` is, if any. This names every kind of expression, so
+    /// that whoever adds a new kind has to decide.
+    fn form<'e>(&self, e: &'e Expr) -> Option<Form<'e>> {
+        match e {
+            Expr::Fun(fun) => Some(Form::Lambda(fun)),
+            // We don't infer the elements of a struct tuple anyway.
+            Expr::Tuple(_) => Some(Form::Tuple),
+            Expr::IfThenElse(i) => i.else_branch().is_none().then_some(Form::Unit),
+            Expr::While(_) => Some(Form::Unit),
+            Expr::App(app) => self.applied_case(app),
+            // F# checks the parts of these whatever is expected, or passes the
+            // expected type on to one part, which we then ask about on its own.
+            Expr::Const(_)
+            | Expr::Ident(_)
+            | Expr::LongIdent(_)
+            | Expr::DotGet(_)
+            | Expr::Paren(_)
+            | Expr::Match(_)
+            | Expr::Sequential(_)
+            | Expr::LetOrUse(_) => None,
+            // We don't infer the inside of these ([`Self::infer_construct`]).
+            Expr::MeasureLit(_)
+            | Expr::Null(_)
+            | Expr::Typar(_)
+            | Expr::Dynamic(_)
+            | Expr::DotLambda(_)
+            | Expr::DotIndexedGet(_)
+            | Expr::TypeApp(_)
+            | Expr::IndexRange(_)
+            | Expr::IndexFromEnd(_)
+            | Expr::AddressOf(_)
+            | Expr::New(_)
+            | Expr::ObjExpr(_)
+            | Expr::InferredUpcast(_)
+            | Expr::InferredDowncast(_)
+            | Expr::Lazy(_)
+            | Expr::Assert(_)
+            | Expr::Fixed(_)
+            | Expr::Assign(_)
+            | Expr::Typed(_)
+            | Expr::TypeTest(_)
+            | Expr::Upcast(_)
+            | Expr::Downcast(_)
+            | Expr::Cons(_)
+            | Expr::JoinIn(_)
+            | Expr::InterpString(_)
+            | Expr::Quote(_)
+            | Expr::InlineIl(_)
+            | Expr::TraitCall(_)
+            | Expr::StaticOptimization(_)
+            | Expr::LibraryOnlyFieldGet(_)
+            | Expr::DotMissing(_)
+            | Expr::Computation(_)
+            | Expr::Record(_)
+            | Expr::AnonRecd(_)
+            | Expr::ArrayOrList(_)
+            | Expr::Yield(_)
+            | Expr::DoBang(_)
+            | Expr::Do(_)
+            | Expr::MatchLambda(_)
+            | Expr::MatchBang(_)
+            | Expr::WhileBang(_)
+            | Expr::ForEach(_)
+            | Expr::For(_)
+            | Expr::Try(_) => None,
+        }
+    }
+
+    /// The form that the application `app` is, if it applies a union case or an
+    /// `exception` constructor to one argument.
+    ///
+    /// F# treats some of these as a function applied to an argument, and then
+    /// it always checks the argument: `P x` is one, if the case `P` has several
+    /// fields. We count those as forms too, so we give up some answers that we
+    /// could keep. A case whose name is in parentheses is always a function, so
+    /// it is not a form.
+    fn applied_case(&self, app: &AppExpr) -> Option<Form<'static>> {
+        if app.is_infix() || app.is_bracket_indexer() {
+            return None;
+        }
+        let callee = app.func()?;
+        if let Some(at) = self.case_name(&callee) {
+            return Some(Form::Case(at));
+        }
+        let Expr::Ident(ident) = &callee else {
+            return None;
+        };
+        self.facts
+            .is_exception_at(ident.ident()?.fcs_range())
+            .then_some(Form::Exception)
+    }
+
+    /// Whether F# may give up on the whole of `e`, and not only skip what is
+    /// inside it. It then gives `e` no type that we can work out. It does this
+    /// for a `let` with a pattern that it rejects ([`is_checked_past`]).
+    fn may_be_abandoned(e: &Expr) -> bool {
+        matches!(e, Expr::LetOrUse(e) if !e.is_bang() && !e.is_use() && !e.is_rec()
+            && !e.bindings().all(|b| head_is_checked_past(&b)))
+    }
+
+    /// Whether F# may keep no types for the inside of the `match` `m`. It keeps
+    /// none if it rejects the pattern of any clause, even for the clauses
+    /// before that one. But it still knows which members they use.
+    fn may_lose_types(m: &MatchExpr) -> bool {
+        m.clauses()
+            .filter_map(|clause| clause.pat())
+            .any(|p| !is_checked_past_in_match(&p))
+    }
+
+    /// Whether F# treats the union case named at `at` as a function applied to
+    /// `arg`. It does if the case has several fields and `arg` is not written
+    /// as a tuple. It then checks `arg` whatever type is expected.
+    fn is_function(&self, at: TextRange, arg: &Expr) -> bool {
+        let Ok((_, scheme)) = self.facts.case_at(at) else {
+            return true;
+        };
+        let written = match arg {
+            Expr::Paren(p) => p.inner(),
+            arg => Some(arg.clone()),
+        };
+        scheme.fields.len() > 1 && !matches!(written, Some(Expr::Tuple(t)) if !t.is_struct())
+    }
+
+    /// Whether `arg` gives the union case named at `at` the wrong number of
+    /// fields, or gives one by name. F# reports a wrong number, or a wrong name,
+    /// and then skips the fields. We don't read the names of a case's fields, so
+    /// we can't tell whether a name is right.
+    fn has_unreadable_fields(&self, at: TextRange, arg: &Expr) -> bool {
+        let Ok((_, scheme)) = self.facts.case_at(at) else {
+            return false;
+        };
+        let written = match arg {
+            Expr::Paren(p) => p.inner(),
+            arg => Some(arg.clone()),
+        };
+        match written {
+            Some(Expr::Tuple(t)) if !t.is_struct() => {
+                let count = t.elements().count();
+                // A case of one field can hold a tuple. A case of several that
+                // is given anything but a tuple is applied as a function.
+                let miscounted = scheme.fields.len() > 1 && scheme.fields.len() != count;
+                miscounted || t.elements().any(|e| may_name_a_field(&e))
+            }
+            Some(e) => may_name_a_field(&e),
+            None => false,
+        }
+    }
+
+    /// Infer `e` by `walk`, allowing for what F# may skip.
+    ///
+    /// This is where the two inferences ([`Assumption`]) differ. A trusting one
+    /// just runs `walk`.
+    pub(super) fn walk_expression(
+        &mut self,
+        scope: &mut Scope,
+        e: &Expr,
+        expected: Expected,
+        walk: impl FnOnce(&mut Self, &mut Scope) -> Inferred,
+    ) -> Inferred {
+        let start = self.out.mark();
+        let outer_chain = self.chain_start;
+        if !std::mem::take(&mut self.continues_chain) {
+            self.chain_start = start;
+        }
+        let inside = if Self::may_be_abandoned(e) {
+            Inside::Uncertain
+        } else {
+            self.inside(scope, e, expected)
+        };
+        if !matches!(e, Expr::Paren(_)) {
+            scope.made_for_call = None;
+        }
+        let mut result = self.walk_inside(scope, inside, walk);
+        if self.assumption == Assumption::Cautious {
+            // This changes nothing that is inferred, so it doesn't count as a
+            // difference between the two inferences ([`Gen::differs`]).
+            if Self::may_drop_chain(e, inside) {
+                self.out.drop_types_since(self.chain_start);
+            }
+            // If the prefix is still faithful after a `match`, each of its
+            // patterns had the right type.
+            if matches!(e, Expr::Match(m) if !scope.complete && Self::may_lose_types(m)) {
+                self.out.drop_types_since(start);
+            }
+            if Self::may_be_abandoned(e) {
+                // Nothing is known of its type, nor of the type expected of it.
+                self.differs = true;
+                let unknown = self.solver.table.fresh();
+                self.taint(scope, self.solver.tys.var(unknown));
+                let (_, discharged) = self.relate(scope, unknown, expected);
+                result = Inferred::typed(unknown, discharged);
+            }
+        }
+        self.chain_start = outer_chain;
+        result
+    }
+
+    /// [`Self::infer_expr`] for an expression that F# checks as the last part of
+    /// the one around it: the body of a `let`, the last statement of a sequence,
+    /// or an `else` branch. Together these make a chain. If F# gives up on one
+    /// part of a chain, it keeps no types for any of it, even for the parts before
+    /// that one. A part in parentheses starts a new chain inside them.
+    pub(super) fn infer_rest_of_chain(
+        &mut self,
+        scope: &mut Scope,
+        e: &Expr,
+        expected: Expected,
+    ) -> Inferred {
+        self.continues_chain = true;
+        self.infer_expr(scope, e, expected)
+    }
+
+    /// Whether F# may give up on the whole chain that `e` belongs to
+    /// ([`Self::infer_rest_of_chain`]). It does so if `e` is:
+    ///
+    /// - an `if` without an `else` that doesn't fit the expected type (`inside`
+    ///   says whether F# checks its inside);
+    /// - a `let` with a pattern that it rejects. If it only rejects a parameter
+    ///   of a local function, it drops that function and keeps the rest;
+    /// - a `use` or a `let rec` with a pattern, which must be a name;
+    /// - a `match` with a pattern that it rejects, or an `if … elif …` without
+    ///   an `else` whose value isn't `unit`. We ignore these two. In valid code
+    ///   we often can't tell that a `match` or an `if` is not one of them, and
+    ///   the types of everything before it would be lost.
+    fn may_drop_chain(e: &Expr, inside: Inside) -> bool {
+        let l = match e {
+            Expr::IfThenElse(_) => return inside != Inside::Checked,
+            Expr::LetOrUse(l) => l,
+            _ => return false,
+        };
+        if l.is_use() || l.is_rec() {
+            return l
+                .bindings()
+                .any(|b| b.pat().is_some_and(|p| !binds_one_name(&p)));
+        }
+        Self::may_be_abandoned(e)
+            && l.bindings().any(|binding| {
+                let is_plain_function = match binding.pat() {
+                    Some(Pat::LongIdent(head)) => {
+                        head.args().next().is_some() && !has_qualified_name(&head)
+                    }
+                    _ => false,
+                };
+                !is_plain_function && !head_is_checked_past(&binding)
+            })
+    }
+
+    /// Run `walk` on code that F# checks only if `inside` says so.
+    ///
+    /// If F# may skip it, a cautious inference publishes nothing from inside it,
+    /// and lets nothing in it fix a type outside it. An outside type that it
+    /// would have fixed is tainted: F# may have fixed it or may not.
+    pub(super) fn walk_inside<R>(
+        &mut self,
+        scope: &mut Scope,
+        inside: Inside,
+        walk: impl FnOnce(&mut Self, &mut Scope) -> R,
+    ) -> R {
+        if inside == Inside::Checked || self.assumption == Assumption::Trusting {
+            return walk(self, scope);
+        }
+        self.out.enter_unchecked();
+        let was_faithful = scope.complete && inside == Inside::Uncertain;
+        let outside = (scope.mark, scope.in_uncertain_code);
+        if was_faithful {
+            self.differs = true;
+            scope.mark = self.solver.table.mark();
+            scope.in_uncertain_code = true;
+        }
+        let result = walk(self, scope);
+        // If the prefix ended in there, it stays ended: something that we don't
+        // model may have fixed a type without our seeing it.
+        (scope.mark, scope.in_uncertain_code) = outside;
+        self.out.leave_unchecked();
+        result
+    }
+
+    /// What we know about the expected type `expected`.
+    fn expected_head(&mut self, scope: &Scope, expected: Expected) -> Head {
+        match expected {
+            Expected::Synth | Expected::FreshUnknown => Head::Fresh,
+            Expected::Unknown => Head::Unknown,
+            Expected::Known(d) => self.head(scope, self.solver.tys.var(d)),
+            // This type was made for this expression, or belongs to the pattern
+            // of the `let` that the expression is in. Nothing in the expression
+            // can refer to it, so if it is still a variable, nothing has fixed
+            // it.
+            Expected::Fresh(d) | Expected::Equal(d) => {
+                match self.solver.table.head(self.solver.tys.var(d)) {
+                    Shallow::Root(_) => Head::Fresh,
+                    Shallow::Term(t) => Head::Is(t),
+                }
+            }
+        }
+    }
+
+    /// What we know about the type `t`.
+    ///
+    /// A variable is free only if we could fix it here ([`Self::decide`]) and
+    /// it has no [`VarMark`]. A type variable that the function declares (`let
+    /// f<'a> …`) is not free, because F# rejects anything that would fix it.
+    /// And if our inference has already fixed one of those, F#'s types differ
+    /// from ours, so we know nothing.
+    fn head(&mut self, scope: &Scope, t: Ty) -> Head {
+        if self.solver.table.may_have_fixed_declared() && !self.rigid_typars_hold(scope) {
+            return Head::Unknown;
+        }
+        match self.solver.table.head(t) {
+            Shallow::Root(v)
+                if (scope.complete && !self.touches_opaque(scope, v, v)
+                    || self.is_made_for_call(scope, v))
+                    && !self.solver.table.is_marked(v) =>
+            {
+                Head::Free(v)
+            }
+            Shallow::Root(_) => Head::Unknown,
+            Shallow::Term(t) => Head::Is(t),
+        }
+    }
+
+    /// Whether `v` was made for the call that we are inferring the first
+    /// argument of, and nothing has touched it ([`Scope::made_for_call`]).
+    fn is_made_for_call(&mut self, scope: &Scope, v: TyVid) -> bool {
+        scope.made_for_call.is_some_and(|mark| {
+            !self.solver.table.any_older_unioned(v, mark)
+                && !self.solver.table.touches_taint(self.solver.tys.var(v))
+        })
+    }
+
+    /// Whether `form` is known to fit an expected type of `head`.
+    ///
+    /// A free variable can become what the form needs, unless a constraint on it
+    /// rules that out. The only constraints that it can have here are `equality`
+    /// and `comparison` (for others see [`VarMark`]). `unit` satisfies both, and
+    /// a tuple passes them on to its elements. A function type satisfies
+    /// neither. We can't tell for a union ([`satisfies`]).
+    fn fits(&mut self, scope: &Scope, form: &Form, head: Head) -> bool {
+        match (form, head) {
+            (_, Head::Unknown) => false,
+            (Form::Lambda(fun), head) => self.lambda_fits(scope, fun, head),
+            (_, Head::Fresh) | (Form::Tuple | Form::Unit, Head::Free(_)) => true,
+            (Form::Case(_) | Form::Exception, Head::Free(v)) => {
+                !self.solver.table.is_constrained(v)
+            }
+            (Form::Tuple, Head::Is(t)) => matches!(self.solver.tys.kind(t), TyKind::Tuple(_)),
+            (Form::Unit, Head::Is(t)) => self.is_unit(t),
+            (Form::Case(at), Head::Is(t)) => self.is_union_of(*at, t),
+            (Form::Exception, Head::Is(_)) => false,
+        }
+    }
+
+    fn is_unit(&self, t: Ty) -> bool {
+        self.solver
+            .tys
+            .is_named(self.facts.env.names(), t, &UNIT_PATH)
+    }
+
+    /// Whether `t` is the union that the case named at `at` belongs to,
+    /// whatever its type arguments are.
+    fn is_union_of(&self, at: TextRange, t: Ty) -> bool {
+        let Ok((_, scheme)) = self.facts.case_at(at) else {
+            return false;
+        };
+        match (
+            self.facts.env.types().kind(scheme.union),
+            self.solver.tys.kind(t),
+        ) {
+            (TyKind::Named { path: p, args: a }, TyKind::Named { path: q, args: b })
+            | (TyKind::Project { path: p, args: a }, TyKind::Project { path: q, args: b }) => {
+                p == q && a.len() == b.len()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether we know that the lambda `fun` fits an expected type of `head`,
+    /// and that F# accepts its patterns.
+    fn lambda_fits(&mut self, scope: &Scope, fun: &FunExpr, mut head: Head) -> bool {
+        if !fun.args().all(|arg| is_checked_past(&arg)) {
+            return false;
+        }
+        let mut fixed = HashSet::default();
+        for arg in fun.args() {
+            let (domain, rest) = match head {
+                // The other parameters are then checked against new types too.
+                Head::Free(v) => {
+                    return !self.solver.table.is_constrained(v) && !fixed.contains(&v);
+                }
+                Head::Fresh => return true,
+                Head::Unknown => return false,
+                Head::Is(t) => match *self.solver.tys.kind(t) {
+                    TyKind::Fun { arg, ret } => (arg, ret),
+                    _ => return false,
+                },
+            };
+            let domain = self.head(scope, domain);
+            if !self.pattern_fits(scope, &arg, domain, &mut fixed) {
+                return false;
+            }
+            head = self.head(scope, rest);
+        }
+        true
+    }
+
+    /// Whether we know that the lambda parameter `pat` fits a parameter type of
+    /// `head`.
+    ///
+    /// `fixed` holds the variables that earlier patterns of the lambda have
+    /// fixed. We don't record what they fixed them to, so if another pattern
+    /// would fix one of them, we can't tell whether it fits.
+    fn pattern_fits(
+        &mut self,
+        scope: &Scope,
+        pat: &Pat,
+        head: Head,
+        fixed: &mut HashSet<TyVid>,
+    ) -> bool {
+        match pat {
+            Pat::Named(_) | Pat::Wildcard(_) => return true,
+            Pat::Paren(p) => {
+                return p
+                    .inner()
+                    .is_some_and(|inner| self.pattern_fits(scope, &inner, head, fixed));
+            }
+            _ => {}
+        }
+        match head {
+            Head::Fresh => true,
+            Head::Unknown => false,
+            Head::Free(v) => {
+                let first = fixed.insert(v);
+                first && !self.solver.table.is_constrained(v)
+            }
+            Head::Is(t) => {
+                if let Pat::Tuple(tuple) = pat {
+                    let elements: Vec<Pat> = tuple.elements().collect();
+                    let types = match self.solver.tys.kind(t) {
+                        TyKind::Tuple(types)
+                            if !tuple.is_struct() && types.len() == elements.len() =>
+                        {
+                            types.to_vec()
+                        }
+                        _ => return false,
+                    };
+                    return elements.iter().zip(types).all(|(pat, t)| {
+                        let head = self.head(scope, t);
+                        self.pattern_fits(scope, pat, head, fixed)
+                    });
+                }
+                match self.pattern_shape_in(pat, PatSite::Binding, AnnotationCx::Plain) {
+                    Ok(PatShape::Annotated(_, annotation)) => {
+                        self.solver.table.is_exactly(t, annotation)
+                    }
+                    Ok(PatShape::Unit) => self.is_unit(t),
+                    _ => false,
+                }
+            }
+        }
+    }
+}

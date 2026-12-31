@@ -79,6 +79,18 @@ pub(super) struct Scope {
     /// than `obj` ([`Gen::loosened`]). In FCS each is a subtype of that type, a
     /// constraint inference does not model.
     pub(super) bounded_flex: Vec<TyVid>,
+    /// Whether we are inside code that F# may skip ([`Gen::walk_inside`]).
+    /// [`Self::mark`] is then where that code starts, so nothing in it can fix
+    /// the type of a variable from outside it. A variable that it would have
+    /// fixed is tainted instead.
+    pub(super) in_uncertain_code: bool,
+    /// Set while we infer the first argument of a call to a named function. Any
+    /// variable made since this mark was made for that call, so nothing has
+    /// fixed it yet, even if the prefix has ended.
+    pub(super) made_for_call: Option<u32>,
+    /// Whether F# knows more than we do about the type of the expression that we
+    /// are inferring ([`Gen::pattern_rhs`]).
+    pub(super) is_expected_unseen: bool,
 }
 
 /// Whether a closed [`Scope`]'s census entry is recorded
@@ -160,6 +172,9 @@ impl<'a> Gen<'a> {
             rigid_rejected: false,
             eq_failures: 0,
             bounded_flex: Vec::new(),
+            in_uncertain_code: false,
+            made_for_call: None,
+            is_expected_unseen: false,
         }
     }
 
