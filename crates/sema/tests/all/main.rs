@@ -97,6 +97,7 @@ mod infer_static_call_diff;
 mod infer_suffix_irrelevance;
 mod infer_type_budget;
 mod infer_union_case_diff;
+mod infer_unknown_argument_diff;
 mod interning_order;
 mod library_type_and_module_grid;
 mod manifest_autoopen_surface_diff;

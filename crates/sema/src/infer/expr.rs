@@ -426,10 +426,13 @@ impl<'a> Gen<'a> {
                     // inference does not see — a local FCS may generalise
                     // (`let g = idf in match g ho with Some 1 -> …` keeps
                     // `idf : 'a -> 'a`) — the variables an argument check
-                    // refuses to bind too ([`Self::touches_opaque`]).
+                    // refuses to bind too ([`Self::touches_opaque`]). But a part
+                    // that the pattern only names (`Some x`) gets no shape, so
+                    // there it doesn't matter that its type is unknown.
+                    let svt = self.solver.tys.var(sv);
                     if !matches!(self.solver.tys.kind(pt), TyKind::Var(_))
                         && (self.mentions_inherited_open(scope, sv)
-                            || self.touches_opaque(scope, sv, sv))
+                            || self.solver.table.would_fix_tainted(svt, pt))
                     {
                         return Inferred::untyped(
                             self.decline_expected(scope, Incomplete::InheritedOpen),
@@ -756,7 +759,11 @@ impl<'a> Gen<'a> {
         if structural
             && rhs_var.is_some_and(|v| {
                 self.mentions_inherited_open(scope, v)
-                    || (scope.complete && self.touches_opaque(scope, v, v))
+                    || (scope.complete
+                        && self
+                            .solver
+                            .table
+                            .would_fix_tainted(self.solver.tys.var(v), pat_ty))
             })
         {
             // The equality would give an earlier binding's open variable a

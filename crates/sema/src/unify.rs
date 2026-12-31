@@ -80,6 +80,9 @@ pub struct Slot {
     /// The constraints whose variable's resolution mentions this class
     /// ([`InferTable::attach_constraint`]), as the caller numbers them.
     constraints: Option<Rc<Attached>>,
+    /// The types that this class's variables must be subtypes of and that hold
+    /// variables themselves, as indices into [`InferTable::bounds`].
+    bounds: Option<Rc<Attached>>,
 }
 
 /// A set of constraint numbers, as a tree so that merging two classes' sets
@@ -100,6 +103,31 @@ fn join(a: &Option<Rc<Attached>>, b: &Option<Rc<Attached>>) -> Option<Rc<Attache
     }
 }
 
+/// Every number in `sets`, once each, in no particular order.
+fn numbers_in(sets: impl IntoIterator<Item = Rc<Attached>>) -> Vec<u32> {
+    let mut stack: Vec<Rc<Attached>> = sets.into_iter().collect();
+    let mut seen: crate::hash::HashSet<*const Attached> = Default::default();
+    let mut found: crate::hash::HashSet<u32> = Default::default();
+    let mut numbers = Vec::new();
+    while let Some(node) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(&node)) {
+            continue;
+        }
+        match &*node {
+            Attached::One(n) => {
+                if found.insert(*n) {
+                    numbers.push(*n);
+                }
+            }
+            Attached::Both(a, b) => {
+                stack.push(a.clone());
+                stack.push(b.clone());
+            }
+        }
+    }
+    numbers
+}
+
 impl Default for Slot {
     fn default() -> Slot {
         Slot {
@@ -108,6 +136,7 @@ impl Default for Slot {
             oldest: u32::MAX,
             newest: 0,
             constraints: None,
+            bounds: None,
         }
     }
 }
@@ -129,6 +158,7 @@ impl UnifyValue for Slot {
             oldest: a.oldest.min(b.oldest),
             newest: a.newest.max(b.newest),
             constraints: join(&a.constraints, &b.constraints),
+            bounds: join(&a.bounds, &b.bounds),
         })
     }
 }
@@ -289,6 +319,8 @@ pub(crate) struct InferTable<'t> {
     #[cfg(test)]
     ground_in_one_step: bool,
     table: InPlaceUnificationTable<TyVid>,
+    /// The types that some variables must be subtypes of ([`Self::bound_by`]).
+    bounds: Vec<Ty>,
     budget: TypeBudget,
     exceeded: Option<TypeBudgetExceeded>,
     walks: TypeWalks,
@@ -309,6 +341,7 @@ impl<'t> InferTable<'t> {
             #[cfg(test)]
             ground_in_one_step: true,
             table: InPlaceUnificationTable::default(),
+            bounds: Vec::new(),
             budget: TypeBudget::default(),
             exceeded: None,
             walks: TypeWalks::default(),
@@ -358,21 +391,85 @@ impl<'t> InferTable<'t> {
     /// class merged with a tainted one is tainted; a tainted class bound to a
     /// term stays marked, but its term's variables are not, which a guarded
     /// unification ([`Self::refusing_tainted`]) is what prevents.
-    pub(crate) fn taint(&mut self, ty: Ty) {
-        let resolved = self.resolve(ty);
-        let mut roots = Vec::new();
-        self.open_roots_into(resolved, &mut roots);
-        for v in roots {
-            self.table
-                .unify_var_value(
-                    v,
-                    Slot {
-                        tainted: true,
-                        ..Slot::default()
-                    },
-                )
-                .expect("tainting a class is infallible");
+    ///
+    /// If one of those variables must be a subtype of some type
+    /// ([`Self::bound_by`]), then what was done to it may also have fixed the
+    /// variables of that type. So this taints those as well. Returns every
+    /// class that it tainted.
+    pub(crate) fn taint(&mut self, ty: Ty) -> Vec<TyVid> {
+        let mut tainted = Vec::new();
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            let resolved = self.resolve(ty);
+            let mut roots = Vec::new();
+            self.open_roots_into(resolved, &mut roots);
+            for v in roots {
+                let slot = self.table.probe_value(v);
+                if slot.tainted {
+                    continue;
+                }
+                self.table
+                    .unify_var_value(
+                        v,
+                        Slot {
+                            tainted: true,
+                            ..Slot::default()
+                        },
+                    )
+                    .expect("tainting a class is infallible");
+                tainted.push(v);
+                let bounds = numbers_in(slot.bounds);
+                pending.extend(bounds.into_iter().map(|n| self.bounds[n as usize]));
+            }
         }
+        tainted
+    }
+
+    /// Whether making `ty` equal to `pattern` would fix a tainted variable of `ty`
+    /// to something other than a variable. This compares the two from the outside
+    /// in, so it takes no longer than reading `pattern`.
+    pub(crate) fn would_fix_tainted(&mut self, ty: Ty, pattern: Ty) -> bool {
+        let Head::Term(pattern) = self.head(pattern) else {
+            return false;
+        };
+        let ty = match self.head(ty) {
+            Head::Root(v) => return self.table.probe_value(v).tainted,
+            Head::Term(ty) => ty,
+        };
+        let tys = self.tys;
+        let mut any = |a: &[Ty], b: &[Ty]| {
+            let mut pairs = a.iter().zip(b);
+            pairs.any(|(&a, &b)| self.would_fix_tainted(a, b))
+        };
+        match (tys.kind(ty), tys.kind(pattern)) {
+            (TyKind::Named { args: a, .. }, TyKind::Named { args: b, .. })
+            | (TyKind::Project { args: a, .. }, TyKind::Project { args: b, .. })
+            | (TyKind::Tuple(a), TyKind::Tuple(b)) => any(a, b),
+            (TyKind::Array { elem: a, .. }, TyKind::Array { elem: b, .. }) => any(&[*a], &[*b]),
+            (TyKind::Fun { arg: a, ret: r }, TyKind::Fun { arg: b, ret: s }) => {
+                any(&[*a, *r], &[*b, *s])
+            }
+            // These can't be made equal, so nothing is fixed.
+            _ => false,
+        }
+    }
+
+    /// Record that the unbound variable `v` must be a subtype of `bound`.
+    pub(crate) fn bound_by(&mut self, v: TyVid, bound: Ty) {
+        if self.tys.is_ground(bound) {
+            return;
+        }
+        let n = u32::try_from(self.bounds.len()).expect("fewer than 2^32 bounds");
+        self.bounds.push(bound);
+        self.table
+            .unify_var_value(
+                v,
+                Slot {
+                    bounds: Some(Rc::new(Attached::One(n))),
+                    ..Slot::default()
+                },
+            )
+            .expect("bounding a class is infallible");
     }
 
     /// Attach constraint number `n` to every class an open variable of
@@ -414,28 +511,16 @@ impl<'t> InferTable<'t> {
         let resolved = self.resolve(ty);
         let mut roots = Vec::new();
         self.open_roots_into(resolved, &mut roots);
-        let mut stack: Vec<Rc<Attached>> = roots
+        let attached: Vec<Rc<Attached>> = roots
             .into_iter()
             .filter_map(|v| self.table.probe_value(v).constraints)
             .collect();
-        let mut seen: crate::hash::HashSet<*const Attached> = Default::default();
         let mut found: crate::hash::HashSet<u32> = out.iter().copied().collect();
-        while let Some(node) = stack.pop() {
-            if !seen.insert(Rc::as_ptr(&node)) {
-                continue;
-            }
-            match &*node {
-                Attached::One(n) => {
-                    if found.insert(*n) {
-                        out.push(*n);
-                    }
-                }
-                Attached::Both(a, b) => {
-                    stack.push(a.clone());
-                    stack.push(b.clone());
-                }
-            }
-        }
+        out.extend(
+            numbers_in(attached)
+                .into_iter()
+                .filter(|&n| found.insert(n)),
+        );
     }
 
     /// Whether any open variable of `ty`'s resolution is in a tainted class.
