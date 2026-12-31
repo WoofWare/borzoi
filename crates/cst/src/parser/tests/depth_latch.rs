@@ -155,11 +155,105 @@ fn giving_a_file_up_whole_is_lossless_and_flat() {
     let src = "let x = f a b c\n";
     let symbols = HashSet::new();
     let raw = lex_full_trivia(src, &symbols).tokens;
-    let filtered = filter_collect(&raw, LanguageVersion::Preview).tokens;
-    let mut parser = Parser::new(src, raw, filtered);
+    let run = filter_collect(&raw, LanguageVersion::Preview);
+    let mut parser = Parser::new(
+        src,
+        raw,
+        run.tokens,
+        run.adjacent_prefix_ops,
+        TREE_HEIGHT_STOP,
+    );
     parser.give_up_whole(FileKind::Impl);
     let root = parser.builder.finish();
     assert_eq!(root.text(), src);
     assert_eq!(height(&root), 2);
     assert!(parser.depth_limit_hit);
+}
+
+/// A parse that is redone lower (a file deeper than the parse can see coming,
+/// here modules nested around a long application) keeps the lex filter's
+/// reading of each `-`: `f -x` applies `f` to `-x`, in the redone parse as in
+/// the first, up to where the depth limit stops it.
+#[test]
+fn a_redone_parse_reads_prefix_operators_as_the_first() {
+    let modules = 70;
+    let mut src = String::new();
+    for i in 0..modules {
+        src.push_str(&format!("{}module M{i} =\n", " ".repeat(i)));
+    }
+    src.push_str(&format!(
+        "{}let y = f{}\n",
+        " ".repeat(modules),
+        " -x a b".repeat(340)
+    ));
+    let symbols = HashSet::new();
+    let parsed = parse_inner(&src, &symbols, FileKind::Impl, LanguageVersion::Preview);
+    assert_eq!(parsed.depth_attempts.len(), 2, "expected one parse redone");
+    assert!(
+        !parsed
+            .root
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::INFIX_APP_EXPR),
+        "a `-` read as a subtraction"
+    );
+    assert_eq!(parsed.root.text(), src.as_str());
+}
+
+/// Every node and token of the first `let c` in `root`, but trivia, as
+/// kind and text.
+fn let_c_shape(root: &SyntaxNode) -> Vec<(SyntaxKind, String)> {
+    let decl = root
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::LET_DECL)
+        .expect("a `let`");
+    let mut shape = Vec::new();
+    for event in decl.preorder_with_tokens() {
+        let crate::syntax::WalkEvent::Enter(element) = event else {
+            continue;
+        };
+        match element {
+            crate::syntax::NodeOrToken::Node(n) => shape.push((n.kind(), String::new())),
+            crate::syntax::NodeOrToken::Token(t) if !t.kind().is_trivia() => {
+                shape.push((t.kind(), t.text().to_string()));
+            }
+            crate::syntax::NodeOrToken::Token(_) => {}
+        }
+    }
+    shape
+}
+
+/// An operator after each kind of left operand (a type application, a
+/// measure, interpolated strings, a bracket, a name) reads the same at the
+/// top of a parse that is redone lower as it does on its own: whatever the
+/// lex filter decided for the parser, the redone parse has too.
+#[test]
+fn an_operator_reads_the_same_in_a_redone_parse() {
+    let symbols = HashSet::new();
+    let modules = 70;
+    for left in ["f<int>", "1.0<m>", "$\"{p}\"", "$\"a\"", "(p)", "p"] {
+        for op in [
+            "-", "+", "+.", "-.", "%", "%%", "&", "&&", "?%", "$*", ">", ":",
+        ] {
+            for (before, after) in [("", ""), (" ", "")] {
+                let cell = format!("let c = {left}{before}{op}{after}x\n");
+                let alone = parse_inner(&cell, &symbols, FileKind::Impl, LanguageVersion::Preview);
+                let mut src = String::new();
+                for i in 0..modules {
+                    src.push_str(&format!("{}module M{i} =\n", " ".repeat(i)));
+                }
+                let indent = " ".repeat(modules);
+                src.push_str(&format!(
+                    "{indent}{cell}{indent}let y = f{}\n",
+                    " -x a b".repeat(340)
+                ));
+                let nested = parse_inner(&src, &symbols, FileKind::Impl, LanguageVersion::Preview);
+                assert_eq!(nested.depth_attempts.len(), 2, "{cell:?} was not redone");
+                assert_eq!(
+                    let_c_shape(&nested.root),
+                    let_c_shape(&alone.root),
+                    "{cell:?} reads otherwise in a redone parse"
+                );
+            }
+        }
+    }
 }

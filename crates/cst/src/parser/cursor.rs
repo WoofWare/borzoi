@@ -5,10 +5,15 @@
 use super::*;
 
 impl<'src> Parser<'src> {
+    /// A parser over `filtered_tokens`, with the lex filter's
+    /// [`crate::lexfilter::FilterRun::adjacent_prefix_ops`] for them, that
+    /// stops at tree height `tree_height_stop` (see [`parse_inner`]).
     pub(super) fn new(
         source: &'src str,
         raw_tokens: RawTokens<'src>,
         filtered_tokens: FilteredTokens<'src>,
+        adjacent_prefix_ops: Vec<u32>,
+        tree_height_stop: usize,
     ) -> Self {
         let mut block_depth_prefix = Vec::with_capacity(filtered_tokens.len() + 1);
         let mut depth = 0i32;
@@ -30,6 +35,7 @@ impl<'src> Parser<'src> {
             raw_tokens,
             raw_pos: 0,
             filtered: FilteredCursor::new(filtered_tokens),
+            adjacent_prefix_ops,
             block_depth_prefix,
             raw_consumed_end: 0,
             in_member_head: false,
@@ -44,7 +50,7 @@ impl<'src> Parser<'src> {
             depth: 0,
             depth_limit_hit: false,
             depth_limit_span: None,
-            tree_height_stop: TREE_HEIGHT_STOP,
+            tree_height_stop,
         }
     }
 
@@ -55,10 +61,13 @@ impl<'src> Parser<'src> {
         // The tree being thrown away is too tall by construction, perhaps far
         // taller than any tree a parse returns.
         self.builder.discard();
-        Self {
-            tree_height_stop: stop,
-            ..Self::new(self.source, self.raw_tokens, self.filtered.into_tokens())
-        }
+        Self::new(
+            self.source,
+            self.raw_tokens,
+            self.filtered.into_tokens(),
+            self.adjacent_prefix_ops,
+            stop,
+        )
     }
 
     /// Build the whole file as a root holding the source as one `ERROR` token,
@@ -1168,6 +1177,8 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
+            TREE_HEIGHT_STOP,
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
         parser
@@ -1194,6 +1205,8 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
+            TREE_HEIGHT_STOP,
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
         parser

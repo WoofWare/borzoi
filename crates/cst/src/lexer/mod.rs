@@ -67,6 +67,18 @@ pub enum LexError {
     Unknown,
 }
 
+impl LexError {
+    /// Whether a token in this error runs to the end of the file: an
+    /// unfinished string, in any of its forms, or block comment, after which
+    /// FCS's lexer reads nothing but the end of the file.
+    pub(crate) fn runs_to_end_of_file(self) -> bool {
+        match self {
+            Self::UnterminatedString | Self::UnterminatedComment => true,
+            Self::Unknown => false,
+        }
+    }
+}
+
 /// Which part of an interpolated string a [`Token::InterpString`] covers.
 ///
 /// For example, `$"x={x}, y={y}"` starts with a [`Self::Begin`] fragment,
