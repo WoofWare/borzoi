@@ -16,9 +16,12 @@ use borzoi_msbuild::{
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
 use borzoi_verdict::Verdict;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use borzoi_msbuild::reference_build::{OtherBuildAsked, other_build_asked};
+
+use crate::paths::{PathKey, any_case_key};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 
 /// How many causes a single capability's explanation renders before summarising
@@ -159,8 +162,10 @@ impl<'a> ProjectEvaluation<'a> {
     /// references the build has
     /// ([`ReferencesUnknown::Incomplete`]), or a kept
     /// reference's compile contribution is inexact
-    /// (`workspace::CompileContribution::exact`), read for an entry edge or
-    /// not as `is_entry` says. The predicate `workspace::references_incomplete`
+    /// (`workspace::CompileContribution::exact`), or the entry does something
+    /// that can change or add to all its references
+    /// (`OtherBuilds::OfAll`), even where the list is empty. An edge is read
+    /// for an entry or not as `is_entry` says. The predicate `workspace::references_incomplete`
     /// applies (modulo the same walk-purpose gate). Never together with
     /// [`Self::drops_reference_edges`]: a dropped list says more.
     ///
@@ -172,7 +177,11 @@ impl<'a> ProjectEvaluation<'a> {
     /// build-order-only (`ReferenceOutputAssembly="false"`) marks the env
     /// incomplete too (#1184).
     pub fn may_lack_reference_edges(&self, is_entry: bool) -> bool {
-        self.list_may_lack_references() || !self.inexact_references(is_entry).is_empty()
+        self.list_may_lack_references()
+            || !self.inexact_references(is_entry).is_empty()
+            || (is_entry
+                && self.kept_references().is_some()
+                && matches!(self.other_builds(), OtherBuilds::OfAll(_)))
     }
 
     /// Whether the kept list may lack references the build has
@@ -205,12 +214,18 @@ impl<'a> ProjectEvaluation<'a> {
     /// [`Self::transitive_policy`] (`workspace::under_transitive_policy`). The
     /// compile walk follows these edges, and [`Self::inexact_references`]
     /// reads their exactness, so the two cannot disagree.
+    ///
+    /// An entry edge is [`EdgeKind::OtherBuild`](crate::project_graph::EdgeKind::OtherBuild)
+    /// where the entry may ask for another build of the project than the one
+    /// we would read ([`Self::other_builds`]).
     pub(crate) fn contributions(
         &self,
         is_entry: bool,
     ) -> Vec<(&'a ResolvedItem, crate::workspace::CompileContribution)> {
         use crate::project_graph::{ProjectKind, classify};
         let policy = is_entry.then(|| self.transitive_policy());
+        let other_builds = is_entry.then(|| self.other_builds());
+        let differ = self.named_differently();
         self.kept_references()
             .unwrap_or_default()
             .iter()
@@ -224,9 +239,66 @@ impl<'a> ProjectEvaluation<'a> {
                     ),
                     None => main,
                 };
-                (item, contribution)
+                let asked = other_builds
+                    .as_ref()
+                    .is_some_and(|other| other.include(&item.include));
+                if asked {
+                    (item, crate::workspace::CompileContribution::OTHER_BUILD)
+                } else if differ.contains(&target_key(&item.include)) {
+                    // The entry doesn't get another build of this target,
+                    // but we don't know if it gets it by this way.
+                    (item, crate::workspace::CompileContribution::UNKNOWN)
+                } else {
+                    (item, contribution)
+                }
             })
             .collect()
+    }
+
+    /// Which projects may the entry ask MSBuild for another build of? All of
+    /// them, if the project says something that affects every reference.
+    /// Otherwise, each project that a reference with unmodelled metadata leads
+    /// to. If a second reference to it is plain, MSBuild builds it both ways
+    /// and passes the compiler one of the two, and we don't know which.
+    ///
+    /// A project that two references name differently is here too
+    /// ([`Self::named_differently`]).
+    pub(crate) fn other_builds(&self) -> OtherBuilds {
+        let ProjectEvaluation::Evaluated { parsed, .. } = self else {
+            return OtherBuilds::Of(HashSet::new());
+        };
+        if let Some(asked) = other_build_asked(parsed) {
+            return OtherBuilds::OfAll(asked);
+        }
+        let asked = (self.kept_references().unwrap_or_default().iter())
+            .filter(|item| item.unmodelled_reference_metadata)
+            // Where the build uses nothing of a reference, it doesn't matter
+            // which build that is.
+            .filter(|item| !crate::workspace::compile_edge_kind(item, true).exact)
+            .map(|item| target_key(&item.include));
+        OtherBuilds::Of(self.named_differently().into_iter().chain(asked).collect())
+    }
+
+    /// The projects that are referenced more than once, where the references
+    /// differ in any metadatum that matters. Restore goes by one of them for
+    /// some things, and the build by each of them for others. We don't work out
+    /// which, so we claim nothing about any of them.
+    ///
+    /// References may still differ in metadata that real builds showed to
+    /// change nothing (`borzoi_msbuild::reference_build::HARMLESS_METADATA`).
+    fn named_differently(&self) -> HashSet<PathKey> {
+        let mut first: HashMap<PathKey, &'a ResolvedItem> = HashMap::new();
+        let mut differ = HashSet::new();
+        for item in self.kept_references().unwrap_or_default() {
+            let key = target_key(&item.include);
+            let first = first.entry(key.clone()).or_insert(item);
+            if first.published_metadata() != item.published_metadata()
+                || first.unmodelled_reference_metadata != item.unmodelled_reference_metadata
+            {
+                differ.insert(key);
+            }
+        }
+        differ
     }
 
     /// The entry's `DisableTransitiveProjectReferences`, as far as borzoi
@@ -280,6 +352,32 @@ impl<'a> ProjectEvaluation<'a> {
             policy
         }
     }
+}
+
+/// The projects that an entry may ask MSBuild for another build of
+/// ([`ProjectEvaluation::other_builds`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OtherBuilds {
+    /// Every project that it references, for this reason.
+    OfAll(OtherBuildAsked),
+    /// These, by [`target_key`].
+    Of(HashSet<PathKey>),
+}
+
+impl OtherBuilds {
+    /// Whether the project at `target` is one of them.
+    fn include(&self, target: &Path) -> bool {
+        match self {
+            OtherBuilds::OfAll(_) => true,
+            OtherBuilds::Of(targets) => targets.contains(&target_key(target)),
+        }
+    }
+}
+
+/// The project that a reference's `Include` leads to, the same for every
+/// spelling of it, whatever the case.
+fn target_key(include: &Path) -> PathKey {
+    any_case_key(&crate::paths::lexically_normalize(include))
 }
 
 /// The property the entry's transitive policy is read from
@@ -788,8 +886,29 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         // follow alone names itself too, and a policy that is not known is
         // told once, for the project: resolving the metadata would settle
         // neither.
-        let inexact = eval.inexact_references(true);
+        //
+        // A reference that is in doubt only because of another one to the
+        // same project, or because of something the project sets, says so.
+        let other_builds = eval.other_builds();
+        let mut inexact = eval.inexact_references(true);
         let main = |item: &ResolvedItem| crate::workspace::compile_edge_kind(item, true);
+        let asked: Vec<String> = match &other_builds {
+            OtherBuilds::OfAll(asked) => vec![render_other_build(*asked)],
+            OtherBuilds::Of(_) => inexact
+                .iter()
+                .filter(|item| other_builds.include(&item.include))
+                .filter(|item| !item.unmodelled_reference_metadata)
+                .map(|item| {
+                    format!(
+                        "there is another <ProjectReference> to {}, and borzoi can't tell \
+                         which of the two decides what the compiler gets",
+                        item.include.display()
+                    )
+                })
+                .collect(),
+        };
+        // Those that aren't in doubt for reasons of their own are now told.
+        inexact.retain(|item| !main(item).exact || !other_builds.include(&item.include));
         let own = inexact.iter().filter(|item| !main(item).exact);
         let by_policy: Vec<_> = inexact
             .iter()
@@ -819,12 +938,35 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             DeferredCapability::CompleteReferenceSet,
             DeclineStage::Evaluation,
             dropped
+                .chain(asked)
                 .chain(own.map(|item| render_inexact_reference(item)))
                 .chain(policy),
         ));
     }
 
     out
+}
+
+/// What a project does that can make MSBuild build every project it references
+/// in another way.
+fn render_other_build(asked: OtherBuildAsked) -> String {
+    let what = match asked {
+        OtherBuildAsked::Property(name) => format!("the value of {name}"),
+        OtherBuildAsked::PropertyInTarget(name) => format!("a target that sets {name}"),
+        OtherBuildAsked::Target(name) => format!("its own version of the target {name}"),
+        OtherBuildAsked::Task(name) => format!("a task registered as {name}"),
+        OtherBuildAsked::Item("ProjectReference") => {
+            "a target that changes the project's references".to_string()
+        }
+        OtherBuildAsked::Item(name) => format!("what the project says about {name} items"),
+        OtherBuildAsked::DroppedReference => {
+            "a <ProjectReference> that borzoi couldn't read in full".to_string()
+        }
+    };
+    format!(
+        "{what} can change how MSBuild builds the projects that this one references, so borzoi \
+         doesn't read them"
+    )
 }
 
 /// What a reference is to, where the build takes less through it than borzoi

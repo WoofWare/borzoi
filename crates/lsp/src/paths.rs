@@ -80,6 +80,22 @@ pub fn path_dedup_key(path: &Path) -> PathKey {
     }
 }
 
+/// The same key for two paths that are equal without regard to case, by
+/// Unicode's rules, on every platform. So `Café` and `CAFÉ` have one key, which
+/// [`path_dedup_key`] never gives them. Use this where taking two files for one
+/// only costs an answer.
+pub fn any_case_key(path: &Path) -> PathKey {
+    let path = component_fold(path);
+    // Upper case first: it's what `ß` and `SS`, or `σ` and `ς`, have in common.
+    // Then lower case, for letters such as the Kelvin sign that are upper case
+    // already.
+    let folded = (path.to_string_lossy().chars())
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    PathKey(folded.into())
+}
+
 /// The key where [`paths_equal`] compares the bytes ignoring ASCII case:
 /// equal for two paths exactly when `eq_ignore_ascii_case` holds.
 fn ascii_case_fold(path: &Path) -> OsString {
@@ -96,6 +112,22 @@ fn component_fold(path: &Path) -> OsString {
 mod tests {
     use super::*;
     use std::ffi::{OsStr, OsString};
+
+    #[test]
+    fn any_case_key_ignores_case_by_unicodes_rules() {
+        let key = |path: &str| any_case_key(Path::new(path));
+        for (a, b) in [
+            ("/w/Café/Café.fsproj", "/W/CAFÉ/café.FSPROJ"),
+            ("/w/ΣΑΣ", "/w/σας"),
+            ("/w/straße", "/w/STRASSE"),
+            ("/w/\u{212a}", "/w/k"),
+            ("/w/a/./b", "/w/A/B"),
+        ] {
+            assert_eq!(key(a), key(b), "{a} {b}");
+        }
+        assert_ne!(key("/w/Café"), key("/w/Cafe"));
+        assert_ne!(key("/w/a/b"), key("/w/ab"));
+    }
 
     /// The defining property: `path_dedup_key` agrees with `paths_equal` for
     /// every pair — same key exactly when the paths are equal under the

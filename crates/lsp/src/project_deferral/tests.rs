@@ -1504,6 +1504,126 @@ fn reference(
     }
 }
 
+/// A reference that we leave out because the project may get another build of
+/// it says so. If the project's own settings do that, the setting is named
+/// once. If another reference to the same project does, that's what each
+/// plain one says.
+#[test]
+fn a_reference_to_another_build_says_why() {
+    let causes = |properties: &str, items: &[ResolvedItem]| -> Vec<String> {
+        let text = format!("<Project><PropertyGroup>{properties}</PropertyGroup></Project>");
+        let file = borzoi_msbuild::ProjectFile::buffer(Path::new("/w/Demo.fsproj"), &text)
+            .expect("a project path spelt as its full path");
+        let parsed = borzoi_msbuild::parse_fsproj(&file, &HashMap::new(), &HashMap::new())
+            .expect("the project parses");
+        let served = Served {
+            references: certain(items),
+            ..Served::default()
+        };
+        deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown)
+            .iter()
+            .filter(|d| d.capability() == DeferredCapability::CompleteReferenceSet)
+            .flat_map(|d| d.causes().recorded().to_vec())
+            .collect()
+    };
+    let to = |path: &str, unmodelled: bool| ResolvedItem {
+        include: PathBuf::from(path),
+        ..reference(borzoi_msbuild::ItemMetadataValue::ABSENT, unmodelled)
+    };
+    let plain = [to("/w/F/F.fsproj", false), to("/w/G/G.fsproj", false)];
+    assert_eq!(causes("", &plain), Vec::<String>::new());
+
+    let set = causes(
+        "<EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>",
+        &plain,
+    );
+    assert_eq!(set.len(), 1, "{set:?}");
+    assert!(
+        set[0].contains("EnableDynamicPlatformResolution"),
+        "{set:?}"
+    );
+
+    // The same with no references at all, since a target may add the first.
+    let none = causes(
+        "</PropertyGroup><Target Name=\"T\"><ItemGroup><ProjectReference Include=\"a\" /></ItemGroup></Target><PropertyGroup>",
+        &[],
+    );
+    assert_eq!(none.len(), 1, "{none:?}");
+    assert!(none[0].contains("a target that changes"), "{none:?}");
+    assert_eq!(causes("", &[]), Vec::<String>::new());
+
+    // Two references to F that differ, in either order and however F is spelt.
+    // It doesn't matter which one restore goes by.
+    let known = borzoi_msbuild::ItemMetadataValue::known;
+    let plain_f = to("/w/Fé/F.fsproj", false);
+    let mut different = vec![to("/w/Fé/F.fsproj", true); 6];
+    different[0].unmodelled_reference_metadata = true;
+    for (at, item) in different.iter_mut().enumerate().skip(1) {
+        item.unmodelled_reference_metadata = false;
+        let metadatum = match at {
+            1 => &mut item.exclude_assets,
+            2 => &mut item.include_assets,
+            3 => &mut item.private_assets,
+            4 => &mut item.reference_output_assembly,
+            _ => &mut item.output_item_type,
+        };
+        *metadatum = known("compile");
+    }
+    for other in &different {
+        for path in ["/w/Fé/F.fsproj", "/w/G/../Fé/F.fsproj", "/W/FÉ/f.FSPROJ"] {
+            let other = ResolvedItem {
+                include: PathBuf::from(path),
+                ..other.clone()
+            };
+            let g = to("/w/G/G.fsproj", false);
+            for twice in [
+                [plain_f.clone(), other.clone(), g.clone()],
+                [other.clone(), g, plain_f.clone()],
+            ] {
+                let causes = causes("", &twice);
+                assert!(
+                    causes
+                        .iter()
+                        .any(|cause| cause.contains("another <ProjectReference>")),
+                    "{twice:?}: {causes:?}"
+                );
+            }
+        }
+        let same = [other.clone(), other.clone()];
+        let causes = causes("", &same);
+        assert!(
+            !causes
+                .iter()
+                .any(|cause| cause.contains("another <ProjectReference>")),
+            "{same:?}: {causes:?}"
+        );
+    }
+
+    let shared = [
+        to("/w/F/F.fsproj", false),
+        to("/w/F/F.fsproj", true),
+        to("/w/G/G.fsproj", false),
+    ];
+    // An unknown transitive policy adds its own cause, for G alone.
+    for (policy, count) in [("", 2), ("perhaps", 3)] {
+        let both = causes(
+            &format!(
+                "<DisableTransitiveProjectReferences>{policy}</DisableTransitiveProjectReferences>"
+            ),
+            &shared,
+        );
+        assert_eq!(both.len(), count, "{both:?}");
+        assert!(
+            both[0].contains("another <ProjectReference> to /w/F/F.fsproj"),
+            "{both:?}"
+        );
+        assert!(
+            both[1].contains("metadata borzoi does not model"),
+            "{both:?}"
+        );
+    }
+}
+
 /// A reference in doubt only by `DisableTransitiveProjectReferences` is
 /// reported by what is behind it. With the setting on, what the build
 /// references is known, and each C# reference names itself and borzoi's own

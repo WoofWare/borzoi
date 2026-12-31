@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::paths::lexically_normalize;
+use crate::paths::{PathKey, any_case_key, lexically_normalize};
 
 /// How a referenced project file is classified, by extension (case-insensitive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,12 @@ pub enum EdgeKind {
     /// [`EdgeKind::Full`] edges still gets its subtree (any transparent
     /// path wins — the probes' diamond case), regardless of edge order.
     OutputOnly,
+    /// Another build of the target than its ordinary one, such as its Release
+    /// build. We don't know which, so the target isn't recorded. It matters
+    /// only on the entry's edges: MSBuild then uses that build for every
+    /// path that leads to the target, so nothing else that references it adds
+    /// it either.
+    OtherBuild,
 }
 
 /// An edge to a referenced project: the (already lexically-normalised) target
@@ -235,6 +241,7 @@ pub fn build_graph(entry: &Path, mut resolve: impl FnMut(&Path) -> NodeResult) -
         visited: HashSet::new(),
         on_stack: HashSet::new(),
         deferred: Vec::new(),
+        other_builds: HashSet::new(),
     };
     builder.walk_fsharp(entry, None, &mut resolve);
     // OutputOnly edges are processed only after the full walk, so that a
@@ -261,6 +268,8 @@ struct Builder {
     /// [`EdgeKind::OutputOnly`] edges (with their referrer), collected in
     /// encounter order during the walk and processed after it completes.
     deferred: Vec<(PathBuf, Edge)>,
+    /// The targets of the entry's [`EdgeKind::OtherBuild`] edges.
+    other_builds: HashSet<PathKey>,
 }
 
 impl Builder {
@@ -299,6 +308,13 @@ impl Builder {
                 references_incomplete,
             } => {
                 let key = lexically_normalize(path);
+                if via.is_none() {
+                    self.other_builds = references
+                        .iter()
+                        .filter(|edge| edge.kind == EdgeKind::OtherBuild)
+                        .map(|edge| any_case_key(&edge.target))
+                        .collect();
+                }
                 self.visited.insert(key.clone());
                 self.on_stack.insert(key.clone());
                 self.nodes.push(ProjectNode {
@@ -312,9 +328,13 @@ impl Builder {
                     references_incomplete,
                 });
                 for edge in references {
+                    if self.other_builds.contains(&any_case_key(&edge.target)) {
+                        continue;
+                    }
                     match edge.kind {
                         EdgeKind::Full => self.follow_edge(&key, edge, resolve),
                         EdgeKind::OutputOnly => self.deferred.push((key.clone(), edge)),
+                        EdgeKind::OtherBuild => {}
                     }
                 }
                 self.on_stack.remove(&key);
@@ -550,8 +570,10 @@ mod tests {
             prop_assert_eq!(first, second);
         }
 
-        /// With [`EdgeKind::OutputOnly`] edges in play, the node set is the
-        /// **Full-edge closure** plus the **OutputOnly fringe**: targets of
+        /// With every [`EdgeKind`] in play, the node set is the
+        /// **Full-edge closure** plus the **OutputOnly fringe**, without the
+        /// targets of the entry's [`EdgeKind::OtherBuild`] edges, however they
+        /// are reached: targets of
         /// OutputOnly edges out of fully-walked nodes join the graph but are
         /// never traversed, and a fringe node that is *also* Full-reachable
         /// keeps its subtree (any transparent path wins), regardless of the
@@ -561,20 +583,23 @@ mod tests {
             let n = raw.len();
             let adj: Vec<Vec<(usize, EdgeKind)>> = raw
                 .iter()
-                .map(|es| es.iter().map(|&(e, oo)| {
-                    (e % n, if oo { EdgeKind::OutputOnly } else { EdgeKind::Full })
-                }).collect())
+                .map(|es| es.iter().map(|&(e, kind)| (e % n, kind)).collect())
                 .collect();
 
             let graph = build_graph(&fsproj(0), kinded_resolver(&adj));
 
+            let other: BTreeSet<usize> = adj[0]
+                .iter()
+                .filter(|&&(_, k)| k == EdgeKind::OtherBuild)
+                .map(|&(j, _)| j)
+                .collect();
             // Oracle: reachability over Full edges only…
             let mut full = BTreeSet::new();
             let mut stack = vec![0usize];
             while let Some(i) = stack.pop() {
                 if full.insert(i) {
                     for &(j, kind) in &adj[i] {
-                        if kind == EdgeKind::Full {
+                        if kind == EdgeKind::Full && !other.contains(&j) {
                             stack.push(j);
                         }
                     }
@@ -584,6 +609,7 @@ mod tests {
             let want: BTreeSet<PathBuf> = full
                 .iter()
                 .flat_map(|&i| adj[i].iter().filter(|&&(_, k)| k == EdgeKind::OutputOnly).map(|&(j, _)| j))
+                .filter(|j| !other.contains(j))
                 .chain(full.iter().copied())
                 .map(fsproj)
                 .collect();
@@ -595,12 +621,14 @@ mod tests {
         }
     }
 
-    /// Adjacency with per-edge kinds: `(raw index, is_output_only)`.
-    fn kinded_strategy() -> impl Strategy<Value = Vec<Vec<(usize, bool)>>> {
-        prop::collection::vec(
-            prop::collection::vec((0usize..8, prop::bool::ANY), 0..5),
-            1..6,
-        )
+    /// Adjacency with per-edge kinds: `(raw index, kind)`.
+    fn kinded_strategy() -> impl Strategy<Value = Vec<Vec<(usize, EdgeKind)>>> {
+        let kind = prop_oneof![
+            4 => Just(EdgeKind::Full),
+            2 => Just(EdgeKind::OutputOnly),
+            1 => Just(EdgeKind::OtherBuild),
+        ];
+        prop::collection::vec(prop::collection::vec((0usize..8, kind), 0..5), 1..6)
     }
 
     fn kinded_resolver(adj: &[Vec<(usize, EdgeKind)>]) -> impl FnMut(&Path) -> NodeResult + '_ {
