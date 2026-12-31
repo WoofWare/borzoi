@@ -1,0 +1,115 @@
+diff --git a/crates/cst/src/directives/driver.rs b/crates/cst/src/directives/driver.rs
+index fa6b68b13..56e55ac3c 100644
+--- a/crates/cst/src/directives/driver.rs
++++ b/crates/cst/src/directives/driver.rs
+@@ -25,6 +25,7 @@ use crate::lexer::interp::{FileStart, Frame as InterpFrame, InterpDriver};
+ use crate::lexer::{LexError, Token};
+ use crate::syntax::SyntaxKind;
+ 
++thread_local! { pub static SEEN: std::cell::RefCell<Vec<(&'static str, usize)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+ use queried::QueriedSymbols;
+ 
+ /// The preprocessor's view of a symbol set: a name at a time, each name it
+@@ -101,6 +102,8 @@ pub enum PreprocError {
+     /// with no line feed after it (FS1171). F# doesn't count that as the end of the
+     /// line. The range covers the carriage return.
+     LoneCarriageReturn { range: Range<usize> },
++    /// Prototype.
++    NotFirst { kind: DirectiveKind },
+ }
+ 
+ impl PreprocError {
+@@ -134,6 +137,7 @@ impl PreprocError {
+                 "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
+                     .to_string()
+             }
++            PreprocError::NotFirst { .. } => "not first on its line".to_string(),
+             PreprocError::LoneCarriageReturn { .. } => {
+                 "expected a newline after this directive, but found a carriage return on its own"
+                     .to_string()
+@@ -349,6 +353,7 @@ struct DriverCore<'a, 'b> {
+     /// Next byte to consider. Either at a line start (we may try to
+     /// recognise a directive) or mid-token (we drive Logos).
+     pos: usize,
++    mid_line: Option<usize>,
+     conditionals: Conditionals,
+     /// One-shot flag: have we emitted the EOF unclosed-if errors yet?
+     eof_done: bool,
+@@ -595,7 +600,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
+             // so Logos doesn't tokenise `#if`/`#endif` as `Hash`+`Ident`;
+             // in skip mode this is how we discover the closer.
+             if self.pos < self.source.len()
+-                && (self.at_line_start() || self.conditionals.after_misplaced == Some(self.pos))
++                && self.at_line_start()
+                 && let Some(result) = self.conditionals.directive_at(self.source, self.pos)
+             {
+                 self.handle_directive_result(result, out);
+@@ -643,6 +648,18 @@ impl<'a, 'b> DriverCore<'a, 'b> {
+                     ));
+                     return true;
+                 }
++                if matches!(tok, Ok(Token::Hash))
++                    && self.ident_end != Some(start)
++                    && let Some(r) = recognise_directive_mid_line(self.source, start)
++                        .filter(|r| !matches!(r, Ok(r) if r.directive.is_trivia()))
++                {
++                    self.ident_end = None;
++                    self.pos = start;
++                    self.mid_line = Some(self.source[..start].trim_end_matches([' ', '\t']).len());
++                    self.handle_directive_result(r, out);
++                    self.mid_line = None;
++                    return true;
++                }
+                 self.ident_end = (self.source.as_bytes().get(end) == Some(&b'#')
+                     && is_fcs_ident(&self.source[start..end]))
+                 .then_some(end);
+@@ -675,6 +692,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
+             source,
+             symbols: QueriedSymbols::new(symbols),
+             pos: 0,
++            mid_line: None,
+             conditionals: Conditionals::default(),
+             eof_done: false,
+             ident_end: None,
+@@ -871,17 +889,26 @@ impl<'a, 'b> DriverCore<'a, 'b> {
+             self.emit_trivia_marker(cc_directive_marker(kind), range.clone(), out);
+         }
+ 
++        if misplaced.is_none() && !suppress_state {
++            let k = match kind { DirectiveKind::If => "If", DirectiveKind::Elif => "Elif", DirectiveKind::Else => "Else", DirectiveKind::EndIf => "EndIf" };
++            let e = match &body_err { Some(e) if e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective => e.range.start, _ => range.end };
++            SEEN.with(|s| s.borrow_mut().push((k, e)));
++        }
++        let had_extra = matches!(&body_err, Some(e) if e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective);
+         if let Some(err) = misplaced {
+             out.push((Err(err), range.clone()));
+         } else {
++            if let Some(from) = self.mid_line && !suppress_state {
++                let to = match &body_err { Some(e) if had_extra => e.range.start, _ => range.end };
++                out.push((Err(PreprocError::NotFirst { kind }), from..to));
++            }
+             // FCS reports the extra text after a nested `#else` or `#endif` too.
+             if let Some(e) = body_err
+-                && (parent_active || e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective)
+             {
+                 let r = e.range.clone();
+                 out.push((Err(PreprocError::Directive(e)), r));
+             }
+-            if !suppress_state && let Some(range) = lone_carriage_return(self.source, range.end) {
++            if !had_extra && !suppress_state && let Some(range) = lone_carriage_return(self.source, range.end) {
+                 out.push((
+                     Err(PreprocError::LoneCarriageReturn {
+                         range: range.clone(),
+diff --git a/crates/cst/src/directives/mod.rs b/crates/cst/src/directives/mod.rs
+index 8542b2215..f3ad8c967 100644
+--- a/crates/cst/src/directives/mod.rs
++++ b/crates/cst/src/directives/mod.rs
+@@ -12,7 +12,7 @@ pub mod line;
+ pub mod line_store;
+ 
+ pub use driver::{
+-    Driver, FullTriviaDriver, PreprocError, Preprocessed, TriviaToken, lex_with_symbols,
++    SEEN, Driver, FullTriviaDriver, PreprocError, Preprocessed, TriviaToken, lex_with_symbols,
+     lex_with_symbols_full_trivia, lex_with_symbols_full_trivia_at, preprocess, preprocess_at,
+ };
+ pub use expr::{Condition, ParseError, ParseErrorKind, parse_if_expr};
