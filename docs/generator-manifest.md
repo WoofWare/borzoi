@@ -30,7 +30,7 @@ A key that is not here is refused, and so is a value of another kind than its ke
 | Key | What it is |
 | --- | --- |
 | `version` | This format's version, which is 1. A manifest of another is refused, whatever else it holds |
-| `directory` | The directory, beside the manifest, that every generated file is in. It holds nothing else |
+| `directory` | The directory that every generated file is in, such as `Generated` or `obj/Generated`. It holds nothing else |
 | `symbols` | Optional. For each conditional compilation symbol, whether it is defined |
 | `output` | Any number of generated files |
 
@@ -71,11 +71,14 @@ times, and holds `..` nowhere else. It holds no `\` and no control character. On
 bytes is refused, and a system may not open one that is shorter. The systems this is for are Linux
 and macOS.
 
-`directory` and `file` are names, and not paths: **every generated file is in one directory
-beside the manifest, and in none within it.** A name is made of ASCII letters and digits, `_`,
-`-` and `.`, does not start with `-` or `.`, and is of at most 255 bytes. A `file` ends in
-`.fs`. The names of two outputs differ by more than the case of a letter, since some systems
-take those to be one.
+`directory` is one or more names, separated by `/`. The first is that of a directory beside the
+manifest, and each of the others is in the one before it. `file` is a single name: **every generated
+file is directly in `directory`, and never in a directory within it.**
+
+A name is made of ASCII letters and digits, `_`, `-` and `.`, does not start with `-` or `.`, and is
+of at most 255 bytes. So `directory` can't lead out of the directory that the manifest is in. All of
+`directory` is at most 1024 bytes. A `file` ends in `.fs`. The names of two outputs differ by more
+than the case of a letter, since some systems take those to be one.
 
 ## A generator from a package
 
@@ -158,11 +161,18 @@ cannot be generated. Any other step tells the first thing that it finds.
   compile. Any directory in it is an error, and so is a link in an output's place. What has a
   name that starts with `.` is not looked at. **A file there that has an output's name is taken
   for an older one, and is written over**, whoever wrote it.
-- **`directory` is a directory beside the manifest, and no link to one**, and is spelt on disk
-  as in the manifest. Another spelling, which macOS takes for it and Linux does not, is an
-  error. The one that holds the manifest has to be one that can be listed, to see that.
+- **`directory` is a directory, and no link to one**, and is spelt on disk as in the manifest.
+  Another spelling, which macOS takes for it and Linux does not, is an error. If `directory` has
+  several parts, such as `obj/Generated`, then this is true of each of them. The directory that holds
+  the manifest, and each part of `directory`, has to be one that can be listed, to see that.
+- **Doggerel makes the last part of `directory` if it doesn't exist. The parts before it must already
+  exist**, and it's an error if one doesn't, with `--check` and without. For `obj/Generated`, run
+  `dotnet restore` first, which makes `obj`. `dotnet build` does this for you.
+- **Only the last part of `directory` belongs to Doggerel.** If `directory` is `obj/Generated`, then
+  `obj` can hold anything else as well, and Doggerel ignores it.
 - **A directory is one manifest's.** Two that name one directory each find the other's
-  outputs there, or write over them.
+  outputs there, or write over them. And if one manifest's `directory` is inside another's, then the
+  other finds a directory there that it doesn't expect, which is an error.
 - **What is as it is to be is not touched**, so a build after it has nothing to redo. What is
   written is written whole: another file beside it takes its name. So it has the permissions
   of a new file, and is no longer a hard link of another. Its owner may read and write it, and
@@ -174,7 +184,13 @@ cannot be generated. Any other step tells the first thing that it finds.
   the rest. `directory` may have been made, and that is not said.
 - **Two runs of one manifest at once, over the same inputs, both succeed.** A check meanwhile
   may fail, and so may a run whose other makes `directory` with a umask that keeps it from its
-  own owner. Nothing else is to move or change the project's directories during a run.
+  own owner. Two manifests can share the first parts of `directory`, as `obj/A` and `obj/B` do, and
+  be run at once.
+- **During a run, other programs may make, change and remove their own files in the directories that
+  lead to `directory`.** Nothing but Doggerel may make, move, remove or replace `directory` itself, or
+  change what is in it. Nothing at all may move, remove, replace or change the permissions of a
+  directory that leads to it. Doggerel doesn't detect this. If it happens, a run may write somewhere
+  else, or succeed when a check would fail.
 - **An output is UTF-8** with no byte-order mark, and its lines end in a line feed. A
   repository that commits outputs, and has Git change the ends of lines, says `eol=lf` of
   `directory` in `.gitattributes`.
@@ -198,6 +214,57 @@ part of the build. If a project references the package, then `dotnet build` brin
 files up to date before it compiles, so you don't have to commit them. The package includes
 programs for Linux (x64 and arm64) and macOS (arm64). Doggerel doesn't support Windows or 32-bit
 systems.
+
+### Generating into `obj`
+
+If you don't want to commit the generated files, you can put them in the project's `obj` directory,
+which most repositories already ignore:
+
+```toml
+directory = "obj/Generated"
+```
+
+```xml
+<Compile Include="obj/Generated/Record.fs" />
+```
+
+This works with one target framework or several. All of the frameworks share one copy of each file.
+
+**Choose `obj` if every build runs Doggerel**, and you think of the generated files as part of the
+build's output. **Choose a directory outside `obj`, and commit it**, if any of these matter to you:
+
+- You want to read the generated files on a site like GitHub, or see how they change in a pull request.
+- You want people to be able to build the project without running Doggerel.
+- You use `borzoi`'s language server, and want it to understand the project as soon as it has been
+  cloned. The language server doesn't run Doggerel, so it can't see the files in `obj` until you
+  build the project.
+
+Some things to know about generating into `obj`:
+
+- **Don't run `doggerel --check` or `-t:DoggerelCheck` on a clean checkout.** If the files aren't
+  committed, they're all missing, so the check always fails. CI doesn't need the check in this case,
+  because the build generates the files and then compiles them.
+- **Write the path out in full, as `obj/Generated`**, both in the manifest and in the project. The
+  directory isn't specific to a configuration or a target framework, so don't use
+  `$(IntermediateOutputPath)`.
+- **`obj` has to exist before `doggerel` runs.** `dotnet build` and `dotnet restore` create it. If you
+  run `doggerel` by hand on a clean checkout, run `dotnet restore` first.
+- **If the project moves `obj`, use a different directory.** A project can do this by setting
+  `BaseIntermediateOutputPath` or by using the artifacts output layout. Doggerel doesn't read any of
+  the project's properties, so `obj/Generated` always means a directory next to the manifest. Nothing
+  creates `obj` there in such a project, so it's an error. A single name, such as `Generated`, always
+  works.
+- **`dotnet clean` doesn't delete the generated files.** You don't need it to, because every build
+  updates any that are out of date. If you do want to start again, you can delete `obj/Generated`, or
+  all of `obj`.
+- **You have to delete the old file when you rename or remove an output**, as in any other directory:
+  until you do, the build fails with an error that names the file. If the files aren't committed, this
+  can also happen when you switch to a branch that has different outputs, because Git doesn't delete
+  files that it ignores.
+
+You can use other nested directories too, such as `Generated/Json`, but Doggerel only creates `Json`.
+`Generated` has to exist already. Git doesn't keep empty directories, so if you don't commit anything
+in `Generated`, a clean checkout doesn't have it, and the build fails.
 
 ### Settings and targets
 

@@ -25,4 +25,4 @@ mod project;
 pub use command::{Arguments, BadArguments, Done, Run, USAGE, execute, execute_among_others};
 pub use generate::{Contents, Failure, Why, generate};
 pub use manifest::{Input, Malformed, Manifest, Output};
-pub use path::{BadPath, OutputName, PackageName, Source, SourcePath};
+pub use path::{BadPath, OutputDirectory, OutputName, PackageName, Source, SourcePath};
