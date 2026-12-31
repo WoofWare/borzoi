@@ -18,6 +18,7 @@ static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
 mod common;
 
 mod all_projects_property_diff;
+mod compile_remove_diff;
 mod computed_metadata_diff;
 mod condition_diff;
 mod condition_properties;
@@ -61,6 +62,7 @@ mod fsproj_stale_gate_diff;
 mod fsproj_target_definitions_generative_diff;
 mod fsproj_target_execution_generative_diff;
 mod fsproj_target_frameworks_diff;
+mod fsproj_web_sdk_compile_diff;
 mod gate_axis_agreement_grid;
 mod glob_msbuild_diff;
 mod global_json_host_field_diff;

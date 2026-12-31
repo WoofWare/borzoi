@@ -2651,7 +2651,7 @@ impl Workspace {
     ///   (`items_uncertain`) or it didn't evaluate at all. The `items` list is
     ///   unreliable in both directions: a missing item may have been dropped by
     ///   a condition/operation the parser couldn't model, and a *present* item
-    ///   may be stale (e.g. a `<Compile Remove>` is diagnosed but not applied,
+    ///   may be stale (e.g. a `<Compile Remove>` we can't apply is only diagnosed,
     ///   leaving the item behind). So we can conclude neither membership nor
     ///   non-membership.
     ///
@@ -6004,7 +6004,7 @@ mod tests {
               </PropertyGroup>
               <ItemGroup>
                 <Compile Include="../Shared/Foo.fs" />
-                <Compile Remove="Nothing.fs" Condition="$([System.String]::IsNullOrEmpty(''))" />
+                <Compile Remove="../Shared/Foo.fs" Condition="$([MSBuild]::Add(1, 1)) == 2" />
               </ItemGroup>
             </Project>"#,
         );

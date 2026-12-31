@@ -71,13 +71,63 @@ pub(super) fn key_is_version_dependent(identity: &str) -> bool {
 ///
 /// `None` outside the domain.
 pub(super) fn comparison_key(identity: &str, project_dir: &Path) -> Option<String> {
+    let mut key = normalised_path(identity, project_dir)?;
+    key.make_ascii_lowercase();
+    Some(key)
+}
+
+/// [`comparison_key`] before its case is folded.
+fn normalised_path(identity: &str, project_dir: &Path) -> Option<String> {
     if !in_domain(identity) {
         return None;
     }
     let spelled = identity.replace('\\', "/");
-    let mut key = full_path(spelled.trim_end_matches('/'), project_dir)?;
-    key.make_ascii_lowercase();
-    Some(key)
+    full_path(spelled.trim_end_matches('/'), project_dir)
+}
+
+/// Whether the path `key` is `dir`, or lies under it. Both are
+/// [`comparison_key`]s.
+pub(super) fn is_within(key: &str, dir: &str) -> bool {
+    key.strip_prefix(dir)
+        .is_some_and(|rest| rest.is_empty() || dir == "/" || rest.starts_with('/'))
+}
+
+/// The directory that every match of the wildcard `pattern` lies under, as a
+/// [`comparison_key`]: the part before its first segment with a wildcard.
+/// `None` if a `..` follows that, or where there is no key.
+pub(super) fn wildcard_directory(pattern: &str, project_dir: &Path) -> Option<String> {
+    let pattern = pattern.replace('\\', "/");
+    let wildcard = pattern.find(['*', '?'])?;
+    let fixed = pattern[..wildcard].rfind('/').map_or(0, |at| at + 1);
+    if pattern[fixed..].split('/').any(|segment| segment == "..") {
+        return None;
+    }
+    let fixed = match &pattern[..fixed] {
+        "" => "./",
+        fixed => fixed,
+    };
+    comparison_key(fixed, project_dir)
+}
+
+/// Whether a `Remove` of `directory\**` takes the item `identity` away. It
+/// takes the directory itself only if the item is spelt with a separator at
+/// its end. MSBuild compares the two with a regular expression that ignores case, by the rules
+/// of the build's culture. A Turkish one tells `i` from `I`, so where only
+/// those differ, and in any other doubt, this is `None`.
+pub(super) fn is_under(identity: &str, directory: &str, project_dir: &Path) -> Option<bool> {
+    let path = normalised_path(identity, project_dir)?;
+    let directory = normalised_path(directory, project_dir)?;
+    let spelt_as_directory = identity.ends_with(['/', '\\']);
+    let under = |path: &str, directory: &str| {
+        is_within(path, directory) && (path != directory || spelt_as_directory)
+    };
+    if under(&path, &directory) {
+        return Some(true);
+    }
+    if !under(&path.to_ascii_lowercase(), &directory.to_ascii_lowercase()) {
+        return Some(false);
+    }
+    (!directory.contains(['i', 'I'])).then_some(true)
 }
 
 /// `Path.GetFullPath(Path.Combine(project_dir, spelled))` on Unix: a rooted
@@ -202,6 +252,22 @@ mod tests {
         ] {
             assert_eq!(key(spelling), expected, "{spelling}");
         }
+    }
+
+    /// `compile_remove_diff` holds the rest to MSBuild. It can't show what a
+    /// Turkish build does, where `i` and `I` are two letters.
+    #[test]
+    fn a_directory_is_matched_in_any_case_but_for_the_letter_i() {
+        let under = |identity: &str, directory: &str| {
+            is_under(identity, directory, Path::new("/root/Proj"))
+        };
+        assert_eq!(under("WWW/a.fs", "www"), Some(true));
+        assert_eq!(under("lib/a.fs", "lib"), Some(true));
+        assert_eq!(under("Lib/a.fs", "lib"), None);
+        assert_eq!(under("LIB/a.fs", "lib"), None);
+        assert_eq!(under("other/a.fs", "lib"), Some(false));
+        assert_eq!(under("lib", "lib"), Some(false));
+        assert_eq!(under("lib/", "lib"), Some(true));
     }
 
     #[test]
