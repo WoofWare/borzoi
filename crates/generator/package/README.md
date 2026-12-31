@@ -45,7 +45,8 @@ Finally, add each generated file to the project, just as you would any other sou
 ```
 
 `dotnet build` now creates or updates the generated files before it compiles the project. You
-can commit the generated files or ignore them, as you prefer.
+can commit the generated files or ignore them, as you prefer. If you don't want to commit them, you
+can put them in `obj`, for example with `directory = "obj/Generated"`.
 
 **Don't keep your own files in the generated directory.** Doggerel overwrites any file there
 that has the same name as a generated file, and reports an error if it finds any other file.

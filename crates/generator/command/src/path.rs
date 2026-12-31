@@ -1,7 +1,7 @@
 //! File paths and output names in a Doggerel manifest.
 //!
 //! Doggerel accepts relative paths for inputs and generators. For outputs,
-//! the manifest gives one directory name and a file name for each output.
+//! the manifest gives one directory and a file name for each output.
 //! These checks apply to the text in the manifest. They don't access the filesystem.
 
 use std::cmp::Ordering;
@@ -12,7 +12,7 @@ use std::path::Path;
 // Limit how much memory we use when copying paths from a manifest.
 const MAX_BYTES: usize = 1024;
 
-/// Maximum length of an output file or directory name in the manifest.
+/// Maximum length of an output file's name, and of each component of the output directory.
 const MAX_NAME_BYTES: usize = 255;
 
 /// A problem with a path or name in the manifest.
@@ -177,8 +177,7 @@ impl fmt::Display for Source {
     }
 }
 
-/// The name of the output directory or of a file in it. For example,
-/// `Generated/Types.fs` consists of two names, `Generated` and `Types.fs`.
+/// The name of a generated file in the output directory, such as `Types.fs`.
 ///
 /// Names start with an ASCII letter, a digit or `_`. Subsequent characters
 /// can also be `-` or `.`. A name can be at most 255 bytes long.
@@ -193,33 +192,11 @@ impl OutputName {
     /// Returns an error if the name breaks the [`OutputName`] rules or
     /// doesn't end in `.fs`. The extension is case-insensitive.
     pub fn file(text: &str) -> Result<OutputName, BadPath> {
-        let name = OutputName::directory(text)?;
+        check_name(text)?;
         if !has_fs_extension(text) {
             return Err(BadPath::Extension);
         }
-        Ok(name)
-    }
-
-    /// Validates the name of the directory that holds all generated files.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the name breaks the [`OutputName`] rules.
-    /// For example, `Generated` is valid and `src/Generated` is a path
-    /// with two components, so Doggerel rejects it.
-    pub fn directory(text: &str) -> Result<OutputName, BadPath> {
-        if text.len() > MAX_NAME_BYTES {
-            return Err(BadPath::Long(MAX_NAME_BYTES));
-        }
-        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-        if let Some(c) = text.chars().find(|c| !allowed(*c)) {
-            return Err(BadPath::Character(c));
-        }
-        match text.chars().next() {
-            None => Err(BadPath::EmptyPart),
-            Some(c @ ('-' | '.')) => Err(BadPath::Start(c)),
-            Some(_) => Ok(OutputName(text.to_owned())),
-        }
+        Ok(OutputName(text.to_owned()))
     }
 
     /// Returns the original name, preserving case.
@@ -228,14 +205,71 @@ impl OutputName {
     }
 }
 
-fn has_fs_extension(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".fs")
-}
-
 impl fmt::Display for OutputName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// The path of the directory that holds all generated files, relative to the directory
+/// containing the manifest. For example, `Generated` or `obj/Generated`.
+///
+/// Each component follows the same rules as an [`OutputName`]. So a component can't be `..`, and
+/// the directory is always somewhere below the manifest's own directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDirectory(String);
+
+impl OutputDirectory {
+    /// Validates the path of the output directory and preserves its spelling.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a component breaks the [`OutputName`] rules, or if the whole path
+    /// exceeds 1024 bytes. For example, `src/Generated` is valid, while `../Generated`,
+    /// `src//Generated` and `Generated/` are invalid.
+    pub fn new(text: &str) -> Result<OutputDirectory, BadPath> {
+        text.split('/').try_for_each(check_name)?;
+        if text.len() > MAX_BYTES {
+            return Err(BadPath::Long(MAX_BYTES));
+        }
+        Ok(OutputDirectory(text.to_owned()))
+    }
+
+    /// Returns the path exactly as supplied to [`Self::new`].
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Returns the name of each directory in the path, starting with the outermost.
+    pub fn components(&self) -> impl Iterator<Item = &str> {
+        self.0.split('/')
+    }
+}
+
+impl fmt::Display for OutputDirectory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Checks the rules for a name that are listed on [`OutputName`].
+fn check_name(text: &str) -> Result<(), BadPath> {
+    if text.len() > MAX_NAME_BYTES {
+        return Err(BadPath::Long(MAX_NAME_BYTES));
+    }
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    if let Some(c) = text.chars().find(|c| !allowed(*c)) {
+        return Err(BadPath::Character(c));
+    }
+    match text.chars().next() {
+        None => Err(BadPath::EmptyPart),
+        Some(c @ ('-' | '.')) => Err(BadPath::Start(c)),
+        Some(_) => Ok(()),
+    }
+}
+
+fn has_fs_extension(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".fs")
 }
 
 /// Formats a path on one line for diagnostics, even if the path contains

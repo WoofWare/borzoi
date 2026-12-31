@@ -117,9 +117,14 @@ crates keep its name, which no project sees.
 - **Each fact about the disk is learned once**, by `Present::look`, and all that touches the
   disk is in `disk.rs`. What is seen there is still true when it is used if nothing but
   another run is at work, since a run takes nothing away; so it needs no lock and no second
-  look. The order of its first two looks is what makes that so, and is said there.
+  look. For each directory that leads to the outputs, the order of two looks is what makes that so,
+  and is said there.
+- **Only the last part of `directory` is Doggerel's**, and it's the only one that Doggerel makes. If
+  another is missing, that is an error. Of any other directory on the way, such as `obj`, it uses its
+  list of names and what is at the name of the next one, and nothing else. So what other programs do
+  to their own files there makes no difference.
 - **A run that succeeds is one that a check then passes**, here and on a system that tells
-  `Gen` from `gen`, as far as the spelling of the directory and the outputs goes, and
+  `Gen` from `gen`, as far as the spelling of the outputs and of each part of `directory` goes, and
   permission bits. What of these would keep a check from seeing its answer is an error before
   anything is written, or is put right.
 - **It stops at the first step that finds something wrong**, so nothing is owed about what a
@@ -214,8 +219,8 @@ text for drawn files; and to F#'s checker, which takes what is generated beside 
 `manifest.rs` writes out drawn manifests and reads them back, and holds paths to the standard
 library's reading of every short text. `generate.rs` holds every output of drawn projects,
 whose generator is the fixture as a module, to a recursion that knows no order. `command.rs`
-runs the command on a disk that has each file and directory it looks at in every state of
-`hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
+runs the command on a disk that has each file and directory it looks at, and each directory on the
+way to the outputs, in every state of `hostile::fs`, and makes another run between any two times that one touches the disk. `step.rs`
 uses `dotnet` to build projects that import the MSBuild step directly, starting from a clean
 checkout. `package.rs` does the same for projects that reference the NuGet package, which it
 packs and restores first.

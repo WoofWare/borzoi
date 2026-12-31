@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use borzoi_generate::{
-    BadPath, Input, Malformed, Manifest, OutputName, PackageName, Source, SourcePath,
+    BadPath, Input, Malformed, Manifest, OutputDirectory, OutputName, PackageName, Source,
+    SourcePath,
 };
 use borzoi_generator::{Table, Value};
 use proptest::prelude::*;
@@ -83,7 +84,15 @@ fn the_documents_example_is_read() {
     );
 }
 
-const DIRECTORIES: &[&str] = &["Generated", "src", "a.b-c_d", "_"];
+const DIRECTORIES: &[&str] = &[
+    "Generated",
+    "src",
+    "a.b-c_d",
+    "_",
+    "obj/Generated",
+    "obj/a.b-c_d/_",
+    "src2/src2",
+];
 const FILES: &[&str] = &[
     "A.fs",
     "B.fs",
@@ -92,7 +101,8 @@ const FILES: &[&str] = &[
     "x.y.fs",
     "_1.fs",
 ];
-/// Files that are not generated, some with names near the directories'.
+/// Files that are not generated, some with names near the directories'. None of these is in one of
+/// `DIRECTORIES`, but some are in a directory that leads to one.
 const SOURCES: &[&str] = &[
     "RecordFile.fs",
     "../up/Shared.fs",
@@ -100,6 +110,10 @@ const SOURCES: &[&str] = &[
     "GeneratedNot/A.fs",
     "Generated.fs",
     "src2/A.fs",
+    "obj/A.fs",
+    "obj/Generated.fs",
+    "obj/GeneratedNot/A.fs",
+    "obj/a.b-c_d/A.fs",
     "é/名.fs",
     "..a/...",
 ];
@@ -255,7 +269,7 @@ fn short_texts() -> Vec<String> {
 /// library reads one: it is what its components are, written again.
 #[test]
 fn a_text_is_a_path_as_the_document_says() {
-    let mut taken = [0; 2];
+    let mut taken = [0; 3];
     for text in short_texts() {
         let components: Vec<_> = Path::new(&text).components().collect();
         let parts: Vec<_> = components
@@ -273,11 +287,15 @@ fn a_text_is_a_path_as_the_document_says() {
             && components[ups..].iter().all(names)
             && !text.contains(['\\', '\n']);
         assert_eq!(SourcePath::new(&text).is_ok(), is_source, "{text:?}");
-        let is_name = is_source
-            && parts.len() == 1
+        let is_directory = is_source
             && !text.contains('é')
             && parts.iter().all(|part| !part.starts_with(['.', '-']));
-        assert_eq!(OutputName::directory(&text).is_ok(), is_name, "{text:?}");
+        let is_name = is_directory && parts.len() == 1;
+        assert_eq!(
+            OutputDirectory::new(&text).is_ok(),
+            is_directory,
+            "{text:?}"
+        );
         // The same text as the name of a file, and as that of a directory it is in.
         for (file, is_file) in [
             (format!("{text}.fs"), is_name),
@@ -288,8 +306,12 @@ fn a_text_is_a_path_as_the_document_says() {
         }
         taken[0] += usize::from(is_source);
         taken[1] += usize::from(is_name);
+        taken[2] += usize::from(is_directory && !is_name);
     }
-    assert!(taken[0] > 1000 && taken[1] > 20, "{taken:?}");
+    assert!(
+        taken[0] > 1000 && taken[1] > 20 && taken[2] > 20,
+        "{taken:?}"
+    );
 }
 
 /// Checks `PackageName::new` on every short text, and on names around the maximum length.
@@ -449,7 +471,7 @@ fn unsupported_parameters_are_refused() {
     );
 }
 
-/// A path of 1024 bytes is taken, and a name of 255, and no longer one.
+/// A path of 1024 bytes is taken, and a name of 255, and no longer one. A directory is held to both.
 #[test]
 fn a_path_is_of_a_bounded_length() {
     for (bytes, is_one) in [(1023, true), (1024, true), (1025, false), (100_001, false)] {
@@ -457,10 +479,15 @@ fn a_path_is_of_a_bounded_length() {
         let text = format!("{}{}", "a/".repeat(500), "a".repeat(bytes - 1000));
         assert_eq!(text.len(), bytes);
         assert_eq!(SourcePath::new(&text).is_ok(), is_one, "{bytes}");
+        let bad = (!is_one).then_some(BadPath::Long(if bytes > 1255 { 255 } else { 1024 }));
+        assert_eq!(OutputDirectory::new(&text).err(), bad, "{bytes}");
     }
     for (bytes, is_one) in [(254, true), (255, true), (256, false), (100_001, false)] {
         let directory = "a".repeat(bytes);
-        assert_eq!(OutputName::directory(&directory).is_ok(), is_one, "{bytes}");
+        for directory in [&directory, &format!("a/{directory}/a")] {
+            let bad = (!is_one).then_some(BadPath::Long(255));
+            assert_eq!(OutputDirectory::new(directory).err(), bad, "{bytes}");
+        }
         let file = format!("{}.fs", "a".repeat(bytes - 3));
         assert_eq!(OutputName::file(&file).is_ok(), is_one, "{bytes}");
     }
@@ -516,7 +543,7 @@ fn what_is_no_manifest_is_refused() {
         (
             "version = 1\ndirectory = \"../Gen\"\n".to_owned(),
             "directory",
-            BadPath::Character('/'),
+            BadPath::Start('.'),
         ),
         (
             format!("{head}{}", output(".A.fs", "B.fs")),
@@ -524,9 +551,19 @@ fn what_is_no_manifest_is_refused() {
             BadPath::Start('.'),
         ),
         (
-            "version = 1\ndirectory = \"src/Gen\"\n".to_owned(),
+            "version = 1\ndirectory = \"src/.git\"\n".to_owned(),
             "directory",
-            BadPath::Character('/'),
+            BadPath::Start('.'),
+        ),
+        (
+            "version = 1\ndirectory = \"src/Gen/\"\n".to_owned(),
+            "directory",
+            BadPath::EmptyPart,
+        ),
+        (
+            "version = 1\ndirectory = \"/src/Gen\"\n".to_owned(),
+            "directory",
+            BadPath::EmptyPart,
         ),
         (
             format!("{head}{}", output("sub/A.fs", "B.fs")),
@@ -569,37 +606,42 @@ fn what_is_no_manifest_is_refused() {
         let text = format!("{head}{}{}", output(one, "B.fs"), output(other, "C.fs"));
         assert!(matches!(refused(&text, &says), Malformed::CaseAlone(..)));
     }
-    // What is written as in the directory is an output, or is refused.
-    for input in ["Gen/B.fs", "Gen/a.fs", "Gen/x.json"] {
-        let text = format!("{head}{}", output("A.fs", input));
-        let says = ["\"A.fs\"".to_owned(), format!("{input:?}")];
-        let error = refused(&text, &[&says[0], &says[1]]);
-        assert!(matches!(error, Malformed::NoOutput { .. }), "{error:?}");
-    }
-    // Where anything else leads is not said here.
-    for input in [
-        "gen/A.fs",
-        "GEN",
-        "Gen",
-        "Gen.fs",
-        "../P/Gen/A.fs",
-        "日本語/A.fs",
-    ] {
-        let manifest = Manifest::read(&format!("{head}{}", output("A.fs", input))).unwrap();
-        let source = Input::Source(SourcePath::new(input).unwrap());
-        assert_eq!(manifest.outputs()[0].inputs["a"], source);
-    }
-    // Nothing there is a generator, whether or not it is an output.
-    for generator in ["Gen/g.wasm", "Gen/A.fs"] {
-        let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = {generator:?}\n");
-        let error = refused(
-            &text,
-            &[&format!("the generator of \"A.fs\" is {generator:?}")],
-        );
-        assert!(
-            matches!(error, Malformed::GeneratorInside { .. }),
-            "{error:?}"
-        );
+    for directory in ["Gen", "obj/Gen"] {
+        let head = format!("version = 1\ndirectory = {directory:?}\n");
+        // What is written as in the directory is an output, or is refused.
+        for name in ["B.fs", "a.fs", "x.json", "Gen/A.fs"] {
+            let input = format!("{directory}/{name}");
+            let text = format!("{head}{}", output("A.fs", &input));
+            let says = ["\"A.fs\"".to_owned(), format!("{input:?}")];
+            let error = refused(&text, &[&says[0], &says[1]]);
+            assert!(matches!(error, Malformed::NoOutput { .. }), "{error:?}");
+        }
+        // Where anything else leads is not said here.
+        for input in [
+            &format!("{}/A.fs", directory.to_lowercase()),
+            &format!("{}/A.fs", directory.to_uppercase()),
+            directory,
+            &format!("{directory}.fs"),
+            &format!("{directory}2/A.fs"),
+            &format!("../P/{directory}/A.fs"),
+            &format!("other/{directory}/A.fs"),
+            "日本語/A.fs",
+        ] {
+            let manifest = Manifest::read(&format!("{head}{}", output("A.fs", input))).unwrap();
+            let source = Input::Source(SourcePath::new(input).unwrap());
+            assert_eq!(manifest.outputs()[0].inputs["a"], source);
+        }
+        // Nothing there is a generator, whether or not it is an output.
+        for name in ["g.wasm", "A.fs"] {
+            let generator = format!("{directory}/{name}");
+            let text = format!("{head}[[output]]\nfile = \"A.fs\"\ngenerator = {generator:?}\n");
+            let says = format!("the generator of \"A.fs\" is {generator:?}");
+            let error = refused(&text, &[&says]);
+            assert!(
+                matches!(error, Malformed::GeneratorInside { .. }),
+                "{error:?}"
+            );
+        }
     }
     let round = [
         ("A.fs", "Gen/B.fs"),

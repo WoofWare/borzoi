@@ -452,6 +452,24 @@ fn a_generator_can_come_from_another_package() {
     }
 }
 
+/// The outputs can be in `obj`, next to the file that says which packages the project uses. A clean
+/// checkout still builds, even though it has no `obj` directory until the build creates it.
+#[test]
+fn a_project_can_generate_into_obj() {
+    for frameworks in [ONE, THREE] {
+        let consumer = Consumer::new(frameworks);
+        use_packaged_generator(&consumer);
+        add_reference(&consumer, "Some.Plugin", "");
+        for file in ["P.fsproj", "P.fsproj.doggerel.toml"] {
+            replace(&consumer, file, "\"Generated", "\"obj/Generated");
+        }
+        succeeds("build", &consumer.project(), &[]);
+        assert!(consumer.path("obj/Generated/Record.fs").exists());
+        assert!(!consumer.is_generated());
+        assert_eq!(check(&consumer), borzoi_generate::Done::default());
+    }
+}
+
 /// If a restore fails, NuGet may still write a list of packages that includes the generator's.
 /// Doggerel doesn't use that list.
 #[test]
