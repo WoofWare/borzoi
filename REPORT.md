@@ -1,7 +1,7 @@
 # #1254 step 4: definition and hover over every symbol set
 
-Branch: `claude/definition-over-symbol-sets-1254`, one commit (2db02a94) on
-step 3 (`claude/find-the-symbol-sets-1254`, db4f4cd2), which is on step 1.
+Branch: `claude/definition-over-symbol-sets-1254`, one commit (f93dddd6) on
+step 3 (`claude/find-the-symbol-sets-1254`, 6ce5314f), which is on step 1.
 
 ## What it does
 
@@ -30,11 +30,18 @@ it. There are three versions:
 - "…`#if` directives read NET8_0, which the build may define or not, because
   …; go-to-definition and hover still answer where all 4 ways the build may
   define them agree"
-- "…; 12 files read NET8_0, TRACE, which only the build decides: too many
-  files for go-to-definition and hover to try every way it may define them"
+- "…; the project's files read NET8_0, TRACE, which only the build decides,
+  in too many places for go-to-definition and hover to try every way it may
+  define them: they stopped after 45 parses of its files"
 - "…; the project's files read 6 such names (A, B, C, D, E, F), more than the
   5 for which go-to-definition and hover try every way the build may define
   them"
+
+Where the sets answer, the sentence about what is lost no longer says that
+definition and hover won't see other files. It says that they answer only
+where every way the build may define the names agrees, and that
+find-references, completion, document and workspace symbols, semantic
+tokens and diagnostics fall back to single-file analysis.
 
 `the_message_says_what_the_symbol_sets_came_to` holds the wording.
 `symbol_sets_counts` holds that a request records the verdict, both where the
@@ -50,14 +57,18 @@ both of those tests fail.
   definition and hover the plain server gives must equal the answer of a
   server built with `Workspace::with_assumed_symbols(real)`. Over the run,
   31 projects were refused under their own symbols. The plain server gave
-  104 answers over the sets, every one equal to the reference, and declined
-  at 389 positions. Undo check: answering where the sets disagree fails it.
+  108 answers over the sets, every one equal to the reference, and declined
+  at 395 positions. Undo check: answering where the sets disagree fails it.
 - **Against FCS under the real symbols** (`corpus-diff`'s
   `symbol_sets_fcs`): 24 generated projects with nested `#if`. FCS is given
   the project's defines plus the real set. At each use FCS declares in the
-  project, every definition the server gives must be FCS's declaration.
-  There were 86 such uses, and the server answered 7 of them over sets. The
-  same undo check fails it.
+  project, every definition the server gives at the use's last character
+  must be FCS's declaration, its whole range included. Each file also
+  declares values that don't depend on a symbol, and uses the previous
+  file's, as most of a real project's names don't depend on one. F#
+  declared 254 uses in the project. The server answered 107 of them over
+  sets, and 100 of those answers are in another file. The same undo check
+  fails it.
 - **What it costs** (`symbol_sets_counts`, pinned): 6 files, the first of
   which reads k names, so 2ᵏ sets.
   - The first definition builds 1 env, does 2ᵏ folds, and parses
@@ -65,6 +76,39 @@ both of those tests fail.
   - Asking again computes nothing.
   - An edit to a file that reads no undecided name parses 1 file and does 2ᵏ
     folds, and builds no env.
+
+## Codex round 1
+
+There were six findings, none a wrong definition or type:
+
+1. **Hover said "No definition available" where definition worked.** Hover
+   now tells the three cases apart.
+   - The sets agree on the hover: it is the answer.
+   - Every set has a hover over the same range, they differ, and they agree
+     on the definition: the hover is headed "Depends on the build's `#if`
+     symbols". It says the name is the same declaration whichever of the
+     names (listed) the build defines, but what hover shows of it, such as
+     its type, depends on which. Go-to-definition still finds it.
+   - Otherwise there is no answer over sets.
+
+   The answers test holds that a definition is given wherever this hover is.
+   `a_hover_the_sets_disagree_on_says_it_depends_on_the_symbols` is the
+   case. Undo check: without this hover, both tests fail.
+2. **The warning contradicted itself.** Where the sets answer, it now says
+   what is still missing (above).
+3. **Old sets stayed in memory.** Step 3's search now drops every set it no
+   longer finds, with its folds, resolution, inference and parses. Step 4
+   reaches the sets only through that search, so one place does both.
+4. **The FCS test asked at the wrong place.** For `M0.same`, F#'s use spans
+   the whole path, and the test asked at `M0`. It now asks at the last
+   character, and asserts how many answers cross files (numbers above).
+5. **The answers test's `continue` skipped the definition** where the hover
+   was the file's own. Now only that hover is exempt.
+6. **The FCS test compared only the start of the range.** It now compares
+   the whole range.
+
+`TooDear` now carries the parses step 3 counted, rather than a file count.
+So the message names the names and the parses it stopped after.
 
 ## What 2, 4 and 32 sets cost
 
@@ -147,16 +191,13 @@ type with or without TRACE. So no answer over sets depends on it.
 
 ## Checks
 
-- Passed on 2db02a94:
-  - `cargo fmt --check`;
-  - `cargo clippy --workspace --all-targets --all-features -D warnings`;
-  - strict rustdoc for `borzoi`;
-  - `cargo test -p borzoi` (1271 unit, 827 integration);
-  - `cargo test -p borzoi-corpus-diff` (with `symbol_sets_fcs`);
-  - `cargo test -p borzoi-oracle-harness` (its `hostile::` table check among them);
-  - `tools/ci/corpus-sweeps.sh lsp`, where no manifest moved.
-- An earlier run of the whole of `cargo test -p borzoi` found unit tests in
-  `file_folds.rs` that still called `LocatedFile::locate` the old way. Clippy
-  caught it too. It's fixed in 2db02a94.
+- On f93dddd6, after round 1: `symbol_sets_answers`, `symbol_sets_counts`,
+  `symbol_sets_fcs` and the unit tests of `project_deferral`, `symbol_sets`
+  and `file_folds` pass, and the undo checks above fail as they should. The
+  full gate is running again: formatting, Clippy, rustdoc,
+  `cargo test -p borzoi` and `-p borzoi-corpus-diff`, and the `lsp` sweeps.
+  I'll say here when it finishes.
+- Before round 1 (2db02a94), every one of those passed, and so did
+  `borzoi-oracle-harness`'s tests and the sweeps, where no manifest moved.
 - The two new generators have rows in `boundaries.tsv`.
 - Left to CI: `tools/ci/project-corpus-gate.sh`.
