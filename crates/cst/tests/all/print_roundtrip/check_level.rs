@@ -841,6 +841,50 @@ let f () =
         ),
         verdict: "differ documentation",
     },
+    // The comments stay where they are in these two, and the declarations under
+    // them are exchanged. Every other record is one that both texts have.
+    Pair {
+        name: "two slots exchanged under their documentation comments, by their parentheses",
+        original: "\
+type I =
+    /// one
+    abstract M: int * int -> int
+    /// two
+    abstract M: (int * int) -> int
+",
+        printing: Printing::Text(
+            "\
+type I =
+    /// one
+    abstract M: (int * int) -> int
+    /// two
+    abstract M: int * int -> int
+",
+        ),
+        verdict: "differ documentation",
+    },
+    Pair {
+        name: "two values of one name exchanged under their documentation comments",
+        original: "\
+let f () =
+    /// one
+    let x = 1
+    /// two
+    let x = 'a'
+    ()
+",
+        printing: Printing::Text(
+            "\
+let f () =
+    /// one
+    let x = 'a'
+    /// two
+    let x = 1
+    ()
+",
+        ),
+        verdict: "differ documentation",
+    },
     // F# ignores a comment on a type extension.
     Pair {
         name: "a type extension's documentation comment dropped",
@@ -2105,33 +2149,29 @@ fn a_comment_on_each_kind_of_declaration_is_compared() {
         let (comment, template) = COMMENTED[i];
         // Every variant has the same lines, so that only the comments differ.
         let text = |one: &str, two: &str| template.replace("<1>", one).replace("<2>", two);
-        let shown = |text: &str| {
-            let checked = check(text, SourceKind::File);
-            assert!(matches!(checked, Check::Clean(_)), "{checked:?}\n{text}");
-            checked
-        };
-        let on_first = text("/// one", "");
-        let Check::Clean(original) = shown(&on_first) else {
-            unreachable!()
+        let clean = |text: &str| match check(text, SourceKind::File) {
+            Check::Clean(clean) => clean,
+            Check::Rejected(codes) => panic!("F# reports {codes:?} in:\n{text}"),
         };
         let (dropped, moved) = match comment {
             Comment::Shown => ("differ documentation", "differ documentation"),
             Comment::Ignored => ("same", "same"),
             Comment::Misplaced => ("differ warnings(-FS3520)", "same"),
         };
-        let mut others = vec![("dropped", text("", ""), dropped)];
+        let without = text("", "");
+        let on_first = text("/// one", "");
+        let on_second = text("", "/// one");
+        let mut comparisons = vec![(&on_first, &without, dropped)];
         if template.contains("<2>") {
-            others.push(("moved", text("", "/// one"), moved));
+            comparisons.push((&on_second, &without, dropped));
+            comparisons.push((&on_first, &on_second, moved));
         }
-        others
-            .iter()
-            .map(|(how, other, wanted)| {
-                let verdict = compare(&original, &shown(other)).to_string();
-                (how, verdict, *wanted)
-            })
-            .filter(|(_, verdict, wanted)| verdict != wanted)
-            .map(|(how, verdict, wanted)| {
-                format!("{how}: `{verdict}`, not `{wanted}`:\n{on_first}")
+        comparisons
+            .into_iter()
+            .filter_map(|(original, other, wanted)| {
+                let verdict = compare(&clean(original), &Check::Clean(clean(other))).to_string();
+                (verdict != wanted)
+                    .then(|| format!("`{verdict}`, not `{wanted}`:\n{original}\n{other}"))
             })
             .collect::<String>()
     });

@@ -9725,9 +9725,13 @@ let rec private declaredSymbols (d: FSharpImplementationFileDeclaration) : FShar
 /// `symbols` may have a symbol more than once.
 ///
 /// A name doesn't say which symbol has a comment, as two overloads or two
-/// locals may share one. So a record has the symbol's place in the text among
-/// the symbols of its kind and name, from 0. Laying the text out differently
-/// doesn't change that.
+/// locals may share one. So a record says two more things of the symbol:
+///
+///   * Which declaration it is: its place in the text among the symbols of its
+///     kind and name, from 0. Laying the text out differently doesn't change
+///     that.
+///   * What F# made of the declaration: its documentation signature, if it has
+///     one, and the type of a value or a field.
 let private currencyDocumentation (symbols: FSharpSymbol seq) : objnull[] =
     let described (s: FSharpSymbol) : string * string =
         match s with
@@ -9737,6 +9741,13 @@ let private currencyDocumentation (symbols: FSharpSymbol seq) : objnull[] =
         | :? FSharpMemberOrFunctionOrValue as v -> "value", logicalNameOf v
         | :? FSharpActivePatternCase as a -> "activepatterncase", a.Name
         | _ -> "other", s.DisplayName
+    let made (s: FSharpSymbol) : string * string =
+        match s with
+        | :? FSharpEntity as e -> e.XmlDocSig, ""
+        | :? FSharpUnionCase as c -> c.XmlDocSig, ""
+        | :? FSharpField as f -> f.XmlDocSig, renderTypeCanonical f.FieldType
+        | :? FSharpMemberOrFunctionOrValue as v -> signatureOf v, renderTypeCanonical v.FullType
+        | _ -> "", ""
     let lines (s: FSharpSymbol) : string[] =
         match sourceSymbolXmlDoc s with
         | Some(FSharpXmlDoc.FromXmlText doc) -> doc.UnprocessedLines
@@ -9744,20 +9755,24 @@ let private currencyDocumentation (symbols: FSharpSymbol seq) : objnull[] =
     let place (s: FSharpSymbol) : (int * int) option =
         s.DeclarationLocation |> Option.map (fun r -> r.StartLine, r.StartColumn)
     symbols
-    |> Seq.map (fun s -> described s, place s, lines s)
+    |> Seq.map (fun s ->
+        let lines = lines s
+        described s, place s, (if lines.Length > 0 then Some(made s, lines) else None))
     |> Seq.distinct
     |> Seq.groupBy (fun (name, _, _) -> name)
     |> Seq.collect (fun ((kind, name), found) ->
         let places = found |> Seq.choose (fun (_, place, _) -> place) |> Seq.distinct |> Seq.sort |> Seq.toList
         found
-        |> Seq.filter (fun (_, _, lines) -> lines.Length > 0)
-        |> Seq.map (fun (_, place, lines) ->
+        |> Seq.choose (fun (_, place, comment) -> comment |> Option.map (fun comment -> place, comment))
+        |> Seq.map (fun (place, ((signature, typ), lines)) ->
             match place with
             | Some place ->
                 box
                     {| Kind = kind
                        Name = name
                        Which = List.findIndex ((=) place) places
+                       Signature = signature
+                       Type = typ
                        Lines = lines |}
             | None -> failwithf "check-currencies: the %s `%s` has a doc comment and no place" kind name))
     |> Seq.toArray
@@ -9857,8 +9872,9 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     called (its name, documentation signature and declaring type) and the
 ///     number of arguments it is given.
 ///   * `Documentation`: each symbol of the text that has a doc comment, by its
-///     kind, its name and which of the symbols of that kind and name it is,
-///     with the lines of the comment (`currencyDocumentation`).
+///     kind, its name, which of the symbols of that kind and name it is, its
+///     documentation signature and its type, with the lines of the comment
+///     (`currencyDocumentation`).
 ///
 /// Of type parameters the records hold only this, and two texts that differ
 /// in anything else of them answer alike (#1594):
@@ -9881,7 +9897,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// removed (`generatedNamePosition`), where that name stands as the symbol's
 /// own: a value's name in `Uses`, `Binders` and `Calls`, the end of its full
 /// name in `Uses`, its place in its documentation signature (`signatureOf`)
-/// in `Calls` and `Definitions`, and a field's name in `Definitions`. Every
+/// in `Calls`, `Definitions` and `Documentation`, and a field's name in
+/// `Definitions`. The same is done to both names in `Documentation`. Every
 /// other name is reported as it stands, the name of what encloses such a
 /// value included.
 ///
