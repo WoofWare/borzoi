@@ -1,6 +1,6 @@
 # #2171: functions that share a compiled name
 
-Branch `claude/shared-compiled-names-2171`, one commit on `066dfe0`: `429c8f2e92274bc3e20d61df5eb18a7af9c6cadb`.
+Branch `claude/shared-compiled-names-2171`, one commit on `ba7d25d`: `4fd6592e0657db7e02be46d07d3328214ce77c9c`.
 
 ## What it claims
 
@@ -22,6 +22,11 @@ of the right shape. Otherwise the group is as on `main`.
 The recorded names come from the table of physical methods, which has hidden methods and
 ones that the reader leaves out. `main`'s projection of members isn't touched.
 
+**One change since you wrote it: only the public functions of a group get their names.** The
+others stay without one, as on `main`. A reference assembly can lack the method of a private
+function, and then a hidden method with a hand-written attribute can be the only one that
+records its name. F# always writes the method of a public one.
+
 **Can a hand-written attribute still swap two functions?** No, if fsc compiled the
 library. It writes its own attribute on each method that `[<CompiledName>]` renames, as
 the last one (`GenMethodForBinding`). So in a group where every function is renamed,
@@ -39,6 +44,30 @@ another function's own (FS0037), so only an extension member can be unrenamed th
    dotted use does. Letting extension members through, which swaps the methods in the
    first program, fails them.
 5. **`boundaries.tsv`** has the row.
+
+## What the subagent found
+
+A fresh subagent built about 30 libraries against the rule, and compared about 1,000 uses with
+the rule on and off.
+
+- **One wrong answer, fixed:** the private function above. It needs `--realsig+`, a reference
+  assembly, `InternalsVisibleTo`, and a hidden extension member with a hand-written attribute.
+  No use went to the wrong place, since nobody outside can name that function.
+- **No use that `main` answers rightly changed.** Two hidden methods lose a number of
+  arguments that `main` had given them by mistake.
+- **Two gaps in the tests, closed:** the constraints, `CompilerMessage` and
+  `RequiresExplicitTypeArguments` of these functions, and their documentation beside a hidden
+  one.
+- Three of the rule's conditions (the shapes agree, no function of an unknown shape, no two of
+  one name) can be weakened together without a test failing. It found no library that needs
+  them. I kept them, since they only ever decline.
+
+It also found two older wrong answers. Both need a hand-written `[<CompilationSourceName>]`
+on an extension member, so I'd not file them unless you want them on record:
+
+- Alone in its group, the private function above gets the hidden method on `main` too.
+- A forged name on an extension member with another number of arguments switches the group
+  off, and a bare name goes to an older function, as on `main`.
 
 ## What it doesn't claim
 
@@ -59,34 +88,40 @@ another function's own (FS0037), so only an extension member can be unrenamed th
   public name's type with F#'s, the documentation and the position, and 92 uses.
 - 99 F# libraries: 23 shared compiled names, 55 F# names with F#'s type, none wrong, none
   left untold, and 2 that can't be compared, since their types have a unit of measure.
-- A unit test goes through every group of two functions of three kinds, with every name
-  that a method could record, a hidden method or none, and the methods in different orders.
-  Each function that gets a name has its own method, and any other group is as it is without
-  the recorded names.
+- A unit test goes through every group of two functions of five kinds (renamed, an extension
+  member, not renamed, private, and private with its method missing), with every name that a
+  method could record, a hidden method or none, and the methods in different orders. Each
+  public function that gets a name has its own method, no other method gets one, and any
+  other group is as it is without the recorded names.
 
 Undoing each part fails a test: the rule itself, the exclusion of extension members and
-unrenamed functions, the last attribute, and a name recorded twice. Looking at groups that
-`main` answers fails one too.
+unrenamed functions, the last attribute, a name recorded twice, the private functions, keeping
+the others off a known method, the documentation, and each function's own rules. Looking at
+groups that `main` answers fails one too.
 
 No manifest moves. The line of `DocIdsFs.txt` that moved in the first version is back.
 
+The test's tools have your fixes from round 4 of #2197: struct and long tuples,
+`System.Tuple<int>`, a literal `null`, and paths that keep the number of type parameters. Part 1
+of #108 has the last two as well.
+
 ## Checks
 
-- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
-  features) and strict rustdoc: clean.
+All on this commit, but where it says otherwise:
+
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
+  strict rustdoc: clean.
 - `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- `borzoi-sema`: all pass (374 library, 1,933 others, 4 doctests).
-- The whole-project gate's first step (`resolution`): passes, and its manifest doesn't move.
-- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
-
-## Not checked
-
-- No subagent has reviewed this version. One reviewed the first.
-- `cst`, `msbuild`, `nuget` and `print` tests: nothing they use changed.
+- The new tests and the sweep over packages: pass. The dump of 191 DLLs is from just before the
+  last rebase, with the same rule.
+- `borzoi-sema`: the whole suite passed on the version before the subagent's finding. I'll run it
+  on this one, with the project gate's first step, once part 1's has finished, and update this
+  report.
+- **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
+  `sema` and `lsp` sweeps, and the gate's other steps.
 
 ## For whoever merges
 
-It conflicts with #2197 in one place of `fsharp_pickle_merge.rs`, and part 1 of #108 has a
-test that expects these functions to have no F# names. I'll rebase it on both when they
-land.
+Part 1 of #108 has a test that expects these functions to have no F# names, five rows of
+`the_reader_counts_what_each_pattern_takes`. Whichever lands second must update them, and I'll do
+it. The restarted #2197 touches the same file, `fsharp_pickle_merge.rs`.
