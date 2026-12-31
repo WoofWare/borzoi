@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced assembly of the module-head corpus
+       (tests/all/opened_module_head_grid.rs): a module `H` for each cell, in a
+       namespace the probe opens, in an `[<AutoOpen>]` module of it, in the
+       probe's enclosing namespace, or in a namespace-shaped
+       `[<assembly: AutoOpen>]`, and the classes the probe's abbreviations
+       name.
+
+       `Generated.fs` is NOT checked in: it is emitted by
+       crates/sema/tests/all/common/module_head_corpus.rs before this project
+       is built. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaModuleHeadFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+</Project>

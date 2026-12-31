@@ -260,7 +260,10 @@ fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
     }
     let index = ExistenceIndex {
         il: Vec::new(),
-        pickle: PickleLayer::Read(rows.entities.clone()),
+        pickle: PickleLayer::Read {
+            rows: rows.entities.clone(),
+            strings: Default::default(),
+        },
         extensions: rows.extensions.clone(),
     };
     let failures = crate::assembly_entities_diff::pickle_extension_failures(
@@ -336,7 +339,7 @@ fn d1(
     let assembly = Ecma335Assembly::parse(&bytes).expect("parse the DLL");
     let index = assembly.existence_index().expect("existence index");
     match (&index.pickle, decoded) {
-        (PickleLayer::Read(rows), Ok((entities, extensions))) => {
+        (PickleLayer::Read { rows, .. }, Ok((entities, extensions))) => {
             let dll_rows = sorted(Rows {
                 entities: rows.clone(),
                 extensions: index
