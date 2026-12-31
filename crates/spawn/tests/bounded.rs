@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use borzoi_spawn::{BoundedCommand, ChildFailure};
 
+mod jobs;
+use jobs::Job;
+
 fn sh(script: &str) -> Command {
     let mut c = Command::new("sh");
     c.arg("-c").arg(script);
@@ -128,22 +131,25 @@ fn run_ok_names_the_command_if_launch_fails() {
 }
 
 /// A shell can exit while its background job keeps stdout or stderr open.
-/// The timeout still applies when the parent waits for EOF on that pipe.
+/// The deadline still applies while we wait for EOF on that pipe, and then
+/// we kill the job, which is in the shell's process group.
 #[test]
-fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
+fn a_descendant_holding_an_output_pipe_is_killed_at_the_deadline() {
     for script in [
-        // The parent exits immediately; the backgrounded child inherits the
-        // one pipe and sits on it for far longer than the budget below.
-        "sleep 120 2>/dev/null & exit 0",
-        "sleep 120 >/dev/null & exit 0",
+        // The parent exits immediately; the backgrounded job inherits one
+        // pipe and would sit on it for far longer than the test waits.
+        format!("{} 2>/dev/null & exit 0", Job::LOOP),
+        format!("{} >/dev/null & exit 0", Job::LOOP),
     ] {
+        let job = Job::new();
+        let mut cmd = sh(&script);
+        job.env(&mut cmd);
         let started = Instant::now();
-        let err = BoundedCommand::new(sh(script))
+        let err = BoundedCommand::new(cmd)
             .timeout(Duration::from_millis(500))
             .run()
             .expect_err("a pipe is still held open, so the output can't be collected");
         let waited = started.elapsed();
-
         assert!(
             matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(500)),
             "{script}: expected a timeout, got {err:?}"
@@ -154,9 +160,87 @@ fn run_times_out_if_a_descendant_keeps_an_output_pipe_open() {
         );
         assert!(
             waited < Duration::from_secs(60),
-            "{script}: waited {waited:?} — timed out too late while collecting output"
+            "{script}: waited {waited:?}, timed out too late while collecting output"
         );
+        assert_eq!(job.ending(), jobs::Ending::Killed, "{script}");
     }
+}
+
+/// A descendant that leaves the child's process group (here, a session of
+/// its own) is beyond our reach. If it holds a pipe, the deadline still
+/// ends the run.
+#[test]
+fn a_descendant_outside_the_group_still_meets_the_deadline() {
+    const NAME: &str = "a_descendant_outside_the_group_still_meets_the_deadline";
+    if is_the_copy_for(NAME) {
+        // The escaping descendant: a session of its own, then the job's
+        // beat, with the shell's stdout still open.
+        // SAFETY: `setsid` takes no arguments and only changes this
+        // process's session.
+        assert_ne!(unsafe { libc::setsid() }, -1, "setsid");
+        let dir = std::env::var_os(jobs::DIR).expect("the job's directory");
+        Job::beat_here(std::path::Path::new(&dir));
+        return;
+    }
+    let job = Job::new();
+    let mut cmd = sh("\"$BIN\" \"$NAME\" --exact --nocapture --test-threads=1 & exit 0");
+    cmd.env(
+        "BIN",
+        std::env::current_exe().expect("this test binary's path"),
+    )
+    .env("NAME", NAME)
+    .env(CASE, NAME);
+    job.env(&mut cmd);
+    let started = Instant::now();
+    let err = BoundedCommand::new(cmd)
+        .timeout(Duration::from_millis(2000))
+        .run()
+        .expect_err("a pipe is still held open, so the output can't be collected");
+    let waited = started.elapsed();
+    assert!(
+        matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(2000)),
+        "expected a timeout, got {err:?}"
+    );
+    assert!(
+        waited >= Duration::from_millis(2000),
+        "gave up after {waited:?}"
+    );
+    assert!(waited < Duration::from_secs(60), "waited {waited:?}");
+    // Dropping the job ends the escaped descendant: it is not ours to kill.
+}
+
+/// A wrapper that starts the real work and waits for it, rather than
+/// `exec`ing it (#1392). At the deadline we kill the wrapper and its job.
+#[test]
+fn a_timeout_kills_what_the_child_started() {
+    let job = Job::new();
+    let mut cmd = sh(&format!("{} & wait", Job::LOOP));
+    job.env(&mut cmd);
+    let err = BoundedCommand::new(cmd)
+        .timeout(Duration::from_millis(1500))
+        .run()
+        .expect_err("the wrapper waits for its job");
+    assert!(matches!(err, ChildFailure::Wedged { .. }), "{err:?}");
+    assert_eq!(job.ending(), jobs::Ending::Killed, "the wrapper's job");
+}
+
+/// A child that finishes, leaving a job running with its pipes redirected
+/// (as `dotnet build` leaves an MSBuild node, which another build may be
+/// using): we kill nothing.
+#[test]
+fn a_finished_child_s_job_keeps_running() {
+    let job = Job::new();
+    let mut cmd = sh(&format!(
+        "{} >/dev/null 2>&1 </dev/null & echo done",
+        Job::LOOP
+    ));
+    job.env(&mut cmd);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(120))
+        .run()
+        .expect("the shell's output");
+    assert_eq!(out.stdout, b"done\n");
+    assert!(job.running(), "the finished child's job was killed");
 }
 
 #[test]

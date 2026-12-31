@@ -199,3 +199,23 @@ fn dropping_the_handle_kills_the_child_even_if_it_ignores_sigterm() {
     assert!(waited < PROMPT, "the drop took {waited:?}");
     assert!(!alive(id), "the dropped child is still running");
 }
+
+/// A child that starts a job which holds its stdout (#1504): dropping the
+/// handle kills the job too, so the pipe closes and the reader's thread
+/// ends.
+#[test]
+fn dropping_the_handle_kills_what_the_child_started() {
+    let job = crate::test_jobs::Job::new();
+    let mut cmd = sh(&format!("{} & exec cat", crate::test_jobs::Job::LOOP));
+    job.env(&mut cmd);
+    let child = ResidentChild::spawn(cmd).expect("sh starts");
+    let (child, echoed) = child.ask(b"ready", DEADLINE).expect("cat echoes");
+    assert_eq!(echoed, b"ready");
+    job.wait_until_started();
+    drop(child);
+    assert_eq!(
+        job.ending(),
+        crate::test_jobs::Ending::Killed,
+        "the job after the child"
+    );
+}
