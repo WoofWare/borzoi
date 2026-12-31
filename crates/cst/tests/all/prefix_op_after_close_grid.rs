@@ -17,7 +17,10 @@
 //! replaces or follows with a layout token ([`AFTER_KEYWORDS`]); and each such
 //! operator after a token that F#'s lexer repairs, reporting an error
 //! ([`REPAIRED_LEFTS`]), and before a string or comment left unfinished at the
-//! end of the file ([`UNFINISHED_RIGHTS`]). We must accept a cell exactly when FCS does, with
+//! end of the file ([`UNFINISHED_RIGHTS`]); and, for the comparison a second
+//! `>` can be, each token the search for a closing `>` passes over inside
+//! type arguments, with an expression after the `>` ([`INSIDE_TYPE_ARGS`]).
+//! We must accept a cell exactly when FCS does, with
 //! FCS's tree, and in every cell, accepted or not, read as a prefix exactly
 //! the operators FCS's lex filter does. A cell that differs is pinned in
 //! `tests/manifests/prefix_op_after_close_grid.txt`, and none may be a file
@@ -58,17 +61,19 @@ const LEFTS: &[&str] = &["f<int>", "1.0<m>", "$\"{p}\"", "$\"a\"", "(p)", "p"];
 const OPERATORS: &[&str] = &[
     "-", "+", "+.", "-.", "%", "%%", "&", "&&", ".", "..", "?", "??", ":=", "::", "*", "**", "/",
     "->", "<-", "=", "<", ">", "<>", "!=", "$", "|>", "||", "&&&", "!", "~~", "@", "^", ":", ":>",
-    ":?", ":?>", ".!", "+=",
+    ":?", ":?>", ".!", "+=", "?%", "?<", "?+", "?-", "$*", "$+", ".+", ":+",
 ];
 
 /// Operators that, joined to the `>` that closes a type application or a
-/// measure (`f<int>:>x`), FCS reads and we don't yet. FCS's `TyparsCloseOp`
-/// takes any `>`-led token as the close, splitting off `:` (`>:`) and
-/// dropping a tail it has no token for (`>:>`, `>:?`, `>:?>`, `>.!`), and
-/// its grammar compares with a second closing `>` (`>>`); our port of
-/// `TyparsCloseOp` refuses those tails, and our parser refuses that `>`.
+/// measure (`f<int>:>x`), FCS reads and we don't. FCS's `TyparsCloseOp`
+/// takes any `>`-led token as the close and drops a tail it has no token for
+/// (`>:>`, `>:?`, `>:?>`, `>.!`, `>.+`, `>:+`), so that `f<int>:>x` is
+/// `f<int> x`; we have no way to drop text from the tree, so our port refuses
+/// those tails. And it gives a tail its token by its first character, so a
+/// `?`-led one is a prefix operator (`f<int>?+x` applies `f<int>` to `?+x`),
+/// where we read the text as on its own, an infix. No real code has either.
 /// The cells stay in the manifest, and the test fails once one agrees.
-const JOINED_TO_THE_CLOSE: &[&str] = &[">", ":", ":>", ":?", ":?>", ".!"];
+const JOINED_TO_THE_CLOSE: &[&str] = &[":>", ":?", ":?>", ".!", ".+", ":+", "?%", "?<", "?+", "?-"];
 
 /// Whether `key`'s operator is one of [`JOINED_TO_THE_CLOSE`], joined to the
 /// `>` of a type application or a measure.
@@ -202,6 +207,16 @@ const UNFINISHED_RIGHTS: &[(&str, &str)] = &[
     ("block-comment", "(* abc"),
 ];
 
+/// Tokens that the lex filter's search for a type application's closing `>`
+/// passes over, between `f<int ` and ` x>y` (`f<int - x>y`). Where one can't
+/// stand in a type, the type arguments stop before the `>`, and FCS reports
+/// FS0010 there; the `>` must not then become a comparison with `y`.
+const INSIDE_TYPE_ARGS: &[&str] = &[
+    "-", "*", "/", "^", "^-", "=", ";", "..", "&", "|", ":", ":>", "->", "#", "'", "_", ".", ",",
+    "null", "true", "false", "default", "struct", "delegate", "and", "when", "new", "global",
+    "const", "1", "\"s\"", "'c'", "{|", "|}",
+];
+
 /// The space before and after the operator.
 const SPACINGS: &[(&str, &str, &str)] = &[
     ("tight", "", ""),
@@ -248,6 +263,14 @@ fn cells() -> Vec<Cell> {
                 }
             }
         }
+    }
+    for &token in INSIDE_TYPE_ARGS {
+        cells.push(Cell {
+            key: format!("inside {token}"),
+            source: format!("let a = f<int {token} x>y\n"),
+            joined_to_the_close: false,
+            split_by_our_lexer: false,
+        });
     }
     for &left in REPAIRED_LEFTS {
         for &op in PREFIX_CAPABLE {
