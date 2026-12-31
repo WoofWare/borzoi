@@ -1,37 +1,33 @@
-# pawprint-268: the 268 differences in `WoofWare.PawPrint.Test` are the harness's, not ours
+# pawprint-268: the harness fix
 
-There's no branch: this is reading only.
+**Commit:** `5c62aae95` on `claude/files-by-full-path`, one commit on `origin/main`.
 
-## What they are
+## What it claims
 
-Every listed difference has the same shape:
+`parse_fcs_uses_project`, the reader of FCS's records behind the hand-run `resolve_real_project_diff`, matches FCS's declaration files to the project's by **full path**, each side canonicalised, as `borzoi-corpus-diff` does.
+- A declaration in a referenced library's file of the same name is outside the project.
+- A project file reached through a link is the same file.
+- The test's refusal of projects with two Compile files of one name is gone, because it existed only for the old matching.
 
-```
-"TestAssemblyReadCache.fs":365..379 "DumpedAssembly" -> FCS in-proj decl Some("Assembly.fs"):701..701, we gave Entity(EntityHandle(25938))
-```
+## How I know
 
-The names are `DumpedAssembly`, `Assembly`, `Assembly.readFile`, `TypeResolutionResult` and its cases. All of them are declared in the referenced library `WoofWare.PawPrint.Domain`, in its `Assembly.fs` (`type DumpedAssembly` at line 67, `type TypeResolutionResult` at 357, `module Assembly` at 368). We bind them to that library's entities, as we should.
+- **A new unit test** gives a use three declarations: one in the project's `App/Assembly.fs`, the same file through a symlinked folder, and one in `Lib/Assembly.fs`. It expects the first two in the file at the right bytes, and the third outside the project. With the old matching by name it fails.
+- **`WoofWare.PawPrint.Test`**, run with this fix on `main`, which gives FCS no assembly name:
+  - divergences **268 → 0**;
+  - assembly matches 30,600 → 30,771 (+171: the misfiled records now match);
+  - 124 oracle errors, as before on `main`: without the name, FCS rejects the files that use the library's internals. The `2502-oracle` branch supplies the name.
+- **`WoofWare.Expect.Test`**: 0 divergences, as before.
 
-## Why the harness calls them differences
+So the 268 were the harness's, and none was a wrong answer of ours.
 
-`resolve_real_project_diff` reads FCS's records with `parse_fcs_uses_project` (`crates/lsp/tests/all/common/mod.rs`, about line 806). It matches each declaration's file to the project's sources **by file name only** (`by_name`, `lookup`), and its comment says callers must give files distinct names. The test only checks that the *project's own* files have distinct names, not that no referenced library has a file of the same name.
+## Checks
 
-`WoofWare.PawPrint.Test` has its own `Assembly.fs`, its first Compile item. So FCS's declaration in `…/WoofWare.PawPrint.Domain/Assembly.fs` is looked up as the test project's `Assembly.fs`:
-- It is graded as an in-project declaration.
-- Its position is converted against the wrong text. The test project's `Assembly.fs` is 23 lines and **701 bytes long**, so a declaration at Domain's line 67 or 357 clamps to its end: `701..701`.
+All pass:
+- `cargo fmt --check`;
+- workspace clippy `-D warnings`;
+- `cargo test -p borzoi`: 1,266 and 830;
+- the undo check.
 
-The difference is between a misfiled FCS record and our correct one. It isn't a wrong answer of ours.
+Only test code changed, so I didn't run rustdoc.
 
-**How sure am I:**
-- That the harness misfiles these: certain. The file sizes and the matching code show it.
-- That our target is right: very likely, but not checked record by record. The log shows 40 of the 268, all with this shape. I haven't checked that the other 228 have it too, nor whether the 2 more with the assembly name (270) are of the same kind or friend internals.
-
-## Is the CI gate affected?
-
-No, as far as I can tell. The whole-project gate (`borzoi-corpus-diff`) reads FCS's records with its own `parse_project_uses`, which keys by full path: its doc says "the full paths identify which file each use belongs to". Only the hand-run `resolve_real_project_diff` matches by file name.
-
-## A fix, if you want one (not done)
-
-In `parse_fcs_uses_project`, match a declaration's file by full path, or fall back to a name match only when the full path isn't one of the sources' and no referenced file could share the name. The smallest sound change is to resolve the declaration file by full path, as `borzoi-corpus-diff` does, with the same symlink normalisation it uses.
-
-Then `WoofWare.PawPrint.Test` would show only what's real. That's useful for `2502`'s measurement, because PawPrint's test project is a friend of its library.
+**Left to CI:** the rest.
