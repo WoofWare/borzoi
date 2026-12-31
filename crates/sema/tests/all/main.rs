@@ -40,6 +40,7 @@ mod contributor_name_oracle;
 mod decline_cause;
 mod dotted_head_order_grid;
 mod entity_placement;
+mod existence_names_grid;
 mod explicit_impl_unreachable;
 mod exported_names;
 mod extension_shadow_diff;

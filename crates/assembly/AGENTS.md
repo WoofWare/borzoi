@@ -29,10 +29,13 @@ The projection is name resolution's view, and it filters (undecodable
 members, compiler output, pickle-only declarations another assembly cannot
 name), so a question of *existence* — may anything of any accessibility sit
 at this path — reads `existence::ExistenceIndex` instead: every `TypeDef`
-row and every entity of the host F# pickle, at every accessibility, with no
-projection in between. `borzoi-sema`'s `assembly_entities_diff` holds it row
-for row to FCS's view of the assembly and to a `System.Reflection.Metadata`
-walk (fcs-dump's `assembly-entities` batch kind).
+row, and every entity of the host F# pickle with the names of its values,
+members, fields and union cases, at every accessibility, with no projection
+in between. `borzoi-sema`'s
+`assembly_entities_diff` holds it row for row to FCS's view of the assembly
+and to a `System.Reflection.Metadata` walk (fcs-dump's `assembly-entities`
+batch kind). A row may have more names than F# finds in the entity, but it
+never lacks one.
 A *whole-assembly* skip is a different grade of failure, gated by
 `projection_skip_sweep` (`#[ignore]`d, `BORZOI_DLL_SWEEP_ROOT`): with an
 assembly's types missing, no reading into any *other* assembly is provably
