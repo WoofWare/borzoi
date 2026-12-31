@@ -4694,7 +4694,7 @@ tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=6 drop
 tests/fsharp/core/array-no-dot/test.fsx	kept=29 dropped=95
 tests/fsharp/core/array/test.fsx	kept=255 dropped=41
 tests/fsharp/core/asyncStackTraces/test.fsx	kept=22 dropped=3
-tests/fsharp/core/attributes/test.fsx	kept=199 dropped=78
+tests/fsharp/core/attributes/test.fsx	kept=207 dropped=79
 tests/fsharp/core/attributes/testlib.fs	kept=17 dropped=10
 tests/fsharp/core/attributes/testlib.fsi	signature file
 tests/fsharp/core/auto-widen/5.0/test.fsx	kept=108 dropped=28
@@ -4703,7 +4703,7 @@ tests/fsharp/core/auto-widen/preview-default-warns/test.fsx	kept=119 dropped=33
 tests/fsharp/core/auto-widen/preview/test.fsx	kept=138 dropped=36
 tests/fsharp/core/comprehensions-hw/test.fsx	kept=141 dropped=103
 tests/fsharp/core/comprehensions/test.fsx	kept=441 dropped=73
-tests/fsharp/core/control/test.fsx	kept=122 dropped=9
+tests/fsharp/core/control/test.fsx	kept=129 dropped=9
 tests/fsharp/core/controlChamenos/test.fsx	kept=22 dropped=0
 tests/fsharp/core/controlMailbox/test.fsx	kept=32 dropped=1
 tests/fsharp/core/controlStackOverflow/test.fsx	kept=18 dropped=1
@@ -4761,8 +4761,8 @@ tests/fsharp/core/lift/test.fsx	kept=14 dropped=1
 tests/fsharp/core/load-script/1.fsx	kept=1 dropped=0
 tests/fsharp/core/load-script/2.fsx	kept=1 dropped=1
 tests/fsharp/core/load-script/3.fsx	kept=1 dropped=1
-tests/fsharp/core/load-script/FlagCheck.fs	kept=0 dropped=0
-tests/fsharp/core/load-script/FlagCheck.fsx	kept=0 dropped=0
+tests/fsharp/core/load-script/FlagCheck.fs	kept=1 dropped=0
+tests/fsharp/core/load-script/FlagCheck.fsx	kept=1 dropped=0
 tests/fsharp/core/load-script/IncludeNoWarn211.fsx	kept=0 dropped=1
 tests/fsharp/core/load-script/ProjectDriver.fsx	kept=5 dropped=1
 tests/fsharp/core/load-script/ProjectFile.fs	kept=0 dropped=1
@@ -4808,7 +4808,7 @@ tests/fsharp/core/nested/test.fsx	kept=22 dropped=0
 tests/fsharp/core/patterns/test.fsx	kept=515 dropped=26
 tests/fsharp/core/pinvoke/test.fsx	kept=19 dropped=7
 tests/fsharp/core/printf-interpolated/test.fsx	kept=35 dropped=114
-tests/fsharp/core/printf/test.fsx	kept=283 dropped=26
+tests/fsharp/core/printf/test.fsx	kept=291 dropped=30
 tests/fsharp/core/printing/preludePrintSize1000.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludePrintSize200.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludeShowDeclarationValuesFalse.fsx	kept=1 dropped=0
@@ -4853,7 +4853,7 @@ tests/fsharp/core/span/testlib.fs	kept=3 dropped=2
 tests/fsharp/core/state-machines/neg-resumable-01.fsx	kept=11 dropped=6
 tests/fsharp/core/state-machines/neg-resumable-02.fsx	kept=8 dropped=6
 tests/fsharp/core/state-machines/test.fsx	kept=55 dropped=26
-tests/fsharp/core/subtype/test.fsx	kept=868 dropped=258
+tests/fsharp/core/subtype/test.fsx	kept=871 dropped=268
 tests/fsharp/core/syntax/test.fsx	kept=305 dropped=128
 tests/fsharp/core/tlr/test.fsx	kept=53 dropped=0
 tests/fsharp/core/topinit/app69514.fs	kept=2 dropped=0
