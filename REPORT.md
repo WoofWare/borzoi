@@ -1,7 +1,7 @@
 # Report: #2231, the parser panics after a character that starts no token
 
-**Commit `5b29ed0`** on `claude/backtick-attribute-panic-2231`, one commit on
-`origin/main` `066dfe0`.
+**Commit `1a8abfa`** on `claude/backtick-attribute-panic-2231`, one commit on
+`origin/main` `6aaa6c4`.
 
 **It conflicts with `claude/operators-against-ranges-2254`** in one place: the
 `use classify::{…}` list in `parser/mod.rs`. Keep both edits: that branch adds
@@ -104,16 +104,15 @@ The first: the losses above, in the first design. The second, on this design:
 
 ## Checks
 
-On the newest `main` (`066dfe0`):
+On `main` at `6aaa6c4`, which changed how the parser records errors, so I ran
+everything in `cst` again:
 - `cargo fmt --check`, and Clippy on `cst` and the server: passed.
-- The new grid, the panic sweep's tests, `lexfilter_diff` and the new `fsyacc_*`
-  tests: 254 passed, none failed.
-- The `parser-corpus-diff` sweep, which wrote the manifest: passed, 4 of 4, and moved
-  only the three lines above.
+- All `cst` tests: 5,757 passed, none failed.
 
-On the commit before I rebased it from `9dddaa8` (the rebase was clean, and none
-of the five new commits on `main` touches the parser itself):
-- All `cst` tests: 5,740 passed, none failed.
+On earlier bases, with the same change:
+- The `parser-corpus-diff` sweep on `066dfe0`: passed, 4 of 4, and moved only
+  the three lines above. It's running again on `6aaa6c4`, and I'll change this
+  report if it fails.
 - The panic sweeps, built as CI builds them: 6 passed.
 - The server's 96 diagnostics tests passed, with the changed input.
 - Clippy on the workspace, Clippy on `cst` without features, and both
