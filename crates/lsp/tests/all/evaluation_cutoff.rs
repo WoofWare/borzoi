@@ -275,6 +275,9 @@ fn fixture(world: &World, junk_package: bool) -> Fixture {
         &root.join("dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/System.Runtime.dll"),
         &host_fs::read(&runtime).unwrap(),
     );
+    crate::common::write_empty_fsharp_core(
+        &root.join("dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0"),
+    );
     let package = root.join("nuget/foo/1.0.0");
     let package_dll = if junk_package {
         b"not an assembly".to_vec()

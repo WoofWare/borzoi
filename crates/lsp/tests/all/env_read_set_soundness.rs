@@ -1328,15 +1328,14 @@ fn a_library_build_read_is_in_the_env_read_set_unraced() {
     };
     let tmp = TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
-    // A real framework assembly, so that the env lacks nothing the sibling
-    // does not make it lack.
-    let runtime = root
+    // A real framework assembly and FSharp.Core, so that the env lacks nothing
+    // the sibling does not make it lack.
+    let pack = root
         .join("dotnet/packs/Microsoft.NETCore.App.Ref/8.0.0/ref")
-        .join(TFM)
-        .join("System.Runtime.dll");
-    write(&runtime, "");
+        .join(TFM);
+    crate::common::write_empty_fsharp_core(&pack);
     std::fs::write(
-        &runtime,
+        pack.join("System.Runtime.dll"),
         host_fs::read(crate::common::ensure_system_runtime_dll()).unwrap(),
     )
     .unwrap();

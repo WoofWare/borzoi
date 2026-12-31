@@ -3502,6 +3502,14 @@ pub enum ReferenceShortfall {
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
     UnreadAndNotBuilt,
+    /// Every reference we know of was read, and none of them is FSharp.Core.
+    /// The compiler still has one: the project hands it one in a way we don't
+    /// read (a `<Reference>`), or it uses the copy beside itself. So `List` in
+    /// `List.map` is a name we can't place, though .NET's
+    /// `System.Collections.Generic.List` is in view. A project gets here by
+    /// setting `DisableImplicitFSharpCoreReference`, or with a package folder
+    /// that holds FSharp.Core's directory without its DLL.
+    NoFsharpCore,
     /// The resolution declined, so the env holds none of the project's
     /// references ([`DeclinedReferences`]). A declined resolution reaches no
     /// project-reference output, so no reference is graded unbuilt beside it.
@@ -3612,13 +3620,14 @@ fn build_env(
         } => {
             // A DLL `build_env_from_dll_paths` could not name is unread too.
             let unread = incomplete || env.identities_incomplete();
+            let no_core = !env.has_assembly_named("FSharp.Core");
             let shortfall = match (unread, not_built) {
-                (false, false) => None,
+                (false, false) => no_core.then_some(ReferenceShortfall::NoFsharpCore),
                 (true, false) => Some(ReferenceShortfall::Unread),
                 (false, true) => Some(ReferenceShortfall::NotBuilt),
                 (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
             };
-            (shortfall, incomplete || not_built)
+            (shortfall, incomplete || not_built || no_core)
         }
         // Every reference the build has is missing from the env, and any of
         // them may declare anything.
@@ -9090,19 +9099,38 @@ mod tests {
         };
         assert!(not_built && incomplete);
 
-        // Every combination of the two grades, built: either marks the
-        // identity set incomplete, and the extension gate then answers for
-        // a name nothing declares (the missing assembly may declare it); the
-        // cause names each grade that holds; and with neither the env is
-        // complete.
-        for (incomplete, not_built, shortfall) in [
-            (false, false, None),
-            (false, true, Some(ReferenceShortfall::NotBuilt)),
-            (true, false, Some(ReferenceShortfall::Unread)),
-            (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
+        // Every combination of the two grades, built with an FSharp.Core and
+        // without: either grade marks the identity set incomplete, as the lack
+        // of FSharp.Core does, and the extension gate then answers for a name
+        // nothing declares (the missing assembly may declare it); the cause
+        // names each grade that holds, or else FSharp.Core; and with nothing
+        // lacking the env is complete.
+        let tmp = TempDir::new().unwrap();
+        write_fsharp_core(tmp.path());
+        let core = tmp.path().join(FSHARP_CORE_DLL);
+        for (incomplete, not_built, has_core, shortfall) in [
+            (false, false, true, None),
+            (false, true, true, Some(ReferenceShortfall::NotBuilt)),
+            (true, false, true, Some(ReferenceShortfall::Unread)),
+            (
+                true,
+                true,
+                true,
+                Some(ReferenceShortfall::UnreadAndNotBuilt),
+            ),
+            (false, false, false, Some(ReferenceShortfall::NoFsharpCore)),
+            (false, true, false, Some(ReferenceShortfall::NotBuilt)),
+            (true, false, false, Some(ReferenceShortfall::Unread)),
+            (
+                true,
+                true,
+                false,
+                Some(ReferenceShortfall::UnreadAndNotBuilt),
+            ),
         ] {
+            let dlls: Vec<PathBuf> = has_core.then(|| core.clone()).into_iter().collect();
             let inputs = EnvInputs::Resolved {
-                dlls: Vec::new(),
+                dlls: dlls.clone(),
                 incomplete,
                 not_built,
             };
@@ -9128,7 +9156,7 @@ mod tests {
                 shortfall.is_some(),
                 "{inputs:?}"
             );
-            assert!(kept.is_empty());
+            assert_eq!(kept, dlls);
         }
     }
 
@@ -9209,8 +9237,10 @@ mod tests {
     #[test]
     fn a_declined_resolution_is_incomplete_for_its_cause() {
         let observer = Unobserved::Harness.dated_observer();
-        let reached_nothing = EnvInputs::of(&ReferenceSet {
-            dlls: Vec::new(),
+        let tmp = TempDir::new().unwrap();
+        write_fsharp_core(tmp.path());
+        let reached_core_alone = EnvInputs::of(&ReferenceSet {
+            dlls: vec![tmp.path().join(FSHARP_CORE_DLL)],
             edges: Vec::new(),
             retryable: false,
             unrecorded: Vec::new(),
@@ -9219,14 +9249,14 @@ mod tests {
             builds: JudgedBuilds::default(),
         });
         let (env, shortfall, _, _, _) = build_env(
-            &reached_nothing,
+            &reached_core_alone,
             DllCache::Unused,
             &PackageDirs::default(),
             &observer,
         );
         assert!(
             shortfall.is_none() && !env.identities_incomplete(),
-            "a resolution that reached its references and found none is complete"
+            "a resolution that reached its references and found FSharp.Core alone is complete"
         );
         for why in ReferencesDeclined::ALL {
             for (targets, also_unread) in [
@@ -9267,8 +9297,8 @@ mod tests {
                 );
                 // A cached env is confirmed against equal inputs only: one
                 // built for another cause, or for a resolution that reached
-                // nothing, is not this one.
-                assert_ne!(inputs, reached_nothing, "{row}");
+                // its references, is not this one.
+                assert_ne!(inputs, reached_core_alone, "{row}");
                 for other in ReferencesDeclined::ALL.into_iter().filter(|o| *o != why) {
                     assert_ne!(
                         inputs,
@@ -9373,6 +9403,29 @@ mod tests {
         }
     }
 
+    /// Where [`write_fsharp_core`] lays its assembly below the package folder.
+    const FSHARP_CORE_DLL: &str = "fsharp.core/1.0.0/lib/net10.0/FSharp.Core.dll";
+
+    /// Lay an assembly called FSharp.Core in the package folder `packages`, for
+    /// a project that [`fsharp_core_entries`] name it to.
+    fn write_fsharp_core(packages: &Path) {
+        let dll = packages.join(FSHARP_CORE_DLL);
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(dll, super::package_swap_tests::fsharp_core()).unwrap();
+    }
+
+    /// What a `project.assets.json` says of the package that
+    /// [`write_fsharp_core`] lays, in its target and in its libraries.
+    fn fsharp_core_entries() -> [serde_json::Value; 2] {
+        [
+            serde_json::json!({
+                "type": "package",
+                "compile": { "lib/net10.0/FSharp.Core.dll": {} }
+            }),
+            serde_json::json!({ "type": "package", "path": "fsharp.core/1.0.0" }),
+        ]
+    }
+
     /// Write `<root>/obj/project.assets.json` for a single-target `net10.0`
     /// project, optionally recording a project-type reference to
     /// `MiniLibFs/MiniLibFs.fsproj` — the shape NuGet writes after a restore
@@ -9380,8 +9433,8 @@ mod tests {
     /// package folder the assets point at.
     fn write_app_assets(root: &Path, with_minilib_ref: bool) {
         let pkgs = root.join("pkgs");
-        std::fs::create_dir_all(&pkgs).unwrap();
-        let (targets, libraries) = if with_minilib_ref {
+        write_fsharp_core(&pkgs);
+        let (mut targets, mut libraries) = if with_minilib_ref {
             (
                 serde_json::json!({
                     "MiniLibFs/1.0.0": {
@@ -9401,6 +9454,9 @@ mod tests {
         } else {
             (serde_json::json!({}), serde_json::json!({}))
         };
+        let [target, library] = fsharp_core_entries();
+        targets["FSharp.Core/1.0.0"] = target;
+        libraries["FSharp.Core/1.0.0"] = library;
         let assets = serde_json::json!({
             "version": 3,
             "targets": { "net10.0": targets },
@@ -11999,13 +12055,14 @@ mod tests {
         fs::create_dir_all(&pack).unwrap();
         fs::copy(&runtime, pack.join("System.Runtime.dll")).unwrap();
         let pkgs = root.join("pkgs");
-        fs::create_dir_all(&pkgs).unwrap();
+        write_fsharp_core(&pkgs);
+        let [target, library] = fsharp_core_entries();
         write(
             &root.join("obj/project.assets.json"),
             &serde_json::json!({
                 "version": 3,
-                "targets": { "net10.0": {} },
-                "libraries": {},
+                "targets": { "net10.0": { "FSharp.Core/1.0.0": target } },
+                "libraries": { "FSharp.Core/1.0.0": library },
                 "packageFolders": { pkgs.to_str().unwrap(): {} },
                 "project": {
                     "frameworks": {

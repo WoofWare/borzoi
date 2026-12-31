@@ -250,6 +250,26 @@ pub fn ensure_system_runtime_dll() -> PathBuf {
         })
 }
 
+/// Put an `FSharp.Core.dll` in `dir` that declares none of its names. The LSP
+/// takes a project whose references hold no FSharp.Core for one with a
+/// reference that it couldn't read, so a fixture whose references are all to be
+/// there has this one, unless it needs the real one. Like the real one it
+/// declares a type below `Microsoft`, which F# opens for it, and without which
+/// its extension members would count as unknown.
+pub fn write_empty_fsharp_core(dir: &Path) {
+    static DLL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let bytes = DLL.get_or_init(|| {
+        let small = "Microsoft.Win32.Registry";
+        let path = ensure_system_runtime_dll().with_file_name(format!("{small}.dll"));
+        let mut bytes = crate::common::host_fs::read(&path)
+            .unwrap_or_else(|e| panic!("{} beside System.Runtime.dll: {e}", path.display()));
+        borzoi_assembly::test_support::rename_assembly(&mut bytes, small, "FSharp.Core");
+        bytes
+    });
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("FSharp.Core.dll"), bytes).unwrap();
+}
+
 /// A minimal `project.assets.json` naming the `Microsoft.NETCore.App` framework
 /// reference for `net10.0` — enough for `build_assembly_env` to enumerate a
 /// stubbed framework pack's DLLs. A (dummy) `packageFolders` entry is required —
@@ -292,10 +312,11 @@ pub fn runtime_project_state_files(
     runtime_project_state_in(tmp.path(), files)
 }
 
-/// A one-file project whose env is **complete and empty**: a plain
+/// A one-file project whose env is **complete, and empty but for an FSharp.Core
+/// that declares none of its names** ([`write_empty_fsharp_core`]): a plain
 /// `<Project>` compiling `src`, an `obj/project.assets.json` with one target,
-/// no packages and no framework reference, and a `dotnet_root` naming an
-/// empty folder, so it needs no .NET. What a test of a buffer's own names
+/// that one package and no framework reference, and a `dotnet_root` naming an
+/// empty folder. What a test of a buffer's own names
 /// uses where the single-file analysis, whose env read nothing, would
 /// decline them. Asserts the env has no reference shortfall and names every
 /// assembly it read, so a fixture whose references stop resolving fails
@@ -308,7 +329,7 @@ pub fn complete_empty_project_state(src: &str) -> (borzoi::server::State, lsp_ty
     let dotnet_root = root.join("dotnet");
     std::fs::create_dir_all(&dotnet_root).unwrap();
     let pkgs = root.join("pkgs");
-    std::fs::create_dir_all(&pkgs).unwrap();
+    write_empty_fsharp_core(&pkgs.join("fsharp.core/1.0.0/lib/net10.0"));
     let proj = root.join("P.fsproj");
     std::fs::write(
         &proj,
@@ -320,8 +341,13 @@ pub fn complete_empty_project_state(src: &str) -> (borzoi::server::State, lsp_ty
         root.join("obj").join("project.assets.json"),
         serde_json::json!({
             "version": 3,
-            "targets": { "net10.0": {} },
-            "libraries": {},
+            "targets": { "net10.0": { "FSharp.Core/1.0.0": {
+                "type": "package",
+                "compile": { "lib/net10.0/FSharp.Core.dll": {} }
+            } } },
+            "libraries": {
+                "FSharp.Core/1.0.0": { "type": "package", "path": "fsharp.core/1.0.0" }
+            },
             "packageFolders": { pkgs.to_str().unwrap(): {} },
             "project": { "frameworks": { "net10.0": {} } }
         })
@@ -378,6 +404,7 @@ pub fn runtime_project_state_in(
     let real_runtime = ensure_system_runtime_dll();
     std::fs::copy(&real_runtime, pack.join("System.Runtime.dll"))
         .unwrap_or_else(|e| panic!("copy System.Runtime.dll: {e}"));
+    write_empty_fsharp_core(&pack);
     let pkgs = root.join("pkgs");
     std::fs::create_dir_all(&pkgs).unwrap();
     let proj = root.join("P.fsproj");

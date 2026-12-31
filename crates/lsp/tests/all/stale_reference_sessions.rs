@@ -89,17 +89,12 @@ fn fixture() -> Fixture {
     // Canonical, so the reads' spellings are the ones the events name.
     let root = host_fs::canonicalize(tmp.path()).unwrap();
     std::fs::create_dir_all(root.join("home")).unwrap();
-    // The pack holds one small assembly of the real reference pack: what is
-    // asked here is whether Lib is in the env, and every fresh server reads
-    // the whole pack again.
-    let framework = crate::common::ensure_system_runtime_dll().with_file_name("System.Console.dll");
-    write(
-        &root.join(format!(
-            "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/System.Console.dll"
-        )),
-        &host_fs::read(&framework)
-            .unwrap_or_else(|e| panic!("{} beside System.Runtime.dll: {e}", framework.display())),
-    );
+    // The pack holds one small assembly, an empty FSharp.Core: what is asked
+    // here is whether Lib is in the env, and every fresh server reads the whole
+    // pack again.
+    crate::common::write_empty_fsharp_core(&root.join(format!(
+        "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}"
+    )));
     let lib_dir = root.join("Lib");
     write(
         &lib_dir.join("Lib.fsproj"),
@@ -1175,7 +1170,7 @@ fn another_source_changing_in_a_library_left_out_keeps_its_env() {
 /// it, each counted for the resolution and for the build apart. Lib's DLL is
 /// read whole twice for a cold env: judging its build reads it in the
 /// resolution, and the env built from that resolution reads it again, with
-/// the reference pack's `System.Console.dll`. That second read is the cost of
+/// the reference pack's `FSharp.Core.dll`. That second read is the cost of
 /// judging a build each time an env is built (`borzoi::built_from`'s docs).
 ///
 /// - The cold resolution opens App's assets file, Lib's (which is not
@@ -1345,7 +1340,7 @@ impl<F: Fn() + Send + Sync + 'static> tracing::Subscriber for AfterResolving<F> 
 
 /// With every stamp racy, the first generation that confirms App's env
 /// reads Lib's DLL twice, its debug file once and the reference pack's
-/// `System.Console.dll` once. Lib's DLL's read is held by the env's
+/// `FSharp.Core.dll` once. Lib's DLL's read is held by the env's
 /// resolution (judging Lib's build read it) and by its contents (the env
 /// projected those bytes), and each set is confirmed by itself, so a racy
 /// stamp is read once for each: one read more than the pack's DLL, which the

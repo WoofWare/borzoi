@@ -446,8 +446,9 @@ fn vouching_cells(most: usize) -> Vec<Cell> {
     cells
 }
 
-/// A real assembly of one type, whose assembly's and type's names end in
-/// `tag`.
+/// A real assembly of one type, whose name ends in `tag`. The assembly's own
+/// does too, but for those of the tags `FwkP` and `?R1x`, which are called
+/// `FSharp.Core`: every layout has one of them, so its env lacks no FSharp.Core.
 pub(super) fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
     assert_eq!(tag.len(), 4);
     let name = b"FileVersionInfo";
@@ -460,23 +461,40 @@ pub(super) fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
         }
     }
     assert!(renamed > 0, "precondition: the assembly names its type");
+    if tag == "FwkP" || &tag[1..] == "R1x" {
+        // Its type keeps its name, which metadata stores as the end of this.
+        let name = format!("System.Diagnostics.FileVersion{tag}");
+        borzoi_assembly::test_support::rename_assembly(&mut bytes, &name, "FSharp.Core");
+    }
+    bytes
+}
+
+/// A real assembly called `FSharp.Core`, for a project whose references are
+/// all to be there. It has none of FSharp.Core's types, but like it declares
+/// one below `Microsoft`, which F# opens for it, and without which its
+/// extension members would count as unknown.
+pub(super) fn fsharp_core() -> Vec<u8> {
+    let name = "Microsoft.Win32.Registry";
+    let mut bytes = reference_dll(name);
+    borzoi_assembly::test_support::rename_assembly(&mut bytes, name, "FSharp.Core");
     bytes
 }
 
 pub(super) fn template() -> Vec<u8> {
+    reference_dll("System.Diagnostics.FileVersionInfo")
+}
+
+/// The assembly `name` of an installed reference pack.
+fn reference_dll(name: &str) -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
     let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");
     let dll = crate::observed::host_fs::read_dir(&packs)
         .unwrap()
         .filter_map(Result::ok)
-        .map(|entry| {
-            entry
-                .path()
-                .join("ref/net10.0/System.Diagnostics.FileVersionInfo.dll")
-        })
+        .map(|entry| entry.path().join(format!("ref/net10.0/{name}.dll")))
         .find(|dll| dll.host_exists())
-        .expect("a net10.0 System.Diagnostics.FileVersionInfo.dll in an installed ref pack");
+        .unwrap_or_else(|| panic!("a net10.0 {name}.dll in an installed ref pack"));
     crate::observed::host_fs::read(dll).unwrap()
 }
 
@@ -992,7 +1010,7 @@ fn now() -> Nanos {
 /// Of the [`AssemblyEnv`] itself, the fields that are not here are determined by
 /// the ones that are: it is built of its DLLs' projections, in order, and of
 /// whether any is missing (`build_env`), and a projection is a function of the
-/// DLL's bytes (`project_dll`), which here the tag of its assembly names.
+/// DLL's bytes (`project_dll`), which here the tag of its type names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Contents {
     /// The DLLs the env holds, in order: each by its path below the fixture's
@@ -1031,9 +1049,9 @@ impl Contents {
         let mut dlls: Vec<(PathBuf, String)> = env
             .all_handles()
             .map(|handle| {
-                let name = &env.entity(handle).assembly.name;
+                let name = &env.entity(handle).name;
                 let tag = name
-                    .strip_prefix("System.Diagnostics.FileVersion")
+                    .strip_prefix("FileVersion")
                     .unwrap_or_else(|| panic!("{name} is none of the fixture's"));
                 let path = env.assembly_path(handle).expect("it was read from a DLL");
                 (fixture.below_root(path), tag.to_string())

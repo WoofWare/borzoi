@@ -131,6 +131,9 @@ fn project_with(src: &str, runtime_xml: Xml, packages: Vec<Package>) -> Project 
     let dotnet_root = root.join("dotnet");
     let pack = dotnet_root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0");
     stage(&system_runtime(), &pack, &runtime_xml);
+    if packages.iter().all(|package| package.id != "FSharp.Core") {
+        crate::common::write_empty_fsharp_core(&pack);
+    }
 
     let pkgs = root.join("pkgs");
     fs::create_dir_all(&pkgs).unwrap();

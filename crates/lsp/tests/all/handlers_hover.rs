@@ -1054,6 +1054,7 @@ fn member_access_hover_shows_int_via_project_assembly_env() {
     let real_runtime = ensure_system_runtime_dll();
     fs::copy(&real_runtime, pack.join("System.Runtime.dll"))
         .unwrap_or_else(|e| panic!("copy System.Runtime.dll: {e}"));
+    crate::common::write_empty_fsharp_core(&pack);
 
     // A dummy NuGet package folder (no packages, but the assets file must name at
     // least one — the resolver rejects zero package folders).

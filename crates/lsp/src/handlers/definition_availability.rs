@@ -35,6 +35,9 @@ pub enum UnavailableReason {
     /// The server couldn't resolve the project's references.
     /// [`Analysis::WithoutReferences`] explains why.
     ReferencesUnresolved,
+    /// We read no FSharp.Core for the project
+    /// ([`ReferenceShortfall::NoFsharpCore`]).
+    NoFsharpCore,
     /// While analysing one file, we found an `open` that might bring another
     /// declaration of this name into scope from a file or assembly we haven't read.
     OpenedOverUnread,
@@ -55,6 +58,9 @@ pub enum Analysis {
     WithoutReferences(DeclinedReferences),
     /// A referenced project's missing or outdated DLL might explain this failure.
     WithoutBuiltReferences,
+    /// We read no FSharp.Core for the project, and the name might be one of its
+    /// own.
+    WithoutFsharpCore,
     /// We checked only this file because we couldn't find a project that compiles it.
     SingleFile,
     /// The project includes this signature file, but the server currently checks
@@ -84,6 +90,9 @@ impl DefinitionUnavailable {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::Declined(_))) => {
                 UnavailableReason::ReferencesUnresolved
             }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NoFsharpCore)) => {
+                UnavailableReason::NoFsharpCore
+            }
             (reason, _) => reason,
         };
         let analysis = match (self.analysis, shortfall) {
@@ -91,9 +100,14 @@ impl DefinitionUnavailable {
                 Analysis::WithoutReferences(declined)
             }
             (Analysis::Project, Some(ReferenceShortfall::NotBuilt))
-                if reason.an_unbuilt_reference_may_be_behind() =>
+                if reason.an_unread_assembly_may_be_behind() =>
             {
                 Analysis::WithoutBuiltReferences
+            }
+            (Analysis::Project, Some(ReferenceShortfall::NoFsharpCore))
+                if reason.an_unread_assembly_may_be_behind() =>
+            {
+                Analysis::WithoutFsharpCore
             }
             (analysis, _) => analysis,
         };
@@ -107,6 +121,7 @@ impl DefinitionUnavailable {
             Analysis::Project => None,
             Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
             Analysis::WithoutBuiltReferences => Some(UNBUILT_NOTE.to_string()),
+            Analysis::WithoutFsharpCore => Some(NO_FSHARP_CORE_NOTE.to_string()),
             Analysis::SingleFile => Some(DEGRADED_NOTE.to_string()),
             Analysis::Signature => Some(SIGNATURE_NOTE.to_string()),
         };
@@ -192,12 +207,32 @@ macro_rules! output_elsewhere_is_not_found {
     };
 }
 
+/// That we read no FSharp.Core for the project: the opening of both
+/// [`UnavailableReason::NoFsharpCore`]'s sentence and [`NO_FSHARP_CORE_NOTE`].
+macro_rules! no_fsharp_core {
+    () => {
+        "The analyzer read no `FSharp.Core` for this project. The compiler may still have one: \
+         from a reference that the analyzer doesn't read, or the copy that the compiler comes with."
+    };
+}
+
+/// What may clear it, where the project is to get FSharp.Core from its
+/// package: the closing of both. A restore keeps the old assets file's list of
+/// a package's DLLs, `--force` or not.
+macro_rules! restore_fsharp_core {
+    () => {
+        "If the project should get it from its package, check that the package folder holds the \
+         DLL, then delete `obj/project.assets.json` and restore: a restore alone can keep the old \
+         list of files."
+    };
+}
+
 impl UnavailableReason {
     /// Whether an assembly the analyzer did not read could be behind this
-    /// decline, so that building an unbuilt project reference may give the
-    /// name an answer. Nobody has read the missing assembly, so this cannot
-    /// say that it will.
-    fn an_unbuilt_reference_may_be_behind(self) -> bool {
+    /// decline, so that building an unbuilt project reference, or restoring a
+    /// missing FSharp.Core, may give the name an answer. Nobody has read the
+    /// missing assembly, so this cannot say that it will.
+    fn an_unread_assembly_may_be_behind(self) -> bool {
         match self {
             UnavailableReason::UnboundName
             | UnavailableReason::QualifiedAccess
@@ -214,6 +249,8 @@ impl UnavailableReason {
             // Only a project whose references were not resolved gets it, and
             // the note under it says why.
             UnavailableReason::ReferencesUnresolved => false,
+            // Its own sentence already says that FSharp.Core is missing.
+            UnavailableReason::NoFsharpCore => false,
             // `in_env` makes it `ReferencesNotBuilt` under this shortfall.
             UnavailableReason::IncompleteAssemblies => false,
             // Only a file analysed on its own gets it, and its own sentence
@@ -266,6 +303,12 @@ impl UnavailableReason {
                  in again, could be shadowed by something one of them declares — the analyzer \
                  declines all of them rather than guess."
             }
+            UnavailableReason::NoFsharpCore => concat!(
+                no_fsharp_core!(),
+                " So any name that resolves into a referenced assembly could really be one of \
+                 FSharp.Core's, and the analyzer declines all of them rather than guess. ",
+                restore_fsharp_core!()
+            ),
             UnavailableReason::OpenedOverUnread => {
                 "An `open` after this name's declaration may bring in another of the same name \
                  from an assembly or file this analysis hasn't read, so the analyzer declines to \
@@ -294,6 +337,16 @@ const UNBUILT_NOTE: &str = concat!(
     ", so the analyzer hasn't read what that project declares. Building the referenced \
      projects may give this name an answer. ",
     output_elsewhere_is_not_found!(),
+    "_"
+);
+
+/// The note for a file of a project for which we read no FSharp.Core, after a
+/// reason that FSharp.Core may be behind.
+const NO_FSHARP_CORE_NOTE: &str = concat!(
+    "_",
+    no_fsharp_core!(),
+    " This name may be one of its own. ",
+    restore_fsharp_core!(),
     "_"
 );
 
@@ -662,7 +715,7 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 9] = {
+    const REASONS: [UnavailableReason; 10] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
@@ -670,6 +723,7 @@ mod tests {
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::ReferencesUnresolved,
+            UnavailableReason::NoFsharpCore,
             UnavailableReason::OpenedOverUnread,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
@@ -681,6 +735,7 @@ mod tests {
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::ReferencesUnresolved
+            | UnavailableReason::NoFsharpCore
             | UnavailableReason::OpenedOverUnread
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
@@ -707,6 +762,7 @@ mod tests {
         let analyses = [
             Analysis::Project,
             Analysis::WithoutBuiltReferences,
+            Analysis::WithoutFsharpCore,
             Analysis::SingleFile,
             Analysis::Signature,
         ]
@@ -720,6 +776,7 @@ mod tests {
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
                     Some(ReferenceShortfall::UnreadAndNotBuilt),
+                    Some(ReferenceShortfall::NoFsharpCore),
                 ]
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
@@ -737,6 +794,10 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::Declined(_)),
                         ) => UnavailableReason::ReferencesUnresolved,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::NoFsharpCore),
+                        ) => UnavailableReason::NoFsharpCore,
                         _ => reason,
                     };
                     let want_analysis = match (reason, analysis, shortfall) {
@@ -751,6 +812,14 @@ mod tests {
                             Analysis::Project,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => Analysis::WithoutBuiltReferences,
+                        (
+                            UnavailableReason::UnboundName
+                            | UnavailableReason::QualifiedAccess
+                            | UnavailableReason::ShadowableType
+                            | UnavailableReason::Unresolved,
+                            Analysis::Project,
+                            Some(ReferenceShortfall::NoFsharpCore),
+                        ) => Analysis::WithoutFsharpCore,
                         _ => analysis,
                     };
                     assert_eq!(
@@ -871,7 +940,7 @@ mod tests {
     /// file analysed alone's decline over an `open`, whose own sentence says
     /// what the analysis hasn't read.
     #[test]
-    fn a_decline_an_unbuilt_reference_may_be_behind_says_to_build_it() {
+    fn a_decline_an_unread_assembly_may_be_behind_says_to_build_it() {
         for reason in REASONS {
             let body = DefinitionUnavailable {
                 reason,
@@ -904,6 +973,7 @@ mod tests {
                 }
                 UnavailableReason::OpenedOverUnread
                 | UnavailableReason::UntrackedName
+                | UnavailableReason::NoFsharpCore
                 | UnavailableReason::ReferencesUnresolved => {
                     assert!(!note, "{reason:?}: {body}");
                     assert!(!body.contains("uild"), "{reason:?}: {body}");
@@ -926,6 +996,7 @@ mod tests {
             None,
             Some(ReferenceShortfall::Unread),
             Some(ReferenceShortfall::UnreadAndNotBuilt),
+            Some(ReferenceShortfall::NoFsharpCore),
         ] {
             let body = DefinitionUnavailable {
                 reason: UnavailableReason::QualifiedAccess,
@@ -987,6 +1058,7 @@ mod tests {
         let analyses = [
             Analysis::Project,
             Analysis::WithoutBuiltReferences,
+            Analysis::WithoutFsharpCore,
             Analysis::SingleFile,
             Analysis::Signature,
         ];
