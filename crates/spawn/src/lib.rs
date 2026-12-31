@@ -27,8 +27,15 @@
 //!
 //! Being in a group of its own, the child doesn't get the signals a
 //! terminal sends its foreground group: Ctrl-C in the parent's terminal
-//! doesn't reach it, and it can't read from the terminal. If the parent is
-//! killed outright, the child runs on until it finishes.
+//! doesn't reach it, and it can't read from the terminal. So a parent that
+//! quits ends its children itself: [`end_every_tree`] kills every child
+//! that hasn't been reaped, with its group, and refuses to start more; and
+//! [`end_every_tree_on_signals`], called at the start of `main`, does that on
+//! SIGINT, SIGTERM and SIGHUP before letting the signal end the parent. If
+//! the parent is killed with SIGKILL, the child runs on until it finishes.
+//! A child started with [`spawn_serialised`] or its siblings is outside all
+//! this: it isn't in a group of its own, nor on the list. It does get back
+//! the signal mask the process had before the block, as every child does.
 //!
 //! # Requirements for the parent process
 //!
@@ -52,6 +59,8 @@ use budget::{Collection, Run, RunEvent, RunStep};
 mod budget;
 pub mod frame;
 mod resident;
+#[cfg(unix)]
+mod signals;
 mod timeout;
 mod tree;
 
@@ -60,7 +69,10 @@ mod tree;
 mod test_jobs;
 
 pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
+#[cfg(unix)]
+pub use signals::end_every_tree_on_signals;
 pub use timeout::default_timeout;
+pub use tree::end_every_tree;
 
 // On macOS, std::process creates a pipe and only then sets FD_CLOEXEC.
 // Another thread that starts a child in between can leak the write end
@@ -76,6 +88,8 @@ static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 /// child and must wait for it to exit.
 #[allow(clippy::disallowed_methods)]
 pub fn spawn_serialised(cmd: &mut Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    signals::restore_in_child(cmd);
     let _guard = SPAWN_LOCK.lock().expect("spawn lock poisoned");
     cmd.spawn()
 }

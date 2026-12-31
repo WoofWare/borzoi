@@ -85,6 +85,7 @@ mod sdk_resolution_override_classification;
 mod served_precedence_abutting_grid;
 mod served_precedence_table;
 mod served_reference_grid;
+mod server_quit_children;
 mod stale_reference_answers;
 mod stale_reference_real_builds;
 mod stale_reference_sessions;

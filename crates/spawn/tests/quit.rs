@@ -1,0 +1,202 @@
+//! Ending every child when the process quits: `end_every_tree`, and
+//! `end_every_tree_on_signals`.
+//!
+//! Its own `main` (`harness = false`), because the signals must be blocked
+//! before any other thread starts, as in the server's `main`, and libtest
+//! starts threads first. With no arguments it runs every case, each in a
+//! copy of this binary that `BORZOI_SPAWN_QUIT_CASE` names; Cargo's test
+//! arguments are ignored.
+
+#![cfg(unix)]
+
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use borzoi_spawn::{BoundedCommand, ResidentChild};
+
+mod jobs;
+use jobs::Job;
+
+/// The case a copy of this binary runs.
+const CASE: &str = "BORZOI_SPAWN_QUIT_CASE";
+
+/// The directories of the jobs a copy's run and resident child start.
+const RUN_JOB: &str = "BORZOI_SPAWN_QUIT_RUN_JOB";
+const RESIDENT_JOB: &str = "BORZOI_SPAWN_QUIT_RESIDENT_JOB";
+
+const SIGNALS: [(&str, libc::c_int); 3] = [
+    ("SIGINT", libc::SIGINT),
+    ("SIGTERM", libc::SIGTERM),
+    ("SIGHUP", libc::SIGHUP),
+];
+
+fn main() {
+    match std::env::var(CASE) {
+        Ok(case) => copy(&case),
+        Err(_) => {
+            for (name, signal) in SIGNALS {
+                a_signal_ends_every_child_then_the_process(name, signal);
+                an_ignored_signal_stays_ignored(name, signal);
+            }
+            for route in ["posix_spawn", "fork"] {
+                a_child_does_not_inherit_the_block(route);
+            }
+            quitting_ends_every_child_and_any_started_later();
+            println!("quit: every case passed");
+        }
+    }
+}
+
+fn sh(script: &str) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", script]);
+    cmd
+}
+
+/// The case `case`, run in a copy.
+fn copy(case: &str) {
+    let dirs = || {
+        let dir = |name| PathBuf::from(std::env::var_os(name).expect("a job's directory"));
+        (dir(RUN_JOB), dir(RESIDENT_JOB))
+    };
+    let mut parts = case.split(':');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("signal"), Some(signal), Some(start)) => {
+            let signal: libc::c_int = signal.parse().unwrap();
+            let action = if start == "ignored" {
+                libc::SIG_IGN
+            } else {
+                libc::SIG_DFL
+            };
+            // SAFETY: setting a signal's action to default or ignored.
+            unsafe { libc::signal(signal, action) };
+            borzoi_spawn::end_every_tree_on_signals().unwrap();
+            let resident = start_two_trees(dirs());
+            // To the process, not a thread: any thread may take it.
+            // SAFETY: `kill` takes plain integers.
+            unsafe { libc::kill(libc::getpid(), signal) };
+            std::thread::sleep(Duration::from_secs(3));
+            // Still here: the signal was ignored. Leave the trees running
+            // for the parent to find.
+            std::mem::forget(resident);
+            std::process::exit(0);
+        }
+        (Some("mask"), Some(route), None) => {
+            borzoi_spawn::end_every_tree_on_signals().unwrap();
+            let mut cmd = sh("kill -TERM $$; sleep 30; echo survived");
+            if route == "fork" {
+                // SAFETY: the closure does nothing; it only makes `Command`
+                // fork and exec, where it would use `posix_spawn`.
+                unsafe { cmd.pre_exec(|| Ok(())) };
+            }
+            let out = BoundedCommand::new(cmd)
+                .timeout(Duration::from_secs(120))
+                .run()
+                .expect("sh ran");
+            // The shell's SIGTERM to itself ended it: it wasn't blocked.
+            assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{out:?}");
+            std::process::exit(0);
+        }
+        (Some("quit"), None, None) => {
+            std::mem::forget(start_two_trees(dirs()));
+            borzoi_spawn::end_every_tree();
+            let started = Instant::now();
+            let refused = BoundedCommand::new(sh("sleep 600"))
+                .timeout(Duration::from_secs(600))
+                .run();
+            assert!(
+                refused.is_err(),
+                "a child started after quitting: {refused:?}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(60));
+            std::process::exit(0);
+        }
+        _ => panic!("no case {case}"),
+    }
+}
+
+/// Starts a run and a resident child that each leave a job running in
+/// their group, in the job directories `run` and `resident`, and waits until
+/// both have begun.
+fn start_two_trees((run, resident): (PathBuf, PathBuf)) -> ResidentChild {
+    let mut run_cmd = sh(&format!("{} & wait", Job::LOOP));
+    run_cmd.env(jobs::DIR, &run);
+    std::thread::spawn(move || {
+        BoundedCommand::new(run_cmd)
+            .timeout(Duration::from_secs(600))
+            .run()
+    });
+    let mut resident_cmd = sh(&format!("{} & cat", Job::LOOP));
+    resident_cmd.env(jobs::DIR, &resident);
+    let child = ResidentChild::spawn(resident_cmd).expect("the resident child starts");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(run.join("beat").exists() && resident.join("beat").exists()) {
+        assert!(Instant::now() < deadline, "the children didn't start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child
+}
+
+/// Runs `case` in a copy of this binary, with `jobs`' directories.
+fn run_copy(case: &str, jobs: &[Job; 2]) -> std::process::Output {
+    let mut cmd = Command::new(std::env::current_exe().expect("this binary"));
+    cmd.env(CASE, case)
+        .env(RUN_JOB, jobs[0].dir())
+        .env(RESIDENT_JOB, jobs[1].dir());
+    BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(300))
+        .run()
+        .expect("the copy ran")
+}
+
+/// A signal whose action was the default when the process started kills
+/// every child (a run's and a resident one's, with what they started), and
+/// then ends the process as the signal would have.
+fn a_signal_ends_every_child_then_the_process(name: &str, signal: libc::c_int) {
+    let jobs = [Job::new(), Job::new()];
+    let out = run_copy(&format!("signal:{signal}:default"), &jobs);
+    assert_eq!(out.status.signal(), Some(signal), "{name}: {out:?}");
+    assert!(
+        jobs.iter().all(Job::ends_soon),
+        "{name}: a child's job is still running"
+    );
+    println!("ok: {name} ends every child, then the process");
+}
+
+/// A signal the process ignored when it started (`nohup`) stays ignored:
+/// the process and its children run on.
+fn an_ignored_signal_stays_ignored(name: &str, signal: libc::c_int) {
+    let jobs = [Job::new(), Job::new()];
+    let out = run_copy(&format!("signal:{signal}:ignored"), &jobs);
+    assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+    assert!(
+        jobs.iter().all(Job::running),
+        "{name}, ignored: a child's job was killed"
+    );
+    println!("ok: an ignored {name} stays ignored");
+}
+
+/// With the signals blocked in the parent, a child still starts with them
+/// unblocked: `Command` alone would pass the block on, by `posix_spawn` (a
+/// plain command) and by `fork` (one with a `pre_exec` of its own) alike.
+fn a_child_does_not_inherit_the_block(route: &str) {
+    let jobs = [Job::new(), Job::new()];
+    let out = run_copy(&format!("mask:{route}"), &jobs);
+    assert!(out.status.success(), "{route}: {out:?}");
+    println!("ok: a child started by {route} doesn't inherit the block");
+}
+
+/// `end_every_tree`, as the server calls it once its loop returns, kills
+/// every child still running, with what it started, and starts no more.
+fn quitting_ends_every_child_and_any_started_later() {
+    let jobs = [Job::new(), Job::new()];
+    let out = run_copy("quit", &jobs);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        jobs.iter().all(Job::ends_soon),
+        "a child's job is still running"
+    );
+    println!("ok: quitting ends every child, and starts no more");
+}

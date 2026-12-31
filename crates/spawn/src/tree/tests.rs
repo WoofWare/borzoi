@@ -106,3 +106,130 @@ fn reaping_kills_nothing() {
     drop(tree);
     assert!(job.running(), "the job was killed");
 }
+
+/// A tree is on the list `end_every_tree` kills from its start until we try
+/// to reap it, whichever way we do.
+#[test]
+fn a_tree_is_listed_until_it_is_reaped() {
+    let mut tree = Tree::spawn(&mut Command::new("true")).expect("true starts");
+    assert!(super::is_listed(tree.id()));
+    while !tree.has_exited().expect("waitid") {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(super::is_listed(tree.id()), "exited, but not reaped");
+    tree.reap().expect("reaped");
+    assert!(!super::is_listed(tree.id()));
+
+    let mut tree = Tree::spawn(Command::new("sleep").arg("600")).expect("sleep starts");
+    assert!(super::is_listed(tree.id()));
+    let _ = tree.end();
+    assert!(!super::is_listed(tree.id()));
+}
+
+/// Names the test a copy of this binary runs: quitting is the whole
+/// process's, so a test that quits runs alone in a copy.
+const CASE: &str = "BORZOI_SPAWN_TREE_CASE";
+
+fn is_the_copy_for(name: &str) -> bool {
+    std::env::var_os(CASE).is_some_and(|case| case == name)
+}
+
+/// Runs the test `name` (under `tree::tests::`) in a copy of this binary.
+fn in_a_copy(name: &str) {
+    let mut cmd = Command::new(std::env::current_exe().expect("this binary"));
+    cmd.args([
+        &format!("tree::tests::{name}"),
+        "--exact",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .env(CASE, name);
+    let out = crate::output_bounded(cmd, Duration::from_secs(120)).expect("the copy ran");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("running 1 test"), "{text}");
+    assert!(out.status.success(), "{text}");
+}
+
+/// Stops each thread that reaches `at` until the test lets it go, telling
+/// the test the child's ID when it gets there.
+fn stop_at(at: super::Point) -> (std::sync::mpsc::Receiver<u32>, std::sync::mpsc::Sender<()>) {
+    let (reached, arrived) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    *super::HOOK.lock().unwrap() = Some(Box::new(move |point, id| {
+        if point == at {
+            reached.send(id).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    }));
+    (arrived, go)
+}
+
+/// Quitting while a child has started and isn't on the list yet waits for
+/// it to be listed, and kills it.
+#[test]
+fn quitting_while_a_child_starts_kills_it() {
+    const NAME: &str = "quitting_while_a_child_starts_kills_it";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let (arrived, go) = stop_at(super::Point::Started);
+    let starting =
+        std::thread::spawn(|| Tree::spawn(Command::new("sleep").arg("600")).expect("sleep starts"));
+    let id = arrived.recv().unwrap();
+    let quitting = std::thread::spawn(super::end_every_tree);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !quitting.is_finished(),
+        "quitting went ahead while a child was off the list"
+    );
+    go.send(()).unwrap();
+    let mut tree = starting.join().unwrap();
+    quitting.join().unwrap();
+    assert_eq!(tree.id(), id);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !tree.has_exited().expect("waitid") {
+        assert!(Instant::now() < deadline, "quitting didn't kill the child");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        Tree::spawn(&mut Command::new("true")).is_err(),
+        "a child started after quitting"
+    );
+}
+
+/// Quitting while a group has been signalled and is still on the list
+/// waits, and never signals that group once its leader is reaped.
+#[test]
+fn quitting_while_a_tree_ends_never_signals_it_after_the_reap() {
+    const NAME: &str = "quitting_while_a_tree_ends_never_signals_it_after_the_reap";
+    if !is_the_copy_for(NAME) {
+        return in_a_copy(NAME);
+    }
+    let mut tree = Tree::spawn(Command::new("sleep").arg("600")).expect("sleep starts");
+    let id = tree.id();
+    let (arrived, go) = stop_at(super::Point::Signalled);
+    let ending = std::thread::spawn(move || tree.end());
+    assert_eq!(arrived.recv().unwrap(), id);
+    let quitting = std::thread::spawn(super::end_every_tree);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !quitting.is_finished(),
+        "quitting went ahead while a signalled group was on the list"
+    );
+    go.send(()).unwrap();
+    let _ = ending.join().unwrap();
+    quitting.join().unwrap();
+    let steps: Vec<super::Step> = super::STEPS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, of)| *of == id)
+        .map(|(step, _)| *step)
+        .collect();
+    assert_eq!(steps, [super::Step::Killed, super::Step::Reaped]);
+}

@@ -23,10 +23,22 @@
 //! for the parent process). A descendant that leaves the group, with
 //! `setsid` or `setpgid`, is beyond our reach.
 //!
+//! A child in a group of its own doesn't get the signals sent to ours, such
+//! as a terminal's Ctrl-C, so a process that quits must end its children
+//! itself: [`end_every_tree`]. For that, every child is on a list from the
+//! moment it starts until we reap it, and one lock covers each step: we
+//! start a child and put it on the list under the lock (and start none once
+//! the process is quitting); we signal a group and take it off under the
+//! lock, and reap only after; and quitting signals every group on the list
+//! under it. So no child exists outside the list, and quitting never signals
+//! a group whose leader we have reaped.
+//!
 //! Elsewhere, a `Tree` kills only the child.
 
 use std::io;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
+#[cfg(unix)]
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::spawn_serialised;
 
@@ -45,12 +57,28 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// Starts `cmd`, as the leader of a new process group on Unix.
+    /// Starts `cmd`, as the leader of a new process group on Unix, unless
+    /// the process is quitting ([`end_every_tree`]).
     pub(crate) fn spawn(cmd: &mut Command) -> io::Result<Tree> {
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(cmd, 0);
+        let child = {
+            std::os::unix::process::CommandExt::process_group(cmd, 0);
+            let mut live = live();
+            if live.quitting {
+                return Err(io::Error::other(
+                    "the process is quitting, so it starts no more children",
+                ));
+            }
+            let child = spawn_serialised(cmd)?;
+            #[cfg(test)]
+            pause(Point::Started, child.id());
+            live.ids.push(child.id());
+            child
+        };
+        #[cfg(not(unix))]
+        let child = spawn_serialised(cmd)?;
         Ok(Tree {
-            child: spawn_serialised(cmd)?,
+            child,
             over: false,
             reaped: None,
             #[cfg(test)]
@@ -104,8 +132,12 @@ impl Tree {
             return self.status();
         }
         self.over = true;
-        self.reaped = Some(self.child.wait()?);
-        self.status()
+        #[cfg(unix)]
+        {
+            let id = self.child.id();
+            live().ids.retain(|&live| live != id);
+        }
+        self.wait()
     }
 
     /// Kills the child and its group, then reaps the child, unless we have
@@ -116,7 +148,14 @@ impl Tree {
         }
         self.over = true;
         #[cfg(unix)]
-        kill_group(self.child.id());
+        {
+            let id = self.child.id();
+            let mut live = live();
+            kill_group(id);
+            #[cfg(test)]
+            pause(Point::Signalled, id);
+            live.ids.retain(|&live| live != id);
+        }
         #[cfg(test)]
         {
             self.signals += 1;
@@ -124,7 +163,15 @@ impl Tree {
         // The leader itself, in case it has left its group. It isn't reaped
         // yet, so its ID is still its own.
         let _ = self.child.kill();
-        self.reaped = Some(self.child.wait()?);
+        self.wait()
+    }
+
+    /// Reaps the child, which is off the list.
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let waited = self.child.wait();
+        #[cfg(test)]
+        record(Step::Reaped, self.child.id());
+        self.reaped = Some(waited?);
         self.status()
     }
 
@@ -141,6 +188,87 @@ impl Drop for Tree {
     fn drop(&mut self) {
         let _ = self.end();
     }
+}
+
+/// The children we haven't tried to reap, by ID, and whether the process is
+/// quitting.
+#[cfg(unix)]
+struct Live {
+    ids: Vec<u32>,
+    quitting: bool,
+}
+
+#[cfg(unix)]
+static LIVE: Mutex<Live> = Mutex::new(Live {
+    ids: Vec::new(),
+    quitting: false,
+});
+
+/// The list, even after a thread panicked holding it: each change is a
+/// single step, so it is never left half made.
+#[cfg(unix)]
+fn live() -> MutexGuard<'static, Live> {
+    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For a process that is quitting: kills every child this crate started
+/// and hasn't reaped, with its group, and refuses to start any more. Each
+/// child is still reaped by whoever runs it. Does nothing except on Unix.
+pub fn end_every_tree() {
+    #[cfg(unix)]
+    {
+        let mut live = live();
+        live.quitting = true;
+        for &id in &live.ids {
+            kill_group(id);
+        }
+    }
+}
+
+/// Whether the child is on the list [`end_every_tree`] kills.
+#[cfg(all(test, unix))]
+fn is_listed(id: u32) -> bool {
+    live().ids.contains(&id)
+}
+
+/// Where the tests can stop a thread that holds the list's lock.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Point {
+    /// A child has started, and isn't on the list yet.
+    Started,
+    /// A group has been signalled, and is still on the list.
+    Signalled,
+}
+
+/// What the tests record about a child, in order.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Killed,
+    Reaped,
+}
+
+/// A test's hook at each [`Point`], called with the child's ID.
+#[cfg(test)]
+type Hook = Box<dyn Fn(Point, u32) + Send>;
+
+#[cfg(test)]
+static HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+static STEPS: std::sync::Mutex<Vec<(Step, u32)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn pause(point: Point, id: u32) {
+    if let Some(hook) = HOOK.lock().unwrap().as_ref() {
+        hook(point, id);
+    }
+}
+
+#[cfg(test)]
+fn record(step: Step, id: u32) {
+    STEPS.lock().unwrap().push((step, id));
 }
 
 /// Whether the child `id` has exited, leaving it unreaped.
@@ -185,6 +313,8 @@ fn kill_group(id: u32) {
     let Ok(group) = libc::pid_t::try_from(id) else {
         return;
     };
+    #[cfg(test)]
+    record(Step::Killed, id);
     // A group that has already gone, with only its zombie leader left, is
     // no error worth reporting.
     // SAFETY: `killpg` takes plain integers.
