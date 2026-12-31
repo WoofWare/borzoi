@@ -686,7 +686,7 @@ pub struct ParsedProject {
     /// it as well.
     ///
     /// **Not in the list, and not flagged** (#1250,
-    /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
+    /// `docs/completed/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
     /// `<Choose>` the walk leaves undecided, and the framework's symbols
     /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add
     /// ([`Self::build_added_symbols`] recognises these names). Flagging them
@@ -1351,7 +1351,10 @@ pub(crate) fn define_constants_from_escaped(
     // Split before decoding so A%3bB stays one symbol containing a semicolon.
     value
         .split_list()
-        .map(|fragment| fragment.unescape().trim().to_string())
+        // An escaped space at the start is part of the symbol. One at the end isn't,
+        // because `fsc` reads each argument from its own line of a response file, and
+        // trims the line.
+        .map(|fragment| fragment.unescape().trim_end().to_string())
         .filter(|s| !s.is_empty())
         .collect()
 }

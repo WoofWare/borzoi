@@ -27,8 +27,8 @@
 //!   committed one as visible as either.
 //!
 //! The `define_constants` facet is compared (a divergence still fails) but not
-//! recorded in the manifest: its contract is being reworked separately
-//! (`docs/sdk-implicit-defines-plan.md`).
+//! recorded in the manifest. `fsc_defines_grid` records our answers about symbols
+//! instead, for a fixed set of projects.
 //!
 //! ## Knobs
 //!
@@ -753,6 +753,19 @@ fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> 
             ),
         );
     };
+    // MSBuild prints the list with its escapes already decoded. So if one of our
+    // symbols contains a semicolon or starts with a space, we can't tell where
+    // MSBuild's symbols start and end, and we don't compare the lists.
+    // `fsc_defines_grid` compares such symbols with the compiler's own arguments.
+    if let Some(symbol) = defines
+        .iter()
+        .find(|symbol| symbol.contains(';') || symbol.trim() != symbol.as_str())
+    {
+        return FacetReport::skipped(
+            "define_constants",
+            format!("MSBuild's output doesn't show the escapes in {symbol:?}"),
+        );
+    }
     let ours = defines.to_vec();
     let theirs = split_msbuild_list(&msbuild.properties.define_constants);
     if ours == theirs {
@@ -1730,6 +1743,18 @@ mod tests {
         let report = compare_define_constants(&parsed, &msbuild);
 
         assert_eq!(report.status, FacetStatus::Diverged);
+    }
+
+    #[test]
+    fn define_constants_with_escaped_separators_are_not_compared() {
+        for (ours, theirs) in [("%20A", " A"), ("B%3bC", "B;C"), ("B%3bC", "B;DEBUG;C")] {
+            let parsed = parsed_with_define_constants(&[ours]);
+            let msbuild = msbuild_with_define_constants(&[theirs]);
+
+            let report = compare_define_constants(&parsed, &msbuild);
+
+            assert_eq!(report.status, FacetStatus::Skipped, "{ours}");
+        }
     }
 
     #[test]

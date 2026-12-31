@@ -16,7 +16,7 @@
 //!
 //! We assume that every other compiler input holds what its name suggests. For
 //! example, we don't check for a source file called `--define:X`. "Builds we
-//! don't handle" in `docs/sdk-implicit-defines-plan.md` lists the cases this
+//! don't handle" in `docs/completed/sdk-implicit-defines-plan.md` lists the cases this
 //! misses. The `fsc_defines_grid` test compares our answers with real builds.
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -73,8 +73,8 @@ Behind them lie two traps, and a defect of its own:
 - The verdict stayed `Certain` when a write in the SDK's own files was
   refused, so an SDK write the evaluator could not read was a wrong answer, not
   a decline. Stage 2b declines it, `TRACE`'s `<Choose>` aside.
-- `define_constants_from_escaped` trims each symbol after decoding it. For
-  `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we publish.
+- `define_constants_from_escaped` used to trim each symbol after decoding it. For
+  `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we published.
 
 ## Design
 
@@ -159,9 +159,9 @@ review found another way it differed from a real one.
 3. **Say which symbols the build may add** (done). `ParsedProject::build_added_symbols`
    does this. An `exact` line in the grid means that we gave no wrong answer, and lists
    the symbols we left undecided.
-4. **Escaped spaces.** One line of the grid is still `wrong`. If a symbol starts with an
-   escaped space, fsc receives the space as part of it, but we remove it. Once this is
-   fixed, the test will fail on any `wrong` line, and #1250 can close.
+4. **Escaped spaces** (done). If a symbol starts with an escaped space, fsc receives the
+   space as part of the symbol. We now keep it too. No line of the grid is `wrong` any
+   more, and the test fails if one ever is.
 
 ## Builds we don't handle
 

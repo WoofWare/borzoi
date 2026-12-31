@@ -36,7 +36,7 @@ use borzoi_verdict::Verdict;
 use crate::common::{self, Oracle, SplitMix64, soak_parameters};
 
 /// The symbols the SDK's evaluation adds to a debug build's list, which ours
-/// does not hold (`docs/sdk-implicit-defines-plan.md`).
+/// does not hold (`docs/completed/sdk-implicit-defines-plan.md`).
 const SDK_SYMBOLS: [&str; 1] = ["TRACE"];
 
 /// Evaluations side by side, each with an oracle of its own.
