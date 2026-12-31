@@ -133,6 +133,7 @@ impl<'a> FileFacts<'a> {
             type_budget_exceeded,
             type_walks,
             refused_equalities,
+            differs: _,
         } = walked;
         InferredFile {
             types,
@@ -176,6 +177,13 @@ impl<'a> FileFacts<'a> {
         self.resolved
             .resolution_at(range)
             .and_then(|res| self.resolved.resolved_def_id(res))
+    }
+
+    /// Whether the resolver reads an `exception` constructor this file declares
+    /// at `at`.
+    pub(super) fn is_exception_at(&self, at: TextRange) -> bool {
+        self.def_at(at)
+            .is_some_and(|def| self.resolved.def(def).kind == DefKind::ExceptionCase)
     }
 
     /// Whether `node` — a `let` declaration or one of its bindings — carries an

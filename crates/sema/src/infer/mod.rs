@@ -263,6 +263,15 @@
 //! [`Expected::Unknown`]: each relation FCS would take against it taints what
 //! it touches, where FCS would take it.
 //!
+//! **Code that F# may skip.** F# checks a lambda, a union case with its
+//! fields, a tuple, an `if` without an `else`, and a `while` against the type
+//! that is expected of them before it looks inside. If that check fails, it
+//! skips the inside. It also drops a lambda, a function or a `let` if it rejects
+//! its pattern. We often can't tell whether either happens ([`Gen::inside`]).
+//! Then we publish nothing from inside that code, and nothing outside it that
+//! depends on it. To be sure of the second, we infer the file twice
+//! ([`Assumption`]).
+//!
 //! **The faithful prefix and taint.** A decision ([`Gen::decide`]) is taken
 //! only while the binding's prefix is faithful ([`Scope::complete`]): the
 //! table then holds what FCS's does, but for its *tainted* classes — those a
@@ -502,7 +511,7 @@ use crate::resolve::{CaseKind, ItemId, Resolution, ResolvedFile};
 use crate::ty::{MAX_TYPE_DEPTH, Ty, TyKind, TyPath, TyTable, TyVid, TypeBudgetExceeded};
 #[cfg(test)]
 use crate::unify::Head;
-use crate::unify::{InferTable, TypeWalks};
+use crate::unify::{InferTable, TypeWalks, VarMark};
 
 mod annotations;
 mod application;
@@ -518,6 +527,7 @@ pub use extension_scope::GateInput;
 mod facts;
 mod finish;
 mod generalise;
+mod inside;
 mod lambdas;
 mod literals;
 mod members;
@@ -539,9 +549,10 @@ mod values;
 use annotations::*;
 use binder_env::BinderEnv;
 use decide::*;
-use emissions::{EmissionMark, Emissions, Receiver};
+use emissions::{EmissionMark, Emissions, Node, Receiver};
 use facts::*;
 use finish::*;
+use inside::*;
 use literals::*;
 use patterns::*;
 use project_types::*;
@@ -585,7 +596,8 @@ pub struct InferredFile {
     incompleteness: Vec<Vec<Incomplete>>,
     /// Each member access's **receiver** type at the access, keyed by the
     /// range of the dot after the receiver — recorded whether or not the
-    /// access resolves. See [`Self::receiver_type_at`].
+    /// access resolves, but not in code that F# may skip ([`Gen::inside`]). See
+    /// [`Self::receiver_type_at`].
     receiver_types: HashMap<TextRange, Ty>,
     /// The parameters whose published type is their annotation. See
     /// [`Self::parameter_annotation`].
@@ -885,6 +897,9 @@ pub enum Incomplete {
     /// The body of a function such as `let f<'a> …` fixes or merges an
     /// explicitly declared type variable, which F# rejects.
     RigidTypeVariable,
+    /// The binding uses a function that F# may have dropped because it rejects
+    /// the pattern of one of the function's parameters.
+    DroppedFunction,
     /// F# may accept a subtype at this use, but inference didn't allow for that
     /// conversion.
     LoosenedUse,
@@ -1077,10 +1092,47 @@ fn infer_file_in(
 ) -> InferredFile {
     let tys = session_table(env);
     let facts = FileFacts::build(file, resolved, env, &tys, preceding, anonymous_module);
-    let mut cx = Gen::new(&facts, &tys);
-    let damaged = cx.walk(file);
-    let walked = cx.finish(damaged);
+    let infer = |assumption| {
+        let mut cx = Gen::new(&facts, &tys, assumption);
+        let damaged = cx.walk(file);
+        cx.finish(damaged)
+    };
+    #[cfg(feature = "test-support")]
+    let runs = crate::test_support::inference_runs();
+    #[cfg(not(feature = "test-support"))]
+    let runs = InferenceRuns::AsNeeded;
+    let walked = match runs {
+        InferenceRuns::Trusting => infer(Assumption::Trusting),
+        InferenceRuns::AsNeeded | InferenceRuns::Both => {
+            let cautious = infer(Assumption::Cautious);
+            // One that ran out of its budget says nothing of what it would
+            // have done.
+            let ran_out = cautious.type_budget_exceeded.is_some();
+            if cautious.differs || ran_out || runs == InferenceRuns::Both {
+                cautious.agreed_with(infer(Assumption::Trusting))
+            } else {
+                cautious
+            }
+        }
+    };
     facts.into_inferred(walked)
+}
+
+/// Which of the two inferences (`Assumption`) to run on a file. Only tests
+/// choose anything but [`Self::AsNeeded`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(dead_code, reason = "only tests choose the others")
+)]
+pub enum InferenceRuns {
+    /// The cautious one, and the trusting one too if they could differ.
+    AsNeeded,
+    /// Both, always.
+    Both,
+    /// The trusting one alone. It may publish wrong answers from code that F#
+    /// skipped.
+    Trusting,
 }
 
 /// A file's session type table, seeded under `test-support` with the env's
@@ -1116,15 +1168,42 @@ struct Gen<'a> {
     binders: BinderEnv,
     /// What the walk emits for [`Gen::finish`] to read.
     out: Emissions,
+    /// What this inference assumes about code that F# may skip.
+    assumption: Assumption,
+    /// Whether this inference has done something that a
+    /// [trusting](Assumption::Trusting) one would do differently.
+    differs: bool,
+}
+
+/// What an inference assumes about code that F# may skip, when we can't tell
+/// whether F# checks it ([`Gen::inside`]).
+///
+/// We infer each file cautiously. If that ever does something that a trusting
+/// inference would do differently, we infer the file again, trustingly, and
+/// publish only the answers that both give ([`finish::Walked::agreed_with`]).
+///
+/// Neither inference is safe alone. A trusting one lets code that F# skipped fix
+/// the types of parameters. A cautious one knows less, and in some places
+/// inference says more when it knows less: `int e` has type `int` even if `e`
+/// is not typed, but not if `e` is known to be an `obj`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Assumption {
+    /// F# may have skipped it. Nothing found inside it is published, and nothing
+    /// in it fixes a type outside it.
+    Cautious,
+    /// F# checked it.
+    Trusting,
 }
 
 impl<'a> Gen<'a> {
-    fn new(facts: &'a FileFacts<'a>, tys: &'a TyTable) -> Self {
+    fn new(facts: &'a FileFacts<'a>, tys: &'a TyTable, assumption: Assumption) -> Self {
         Gen {
             facts,
             solver: Solver::new(tys),
             binders: BinderEnv::new(),
             out: Emissions::new(),
+            assumption,
+            differs: false,
         }
     }
 
