@@ -1,8 +1,8 @@
-# How right is borzoi on F# code by other people? (fourth version)
+# How right is borzoi on F# code by other people? (fifth version)
 
 **Correction for #2465:** web applications have two obstacles, not one. The second version said that applying the SDK's `Remove` would bring them back. It wouldn't: see point 1.
 
-This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 19 projects have figures; four more are running. Nothing in the product changes.
+This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 23 projects have figures, over 522,000 names. Nothing in the product changes.
 
 ## What matters most
 
@@ -10,7 +10,8 @@ This is `main` at `9dddaa8`, on Linux, with .NET SDK 10.0.401. 19 projects have 
    - The SDK says `<Compile Remove="wwwroot\**" />` (`Sdk.StaticWebAssets.StaticAssets.ProjectSystem.props`, line 48). We don't apply that, and give up on the project.
    - Without that line (`EnableDefaultContentItems=false`), the project is read, but **still no library name is answered**. `Microsoft.NET.Sdk.Publish.targets`, line 195, gives every `ProjectReference` a default: `<GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);WebPublishProfileFile</GlobalPropertiesToRemove>`. We then distrust the whole reference list, say "no specific cause was recorded", and answer nothing from any library. Adding just that `ItemDefinitionGroup` to a plain project takes it from 5 library names answered of 6 to none, though it has no project reference. The Worker SDK imports the same file, so it loses its library names too.
 2. **A framework symbol in one file refuses the project (#1254).** Library names go from answered to none; names of the same project fall by about a third, because each file is read alone.
-3. **When we do read a project, we are almost never wrong, but answer only half its names:** 50%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 100,000 of the 177,000: #1981, #2466, #2467, and members whose type is written down.
+3. **When we do read a project, 1 answer in 3,800 is wrong, but we answer only half the names:** 49%, against 68% on our own corpus (#1783). Four causes that need no new inference cost over 145,000 of the 268,000: #1981, #2466, #2467, and members whose type is written down (#2471).
+   - **Two of the wrong answers are in ordinary code, and new in this version:** with FSharp.Core 11.0.101, `List.toArray` after `open System.Collections.Generic` names .NET's `List` (7 below); and `Result.map` goes to FSharp.Core's function where the project's own auto-opened module defines it (4 below).
 4. **The parser is in very good shape.** Of 12,541 files, 12,471 give F#'s tree, none gives a different tree, and 31 are rejected that F# accepts, for about 12 reasons.
 5. **No crash or hang.** The slowest request took 4.9 s, on a busy machine; memory stayed at 310 MB over 1,600 requests on Suave.
 
@@ -62,16 +63,21 @@ Reasons that don't refuse the project, but lose its references:
 | Expecto | symbols | 11840 | 7073 | 8 | 4759 | 60% |
 | Hedgehog | as is | 14126 | 8402 | 0 | 5724 | 59% |
 | MathNet.Numerics.FSharp | package | 6321 | 3730 | 0 | 2591 | 59% |
+| B2R2.MiddleEnd.BinGraph | as is, FSharp.Core 11 | 9508 | 5583 | 32 | 3893 | 59% |
 | Oxpecker | as is | 7015 | 4069 | 0 | 2946 | 58% |
 | Dapper.FSharp | as is | 19683 | 11258 | 0 | 8425 | 57% |
+| Deedle | odd byte replaced | 50766 | 25858 | 2 | 24906 | 51% |
 | FParsec | flags | 15575 | 7932 | 0 | 7643 | 51% |
+| Fantomas.Core | `obj/` moved back | 37145 | 18650 | 1 | 18494 | 50% |
 | Falco | symbols | 3746 | 1884 | 0 | 1862 | 50% |
 | DiffSharp.Core | as is | 41561 | 19104 | 0 | 22457 | 46% |
-| FSharpLint.Core | as is | 29412 | 12270 | 3 | 17139 | 42% |
 | Suave | as is | 44492 | 20617 | 0 | 23875 | 46% |
+| FSharpLint.Core | as is | 29412 | 12270 | 3 | 17139 | 42% |
 | Paket.Core | as is | 70352 | 25681 | 0 | 44671 | 37% |
+| FSharpPlus | symbols | 66895 | 23709 | 0 | 43186 | 35% |
 | Donald | as is | 1507 | 532 | 0 | 975 | 35% |
 | FSharp.Control.TaskSeq | as is | 8147 | 2321 | 0 | 5826 | 28% |
+| **all** | | **521857** | **253988** | **66** | **267803** | **49%** |
 
 Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generated sources). Not built: FAKE's process library, FsPickler, Chiron, Legivel, Farkle (each fails under SDK 10).
 
@@ -79,12 +85,14 @@ Not comparable: Hopac, TypeShape (a C# project reference), FsYacc.Core (generate
 
 | | what goes wrong | uses | where | issue |
 |---|---|---|---|---|
-| 1 | a type parameter named again in an override or an interface's member | 10 | Prime, FSharpx.Collections, FSharpLint | none; I'd change the comparator, not the answer |
+| 1 | a type parameter named again in an override or an interface's member | 14 | Prime, B2R2, FSharpx.Collections, FSharpLint | the comparator will accept ours |
 | 2 | an extension's overload is missed | 12 | FsCheck, Unquote | #2114 |
 | 3 | `open FSharp.Core` is ignored | 7 | Expecto | #2212 |
-| 4 | the project's own auto-opened `module Array` loses to the library's | 1 | Expecto | none found; #2142 is near |
-| 5 | an active pattern whose body is `function` | 1 | FSharpLint | #2156 |
-| 6 | a hover shows `'a` where the argument's type isn't known | 1 | FSharpLint | none found |
+| 4 | the project's own auto-opened `module Array` or `Result` loses to the library's | 1, and 93 in FsToolkit.ErrorHandling (not one of the 23) | Expecto | none found; #2142 is near |
+| 5a | an active pattern whose body is `function` | 2 | FSharpLint, Deedle | #2156 |
+| 5b | an active pattern from an opened or auto-opened module: its argument is taken for a new name | 2 | Deedle, Fantomas | #1989 for a module that opens itself; the forms with a written `open` or a signature file are more |
+| 6 | a hover shows `'a` where the argument's type isn't known | 1 | FSharpLint | #2470 |
+| 7 | `List` and `Array` mean .NET's types, with FSharp.Core 11.0.101 | 28 | B2R2 | none found |
 
 **1. F# moves the type parameter.**
 ```fsharp
@@ -104,7 +112,14 @@ module Helpers =
         let twice (a: int array) = Array.append a a
 let g (a: int array) = Array.twice a        // F#: Helpers.Array. We say FSharp.Core's Array.
 ```
-- After `open System` we say the type `System.Array` instead. `twice` itself is answered rightly; only `Array` is wrong.
+- After `open System` we say the type `System.Array` instead. Here `twice` is answered rightly, and only `Array` is wrong.
+- **If the library has a function of that name too, the function is wrong as well.** With this in the project, `Result.map` in every later file of namespace `N` goes to FSharp.Core's:
+  ```fsharp
+  [<AutoOpen>]
+  module N.Shims
+  module Result =
+      let map (f: int -> int) (x: int) = f x
+  ```
 - F#'s rule is `NameResolution.fs`, `ResolveExprLongIdentPrim`, line 3635: `moduleSearch ad () +++ tyconSearch ad +++ envSearch`. It tries every module of the name that is in scope, newest first, and takes the first one that has the rest of the path. Only then does it try types. So the newest `Array` that has `twice` wins.
 
 **6. A property with a generic .NET type, given to a generic function.**
@@ -114,6 +129,14 @@ let use1 = all                              // hover says AggregateException -> 
 ```
 - Also `Seq.tryLast` of an `IList<T>` property, and `Seq.toList` of an `IEnumerable<string>` property. An array, a string, a `List<int>` parameter or a method's result is fine (shown rightly, or not shown).
 - F# unifies `seq<'T>` with the property's type, so `'T` is solved. We don't know the property's type, leave `'T` open, and then generalise it. A variable that meets an argument of unknown type mustn't be generalised: the type has to be withheld.
+
+**7. FSharp.Core 11.0.101, which SDK 11.0.100 brings, so every project there.** On the same code we're right with 10.0.103 and 11.0.100, and wrong with 11.0.101. I haven't looked for the cause.
+```fsharp
+open System.Collections.Generic
+let f (acc: int list) = acc |> List.toArray     // F#: FSharp.Core's List. We say System.Collections.Generic.List.
+open System
+let h (n: int) : int[] = Array.zeroCreate n     // F#: FSharp.Core's Array. We say System.Array.
+```
 
 The programs for 2, 3 and 5:
 ```fsharp
@@ -128,25 +151,36 @@ let (|MoreThan|_|) name most = function                                         
 let check name count call = match call with MoreThan name count -> true | _ -> false
 ```
 
+```fsharp
+// 5b, in one file. We take `missing` in the pattern for a new name.
+module Helpers =
+    let (|OneOf|_|) (set: string list) (str: string) = if List.contains str set then Some () else None
+open Helpers
+let g (missing: string list) (text: string) = match text with OneOf missing -> 1 | _ -> 2
+// 5b, with a signature file. The .fsi has `val (|Ends|): size: int -> range: int -> int * int`; a later file has:
+open Lib.R
+let f (length: int) range = match range with Ends length (a, b) -> a + b
+```
+
 Not our mistakes: FCS calls `Nullable`'s constructor `System..ctor`, and the comparator doesn't allow for it (4 in FsCheck, already taken out above). Debatable: in `make::s0`, a request at the first `:` answers for `make`, which ends there.
 
 ## Names with no answer
 
-177,000 names over 19 projects, each given one cause by its recorded reason and its place in the file:
+268,000 names over 23 projects, each given one cause by its recorded reason and its place in the file:
 
 | cause | names | share | issue |
 |---|---|---|---|
-| after `open` of one of the project's own modules (`List.map`, `string`, `int`) | 52,000 | 29% | #1981 |
-| a member of a value | 29,000 | 17% | split below |
-| anything inside a member of `type T with`, even a local `let` | 21,000 | 12% | #2466 |
-| an unqualified name or operator, nearly all after `open` of a module with a signature file | 17,000 | 10% | #2467 |
-| a namespace, module or type before a dot | 9,100 | 5% | #1783 |
-| a name inside a signature file | 7,000 | 4% | #1783 |
-| a name in an `open`, `namespace` or `module` line | 6,800 | 4% | |
-| a type parameter | 6,400 | 4% | #1783 |
-| a record field's label | 5,100 | 3% | #1783, #802 |
-| in a type whose custom operations aren't known | 4,100 | 2% | |
-| `&&` and `||`, **everywhere** | 1,900 | 1% | none found |
+| after `open` of one of the project's own modules (`List.map`, `string`, `int`) | 77,000 | 29% | #1981 |
+| a member of a value | 39,000 | 15% | split below |
+| anything inside a member of `type T with`, even a local `let` | 36,000 | 13% | #2466 |
+| an unqualified name or operator, nearly all after `open` of a module with a signature file | 22,000 | 8% | #2467 |
+| a type parameter (16,000 of them in FSharpPlus) | 21,000 | 8% | #1783 |
+| a namespace, module or type before a dot | 12,000 | 5% | #1783 |
+| a name in an `open`, `namespace` or `module` line | 8,700 | 3% | |
+| a name inside a signature file | 8,500 | 3% | #1783 |
+| a record field's label | 6,000 | 2% | #1783, #802 |
+| in a type whose custom operations aren't known | 4,400 | 2% | |
+| `&&` and `||`, **everywhere** | 2,500 | 1% | #2469 |
 
 Paket shows what #2467 is worth: without `Logging.fsi`, 32,586 names are answered instead of 25,681.
 
@@ -163,16 +197,16 @@ There were about 1,500, not 3,000 (B2R2 was in that count by mistake: I had comp
 
 | where the use is | names | share | of these, type written at the parameter |
 |---|---|---|---|
-| **in a member of a type**: inference doesn't enter those bodies | 11,000 | 37% | 2,800 |
-| a library's member, in code that inference walks (an overload, or the value's type isn't known) | 6,800 | 23% | 2,200 |
-| **a member of one of the project's own types**, even `r.N` of a record | 5,500 | 18% | 2,600 |
-| in a loop | 1,600 | 5% | 270 |
-| in an `if` without `else` | 1,500 | 5% | 540 |
-| in a computation expression | 890 | 3% | 170 |
-| in a record `{ … }` | 870 | 3% | 320 |
-| in `try` | 780 | 3% | 210 |
-| in a list or array `[ … ]` | 370 | 1% | 160 |
-| in `lazy`, `function` or an interpolated string | 350 | 1% | 100 |
+| **in a member of a type**: inference doesn't enter those bodies | 14,500 | 37% | 4,000 |
+| a library's member, in code that inference walks (an overload, or the value's type isn't known) | 8,600 | 22% | 2,900 |
+| **a member of one of the project's own types**, even `r.N` of a record | 8,200 | 21% | 4,500 |
+| in a loop | 2,400 | 6% | 420 |
+| in an `if` without `else` | 1,800 | 4% | 600 |
+| in a record `{ … }` | 970 | 2% | 370 |
+| in a computation expression | 970 | 2% | 190 |
+| in `try` | 870 | 2% | 220 |
+| in a list or array `[ … ]` | 510 | 1% | 210 |
+| in `lazy`, `function` or an interpolated string | 490 | 1% | 120 |
 
 ```fsharp
 type R = { N : int }
@@ -186,16 +220,17 @@ The same names by how the value is bound, for when those rows are done:
 
 | the value is | names | share |
 |---|---|---|
-| a function's parameter, type written | 6,500 | 22% |
-| `let x =` a call | 6,000 | 20% |
-| a lambda's parameter | 2,500 | 8% |
-| bound in a `match` case | 2,400 | 8% |
-| an expression, `f().X` or `xs.[i]` | 2,200 | 7% |
-| a member's parameter, type written | 2,100 | 7% |
-| a function's parameter, no type written | 1,400 | 5% |
-| `let x =` a block with its own `let` | 950 | 3% |
-| a `for … in` variable | 640 | 2% |
-| `let x =` a name or path; an `if`; a `match`; `new` | 2,100 | 7% |
+| a function's parameter, type written | 9,400 | 24% |
+| `let x =` a call | 7,800 | 20% |
+| an expression, `f().X` or `xs.[i]` | 3,100 | 8% |
+| a lambda's parameter | 3,000 | 8% |
+| bound in a `match` case | 3,000 | 7% |
+| a member's parameter, type written | 2,800 | 7% |
+| a function's parameter, no type written | 2,000 | 5% |
+| `let x =` a name or path; an `if`; a `match`; `new` | 3,000 | 8% |
+| `let x =` a block with its own `let` | 1,200 | 3% |
+| a `for … in` variable | 750 | 2% |
+| a class's constructor parameter, type written | 700 | 2% |
 
 ## Code that F# accepts and our parser doesn't
 
@@ -239,13 +274,14 @@ Everything is on `claude/other-authors-study` (not for merging). `study/README.m
 
 **Changed in the projects:** `global.json` moved away (they run on SDK 10); B2R2 targets net10 instead of net11; Fantomas's artifacts layout off; Deedle's odd byte replaced; MathNet's C# project replaced by its package.
 
-**Not checked:** find-references and hover on Paket, Suave, DiffSharp and the other large ones only on the unedited text (the harness's second copy, with non-ASCII text, doesn't fit in memory there); Windows and macOS; other SDKs, but for the web SDK. No subagent has looked at this: nothing in the product changed.
+**Not checked:** hover, go-to-definition and find-references on Suave, Fantomas and B2R2 (the harness needs too much memory for Suave, and I ran the other two by name only); on Paket, DiffSharp, Prime, Deedle, FSharpPlus and FSharpLint they ran on the plain text only, without the harness's second copy that has non-ASCII text; Windows and macOS; other SDKs, but for the web SDK. No subagent has looked at this: nothing in the product changed.
 
 ## What I'd fix first
 
 1. Both web obstacles together (#2465): every ASP.NET Core application comes back.
 2. #1254, for a tenth of the projects.
-3. #1981: 52,000 names, the most of any cause.
-4. #2466, 21,000, and #2467, up to 17,000.
-5. Members of the project's own types, and inference in members' bodies: up to 16,000 names together, 5,400 of them with the type written down.
-6. Small and cheap: #2468, #2463, #2212, `&&` and `||`, `HashSet<string>()`.
+3. #1981: 77,000 names, the most of any cause.
+4. #2466, 36,000, and #2467, up to 22,000.
+5. The wrong answers 7 and 4, before SDK 11 spreads: both name the wrong thing in ordinary code.
+6. #2471: up to 23,000 names, 8,500 of them with the type written down.
+7. Small and cheap: #2468, #2463, #2212, #2469.
