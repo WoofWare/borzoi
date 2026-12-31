@@ -151,6 +151,7 @@ mod parser_ifdef;
 mod parser_panic_sweep;
 mod parser_token_run_break_grid;
 mod parser_tree_height;
+mod prefix_op_after_close_grid;
 mod preprocessor_queried_symbols;
 mod print_roundtrip;
 mod recovery_sweep;
