@@ -62,7 +62,7 @@ By name only, with the study's harness on `main` at 8b51c73, with and without th
 |---|---|
 | formatting | passes |
 | Clippy, whole workspace, and `borzoi-sema` without features | passes |
-| all tests of `borzoi-sema` | 2,312 pass. 5 failed, all explained above, and those pass now |
+| all tests of `borzoi-sema` | 2,311 pass. 5 failed, all explained above, and those pass now |
 | the 5 sema sweeps that have a manifest | all pass, and no manifest moves |
 | `project-corpus-gate.sh resolution` | passes: no wrong answers, and no line of its manifest moves |
 | the pinned metric names of `borzoi-corpus-diff` | passes, with 14 new names for the new cause |
