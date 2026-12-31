@@ -1,6 +1,6 @@
 # #108, part 1: count a library's pattern's parameters by its type
 
-Branch `claude/library-active-patterns-108`, one commit on `9c524b0`: `bead8d78211958c031f78868f30ea698064c2d21`.
+Branch `claude/library-active-patterns-108`, one commit on `ee4d067`: `5880370334981a8145b957e7726493c9734c20c0`.
 
 Patterns that a library opens itself are part 2, on a branch of their own.
 
@@ -45,8 +45,8 @@ in the grid, and so is a third that `main` has too.
   it (`ReadValFacts::obsolete`). That also settles an attribute that only the
   implementation has: F# accepts the use, and so do we.
 - **A module's own `let` under a head that has no answer now,** as in `let (Same f r) = 1`.
-  `f` became a new value of the module, for other files too. Names that are parameters if F#
-  accepts the use at all aren't declared any more, and get no answer.
+  `f` became a new value of the module. #1847 has since landed and settles this for every such
+  head, so the branch needs nothing of its own for it.
 - **A parameter that isn't an expression,** such as `(a :: b)` or `_`: F# drops the whole
   clause (FS0723). `converts_to_expression` is F#'s own short list.
 
@@ -61,7 +61,7 @@ project's own pattern where a library's has the same name and takes a parameter.
 
 ## How I know
 
-`library_active_patterns_diff`: 7,723 names, none wrong but the two below. It crosses
+`library_active_patterns_diff`: 8,107 names, none wrong. It crosses
 the definitions with seven ways to reach them, one argument too few and too many, seven
 kinds of pattern with seven attributes, 21 kinds of argument, and shared compiled names.
 
@@ -70,13 +70,17 @@ none is wrong. 57 rows weren't compared: 41 are functions that share a compiled 
 (#2171), and 16 are values that the reader doesn't have as public methods.
 
 Undoing each part fails the tests. For the new ones: the attribute's source (6 names), the
-`let` (422), the argument (25), `voption` (9), the attributes of the modules around (3), the
-shared name (3).
+argument (25), `voption` (9), the attributes of the modules around (3), the shared name (3),
+and a pattern that may be hidden (298).
 
-## Known wrong, pinned in the test
+## What changed since `3449b9b`
 
-A module's own `let` with a head that borzoi can't settle still declares its
-arguments, as you're filing. Two names in the test.
+`main` got #1989 and #1847, which touch the same code.
+
+- Nothing is known to be wrong any more: the two names that the test pinned are right with #1847.
+- Where a later `open` may hide the pattern, #1989 declines each argument but the last. This
+  branch now declines the last one only if the pattern may take it as a parameter. Declining them
+  all lost right answers, which a test of #1989's caught.
 
 ## What it doesn't claim
 
@@ -108,16 +112,13 @@ update them. I'll do it when I rebase #2171.
 
 ## Checks
 
-**These are of `3449b9b`, the same change on `ba7d25d`.** I've since rebased it over #1989, which
-changed the same code, and resolved four small conflicts. The tests of the rebased commit are
-still to run, so please wait for them before a review. I'll update this report.
+**This commit's checks are running, so please wait for them before a review.** So far, the 198
+tests of `borzoi-sema` with "pattern" in their names pass. `3449b9b`, on an older `main`, passed
+everything below:
 
 - `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without features) and
-  strict rustdoc: clean.
-- `borzoi-assembly`: all pass (596 library, 500 others, 7 doctests).
-- The new tests and the sweep over packages: pass.
-- `borzoi-sema`: all pass (377 library, 1,936 others, 4 doctests).
-- The project gate's first step (`resolution`): passes, and its manifest doesn't move.
+  strict rustdoc, the `borzoi-assembly` and `borzoi-sema` suites, the sweep over packages, and
+  the project gate's first step (`resolution`).
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and `borzoi-oracle-harness`, the
   `sema` and `lsp` sweeps, and the gate's other steps.
 
