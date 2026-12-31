@@ -1,8 +1,12 @@
-# Accept a type parameter's own header where F# moves it (fifth version)
+# Accept a type parameter's own header where F# moves it (sixth version)
 
-**The commit:** `0aaefed` on `claude/accept-renamed-type-parameters`, on top of `main` at 7ffdad0. It replaces b1e83fa. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
+**The commit:** `e4fccf5` on `claude/accept-renamed-type-parameters`, on top of `main` at ba7d25d. It replaces 0aaefed. It changes the project comparison only (`crates/corpus-diff`) and adds the grid's row to `boundaries.tsv`: nothing that a user runs.
 
-**New in this version:** a member that writes any type parameter of its own is left alone, whatever its name is. The check that compared names is gone.
+**New in this version: the test alone.** Codex's round 5 found it slow, because all 242 cells were in one file. Now each of the 11 owners has a file, the properties have one, and all share one `UsesProjectOracle`.
+
+- **Time:** the three tests take 25 s here, on a machine that was busy with other tests. Codex measured 115 s before and 11 s after.
+- **The same cells:** the test counts 11 owners by 22 shapes, each once, and still wants the same number of moves undone in all. The code that undoes them hasn't changed.
+- **Run again, on the new base:** the three tests, Clippy on `borzoi-corpus-diff`, formatting, and three undo checks, which each fail at least two tests. The rest below is from the version before.
 
 **All 14 of these false alarms in the study are still gone**, measured again with this version. No member among them writes a type parameter. Prime (6), B2R2 (4) and FSharpx.Collections (2) have no wrong answers left. FSharpLint loses its 2 and keeps 1, which is a real one (#2156).
 
