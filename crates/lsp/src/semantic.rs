@@ -704,6 +704,10 @@ pub struct SemanticState {
     /// Resolutions of a project's references for an env in the open
     /// generation ([`Self::resolve_references`]).
     env_resolutions: u64,
+    /// How many of the next reference resolutions a test has made fail
+    /// transiently ([`ReferenceSet::retryable`]), as a timed-out restore does.
+    #[cfg(test)]
+    transient_resolutions: u32,
     /// Compile-order folds computed in the open generation
     /// ([`Self::end_generation`]).
     folds: u64,
@@ -1112,7 +1116,11 @@ impl SemanticState {
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
-        resolve_reference_dlls(
+        #[cfg_attr(
+            not(test),
+            expect(unused_mut, reason = "only a test makes one transient")
+        )]
+        let mut set = resolve_reference_dlls(
             project,
             dotnet_root,
             target_framework,
@@ -1125,7 +1133,20 @@ impl SemanticState {
             &recovered_ref_tfms,
             restore_env,
             observer.observer(),
-        )
+        );
+        #[cfg(test)]
+        if self.transient_resolutions > 0 {
+            self.transient_resolutions -= 1;
+            set.retryable = true;
+        }
+        set
+    }
+
+    /// Make the next `count` reference resolutions fail transiently, as a
+    /// timed-out restore does.
+    #[cfg(test)]
+    pub(crate) fn fail_next_resolutions(&mut self, count: u32) {
+        self.transient_resolutions = count;
     }
 
     /// Find the project's reference DLLs and record what we read to select them.
@@ -1787,8 +1808,7 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
         self.resolved_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
@@ -1800,14 +1820,14 @@ impl SemanticState {
     /// parsed under `symbols`.
     fn resolved_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<ResolvedPrefix>, Superseded> {
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
+        let symbols = &key.symbols;
         let project = key.as_path();
         let lookup_span = tracing::info_span!(
             "semantic.project_lookup",
@@ -1936,10 +1956,26 @@ impl SemanticState {
             // they must have been resolved against this exact env (a rebuilt env,
             // whose inputs moved or a transient-sidecar recovery, is a fresh
             // Arc, so the pointer check fails and we fold cold). See [`PrevFold`].
+            //
+            // With none of its own, a fold under one symbol set starts from
+            // another set's fold of the project against the same env: the
+            // two read the same files but those whose parse reads a name the
+            // sets give different values, and the incremental fold re-resolves
+            // every file whose tree, or whose view of the files before it,
+            // differs.
             let reusable_prev = self
                 .prev_resolved
                 .get(&key)
-                .filter(|prev| Arc::ptr_eq(&prev.env, &env));
+                .filter(|prev| Arc::ptr_eq(&prev.env, &env))
+                .or_else(|| {
+                    self.prev_resolved
+                        .iter()
+                        .filter(|(other, prev)| {
+                            other.project == key.project && Arc::ptr_eq(&prev.env, &env)
+                        })
+                        .min_by_key(|(other, _)| &other.symbols)
+                        .map(|(_, prev)| prev)
+                });
             took_incremental = reusable_prev.is_some();
             let resolve_span = tracing::info_span!(
                 "resolve_project",
@@ -2025,6 +2061,7 @@ impl SemanticState {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
                     shortfall,
+                    retryable,
                     parses: parses.clone(),
                 },
             );
@@ -2063,6 +2100,7 @@ impl SemanticState {
             resolved,
             env,
             shortfall,
+            retryable,
             parses,
         }))
     }
@@ -2147,8 +2185,7 @@ impl SemanticState {
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
         self.inferred_prefix_in(
-            project,
-            &SymbolSet::served(),
+            &FoldKey::new(project, &SymbolSet::served()),
             up_to_index,
             workspace,
             docs,
@@ -2157,22 +2194,20 @@ impl SemanticState {
     }
 
     /// [`Self::inferred_prefix_watched`], with the project's files parsed
-    /// under `symbols`.
+    /// under `symbols` ([`Self::resolved_prefix_in`]).
     fn inferred_prefix_in(
         &mut self,
-        project: &Path,
-        symbols: &SymbolSet,
+        key: &FoldKey,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
-        let Some(prefix) =
-            self.resolved_prefix_in(project, symbols, up_to_index, workspace, docs, watch)?
+        let Some(prefix) = self.resolved_prefix_in(key, up_to_index, workspace, docs, watch)?
         else {
             return Ok(None);
         };
-        let key = FoldKey::new(project, symbols);
+        let key = key.clone();
         let ResolvedPrefix {
             resolved,
             env,
@@ -2180,10 +2215,23 @@ impl SemanticState {
             ..
         } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
+        // As for the resolution, an inference under another symbol set
+        // against the same env stands in where this set has none: a file's
+        // inference is reused only where its resolution, and every file's
+        // before it, is the same allocation.
         let cached = self
             .inferred_projects
             .get(&key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
+            .or_else(|| {
+                self.inferred_projects
+                    .iter()
+                    .filter(|(other, cached)| {
+                        other.project == key.project && Arc::ptr_eq(&cached.env, env)
+                    })
+                    .min_by_key(|(other, _)| &other.symbols)
+                    .map(|(_, cached)| cached)
+            })
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
             && cached.shared_prefix(resolved) >= want
@@ -3120,6 +3168,8 @@ pub struct ResolvedPrefix {
     env: Arc<AssemblyEnv>,
     /// Why `env`'s identity set is incomplete, where it is.
     shortfall: Option<ReferenceShortfall>,
+    /// Whether a transient failure left `env` incomplete, so nothing caches it.
+    retryable: bool,
     parses: ProjectParses,
 }
 
@@ -6722,8 +6772,7 @@ mod tests {
         };
         let mut exports = |symbols: &SymbolSet| {
             let prefix = never_superseded(sema.resolved_prefix_in(
-                &proj,
-                symbols,
+                &FoldKey::new(&proj, symbols),
                 usize::MAX,
                 &mut ws,
                 &docs,

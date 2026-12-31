@@ -74,11 +74,34 @@ Each merges alone. Steps 1 and 2 change no answer.
    × files at the limit, and a generated test: projects of files with `#if` over random
    names, each with a random real symbol set; the real set agrees with one world on
    every name any world's parse reads, and each file parses the same under both.
-4. **Definition and hover over the worlds.** Where the fold refuses for undecided
-   symbols only, fold each world (lazily, on the first request that needs one), and
-   answer where every world gives the same answer: the same location, the same hover
-   text and range. A world that declines, or has no token at the position, disagrees.
-   Held by the two tests below.
+4. **Definition over the worlds.** Where the fold refuses for undecided symbols only,
+   fold each world (lazily, on the first request that needs one), and answer where
+   every world gives the same location. A world that can't be folded, declines, or
+   skips the code at the cursor disagrees, and so does one whose references failed
+   for a moment (a restore that timed out): the next request tries again. Hover isn't
+   answered over the worlds yet, but where they are tried it no longer says there is
+   no definition, which go-to-definition may find. The message that explains the
+   refusal says that go-to-definition sees other files only where every way the build
+   may define the project's `#if` names agrees. Held by the two tests below, two fixed
+   shapes (a path split by an `#if`, a module two files declare), and a server that
+   was edited, interrupted or asked twice, which answers definition, hover and the
+   message as a fresh one does (`symbol_sets_states`).
+
+   4b. **Grade the worlds in the whole-project gate.** Next after step 4, before
+   steps 5 and 6: until then CI grades this feature on generated projects only. The
+   gate (`corpus-diff`, `tools/ci/project-corpus-gate.sh`) skips a project whose files
+   read undecided names (`LoadSkip::DefineConstantsUncertain`). For such a project it
+   reads the real build's defines from MSBuild's `FscCommandLineArgs`, with the
+   compiler not run (the prototype's `built_defines`), and hands FCS those. The
+   handler differential (`compare_handlers`) then holds every definition
+   the server gives over the worlds to FCS's, as it holds any project's, and a server
+   told the real symbols (`Workspace::with_assumed_symbols`) to the same positions.
+   The manifest records each such project and how many of its uses the worlds
+   answer, so a change that answers fewer moves it.
+
+   4c. **Hover over the worlds.** The hover every world gives, the same text and
+   range, or none. "Found, but nothing to describe" is a case of its own, so a world
+   with no hover doesn't make hover fall back to the single file.
 5. **References, document and workspace symbols, semantic tokens, completion.** By the
    table below.
 6. **Diagnostics.** A file's list is published where every world gives the same list,
@@ -120,34 +143,33 @@ files where that is more. Every project the prototype saw has at most 5 names. O
 71 projects with an undecided name in the count, 1,024 refuses 3: two copies of the
 F# compiler in Fable (8 worlds over 330 files, 32 over 424) and Fantomas.FCS (16 over
 96). 2,048 would try Fantomas.FCS too, and double the worst case: every file reading
-every name, which at 1,024 takes 5 s to 17 s for definition and hover, by file size.
+every name, which at 1,024 takes 5 s to 17 s for definition, by file size.
 Past the limit, the project is refused as today, and the message names the undecided
 names and the limit. The limit is decided from the texts, so no cache, earlier
 request or order can change it.
 
 ## How the tests hold it
 
-- **Against F# under the real build's symbols.** The whole-project gate
-  (`corpus-diff`) hands FCS the defines that `LoadedProject` holds. For a project served
-  over worlds, FCS gets the real build's, read from MSBuild's `FscCommandLineArgs` with
-  the compiler not run (the prototype's `built_defines`), and every answer given must be
-  FCS's. Certain-implies-exact, as everywhere else.
-- **The worlds' answer is the real symbols' answer.** For every project the gate
-  serves over worlds, and for generated projects in the suite, a server told the real
-  symbols (`Workspace::with_assumed_symbols`, from the prototype) answers every
-  position the worlds answer, the same way. The prototype's count of "right in every
+- **Against F# under the real build's symbols.** `symbol_sets_fcs` (in `corpus-diff`)
+  generates projects with a real symbol set, hands FCS those defines, and holds every
+  definition given over worlds to FCS's. On real projects, step 4b.
+- **The worlds' answer is the real symbols' answer.** For generated projects in the
+  suite (`symbol_sets_answers`), and later for every project the gate serves over
+  worlds, a server told the real symbols (`Workspace::with_assumed_symbols`) answers
+  every position the worlds answer, the same way. The prototype's count of "right in every
   world, wrong with the real symbols" is this, and it must stay 0. It needs no FCS, so
   the generated version runs in the ordinary suite.
-- **The cost.** `observed_counts`: a second world builds no env and parses only the
+- **The cost.** `symbol_sets_counts`: a second world builds no env and parses only the
   files that read a name it changes; an edit to a file that reads no undecided name
-  refolds each world incrementally and finds the worlds again not at all.
+  parses it once for every world and refolds each world.
 
 ## Not in this plan
 
 - Ruling out worlds that can't happen (`NET7_0_OR_GREATER` without
   `NET5_0_OR_GREATER`). The prototype lost no name to them; it would save time for
   projects with many names.
-- `[<Conditional("X")>]`, filed separately.
+- `[<Conditional("X")>]` (#2485). Sema gives no type for such a call, so no world's
+  answer reads X. Where sema models it, X joins what the worlds vary.
 - Names the SDK can't write at all (`TEST_NET6_0_OR_GREATER`). Deciding them outright
   rests on a list of everything that feeds the SDK's names, which isn't closed, and the
   worlds handle such a name for the price of one more name.

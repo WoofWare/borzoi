@@ -43,6 +43,7 @@ use crate::server::State;
 use crate::workspace::Workspace;
 
 /// A go-to-definition response or a download needed before the server can reply.
+#[derive(Debug)]
 pub enum DefinitionOutcome {
     /// Resolved synchronously (`None` = no useful location → `Ok(null)`).
     Ready(Option<GotoDefinitionResponse>),
@@ -54,7 +55,7 @@ pub enum DefinitionOutcome {
 
 /// Fetch `url`, save the source to `dest` and use [`location_for_pending`] to build
 /// the reply. If downloads are unavailable, try [`url_location`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFetch {
     pub url: String,
     pub dest: PathBuf,
@@ -64,6 +65,7 @@ pub struct PendingFetch {
 
 /// A resolved referenced-assembly definition: an immediately-available location,
 /// or a cold remote source the shell must fetch.
+#[derive(Debug, PartialEq, Eq)]
 enum Located {
     Ready(Location),
     Deferred(PendingFetch),
@@ -206,7 +208,12 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(ProjectDefinition::NotServed);
+        return Ok(
+            match definition_over_symbol_sets(state, &path, uri, byte, watch)? {
+                Some(location) => ProjectDefinition::Served(Some(location)),
+                None => ProjectDefinition::NotServed,
+            },
+        );
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
@@ -221,6 +228,63 @@ fn project_definition(
         None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
         answer => ProjectDefinition::Served(answer),
     })
+}
+
+/// The definition every symbol set the project's build may use gives, where the
+/// project is refused only for names its build may add (#1254). `None` where
+/// the sets are not tried, one of them can't be folded, declines or skips the
+/// code at the cursor, or two of them differ.
+fn definition_over_symbol_sets(
+    state: &mut State,
+    path: &Path,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+) -> Result<Option<Located>, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
+    let Some(sets) = semantic.locate_file_over_symbol_sets(path, workspace, docs, watch)? else {
+        return Ok(None);
+    };
+    // Every set reads the code at the cursor, before any is folded.
+    if sets
+        .iter()
+        .any(|located| located.file().file.as_impl().is_none() || !located.reads(byte))
+    {
+        return Ok(None);
+    }
+    let mut agreed: Option<Located> = None;
+    for located in sets {
+        let State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = state;
+        let Some(resolution) =
+            semantic.file_resolution_watched(&located, workspace, docs, watch)?
+        else {
+            return Ok(None);
+        };
+        // References that could not be resolved this time (a restore that timed
+        // out) are tried again by the next request, not by the next set.
+        if resolution.retryable() {
+            return Ok(None);
+        }
+        let Some(definition) = fold_definition(state, &located, &resolution, uri, byte, watch)?
+        else {
+            return Ok(None);
+        };
+        if agreed.as_ref().is_some_and(|agreed| *agreed != definition) {
+            return Ok(None);
+        }
+        agreed = Some(definition);
+    }
+    Ok(agreed)
 }
 
 /// Where the folds' record at `byte` of the located file leads: `None` where
@@ -704,6 +768,56 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    /// Over symbol sets, a set whose references failed transiently gives no
+    /// answer, and nor does the request: the next one builds them again and
+    /// answers.
+    #[test]
+    fn a_set_whose_references_failed_transiently_answers_on_the_next_request() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        std::fs::write(
+            dir.join("P.fsproj"),
+            "<Project><ItemGroup><Compile Include=\"A.fs\" /><Compile Include=\"B.fs\" /></ItemGroup></Project>",
+        )
+        .unwrap();
+        let mut state = State::new();
+        state.workspace = crate::workspace::Workspace::default().with_ownership_ceiling(&dir);
+        let texts = [
+            ("A.fs", "module A\n#if NET8_0\n#endif\nlet a = 1\n"),
+            ("B.fs", "module B\nlet b = A.a\n"),
+        ];
+        let mut uris = Vec::new();
+        for (name, text) in texts {
+            std::fs::write(dir.join(name), text).unwrap();
+            let uri = <Uri as crate::uri::UriExt>::from_file_path(dir.join(name)).unwrap();
+            state.docs.insert(uri.clone(), text.to_string());
+            uris.push(uri);
+        }
+        let ask = |state: &mut State| match handle(
+            state,
+            GotoDefinitionParams {
+                text_document_position_params: lsp_types::TextDocumentPositionParams {
+                    text_document: lsp_types::TextDocumentIdentifier {
+                        uri: uris[1].clone(),
+                    },
+                    position: lsp_types::Position::new(1, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            },
+        ) {
+            DefinitionOutcome::Ready(answer) => answer,
+            DefinitionOutcome::Deferred(..) => panic!("a source to fetch"),
+        };
+        state.semantic.fail_next_resolutions(1);
+        assert_eq!(ask(&mut state), None, "a transient failure answers nothing");
+        let Some(GotoDefinitionResponse::Scalar(location)) = ask(&mut state) else {
+            panic!("the next request answers");
+        };
+        assert_eq!(location.uri, uris[0]);
+        assert_eq!(location.range.start, lsp_types::Position::new(3, 4));
+    }
 
     #[test]
     fn source_cache_dir_uses_the_persistent_root_by_default() {

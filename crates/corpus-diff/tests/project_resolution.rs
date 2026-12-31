@@ -44,6 +44,8 @@ mod served_compilation_diff;
 mod source_reference_gen;
 #[path = "project_resolution/source_references.rs"]
 mod source_references;
+#[path = "project_resolution/symbol_sets_fcs.rs"]
+mod symbol_sets_fcs;
 #[path = "project_resolution/walk_audit_grid.rs"]
 mod walk_audit_grid;
 
