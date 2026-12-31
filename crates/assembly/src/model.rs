@@ -35,6 +35,17 @@ pub struct AssemblyIdentity {
     pub public_key_token: Option<[u8; 8]>,
 }
 
+/// The public key token that every FSharp.Core is signed with.
+const FSHARP_CORE_PUBLIC_KEY_TOKEN: [u8; 8] = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a];
+
+impl AssemblyIdentity {
+    /// Whether this is FSharp.Core. Any assembly can have the name, so the
+    /// public key token must be FSharp.Core's too.
+    pub fn is_fsharp_core(&self) -> bool {
+        self.name == "FSharp.Core" && self.public_key_token == Some(FSHARP_CORE_PUBLIC_KEY_TOKEN)
+    }
+}
+
 /// A type as it appears in a .NET signature.
 ///
 /// For a named type, `assembly` is `None` for a local definition. Otherwise it
@@ -95,6 +106,48 @@ pub enum TypeRef {
         inner: Box<TypeRef>,
         readonly: bool,
     },
+}
+
+impl TypeRef {
+    /// Whether this is the type that an F# function type compiles to, in the
+    /// signature of a member of the assembly `declaring`.
+    fn as_function(&self, declaring: &AssemblyIdentity) -> AsFunction<'_> {
+        let TypeRef::Named {
+            assembly,
+            namespace,
+            name,
+            type_args,
+            ..
+        } = self
+        else {
+            return AsFunction::No;
+        };
+        if name != "FSharpFunc" || !namespace.iter().eq(["Microsoft", "FSharp", "Core"]) {
+            return AsFunction::No;
+        }
+        let [_, result] = type_args.as_slice() else {
+            return AsFunction::No;
+        };
+        // Any library can declare a type of this name.
+        let home = assembly.as_ref().unwrap_or(declaring);
+        if home.is_fsharp_core() {
+            AsFunction::Returns(&result.ty)
+        } else if home.name == "FSharp.Core" {
+            AsFunction::Unknown
+        } else {
+            AsFunction::No
+        }
+    }
+}
+
+/// What [`TypeRef::as_function`] finds.
+enum AsFunction<'a> {
+    No,
+    /// A function that returns this type.
+    Returns(&'a TypeRef),
+    /// It has the name of F#'s function type, from an assembly that calls
+    /// itself FSharp.Core and isn't signed as it.
+    Unknown,
 }
 
 /// A type argument or array element together with its nullability.
@@ -1207,6 +1260,45 @@ pub struct MethodLike {
     pub custom_operation: Option<CustomOperation>,
 }
 
+impl MethodLike {
+    /// How many arguments a value or function of an F# module takes, one after
+    /// another, by its type.
+    ///
+    /// The type can take more than the definition writes
+    /// ([`Self::arg_group_count`]). For example, `let above (p: int) = (<) p`
+    /// writes one argument and takes two. The compiled method returns the
+    /// function that takes the rest, with every type abbreviation expanded.
+    ///
+    /// `declaring` is the assembly that this method is in.
+    ///
+    /// `None` for a method that isn't a module's value or function, or where
+    /// the reader couldn't tell how many arguments the definition writes or
+    /// whether a type is a function.
+    pub fn arguments_taken(&self, declaring: &AssemblyIdentity) -> Option<usize> {
+        self.curried(declaring).map(|(taken, _)| taken)
+    }
+
+    /// [`Self::arguments_taken`], with the type that is left once they are
+    /// given.
+    pub fn curried(&self, declaring: &AssemblyIdentity) -> Option<(usize, &TypeRef)> {
+        if self.arg_groups == ArgGroups::NotFSharp || self.augmentation != Augmentation::No {
+            return None;
+        }
+        let mut taken = self.arg_group_count?;
+        let mut ty = &self.signature.return_type;
+        loop {
+            match ty.as_function(declaring) {
+                AsFunction::No => return Some((taken, ty)),
+                AsFunction::Returns(returned) => {
+                    taken += 1;
+                    ty = returned;
+                }
+                AsFunction::Unknown => return None,
+            }
+        }
+    }
+}
+
 /// An operation available inside an F# computation expression, as declared by
 /// `CustomOperationAttribute`. For example, in `b { … }` a custom operation on
 /// the builder `b` can shadow a name bound outside the expression.
@@ -1613,7 +1705,54 @@ pub struct CustomAttr {
 
 #[cfg(test)]
 mod tests {
-    use super::SkippedProjectionItem;
+    use super::{
+        AsFunction, AssemblyIdentity, FSHARP_CORE_PUBLIC_KEY_TOKEN, NullableType, Primitive,
+        SkippedProjectionItem, TypeRef, Version,
+    };
+
+    fn identity(name: &str, public_key_token: Option<[u8; 8]>) -> AssemblyIdentity {
+        AssemblyIdentity {
+            name: name.to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                build: 0,
+                revision: 0,
+            },
+            public_key_token,
+        }
+    }
+
+    /// `FSharpFunc<int, int>`, from each kind of assembly, by a reference to
+    /// that assembly and by a type of the declaring assembly's own.
+    #[test]
+    fn only_fsharp_core_has_the_function_type() {
+        let core = identity("FSharp.Core", Some(FSHARP_CORE_PUBLIC_KEY_TOKEN));
+        let other = identity("Library", Some(FSHARP_CORE_PUBLIC_KEY_TOKEN));
+        for (home, expected) in [
+            (core.clone(), "function"),
+            (other.clone(), "not a function"),
+            (identity("FSharp.Core", None), "unknown"),
+            (identity("FSharp.Core", Some([0; 8])), "unknown"),
+        ] {
+            for (assembly, declaring) in [(Some(home.clone()), &other), (None, &home)] {
+                let int = || NullableType::oblivious(TypeRef::Primitive(Primitive::I4));
+                let ty = TypeRef::Named {
+                    assembly,
+                    namespace: ["Microsoft", "FSharp", "Core"].map(String::from).to_vec(),
+                    name: "FSharpFunc".to_string(),
+                    type_args: vec![int(), int()],
+                    segment_arities: vec![2],
+                };
+                let found = match ty.as_function(declaring) {
+                    AsFunction::No => "not a function",
+                    AsFunction::Returns(_) => "function",
+                    AsFunction::Unknown => "unknown",
+                };
+                assert_eq!(found, expected, "{ty:?} in {declaring:?}");
+            }
+        }
+    }
 
     fn ns(name: &str) -> Vec<String> {
         SkippedProjectionItem {

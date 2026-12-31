@@ -14,6 +14,7 @@ use borzoi_verdict::Lookup;
 
 use crate::assembly_env::{EntityHandle, ManifestSurfacePosition};
 use crate::hash::HashSet;
+use crate::library_pattern::{ArgumentSplit, LibraryPattern};
 
 use crate::binders::{BinderRole, pattern_names};
 use crate::def::{Def, DefId, DefKind};
@@ -3984,14 +3985,13 @@ impl<'a> Resolver<'a> {
                         let opened_tag = opened_shape != OpenedApShape::NotATag;
                         let shadowed =
                             opened_tag && self.case_reference(&id_text(single)).is_none();
-                        let shape = match opened_shape {
-                            OpenedApShape::Known(shape) => Some(shape),
-                            OpenedApShape::Withheld => None,
-                            OpenedApShape::NotATag => self.resolution_active_pattern_shape(res),
-                        };
+                        let shape = self
+                            .resolution_active_pattern_shape(res)
+                            .filter(|_| !opened_tag);
                         // Whether the head is an active pattern whose arguments
                         // the walk cannot split: a withheld or shadowed opened
-                        // tag, or a shape with no parameter count to split on.
+                        // tag, a library's pattern that F# may reject here, or
+                        // a shape with no parameter count to split on.
                         // FCS may read any name argument as a parameter naming
                         // an outer value, so each is declined.
                         // A shadowed multi-case tag has no parameter to
@@ -4001,11 +4001,29 @@ impl<'a> Resolver<'a> {
                         // error FCS reports and recovers from by taking the
                         // pairs' patterns as the arguments, so its names are
                         // undecided too.
-                        let mut split_unknown = opened_shape == OpenedApShape::Withheld
-                            || shadowed && shape.is_none_or(|s| s.single_case)
-                            || shape.is_some() && p.name_pat_pairs().is_some();
+                        let mut split_unknown = shape.is_some() && p.name_pat_pairs().is_some();
+                        if opened_tag {
+                            let args: Vec<Pat> = p.args().collect();
+                            let split = match opened_shape {
+                                OpenedApShape::Known(pattern)
+                                    if p.name_pat_pairs().is_none()
+                                        && (!shadowed
+                                            || pattern == LibraryPattern::OneOfSeveral) =>
+                                {
+                                    pattern.split(args.len())
+                                }
+                                _ => None,
+                            };
+                            match split {
+                                Some(split) if !behind => {
+                                    self.apply_argument_split(split, &args);
+                                    split_applied = true;
+                                }
+                                Some(_) => {}
+                                None => split_unknown = true,
+                            }
+                        }
                         if let Some(shape) = shape
-                            && !shadowed
                             && !behind
                             && p.name_pat_pairs().is_none()
                         {
@@ -4034,6 +4052,17 @@ impl<'a> Resolver<'a> {
                         && let Some(cause) = self.bare_case_decline(&id_text(single), false)
                     {
                         self.record_decline(single.fcs_range(), DeclineSite::pre_walk(cause));
+                    }
+                    // An `open` that may hide a library's active pattern stopped
+                    // the walk from taking a bare applied head for it. If F#
+                    // does, some of the arguments are its parameters.
+                    if applied
+                        && let [single] = segs.as_slice()
+                        && !self.out.resolutions.contains_key(&single.fcs_range())
+                        && self
+                            .hidden_active_pattern_may_not_bind(&id_text(single), p.args().count())
+                    {
+                        undecided = true;
                     }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
@@ -4120,9 +4149,11 @@ impl<'a> Resolver<'a> {
     /// attribute ([`CaseAttributes`]), which FCS checks before the arguments,
     /// abandoning them; or the head is an active pattern whose parameters the
     /// walk cannot tell from its result ([`ApArgs::Unknown`], or an opened
-    /// tag whose shape is [withheld](OpenedApShape::Withheld) or shadowed by a
-    /// same-named value), so FCS may read any name argument as a use of an
-    /// outer value.
+    /// tag whose shape is [withheld](OpenedApShape::Withheld), shadowed by a
+    /// same-named value or
+    /// [hidden](Self::hidden_active_pattern_may_not_bind), or a library's
+    /// pattern that [FCS rejects or may](LibraryPattern::split)), so FCS may
+    /// read any name argument as a use of an outer value.
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the
     /// head. A qualified head it cannot resolve is an error that abandons the
@@ -4323,6 +4354,19 @@ impl<'a> Resolver<'a> {
             self.resolve_pat_types(arg);
         }
         ApArgs::Split
+    }
+
+    /// Resolve the arguments of a library's active pattern as
+    /// [`split_active_pattern_args`](Self::split_active_pattern_args) does a
+    /// project's: the parameters as expressions, and the result as a pattern.
+    fn apply_argument_split(&mut self, split: ArgumentSplit, args: &[Pat]) {
+        for arg in &args[..split.parameters] {
+            self.exclude_param_binders(arg);
+            self.resolve_pattern_arg_as_expr(arg);
+        }
+        if split.result {
+            self.resolve_pat_types(&args[split.parameters]);
+        }
     }
 
     /// Exclude the would-be binders of a *parameter* argument of an applied

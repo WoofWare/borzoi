@@ -893,19 +893,19 @@ impl<'a> Resolver<'a> {
                 // [`OpenFoldName::constant_pattern`]); demoted entries are
                 // `Deferred` and defer in the scan regardless.
                 entry.maybe_constant_pattern = e.constant_pattern;
-                // An assembly active-pattern tag carries its demangled recognizer
-                // shape (Stage 3b): its `Deferred` resolution has no identity to
-                // key the shape on, so the applied-head split reads it from here.
+                // An assembly active-pattern tag carries its recognizer
+                // (Stage 3b): its `Deferred` resolution has no identity to
+                // key it on, so the applied-head split reads it from here.
                 // But a **demoted** entry defers precisely because which
                 // constructor occupies the name is unknown — a residue-bearing
                 // open could hide a shadowing case, or two assemblies could
                 // contribute a same-named union case / differently-shaped
                 // recognizer that FCS binds by reference order — so its shape is
                 // untrustworthy and must not drive the split (certain-implies-exact).
-                entry.opened_ap_shape = match (e.ap_shape, demoted) {
+                entry.opened_ap_shape = match (e.active_pattern, demoted) {
                     (None, _) => OpenedApShape::NotATag,
                     (Some(_), true) => OpenedApShape::Withheld,
-                    (Some(shape), false) => OpenedApShape::Known(shape),
+                    (Some(pattern), false) => OpenedApShape::Known(pattern),
                 };
                 entries.push(entry);
             }
@@ -3503,6 +3503,23 @@ impl<'a> Resolver<'a> {
         // legal one, and committing it stays exact.
         self.case_reference_entry(name, false)
             .map(|entry| (entry.resolution, entry.opened_ap_shape))
+    }
+
+    /// Whether `name` is in scope as the case of a library's active pattern for
+    /// which some name in `written` arguments isn't a new one, or may not be.
+    /// For a head whose scan was stopped by an `open` that may hide the
+    /// pattern: F# may still find it.
+    pub(super) fn hidden_active_pattern_may_not_bind(&self, name: &str, written: usize) -> bool {
+        let key = NameKey::of(self.assemblies.names(), name);
+        self.lexical
+            .scopes
+            .iter()
+            .flat_map(|frame| frame.named_rev(key))
+            .any(|entry| match entry.opened_ap_shape {
+                OpenedApShape::NotATag => false,
+                OpenedApShape::Withheld => true,
+                OpenedApShape::Known(pattern) => !pattern.binds_all(written),
+            })
     }
 
     /// The scope entry [`case_reference`](Self::case_reference) resolves a

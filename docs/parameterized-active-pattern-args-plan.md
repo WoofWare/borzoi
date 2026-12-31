@@ -1,11 +1,11 @@
 # Shape-aware resolution of active-pattern arguments in pattern position
 
-> **Status:** Stages 1, 2, 3a, 3b and 3c delivered. What remains is the
-> *assembly auto-open* path: an `[<AutoOpen>]` module's recognizers reached
-> through an assembly-level AutoOpen enter no pattern scope, so their heads
-> decline and their arguments bind. Also open: an eta-reduced partial definition
-> (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
-> type's, so `DivBy a b` splits at the written count. Closes the pre-existing
+> **Status:** Stages 1, 2, 3a, 3b and 3c delivered. A library's pattern takes
+> as many parameters as its type says. A project's own goes by the parameters
+> that its definition writes, which can be fewer (`let (|DivBy|_|) d = mk d`,
+> #2156). A pattern that a library opens itself
+> (`[<assembly: AutoOpen("Library.Patterns")>]`, FSharp.Core's `KeyValue`) enters
+> no pattern scope, so its head declines and its arguments bind. A dotted head (`Library.Patterns.DivBy a`) still declines. Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the
 > `define_active_pattern` doc-comment) and flagged as codex finding 3a during the
 > `stage-1-sema-classification` review — see memory
@@ -430,15 +430,19 @@ first, shrinking the unknown-shape residue, and only the remainder is declined.
   `ProjectItems::active_pattern_shape_of`. **Unknown shape still keeps today's
   fabricate-a-binder behaviour — no declines in 3a.**
 - **3b — assembly side (delivered).** Assembly AP shape comes from metadata: the
-  mangled `|A|B|` name gives the cases and totality, and the **F# signature
-  pickle's argument-group count** gives `arity = groups − 1`. The count is the
-  pickle's, not the flattened IL parameter list's — that cannot tell `f a b`
-  from `f (a, b)`, which is why the projector blanks it and why an IL-derived
-  arity would have been a wrong commit. Attached to the fold's `opened_case`
-  entries, so a partial recognizer splits too.
-  **Not yet**: a recognizer reached through an `[<AutoOpen>]` module arrives by
-  the auto-open path, which carries no `ap_shape`, so its arguments still
-  fabricate binders.
+  mangled `|A|B|` name gives the cases and totality, and `arity` is one fewer
+  than the arguments that the pattern's type takes
+  (`MethodLike::arguments_taken`). That is the **F# signature pickle's
+  argument-group count**, plus one for each function type that the compiled
+  method returns: `let (|Above|_|) (p: int) = above p` writes one group and
+  takes two. The flattened IL parameter list can't give the group count, since
+  it doesn't tell `f a b` from `f (a, b)`. This count is exact, unlike the one
+  for a project's own pattern, so an opened tag has a type of its own
+  (`LibraryPattern`), which follows F#'s rule: a use with a count of arguments
+  that F# rejects declines, and so does a pattern whose attributes may make F#
+  reject it, or whose F# name the reader may not know.
+  **Not yet**: a recognizer in a module that a library opens itself carries no
+  `ap_shape`, so its arguments still fabricate binders.
 - **3c — decline the residue (delivered, #109).** An applied single-segment
   head whose arguments cannot be split declines every name under it, through
   the undecided-binder path (`mark_undecided_pattern_args`): each becomes an

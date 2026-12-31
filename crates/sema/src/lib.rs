@@ -61,6 +61,7 @@ mod function_ty;
 pub mod hash;
 mod infer;
 mod infer_project;
+mod library_pattern;
 mod match_reach;
 mod member_ty;
 mod names;
@@ -92,6 +93,7 @@ pub use infer_project::{
     InferredProject, PrecedingGap, PrecedingTypes, infer_project, infer_project_reusing,
     infer_project_reusing_with_reuse,
 };
+pub use library_pattern::{LibraryPattern, PartialResult};
 pub use overload::{ArityWindow, arity_window};
 pub use qnof::{QualifiedNameOfFile, qualified_names};
 pub use recovery::SyntaxRecovery;

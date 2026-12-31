@@ -242,6 +242,53 @@ pub fn invoke_fcs_dump_extension_members(anchor: &Path, dll: &Path) -> Vec<FcsEx
         .members
 }
 
+/// A value, function or member that a referenced library declares, as F# sees
+/// it (`fcs-dump`'s `library-members` kind).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct FcsLibraryMember {
+    /// The compiled names of the namespaces, modules and types around it,
+    /// without the suffix that counts type parameters.
+    pub path: Vec<String>,
+    /// `value` (a module's value or function), `literal`, `method`,
+    /// `property`, `accessor` or `event`.
+    pub kind: String,
+    /// The name that F# code uses.
+    pub name: String,
+    pub compiled_name: String,
+    pub is_instance: bool,
+    pub is_extension: bool,
+    pub is_public: bool,
+    /// Where it is declared, as `file:line:column`.
+    pub declared: String,
+    /// Its F# type, with every abbreviation expanded.
+    #[serde(rename = "Type")]
+    pub ty: String,
+    /// How many arguments the type of a module's value or function takes, one
+    /// after another. `None` for a member.
+    pub takes: Option<usize>,
+}
+
+/// Every value, function and member that `dll` declares, as F# reads them
+/// where `anchor` (any source file) references it beside `others`. An error is
+/// F#'s message for a library that it can't read.
+pub fn try_fcs_library_members(
+    anchor: &Path,
+    dll: &Path,
+    others: &[&Path],
+) -> Result<Vec<FcsLibraryMember>, String> {
+    let refs: Vec<&Path> = std::iter::once(dll).chain(others.iter().copied()).collect();
+    let line = try_invoke_fcs_dump_with_refs("library-members", anchor, &refs)?;
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        #[serde(rename = "Members")]
+        members: Vec<FcsLibraryMember>,
+    }
+    Ok(serde_json::from_str::<Reply>(&line)
+        .expect("fcs-dump library-members JSON shape")
+        .members)
+}
+
 /// [`invoke_fcs_dump_types_project`], with `refs` (extra `.dll`s) referenced
 /// by the project.
 pub fn invoke_fcs_dump_types_project_with_refs(
@@ -2752,6 +2799,28 @@ pub fn ensure_active_pattern_fixture_built() -> &'static Path {
                 .join("Release")
                 .join("net10.0")
                 .join("SemaActivePatternFixture.dll")
+        })
+        .as_path()
+}
+
+/// Build the library of active patterns
+/// (`tests/fixtures/library_active_patterns_env`, `LibraryActivePatterns.dll`)
+/// once per test binary and return the path of its `.dll`. `fsharp` becomes
+/// its `Generated.fs`.
+pub fn ensure_library_active_patterns_built(fsharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/library_active_patterns_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+            builds.dotnet_build(&project, "dotnet build the library of active patterns");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("LibraryActivePatterns.dll")
         })
         .as_path()
 }
