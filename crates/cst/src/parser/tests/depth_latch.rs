@@ -161,6 +161,7 @@ fn giving_a_file_up_whole_is_lossless_and_flat() {
         raw,
         run.tokens,
         run.adjacent_prefix_ops,
+        run.rbraces,
         TREE_HEIGHT_STOP,
     );
     parser.give_up_whole(FileKind::Impl);

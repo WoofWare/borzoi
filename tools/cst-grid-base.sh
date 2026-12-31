@@ -6,7 +6,9 @@
 # (`corpus_manifest::check_no_worse_than_base`).
 #
 # The grids run from this checkout's test code over REV's parser, so a grid
-# added or widened here is graded on both parsers alike.
+# added or widened here is graded on both parsers alike. The typed accessors
+# that the tests read trees through (src/syntax) are this checkout's too, so
+# that they may use one that REV doesn't have.
 #
 #   bash tools/cst-grid-base.sh [REV]
 set -euo pipefail
@@ -21,6 +23,8 @@ trap 'git -C "$repo" worktree remove --force "$scratch/base" >/dev/null 2>&1 || 
 git -C "$repo" worktree add --detach --quiet "$scratch/base" "$rev"
 rm -rf "$scratch/base/crates/cst/tests"
 cp -R "$tests" "$scratch/base/crates/cst/tests"
+rm -rf "$scratch/base/crates/cst/src/syntax"
+cp -R "$repo/crates/cst/src/syntax" "$scratch/base/crates/cst/src/syntax"
 mkdir "$scratch/out"
 
 # Other tests in the group check this checkout's fixes and fail over REV's
@@ -38,7 +42,7 @@ mkdir "$scratch/out"
     parser_diff_record_field_grid:: \
     parser_diff_brace_field_equals_grid:: parser_diff_operator_field_grid:: \
     parser_diff_quotation_op_name_grid:: \
-    parser_diff_obj_expr_interface_grid:: \
+    parser_diff_obj_expr_interface_grid:: parser_diff_obj_expr_layout_grid:: \
     parser_diff_glued_brack_pat_grid::glued_brack_pattern_recovery \
     >"$scratch/run.log" 2>&1
   # The ones that the recovery sweep runs.

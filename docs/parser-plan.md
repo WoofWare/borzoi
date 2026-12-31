@@ -281,9 +281,6 @@ fuller divergence catalogue is `docs/fcs-divergences.md`.)
 - **Bare head `*` wildcard** — `let r = *` / `- *` parse as
   `IndexRange(None,None)`; FCS rejects a head `*` on an offside rule we don't
   replicate. Every in-bracket / in-tuple / range-bound / infix use matches FCS.
-- **Multiple single-line object-expression interfaces** —
-  `{ new T() interface IA with … interface IB with … }`; FCS errors on the
-  second interface on a layout rule we don't replicate.
 - **`use mutable` / `use rec`** accepted where FCS errors (the modifier path is
   shared with `let`).
 

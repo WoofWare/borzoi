@@ -1244,6 +1244,15 @@ impl InterfaceImpl {
         accessor!("InterfaceImpl::members");
         children(&self.0)
     }
+
+    /// Value bindings in the `with` block, including those joined by `and`.
+    /// Only an interface of an object expression can have them, as in
+    /// `{ new T() with X = 1 interface I with Y = 2 }`. For a `with member …`
+    /// block use [`Self::members`].
+    pub fn bindings(&self) -> impl Iterator<Item = Binding> + '_ {
+        accessor!("InterfaceImpl::bindings");
+        children(&self.0)
+    }
 }
 
 impl GetSetMember {

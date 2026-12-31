@@ -13,6 +13,7 @@ impl<'src> Parser<'src> {
         raw_tokens: RawTokens<'src>,
         filtered_tokens: FilteredTokens<'src>,
         adjacent_prefix_ops: Vec<u32>,
+        rbraces: Vec<DroppedRBrace>,
         tree_height_stop: usize,
     ) -> Self {
         let mut block_depth_prefix = Vec::with_capacity(filtered_tokens.len() + 1);
@@ -37,6 +38,7 @@ impl<'src> Parser<'src> {
             filtered: FilteredCursor::new(filtered_tokens),
             adjacent_prefix_ops,
             block_depth_prefix,
+            rbraces,
             raw_consumed_end: 0,
             in_member_head: false,
             builder,
@@ -47,6 +49,7 @@ impl<'src> Parser<'src> {
             interp_nest: Vec::new(),
             obj_brace_base_new: None,
             obj_brace_base_no_arg: false,
+            obj_brace_base_end: None,
             depth: 0,
             depth_limit_hit: false,
             depth_limit_span: None,
@@ -67,6 +70,7 @@ impl<'src> Parser<'src> {
             self.raw_tokens,
             self.filtered.into_tokens(),
             self.adjacent_prefix_ops,
+            self.rbraces,
             stop,
         )
     }
@@ -618,6 +622,12 @@ impl<'src> Parser<'src> {
         }
         self.significant_raw_from(self.raw_pos, consumed)
             .map(|(t, _)| t)
+    }
+
+    /// Where the next significant raw token starts, or the end of the source.
+    pub(super) fn next_non_trivia_raw_start(&self) -> usize {
+        self.next_non_trivia_raw_at_pos_with_span()
+            .map_or(self.source.len(), |(_, span)| span.start)
     }
 
     /// The `n`-th (0-based) significant (non-trivia) raw token at/after the
@@ -1179,6 +1189,7 @@ mod tests {
                 ],
             ),
             Vec::new(),
+            Vec::new(),
             TREE_HEIGHT_STOP,
         );
         parser.builder.start_node(SyntaxKind::IMPL_FILE);
@@ -1206,6 +1217,7 @@ mod tests {
                     (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
                 ],
             ),
+            Vec::new(),
             Vec::new(),
             TREE_HEIGHT_STOP,
         );

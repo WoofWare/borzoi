@@ -15,8 +15,15 @@
 //! (no `with`) stays a `ComputationExpr(New …)`, which the regression tests at
 //! the bottom guard.
 
-use crate::common::assert_asts_match;
+use crate::common::{assert_asts_match, assert_parse_verdicts_match};
 use borzoi_cst::parser::parse;
+
+/// Assert that FCS and we both reject `source`.
+#[track_caller]
+fn assert_both_reject(source: &str) {
+    let accepted = assert_parse_verdicts_match(source);
+    assert!(!accepted, "FCS accepts {source:?}");
+}
 
 // ---- the reported bug: the bare `new T with member …` form ---------------
 
@@ -182,21 +189,12 @@ fn diff_ast_obj_expr_interface_only_deep_indent() {
     );
 }
 
-/// Interface-only with a *second* single-line interface — FCS rejects this
-/// (FS0010 on the second `interface`: a single-line interface-only form admits
-/// only one interface). Our parser is lenient here (the offside check FCS uses
-/// is not replicated), so this is a parser-level lossless-recovery assertion
-/// rather than a clean diff — same class as the documented repeated-separator /
-/// bare-`*` leniencies. The well-formed tree never corrupts; the only gap is the
-/// missing diagnostic.
+/// A second interface on the line of the first one's members: the members'
+/// block is still open there, so FCS rejects the `interface`, and so do we.
 #[test]
-fn obj_expr_interface_only_two_single_line_is_lenient() {
-    let src = "let x = { new System.Object() interface IA with member _.A () = () interface IB with member _.B () = () }\n";
-    let parse = parse(src);
-    assert_eq!(
-        parse.root.text().to_string(),
-        src,
-        "round-trip must be lossless on the lenient two-interface single-line form",
+fn obj_expr_second_interface_in_an_open_member_block_is_rejected() {
+    assert_both_reject(
+        "let x = { new System.Object() interface IA with member _.A () = () interface IB with member _.B () = () }\n",
     );
 }
 
@@ -370,30 +368,12 @@ fn diff_ast_obj_expr_value_binding_then_offside_interface() {
     );
 }
 
-/// A *single-line* value binding immediately followed by `interface …`
-/// (`{ new T() with X = 1 interface I with … }`) is FCS's "Unexpected keyword
-/// 'interface' in object expression" error — the same offside/layout rule that
-/// rejects the second single-line interface (`obj_expr_interface_only_two_single_line_is_lenient`).
-/// We don't replicate that layout check, so we accept it losslessly (an `OBJ_EXPR`
-/// with the binding and the interface) — a documented leniency, same class as the
-/// repeated-separator / single-line-interface ones. The well-formed offside form
-/// above is the clean diff; only the missing diagnostic differs here.
+/// An `interface` on the line of a value binding: the bindings' block is still
+/// open there, so FCS rejects the `interface`, and so do we.
 #[test]
-fn obj_expr_value_binding_single_line_interface_is_lenient() {
-    let src =
-        "let x = { new T() with X = 1 interface IDisposable with member _.Dispose () = () }\n";
-    let parse = parse(src);
-    assert_eq!(
-        parse.root.text().to_string(),
-        src,
-        "round-trip must be lossless on the lenient single-line value+interface form",
-    );
-    assert!(
-        parse
-            .root
-            .descendants()
-            .any(|n| n.kind() == borzoi_cst::syntax::SyntaxKind::OBJ_EXPR),
-        "still an object expression",
+fn obj_expr_interface_in_an_open_value_block_is_rejected() {
+    assert_both_reject(
+        "let x = { new T() with X = 1 interface IDisposable with member _.Dispose () = () }\n",
     );
 }
 
