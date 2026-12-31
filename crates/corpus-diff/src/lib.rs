@@ -3014,6 +3014,12 @@ fn visit_project(
         }
     }
     summary.record_project_assets(loaded.project.clone(), loaded.project_assets.clone());
+    if std::env::var_os("BORZOI_STUDY_REFS").is_some() {
+        for dll in &loaded.fcs_extra_refs {
+            eprintln!("STUDY ref {}", dll.display());
+        }
+        std::process::exit(0);
+    }
     let json = oracle
         .uses_project(&loaded)
         .map_err(|err| (ProjectSkip::FcsInvoke, err.to_string()))?;
