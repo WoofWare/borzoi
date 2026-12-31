@@ -18,6 +18,6 @@ pub use driver::{
 pub use expr::{Condition, ParseError, ParseErrorKind, parse_if_expr};
 pub use line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, WarningArgument,
-    WarningNumber, recognise_directive,
+    WarningNumber, names_in_conditions, recognise_directive,
 };
 pub use line_store::{LineDirective, LineDirectiveStore, Remapped};
