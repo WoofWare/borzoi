@@ -486,6 +486,9 @@ impl<'a> Gen<'a> {
         {
             return CallRegime::Otherwise(Incomplete::ExtensionInScope);
         }
+        if env.may_have_an_internal(handle, &name) {
+            return CallRegime::Otherwise(Incomplete::InternalMember);
+        }
         // The provably complete intrinsic group, instance or static per the
         // call's shape: an instance and a static member of one name never
         // share a candidate set (`HasCorrectObjArgs`).
@@ -1179,6 +1182,9 @@ impl<'a> Gen<'a> {
         let Some(handle) = env.lookup_type_if_certain(namespace, type_name, 0) else {
             return Wake::Declined(Incomplete::NoSuchMember);
         };
+        if env.may_have_an_internal(handle, name) {
+            return Wake::Declined(Incomplete::InternalMember);
+        }
         let Some((decl, idx, member_ty)) = env.instance_data_member(handle, name) else {
             return Wake::Declined(Incomplete::NoSuchMember);
         };

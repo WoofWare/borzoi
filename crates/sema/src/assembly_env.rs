@@ -19,6 +19,7 @@ use crate::ty::TyTable;
 
 pub(crate) mod existence;
 mod il_types;
+mod internal_members;
 mod type_index;
 
 pub use existence::ExistenceInput;

@@ -65,7 +65,8 @@ pub struct Checked {
 
 /// The method a call's text names: the member accessed on a parenthesised
 /// receiver (`(asR x).get_Z(1)`), or else the identifier between the last `.`
-/// before the argument list and that list (`"abc".Equals(1)`).
+/// before the argument list and that list (`"abc".Equals(1)`). Without an
+/// argument list, the text names a property (`x.Length`).
 fn probe_method_name(text: &str) -> &str {
     let spelled = match text.find(").") {
         Some(q) => {
@@ -73,7 +74,7 @@ fn probe_method_name(text: &str) -> &str {
             &after[..after.find('(').expect("an argument list")]
         }
         None => {
-            let head = &text[..text.find('(').expect("an argument list")];
+            let head = text.split('(').next().unwrap_or_default();
             &head[head.rfind('.').expect("a method call") + 1..]
         }
     };

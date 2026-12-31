@@ -93,6 +93,28 @@ module Suffixed =
 
 type Suffixed = { S: int }
 
+// Internal members with the names of public ones (tests/all/infer_internal_members_diff.rs).
+namespace Existence.Internals
+
+module Friend =
+    [<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("InternalMembersFriend")>]
+    do ()
+
+type Base() =
+    member _.Renewed = 1
+    member _.Renew() = 1
+    member _.Plain = 1
+
+type Heir() =
+    inherit Base()
+    member internal _.Renewed = ""
+    member internal _.Renew() = ""
+    member _.Overloaded(x: int) = x
+    member internal _.Overloaded(x: string) = x
+    static member Shared(x: int) = x
+    static member internal Shared(x: string) = x
+    member _.Alone() = 1
+
 // An extension holder in the global namespace, whose member vals the pickle
 // keeps in the CCU root, renamed so that only the pickle knows its logical
 // name.

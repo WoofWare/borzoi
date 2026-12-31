@@ -903,6 +903,9 @@ pub enum Incomplete {
     /// An extension member with this name could join the candidate methods in
     /// scope.
     ExtensionInScope,
+    /// The type may have an internal member with this name. F# would take that into
+    /// account if the library made the project its friend.
+    InternalMember,
     /// Inference found the candidate methods but couldn't choose an overload.
     /// For example, two candidates might accept the arguments.
     OverloadUnresolved,

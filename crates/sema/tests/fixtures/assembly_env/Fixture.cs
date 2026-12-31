@@ -11,6 +11,8 @@
 // Read through Ecma335Assembly::enumerate_type_defs, so only the .dll's logical
 // shape matters; the source is never compiled by Rust.
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("InternalMembersFriend")]
+
 namespace Demo
 {
     public class Thing
@@ -389,5 +391,36 @@ namespace ExtColl
     public static class StringExts
     {
         public static long Substring(this string s, double factor) => (long)(s.Length * factor);
+    }
+}
+
+// Internal members with the names of public ones (tests/all/infer_internal_members_diff.rs).
+// `existence_env` has the same in F#.
+namespace Internals
+{
+    public class Base
+    {
+        public int Renewed => 1;
+        public int Renew() => 1;
+        public int Plain => 1;
+    }
+
+    public class Heir : Base
+    {
+        internal new string Renewed => "";
+        internal new string Renew() => "";
+        public int Overloaded(int x) => x;
+        internal string Overloaded(string x) => x;
+        public static int Shared(int x) => x;
+        internal static string Shared(string x) => x;
+        protected int Alone(int x) => x;
+        public int Alone() => 1;
+    }
+
+    // An extension method can be called as an ordinary one too.
+    public static class Extensions
+    {
+        public static int Tag(this object x) => 1;
+        internal static string Tag(this string x) => x;
     }
 }
