@@ -180,15 +180,44 @@ pub struct ParseCounts {
     pub reused: u64,
 }
 
-/// The most recent parse of each file for each combination of parse settings.
+/// The most parses a cache holds of one file, across the inputs it is
+/// parsed under: one more than the most symbol sets a project is read under
+/// (32: `semantic::symbol_sets`), for the symbols its build is served under.
+/// Past it, the parse used longest ago goes, which costs only a parse.
+///
+/// So it bounds the parses the symbol sets of one project add to a file. It
+/// is not a bound on the file's parses alive: each project's own fold keeps
+/// the parse it read, evicted or not, so a file several projects link under
+/// different defines has one of those for each project besides.
+pub const MOST_VARIANTS: usize = 33;
+
+/// Remove from `held` the entries used longest ago, by `last_use`, until
+/// there are no more than [`MOST_VARIANTS`].
+pub fn evict_oldest<T>(held: &mut Vec<T>, last_use: impl Fn(&T) -> u64) {
+    while held.len() > MOST_VARIANTS {
+        let oldest = held
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, entry)| last_use(entry))
+            .map(|(i, _)| i)
+            .expect("a list past its bound is not empty");
+        held.remove(oldest);
+    }
+}
+
+/// The most recent parse of each file for each combination of parse settings,
+/// up to [`MOST_VARIANTS`] of them.
 #[derive(Debug, Default)]
 pub struct ParseMemo {
     /// Per file, by [`path_dedup_key`] of its lexically normalised path, the
-    /// latest parse under each set of inputs: normally one, and one more for
-    /// each other project setting a file linked into two projects is read
-    /// under. A parse of a new text replaces the one under the same inputs,
-    /// so editing a file does not grow its list.
-    files: HashMap<PathKey, Vec<Arc<SourceParse>>>,
+    /// latest parse under each set of inputs, with when it was last used:
+    /// normally one, one more for each other project setting a file linked
+    /// into two projects is read under, and one for each symbol set its
+    /// project is read under. A parse of a new text replaces the one under
+    /// the same inputs, so editing a file does not grow its list.
+    files: HashMap<PathKey, Vec<(u64, Arc<SourceParse>)>>,
+    /// What stamps a use, counted up by each.
+    uses: u64,
     counts: ParseCounts,
 }
 
@@ -216,19 +245,23 @@ impl ParseMemo {
             )]
             return Arc::new(SourceParse::new(Arc::clone(text), file_kind, symbols, lang));
         };
+        self.uses += 1;
+        let used = self.uses;
         let parses = self
             .files
             .entry(path_dedup_key(&lexically_normalize(path)))
             .or_default();
-        if let Some(hit) = parses
-            .iter()
-            .find(|parse| parse.answers(text, file_kind, symbols, lang))
+        if let Some((last, hit)) = parses
+            .iter_mut()
+            .find(|(_, parse)| parse.answers(text, file_kind, symbols, lang))
         {
             self.counts.reused += 1;
+            *last = used;
             return Arc::clone(hit);
         }
         let fresh = match parses
             .iter()
+            .map(|(_, parse)| parse)
             .find(|parse| parse.parses_alike(text, file_kind, symbols, lang))
         {
             Some(alike) => {
@@ -246,12 +279,28 @@ impl ParseMemo {
         };
         match parses
             .iter_mut()
-            .find(|parse| parse.has_inputs(file_kind, symbols, lang))
+            .find(|(_, parse)| parse.has_inputs(file_kind, symbols, lang))
         {
-            Some(slot) => *slot = Arc::clone(&fresh),
-            None => parses.push(Arc::clone(&fresh)),
+            Some(slot) => *slot = (used, Arc::clone(&fresh)),
+            None => {
+                parses.push((used, Arc::clone(&fresh)));
+                evict_oldest(parses, |(last, _)| *last);
+            }
         }
         fresh
+    }
+
+    /// How many parses the memo holds of `path`, under any inputs.
+    #[cfg(test)]
+    pub(crate) fn held(&self, path: &Path) -> usize {
+        self.files
+            .get(&path_dedup_key(&lexically_normalize(path)))
+            .map_or(0, Vec::len)
+    }
+
+    /// How many sources the memo has parsed since the generation began.
+    pub fn parsed(&self) -> u64 {
+        self.counts.parsed
     }
 
     /// Start counting a new generation.

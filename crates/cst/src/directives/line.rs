@@ -14,6 +14,7 @@
 
 use super::expr::{Condition, ParseError as ExprParseError, parse_if_expr};
 use crate::language_version::{LanguageFeature, LanguageVersion};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// A number read from `#nowarn` or `#warnon`. Any signed 32-bit integer
@@ -144,6 +145,28 @@ pub enum DirectiveErrorKind {
     ExpressionParse(ExprParseError),
     /// `#else` / `#endif` had trailing tokens other than a `// ...` comment.
     UnexpectedTokensAfterDirective,
+}
+
+/// Every symbol that a line of `source` spelt as an `#if` or `#elif` mentions,
+/// wherever the line is: in a region that is skipped, or inside a string or a
+/// comment. The preprocessor reads a condition only at the start of a line,
+/// through [`recognise_directive`], so whatever symbols are defined, the names
+/// it looks up are among these.
+pub fn names_in_conditions(source: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let bytes = source.as_bytes();
+    let starts = std::iter::once(0)
+        .chain((1..=bytes.len()).filter(|&at| matches!(bytes[at - 1], b'\n' | b'\r')));
+    for start in starts {
+        if let Some(Ok(Recognised {
+            directive: Directive::If(condition) | Directive::Elif(condition),
+            ..
+        })) = recognise_directive(source, start)
+        {
+            names.extend(condition.names().map(str::to_owned));
+        }
+    }
+    names
 }
 
 /// Read a directive at byte offset `line_start`, either zero or just

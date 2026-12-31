@@ -8,13 +8,15 @@ don't.
 
 ## Why it is sound
 
-Borzoi reads the symbols in one place: the preprocessor, as it parses a file. A parse
-records every name it looks up (`queried_symbols`). Let U be the undecided names that
-some parse reads, closed under "parse every world of U, add what those parses read".
-The real build's symbols agree with one world on U, and every file parses the same
-under both: the first directive where they differed would read a name outside U that
-a parse in that world read. So an answer every world gives is the answer borzoi gives
-under the real symbols. It says nothing about whether that answer is F#'s: that is the
+Borzoi reads the symbols in one place: the preprocessor, as it parses a file, and it
+reads a condition only on a line spelt as an `#if` or `#elif`. Let U be the undecided
+names that any such line of the project's files mentions, in skipped regions, strings
+and comments too (`borzoi_cst::directives::names_in_conditions`). Whatever symbols are
+defined, the names a parse looks up are among U and the decided ones. So the real
+build's symbols agree with one world on U, and every file parses the same under both.
+So an answer every world gives is the answer borzoi gives under the real symbols.
+Nothing rests on the scan being right: a world's fold still refuses a file that reads
+an undecided name, as every fold does. It says nothing about whether that answer is F#'s: that is the
 question borzoi is held to already, and the tests below hold this to it.
 
 One input is outside it: F# types a call to a member marked
@@ -64,11 +66,17 @@ Each merges alone. Steps 1 and 2 change no answer.
 2. **Share a parse between symbol sets that agree on what it read.** Done (#2477): a
    second symbol set parses only the files that read a name it changes, and the suite
    pins that count.
-3. **Find the worlds.** A function of the project's parses: the closure above, giving
-   the names and their worlds, or "too many" past the limit, or the refusal it meets
-   that isn't about symbols. Nothing serves it yet. Held by a generated test: projects
-   of files with `#if` over random names, each with a random real symbol set; the real
-   set agrees with one world on every name any world's parse read.
+3. **Find the worlds.** The scan above, and the limit below, worked out with the
+   refusal of the project's own fold, from its evaluation and texts alone, before any
+   file is parsed under a world. A project holds the folds of one group of worlds at a
+   time, and the worlds of one project add at most 32 parses of a file to the caches.
+   Each project's own fold keeps its own parse of the file besides, as it does without
+   worlds: a file several projects link under different defines has one for each.
+   Nothing serves the worlds yet. Held by a
+   property test of the scan (every name any parse reads is found), a table of names
+   × files at the limit, and a generated test: projects of files with `#if` over random
+   names, each with a random real symbol set; the real set agrees with one world on
+   every name any world's parse reads, and each file parses the same under both.
 4. **Definition and hover over the worlds.** Where the fold refuses for undecided
    symbols only, fold each world (lazily, on the first request that needs one), and
    answer where every world gives the same answer: the same location, the same hover
@@ -102,18 +110,23 @@ LSP allows, but no other answer does it today, so it is not in this plan.
 ## After an edit
 
 Each world's fold is incremental, as today's fold is, so an edit costs about W times
-today's incremental fold. The worlds are found again only when a changed file's
-`queried_symbols` changes: an edit that adds `#if NET9_0_OR_GREATER` adds a name, so
-the worlds double, and the new ones start from the old ones' folds. An edit that
-removes the last read of a name halves them.
+today's incremental fold. The worlds follow the texts: an edit that adds
+`#if NET9_0_OR_GREATER` adds a name, so the worlds double, and the next fold of the
+project drops the folds of the worlds it no longer tries. An edit that removes the last
+mention of a name halves them.
 
 ## The limit, and past it
 
-32 worlds (5 names): every project the prototype saw fits. Past it, the project is
-refused as today, and the message names the undecided names, as `UndecidedSymbols`
-does now. The limit is one constant; the cost of a world is measured by the
-`observed_counts` counters (parses, folds, envs built), which step 4 extends to count
-worlds.
+A project is tried where its `#if` and `#elif` lines mention at most 5 undecided names
+(32 worlds), and the worlds times its files are at most 1,024, or four times its
+files where that is more. Every project the prototype saw has at most 5 names. Of the
+71 projects with an undecided name in the count, 1,024 refuses 3: two copies of the
+F# compiler in Fable (8 worlds over 330 files, 32 over 424) and Fantomas.FCS (16 over
+96). 2,048 would try Fantomas.FCS too, and double the worst case: every file reading
+every name, which at 1,024 takes 5 s to 17 s for definition and hover, by file size.
+Past the limit, the project is refused as today, and the message names the undecided
+names and the limit. The limit is decided from the texts, so no cache, earlier
+request or order can change it.
 
 ## How the tests hold it
 
