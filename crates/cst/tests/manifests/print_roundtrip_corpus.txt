@@ -4520,7 +4520,7 @@ tests/FSharp.Core.UnitTests/FSharp.Core/OperatorsModule2.fs	kept=6 dropped=3 doc
 tests/FSharp.Core.UnitTests/FSharp.Core/OperatorsModuleChecked.fs	kept=4 dropped=1
 tests/FSharp.Core.UnitTests/FSharp.Core/OperatorsModuleDynamic.fs	kept=26 dropped=52 docs=0 docs lost: 1 in a dropped declaration
 tests/FSharp.Core.UnitTests/FSharp.Core/PrimTypes.fs	kept=27 dropped=21 docs=8
-tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs	parse errors
+tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs	kept=15 dropped=13
 tests/FSharp.Core.UnitTests/FSharp.Core/RefStructs.fs	kept=0 dropped=0
 tests/FSharp.Core.UnitTests/FSharp.Core/XmlDocumentationValidation.fs	kept=10 dropped=1 docs=3 docs lost: 1 in a dropped declaration
 tests/FSharp.Core.UnitTests/Interop/CSharpCollectionExpressions.fs	kept=0 dropped=0
@@ -4784,7 +4784,7 @@ tests/fsharp/core/measures/test.fsx	kept=62 dropped=391
 tests/fsharp/core/members/absil.fs	parse errors
 tests/fsharp/core/members/absil.fsi	signature file
 tests/fsharp/core/members/basics-hw-mutrec/test.fs	kept=14 dropped=1
-tests/fsharp/core/members/basics-hw/test.fsx	parse errors
+tests/fsharp/core/members/basics-hw/test.fsx	kept=1116 dropped=461 docs=3
 tests/fsharp/core/members/basics/test.fs	kept=775 dropped=256 docs=0 docs lost: 14 in a dropped declaration
 tests/fsharp/core/members/basics/test.fsi	signature file
 tests/fsharp/core/members/console/console2.fs	parse errors
@@ -4825,7 +4825,7 @@ tests/fsharp/core/quotes/test.fsx	kept=314 dropped=583 docs=5 docs lost: 4 in a 
 tests/fsharp/core/quotesDebugInfo/test.fsx	kept=18 dropped=20
 tests/fsharp/core/quotesInMultipleModules/module1.fsx	kept=1 dropped=2
 tests/fsharp/core/quotesInMultipleModules/module2.fsx	kept=13 dropped=1
-tests/fsharp/core/recordResolution/test.fsx	parse errors
+tests/fsharp/core/recordResolution/test.fsx	kept=37 dropped=0
 tests/fsharp/core/ref-ops-deprecation/test-langversion-preview.fsx	kept=5 dropped=1
 tests/fsharp/core/reflect/test.fs	kept=11 dropped=0
 tests/fsharp/core/reflect/test2.fs	kept=211 dropped=5
@@ -5228,7 +5228,7 @@ tests/fsharp/typecheck/sigs/neg20.fs	kept=129 dropped=51
 tests/fsharp/typecheck/sigs/neg21.fs	kept=2 dropped=15
 tests/fsharp/typecheck/sigs/neg23.fs	kept=17 dropped=17
 tests/fsharp/typecheck/sigs/neg24.fs	kept=79 dropped=11
-tests/fsharp/typecheck/sigs/neg25.fs	parse errors
+tests/fsharp/typecheck/sigs/neg25.fs	kept=20 dropped=27
 tests/fsharp/typecheck/sigs/neg26.fs	kept=5 dropped=7
 tests/fsharp/typecheck/sigs/neg27.fs	parse errors
 tests/fsharp/typecheck/sigs/neg27.fsi	signature file

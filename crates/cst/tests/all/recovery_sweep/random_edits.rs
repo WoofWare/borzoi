@@ -301,10 +301,13 @@ const ACCEPTED: &[&str] = &[
     "688 | FCS rejects, we accept",
     // #647: a `let` in a class, one column right of the one before it.
     "9445 | FCS rejects, we accept",
-    // #558: a `module` right of the `type` before it.
-    "11160 | loses NestedModule@80",
-    // #2524: a `type` in the body of a class, which FCS reports and keeps.
+    // #2524: a `type` in the body of a class, which FCS reports and keeps. The second
+    // follows debris that we now read a definition after, as FCS does.
     "6040 | loses Types@88",
-    // #558: a `let` right of the `type` before it, whose union is unfinished.
-    "8473 | loses Let@42",
+    "728 | loses Types@65",
+    // An `exception` with no name, after the same kind of debris.
+    "9327 | loses Exception@45",
+    // A `namespace` further right than an attributed `let`. We read it as a header,
+    // which takes what is before it out of its module, and FCS doesn't.
+    "7732 | loses Types@0",
 ];

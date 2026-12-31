@@ -243,12 +243,38 @@ fn every_declaration_after_every_other() {
             }
         }
     }
-    check("composed_pairs", Compared::Verdicts, &cases);
+    check("composed_pairs", Compared::Verdicts, &cases, &[]);
 }
 
 /// How many random programs the sweep grades.
 const PROGRAMS: u64 = 6_000;
 const SEED: u64 = 2;
+
+/// Keys of random programs that FCS rejects which the base file does not have, each
+/// with its reason. The parser at the base revision stops at the first definition with
+/// no separator before it, and we read on, to a second fault.
+const ACCEPTED: &[&str] = &[
+    // #2118: FCS gives an FS0058 to a line offside of an attributed `let`.
+    "1386 | FCS rejects, we accept",
+    "775 | FCS rejects, we accept",
+    // An `exception` after an attributed `let`, which FCS keeps with its FS0058.
+    "326 | loses Exception@189",
+    "751 | loses Exception@752",
+    // #2118: a `module` after an attributed `let`, whose block we leave open.
+    "3061 | loses NestedModule@592",
+    // FCS makes an expression of the rest of an attribute list (`B>]`), after
+    // attributes on something that takes none.
+    "1566 | loses Expr@90",
+    "2535 | loses Expr@126",
+    "2622 | loses Expr@107",
+    "3270 | loses Expr@79",
+    "3316 | loses Expr@153",
+    "4102 | loses Expr@65",
+    "4243 | loses Expr@195",
+    "624 | loses Expr@122",
+    "97 | loses Expr@307",
+    "98 | loses Expr@113",
+];
 
 #[test]
 #[ignore = "asks FCS about thousands of sources; run by tools/ci/corpus-sweeps.sh recovery"]
@@ -256,10 +282,10 @@ fn random_programs() {
     let cases: Vec<(String, String)> = (0..PROGRAMS)
         .map(|n| (n.to_string(), program(&mut Rng(SEED << 32 | n))))
         .collect();
-    check("composed_programs", Compared::Everything, &cases);
+    check("composed_programs", Compared::Everything, &cases, ACCEPTED);
 }
 
-fn check(sweep: &str, compared: Compared, cases: &[(String, String)]) {
+fn check(sweep: &str, compared: Compared, cases: &[(String, String)], accepted: &[&str]) {
     let wanted = std::env::var(EXPLAIN_ENV).ok();
     // The random programs alone compare everything. The sweep that a case is for
     // refuses one that it does not have.
@@ -275,7 +301,7 @@ fn check(sweep: &str, compared: Compared, cases: &[(String, String)]) {
         compared,
         super::UPDATE,
         cases,
-        &[],
+        accepted,
         wanted.as_deref(),
     );
 }

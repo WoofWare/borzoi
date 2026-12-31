@@ -519,6 +519,7 @@ tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Core/PrintfTests.fs att
 tests/FSharp.Core.UnitTests/FSharp.Core/NativeInterop.fs attribute x11
 tests/FSharp.Core.UnitTests/FSharp.Core/OperatorsModule1.fs attribute x4
 tests/FSharp.Core.UnitTests/FSharp.Core/PrimTypes.fs attribute x16
+tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs attribute x4
 tests/FSharp.Test.Utilities/CompilerAssert.fs let_decl
 tests/FSharp.Test.Utilities/CompilerAssert.fs member-of-type
 tests/FSharp.Test.Utilities/DirectoryAttribute.fs attribute

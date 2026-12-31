@@ -43,6 +43,7 @@ impl<'src> Parser<'src> {
             errors: ParseErrors::default(),
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
+            module_body_end: decls::ModulePlace::Separated,
             warnings: Vec::new(),
             interp_nest: Vec::new(),
             obj_brace_base_new: None,

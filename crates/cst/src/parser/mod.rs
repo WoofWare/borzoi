@@ -1406,6 +1406,8 @@ struct Parser<'src> {
     /// block and its gatherer stopped exactly at that block's `BlockEnd`,
     /// with nothing left for the recovery drain.
     rhs_closed_cleanly: bool,
+    /// Where the declaration loop stood at the end of the module body parsed last.
+    module_body_end: decls::ModulePlace,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
     warnings: Vec<ParseError>,

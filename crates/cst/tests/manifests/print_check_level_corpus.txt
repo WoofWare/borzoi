@@ -803,6 +803,7 @@ tests/fsharp/core/load-script/FlagCheck.fs	same
 tests/fsharp/core/load-script/FlagCheck.fsx	same
 tests/fsharp/core/math/numbers/test.fsx	same
 tests/fsharp/core/nested/test.fsx	same
+tests/fsharp/core/recordResolution/test.fsx	same
 tests/fsharp/core/reflect/test.fs	same
 tests/fsharp/core/refnormalization/DependentAssembly.fs	same
 tests/fsharp/core/samename/folder1/a.fs	same

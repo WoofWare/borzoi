@@ -66,23 +66,17 @@ const SURROUNDS: &[(&str, &str)] = &[
     (";\n", "let z = 2\n"),
     ("", "    let z = 2\n"),
     ("let a = 1\n", "    let z = 2\nlet y = 3\n"),
-    ("", ISSUE_1493_FOLLOWERS[0]),
-    ("", ISSUE_1493_FOLLOWERS[1]),
+    ("", "    let z = 2\n    let w = 3\nlet q = 4\n"),
+    ("", ISSUE_1493_FOLLOWER),
 ];
 
-/// Followers after which a record that does not parse cleanly loses a
+/// The follower after which a record that does not parse cleanly loses a
 /// declaration FCS keeps, as a whole one does on `main`
-/// (WoofWare/borzoi#1493): two indented `let`s, where `main` keeps the first
-/// after `{ a = b }` and loses the second, and a `;` that starts a line,
-/// after which `main` loses the `let` on it. Keeping the indented `let` that
-/// a broken record lost on `main` reaches the first; the second is lost
-/// after `{ a = b; c = }` as after `{ a = b }`. A loss in a cell with one of
-/// these followers that `main` does not have, of the shape
-/// [`issue_1493_loss`] writes, is pinned in `record_field_grid.accepted.txt`.
-const ISSUE_1493_FOLLOWERS: [&str; 2] = [
-    "    let z = 2\n    let w = 3\nlet q = 4\n",
-    "  ; let z = 2\nlet y = 3\n",
-];
+/// (WoofWare/borzoi#1493): a `;` that starts a line, after which `main` loses the
+/// `let` on it. A loss in a cell with this follower that the base does not have, of
+/// the shape [`issue_1493_loss`] writes, is pinned in
+/// `record_field_grid.accepted.txt`.
+const ISSUE_1493_FOLLOWER: &str = "  ; let z = 2\nlet y = 3\n";
 
 /// The record for `head` under `opener`, with `value` and the `}` at
 /// `closer`, its `{` at column `col` of its line.
@@ -302,20 +296,11 @@ fn fields_past_their_closer(source: &str, parse: &borzoi_cst::parser::Parse) -> 
     out
 }
 
-/// The losses WoofWare/borzoi#1493 accounts for, written by the shape of the
-/// cell and the declaration lost: after two indented `let`s, the second
-/// (`let w`), and after a line that starts with `;`, the `let` on it
-/// (`let z`). Any other loss in such a cell is not accepted.
+/// The loss WoofWare/borzoi#1493 accounts for in a cell: after a line that starts
+/// with `;`, the `let` on it. Any other loss in such a cell is not accepted.
 fn issue_1493_loss(source: &str) -> Option<String> {
-    let [two_lets, semicolon] = ISSUE_1493_FOLLOWERS;
-    let (follower, declaration) = if source.ends_with(two_lets) {
-        (two_lets, "let w")
-    } else if source.ends_with(semicolon) {
-        (semicolon, "let z")
-    } else {
-        return None;
-    };
-    let at = source.len() - follower.len() + follower.find(declaration)?;
+    let before = source.strip_suffix(ISSUE_1493_FOLLOWER)?;
+    let at = before.len() + ISSUE_1493_FOLLOWER.find("let z")?;
     Some(format!("{source:?} | loses module[0]/Let@{at}"))
 }
 

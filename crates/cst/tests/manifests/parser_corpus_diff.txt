@@ -93,7 +93,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_BeginWithUpp
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_BeginWithUppercase04.fsx	both-reject outside-damage 1/1/2
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_SampleFromSpec01d.fsx	both-reject exact 1/1/2
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/E_SampleFromSpec01d2.fsx	both-reject exact 1/1/2
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/SampleFromSpec01d.fsx	we-reject-fcs-accepts outside-damage 4/4/6
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/SampleFromSpec01d.fsx	we-reject-fcs-accepts exact 4/4/6
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/W_SampleFromSpec01c.fsx	both-reject divergent 1/1/2 at:module[0]/Let@354,module[0]/Let@381,module[0]/Expr@413
 tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/Diagnostics/E_ParsingRationalExponents.fsx	both-reject outside-damage 3/3/6
 tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/Diagnostics/E_ZeroDenominator.fsx	both-reject exact 2/2/4
@@ -249,7 +249,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/Pip
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/E_productioncoverage01.fs	both-reject exact 3/3/4
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/E_productioncoverage03.fs	both-reject outside-damage 1/1/7
 tests/FSharp.Core.UnitTests/FSharp.Core/ComparersRegression.fs	fcs-error
-tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs	we-reject-fcs-accepts divergent 27/27/29 at:module[0]/Types@3329
 tests/fsharp/core/attributes/test.fsx	range-divergent
 tests/fsharp/core/large/conditionals/LargeConditionals-maxtested.fs	we-reject-fcs-accepts divergent 2/4/5 at:module[0]/Expr@14619,module[0]/Expr@14670
 tests/fsharp/core/large/lets/LargeLets-500.fs	we-reject-fcs-accepts divergent 2/4/5 at:module[0]/Expr@14094,module[0]/Expr@14145
@@ -259,14 +258,13 @@ tests/fsharp/core/large/mixed/LargeSequentialLet-maxtested.fs	we-reject-fcs-acce
 tests/fsharp/core/large/sequential/LargeSequential-maxtested.fs	fcs-error
 tests/fsharp/core/load-script/loadfail1.fsx	both-reject exact 0/0/2
 tests/fsharp/core/longnames/test.fsx	range-divergent
-tests/fsharp/core/members/absil.fs	both-reject divergent 0/0/1 at:module[0]/Let@277
+tests/fsharp/core/members/absil.fs	both-reject divergent 0/0/1 at:module[0]/Types@19
 tests/fsharp/core/members/absil.fsi	both-reject divergent 15/15/17 beyond-fcs:532 at:module[0]/Val@2086,module[0]/Val@2125,module[0]/Val@2171,module[0]/Val@2227,module[0]/Types@2270,module[0]/Val@4543,module[0]/Val@4575,module[0]/Val@4623,+56#9be39c15
-tests/fsharp/core/members/basics-hw/test.fsx	we-reject-fcs-accepts divergent 1776/1779/1781 at:module[0]/Types@127766,module[0]/Let@127926,module[0]/Let@127953,module[0]/nested@127733/Types@127766,module[0]/nested@127733/Let@127926,module[0]/nested@127733/Let@127953
+tests/fsharp/core/members/basics-hw/test.fsx	range-divergent
 tests/fsharp/core/members/basics/test.fs	range-divergent
 tests/fsharp/core/members/console/console2.fs	both-reject divergent 5/5/7 at:module[0]/Expr@22
 tests/fsharp/core/nested/test.fsx	range-divergent
 tests/fsharp/core/printing/test.fsx	range-divergent
-tests/fsharp/core/recordResolution/test.fsx	we-reject-fcs-accepts divergent 34/40/42 at:module[0]/Types@989,module[0]/Types@1013,module[0]/Types@1037,module[0]/Types@1060,module[0]/Let@1096,module[0]/Let@1118,module[0]/nested@927/Types@989,module[0]/nested@927/Types@1013,+4#e82d19e6
 tests/fsharp/core/unicode/kanji-unicode-utf16.fs	non-utf8
 tests/fsharp/core/unicode/kanji-unicode-utf7-codepage-65000.fs	both-reject outside-damage 1/1/3
 tests/fsharp/regression/12322/test.fsx	we-reject-fcs-accepts divergent 7/493/494 at:module[0]/Open@6421,module[0]/Let@6435,module[0]/NestedModule@10558,module[0]/Expr@30992,module[0]/nested@10558/Let@10650,module[0]/nested@10558/Let@10669,module[0]/nested@10558/Let@10688,module[0]/nested@10558/Let@10707,+478#a36cd20f
@@ -281,7 +279,6 @@ tests/fsharp/typecheck/sigs/neg115.fs	both-reject outside-damage 2/2/3
 tests/fsharp/typecheck/sigs/neg13.fs	range-divergent
 tests/fsharp/typecheck/sigs/neg135.fs	both-reject outside-damage 1/1/2
 tests/fsharp/typecheck/sigs/neg19.fs	both-reject outside-damage 4/4/7
-tests/fsharp/typecheck/sigs/neg25.fs	we-reject-fcs-accepts divergent 60/63/65 at:module[0]/Types@5294,module[0]/Types@5423,module[0]/Let@5724,module[0]/nested@5251/Types@5294,module[0]/nested@5251/Types@5423,module[0]/nested@5251/Let@5724
 tests/fsharp/typecheck/sigs/neg27.fs	both-reject outside-damage 1/1/3
 tests/fsharp/typecheck/sigs/neg27.fsi	both-reject outside-damage 1/1/3
 tests/fsharp/typecheck/sigs/neg29.fs	both-reject outside-damage 2/2/4
@@ -316,7 +313,7 @@ tests/fsharp/typecheck/sigs/neg86.fsx	both-reject outside-damage 7/7/8
 tests/fsharp/typecheck/sigs/neg_anon_2.fs	both-reject outside-damage 0/0/3
 tests/fsharp/typecheck/sigs/pos24.fs	we-reject-fcs-accepts outside-damage 1/1/2
 tests/service/data/SyntaxTree/Exception/Missing name 01.fs	both-reject exact 1/1/3
-tests/service/data/SyntaxTree/Exception/Missing name 02.fs	both-reject outside-damage 1/1/3
+tests/service/data/SyntaxTree/Exception/Missing name 02.fs	both-reject exact 1/1/3
 tests/service/data/SyntaxTree/Exception/Missing name 03.fs	both-reject exact 1/1/3
 tests/service/data/SyntaxTree/Exception/Recover Function Type 01.fs	both-reject outside-damage 2/2/3
 tests/service/data/SyntaxTree/Expression/AnonymousRecords-01.fs	both-reject outside-damage 5/5/7
@@ -734,7 +731,7 @@ tests/service/data/SyntaxTree/Type/Module And Type Inside Type 01.fs	both-reject
 tests/service/data/SyntaxTree/Type/Module Between Constructors 01.fs	both-reject divergent 1/1/4 at:module[0]/Let@137,module[0]/nested@106/Let@137
 tests/service/data/SyntaxTree/Type/Module Inside Class 01.fs	both-reject divergent 1/2/4 at:module[0]/Let@118,module[0]/nested@98/Let@118
 tests/service/data/SyntaxTree/Type/Module Inside Class With Constructor 01.fs	both-reject outside-damage 1/1/4
-tests/service/data/SyntaxTree/Type/Module Inside Delegate 01.fs	both-reject divergent 1/2/4 at:module[0]/Let@144,module[0]/nested@113/Let@144
+tests/service/data/SyntaxTree/Type/Module Inside Delegate 01.fs	both-reject exact 2/2/4
 tests/service/data/SyntaxTree/Type/Module Inside Interface 01.fs	both-reject divergent 1/2/4 at:module[0]/Let@128,module[0]/nested@109/Let@128
 tests/service/data/SyntaxTree/Type/Module Inside Interface End 01.fs	both-reject divergent 1/1/2 at:module[0]/Let@166
 tests/service/data/SyntaxTree/Type/Module Inside Nested Type 01.fs	both-reject exact 4/4/6

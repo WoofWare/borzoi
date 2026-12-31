@@ -659,9 +659,10 @@ impl<'src> Parser<'src> {
         }
         // Arguments (`hashDirectiveArg*`): string / int literals and source
         // identifiers, on the directive's own line. Stops at the line-ending layout
-        // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token.
+        // virtual (`ODECLEND` / `OBLOCKSEP`) or any non-argument token, the name
+        // of a `type` or `module` whose keyword LexFilter swallowed among them.
         let mut arguments = 0usize;
-        loop {
+        while !self.at_swallowed_keyword() {
             match self.peek() {
                 Some((
                     Ok(FilteredToken::Raw(

@@ -1,39 +1,12 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_operator_field_grid::
-"module M\nlet a = 1\nlet x = seq { ( & ) =  } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = seq { ( & ) =  } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
-"module M\nlet a = 1\nlet x = seq { ( & ) =  }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@48
-"module M\nlet a = 1\nlet x = seq { ( & ) = \n        b } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@62
-"module M\nlet a = 1\nlet x = seq { ( & ) = \n        b } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
-"module M\nlet a = 1\nlet x = seq { ( & ) = \n        b }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
 "module M\nlet a = 1\nlet x = seq { ( & ) = \n        b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@66
-"module M\nlet a = 1\nlet x = seq { ( & ) = b } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
-"module M\nlet a = 1\nlet x = seq { ( & ) = b } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@51
-"module M\nlet a = 1\nlet x = seq { ( & ) = b }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@49
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
 "module M\nlet a = 1\nlet x = seq { ( & ) = b; B = c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@64
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; B = }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet a = 1\nlet x = seq { ( & ) = b; B\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c d } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c d } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c d }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet a = 1\nlet x = seq { ( & ) = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@62
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
 "module M\nlet a = 1\nlet x = seq { ( & ) = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = seq { ( & ) = b; }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
 "module M\nlet a = 1\nlet x = seq { ( & ) = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = seq { ( & ) = b\n      c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@61
-"module M\nlet a = 1\nlet x = seq { ( & ) = b\n      c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@59
-"module M\nlet a = 1\nlet x = seq { ( & ) = b\n      c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@57
 "module M\nlet a = 1\nlet x = seq { ( & ) = b\n      c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@65
 "module M\nlet a = 1\nlet x = seq { ( & ) = b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@57
 "module M\nlet a = 1\nlet x = seq { ( & )\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
@@ -688,39 +661,12 @@
 "module M\nlet a = 1\nlet x = seq { base.X\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet a = 1\nlet x = seq { base.\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
 "module M\nlet a = 1\nlet x = seq { base\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = { ( & ) =  } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@48
-"module M\nlet a = 1\nlet x = { ( & ) =  } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@46
-"module M\nlet a = 1\nlet x = { ( & ) =  }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@44
-"module M\nlet a = 1\nlet x = { ( & ) = \n        b } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = { ( & ) = \n        b } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = { ( & ) = \n        b }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
 "module M\nlet a = 1\nlet x = { ( & ) = \n        b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@62
-"module M\nlet a = 1\nlet x = { ( & ) = b } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@49
-"module M\nlet a = 1\nlet x = { ( & ) = b } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@47
-"module M\nlet a = 1\nlet x = { ( & ) = b }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@45
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
 "module M\nlet a = 1\nlet x = { ( & ) = b; B = c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@60
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = { ( & ) = b; B = }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
 "module M\nlet a = 1\nlet x = { ( & ) = b; B\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = { ( & ) = b; c d } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { ( & ) = b; c d } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = { ( & ) = b; c d }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
 "module M\nlet a = 1\nlet x = { ( & ) = b; c d\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@58
-"module M\nlet a = 1\nlet x = { ( & ) = b; c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@52
-"module M\nlet a = 1\nlet x = { ( & ) = b; c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
-"module M\nlet a = 1\nlet x = { ( & ) = b; c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@48
 "module M\nlet a = 1\nlet x = { ( & ) = b; c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@56
-"module M\nlet a = 1\nlet x = { ( & ) = b; } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
-"module M\nlet a = 1\nlet x = { ( & ) = b; } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@48
-"module M\nlet a = 1\nlet x = { ( & ) = b; }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@46
 "module M\nlet a = 1\nlet x = { ( & ) = b;\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@54
-"module M\nlet a = 1\nlet x = { ( & ) = b\n      c } + y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@57
-"module M\nlet a = 1\nlet x = { ( & ) = b\n      c } y\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@55
-"module M\nlet a = 1\nlet x = { ( & ) = b\n      c }\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
 "module M\nlet a = 1\nlet x = { ( & ) = b\n      c\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@61
 "module M\nlet a = 1\nlet x = { ( & ) = b\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@53
 "module M\nlet a = 1\nlet x = { ( & )\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@49
@@ -2719,33 +2665,6 @@
 "module M\nlet a = 1\nlet x = { base.X\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@50
 "module M\nlet a = 1\nlet x = { base.\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@49
 "module M\nlet a = 1\nlet x = { base\n    let z = 2\nlet y = 3\n" | loses module[0]/Let@48
-"module M\nlet x = seq { ( & ) =  } + y\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = seq { ( & ) =  } y\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = seq { ( & ) =  }\n    let z = 2\n" | loses module[0]/Let@38
-"module M\nlet x = seq { ( & ) = \n        b } + y\n    let z = 2\n" | loses module[0]/Let@52
-"module M\nlet x = seq { ( & ) = \n        b } y\n    let z = 2\n" | loses module[0]/Let@50
-"module M\nlet x = seq { ( & ) = \n        b }\n    let z = 2\n" | loses module[0]/Let@48
-"module M\nlet x = seq { ( & ) = b } + y\n    let z = 2\n" | loses module[0]/Let@43
-"module M\nlet x = seq { ( & ) = b } y\n    let z = 2\n" | loses module[0]/Let@41
-"module M\nlet x = seq { ( & ) = b }\n    let z = 2\n" | loses module[0]/Let@39
-"module M\nlet x = seq { ( & ) = b; B = c } + y\n    let z = 2\n" | loses module[0]/Let@50
-"module M\nlet x = seq { ( & ) = b; B = c } y\n    let z = 2\n" | loses module[0]/Let@48
-"module M\nlet x = seq { ( & ) = b; B = c }\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = seq { ( & ) = b; B = } + y\n    let z = 2\n" | loses module[0]/Let@48
-"module M\nlet x = seq { ( & ) = b; B = } y\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = seq { ( & ) = b; B = }\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = seq { ( & ) = b; c d } + y\n    let z = 2\n" | loses module[0]/Let@48
-"module M\nlet x = seq { ( & ) = b; c d } y\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = seq { ( & ) = b; c d }\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = seq { ( & ) = b; c } + y\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = seq { ( & ) = b; c } y\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = seq { ( & ) = b; c }\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = seq { ( & ) = b; } + y\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = seq { ( & ) = b; } y\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = seq { ( & ) = b; }\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = seq { ( & ) = b\n      c } + y\n    let z = 2\n" | loses module[0]/Let@51
-"module M\nlet x = seq { ( & ) = b\n      c } y\n    let z = 2\n" | loses module[0]/Let@49
-"module M\nlet x = seq { ( & ) = b\n      c }\n    let z = 2\n" | loses module[0]/Let@47
 "module M\nlet x = seq { (+) =  }\n  + y\n    let z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = seq { (+) =  }\n  + y\nlet z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = seq { (+) = \n              }\n  + y\n    let z = 2\n" | loses module[0]/Expr@9
@@ -3034,33 +2953,6 @@
 "module M\nlet x = seq { base.X = b\n      c\n            }\n  + y\nlet z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = seq { base.X = b\n      c\n          }\n  + y\n    let z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = seq { base.X = b\n      c\n          }\n  + y\nlet z = 2\n" | loses module[0]/Expr@9
-"module M\nlet x = { ( & ) =  } + y\n    let z = 2\n" | loses module[0]/Let@38
-"module M\nlet x = { ( & ) =  } y\n    let z = 2\n" | loses module[0]/Let@36
-"module M\nlet x = { ( & ) =  }\n    let z = 2\n" | loses module[0]/Let@34
-"module M\nlet x = { ( & ) = \n        b } + y\n    let z = 2\n" | loses module[0]/Let@48
-"module M\nlet x = { ( & ) = \n        b } y\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = { ( & ) = \n        b }\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = { ( & ) = b } + y\n    let z = 2\n" | loses module[0]/Let@39
-"module M\nlet x = { ( & ) = b } y\n    let z = 2\n" | loses module[0]/Let@37
-"module M\nlet x = { ( & ) = b }\n    let z = 2\n" | loses module[0]/Let@35
-"module M\nlet x = { ( & ) = b; B = c } + y\n    let z = 2\n" | loses module[0]/Let@46
-"module M\nlet x = { ( & ) = b; B = c } y\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = { ( & ) = b; B = c }\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = { ( & ) = b; B = } + y\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = { ( & ) = b; B = } y\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = { ( & ) = b; B = }\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = { ( & ) = b; c d } + y\n    let z = 2\n" | loses module[0]/Let@44
-"module M\nlet x = { ( & ) = b; c d } y\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = { ( & ) = b; c d }\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = { ( & ) = b; c } + y\n    let z = 2\n" | loses module[0]/Let@42
-"module M\nlet x = { ( & ) = b; c } y\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = { ( & ) = b; c }\n    let z = 2\n" | loses module[0]/Let@38
-"module M\nlet x = { ( & ) = b; } + y\n    let z = 2\n" | loses module[0]/Let@40
-"module M\nlet x = { ( & ) = b; } y\n    let z = 2\n" | loses module[0]/Let@38
-"module M\nlet x = { ( & ) = b; }\n    let z = 2\n" | loses module[0]/Let@36
-"module M\nlet x = { ( & ) = b\n      c } + y\n    let z = 2\n" | loses module[0]/Let@47
-"module M\nlet x = { ( & ) = b\n      c } y\n    let z = 2\n" | loses module[0]/Let@45
-"module M\nlet x = { ( & ) = b\n      c }\n    let z = 2\n" | loses module[0]/Let@43
 "module M\nlet x = { (+) =  }\n  + y\n    let z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = { (+) =  }\n  + y\nlet z = 2\n" | loses module[0]/Expr@9
 "module M\nlet x = { (+) = \n          }\n  + y\n    let z = 2\n" | loses module[0]/Expr@9

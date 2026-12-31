@@ -2,6 +2,7 @@
 //! exception reprs (both the impl-side `exception` defn and its `.fsi`
 //! counterpart).
 
+use super::decls::ModulePlace;
 use super::decls_type::WithHolder;
 use super::*;
 
@@ -675,8 +676,8 @@ impl<'src> Parser<'src> {
     ///   the `EXCEPTION_DEFN`, after a marker [`SyntaxKind::WITH_TOK`] — via the
     ///   `with`-augment helper ([`Self::parse_with_augmentation_members`]) shared
     ///   with the phase-9.13a type augmentation.
-    pub(super) fn parse_exception_defn(&mut self) {
-        self.parse_exception_defn_at(None);
+    pub(super) fn parse_exception_defn(&mut self) -> ModulePlace {
+        self.parse_exception_defn_at(None)
     }
 
     /// Parse an exception definition. With `cp = None` this is the plain form;
@@ -691,7 +692,9 @@ impl<'src> Parser<'src> {
     /// [`Self::parse_type_defn_at`], but `exception` is a real filtered token (not
     /// swallowed by LexFilter), so the caller skips the inter-line `BlockSep`
     /// itself and we simply `bump_into` the keyword.
-    pub(super) fn parse_exception_defn_at(&mut self, cp: Option<Checkpoint>) {
+    ///
+    /// Returns where the definition leaves the declaration loop.
+    pub(super) fn parse_exception_defn_at(&mut self, cp: Option<Checkpoint>) -> ModulePlace {
         match cp {
             Some(cp) => self.builder.start_node_at(cp, SyntaxKind::EXCEPTION_DEFN),
             None => self.builder.start_node(SyntaxKind::EXCEPTION_DEFN),
@@ -707,11 +710,15 @@ impl<'src> Parser<'src> {
         // (no repr — unlike the type augmentation's `OBJECT_MODEL_REPR` marker).
         // The filtered stream after the `with` is identical to the 9.13a type
         // augmentation, so the member loop + close-virtual drain are shared.
+        let mut place = ModulePlace::AfterDefinition;
         if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _))) {
             self.bump_into(SyntaxKind::WITH_TOK);
-            self.parse_with_augmentation_members(WithHolder::Type);
+            if !self.parse_with_augmentation_members(WithHolder::Type) {
+                place = ModulePlace::AfterUnended;
+            }
         }
         self.builder.finish_node(); // EXCEPTION_DEFN
+        place
     }
 
     /// Parse the shared exception `exconCore` (`pars.fsy:1101`) into the

@@ -5,6 +5,7 @@
 //! exception) live in [`super::decls_repr`] and object-model member bodies in
 //! [`super::decls_member`].
 
+use super::decls::ModulePlace;
 use super::*;
 
 /// What holds the members behind a `with`, which decides what FCS's grammar has there
@@ -86,8 +87,8 @@ impl<'src> Parser<'src> {
     ///
     /// Only the type-abbreviation form is parsed; record / union / enum /
     /// object-model bodies are later phase-9 slices.
-    pub(super) fn parse_type_defn(&mut self) {
-        self.parse_type_defn_at(None);
+    pub(super) fn parse_type_defn(&mut self) -> ModulePlace {
+        self.parse_type_defn_at(None)
     }
 
     /// Parse a `type … (and …)*` group. With `cp = None` this is the plain
@@ -98,7 +99,9 @@ impl<'src> Parser<'src> {
     /// (FCS attaches a type-header attribute to the first definition's
     /// `SynComponentInfo.attributes`; an `and`-chained definition carries its
     /// own, here always empty). Mirrors [`Self::parse_let_decl_at`].
-    pub(super) fn parse_type_defn_at(&mut self, cp: Option<Checkpoint>) {
+    ///
+    /// Returns where the group leaves the declaration loop.
+    pub(super) fn parse_type_defn_at(&mut self, cp: Option<Checkpoint>) -> ModulePlace {
         let (kw, type_span) = self
             .next_non_trivia_raw_at_pos_with_span()
             .expect("caller verified a swallowed `type`");
@@ -179,6 +182,16 @@ impl<'src> Parser<'src> {
         }
 
         self.builder.finish_node(); // TYPE_DEFNS
+        let last = self.filtered.pos().checked_sub(1);
+        match last.and_then(|last| self.filtered.tokens().kind_at(last)) {
+            // The members of a `with` that hasn't ended.
+            Some(FilteredKind::Virtual(Virtual::BlockEnd)) if !prev_closed => {
+                ModulePlace::AfterUnended
+            }
+            // A body closes with a layout token, or an `end` that LexFilter relabels.
+            Some(FilteredKind::Virtual(_)) => ModulePlace::AfterDefinition,
+            _ => ModulePlace::AfterTypeName,
+        }
     }
 
     /// Parse one type definition's `SynComponentInfo` header (name + optional

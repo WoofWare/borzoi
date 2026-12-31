@@ -1295,6 +1295,26 @@ fn recover_bracket_leftovers_grid_loses_no_declaration() {
     crate::common::corpus_manifest::check_no_worse_than_base("bracket_leftovers_grid", &keys, &[]);
 }
 
+/// Keys of [`recover_rhs_error_grid_loses_no_declaration`] that its base does not have.
+/// In each a `type` with no name comes right before a `module`. We take the module's
+/// name for the type's, as the base does where a separator stands before the `type`.
+const RHS_ERROR_GRID_ACCEPTED: &[&str] = &[
+    "nested | 0 type | between [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | 0 type | between module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | fun x -> type | between [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | fun x -> type | between module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | match 0 with | _ -> type | between [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | match 0 with | _ -> type | between module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | try 0 with | _ -> type | between [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "nested | try 0 with | _ -> type | between module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | fun x -> type | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | fun x -> type | deeper module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | match 0 with | _ -> type | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | match 0 with | _ -> type | deeper module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | try 0 with | _ -> type | deeper [<A>]⏎module B =⏎    let w = 1 | loses `let w = 1`",
+    "top | try 0 with | _ -> type | deeper module B =⏎    let w = 1 | loses `let w = 1`",
+];
+
 /// A block `let`'s right-hand side broken in each way that leaves its block
 /// with leftovers (an error at its own level, or inside a `match` clause, a
 /// lambda, an `if`, a `try` or a bracket), then a declaration or expression
@@ -1402,5 +1422,9 @@ fn recover_rhs_error_grid_loses_no_declaration() {
             "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_recovery::recover_rhs_error_grid"
         ),
     );
-    crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
+    crate::common::corpus_manifest::check_no_worse_than_base(
+        "rhs_error_grid",
+        &keys,
+        RHS_ERROR_GRID_ACCEPTED,
+    );
 }
