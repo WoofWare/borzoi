@@ -549,7 +549,9 @@ listed directory, a handful per evaluation.
 
 The axiom is of a version's directory, not of whatever its path leads to: at
 one path, one directory can take another's place, by a rename at the version or
-above it or by a link. So an assembly env reads a package's DLL through a handle
+above it or by a link. So what was read inside a version is trusted only while
+its path leads where it did (the follow-up "an installed version is trusted only
+while its path leads where it did"). And an assembly env reads a package's DLL through a handle
 on the version's directory (`workspace::PackageDirs`). The directory is opened
 before any read, and trusted if it and its commit marker, read relative to it,
 had settled before then; each DLL is opened relative to a handle on a directory
@@ -594,10 +596,10 @@ directory. There are three limits:
   its stamp. The version loses its trust, and its env is built again, though
   what was read of it stands.
 
-It covers the DLLs an env is built from. The reads that find them still rest on
-one look at the marker, after them (#1800), as an evaluation's do (#1819). A
-reference pack under a dotnet root has no marker, and is trusted wherever a read
-shows its version.
+It covers the DLLs an env is built from. The reads that find them are of what
+stands on the way to the version, and are asked again if that may have changed since
+they began, as an evaluation's are (#1800, #1819). A reference pack under a dotnet
+root has no marker, and is trusted wherever a read shows its version.
 
 A structural watch event still drops everything, so a client that watches
 files keeps today's coverage of an in-place rewrite of a versioned file.
@@ -5461,16 +5463,15 @@ Oracle:
   was served and what a fresh server served, and counts the cells of each kind and
   op. Which kinds and ops have such cells is a table (`MAY_BE_WRONG`): a wrong
   answer of any other kind and op fails, and so does a pair put right until it is
-  taken out. Each known defect has a test of its own that names cells served
-  wrongly and controls served rightly: #1800 a framework package swapped, and #1951
-  a longer way to a package or to the dotnet root. Where a package folder is does
+  taken out. The known defect has a test of its own that names cells served
+  wrongly and controls served rightly: #1951, a longer way to a package. Where a
+  package folder is does
   not matter: inside an SDK, a pack's version or another folder's package, spelt so
   or through a link.
   The env a build returns is held to less: each DLL is the one that stood at
   its path when it was read. Every swap of ordinary packages is served rightly,
   one between a directory's opening and what is read of it included. A swap while
-  the resolution lists a framework package's DLLs is no point of the grader's, and
-  can leave a wrong list however the package is named (#1800).
+  the resolution lists a framework package's DLLs is no point of the grader's.
   Files, packages and versions made around a package,
   and its ancestors moved away and back, cost no trust; a file made in the
   version's directory costs that version's, and no other's. A pack's
@@ -5868,6 +5869,99 @@ and both DLLs in the build. Resolving again after a save opens the same four, an
 saved source, and builds nothing: the library's DLL and debug file are read
 whole once more on each such resolution, which a server that did not judge
 the build would not make at all.
+
+### Follow-up: an installed version is trusted only while its path leads where it did
+
+**Dependencies**: Stage 3b; the follow-up "any event doubts what rests on a mount
+that is not known".
+
+We never ask again what we read inside an installed version (D3). We used to ask only
+that a directory was still at its path. So when somebody moved their package folder to
+another disk and left a link behind, or renamed another version into place, the server
+went on using the old files until a structural watch event (#2289). The same was true
+of the SDK, its packs and its workload manifests.
+
+**The rule.** We trust what we read in a version while its path leads to the directory
+we read it in, by the way it did then (`read_checks::Route`).
+
+- *The path leads to another directory.* The evaluation, or the env, is dropped and made
+  again. We don't compare the files, as a package put there may not be finished: only a
+  new evaluation looks for its commit marker.
+- *It leads to the same directory another way*, or a stamp on the way is too recent to
+  rely on, or a watch event has put the way in doubt. We ask again everything we read in
+  that version. If it's all as it was, we trust it again.
+
+Any watch event puts a way in doubt if a step of it is on a mount that isn't known. So
+a file rewritten there behind its stamp is seen after the next event of any kind, and we
+compare files by their bytes then, not by their stamps.
+
+**How we hold the way.** Most of it is shared: every package has the package folder and
+what is above it in common. What is left costs each version one call in each generation,
+as the check it replaces did.
+
+- Usually we hold each step. The last is the directory that names the version. Its stamp
+  moves when another entry takes that name.
+- If no file we read there is behind a link, and we asked for no file's real path, only
+  the directory at the end matters. Then we hold that, by a `stat` of the version's path.
+
+We hold each step where a link lies below the version, because the kernel limits how many
+links one path may follow. A longer way to the same directory can lose the file and not
+the directory. macOS also limits how long a link's target and the rest of the path are
+together, so there the path we `stat` is padded with `.`s to the length of the longest
+path we read.
+
+**While an evaluation runs.** If anything on the way changed after the reads began, or
+less than 2 s before, we don't trust them yet. The next generation asks them all again
+(#1819). The same goes for an env's search for its DLLs (#1800).
+
+**Not covered.**
+
+- A file system mounted on the version's own directory, where we hold each step. It moves
+  no stamp above it. A structural event shows it. Seeing it without one would take a
+  second call for each version: 18 more on WoofWare.Incremental, and for a project with
+  150 packages up to 150 more, one for each package the evaluation imports from.
+- One mounted anywhere on the way while an evaluation runs, for the same reason.
+- A change to the version itself, as D3's axiom says there is none. That includes the
+  permissions of its directory, and what a link inside it leads to outside it.
+- On macOS and Windows, a folder renamed only by case. The real paths we recorded keep
+  the old spelling.
+- An env's package DLLs, which are held by their directory's stamp alone (#1951).
+
+**Cost.** The `stat`s that `edit_counts` finds on WoofWare.Incremental, which trusts 18
+versions, 16 of them workload manifests:
+
+| | before | after |
+|---|---:|---:|
+| confirming the evaluation, once for each request | 81 | 82 |
+| confirming the env, for each request that reads it | 18 | 19 |
+| more, once, in the request that evaluates | | 87 |
+| more, once, in the request that builds the env | | 130 |
+
+Files opened, directories listed and paths canonicalised are as before. A project that
+imports from a hundred more packages makes a hundred more `stat`s for each request, as it
+did (`a_trusted_package_costs_one_look`).
+
+On a mount that isn't known, the first request after each event reads again every file we
+trust there: for an env, each of its packs' DLLs, which it only `stat`ed before. That is
+what sees a silent change. No event costs that on ext4, xfs, btrfs, tmpfs, overlayfs or a
+local APFS.
+
+Oracle:
+
+- `workspace::moved_versions_tests::a_moved_version_is_read_again`: seven folders (a
+  package's version, the package, the package folder, a pack's version, the pack, the
+  SDK's version, the dotnet root), each changed in five ways, with what is put there
+  finished or not, with and without a link below the version, after one to three
+  generations, and with no event, an ordinary one or a structural one. The next
+  generations give what a fresh workspace gives, and every read behind them still gets
+  its recorded answer. Before this, 456 of the 880 cells were wrong.
+- `a_version_moved_during_an_evaluation_is_read_again`,
+  `an_event_has_a_version_on_an_unknown_mount_read_again`,
+  `a_change_beside_a_version_costs_no_evaluation` and
+  `a_trusted_package_costs_one_look`, beside it.
+- `read_checks::tests::routes::what_is_trusted_is_right`: on the model file system, over
+  random changes to the way and random clocks, reads are trusted only while each would
+  get its recorded answer.
 
 ## Non-goals
 

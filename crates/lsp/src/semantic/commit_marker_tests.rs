@@ -566,6 +566,9 @@ fn an_envs_list_of_dlls_is_trusted_only_on_a_marker_that_is_a_file() {
         let mut server = swaps::Server::new(fixture);
         let (_, first, _) = server.generation(fixture, || {}, |_| {}, false);
         assert_eq!(first, swaps::twin(fixture), "precondition; {stands:?}");
+        // The temporary folder may have just changed, and what lies below it is then
+        // trusted only once it's been asked for again.
+        server.generation(fixture, || {}, |_| {}, false);
         let added = version.join("ref/net10.0/R9.dll");
         swaps::write_dll(&added, &swaps::assembly(&template, "NEWx"));
         let (_, later, _) = server.generation(fixture, || {}, |_| {}, false);

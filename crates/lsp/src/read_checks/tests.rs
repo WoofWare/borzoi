@@ -19,11 +19,12 @@ use super::*;
 use crate::vfs::{RACY_WINDOW, Vfs};
 
 mod mounts;
+mod routes;
 
 const SECOND: i128 = 1_000_000_000;
 const WINDOW: i128 = RACY_WINDOW.as_nanos() as i128;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
     File(Vec<u8>),
     Dir,
@@ -590,11 +591,12 @@ impl Disk for Rc<RefCell<Model>> {
     }
 }
 
-/// Whether `path` ends with a separator, which makes the kernel resolve its
-/// last name as a directory: following a final symlink, and failing at a
-/// file.
+/// Whether `path` ends with a separator, or a `.` after one, which makes the
+/// kernel resolve its last name as a directory: following a final symlink, and
+/// failing at a file.
 fn spelt_as_a_directory(path: &Path) -> bool {
-    path.as_os_str().len() > 1 && path.as_os_str().as_encoded_bytes().ends_with(b"/")
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.len() > 1 && (bytes.ends_with(b"/") || bytes.ends_with(b"/."))
 }
 
 impl Probe for Rc<RefCell<Model>> {

@@ -151,8 +151,37 @@ pub enum Basis {
     /// doubt.
     Content,
     /// Nothing: the read is of installed contents, which D3's axiom trusts
-    /// never to change in place.
+    /// never to change in place, and a [`Route`] says are still the ones there.
     Installed,
+}
+
+#[cfg(test)]
+impl Route {
+    pub fn version(&self) -> &Path {
+        &self.version
+    }
+}
+
+/// A read set's checks, by how each read is known still to give its answer.
+#[derive(Debug, Default)]
+pub struct SplitChecks {
+    /// Asked in every generation.
+    pub confirmed: Vec<Check>,
+    /// Of what installed versions hold: trusted while `routes` lead where they did, and
+    /// asked after a watch event that the caller says may be about them.
+    pub trusted: Vec<Check>,
+    /// The way to each version that some of `trusted` lies in.
+    pub routes: Vec<Route>,
+}
+
+impl SplitChecks {
+    /// Would every read still give its recorded answer, as `checker` finds them?
+    /// `after_event` has the trusted ones asked too.
+    pub fn hold<D: Probe>(&self, checker: &ReadChecks<D>, after_event: bool) -> bool {
+        self.confirmed.iter().all(|check| checker.holds(check))
+            && self.routes.iter().all(|route| checker.trusts(route))
+            && (!after_event || self.trusted.iter().all(|check| checker.holds(check)))
+    }
 }
 
 /// How many watch events had reached a checker ([`ReadChecks::epoch`]).
@@ -284,6 +313,14 @@ impl Check {
         &self.shared.read
     }
 
+    /// The same check, on [`Basis::Content`].
+    fn by_contents(&self) -> Check {
+        Check {
+            shared: Rc::clone(&self.shared),
+            basis: Basis::Content,
+        }
+    }
+
     /// Whether `self` and `other` are one shared check.
     #[cfg(test)]
     pub fn shares(&self, other: &Check) -> bool {
@@ -295,6 +332,47 @@ impl Check {
     pub fn wide(&self) -> Option<bool> {
         self.shared.witness.borrow().as_ref().map(|w| w.wide)
     }
+}
+
+/// The way to an installed version's directory: what lets us trust the reads made
+/// below it without asking them again.
+///
+/// The version's contents never change in place, but its path can come to lead to
+/// another directory: someone replaces a folder on the way to it, or moves one away
+/// and leaves a link. So the reads are trusted only while the path leads to the
+/// directory it led to when they were made ([`ReadChecks::trusts`]).
+#[derive(Debug)]
+pub struct Route {
+    version: PathBuf,
+    /// The version's directory, spelt with as many `.`s after it as the kernel needs to
+    /// refuse this path wherever it refuses a longer one below the version
+    /// ([`path_to_its_end`]).
+    end: PathBuf,
+    /// Is it a NuGet package's, which is finished only once its commit marker is
+    /// written?
+    package: bool,
+    /// Whether we hold each step of the way, or its end alone. It has to be each step if
+    /// the way to the directory, and not only what is in it, says what a read below it
+    /// answers ([`rests_on_the_way`](ReadChecks::rests_on_the_way)).
+    every_step: bool,
+    /// The directory the reads were made in. `None` if no generation has looked.
+    directory: Cell<Option<Lstat>>,
+    /// Holds the way since the reads below it were made or last asked again. `None` if
+    /// nothing does, and they must be asked.
+    witness: RefCell<Option<Witness>>,
+    /// The count of watch events when the reads below were made or last asked again.
+    asked: Cell<Epoch>,
+    /// The checks of the reads made below.
+    below: Vec<Check>,
+}
+
+/// An installed version, and the checks of the reads made in it that we trust.
+#[derive(Debug)]
+pub struct TrustedVersion<'a> {
+    pub path: &'a Path,
+    /// Is it a NuGet package's?
+    pub package: bool,
+    pub below: Vec<Check>,
 }
 
 /// What a witness says about one path, as an entry of
@@ -453,6 +531,9 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     entry_ids: RefCell<HashMap<OsString, usize>>,
     /// The devices witnesses hold something of.
     devices: RefCell<BTreeMap<u64, Device>>,
+    /// Which look at `entries` this is. Each generation is one, and asks after a path once.
+    /// Part way through one, [`Self::look_afresh`] begins another.
+    looks: Cell<u64>,
     /// The latest [`Device::doubted`] of any: while every mount is known, all
     /// that confirming a witness asks of its devices.
     last_doubt: Cell<u64>,
@@ -483,6 +564,32 @@ pub struct ReadChecks<D: Probe = HostDisk> {
 /// handed, byte for byte: its answer depends on their spellings.
 type HostfxrAnswers = HashMap<(HostfxrPath, HostfxrPath, HostfxrPath), Option<HostfxrResolved>>;
 
+/// The path to the directory of `version`, ending in a `.`.
+///
+/// macOS refuses a path where a link's target and what is left of the path after the
+/// link are too long together. So a longer way to the same directory can lose the files
+/// below it and not the directory. This path has as much left after any link as the
+/// longest path `below` the version has, so macOS refuses it first. It's a little
+/// longer still, so that two sets of reads mostly share one path. Linux limits each
+/// path and each target on its own, so there one `.` is enough.
+fn path_to_its_end(version: &Path, below: &[Check]) -> PathBuf {
+    let dots = if cfg!(target_os = "linux") {
+        1
+    } else {
+        let len = |path: &Path| path.as_os_str().len();
+        let longest = below
+            .iter()
+            .map(|check| len(&check.read().path))
+            .max()
+            .unwrap_or(0);
+        // Each takes two bytes, a separator and itself.
+        (longest.saturating_sub(len(version)).div_ceil(2)).next_multiple_of(32)
+    };
+    let mut end = version.as_os_str().to_owned();
+    end.push("/.".repeat(dots.max(1)));
+    PathBuf::from(end)
+}
+
 impl<D: Probe + Default> Default for ReadChecks<D> {
     fn default() -> Self {
         Self::with_disk(D::default())
@@ -497,6 +604,7 @@ impl<D: Probe> ReadChecks<D> {
             entries: RefCell::new(Vec::new()),
             entry_ids: RefCell::new(HashMap::new()),
             devices: RefCell::new(BTreeMap::new()),
+            looks: Cell::new(0),
             last_doubt: Cell::new(0),
             counts: Cell::new(ReadCounts::default()),
             asked: Cell::new(0),
@@ -573,7 +681,13 @@ impl<D: Probe> ReadChecks<D> {
     /// Start a generation at `now` ([`DiskCache::begin_generation`]).
     pub fn begin_generation(&mut self, now: Nanos) {
         self.files.begin_generation(now);
+        self.look_afresh();
         self.counts.set(ReadCounts::default());
+    }
+
+    /// Ask the disk again after each path, though this generation already has.
+    fn look_afresh(&self) {
+        self.looks.set(self.looks.get() + 1);
     }
 
     /// End the generation, returning what confirming reads cost it.
@@ -780,7 +894,7 @@ impl<D: Probe> ReadChecks<D> {
         // Look, then ask: a change after the look moves a stamp or an
         // identity, so the next generation asks again.
         let witness = self
-            .deciders(read, generation)
+            .deciders(read)
             .map(|items| self.witness(items, generation, now));
         let holds = self.ask(read) == read.observation;
         *check.shared.witness.borrow_mut() = witness.filter(|_| holds);
@@ -885,9 +999,9 @@ impl<D: Probe> ReadChecks<D> {
             observation: Observation::Listing(Ok(Vec::new())),
         };
         let looked = match (self.files.generation(), self.files.now()) {
-            (Some(generation), Some(now)) => self
-                .deciders(&query, generation)
-                .map(|items| (items, generation, now)),
+            (Some(generation), Some(now)) => {
+                self.deciders(&query).map(|items| (items, generation, now))
+            }
             _ => None,
         };
         let read = Read {
@@ -937,20 +1051,8 @@ impl<D: Probe> ReadChecks<D> {
         let Some(witness) = &mut *witness else {
             return false;
         };
-        if witness.checker != self.id {
-            return false;
-        }
-        let holds = !self.doubted_since(&witness.items, witness.hints)
-            && !self.named_since(&witness.items, witness.hints)
-            && !witness
-                .items
-                .iter()
-                .filter_map(|item| item.seen.stamp())
-                .any(|stamp| stamp.is_racy(witness.taken))
-            && witness
-                .items
-                .iter()
-                .all(|item| self.finds(item, generation));
+        let racy = |stamp: &Stamp| stamp.is_racy(witness.taken);
+        let holds = self.stands(witness, racy);
         // The generation that took it finds its entries as the walk found
         // them, which says nothing of when the query was asked.
         let narrows = !matches!(check.shared.read.observation, Observation::Canonical(_))
@@ -960,6 +1062,178 @@ impl<D: Probe> ReadChecks<D> {
             witness.wide = false;
         }
         holds
+    }
+
+    /// Whether this checker took `witness`, no watch event since puts it in doubt, none
+    /// of its stamps is `racy`, and every item finds what it found.
+    fn stands(&self, witness: &Witness, racy: impl Fn(&Stamp) -> bool) -> bool {
+        witness.checker == self.id
+            && !self.doubted_since(&witness.items, witness.hints)
+            && !self.named_since(&witness.items, witness.hints)
+            && !witness
+                .items
+                .iter()
+                .filter_map(|item| item.seen.stamp())
+                .any(racy)
+            && witness.items.iter().all(|item| self.finds(item))
+    }
+
+    /// The way to each of `versions`, for the reads made below it, which began at `began`,
+    /// when `epoch` was this checker's count of watch events.
+    ///
+    /// If anything on the way may have changed since the reads began, they may be of
+    /// another directory than the one there now. Then nothing holds the way yet, and
+    /// [`Self::trusts`] asks them all again first.
+    pub fn routes(
+        &self,
+        versions: Vec<TrustedVersion<'_>>,
+        epoch: Epoch,
+        began: Option<Nanos>,
+    ) -> Vec<Route> {
+        let routes = versions.into_iter().map(|version| Route {
+            version: version.path.to_path_buf(),
+            end: path_to_its_end(version.path, &version.below),
+            package: version.package,
+            every_step: true,
+            directory: Cell::new(None),
+            witness: RefCell::new(None),
+            asked: Cell::new(epoch),
+            below: version.below,
+        });
+        let mut routes: Vec<Route> = routes.collect();
+        let (Some(generation), Some(now)) = (self.files.generation(), self.files.now()) else {
+            return routes;
+        };
+        // We look at where every way ends first, and then at its steps, whether or not this
+        // generation already has: something may have moved while the reads were made. So
+        // if we've seen an end that is new since the reads began, or it comes to be before
+        // the steps are looked at, we see that its steps are new too.
+        for route in &routes {
+            let end = self.lstat(self.entry_id(&route.end));
+            route.directory.set(end.ok());
+        }
+        self.look_afresh();
+        for route in &mut routes {
+            route.every_step = self.rests_on_the_way(route);
+            let (Some(directory), Some(began)) = (route.directory.get(), began) else {
+                continue;
+            };
+            let Some(steps) = self.resolution(&route.version, true, false) else {
+                continue;
+            };
+            let settled = steps
+                .iter()
+                .filter_map(|step| step.seen.stamp())
+                .chain([&directory.stamp])
+                .all(|stamp| !Self::may_have_moved(stamp, began));
+            if settled && epoch == self.epoch() {
+                let items = self.held_of(route, directory, steps);
+                *route.witness.get_mut() = Some(self.witness(items, generation, now));
+            }
+        }
+        routes
+    }
+
+    /// Whether a directory with this stamp, looked at `since` or later, may be another
+    /// than it was then. Where stamps carry no change time, they can't say, and what they
+    /// do carry is all there is to go by.
+    fn may_have_moved(stamp: &Stamp, since: Nanos) -> bool {
+        stamp.ctime.is_some() && stamp.is_racy(since)
+    }
+
+    /// Can the answer of a read made below `route`'s directory change though that directory
+    /// stays what the path leads to? It can if the answer is the file's real path. It can
+    /// too if a link lies below the directory: by a way with more links, the kernel can
+    /// refuse the file and not the directory.
+    fn rests_on_the_way(&self, route: &Route) -> bool {
+        let is_link = |path: &Path| {
+            let entry = self.lstat(self.entry_id(path));
+            entry.is_ok_and(|entry| entry.kind == Kind::Link)
+        };
+        let steps = |check: &Check| {
+            let steps = check.read().path.ancestors();
+            let mut steps = steps.take_while(|step| *step != route.version);
+            steps.any(is_link)
+        };
+        let real_path =
+            |check: &Check| matches!(check.read().observation, Observation::Canonical(_));
+        route.below.iter().any(real_path) || route.below.iter().any(steps)
+    }
+
+    /// What holds `route`, whose `steps` lead to `directory`.
+    ///
+    /// Each package costs a generation one call, whichever holds it. By its end, a `stat`
+    /// of the version's directory. By each step, an `lstat` of the directory that names
+    /// the version, whose stamp moves when another takes that name; what is above that,
+    /// the packages share. That sees every move but one: a file system mounted on the
+    /// version's own directory. To see that as well would take a second call.
+    fn held_of(&self, route: &Route, directory: Lstat, steps: Vec<Item>) -> Vec<Item> {
+        if route.every_step {
+            return steps.into_iter().filter(|step| !step.wide).collect();
+        }
+        vec![Item {
+            id: self.entry_id(&route.end),
+            seen: Seen::Entry(directory),
+            wide: false,
+        }]
+    }
+
+    /// The directory `route` leads to now, and what holds it. `None` where the path leads
+    /// to no directory, or nothing can hold the way.
+    fn look_along(&self, route: &Route) -> Option<(Lstat, Vec<Item>)> {
+        // The `.` at its end has an `lstat` follow a link at the version itself.
+        let directory = self.lstat(self.entry_id(&route.end)).ok()?;
+        let steps = match route.every_step {
+            true => self.resolution(&route.version, true, false)?,
+            false => Vec::new(),
+        };
+        Some((directory, self.held_of(route, directory, steps)))
+    }
+
+    /// Would the reads made below `route`'s directory still give their recorded answers?
+    /// They would while the path leads to that
+    /// directory the way it did. If it leads to another, they need not: the answer is no,
+    /// as nothing says that a version put there is complete. If it leads to the same one
+    /// another way, or an event has put that in doubt, we ask them all again. A file's
+    /// stamp says whether it's the one we read, but after an event only its bytes do.
+    pub fn trusts(&self, route: &Route) -> bool {
+        let by_contents = self.epoch() > route.asked.get();
+        let ask = || {
+            route.below.iter().all(|check| match by_contents {
+                true => self.holds(&check.by_contents()),
+                false => self.holds(check),
+            })
+        };
+        let (Some(generation), Some(now)) = (self.files.generation(), self.files.now()) else {
+            return ask();
+        };
+        let stands = route.witness.borrow().as_ref().is_some_and(|witness| {
+            let racy = |stamp: &Stamp| Self::may_have_moved(stamp, witness.taken);
+            self.stands(witness, racy)
+        });
+        if stands {
+            return true;
+        }
+        // Look, then ask, so that a later move is seen by the next generation.
+        let looked = self.look_along(route);
+        let was = route.directory.get();
+        if let (Some(was), Some((is, _))) = (was, &looked)
+            && was != *is
+        {
+            return false;
+        }
+        if !ask() {
+            return false;
+        }
+        route.asked.set(self.epoch());
+        // A package's marker was looked for beside its reads. If no directory was found
+        // then, the one here now may still be being extracted.
+        let looked = looked.filter(|_| was.is_some() || !route.package);
+        *route.witness.borrow_mut() = looked.map(|(directory, items)| {
+            route.directory.set(Some(directory));
+            self.witness(items, generation, now)
+        });
+        true
     }
 
     /// Whether a watch event, since the checker's [`ReadChecks::hints`] stood
@@ -998,21 +1272,21 @@ impl<D: Probe> ReadChecks<D> {
     }
 
     /// Whether `item`'s path holds, in `generation`, what it saw.
-    fn finds(&self, item: &Item, generation: u64) -> bool {
+    fn finds(&self, item: &Item) -> bool {
         match item.seen {
             Seen::Identity(seen) => matches!(
-                self.lstat(item.id, generation),
+                self.lstat(item.id),
                 Ok(lstat @ Lstat { kind: Kind::Dir, .. }) if Identity::of(&lstat) == seen
             ),
-            Seen::Entry(seen) => self.lstat(item.id, generation) == Ok(seen),
-            Seen::Followed(seen) => self.followed(item.id, generation) == Some(seen),
+            Seen::Entry(seen) => self.lstat(item.id) == Ok(seen),
+            Seen::Followed(seen) => self.followed(item.id) == Some(seen),
         }
     }
 
     /// What decides `read`'s answer (see [`Witness`]), for a read about
     /// to be asked, as `generation` sees it; `None` when nothing does, and
     /// the read is asked in every generation.
-    fn deciders(&self, read: &Read, generation: u64) -> Option<Vec<Item>> {
+    fn deciders(&self, read: &Read) -> Option<Vec<Item>> {
         let path = &read.path;
         // A relative path is resolved from the working directory, and has
         // no witness. `lstat` follows a final symlink when the path ends
@@ -1033,19 +1307,19 @@ impl<D: Probe> ReadChecks<D> {
             // event above the directory distrusts them however the listing
             // spells it.
             Observation::Listing(Ok(_)) => {
-                let mut items = self.resolution(path, true, true, generation)?;
+                let mut items = self.resolution(path, true, true)?;
                 let id = self.entry_id(path);
                 items.push(Item {
                     id,
-                    seen: Seen::Followed(self.followed(id, generation)?),
+                    seen: Seen::Followed(self.followed(id)?),
                     wide: false,
                 });
                 Some(items)
             }
             Observation::Listing(Err(_)) | Observation::Kind(_) | Observation::Canonical(_) => {
-                self.resolution(path, true, false, generation)
+                self.resolution(path, true, false)
             }
-            Observation::LinkKind(_) => self.resolution(path, false, false, generation),
+            Observation::LinkKind(_) => self.resolution(path, false, false),
             // A file's stamp, like its text, moves with no directory's
             // stamp moving; and a hostfxr answer is no file-system query
             // (and no fact, so it never reaches here).
@@ -1069,13 +1343,7 @@ impl<D: Probe> ReadChecks<D> {
     /// has no witness. `None` if `path` is relative, or the walk follows
     /// more symlinks than the kernel does or meets anything but a
     /// directory, a symlink, or the absence or final entry it stops at.
-    fn resolution(
-        &self,
-        path: &Path,
-        follow_last: bool,
-        enter_last: bool,
-        generation: u64,
-    ) -> Option<Vec<Item>> {
+    fn resolution(&self, path: &Path, follow_last: bool, enter_last: bool) -> Option<Vec<Item>> {
         // Follow symlinks component by component. Resolving a `..` relative to a
         // link's parent instead of its target can miss a directory that determined
         // the result. A case-only rename can also change the canonical path without
@@ -1120,7 +1388,7 @@ impl<D: Probe> ReadChecks<D> {
                 directory @ Lstat {
                     kind: Kind::Dir, ..
                 },
-            ) = self.lstat(here, generation)
+            ) = self.lstat(here)
             else {
                 return None;
             };
@@ -1158,7 +1426,7 @@ impl<D: Probe> ReadChecks<D> {
                         up @ Lstat {
                             kind: Kind::Dir, ..
                         },
-                    ) = self.lstat(up_id, generation)
+                    ) = self.lstat(up_id)
                     else {
                         return None;
                     };
@@ -1181,7 +1449,7 @@ impl<D: Probe> ReadChecks<D> {
             let child = current.join(&name);
             let child_id = self.entry_id(&child);
             let last = rest.is_empty();
-            match self.lstat(child_id, generation) {
+            match self.lstat(child_id) {
                 Ok(
                     entered @ Lstat {
                         kind: Kind::Dir, ..
@@ -1217,7 +1485,7 @@ impl<D: Probe> ReadChecks<D> {
                     if links > MAX_LINKS {
                         return None;
                     }
-                    let target = self.target(child_id, generation)?;
+                    let target = self.target(child_id)?;
                     if target.is_absolute() {
                         current = PathBuf::from("/");
                         here = self.entry_id(&current);
@@ -1292,12 +1560,12 @@ impl<D: Probe> ReadChecks<D> {
         id
     }
 
-    /// What an `lstat` in `generation` of the path `id` names finds, asked
-    /// once per generation.
-    fn lstat(&self, id: usize, generation: u64) -> Result<Lstat, Missing> {
+    /// What an `lstat` of the path `id` names finds, asked once per look
+    /// ([`Self::looks`]).
+    fn lstat(&self, id: usize) -> Result<Lstat, Missing> {
         let mut entries = self.entries.borrow_mut();
         let entry = &mut entries[id];
-        if entry.checked != generation {
+        if entry.checked != self.looks.get() {
             self.count_stat();
             entry.lstat = self
                 .files
@@ -1307,7 +1575,7 @@ impl<D: Probe> ReadChecks<D> {
                     io::ErrorKind::NotFound => Missing::Absent,
                     _ => Missing::Failed,
                 });
-            entry.checked = generation;
+            entry.checked = self.looks.get();
         }
         entry.lstat
     }
@@ -1315,30 +1583,30 @@ impl<D: Probe> ReadChecks<D> {
     /// The stamp in `generation` of the path `id` names, following every
     /// symlink: its `lstat`'s, unless that found a symlink, which is then
     /// `stat`ed, once per generation. `None` when it has none.
-    fn followed(&self, id: usize, generation: u64) -> Option<Stamp> {
-        let lstat = self.lstat(id, generation).ok()?;
+    fn followed(&self, id: usize) -> Option<Stamp> {
+        let lstat = self.lstat(id).ok()?;
         if lstat.kind != Kind::Link {
             return Some(lstat.stamp);
         }
         let mut entries = self.entries.borrow_mut();
         let entry = &mut entries[id];
-        if entry.followed_checked != generation {
+        if entry.followed_checked != self.looks.get() {
             self.count_stat();
             entry.followed = self.files.disk().stat(&entry.path).ok();
-            entry.followed_checked = generation;
+            entry.followed_checked = self.looks.get();
         }
         entry.followed
     }
 
     /// The target of the symlink at the path `id` names, in `generation`,
     /// read once per generation, after the `lstat` that found it.
-    fn target(&self, id: usize, generation: u64) -> Option<PathBuf> {
+    fn target(&self, id: usize) -> Option<PathBuf> {
         let mut entries = self.entries.borrow_mut();
         let entry = &mut entries[id];
-        if entry.target_checked != generation {
+        if entry.target_checked != self.looks.get() {
             self.count_stat();
             entry.target = self.files.disk().read_link(&entry.path).ok();
-            entry.target_checked = generation;
+            entry.target_checked = self.looks.get();
         }
         entry.target.clone()
     }
