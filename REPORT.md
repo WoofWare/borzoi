@@ -1,6 +1,6 @@
 # #2197: a property or literal renamed by `[<CompiledName>]`
 
-Branch `claude/renamed-members-2197`, one commit on `066dfe0`: `1b4c30e4621375f57200580a9e63456ca4330eb9`.
+Branch `claude/renamed-members-2197`, one commit on `066dfe0`: `756c2576f5a7161a4d64caf8dfd1bb21f78a08f6`.
 
 ## What it claims
 
@@ -70,13 +70,17 @@ that `get_First` backs.
 
 ## Checks
 
-- `cargo fmt --check`: clean. The new tests, the sweep over packages and the undo
-  checks ran on this code, as described above.
-- **Not finished:** Clippy, strict rustdoc, and the whole `borzoi-assembly` and
-  `borzoi-sema` suites. They are running now, and I'll update this report.
+- `cargo fmt --check`, Clippy (workspace, and `assembly` and `sema` without
+  features) and strict rustdoc: clean. Clippy ran before the last amendment, which
+  changed only the test file below.
+- `borzoi-assembly`: 596 library tests and 7 doctests pass. Of the other 500, one
+  failed: `projector_fsharp_properties` still expected both properties of a pair,
+  as my first version gave them. It now expects both as unread, and passes.
+- The new tests, the sweep over packages and the undo checks: as described above.
+- **Not finished:** the whole `borzoi-sema` suite and the project gate's first step.
+  They are running now, and I'll update this report.
 - **Left to CI:** the tests of `borzoi`, `borzoi-corpus-diff` and
-  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's steps after
-  the first, which I'm running too.
+  `borzoi-oracle-harness`, the `sema` and `lsp` sweeps, and the gate's other steps.
 
 ## Not checked
 
