@@ -20,7 +20,7 @@
 //! `tests/manifests/directive_run_grid.txt`; a cell that agrees has no line.
 //! The manifest says that a facet differs, not how.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write as _;
 
 use borzoi_cst::directives::{
@@ -31,6 +31,7 @@ use borzoi_cst::lexer::LexError;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 
 use crate::common::corpus_manifest::manifest_path;
+use crate::common::recovery::{Unit, fcs_units, our_units};
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_parse_had_errors,
     fcs_tokens_raw_batch, is_trivia, par_map, parse_fcs_dump, rust_kind_name,
@@ -343,4 +344,116 @@ fn diff_every_short_run_of_directive_lines() {
              directive_run_grid::"
         ),
     );
+}
+
+/// In an inactive branch, FCS reads some lines that look like directives as text to
+/// skip. For example, `#endif!` is text, but ` #endif!` is a directive with extra text
+/// after it. Check that we read the same lines as directives, for each directive word
+/// with each character that can follow it.
+///
+/// The branch is one or two `#if`s deep. The number of `#endif`s after the line shows
+/// whether the line opened or closed a branch: if we disagree with FCS about that, we
+/// also disagree about whether the file is valid.
+#[test]
+fn we_find_the_same_directives_as_fcs_in_an_inactive_branch() {
+    let indents = ["", " ", "\t", "\t ", " \t"];
+    let glued = (' '..='~').map(String::from).chain(
+        [
+            "", "\t", "é", "\u{a0}x", "//c", "// c d", "/ /c", "!\tX", "! X",
+        ]
+        .map(String::from),
+    );
+    let spaced = [
+        " X", "\tX", " !", "\t!", " // c", "\t//c d", "\t! // c", " \tX",
+    ]
+    .map(String::from);
+    // An `#if` or `#elif` with a space needs a valid condition after it. We don't
+    // report a bad condition in a nested branch, and FCS does.
+    let conditions = [" X", "\tX", " !X", " X // c", " \tX", " X&&(Y)"].map(String::from);
+    let glued: Vec<String> = glued.collect();
+    let mut cases = Vec::new();
+    for (word, spaced) in [
+        ("#if", &conditions[..]),
+        ("#elif", &conditions),
+        ("#else", &spaced),
+        ("#endif", &spaced),
+    ] {
+        let takes_condition = word == "#if" || word == "#elif";
+        let after = glued
+            .iter()
+            .filter(|after| !(takes_condition && after.trim().is_empty() && !after.is_empty()))
+            .chain(spaced);
+        for after in after {
+            for indent in indents {
+                for depth in 1..=2 {
+                    for closers in 0..=3 {
+                        let open = "#if U\n".repeat(depth);
+                        let close: String = (0..closers)
+                            .map(|i| format!("#endif\nlet b{i} = 1\n"))
+                            .collect();
+                        cases.push(format!("{open}{indent}{word}{after}\nlet a = 1\n{close}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let graded = par_map(cases.len(), |i| grade(&cases[i]));
+    let wrong: Vec<String> = cases
+        .iter()
+        .zip(&graded)
+        .filter(|(_, v)| {
+            v.differs
+                .iter()
+                .any(|facet| ["we-accept", "we-reject", "tokens"].contains(facet))
+        })
+        .map(|(source, v)| format!("{source:?}: {}", v.differs.join(" ")))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {}:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    let valid = graded.iter().filter(|v| !v.fcs_rejects).count();
+    assert!(
+        valid > cases.len() / 10,
+        "FCS accepts only {valid} of {} sources",
+        cases.len()
+    );
+}
+
+/// Each of these files has a mistake in a directive. Check that we keep every
+/// top-level `let` that FCS keeps, so that a mistake doesn't hide the code after it.
+#[test]
+fn a_bad_directive_does_not_hide_the_declarations_after_it() {
+    let starts = |units: Vec<Unit>| -> BTreeSet<usize> {
+        units
+            .into_iter()
+            .filter(|unit| unit.key.kind == "Let")
+            .map(|unit| unit.key.start)
+            .collect()
+    };
+    for source in [
+        // FCS reads the rest of the file as active code after each of these.
+        "#if U\n#if U\n#endif!\n#else X\nlet x = 1\n",
+        "#if U\n#if U\n#endif X\nlet x = 1\n#endif\n",
+        "#if U\n #endifX\nlet x = 1\n",
+        "#if U\r#endif\nlet x = 1\n",
+        // FCS also reports the second `#else`, but it still finds the end of the list.
+        "let l = [\n#if U\n    1\n #elseif V\n    2\n#else\n    3 ]\n#endif\nlet z = 1\n",
+    ] {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
+        let fcs = starts(fcs_units(&json, source));
+        let ours = starts(our_units(&borzoi_cst::parser::parse(source)));
+        assert!(!fcs.is_empty(), "FCS keeps nothing of {source:?}");
+        assert!(
+            fcs.is_subset(&ours),
+            "{source:?}: FCS keeps the `let`s at {fcs:?}, and we keep {ours:?}"
+        );
+    }
 }

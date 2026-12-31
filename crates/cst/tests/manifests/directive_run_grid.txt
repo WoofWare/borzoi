@@ -153,9 +153,9 @@ bom ["#endif", "x #endif"]	tokens errors
 bom ["#endif"]	errors
 bom ["#if !U", "  #endif!"]	errors
 bom ["#if !U", "#elif !U"]	errors
-bom ["#if !U", "#else #if U"]	tokens errors
-bom ["#if !U", "#else X"]	tokens errors
-bom ["#if !U", "#else!"]	tokens errors
+bom ["#if !U", "#else #if U"]	errors
+bom ["#if !U", "#else X"]	errors
+bom ["#if !U", "#else!"]	errors
 bom ["#if !U", "#else"]	errors
 bom ["#if !U", "#endif #else"]	errors
 bom ["#if !U", "#endif X"]	errors
@@ -167,11 +167,11 @@ bom ["#if (", "  #endif!"]	errors condition-errors
 bom ["#if (", "#elif !U"]	errors condition-errors
 bom ["#if (", "#else #if U"]	errors condition-errors
 bom ["#if (", "#else X"]	errors condition-errors
-bom ["#if (", "#else!"]	tokens errors condition-errors
+bom ["#if (", "#else!"]	errors condition-errors
 bom ["#if (", "#else"]	errors condition-errors
 bom ["#if (", "#endif #else"]	errors condition-errors
 bom ["#if (", "#endif X"]	errors condition-errors
-bom ["#if (", "#endif!"]	tokens errors condition-errors
+bom ["#if (", "#endif!"]	errors condition-errors
 bom ["#if (", "#endif"]	condition-errors
 bom ["#if (", "#if !U"]	condition-errors
 bom ["#if (", "#if ("]	condition-errors
@@ -182,11 +182,11 @@ bom ["#if U", "  #endif!"]	errors
 bom ["#if U", "#elif !U"]	errors
 bom ["#if U", "#else #if U"]	errors
 bom ["#if U", "#else X"]	errors
-bom ["#if U", "#else!"]	tokens errors
+bom ["#if U", "#else!"]	errors
 bom ["#if U", "#else"]	errors
 bom ["#if U", "#endif #else"]	errors
 bom ["#if U", "#endif X"]	errors
-bom ["#if U", "#endif!"]	tokens errors
+bom ["#if U", "#endif!"]	errors
 bom ["#if U", "#if ("]	condition-errors
 bom ["#if U", "x #endif"]	errors
 bom ["#if U"]	errors
@@ -336,9 +336,9 @@ cr-after-1 ["#endif", "#if ("]	condition-errors
 cr-after-1 ["#endif", "x #endif"]	tokens
 cr-after-1 ["#if !U", "  #endif!"]	errors
 cr-after-1 ["#if !U", "#elif !U"]	errors
-cr-after-1 ["#if !U", "#else #if U"]	tokens errors
-cr-after-1 ["#if !U", "#else X"]	tokens errors
-cr-after-1 ["#if !U", "#else!"]	tokens errors
+cr-after-1 ["#if !U", "#else #if U"]	errors
+cr-after-1 ["#if !U", "#else X"]	errors
+cr-after-1 ["#if !U", "#else!"]	errors
 cr-after-1 ["#if !U", "#else"]	errors
 cr-after-1 ["#if !U", "#endif #else"]	errors
 cr-after-1 ["#if !U", "#endif X"]	errors
@@ -524,9 +524,9 @@ cr-after-2 ["#endif", "#if U"]	tokens errors
 cr-after-2 ["#endif", "x #endif"]	tokens
 cr-after-2 ["#if !U", "  #endif!"]	errors
 cr-after-2 ["#if !U", "#elif !U"]	tokens errors
-cr-after-2 ["#if !U", "#else #if U"]	tokens errors
-cr-after-2 ["#if !U", "#else X"]	tokens errors
-cr-after-2 ["#if !U", "#else!"]	tokens errors
+cr-after-2 ["#if !U", "#else #if U"]	errors
+cr-after-2 ["#if !U", "#else X"]	errors
+cr-after-2 ["#if !U", "#else!"]	errors
 cr-after-2 ["#if !U", "#else"]	tokens errors
 cr-after-2 ["#if !U", "#endif #else"]	errors
 cr-after-2 ["#if !U", "#endif X"]	errors
@@ -540,11 +540,11 @@ cr-after-2 ["#if (", "  #endif!"]	errors condition-errors
 cr-after-2 ["#if (", "#elif !U"]	errors condition-errors
 cr-after-2 ["#if (", "#else #if U"]	errors condition-errors
 cr-after-2 ["#if (", "#else X"]	errors condition-errors
-cr-after-2 ["#if (", "#else!"]	tokens condition-errors
+cr-after-2 ["#if (", "#else!"]	condition-errors
 cr-after-2 ["#if (", "#else"]	errors condition-errors
 cr-after-2 ["#if (", "#endif #else"]	errors condition-errors
 cr-after-2 ["#if (", "#endif X"]	errors condition-errors
-cr-after-2 ["#if (", "#endif!"]	tokens errors condition-errors
+cr-after-2 ["#if (", "#endif!"]	condition-errors
 cr-after-2 ["#if (", "#endif"]	errors condition-errors
 cr-after-2 ["#if (", "#if !U"]	tokens errors condition-errors
 cr-after-2 ["#if (", "#if ("]	tokens errors condition-errors
@@ -554,11 +554,9 @@ cr-after-2 ["#if U", "  #endif!"]	errors
 cr-after-2 ["#if U", "#elif !U"]	errors
 cr-after-2 ["#if U", "#else #if U"]	errors
 cr-after-2 ["#if U", "#else X"]	errors
-cr-after-2 ["#if U", "#else!"]	tokens
 cr-after-2 ["#if U", "#else"]	errors
 cr-after-2 ["#if U", "#endif #else"]	errors
 cr-after-2 ["#if U", "#endif X"]	errors
-cr-after-2 ["#if U", "#endif!"]	tokens errors
 cr-after-2 ["#if U", "#endif"]	we-accept errors
 cr-after-2 ["#if U", "#if !U"]	tokens errors
 cr-after-2 ["#if U", "#if ("]	tokens errors condition-errors
@@ -709,9 +707,9 @@ crlf ["#endif", "#if ("]	condition-errors
 crlf ["#endif", "x #endif"]	tokens
 crlf ["#if !U", "  #endif!"]	errors
 crlf ["#if !U", "#elif !U"]	errors
-crlf ["#if !U", "#else #if U"]	tokens errors
-crlf ["#if !U", "#else X"]	tokens errors
-crlf ["#if !U", "#else!"]	tokens errors
+crlf ["#if !U", "#else #if U"]	errors
+crlf ["#if !U", "#else X"]	errors
+crlf ["#if !U", "#else!"]	errors
 crlf ["#if !U", "#else"]	errors
 crlf ["#if !U", "#endif #else"]	errors
 crlf ["#if !U", "#endif X"]	errors
@@ -722,11 +720,11 @@ crlf ["#if (", "  #endif!"]	errors condition-errors
 crlf ["#if (", "#elif !U"]	errors condition-errors
 crlf ["#if (", "#else #if U"]	errors condition-errors
 crlf ["#if (", "#else X"]	errors condition-errors
-crlf ["#if (", "#else!"]	tokens condition-errors
+crlf ["#if (", "#else!"]	condition-errors
 crlf ["#if (", "#else"]	errors condition-errors
 crlf ["#if (", "#endif #else"]	errors condition-errors
 crlf ["#if (", "#endif X"]	errors condition-errors
-crlf ["#if (", "#endif!"]	tokens errors condition-errors
+crlf ["#if (", "#endif!"]	condition-errors
 crlf ["#if (", "#endif"]	condition-errors
 crlf ["#if (", "#if !U"]	condition-errors
 crlf ["#if (", "#if ("]	condition-errors
@@ -737,11 +735,9 @@ crlf ["#if U", "  #endif!"]	errors
 crlf ["#if U", "#elif !U"]	errors
 crlf ["#if U", "#else #if U"]	errors
 crlf ["#if U", "#else X"]	errors
-crlf ["#if U", "#else!"]	tokens
 crlf ["#if U", "#else"]	errors
 crlf ["#if U", "#endif #else"]	errors
 crlf ["#if U", "#endif X"]	errors
-crlf ["#if U", "#endif!"]	tokens errors
 crlf ["#if U", "#if ("]	condition-errors
 crlf ["#if U", "x #endif"]	errors
 crlf ["x #endif", "  #endif!"]	tokens errors
@@ -1093,9 +1089,9 @@ lf ["#elif !U", "#endif", "#endif!"]	tokens
 lf ["#elif !U", "#endif", "#if ("]	condition-errors
 lf ["#elif !U", "#endif", "x #endif"]	tokens
 lf ["#elif !U", "#if !U", "  #endif!"]	errors
-lf ["#elif !U", "#if !U", "#else #if U"]	tokens errors
-lf ["#elif !U", "#if !U", "#else X"]	tokens errors
-lf ["#elif !U", "#if !U", "#else!"]	tokens errors
+lf ["#elif !U", "#if !U", "#else #if U"]	errors
+lf ["#elif !U", "#if !U", "#else X"]	errors
+lf ["#elif !U", "#if !U", "#else!"]	errors
 lf ["#elif !U", "#if !U", "#endif #else"]	errors
 lf ["#elif !U", "#if !U", "#endif X"]	errors
 lf ["#elif !U", "#if !U", "#endif!"]	errors
@@ -1105,11 +1101,11 @@ lf ["#elif !U", "#if (", "  #endif!"]	errors condition-errors
 lf ["#elif !U", "#if (", "#elif !U"]	condition-errors
 lf ["#elif !U", "#if (", "#else #if U"]	errors condition-errors
 lf ["#elif !U", "#if (", "#else X"]	errors condition-errors
-lf ["#elif !U", "#if (", "#else!"]	tokens condition-errors
+lf ["#elif !U", "#if (", "#else!"]	condition-errors
 lf ["#elif !U", "#if (", "#else"]	condition-errors
 lf ["#elif !U", "#if (", "#endif #else"]	errors condition-errors
 lf ["#elif !U", "#if (", "#endif X"]	errors condition-errors
-lf ["#elif !U", "#if (", "#endif!"]	tokens condition-errors
+lf ["#elif !U", "#if (", "#endif!"]	condition-errors
 lf ["#elif !U", "#if (", "#endif"]	condition-errors
 lf ["#elif !U", "#if (", "#if !U"]	condition-errors
 lf ["#elif !U", "#if (", "#if ("]	condition-errors
@@ -1119,10 +1115,8 @@ lf ["#elif !U", "#if ("]	condition-errors
 lf ["#elif !U", "#if U", "  #endif!"]	errors
 lf ["#elif !U", "#if U", "#else #if U"]	errors
 lf ["#elif !U", "#if U", "#else X"]	errors
-lf ["#elif !U", "#if U", "#else!"]	tokens
 lf ["#elif !U", "#if U", "#endif #else"]	errors
 lf ["#elif !U", "#if U", "#endif X"]	errors
-lf ["#elif !U", "#if U", "#endif!"]	tokens
 lf ["#elif !U", "#if U", "#if ("]	condition-errors
 lf ["#elif !U", "x #endif", "  #endif!"]	tokens
 lf ["#elif !U", "x #endif", "#elif !U"]	tokens
@@ -1895,9 +1889,9 @@ lf ["#else", "#endif", "#endif!"]	tokens
 lf ["#else", "#endif", "#if ("]	condition-errors
 lf ["#else", "#endif", "x #endif"]	tokens
 lf ["#else", "#if !U", "  #endif!"]	errors
-lf ["#else", "#if !U", "#else #if U"]	tokens errors
-lf ["#else", "#if !U", "#else X"]	tokens errors
-lf ["#else", "#if !U", "#else!"]	tokens errors
+lf ["#else", "#if !U", "#else #if U"]	errors
+lf ["#else", "#if !U", "#else X"]	errors
+lf ["#else", "#if !U", "#else!"]	errors
 lf ["#else", "#if !U", "#endif #else"]	errors
 lf ["#else", "#if !U", "#endif X"]	errors
 lf ["#else", "#if !U", "#endif!"]	errors
@@ -1907,11 +1901,11 @@ lf ["#else", "#if (", "  #endif!"]	errors condition-errors
 lf ["#else", "#if (", "#elif !U"]	condition-errors
 lf ["#else", "#if (", "#else #if U"]	errors condition-errors
 lf ["#else", "#if (", "#else X"]	errors condition-errors
-lf ["#else", "#if (", "#else!"]	tokens condition-errors
+lf ["#else", "#if (", "#else!"]	condition-errors
 lf ["#else", "#if (", "#else"]	condition-errors
 lf ["#else", "#if (", "#endif #else"]	errors condition-errors
 lf ["#else", "#if (", "#endif X"]	errors condition-errors
-lf ["#else", "#if (", "#endif!"]	tokens condition-errors
+lf ["#else", "#if (", "#endif!"]	condition-errors
 lf ["#else", "#if (", "#endif"]	condition-errors
 lf ["#else", "#if (", "#if !U"]	condition-errors
 lf ["#else", "#if (", "#if ("]	condition-errors
@@ -1921,10 +1915,8 @@ lf ["#else", "#if ("]	condition-errors
 lf ["#else", "#if U", "  #endif!"]	errors
 lf ["#else", "#if U", "#else #if U"]	errors
 lf ["#else", "#if U", "#else X"]	errors
-lf ["#else", "#if U", "#else!"]	tokens
 lf ["#else", "#if U", "#endif #else"]	errors
 lf ["#else", "#if U", "#endif X"]	errors
-lf ["#else", "#if U", "#endif!"]	tokens
 lf ["#else", "#if U", "#if ("]	condition-errors
 lf ["#else", "x #endif", "  #endif!"]	tokens
 lf ["#else", "x #endif", "#elif !U"]	tokens
@@ -2093,9 +2085,9 @@ lf ["#endif #else", "#endif", "x #endif"]	tokens errors
 lf ["#endif #else", "#endif"]	errors
 lf ["#endif #else", "#if !U", "  #endif!"]	errors
 lf ["#endif #else", "#if !U", "#elif !U"]	errors
-lf ["#endif #else", "#if !U", "#else #if U"]	tokens errors
-lf ["#endif #else", "#if !U", "#else X"]	tokens errors
-lf ["#endif #else", "#if !U", "#else!"]	tokens errors
+lf ["#endif #else", "#if !U", "#else #if U"]	errors
+lf ["#endif #else", "#if !U", "#else X"]	errors
+lf ["#endif #else", "#if !U", "#else!"]	errors
 lf ["#endif #else", "#if !U", "#else"]	errors
 lf ["#endif #else", "#if !U", "#endif #else"]	errors
 lf ["#endif #else", "#if !U", "#endif X"]	errors
@@ -2110,11 +2102,11 @@ lf ["#endif #else", "#if (", "  #endif!"]	errors condition-errors
 lf ["#endif #else", "#if (", "#elif !U"]	errors condition-errors
 lf ["#endif #else", "#if (", "#else #if U"]	errors condition-errors
 lf ["#endif #else", "#if (", "#else X"]	errors condition-errors
-lf ["#endif #else", "#if (", "#else!"]	tokens errors condition-errors
+lf ["#endif #else", "#if (", "#else!"]	errors condition-errors
 lf ["#endif #else", "#if (", "#else"]	errors condition-errors
 lf ["#endif #else", "#if (", "#endif #else"]	errors condition-errors
 lf ["#endif #else", "#if (", "#endif X"]	errors condition-errors
-lf ["#endif #else", "#if (", "#endif!"]	tokens errors condition-errors
+lf ["#endif #else", "#if (", "#endif!"]	errors condition-errors
 lf ["#endif #else", "#if (", "#endif"]	errors condition-errors
 lf ["#endif #else", "#if (", "#if !U"]	errors condition-errors
 lf ["#endif #else", "#if (", "#if ("]	errors condition-errors
@@ -2125,11 +2117,11 @@ lf ["#endif #else", "#if U", "  #endif!"]	errors
 lf ["#endif #else", "#if U", "#elif !U"]	errors
 lf ["#endif #else", "#if U", "#else #if U"]	errors
 lf ["#endif #else", "#if U", "#else X"]	errors
-lf ["#endif #else", "#if U", "#else!"]	tokens errors
+lf ["#endif #else", "#if U", "#else!"]	errors
 lf ["#endif #else", "#if U", "#else"]	errors
 lf ["#endif #else", "#if U", "#endif #else"]	errors
 lf ["#endif #else", "#if U", "#endif X"]	errors
-lf ["#endif #else", "#if U", "#endif!"]	tokens errors
+lf ["#endif #else", "#if U", "#endif!"]	errors
 lf ["#endif #else", "#if U", "#endif"]	errors
 lf ["#endif #else", "#if U", "#if !U"]	errors
 lf ["#endif #else", "#if U", "#if ("]	errors condition-errors
@@ -2697,9 +2689,9 @@ lf ["#endif", "#endif", "#endif!"]	tokens
 lf ["#endif", "#endif", "#if ("]	condition-errors
 lf ["#endif", "#endif", "x #endif"]	tokens
 lf ["#endif", "#if !U", "  #endif!"]	errors
-lf ["#endif", "#if !U", "#else #if U"]	tokens errors
-lf ["#endif", "#if !U", "#else X"]	tokens errors
-lf ["#endif", "#if !U", "#else!"]	tokens errors
+lf ["#endif", "#if !U", "#else #if U"]	errors
+lf ["#endif", "#if !U", "#else X"]	errors
+lf ["#endif", "#if !U", "#else!"]	errors
 lf ["#endif", "#if !U", "#endif #else"]	errors
 lf ["#endif", "#if !U", "#endif X"]	errors
 lf ["#endif", "#if !U", "#endif!"]	errors
@@ -2709,11 +2701,11 @@ lf ["#endif", "#if (", "  #endif!"]	errors condition-errors
 lf ["#endif", "#if (", "#elif !U"]	condition-errors
 lf ["#endif", "#if (", "#else #if U"]	errors condition-errors
 lf ["#endif", "#if (", "#else X"]	errors condition-errors
-lf ["#endif", "#if (", "#else!"]	tokens condition-errors
+lf ["#endif", "#if (", "#else!"]	condition-errors
 lf ["#endif", "#if (", "#else"]	condition-errors
 lf ["#endif", "#if (", "#endif #else"]	errors condition-errors
 lf ["#endif", "#if (", "#endif X"]	errors condition-errors
-lf ["#endif", "#if (", "#endif!"]	tokens condition-errors
+lf ["#endif", "#if (", "#endif!"]	condition-errors
 lf ["#endif", "#if (", "#endif"]	condition-errors
 lf ["#endif", "#if (", "#if !U"]	condition-errors
 lf ["#endif", "#if (", "#if ("]	condition-errors
@@ -2723,10 +2715,8 @@ lf ["#endif", "#if ("]	condition-errors
 lf ["#endif", "#if U", "  #endif!"]	errors
 lf ["#endif", "#if U", "#else #if U"]	errors
 lf ["#endif", "#if U", "#else X"]	errors
-lf ["#endif", "#if U", "#else!"]	tokens
 lf ["#endif", "#if U", "#endif #else"]	errors
 lf ["#endif", "#if U", "#endif X"]	errors
-lf ["#endif", "#if U", "#endif!"]	tokens
 lf ["#endif", "#if U", "#if ("]	condition-errors
 lf ["#endif", "x #endif", "  #endif!"]	tokens
 lf ["#endif", "x #endif", "#elif !U"]	tokens
@@ -2760,61 +2750,61 @@ lf ["#if !U", "  #endif!", "x #endif"]	tokens errors
 lf ["#if !U", "  #endif!"]	errors
 lf ["#if !U", "#elif !U", "  #endif!"]	errors
 lf ["#if !U", "#elif !U", "#elif !U"]	errors
-lf ["#if !U", "#elif !U", "#else #if U"]	tokens errors
-lf ["#if !U", "#elif !U", "#else X"]	tokens errors
+lf ["#if !U", "#elif !U", "#else #if U"]	errors
+lf ["#if !U", "#elif !U", "#else X"]	errors
 lf ["#if !U", "#elif !U", "#else!"]	errors
 lf ["#if !U", "#elif !U", "#else"]	errors
 lf ["#if !U", "#elif !U", "#endif #else"]	errors
 lf ["#if !U", "#elif !U", "#endif X"]	errors
-lf ["#if !U", "#elif !U", "#endif!"]	tokens errors
+lf ["#if !U", "#elif !U", "#endif!"]	errors
 lf ["#if !U", "#elif !U", "#if ("]	condition-errors
 lf ["#if !U", "#elif !U", "x #endif"]	errors
 lf ["#if !U", "#elif !U"]	errors
-lf ["#if !U", "#else #if U", "  #endif!"]	tokens errors
-lf ["#if !U", "#else #if U", "#elif !U"]	tokens errors
+lf ["#if !U", "#else #if U", "  #endif!"]	errors
+lf ["#if !U", "#else #if U", "#elif !U"]	errors
 lf ["#if !U", "#else #if U", "#else #if U"]	tokens errors
 lf ["#if !U", "#else #if U", "#else X"]	tokens errors
 lf ["#if !U", "#else #if U", "#else!"]	tokens errors
-lf ["#if !U", "#else #if U", "#else"]	tokens errors
-lf ["#if !U", "#else #if U", "#endif #else"]	tokens errors
-lf ["#if !U", "#else #if U", "#endif X"]	tokens errors
-lf ["#if !U", "#else #if U", "#endif!"]	tokens errors
-lf ["#if !U", "#else #if U", "#endif"]	tokens errors
-lf ["#if !U", "#else #if U", "#if !U"]	tokens errors
-lf ["#if !U", "#else #if U", "#if ("]	tokens errors condition-errors
-lf ["#if !U", "#else #if U", "#if U"]	tokens errors
+lf ["#if !U", "#else #if U", "#else"]	errors
+lf ["#if !U", "#else #if U", "#endif #else"]	errors
+lf ["#if !U", "#else #if U", "#endif X"]	errors
+lf ["#if !U", "#else #if U", "#endif!"]	errors
+lf ["#if !U", "#else #if U", "#endif"]	errors
+lf ["#if !U", "#else #if U", "#if !U"]	errors
+lf ["#if !U", "#else #if U", "#if ("]	errors condition-errors
+lf ["#if !U", "#else #if U", "#if U"]	errors
 lf ["#if !U", "#else #if U", "x #endif"]	tokens errors
-lf ["#if !U", "#else #if U"]	tokens errors
-lf ["#if !U", "#else X", "  #endif!"]	tokens errors
-lf ["#if !U", "#else X", "#elif !U"]	tokens errors
+lf ["#if !U", "#else #if U"]	errors
+lf ["#if !U", "#else X", "  #endif!"]	errors
+lf ["#if !U", "#else X", "#elif !U"]	errors
 lf ["#if !U", "#else X", "#else #if U"]	tokens errors
 lf ["#if !U", "#else X", "#else X"]	tokens errors
 lf ["#if !U", "#else X", "#else!"]	tokens errors
-lf ["#if !U", "#else X", "#else"]	tokens errors
-lf ["#if !U", "#else X", "#endif #else"]	tokens errors
-lf ["#if !U", "#else X", "#endif X"]	tokens errors
-lf ["#if !U", "#else X", "#endif!"]	tokens errors
-lf ["#if !U", "#else X", "#endif"]	tokens errors
-lf ["#if !U", "#else X", "#if !U"]	tokens errors
-lf ["#if !U", "#else X", "#if ("]	tokens errors condition-errors
-lf ["#if !U", "#else X", "#if U"]	tokens errors
+lf ["#if !U", "#else X", "#else"]	errors
+lf ["#if !U", "#else X", "#endif #else"]	errors
+lf ["#if !U", "#else X", "#endif X"]	errors
+lf ["#if !U", "#else X", "#endif!"]	errors
+lf ["#if !U", "#else X", "#endif"]	errors
+lf ["#if !U", "#else X", "#if !U"]	errors
+lf ["#if !U", "#else X", "#if ("]	errors condition-errors
+lf ["#if !U", "#else X", "#if U"]	errors
 lf ["#if !U", "#else X", "x #endif"]	tokens errors
-lf ["#if !U", "#else X"]	tokens errors
-lf ["#if !U", "#else!", "  #endif!"]	tokens errors
-lf ["#if !U", "#else!", "#elif !U"]	tokens errors
+lf ["#if !U", "#else X"]	errors
+lf ["#if !U", "#else!", "  #endif!"]	errors
+lf ["#if !U", "#else!", "#elif !U"]	errors
 lf ["#if !U", "#else!", "#else #if U"]	tokens errors
 lf ["#if !U", "#else!", "#else X"]	tokens errors
 lf ["#if !U", "#else!", "#else!"]	tokens errors
-lf ["#if !U", "#else!", "#else"]	tokens errors
-lf ["#if !U", "#else!", "#endif #else"]	tokens errors
-lf ["#if !U", "#else!", "#endif X"]	tokens errors
-lf ["#if !U", "#else!", "#endif!"]	tokens errors
-lf ["#if !U", "#else!", "#endif"]	tokens errors
-lf ["#if !U", "#else!", "#if !U"]	tokens errors
-lf ["#if !U", "#else!", "#if ("]	tokens errors condition-errors
-lf ["#if !U", "#else!", "#if U"]	tokens errors
+lf ["#if !U", "#else!", "#else"]	errors
+lf ["#if !U", "#else!", "#endif #else"]	errors
+lf ["#if !U", "#else!", "#endif X"]	errors
+lf ["#if !U", "#else!", "#endif!"]	errors
+lf ["#if !U", "#else!", "#endif"]	errors
+lf ["#if !U", "#else!", "#if !U"]	errors
+lf ["#if !U", "#else!", "#if ("]	errors condition-errors
+lf ["#if !U", "#else!", "#if U"]	errors
 lf ["#if !U", "#else!", "x #endif"]	tokens errors
-lf ["#if !U", "#else!"]	tokens errors
+lf ["#if !U", "#else!"]	errors
 lf ["#if !U", "#else", "  #endif!"]	errors
 lf ["#if !U", "#else", "#elif !U"]	tokens
 lf ["#if !U", "#else", "#else #if U"]	errors
@@ -2823,7 +2813,7 @@ lf ["#if !U", "#else", "#else!"]	errors
 lf ["#if !U", "#else", "#else"]	tokens
 lf ["#if !U", "#else", "#endif #else"]	errors
 lf ["#if !U", "#else", "#endif X"]	errors
-lf ["#if !U", "#else", "#endif!"]	tokens errors
+lf ["#if !U", "#else", "#endif!"]	errors
 lf ["#if !U", "#else", "#if ("]	condition-errors
 lf ["#if !U", "#else", "x #endif"]	errors
 lf ["#if !U", "#else"]	errors
@@ -2883,9 +2873,9 @@ lf ["#if !U", "#endif", "#if ("]	condition-errors
 lf ["#if !U", "#endif", "x #endif"]	tokens errors
 lf ["#if !U", "#if !U", "  #endif!"]	errors
 lf ["#if !U", "#if !U", "#elif !U"]	errors
-lf ["#if !U", "#if !U", "#else #if U"]	tokens errors
-lf ["#if !U", "#if !U", "#else X"]	tokens errors
-lf ["#if !U", "#if !U", "#else!"]	tokens errors
+lf ["#if !U", "#if !U", "#else #if U"]	errors
+lf ["#if !U", "#if !U", "#else X"]	errors
+lf ["#if !U", "#if !U", "#else!"]	errors
 lf ["#if !U", "#if !U", "#else"]	errors
 lf ["#if !U", "#if !U", "#endif #else"]	errors
 lf ["#if !U", "#if !U", "#endif X"]	errors
@@ -2896,11 +2886,11 @@ lf ["#if !U", "#if (", "  #endif!"]	errors condition-errors
 lf ["#if !U", "#if (", "#elif !U"]	errors condition-errors
 lf ["#if !U", "#if (", "#else #if U"]	errors condition-errors
 lf ["#if !U", "#if (", "#else X"]	errors condition-errors
-lf ["#if !U", "#if (", "#else!"]	tokens condition-errors
+lf ["#if !U", "#if (", "#else!"]	condition-errors
 lf ["#if !U", "#if (", "#else"]	errors condition-errors
 lf ["#if !U", "#if (", "#endif #else"]	errors condition-errors
 lf ["#if !U", "#if (", "#endif X"]	errors condition-errors
-lf ["#if !U", "#if (", "#endif!"]	tokens errors condition-errors
+lf ["#if !U", "#if (", "#endif!"]	condition-errors
 lf ["#if !U", "#if (", "#endif"]	condition-errors
 lf ["#if !U", "#if (", "#if !U"]	condition-errors
 lf ["#if !U", "#if (", "#if ("]	condition-errors
@@ -2911,11 +2901,9 @@ lf ["#if !U", "#if U", "  #endif!"]	errors
 lf ["#if !U", "#if U", "#elif !U"]	errors
 lf ["#if !U", "#if U", "#else #if U"]	errors
 lf ["#if !U", "#if U", "#else X"]	errors
-lf ["#if !U", "#if U", "#else!"]	tokens
 lf ["#if !U", "#if U", "#else"]	errors
 lf ["#if !U", "#if U", "#endif #else"]	errors
 lf ["#if !U", "#if U", "#endif X"]	errors
-lf ["#if !U", "#if U", "#endif!"]	tokens errors
 lf ["#if !U", "#if U", "#if ("]	condition-errors
 lf ["#if !U", "#if U", "x #endif"]	errors
 lf ["#if !U", "x #endif", "  #endif!"]	tokens errors
@@ -2950,9 +2938,9 @@ lf ["#if (", "  #endif!", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "  #endif!"]	errors condition-errors
 lf ["#if (", "#elif !U", "  #endif!"]	errors condition-errors
 lf ["#if (", "#elif !U", "#elif !U"]	errors condition-errors
-lf ["#if (", "#elif !U", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#elif !U", "#else X"]	tokens errors condition-errors
-lf ["#if (", "#elif !U", "#else!"]	tokens errors condition-errors
+lf ["#if (", "#elif !U", "#else #if U"]	errors condition-errors
+lf ["#if (", "#elif !U", "#else X"]	errors condition-errors
+lf ["#if (", "#elif !U", "#else!"]	errors condition-errors
 lf ["#if (", "#elif !U", "#else"]	errors condition-errors
 lf ["#if (", "#elif !U", "#endif #else"]	errors condition-errors
 lf ["#if (", "#elif !U", "#endif X"]	errors condition-errors
@@ -2964,11 +2952,11 @@ lf ["#if (", "#elif !U", "#if U"]	condition-errors
 lf ["#if (", "#elif !U", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "#elif !U"]	errors condition-errors
 lf ["#if (", "#else #if U", "  #endif!"]	errors condition-errors
-lf ["#if (", "#else #if U", "#elif !U"]	tokens errors condition-errors
-lf ["#if (", "#else #if U", "#else #if U"]	errors condition-errors
+lf ["#if (", "#else #if U", "#elif !U"]	errors condition-errors
+lf ["#if (", "#else #if U", "#else #if U"]	tokens errors condition-errors
 lf ["#if (", "#else #if U", "#else X"]	tokens errors condition-errors
 lf ["#if (", "#else #if U", "#else!"]	tokens errors condition-errors
-lf ["#if (", "#else #if U", "#else"]	tokens errors condition-errors
+lf ["#if (", "#else #if U", "#else"]	errors condition-errors
 lf ["#if (", "#else #if U", "#endif #else"]	errors condition-errors
 lf ["#if (", "#else #if U", "#endif X"]	errors condition-errors
 lf ["#if (", "#else #if U", "#endif!"]	errors condition-errors
@@ -2979,11 +2967,11 @@ lf ["#if (", "#else #if U", "#if U"]	errors condition-errors
 lf ["#if (", "#else #if U", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "#else #if U"]	errors condition-errors
 lf ["#if (", "#else X", "  #endif!"]	errors condition-errors
-lf ["#if (", "#else X", "#elif !U"]	tokens errors condition-errors
-lf ["#if (", "#else X", "#else #if U"]	errors condition-errors
+lf ["#if (", "#else X", "#elif !U"]	errors condition-errors
+lf ["#if (", "#else X", "#else #if U"]	tokens errors condition-errors
 lf ["#if (", "#else X", "#else X"]	tokens errors condition-errors
 lf ["#if (", "#else X", "#else!"]	tokens errors condition-errors
-lf ["#if (", "#else X", "#else"]	tokens errors condition-errors
+lf ["#if (", "#else X", "#else"]	errors condition-errors
 lf ["#if (", "#else X", "#endif #else"]	errors condition-errors
 lf ["#if (", "#else X", "#endif X"]	errors condition-errors
 lf ["#if (", "#else X", "#endif!"]	errors condition-errors
@@ -2993,21 +2981,21 @@ lf ["#if (", "#else X", "#if ("]	errors condition-errors
 lf ["#if (", "#else X", "#if U"]	errors condition-errors
 lf ["#if (", "#else X", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "#else X"]	errors condition-errors
-lf ["#if (", "#else!", "  #endif!"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#elif !U"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#else X"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#else!"]	tokens condition-errors
-lf ["#if (", "#else!", "#else"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#endif #else"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#endif X"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#endif!"]	tokens errors condition-errors
-lf ["#if (", "#else!", "#endif"]	tokens condition-errors
-lf ["#if (", "#else!", "#if !U"]	tokens condition-errors
-lf ["#if (", "#else!", "#if ("]	tokens condition-errors
-lf ["#if (", "#else!", "#if U"]	tokens condition-errors
-lf ["#if (", "#else!", "x #endif"]	tokens errors condition-errors
-lf ["#if (", "#else!"]	tokens condition-errors
+lf ["#if (", "#else!", "  #endif!"]	errors condition-errors
+lf ["#if (", "#else!", "#elif !U"]	errors condition-errors
+lf ["#if (", "#else!", "#else #if U"]	errors condition-errors
+lf ["#if (", "#else!", "#else X"]	errors condition-errors
+lf ["#if (", "#else!", "#else!"]	condition-errors
+lf ["#if (", "#else!", "#else"]	errors condition-errors
+lf ["#if (", "#else!", "#endif #else"]	errors condition-errors
+lf ["#if (", "#else!", "#endif X"]	errors condition-errors
+lf ["#if (", "#else!", "#endif!"]	condition-errors
+lf ["#if (", "#else!", "#endif"]	condition-errors
+lf ["#if (", "#else!", "#if !U"]	condition-errors
+lf ["#if (", "#else!", "#if ("]	condition-errors
+lf ["#if (", "#else!", "#if U"]	condition-errors
+lf ["#if (", "#else!", "x #endif"]	errors condition-errors
+lf ["#if (", "#else!"]	condition-errors
 lf ["#if (", "#else", "  #endif!"]	errors condition-errors
 lf ["#if (", "#else", "#elif !U"]	tokens condition-errors
 lf ["#if (", "#else", "#else #if U"]	errors condition-errors
@@ -3053,21 +3041,21 @@ lf ["#if (", "#endif X", "#if ("]	errors condition-errors
 lf ["#if (", "#endif X", "#if U"]	errors condition-errors
 lf ["#if (", "#endif X", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "#endif X"]	errors condition-errors
-lf ["#if (", "#endif!", "  #endif!"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#elif !U"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#else X"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#else!"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#else"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#endif #else"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#endif X"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#endif!"]	tokens errors condition-errors
-lf ["#if (", "#endif!", "#endif"]	tokens condition-errors
-lf ["#if (", "#endif!", "#if !U"]	tokens condition-errors
-lf ["#if (", "#endif!", "#if ("]	tokens condition-errors
-lf ["#if (", "#endif!", "#if U"]	tokens condition-errors
-lf ["#if (", "#endif!", "x #endif"]	tokens errors condition-errors
-lf ["#if (", "#endif!"]	tokens errors condition-errors
+lf ["#if (", "#endif!", "  #endif!"]	errors condition-errors
+lf ["#if (", "#endif!", "#elif !U"]	errors condition-errors
+lf ["#if (", "#endif!", "#else #if U"]	errors condition-errors
+lf ["#if (", "#endif!", "#else X"]	errors condition-errors
+lf ["#if (", "#endif!", "#else!"]	condition-errors
+lf ["#if (", "#endif!", "#else"]	errors condition-errors
+lf ["#if (", "#endif!", "#endif #else"]	errors condition-errors
+lf ["#if (", "#endif!", "#endif X"]	errors condition-errors
+lf ["#if (", "#endif!", "#endif!"]	condition-errors
+lf ["#if (", "#endif!", "#endif"]	condition-errors
+lf ["#if (", "#endif!", "#if !U"]	condition-errors
+lf ["#if (", "#endif!", "#if ("]	condition-errors
+lf ["#if (", "#endif!", "#if U"]	condition-errors
+lf ["#if (", "#endif!", "x #endif"]	errors condition-errors
+lf ["#if (", "#endif!"]	condition-errors
 lf ["#if (", "#endif", "  #endif!"]	tokens errors condition-errors
 lf ["#if (", "#endif", "#elif !U"]	condition-errors
 lf ["#if (", "#endif", "#else #if U"]	tokens errors condition-errors
@@ -3083,45 +3071,45 @@ lf ["#if (", "#endif", "#if ("]	condition-errors
 lf ["#if (", "#endif", "#if U"]	condition-errors
 lf ["#if (", "#endif", "x #endif"]	tokens errors condition-errors
 lf ["#if (", "#endif"]	condition-errors
-lf ["#if (", "#if !U", "  #endif!"]	tokens errors condition-errors
+lf ["#if (", "#if !U", "  #endif!"]	errors condition-errors
 lf ["#if (", "#if !U", "#elif !U"]	errors condition-errors
-lf ["#if (", "#if !U", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#if !U", "#else X"]	tokens errors condition-errors
+lf ["#if (", "#if !U", "#else #if U"]	errors condition-errors
+lf ["#if (", "#if !U", "#else X"]	errors condition-errors
 lf ["#if (", "#if !U", "#else!"]	condition-errors
 lf ["#if (", "#if !U", "#else"]	errors condition-errors
-lf ["#if (", "#if !U", "#endif #else"]	tokens errors condition-errors
-lf ["#if (", "#if !U", "#endif X"]	tokens errors condition-errors
-lf ["#if (", "#if !U", "#endif!"]	errors condition-errors
+lf ["#if (", "#if !U", "#endif #else"]	errors condition-errors
+lf ["#if (", "#if !U", "#endif X"]	errors condition-errors
+lf ["#if (", "#if !U", "#endif!"]	condition-errors
 lf ["#if (", "#if !U", "#endif"]	errors condition-errors
 lf ["#if (", "#if !U", "#if !U"]	condition-errors
 lf ["#if (", "#if !U", "#if ("]	condition-errors
 lf ["#if (", "#if !U", "#if U"]	condition-errors
 lf ["#if (", "#if !U", "x #endif"]	errors condition-errors
 lf ["#if (", "#if !U"]	condition-errors
-lf ["#if (", "#if (", "  #endif!"]	tokens errors condition-errors
+lf ["#if (", "#if (", "  #endif!"]	errors condition-errors
 lf ["#if (", "#if (", "#elif !U"]	errors condition-errors
-lf ["#if (", "#if (", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#if (", "#else X"]	tokens errors condition-errors
+lf ["#if (", "#if (", "#else #if U"]	errors condition-errors
+lf ["#if (", "#if (", "#else X"]	errors condition-errors
 lf ["#if (", "#if (", "#else!"]	condition-errors
 lf ["#if (", "#if (", "#else"]	errors condition-errors
-lf ["#if (", "#if (", "#endif #else"]	tokens errors condition-errors
-lf ["#if (", "#if (", "#endif X"]	tokens errors condition-errors
-lf ["#if (", "#if (", "#endif!"]	errors condition-errors
+lf ["#if (", "#if (", "#endif #else"]	errors condition-errors
+lf ["#if (", "#if (", "#endif X"]	errors condition-errors
+lf ["#if (", "#if (", "#endif!"]	condition-errors
 lf ["#if (", "#if (", "#endif"]	errors condition-errors
 lf ["#if (", "#if (", "#if !U"]	condition-errors
 lf ["#if (", "#if (", "#if ("]	condition-errors
 lf ["#if (", "#if (", "#if U"]	condition-errors
 lf ["#if (", "#if (", "x #endif"]	errors condition-errors
 lf ["#if (", "#if ("]	condition-errors
-lf ["#if (", "#if U", "  #endif!"]	tokens errors condition-errors
+lf ["#if (", "#if U", "  #endif!"]	errors condition-errors
 lf ["#if (", "#if U", "#elif !U"]	errors condition-errors
-lf ["#if (", "#if U", "#else #if U"]	tokens errors condition-errors
-lf ["#if (", "#if U", "#else X"]	tokens errors condition-errors
+lf ["#if (", "#if U", "#else #if U"]	errors condition-errors
+lf ["#if (", "#if U", "#else X"]	errors condition-errors
 lf ["#if (", "#if U", "#else!"]	condition-errors
 lf ["#if (", "#if U", "#else"]	errors condition-errors
-lf ["#if (", "#if U", "#endif #else"]	tokens errors condition-errors
-lf ["#if (", "#if U", "#endif X"]	tokens errors condition-errors
-lf ["#if (", "#if U", "#endif!"]	errors condition-errors
+lf ["#if (", "#if U", "#endif #else"]	errors condition-errors
+lf ["#if (", "#if U", "#endif X"]	errors condition-errors
+lf ["#if (", "#if U", "#endif!"]	condition-errors
 lf ["#if (", "#if U", "#endif"]	errors condition-errors
 lf ["#if (", "#if U", "#if !U"]	condition-errors
 lf ["#if (", "#if U", "#if ("]	condition-errors
@@ -3132,11 +3120,11 @@ lf ["#if (", "x #endif", "  #endif!"]	errors condition-errors
 lf ["#if (", "x #endif", "#elif !U"]	errors condition-errors
 lf ["#if (", "x #endif", "#else #if U"]	errors condition-errors
 lf ["#if (", "x #endif", "#else X"]	errors condition-errors
-lf ["#if (", "x #endif", "#else!"]	tokens errors condition-errors
+lf ["#if (", "x #endif", "#else!"]	errors condition-errors
 lf ["#if (", "x #endif", "#else"]	errors condition-errors
 lf ["#if (", "x #endif", "#endif #else"]	errors condition-errors
 lf ["#if (", "x #endif", "#endif X"]	errors condition-errors
-lf ["#if (", "x #endif", "#endif!"]	tokens errors condition-errors
+lf ["#if (", "x #endif", "#endif!"]	errors condition-errors
 lf ["#if (", "x #endif", "#endif"]	condition-errors
 lf ["#if (", "x #endif", "#if !U"]	condition-errors
 lf ["#if (", "x #endif", "#if ("]	condition-errors
@@ -3161,9 +3149,9 @@ lf ["#if U", "  #endif!", "x #endif"]	tokens errors
 lf ["#if U", "  #endif!"]	errors
 lf ["#if U", "#elif !U", "  #endif!"]	errors
 lf ["#if U", "#elif !U", "#elif !U"]	errors
-lf ["#if U", "#elif !U", "#else #if U"]	tokens errors
-lf ["#if U", "#elif !U", "#else X"]	tokens errors
-lf ["#if U", "#elif !U", "#else!"]	tokens errors
+lf ["#if U", "#elif !U", "#else #if U"]	errors
+lf ["#if U", "#elif !U", "#else X"]	errors
+lf ["#if U", "#elif !U", "#else!"]	errors
 lf ["#if U", "#elif !U", "#else"]	errors
 lf ["#if U", "#elif !U", "#endif #else"]	errors
 lf ["#if U", "#elif !U", "#endif X"]	errors
@@ -3172,11 +3160,11 @@ lf ["#if U", "#elif !U", "#if ("]	condition-errors
 lf ["#if U", "#elif !U", "x #endif"]	tokens errors
 lf ["#if U", "#elif !U"]	errors
 lf ["#if U", "#else #if U", "  #endif!"]	errors
-lf ["#if U", "#else #if U", "#elif !U"]	tokens errors
-lf ["#if U", "#else #if U", "#else #if U"]	errors
+lf ["#if U", "#else #if U", "#elif !U"]	errors
+lf ["#if U", "#else #if U", "#else #if U"]	tokens errors
 lf ["#if U", "#else #if U", "#else X"]	tokens errors
 lf ["#if U", "#else #if U", "#else!"]	tokens errors
-lf ["#if U", "#else #if U", "#else"]	tokens errors
+lf ["#if U", "#else #if U", "#else"]	errors
 lf ["#if U", "#else #if U", "#endif #else"]	errors
 lf ["#if U", "#else #if U", "#endif X"]	errors
 lf ["#if U", "#else #if U", "#endif!"]	errors
@@ -3187,11 +3175,11 @@ lf ["#if U", "#else #if U", "#if U"]	errors
 lf ["#if U", "#else #if U", "x #endif"]	tokens errors
 lf ["#if U", "#else #if U"]	errors
 lf ["#if U", "#else X", "  #endif!"]	errors
-lf ["#if U", "#else X", "#elif !U"]	tokens errors
-lf ["#if U", "#else X", "#else #if U"]	errors
+lf ["#if U", "#else X", "#elif !U"]	errors
+lf ["#if U", "#else X", "#else #if U"]	tokens errors
 lf ["#if U", "#else X", "#else X"]	tokens errors
 lf ["#if U", "#else X", "#else!"]	tokens errors
-lf ["#if U", "#else X", "#else"]	tokens errors
+lf ["#if U", "#else X", "#else"]	errors
 lf ["#if U", "#else X", "#endif #else"]	errors
 lf ["#if U", "#else X", "#endif X"]	errors
 lf ["#if U", "#else X", "#endif!"]	errors
@@ -3201,21 +3189,15 @@ lf ["#if U", "#else X", "#if ("]	errors condition-errors
 lf ["#if U", "#else X", "#if U"]	errors
 lf ["#if U", "#else X", "x #endif"]	tokens errors
 lf ["#if U", "#else X"]	errors
-lf ["#if U", "#else!", "  #endif!"]	tokens errors
-lf ["#if U", "#else!", "#elif !U"]	tokens errors
-lf ["#if U", "#else!", "#else #if U"]	tokens errors
-lf ["#if U", "#else!", "#else X"]	tokens errors
-lf ["#if U", "#else!", "#else!"]	tokens
-lf ["#if U", "#else!", "#else"]	tokens errors
-lf ["#if U", "#else!", "#endif #else"]	tokens errors
-lf ["#if U", "#else!", "#endif X"]	tokens errors
-lf ["#if U", "#else!", "#endif!"]	tokens errors
-lf ["#if U", "#else!", "#endif"]	tokens we-reject
-lf ["#if U", "#else!", "#if !U"]	tokens
-lf ["#if U", "#else!", "#if ("]	tokens condition-errors
-lf ["#if U", "#else!", "#if U"]	tokens
-lf ["#if U", "#else!", "x #endif"]	tokens errors
-lf ["#if U", "#else!"]	tokens
+lf ["#if U", "#else!", "  #endif!"]	errors
+lf ["#if U", "#else!", "#elif !U"]	errors
+lf ["#if U", "#else!", "#else #if U"]	errors
+lf ["#if U", "#else!", "#else X"]	errors
+lf ["#if U", "#else!", "#else"]	errors
+lf ["#if U", "#else!", "#endif #else"]	errors
+lf ["#if U", "#else!", "#endif X"]	errors
+lf ["#if U", "#else!", "#if ("]	condition-errors
+lf ["#if U", "#else!", "x #endif"]	errors
 lf ["#if U", "#else", "  #endif!"]	errors
 lf ["#if U", "#else", "#elif !U"]	tokens
 lf ["#if U", "#else", "#else #if U"]	errors
@@ -3258,21 +3240,15 @@ lf ["#if U", "#endif X", "#if ("]	errors condition-errors
 lf ["#if U", "#endif X", "#if U"]	errors
 lf ["#if U", "#endif X", "x #endif"]	tokens errors
 lf ["#if U", "#endif X"]	errors
-lf ["#if U", "#endif!", "  #endif!"]	tokens errors
-lf ["#if U", "#endif!", "#elif !U"]	tokens errors
-lf ["#if U", "#endif!", "#else #if U"]	tokens errors
-lf ["#if U", "#endif!", "#else X"]	tokens errors
-lf ["#if U", "#endif!", "#else!"]	tokens errors
-lf ["#if U", "#endif!", "#else"]	tokens errors
-lf ["#if U", "#endif!", "#endif #else"]	tokens errors
-lf ["#if U", "#endif!", "#endif X"]	tokens errors
-lf ["#if U", "#endif!", "#endif!"]	tokens errors
-lf ["#if U", "#endif!", "#endif"]	tokens we-reject
-lf ["#if U", "#endif!", "#if !U"]	tokens
-lf ["#if U", "#endif!", "#if ("]	tokens condition-errors
-lf ["#if U", "#endif!", "#if U"]	tokens
-lf ["#if U", "#endif!", "x #endif"]	tokens errors
-lf ["#if U", "#endif!"]	tokens errors
+lf ["#if U", "#endif!", "  #endif!"]	errors
+lf ["#if U", "#endif!", "#elif !U"]	errors
+lf ["#if U", "#endif!", "#else #if U"]	errors
+lf ["#if U", "#endif!", "#else X"]	errors
+lf ["#if U", "#endif!", "#else"]	errors
+lf ["#if U", "#endif!", "#endif #else"]	errors
+lf ["#if U", "#endif!", "#endif X"]	errors
+lf ["#if U", "#endif!", "#if ("]	condition-errors
+lf ["#if U", "#endif!", "x #endif"]	errors
 lf ["#if U", "#endif", "  #endif!"]	tokens errors
 lf ["#if U", "#endif", "#else #if U"]	tokens errors
 lf ["#if U", "#endif", "#else X"]	tokens errors
@@ -3282,40 +3258,38 @@ lf ["#if U", "#endif", "#endif X"]	tokens errors
 lf ["#if U", "#endif", "#endif!"]	tokens errors
 lf ["#if U", "#endif", "#if ("]	condition-errors
 lf ["#if U", "#endif", "x #endif"]	tokens errors
-lf ["#if U", "#if !U", "  #endif!"]	tokens errors
+lf ["#if U", "#if !U", "  #endif!"]	errors
 lf ["#if U", "#if !U", "#elif !U"]	errors
-lf ["#if U", "#if !U", "#else #if U"]	tokens errors
-lf ["#if U", "#if !U", "#else X"]	tokens errors
+lf ["#if U", "#if !U", "#else #if U"]	errors
+lf ["#if U", "#if !U", "#else X"]	errors
 lf ["#if U", "#if !U", "#else"]	errors
-lf ["#if U", "#if !U", "#endif #else"]	tokens errors
-lf ["#if U", "#if !U", "#endif X"]	tokens errors
-lf ["#if U", "#if !U", "#endif!"]	errors
+lf ["#if U", "#if !U", "#endif #else"]	errors
+lf ["#if U", "#if !U", "#endif X"]	errors
 lf ["#if U", "#if !U", "#endif"]	errors
 lf ["#if U", "#if !U", "#if ("]	condition-errors
 lf ["#if U", "#if !U", "x #endif"]	errors
-lf ["#if U", "#if (", "  #endif!"]	tokens errors condition-errors
+lf ["#if U", "#if (", "  #endif!"]	errors condition-errors
 lf ["#if U", "#if (", "#elif !U"]	errors condition-errors
-lf ["#if U", "#if (", "#else #if U"]	tokens errors condition-errors
-lf ["#if U", "#if (", "#else X"]	tokens errors condition-errors
+lf ["#if U", "#if (", "#else #if U"]	errors condition-errors
+lf ["#if U", "#if (", "#else X"]	errors condition-errors
 lf ["#if U", "#if (", "#else!"]	condition-errors
 lf ["#if U", "#if (", "#else"]	errors condition-errors
-lf ["#if U", "#if (", "#endif #else"]	tokens errors condition-errors
-lf ["#if U", "#if (", "#endif X"]	tokens errors condition-errors
-lf ["#if U", "#if (", "#endif!"]	errors condition-errors
+lf ["#if U", "#if (", "#endif #else"]	errors condition-errors
+lf ["#if U", "#if (", "#endif X"]	errors condition-errors
+lf ["#if U", "#if (", "#endif!"]	condition-errors
 lf ["#if U", "#if (", "#endif"]	errors condition-errors
 lf ["#if U", "#if (", "#if !U"]	condition-errors
 lf ["#if U", "#if (", "#if ("]	condition-errors
 lf ["#if U", "#if (", "#if U"]	condition-errors
 lf ["#if U", "#if (", "x #endif"]	errors condition-errors
 lf ["#if U", "#if ("]	condition-errors
-lf ["#if U", "#if U", "  #endif!"]	tokens errors
+lf ["#if U", "#if U", "  #endif!"]	errors
 lf ["#if U", "#if U", "#elif !U"]	errors
-lf ["#if U", "#if U", "#else #if U"]	tokens errors
-lf ["#if U", "#if U", "#else X"]	tokens errors
+lf ["#if U", "#if U", "#else #if U"]	errors
+lf ["#if U", "#if U", "#else X"]	errors
 lf ["#if U", "#if U", "#else"]	errors
-lf ["#if U", "#if U", "#endif #else"]	tokens errors
-lf ["#if U", "#if U", "#endif X"]	tokens errors
-lf ["#if U", "#if U", "#endif!"]	errors
+lf ["#if U", "#if U", "#endif #else"]	errors
+lf ["#if U", "#if U", "#endif X"]	errors
 lf ["#if U", "#if U", "#endif"]	errors
 lf ["#if U", "#if U", "#if ("]	condition-errors
 lf ["#if U", "#if U", "x #endif"]	errors
@@ -3323,11 +3297,11 @@ lf ["#if U", "x #endif", "  #endif!"]	errors
 lf ["#if U", "x #endif", "#elif !U"]	errors
 lf ["#if U", "x #endif", "#else #if U"]	errors
 lf ["#if U", "x #endif", "#else X"]	errors
-lf ["#if U", "x #endif", "#else!"]	tokens errors
+lf ["#if U", "x #endif", "#else!"]	errors
 lf ["#if U", "x #endif", "#else"]	errors
 lf ["#if U", "x #endif", "#endif #else"]	errors
 lf ["#if U", "x #endif", "#endif X"]	errors
-lf ["#if U", "x #endif", "#endif!"]	tokens errors
+lf ["#if U", "x #endif", "#endif!"]	errors
 lf ["#if U", "x #endif", "#if ("]	condition-errors
 lf ["#if U", "x #endif", "x #endif"]	errors
 lf ["#if U", "x #endif"]	errors

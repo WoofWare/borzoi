@@ -16,7 +16,7 @@ use std::ops::Range;
 use crate::directives::expr::Condition;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, recognise_directive,
-    recognise_warn_directive_mid_line,
+    recognise_directive_in_inactive_branch, recognise_warn_directive_mid_line,
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
@@ -328,6 +328,7 @@ struct DriverCore<'a, 'b> {
     /// recognise a directive) or mid-token (we drive Logos).
     pos: usize,
     stack: Vec<Frame>,
+    inactive_code: InactiveCode,
     /// One-shot flag: have we emitted the EOF unclosed-if errors yet?
     eof_done: bool,
     /// A `#` immediately following an FCS `ident` (keywords included).
@@ -574,7 +575,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             // in skip mode this is how we discover the closer.
             if self.pos < self.source.len()
                 && self.at_line_start()
-                && let Some(result) = recognise_directive(self.source, self.pos)
+                && let Some(result) =
+                    self.inactive_code
+                        .directive_at(self.source, self.pos, self.currently_active())
             {
                 self.handle_directive_result(result, out);
                 return true;
@@ -655,6 +658,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             symbols: QueriedSymbols::new(symbols),
             pos: 0,
             stack: Vec::new(),
+            inactive_code: InactiveCode::default(),
             eof_done: false,
             ident_end: None,
             lexer: None,
@@ -775,6 +779,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             return;
         }
 
+        let mut after = AfterDirective::new(self.source, &result);
         let (range, kind, expr_value, body_err, suppress_state) = match result {
             Ok(r) => {
                 // Trivia case handled above; `kind()` returns `Some` for the
@@ -845,8 +850,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             self.emit_trivia_marker(cc_directive_marker(kind), range.clone(), out);
         }
 
+        // FCS reports the extra text after a nested `#else` or `#endif` too.
         if let Some(e) = body_err
-            && parent_active
+            && (parent_active || e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective)
         {
             let r = e.range.clone();
             out.push((Err(PreprocError::Directive(e)), r));
@@ -862,7 +868,9 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             )
         {
             out.push((Err(err), span));
+            after = self.inactive_code.after_chain_error();
         }
+        self.inactive_code.finish_directive(after, &mut self.stack);
         self.pos = range.end;
         self.invalidate_lexer();
     }
@@ -949,6 +957,99 @@ fn is_fcs_ident(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'' || !c.is_ascii())
+}
+
+/// Which rules to use for the lines of an inactive branch.
+#[derive(Clone, Copy, Debug, Default)]
+struct InactiveCode {
+    /// Whether a conditional directive ended in a carriage return without a line feed.
+    /// FCS then stops skipping, and reads the rest of the file as if the branch were
+    /// active. We go on skipping, but use the rules for active code to find directives.
+    after_lone_carriage_return: bool,
+    /// Whether FCS has reported extra text after a conditional directive.
+    after_extra_text: bool,
+}
+
+impl InactiveCode {
+    /// Read the directive that starts at `pos`, if there is one. `active` says whether
+    /// the branch is active.
+    fn directive_at(
+        self,
+        source: &str,
+        pos: usize,
+        active: bool,
+    ) -> Option<Result<Recognised, DirectiveError>> {
+        if active || self.after_lone_carriage_return {
+            return recognise_directive(source, pos);
+        }
+        // A carriage return without a line feed doesn't end a line in F#, so FCS skips
+        // what comes after one along with the rest of its line.
+        if pos > 0 && source.as_bytes()[pos - 1] == b'\r' {
+            return None;
+        }
+        recognise_directive_in_inactive_branch(source, pos)
+    }
+
+    /// What to do after an error such as a second `#else`.
+    ///
+    /// FCS's lexer reads the next line as active code. If its parser can't recover, it
+    /// ignores that code. So we only follow the lexer if we already did so for extra
+    /// text. Otherwise an `#else` that FCS ignores would end the active code.
+    fn after_chain_error(self) -> AfterDirective {
+        if self.after_extra_text {
+            AfterDirective::ExtraText
+        } else {
+            AfterDirective::Nothing
+        }
+    }
+
+    /// Update `self` and `stack` for what comes `after` a conditional directive.
+    fn finish_directive(&mut self, after: AfterDirective, stack: &mut [Frame]) {
+        match after {
+            AfterDirective::Nothing => {}
+            AfterDirective::ExtraText => {
+                // After reporting the extra text, FCS reads the next line as active
+                // code, even if the branch is inactive.
+                self.after_extra_text = true;
+                for frame in stack {
+                    frame.arm_lit = true;
+                    frame.any_arm_lit = true;
+                }
+            }
+            AfterDirective::LoneCarriageReturn => self.after_lone_carriage_return = true,
+        }
+    }
+}
+
+/// What comes after a conditional directive on its line.
+#[derive(Clone, Copy, Debug)]
+enum AfterDirective {
+    /// Nothing that affects how FCS reads the next line.
+    Nothing,
+    ExtraText,
+    /// A carriage return without a line feed. F# doesn't count it as a line ending.
+    LoneCarriageReturn,
+}
+
+impl AfterDirective {
+    fn new(source: &str, directive: &Result<Recognised, DirectiveError>) -> Self {
+        let end = match directive {
+            Ok(r) => r.range.end,
+            Err(e) => match e.kind {
+                DirectiveErrorKind::UnexpectedTokensAfterDirective => return Self::ExtraText,
+                // FCS doesn't read this as a directive.
+                DirectiveErrorKind::MissingSeparator => return Self::Nothing,
+                DirectiveErrorKind::MissingExpression | DirectiveErrorKind::ExpressionParse(_) => {
+                    e.range.end
+                }
+            },
+        };
+        match &source.as_bytes()[end..] {
+            [b'\r', b'\n', ..] => Self::Nothing,
+            [b'\r', ..] => Self::LoneCarriageReturn,
+            _ => Self::Nothing,
+        }
+    }
 }
 
 /// Is the *enclosing* context (ignoring the frame this directive will
@@ -1074,10 +1175,12 @@ mod reference {
         let bytes = source.as_bytes();
         let mut active = vec![false; bytes.len()];
         let mut stack: Vec<Frame> = Vec::new();
+        let mut inactive_code = InactiveCode::default();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            let lit = stack.iter().all(|f| f.arm_lit);
+            if is_line_start && let Some(d) = inactive_code.directive_at(source, i, lit) {
                 // Trivia directives: mark bytes inactive (they aren't real
                 // code) and advance, but don't touch the ifdef stack.
                 if let Ok(r) = &d
@@ -1089,6 +1192,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let mut after = AfterDirective::new(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1117,8 +1221,11 @@ mod reference {
                 if !suppress_state {
                     let pa = parent_active_for(&stack, kind);
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    if apply_directive(&mut stack, range.clone(), kind, expr_value, pa).is_some() {
+                        after = inactive_code.after_chain_error();
+                    }
                 }
+                inactive_code.finish_directive(after, &mut stack);
                 i = range.end;
                 continue;
             }
@@ -1162,11 +1269,13 @@ mod reference {
     ) -> LineDirectiveStore {
         let bytes = source.as_bytes();
         let mut stack: Vec<Frame> = Vec::new();
+        let mut inactive_code = InactiveCode::default();
         let mut store = LineDirectiveStore::new();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            let lit = stack.iter().all(|f| f.arm_lit);
+            if is_line_start && let Some(d) = inactive_code.directive_at(source, i, lit) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1182,6 +1291,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let mut after = AfterDirective::new(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1206,8 +1316,11 @@ mod reference {
                 if !suppress_state {
                     let pa = parent_active_for(&stack, kind);
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    if apply_directive(&mut stack, range.clone(), kind, expr_value, pa).is_some() {
+                        after = inactive_code.after_chain_error();
+                    }
                 }
+                inactive_code.finish_directive(after, &mut stack);
                 i = range.end;
                 continue;
             }
@@ -1228,11 +1341,13 @@ mod reference {
     ) -> Vec<(SyntaxKind, Range<usize>)> {
         let bytes = source.as_bytes();
         let mut stack: Vec<Frame> = Vec::new();
+        let mut inactive_code = InactiveCode::default();
         let mut out = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            let lit = stack.iter().all(|f| f.arm_lit);
+            if is_line_start && let Some(d) = inactive_code.directive_at(source, i, lit) {
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1249,6 +1364,7 @@ mod reference {
                     i = r.range.end;
                     continue;
                 }
+                let mut after = AfterDirective::new(source, &d);
                 let (range, kind, expr_value, suppress_state) = match d {
                     Ok(r) => {
                         let kind = r.directive.kind().expect("trivia handled above");
@@ -1286,8 +1402,11 @@ mod reference {
                 }
                 if !suppress_state {
                     // The walk models the stack, not the diagnostics.
-                    let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
+                    if apply_directive(&mut stack, range.clone(), kind, expr_value, pa).is_some() {
+                        after = inactive_code.after_chain_error();
+                    }
                 }
+                inactive_code.finish_directive(after, &mut stack);
                 i = range.end;
                 continue;
             }

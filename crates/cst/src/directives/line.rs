@@ -372,6 +372,55 @@ pub fn recognise_directive(
     }
 }
 
+/// Read a line of an inactive branch as FCS does: as a directive, or as text to skip.
+///
+/// In an inactive branch, FCS's lexer rules for directives compete with a rule that
+/// skips a word, which is a run of anything but spaces and line endings. The longest
+/// match wins, and a tie goes to the directive. So `#endif!` is a word, but `#endif !`
+/// is a directive with extra text after it. The word rule can't match a space, so
+/// ` #endif!` and ` #endifX` are directives with extra text too.
+///
+/// `line_start` must be the start of a line.
+pub(super) fn recognise_directive_in_inactive_branch(
+    source: &str,
+    line_start: usize,
+) -> Option<Result<Recognised, DirectiveError>> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let line = &source[line_start..end_of_line(source.as_bytes(), line_start)];
+    let directive = line.trim_start_matches(BLANK);
+    for (word, keyword) in [
+        ("#else", DirectiveKind::Else),
+        ("#endif", DirectiveKind::EndIf),
+    ] {
+        let Some(after) = directive.strip_prefix(word) else {
+            continue;
+        };
+        let extra = after.trim_start_matches(BLANK);
+        if extra.is_empty() || extra.starts_with("//") {
+            break;
+        }
+        let directive_len = line.len() - extra.len();
+        let first_word_len = line.find(' ').unwrap_or(line.len());
+        return (directive_len >= first_word_len).then(|| {
+            Err(DirectiveError {
+                keyword,
+                kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
+                range: line_start..line_start + line.len(),
+            })
+        });
+    }
+    // FCS has no rule here for an `#if` or `#elif` without a space after it.
+    recognise_directive(source, line_start).filter(|result| {
+        !matches!(
+            result,
+            Err(DirectiveError {
+                kind: DirectiveErrorKind::MissingSeparator,
+                ..
+            })
+        )
+    })
+}
+
 /// Parse and validate the tail of a `#line N` / `# N` directive against FCS's
 /// lex rule, capturing the optional filename. `pos` must point immediately
 /// past the `digit+` run. The remainder of the line must match FCS's
