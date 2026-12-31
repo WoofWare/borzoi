@@ -1357,15 +1357,18 @@ fn same_library_declaration(env: &AssemblyEnv, res: Resolution, u: &NormalisedPr
     if !same_kind {
         return false;
     }
-    // F# counts units of measure among the type parameters, and the metadata has
-    // nothing for them.
-    let parameters = |h| env.entity(h).generic_parameters.len();
+    // F# counts units of measure among the type parameters, for which the metadata
+    // alone has nothing.
+    let as_many = |h, count: usize| match env.entity(h).fsharp_parameter_count() {
+        Some(ours) => ours == count,
+        None => env.entity(h).generic_parameters.len() <= count,
+    };
     if let Some(holder) = holder {
         let ours = env.enclosing_chain(holder);
         let theirs = u.declaring_path.as_deref().unwrap_or_default();
         return ours.len() == theirs.len()
             && ours.iter().zip(theirs).all(|(&h, (name, count))| {
-                env.entity(h).compiled_name() == Some(name) && *count >= parameters(h)
+                env.entity(h).compiled_name() == Some(name) && as_many(h, *count)
             });
     }
     let Resolution::Entity(h) = res else {
@@ -1374,12 +1377,12 @@ fn same_library_declaration(env: &AssemblyEnv, res: Resolution, u: &NormalisedPr
     let count = u.generic_arity.unwrap_or_default();
     match (&env.entity(h).definition_range, &u.library_place) {
         (Some(ours), Some(theirs)) => {
-            count >= parameters(h)
+            as_many(h, count)
                 && ours.file == theirs.file
                 && (ours.start_line, ours.start_column) == theirs.start
                 && (ours.end_line, ours.end_column) == theirs.end
         }
-        _ => count == parameters(h),
+        _ => as_many(h, count),
     }
 }
 

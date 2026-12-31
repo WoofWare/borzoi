@@ -112,6 +112,12 @@ pub(super) struct Prescan {
     /// FCS reads it as intrinsic or optional, and is walked without deciding
     /// which ([`MemberScope`](super::types::MemberScope)).
     pub(super) own_type_scoped: HashMap<(String, usize), bool>,
+    /// The names of this file's types, abbreviations aside, that may have a unit
+    /// of measure among their type parameters: one parameter has an attribute.
+    /// F# leaves units out when it looks such a type up in a type position by
+    /// its number of parameters, and in-file types are keyed by the number that
+    /// is written.
+    pub(super) own_types_with_units: HashSet<String>,
     /// The subset of [`Self::own_type_simple_names`] declared by an
     /// `exception` anywhere in the file. Exceptions never enter `type_defs`,
     /// so an in-file *type* hit for such a name may be reaching past a closer
@@ -164,6 +170,7 @@ impl Prescan {
             own_generic_type_simple_names: HashSet::default(),
             own_type_decl_counts: HashMap::default(),
             own_type_scoped: HashMap::default(),
+            own_types_with_units: HashSet::default(),
             own_exception_simple_names: HashSet::default(),
             own_abbrev_type_simple_names: HashSet::default(),
             own_auto_open_type_names: HashSet::default(),
@@ -191,6 +198,13 @@ impl Prescan {
                 p.own_type_simple_names.insert(id_text(&name).to_string());
                 if !is_type_augmentation(&defn) {
                     let arity = defn.typar_decls().map_or(0, |t| t.typars().count());
+                    if !matches!(defn.repr(), Some(TypeDefnRepr::Abbrev(_)))
+                        && defn
+                            .typar_decls()
+                            .is_some_and(|t| t.typars().any(|p| p.attributes().next().is_some()))
+                    {
+                        p.own_types_with_units.insert(id_text(&name).to_string());
+                    }
                     let scoped = arity > 0
                         || match defn.repr() {
                             Some(TypeDefnRepr::Union(_)) => true,

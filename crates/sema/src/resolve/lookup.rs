@@ -202,7 +202,7 @@ impl ValueFold {
 /// [`EntityKind::Class`] (its signature pickle undecoded) therefore
 /// over-evicts safely (probes A1–A6/Aenum/Ageneric/Amodule of
 /// `docs/head-slot-assembly-eviction-plan.md`).
-fn assembly_slot_class(kind: EntityKind, is_struct: bool) -> SlotClass {
+pub(super) fn assembly_slot_class(kind: EntityKind, is_struct: bool) -> SlotClass {
     if is_struct {
         // Any IL value type: `Struct`, `Enum`, `[<Struct>]` record/union.
         return SlotClass::Evicts;
@@ -4430,6 +4430,16 @@ impl<'a> Resolver<'a> {
                     true,
                     |_| ShadowVeto::None,
                 ) {
+                    TieredResolution::Resolved { payload, tier }
+                        if self
+                            .a_type_with_fewer_parameters_may_own(&payload, segments, &source) =>
+                    {
+                        declined_at = Some(DeclineSite {
+                            cause: DeclineCause::QualifierArityNamesake,
+                            tier,
+                        });
+                        None
+                    }
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
                         declined_at = Some(site);
@@ -7508,7 +7518,7 @@ impl<'a> Resolver<'a> {
     /// latest type named `head` in scope, of any slot class and from any
     /// source: an enclosing container's, an earlier block's (position 0,
     /// [`TypeReach`]), an opened project path's, an opened assembly
-    /// namespace's, or the enclosing namespace's (position 0). A later one
+    /// namespace's or one of its `[<AutoOpen>]` modules', or the enclosing namespace's (position 0). A later one
     /// takes a type-qualified path from it.
     fn lexical_type_is_latest(&self, head: &str, type_pos: u32) -> bool {
         let names = self.assemblies.names();
@@ -7547,13 +7557,11 @@ impl<'a> Resolver<'a> {
             .assembly_open_prefixes
             .iter()
             .filter(|open| {
-                !self
-                    .assemblies
-                    .public_types_named_at(
-                        PathKey::new(Some(open.id), &open.path),
-                        NameKey::new(head_name, head),
-                    )
-                    .is_empty()
+                let prefix = PathKey::new(Some(open.id), &open.path);
+                let name = NameKey::new(head_name, head);
+                let assemblies = self.assemblies;
+                !assemblies.public_types_named_at(prefix, name).is_empty()
+                    || assemblies.auto_open_modules_in_namespace_shadow_type_named_at(prefix, head)
             })
             .map(|open| open.pos);
         let enclosing = {

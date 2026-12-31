@@ -82,12 +82,13 @@ pub use model::{
     AssemblyProjectionSkips, Augmentation, CaseFields, CompilerFeatureRequired, CompilerMessage,
     ConstantValue, CurriedArg, CurriedArgs, CustomAttr, CustomOperation, CustomOperationName,
     DeclaredSignature, DefaultMember, Entity, EntityKind, EqualityComparison, Event, Experimental,
-    FSharpConstraints, Field, FsharpOverlayKind, FsharpSourceRange, ImplementedMember,
-    IndexParameter, InterfaceMemberImpl, Member, MemberMeasures, MethodLike, MethodSignature,
-    ModuleValue, NamedTypeHead, Nullability, NullableType, Obsolete, ParamDefault, Parameter,
-    Primitive, Property, ReadValFacts, SkippedFsharpOverlay, SkippedMember, SkippedProjectionItem,
-    SplitParams, TypeForwarder, TypeParameter, TypeRef, UnclassifiedMethodImpl, UnionCase,
-    UnionCaseMaker, UnionCases, ValFacts, ValMeasures, Variance, Version,
+    FSharpConstraints, FSharpExtension, Field, FsharpOverlayKind, FsharpSourceRange,
+    ImplementedMember, IndexParameter, InterfaceMemberImpl, Member, MemberMeasures, MethodLike,
+    MethodSignature, ModuleValue, NamedTypeHead, Nullability, NullableType, Obsolete, ParamDefault,
+    Parameter, Primitive, Property, ReadValFacts, SkippedFsharpOverlay, SkippedMember,
+    SkippedProjectionItem, SplitParams, TypeForwarder, TypeParameter, TypeRef,
+    UnclassifiedMethodImpl, UnionCase, UnionCaseMaker, UnionCases, ValFacts, ValMeasures, Variance,
+    Version,
 };
 pub use pickle_join::{JoinCensus, JoinVerdict};
 pub use view::{EcmaView, FSharpResource, ResourceKind};

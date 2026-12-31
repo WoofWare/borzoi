@@ -558,6 +558,7 @@ crates/sema/tests/all/tier_order_diff.rs	pending	3
 crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
 crates/sema/tests/all/type_name_env_grid.rs	pending	3
+crates/sema/tests/all/type_parameter_count_grid.rs	not-applicable	a closed table of two types of one name, from one referenced library or from it and the project, crossed with their type parameters (units of measure among them), their kinds, where the project declares its own, the order of the opens, what an extension of the member's name is on, and how the name is used, each use held to FCS; the type parameters and the order are the dimension, so no value is drawn from a hostile alphabet, and the names are the fixture's own
 crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
 crates/sema/tests/all/types_census.rs	pending	3
 crates/sema/tests/all/union_rqa_attribute_grid.rs	pending	3

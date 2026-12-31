@@ -440,6 +440,11 @@ impl Ecma335Assembly {
                     // An F# member's IL signature may have had a unit of measure
                     // erased; only `apply_member_measures` can say it did not.
                     entity.member_measures = MemberMeasures::Unknowable;
+                    // Likewise a type's own parameters, which
+                    // `apply_erased_measure_parameters` counts.
+                    if entity.kind != EntityKind::Module {
+                        entity.erased_measure_parameters = None;
+                    }
                     blank_fsharp_facts(&mut entity.nested_types);
                 }
             }
@@ -573,6 +578,10 @@ impl Ecma335Assembly {
                         // Whether a unit of measure was erased from any F#
                         // type's member signatures.
                         crate::fsharp_pickle_merge::apply_member_measures(&mut out, &ccu, &join)?;
+                        // How many units each type has among its parameters.
+                        crate::fsharp_pickle_merge::apply_erased_measure_parameters(
+                            &mut out, &ccu, &join,
+                        )?;
                         // F#-only typar constraints (`when 'T : comparison` and
                         // friends), which have no IL encoding at all.
                         //
@@ -1188,6 +1197,8 @@ impl Ecma335Assembly {
             // which case `blank_fsharp_facts` makes this `Unknowable` and
             // `apply_member_measures` reads it from the pickle.
             member_measures: MemberMeasures::NotFSharp,
+            erased_measure_parameters: Some(0),
+            extensions: Vec::new(),
         })
     }
 

@@ -350,6 +350,8 @@ fn synthetic_assembly_env() -> AssemblyEnv {
         abbreviation_target: None,
         definition_range: None,
         member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
     }])
 }
 

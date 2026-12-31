@@ -2054,6 +2054,20 @@ impl<'a> Resolver<'a> {
             }
         }
 
+        // The file may declare the name with a unit of measure among its type
+        // parameters. F# leaves the unit out of the number that it goes by here,
+        // so with `type V<[<Measure>] 'u>` in the file, a library's `V<'a>` is
+        // the one for `V<int>`. By itself, the file's own is F#'s answer for any
+        // number.
+        if let [only] = names
+            && self.prescan.own_types_with_units.contains(only)
+            && self.another_type_named_possible(only)
+        {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(
+                DeclineCause::WrongArityOccupant,
+            ));
+        }
+
         // A single-segment in-file `type` shadows any assembly type of that name.
         // This outranks the manifest module-shaped auto-open veto below: file
         // content shadows every implicit open (fsi-verified — a local `type
@@ -2374,6 +2388,24 @@ impl<'a> Resolver<'a> {
             // name at any priority.
             TieredResolution::NoMatch => TypePathResolution::NoMatch,
         }
+    }
+
+    /// Whether a type called `name` may be in scope besides the one that this
+    /// file declares.
+    fn another_type_named_possible(&self, name: &str) -> bool {
+        self.prescan
+            .own_type_decl_counts
+            .get(name)
+            .is_some_and(|&n| n > 1)
+            || self.prescan.own_exception_simple_names.contains(name)
+            || self.scope.opacity.any()
+            || self.preceding.earlier_type_arities.contains_key(name)
+            || self.namesake_below_arity_outside_contributors_possible(name, 0)
+            || self.name_occupies_another_arity(&[name.to_string()])
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .auto_open_modules_in_namespace_shadow_type_named(prefix.path, name)
+            })
     }
 
     /// Whether the single-segment name `names` has a public occupant at a
@@ -3324,13 +3356,14 @@ impl<'a> Resolver<'a> {
     /// through an `open` or the enclosing namespace) it weighs every
     /// same-named type in scope: any earlier file's but the found one, or
     /// one they could not place, declines, as does a generic one with a
-    /// namesake of lower arity possible anywhere.
+    /// namesake of lower arity possible anywhere, or any with a library's of
+    /// the same arity opened later ([`Self::a_later_library_type_may_own`]).
     pub(super) fn earlier_case_type_namesake_possible(
         &self,
         full: &[String],
         qualified: bool,
     ) -> bool {
-        let [container @ .., name, _] = full else {
+        let [container @ .., name, case] = full else {
             return false;
         };
         let decls = self
@@ -3374,6 +3407,9 @@ impl<'a> Resolver<'a> {
                 return true;
             }
             for a in self.assemblies.type_arities_named(container, name) {
+                let Some(a) = a else {
+                    return true;
+                };
                 arities.insert(a);
                 types += 1;
             }
@@ -3397,10 +3433,47 @@ impl<'a> Resolver<'a> {
             return true;
         }
         match arities.into_iter().collect::<Vec<_>>().as_slice() {
-            [] | [0] => false,
-            [arity] => self.namesake_below_arity_possible(name, *arity),
+            [] => false,
+            [arity] => {
+                (*arity > 0 && self.namesake_below_arity_possible(name, *arity))
+                    || self.a_later_library_type_may_own(container, name, *arity, case)
+            }
             _ => true,
         }
+    }
+
+    /// Whether a library may have a type `name` with `arity` type parameters,
+    /// units of measure included, and something called `member` in it, that is in
+    /// scope and was opened after the project's `container`. F# takes the latest
+    /// of the types with equally many.
+    fn a_later_library_type_may_own(
+        &self,
+        container: &[String],
+        name: &str,
+        arity: usize,
+        member: &str,
+    ) -> bool {
+        self.contributors_in_order()
+            .take_while(|contributor| contributor.prefix.path != container)
+            .any(|contributor| {
+                let prefix = contributor.prefix.path;
+                self.assemblies
+                    .auto_open_modules_in_namespace_shadow_type_named(prefix, name)
+                    || self
+                        .assemblies
+                        .public_entities_named(prefix, name)
+                        .into_iter()
+                        .filter(|&h| !self.assemblies.is_authoritative_module(h))
+                        .any(|h| {
+                            let count = self.assemblies.entity(h).fsharp_parameter_count();
+                            count.is_none_or(|count| count == arity)
+                                && (self.own_static_extension_possible(member)
+                                    || self.assemblies.may_have_extension(h, member)
+                                    || !self
+                                        .assemblies
+                                        .pattern_lookup_in_type_finds_nothing(h, member))
+                        })
+            })
     }
 
     /// Why an earlier file's case `id`, read at `full` (`[container.., type,
@@ -3694,10 +3767,25 @@ impl<'a> Resolver<'a> {
             })
     }
 
-    /// Whether a type named `name` with fewer than `arity` generic parameters
-    /// may be in scope anywhere FCS's unqualified type-name lookup reads —
-    /// see [`Self::lower_arity_namesake_possible`] for the channels.
+    /// Whether a type named `name` with fewer than `arity` type parameters,
+    /// units of measure included, may be in scope anywhere FCS's unqualified
+    /// type-name lookup reads — see [`Self::lower_arity_namesake_possible`] for
+    /// the channels.
     fn namesake_below_arity_possible(&self, name: &str, arity: usize) -> bool {
+        self.namesake_below_arity_outside_contributors_possible(name, arity)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .declares_type_below_arity(prefix.path, name, arity)
+            })
+    }
+
+    /// [`Self::namesake_below_arity_possible`], but for the types that a
+    /// referenced assembly declares directly in a namespace that is open.
+    pub(super) fn namesake_below_arity_outside_contributors_possible(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> bool {
         let in_file = self
             .prescan
             .own_type_scoped
@@ -3718,11 +3806,7 @@ impl<'a> Resolver<'a> {
             || self
                 .assemblies
                 .contested_auto_open_surface_declares(name, ManifestSurfacePosition::TypeAnyArity)
-            || self.dropped_type_could_root_this_path(&names)
-            || self.every_contributor().any(|prefix| {
-                self.assemblies
-                    .declares_type_below_arity(prefix.path, name, arity)
-            });
+            || self.dropped_type_could_root_this_path(&names);
         in_file || earlier || assemblies
     }
 

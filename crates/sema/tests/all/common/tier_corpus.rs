@@ -1188,6 +1188,8 @@ fn entity(asm: &str, namespace: Vec<String>, name: &str, kind: EntityKind, arity
         abbreviation_target: None,
         definition_range: None,
         member_measures: MemberMeasures::NotFSharp,
+        erased_measure_parameters: Some(0),
+        extensions: Vec::new(),
     }
 }
 

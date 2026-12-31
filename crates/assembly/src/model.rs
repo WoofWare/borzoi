@@ -618,6 +618,18 @@ pub struct UnionCaseMaker {
     pub method: MethodLike,
 }
 
+/// An F# extension member, as in `type T with member …`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FSharpExtension {
+    /// The member's F# name. A property has the name of its accessor, such as
+    /// `get_P`.
+    pub member: String,
+    /// The F# name of the type that it extends, without its namespace or its
+    /// number of type parameters. `None` if the reader couldn't tell.
+    pub extended: Option<String>,
+}
+
 /// A declaration in an assembly, such as a type, a nested type or an F# module.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -794,6 +806,18 @@ pub struct Entity {
     /// Whether IL could have erased units of measure from these members' types.
     /// For an inherited member, check the type that declares it.
     pub member_measures: MemberMeasures,
+    /// How many units of measure are among this type's parameters, as in
+    /// `type Vector<[<Measure>] 'u>`. IL has nothing for a unit, so
+    /// [`Self::generic_parameters`] leaves these out. (An F# abbreviation has
+    /// no IL, and lists all of its parameters there.)
+    ///
+    /// `None` means that the reader couldn't tell, for example because it
+    /// couldn't decode the F# signature.
+    pub erased_measure_parameters: Option<usize>,
+    /// The F# extension members that this module declares, and the type that
+    /// each one extends. It has the members of [`Self::extension_member_names`]
+    /// and [`Self::static_extension_member_names`].
+    pub extensions: Vec<FSharpExtension>,
 }
 
 impl Entity {
@@ -806,6 +830,16 @@ impl Entity {
     /// spelling such as `` Foo`0 `` or `` Foo`01 ``.
     pub fn metadata_arity_suffix(&self) -> Option<usize> {
         crate::ecma335_assembly::metadata_arity_suffix(self.metadata_name.as_deref()?)
+    }
+
+    /// How many type parameters F# counts, units of measure included, if known.
+    ///
+    /// In an expression such as `Vector ()` or `Vector.Zero`, F# tries the types
+    /// of the name in order of this number. In an annotation such as
+    /// `x : Vector<int>` it leaves the units out, so there you need the length
+    /// of [`Self::generic_parameters`].
+    pub fn fsharp_parameter_count(&self) -> Option<usize> {
+        Some(self.generic_parameters.len() + self.erased_measure_parameters?)
     }
 
     /// Returns the name F# compiles this entity to, if known. This is
