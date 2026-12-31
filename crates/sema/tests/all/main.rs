@@ -114,6 +114,8 @@ mod open_trace_path;
 mod operator_name_diff;
 mod overload_corpus_diff;
 mod overloads_oracle;
+mod own_module_contest_grid;
+mod own_module_names_grid;
 mod project_half_matrix;
 mod record_label_gen_diff;
 mod referenced_oracle;
