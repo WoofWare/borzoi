@@ -155,18 +155,28 @@ enum DiskEntry {
         stamp: Stamp,
         /// The time of the generation that took `stamp`.
         taken: Nanos,
-        /// The text without a leading byte-order mark, or why the bytes are
-        /// no text (they are not UTF-8).
-        text: Result<Arc<str>, Failure>,
-        /// Whether the bytes began with a byte-order mark, which `text` has
-        /// dropped.
-        bom: bool,
+        /// The text as the F# compiler reads a source file's
+        /// ([`crate::disk_text::decode`]).
+        text: Arc<str>,
+        /// What the bytes are as UTF-8, which is how everything but a source is read.
+        utf8: Utf8,
     },
     /// A `stat` or an open found nothing at the path, failing so.
     Absent(Failure),
     /// The file could not be stamped or read for another reason (a
     /// permission, a directory), failing so. Re-read in every generation.
     Failed(Failure),
+}
+
+/// What the bytes of a [`DiskEntry`] are as UTF-8.
+#[derive(Debug)]
+enum Utf8 {
+    /// Its text.
+    Text,
+    /// Its text after a byte-order mark, which the text has dropped.
+    Marked,
+    /// They aren't UTF-8, so a read of them as that fails.
+    Not(Failure),
 }
 
 /// What the disk held for one path, and what stands for its still holding
@@ -199,7 +209,7 @@ impl DiskEntry {
     /// The text the file held, if it held one.
     fn held(&self) -> Option<&Arc<str>> {
         match self {
-            DiskEntry::Present { text, .. } => text.as_ref().ok(),
+            DiskEntry::Present { text, .. } => Some(text),
             DiskEntry::Absent(_) | DiskEntry::Failed(_) => None,
         }
     }
@@ -216,27 +226,81 @@ impl DiskEntry {
         self.held().cloned()
     }
 
+    /// The same, if the bytes are UTF-8.
+    fn utf8_text(&self) -> Option<Arc<str>> {
+        match self {
+            DiskEntry::Present {
+                utf8: Utf8::Not(_), ..
+            } => None,
+            _ => self.text(),
+        }
+    }
+
+    /// Whether the file isn't UTF-8, so that its text as an F# source may depend on the
+    /// compiler's `--codepage`. It may though the file has the byte-order mark of another
+    /// encoding: under `--codepage:1200`, .NET takes UTF-32's for UTF-16's. UTF-8's wins
+    /// under every code page.
+    fn needs_code_page(&self) -> bool {
+        matches!(
+            self,
+            DiskEntry::Present {
+                utf8: Utf8::Not(_),
+                ..
+            }
+        )
+    }
+
     /// What a whole-file read of the bytes this entry saw answers, as
     /// `borzoi_msbuild::observed::read_to_string` would record it.
     fn text_answer(&self) -> Result<TextDigest, Failure> {
         match self {
             DiskEntry::Present {
-                text: Ok(text),
-                bom: false,
+                text,
+                utf8: Utf8::Text,
                 ..
             } => Ok(TextDigest::of(text)),
             DiskEntry::Present {
-                text: Ok(text),
-                bom: true,
+                text,
+                utf8: Utf8::Marked,
                 ..
             } => Ok(TextDigest::of(&format!("\u{feff}{text}"))),
             DiskEntry::Present {
-                text: Err(failure), ..
+                utf8: Utf8::Not(failure),
+                ..
             }
             | DiskEntry::Absent(failure)
             | DiskEntry::Failed(failure) => Err(failure.clone()),
         }
     }
+}
+
+/// The text of a document, and whether that is the text its build reads.
+#[derive(Debug)]
+pub struct DocumentText {
+    pub text: Arc<str>,
+    /// Whether the compiler reads this text only if the build passes no `--codepage`: it
+    /// comes from the disk, and the file there isn't UTF-8.
+    pub needs_code_page: bool,
+}
+
+impl DocumentText {
+    /// A text that no code page changes.
+    fn known(text: Arc<str>) -> DocumentText {
+        DocumentText {
+            text,
+            needs_code_page: false,
+        }
+    }
+}
+
+/// Does the F# compiler read this file as source, going by its name?
+fn is_fsharp_source(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|extension| {
+        ["fs", "fsi", "fsx", "fsscript"]
+            .iter()
+            .any(|source| extension.eq_ignore_ascii_case(source))
+    })
 }
 
 /// Cached file contents and metadata. Reads within a dispatch step can
@@ -275,11 +339,25 @@ impl<D: Disk> DiskCache<D> {
         }
     }
 
-    /// `path`'s text on disk without a leading byte-order mark; `None` if it
-    /// is absent, unreadable or not UTF-8. Within a generation, the same
-    /// answer every time.
+    /// The text of the F# source on disk at `path`, as the compiler reads it
+    /// ([`crate::disk_text::decode`]); `None` if it is absent or unreadable.
+    /// Within a generation, the same answer every time.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.with_entry(path, DiskEntry::text)
+    }
+
+    /// The file at `path` as a document that isn't open.
+    fn document(&self, path: &Path) -> Option<DocumentText> {
+        self.with_entry(path, |entry| {
+            if is_fsharp_source(path) {
+                entry.text().map(|text| DocumentText {
+                    text,
+                    needs_code_page: entry.needs_code_page(),
+                })
+            } else {
+                entry.utf8_text().map(DocumentText::known)
+            }
+        })
     }
 
     /// What a whole-file read of `path` answers now, as
@@ -336,13 +414,13 @@ impl<D: Disk> DiskCache<D> {
                 stamp, taken, text, ..
             } if !stamp.is_racy(*taken) => match self.stat(path) {
                 Ok(current) if current == *stamp => None,
-                Ok(_) => Some(self.read(path, now, text.as_ref().ok())),
+                Ok(_) => Some(self.read(path, now, Some(text))),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     Some(DiskEntry::Absent(Failure::of(&err)))
                 }
                 Err(_) => Some(self.read(path, now, None)),
             },
-            DiskEntry::Present { text, .. } => Some(self.read(path, now, text.as_ref().ok())),
+            DiskEntry::Present { text, .. } => Some(self.read(path, now, Some(text))),
             DiskEntry::Absent(_) => match self.stat(path) {
                 Ok(_) => Some(self.read(path, now, None)),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => None,
@@ -373,22 +451,27 @@ impl<D: Disk> DiskCache<D> {
         self.counts.set(counts);
         match self.disk.read(path) {
             Ok((stamp, bytes)) => {
-                let text = borzoi_msbuild::observed::text_answer(Ok(bytes));
-                let bom = text
-                    .as_deref()
-                    .is_ok_and(|text| text.starts_with('\u{feff}'));
-                let text = text.map(|text| {
-                    let text = crate::disk_text::without_bom(text);
-                    match old {
-                        Some(old) if **old == *text => Arc::clone(old),
-                        _ => Arc::from(text),
+                let (text, utf8) = match String::from_utf8(bytes) {
+                    Ok(text) => {
+                        let marked = text.starts_with('\u{feff}');
+                        let utf8 = if marked { Utf8::Marked } else { Utf8::Text };
+                        (crate::disk_text::without_bom(text), utf8)
                     }
-                });
+                    Err(error) => {
+                        let failure = borzoi_msbuild::observed::not_utf8();
+                        let text = crate::disk_text::decode(error.into_bytes());
+                        (text, Utf8::Not(failure))
+                    }
+                };
+                let text = match old {
+                    Some(old) if **old == *text => Arc::clone(old),
+                    _ => Arc::from(text),
+                };
                 DiskEntry::Present {
                     stamp,
                     taken: now,
                     text,
-                    bom,
+                    utf8,
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -642,6 +725,12 @@ impl<D: Disk> Vfs<D> {
         self.disk_text(path)
     }
 
+    /// Whether [`Self::text_of`] `path` is only what the compiler reads if the build passes
+    /// no `--codepage`: the file isn't open and isn't UTF-8.
+    pub fn needs_code_page(&self, path: &Path) -> bool {
+        self.path_buffer(path).is_none() && self.disk.with_entry(path, DiskEntry::needs_code_page)
+    }
+
     /// The open document whose buffer [`Self::text_of`] reads for `path`: of
     /// those whose path is path-equal to it, the first opened. A location
     /// computed from that text must carry this URI.
@@ -653,16 +742,15 @@ impl<D: Disk> Vfs<D> {
     /// Return the buffer open under this exact URI, falling back to disk for a local
     /// file. Return `None` if neither is available. Use [`Self::text_of`] when
     /// matching a project's source paths.
-    pub fn document_text(&self, uri: &Uri) -> Option<Arc<str>> {
+    pub fn document_text(&self, uri: &Uri) -> Option<DocumentText> {
         if let Some(text) = self.buffers.get(uri) {
-            return Some(Arc::clone(text));
+            return Some(DocumentText::known(Arc::clone(text)));
         }
-        let path = uri.to_file_path().ok()?;
-        self.disk_text(&path)
+        self.disk.document(&uri.to_file_path().ok()?)
     }
 
-    /// Read the file from disk and strip any leading byte-order mark. Return `None`
-    /// if it is missing, unreadable or invalid UTF-8. Repeated reads in one
+    /// Read an F# source from disk as the compiler does ([`crate::disk_text::decode`]).
+    /// Return `None` if it is missing or unreadable. Repeated reads in one
     /// generation share the answer.
     pub fn disk_text(&self, path: &Path) -> Option<Arc<str>> {
         self.disk.disk_text(path)

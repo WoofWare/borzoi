@@ -448,6 +448,9 @@ pub enum FoldRefusal {
     /// is order-sensitive, so a silent gap can bind a later reference to the
     /// wrong entity — a *wrong* answer, not merely a missing one.
     UnreadableCompileItem { file: PathBuf },
+    /// A Compile item holds bytes that aren't UTF-8, and the build may tell the compiler to
+    /// read them by another code page.
+    UnknownCodePage { file: PathBuf },
     /// The CST parser panicked on a Compile item.
     ParserPanic { file: PathBuf },
     /// A Compile item parses to a differently *shaped* tree either side of the
@@ -481,6 +484,10 @@ impl FoldRefusal {
             FoldRefusal::ProjectEvaluation => None,
             FoldRefusal::UnreadableCompileItem { file } => Some(format!(
                 "the Compile item {} can't be read from the editor or from disk",
+                file.display()
+            )),
+            FoldRefusal::UnknownCodePage { file } => Some(format!(
+                "the Compile item {} isn't UTF-8, and the project may set another code page",
                 file.display()
             )),
             FoldRefusal::ParserPanic { file } => Some(format!(

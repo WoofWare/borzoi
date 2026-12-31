@@ -81,7 +81,14 @@ the plan stage that will route it. The `Vfs` re-reads a disk file only when
 its stamp moves or is racy (git's rule, a 2 s window), and every cached fold
 is validated against it in each generation that reads it, so a closed
 source rewritten with no watch event is still seen
-(`incremental_state_machine`'s `WITNESSED`). `crates/lsp/clippy.toml` bans the `std` calls
+(`incremental_state_machine`'s `WITNESSED`).
+A source on disk is read as the F# compiler reads it (`crates/lsp/src/disk_text.rs`): its
+byte-order mark says the encoding, UTF-8 if it has none, and bytes that are no character
+become U+FFFD. `source_encodings` holds that to a real build and to FCS's positions. Where
+the build may pass `--codepage` (`sdk_language::may_pass_codepage`), a project with a file
+that isn't UTF-8 is declined. A build that smuggles that switch in through a property other
+than `CodePage` and `OtherFlags` is out of scope. Every other file must be UTF-8.
+`crates/lsp/clippy.toml` bans the `std` calls
 everywhere else; test code reaches them through `host_fs` (the lib's
 `observed::host_fs`, `tests/all/common/host_fs.rs`), never through a
 wholesale allow, which would also lift the spawn ban.

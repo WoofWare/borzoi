@@ -999,6 +999,12 @@ fn a_fold_stage_refusal_is_reported_with_its_own_reason() {
             "Gone.fs",
         ),
         (
+            FoldRefusal::UnknownCodePage {
+                file: PathBuf::from("/w/Latin.fs"),
+            },
+            "Latin.fs",
+        ),
+        (
             FoldRefusal::ParserPanic {
                 file: PathBuf::from("/w/Boom.fs"),
             },

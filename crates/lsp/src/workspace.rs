@@ -243,6 +243,9 @@ struct EvaluatedProject {
     /// ([`crate::sdk_language::project_compiler`] under the evaluation's
     /// environment), or `None` when it cannot be said.
     compiler: Option<crate::sdk_language::ProjectCompiler>,
+    /// Whether its build may pass the compiler a `--codepage`
+    /// ([`crate::sdk_language::may_pass_codepage`]).
+    codepage: bool,
     /// The target framework `parsed` was evaluated under (fsproj 3.3c,
     /// `docs/completed/fsproj-tfm-selection-plan.md` E1/E2): the caller-seeded or
     /// body-written `TargetFramework` when non-empty, else the first-declared
@@ -2260,6 +2263,20 @@ impl Workspace {
             .then(|| linking_project.to_path_buf())
     }
 
+    /// The project that definitely compiles `file`, of those in the directories above it.
+    pub(crate) fn member_owner(&mut self, file: &Path) -> Option<PathBuf> {
+        let owner = self.owning_project(file)?;
+        matches!(self.membership(&owner, file), Membership::Member).then_some(owner)
+    }
+
+    /// Might the project's build pass the compiler a `--codepage`
+    /// ([`may_pass_codepage`](crate::sdk_language::may_pass_codepage))? If its evaluation
+    /// failed, it might.
+    pub fn may_pass_codepage(&mut self, project_path: &Path) -> bool {
+        self.evaluated(project_path)
+            .is_none_or(|evaluated| evaluated.codepage)
+    }
+
     /// Return `COMPILED` plus the project's `DefineConstants` if we know them. If the
     /// list is uncertain or evaluation failed, return just `COMPILED`.
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
@@ -3849,11 +3866,13 @@ fn evaluate_project(
     // reads there (a root SDK discovery names may reach it through a link).
     immutable.dotnet.extend(sdk_install_root.clone());
     let compiler = crate::sdk_language::project_compiler(&parsed, &env.build_environment, &extras);
+    let codepage = crate::sdk_language::may_pass_codepage(&parsed, &env.build_environment, &extras);
     Evaluation {
         evaluated: Some(EvaluatedProject {
             parsed,
             sdk_install_root,
             compiler,
+            codepage,
             chosen_tfm,
             declared_tfms,
             body_target_framework,
