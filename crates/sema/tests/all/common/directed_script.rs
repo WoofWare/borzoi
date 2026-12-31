@@ -121,27 +121,26 @@ pub const DIRECTED: &[DirectedScript] = &[
     // already in the signature, so its tokens, and with them the screen, the
     // exports and the contributions, stay equal.
     //
-    // Swapping the two type lines across the signature's namespaces moves
-    // only its `UnplacedTypePlaces`. Before, the signature places a type `T`
-    // at `N` beside the earlier file's union, so the reader's `N.T.X` names
-    // one of two types and a cold fold declines it; after, the signature's
-    // `T` is at `Q`, and a cold fold commits to the case.
+    // Moving the type parameter from one of the signature's types to the other
+    // moves only its `UnplacedTypePlaces`, which have the number of them. The
+    // reader's `T.X` names a case of its own `T<'a>`. Before, the signature has
+    // a `T` with fewer parameters, which FCS would try first if it's in scope,
+    // so a cold fold declines the case; after, the signature's is a `T<'a>` too,
+    // and a cold fold commits.
     DirectedScript {
-        name: "signature_moves_a_type_out_of_the_readers_namespace",
+        name: "signature_makes_a_namesake_of_the_readers_type_generic",
         field: FoldField::UnplacedTypePlaces,
-        paths: &["/p/M0.fs", "/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
+        paths: &["/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
         snapshots: &[
             &[
-                "namespace N\ntype T = X | Y\n",
-                "namespace N\ntype T = { F : int }\nnamespace Q\ntype S = { G : int }\n",
-                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
-                "module M2\nlet v = N.T.X\n",
+                "namespace N\ntype T = { F : int }\ntype S<'a> = { G : int }\n",
+                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T<'a> = { F : int }\n",
+                "module M2\ntype T<'a> = X | Y of 'a\nlet v = T.X\n",
             ],
             &[
-                "namespace N\ntype T = X | Y\n",
-                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
-                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
-                "module M2\nlet v = N.T.X\n",
+                "namespace N\ntype T<'a> = { F : int }\ntype S = { G : int }\n",
+                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T<'a> = { F : int }\n",
+                "module M2\ntype T<'a> = X | Y of 'a\nlet v = T.X\n",
             ],
         ],
     },
@@ -151,7 +150,8 @@ pub const DIRECTED: &[DirectedScript] = &[
     // After the edit an earlier file's `T` has a namesake whose place the
     // fold does not record (a headerless signature's types are at `M1`, but
     // the fold keeps no place for them), so a cold fold declines the
-    // reader's qualified case `N.T.X`.
+    // reader's qualified case `N.T.X`. The two `val`s keep the names that the
+    // signature declares the same, which are part of its `SigScreen`.
     DirectedScript {
         name: "headerless_signature_renames_a_type_to_a_namesake",
         field: FoldField::UnplacedTypes,
@@ -159,13 +159,13 @@ pub const DIRECTED: &[DirectedScript] = &[
         snapshots: &[
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type S = { T : int }\n",
+                "type S = { T : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],
             &[
                 "namespace N\ntype T = X | Y\n",
-                "type T = { S : int }\n",
+                "type T = { S : int }\nval S : int\nval T : int\n",
                 "type S = { T : int }\n",
                 "module M2\nlet v = N.T.X\n",
             ],

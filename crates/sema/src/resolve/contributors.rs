@@ -27,8 +27,8 @@ use std::collections::BTreeSet;
 
 use borzoi_cst::syntax::{
     ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigDecl, SigFile,
+    SyntaxKind, SyntaxNode, SyntaxToken, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
 };
 
 use super::lexical::Lexical;
@@ -40,8 +40,9 @@ use super::{Resolver, abbrev_target_single_ident, attrs_auto_open, is_type_augme
 use crate::assembly_env::{AssemblyEnv, CoreAttributeAliases, CustomOperationNames};
 use crate::binders::{BinderRole, PatternName, pattern_names};
 use crate::def::{DefKind, id_text};
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::names::NameTable;
+use crate::recovery::SyntaxRecovery;
 
 /// The bare names one contributor may add to the environment: a closed
 /// over-approximation of them, or `unlisted` when they are spelled nowhere in
@@ -640,6 +641,243 @@ fn push_contribution(
     lexical.module_frame().extend(marks);
 }
 
+/// The unqualified names that an `open` of a module of one signature file can
+/// bring into scope: what the signature declares, and nothing else, as F#
+/// checks later files against it.
+///
+/// An `[<AutoOpen>]` *type* isn't covered. It can bring in another type's
+/// members, and
+/// [`SigScreen::auto_open_type_containers`](super::model::SigScreen::auto_open_type_containers)
+/// says where one is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SignatureOpenNames {
+    root: OpenedContainer,
+    /// The parser had to guess somewhere, so a declaration may not be where F#
+    /// sees it.
+    unlisted: bool,
+}
+
+/// A module or namespace of a signature.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OpenedContainer {
+    /// What it declares itself, the names of its modules included, as each can
+    /// be the start of a path.
+    names: Contribution,
+    modules: HashMap<String, OpenedContainer>,
+    /// An `open` of what this is in may open this too
+    /// ([`module_may_open_itself`]).
+    opens_itself: bool,
+}
+
+impl SignatureOpenNames {
+    pub(super) fn new(recovery: &SyntaxRecovery) -> Self {
+        SignatureOpenNames {
+            root: OpenedContainer::default(),
+            unlisted: !recovery.is_clean(),
+        }
+    }
+
+    /// Add the file's module or namespace at `path`, with all modules in it.
+    pub(super) fn add(
+        &mut self,
+        path: &[String],
+        attributes: impl Iterator<Item = AttributeList>,
+        decls: impl Iterator<Item = SigDecl>,
+    ) {
+        self.root.declare(path, attributes).add(decls);
+    }
+
+    /// The container at `path`, if the signature has it.
+    fn container(&self, path: &[String]) -> Option<&OpenedContainer> {
+        path.iter()
+            .try_fold(&self.root, |container, name| container.modules.get(name))
+    }
+
+    /// Whether the signature has a container at `path`.
+    pub(super) fn declares(&self, path: &[String]) -> bool {
+        self.container(path).is_some()
+    }
+
+    /// Add what an `open` of the container at `path` can bring in to `out`: its
+    /// own names, and those of the modules that it opens too. `None` if it can
+    /// bring in a name that isn't listed.
+    pub(super) fn of_open<'a>(
+        &'a self,
+        path: &[String],
+        out: &mut Vec<&'a Contribution>,
+    ) -> Option<()> {
+        if self.unlisted {
+            return None;
+        }
+        self.container(path)?.of_open(out)
+    }
+}
+
+impl OpenedContainer {
+    /// The container at `path` under this one, a new one if need be.
+    fn declare(
+        &mut self,
+        path: &[String],
+        attributes: impl Iterator<Item = AttributeList>,
+    ) -> &mut OpenedContainer {
+        let mut container = self;
+        for name in path {
+            container.names.values.insert(name.clone());
+            container = container.modules.entry(name.clone()).or_default();
+        }
+        container.opens_itself |= module_may_open_itself(attributes);
+        container
+    }
+
+    fn add(&mut self, decls: impl Iterator<Item = SigDecl>) {
+        for decl in decls {
+            let SigDecl::NestedModule(module) = decl else {
+                add_signature_open_names(std::iter::once(decl), &mut self.names);
+                continue;
+            };
+            match module.long_id() {
+                Some(li) => {
+                    let path: Vec<String> = li.idents().map(|t| id_text(&t).to_string()).collect();
+                    self.declare(&path, module.attributes())
+                        .add(module.sig_decls());
+                }
+                None => self.names.unlisted = true,
+            }
+        }
+    }
+
+    fn of_open<'a>(&'a self, out: &mut Vec<&'a Contribution>) -> Option<()> {
+        if self.names.unlisted {
+            return None;
+        }
+        out.push(&self.names);
+        self.modules
+            .values()
+            .filter(|module| module.opens_itself)
+            .try_for_each(|module| module.of_open(out))
+    }
+}
+
+/// Whether a module of a signature with these attributes may be
+/// `[<AutoOpen>]`. Something can give that attribute any other name, so any
+/// attribute will do.
+pub(super) fn module_may_open_itself(mut attributes: impl Iterator<Item = AttributeList>) -> bool {
+    attributes.next().is_some()
+}
+
+/// The unqualified names that the modules among `decls` bring in along with the
+/// module that `decls` is of, because they are, or may be, `[<AutoOpen>]`. A
+/// type in one that may be too brings in names that nothing lists.
+pub(super) fn names_of_opened_modules(decls: &[SigDecl]) -> Contribution {
+    let mut out = Contribution::default();
+    for decl in decls {
+        if let SigDecl::NestedModule(module) = decl
+            && module_may_open_itself(module.attributes())
+        {
+            let inner: Vec<SigDecl> = module.sig_decls().collect();
+            out.unlisted |= inner.iter().any(|decl| match decl {
+                SigDecl::Types(types) => {
+                    types.defns().any(|defn| defn.attributes().next().is_some())
+                }
+                SigDecl::Exception(exception) => exception.attributes().next().is_some(),
+                _ => false,
+            });
+            out.merge(&names_of_opened_modules(&inner));
+            let own = |decl: &SigDecl| !matches!(decl, SigDecl::NestedModule(_));
+            add_signature_open_names(inner.into_iter().filter(own), &mut out);
+        }
+    }
+    out
+}
+
+fn add_signature_open_names(decls: impl Iterator<Item = SigDecl>, out: &mut Contribution) {
+    // A name that can be a union case, or a constant in a pattern.
+    let case = |ident: Option<SyntaxToken>, out: &mut Contribution| match ident {
+        Some(ident) => {
+            out.names.insert(id_text(&ident).to_string());
+        }
+        None => out.unlisted = true,
+    };
+    let value = |ident: Option<SyntaxToken>, out: &mut Contribution| match ident {
+        Some(ident) => {
+            out.values.insert(id_text(&ident).to_string());
+        }
+        None => out.unlisted = true,
+    };
+    for decl in decls {
+        match decl {
+            SigDecl::Val(val) => match val.val_sig() {
+                Some(sig) => match sig.active_pat_name() {
+                    Some(pattern) => {
+                        let cases = pattern.case_tokens();
+                        let cases: Vec<String> = cases.map(|t| id_text(&t).to_string()).collect();
+                        // The function itself is a value of this name.
+                        out.values.insert(format!("|{}|", cases.join("|")));
+                        out.names.extend(cases);
+                    }
+                    None => {
+                        let ident = sig.ident();
+                        if let Some(ident) = &ident {
+                            // F# reads an active pattern's cases from its name,
+                            // which can be in double backticks.
+                            let text = id_text(ident);
+                            let pattern = text.strip_prefix('|').and_then(|t| t.strip_suffix('|'));
+                            let cases = pattern.into_iter().flat_map(|cases| cases.split('|'));
+                            out.names.extend(
+                                cases
+                                    .filter(|case| !matches!(*case, "" | "_"))
+                                    .map(str::to_string),
+                            );
+                        }
+                        match val.attributes().next() {
+                            // It may be `[<Literal>]`.
+                            Some(_) => case(ident, out),
+                            None => value(ident, out),
+                        }
+                    }
+                },
+                None => out.unlisted = true,
+            },
+            SigDecl::Types(types) => {
+                for defn in types.defns() {
+                    // The type's name is its constructor.
+                    let name = defn.long_id().and_then(|li| li.idents().last());
+                    value(name, out);
+                    match defn.repr() {
+                        Some(TypeDefnRepr::Union(union)) => {
+                            for c in union.cases() {
+                                match c.operator_name() {
+                                    Some((name, _)) => {
+                                        out.names.insert(name.to_string());
+                                    }
+                                    None => case(c.ident(), out),
+                                }
+                            }
+                        }
+                        Some(TypeDefnRepr::Abbrev(abbreviation)) => {
+                            // `type T = A` can be a union with the case `A`.
+                            let ty = abbreviation.ty();
+                            if let Some(ident) = ty.as_ref().and_then(abbrev_target_single_ident) {
+                                case(Some(ident), out);
+                            }
+                        }
+                        // An enum's cases need the enum's name, and a record's
+                        // fields aren't values.
+                        _ => {}
+                    }
+                }
+            }
+            SigDecl::Exception(exception) => {
+                case(exception.union_case().and_then(|c| c.ident()), out);
+            }
+            // Each caller has its own way with these.
+            SigDecl::NestedModule(_) => {}
+            // These are for the signature file alone.
+            SigDecl::Open(_) | SigDecl::ModuleAbbrev(_) | SigDecl::HashDirective(_) => {}
+        }
+    }
+}
+
 /// The contributor marks a [`Contribution`]'s listed names push, each
 /// stamped with `generation`: values shadow in expression position, names in
 /// both. Whether it is unlisted is the caller's to act on.
@@ -1126,6 +1364,66 @@ pub(super) fn signature_contributions(
 }
 
 #[cfg(test)]
+mod signature_open_name_tests {
+    use borzoi_cst::parser::parse_sig;
+
+    use super::*;
+
+    /// What an `open` of the signature's module `M` can bring in.
+    fn all_names(sig: &SigFile, recovery: &SyntaxRecovery) -> Contribution {
+        let mut names = SignatureOpenNames::new(recovery);
+        let path = ["M".to_string()];
+        for module in sig.modules() {
+            names.add(&path, module.attributes(), module.sig_decls());
+        }
+        let mut found = Vec::new();
+        let mut out = Contribution {
+            unlisted: names.of_open(&path, &mut found).is_none(),
+            ..Contribution::default()
+        };
+        found.into_iter().for_each(|names| out.merge(names));
+        out
+    }
+
+    /// Where the parser had to guess, or nobody kept what it reported, the
+    /// signature lists nothing for certain.
+    #[test]
+    fn a_signature_lists_its_names_only_when_it_parsed_cleanly() {
+        let listed = |src: &str, keep_errors: bool| {
+            let parsed = parse_sig(src);
+            let recovery = match keep_errors {
+                true => SyntaxRecovery::of(&parsed),
+                false => SyntaxRecovery::without_inference(),
+            };
+            let sig = SigFile::cast(parsed.root).expect("signature file");
+            all_names(&sig, &recovery)
+        };
+        let clean = "module M\nval first: int\nval second: int\n";
+        let names = listed(clean, true);
+        assert!(!names.unlisted);
+        assert_eq!(names.values.iter().collect::<Vec<_>>(), ["first", "second"]);
+        assert!(listed(clean, false).unlisted);
+        assert!(listed("module M\nval first: (int\nval second: int\n", true).unlisted);
+        // It breaks off at the end, where the last name may be half written.
+        assert!(listed("module M\nval first: int\nval second:", true).unlisted);
+    }
+
+    /// An active pattern is a function too, by its whole name.
+    #[test]
+    fn a_signature_lists_an_active_patterns_function() {
+        for name in ["(|Even|Odd|)", "(| Even | Odd |)", "``|Even|Odd|``"] {
+            let parsed = parse_sig(&format!("module M\nval {name}: int -> int\n"));
+            let recovery = SyntaxRecovery::of(&parsed);
+            let sig = SigFile::cast(parsed.root).expect("signature file");
+            let names = all_names(&sig, &recovery);
+            assert!(!names.unlisted);
+            assert!(names.values.contains("|Even|Odd|"), "{name}: {names:?}");
+            assert!(names.names.contains("Even") && names.names.contains("Odd"));
+        }
+    }
+}
+
+#[cfg(test)]
 mod attribute_trust_tests {
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -1248,6 +1546,7 @@ mod attribute_trust_tests {
             let src = signature_source(&lists);
             let parsed = parse_sig(&src);
             prop_assert!(parsed.errors.is_empty(), "{src}: {:?}", parsed.errors);
+            let recovery = SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -1255,7 +1554,7 @@ mod attribute_trust_tests {
             );
             let qnof = qnof.into_iter().next().expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = super::super::signature_surface(&sig, &qnof, env.names());
+            let surface = super::super::signature_surface(&sig, &qnof, &recovery, env.names());
             let items = ProjectItems {
                 core_attribute_alias_declared: alias_declared,
                 assembly_core_attribute_aliases: Arc::new(aliases.clone()),

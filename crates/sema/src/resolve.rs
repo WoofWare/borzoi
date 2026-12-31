@@ -734,7 +734,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 /// `internal` header. Every export inherits the floor; a `val private`
 /// deepens it to its own container.
 /// Record every container **at or under** `container` whose signature
-/// declares an `[<AutoOpen>]` type.
+/// declares a type that is or may be `[<AutoOpen>]`.
 ///
 /// Recursive because an `open` publishes the module's own names *and* those
 /// of its `[<AutoOpen>]` descendants: a borrowed name can therefore arrive
@@ -744,7 +744,7 @@ fn sig_val_type_is_function(ty: Option<Type>) -> bool {
 fn collect_auto_open_type_containers(
     container: &[String],
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     collect_auto_open_type_containers_under(&mut container.to_vec(), decls, out);
 }
@@ -755,7 +755,7 @@ fn collect_auto_open_type_containers(
 fn collect_auto_open_type_containers_under(
     container: &mut Vec<String>,
     decls: &[SigDecl],
-    out: &mut Vec<Vec<String>>,
+    out: &mut model::AutoOpenTypeContainers,
 ) {
     for decl in decls {
         match decl {
@@ -763,17 +763,18 @@ fn collect_auto_open_type_containers_under(
                 // Before any of the export walker's `continue`s: a type it
                 // skips (an accessibility modifier, a dotted name) still
                 // publishes members if it is auto-open.
-                if types.defns().any(|defn| sig_type_may_be_auto_open(&defn)) {
-                    out.push(container.to_vec());
+                for defn in types.defns() {
+                    may_open_itself(defn.attributes()).record(container, out);
                 }
             }
             // An exception is a type too, and may carry static members.
             SigDecl::Exception(exn) => {
-                if may_publish_statics(exn.attributes(), exn.syntax(), false) {
-                    out.push(container.to_vec());
-                }
+                may_open_itself(exn.attributes()).record(container, out);
             }
             SigDecl::NestedModule(nm) => {
+                if contributors::module_may_open_itself(nm.attributes()) {
+                    out.of_modules.push(container.to_vec());
+                }
                 let Some(li) = nm.long_id() else { continue };
                 let depth = container.len();
                 container.extend(li.idents().map(|t| id_text(&t).to_string()));
@@ -789,39 +790,44 @@ fn collect_auto_open_type_containers_under(
     }
 }
 
-/// Whether a signature type may be `[<AutoOpen>]` and publish static members
-/// where its container is opened: spelled so, or carrying any attribute at all
-/// (an abbreviation can rename `AutoOpenAttribute`) while having statics to
-/// publish — a `static` member in its signature, or an abbreviation's
-/// borrowed ones. A type whose signature declares no static member publishes
-/// none, auto-open or not.
-fn sig_type_may_be_auto_open(defn: &TypeDefn) -> bool {
-    may_publish_statics(
-        defn.attributes(),
-        defn.syntax(),
-        matches!(defn.repr(), Some(TypeDefnRepr::Abbrev(_))),
-    )
+/// Whether a type or a module of a signature is `[<AutoOpen>]`
+/// ([`may_open_itself`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MayOpenItself {
+    /// It has an attribute spelled so.
+    Yes,
+    /// It has another attribute, which is `AutoOpenAttribute` only if
+    /// something renames that.
+    IfRenamed,
+    No,
 }
 
-/// [`sig_type_may_be_auto_open`] over any type-like declaration — a `type`
-/// definition or an `exception` — given its attribute lists, its syntax (for
-/// a `static` member) and whether it is an abbreviation (whose statics are
-/// borrowed from its target).
-fn may_publish_statics(
-    attrs: impl Iterator<Item = AttributeList>,
-    syntax: &SyntaxNode,
-    abbreviation: bool,
-) -> bool {
-    let attrs: Vec<AttributeList> = attrs.collect();
-    if attrs_auto_open(attrs.iter().cloned()) {
-        return true;
+impl MayOpenItself {
+    /// Record that `container` holds a type with this answer.
+    fn record(self, container: &[String], out: &mut model::AutoOpenTypeContainers) {
+        match self {
+            MayOpenItself::Yes => out.certain.push(container.to_vec()),
+            MayOpenItself::IfRenamed => out.if_renamed.push(container.to_vec()),
+            MayOpenItself::No => {}
+        }
     }
-    !attrs.is_empty()
-        && (abbreviation
-            || syntax
-                .tokens_where(|k| k == SyntaxKind::STATIC_TOK)
-                .next()
-                .is_some())
+}
+
+/// Whether a declaration of a signature with these attributes may be
+/// `[<AutoOpen>]`, and so opened where its container is.
+///
+/// For a type, that publishes its static members. They can be in another declaration (`type T with static member
+/// M: int`), and an abbreviation's are its target's, so having none here says
+/// nothing.
+fn may_open_itself(attributes: impl Iterator<Item = AttributeList>) -> MayOpenItself {
+    let attributes: Vec<AttributeList> = attributes.collect();
+    if attrs_auto_open(attributes.iter().cloned()) {
+        MayOpenItself::Yes
+    } else if attributes.is_empty() {
+        MayOpenItself::No
+    } else {
+        MayOpenItself::IfRenamed
+    }
 }
 
 /// Whether a signature type's cases are **certainly** in bare scope where
@@ -890,7 +896,9 @@ fn sig_type_slot_name(defn: &TypeDefn) -> Option<SyntaxToken> {
 /// cases, a single-ident abbreviation target (FCS reads one that names no
 /// type as a nullary union case), and exception constructors. Counted
 /// syntactically, modelled or not, since a declaration the export walk skips
-/// still occupies its name.
+/// still occupies its name. A name that an `[<AutoOpen>]` module among `decls`
+/// brings in is one of them, as it comes after the names around that module. If
+/// a type brings in names that aren't known, each name of `decls` is one.
 fn contested_bare_value_names(decls: &[SigDecl]) -> HashSet<String> {
     let mut seen: HashSet<String> = HashSet::default();
     let mut contested: HashSet<String> = HashSet::default();
@@ -928,6 +936,21 @@ fn contested_bare_value_names(decls: &[SigDecl]) -> HashSet<String> {
             _ => {}
         }
     }
+    let opened = contributors::names_of_opened_modules(decls);
+    contested.extend(opened.names);
+    contested.extend(opened.values);
+    // A type that opens itself can bring in any name, as another file can add
+    // static members to it.
+    let type_opens_itself = decls.iter().any(|decl| match decl {
+        SigDecl::Types(types) => types
+            .defns()
+            .any(|defn| may_open_itself(defn.attributes()) == MayOpenItself::Yes),
+        SigDecl::Exception(exn) => may_open_itself(exn.attributes()) == MayOpenItself::Yes,
+        _ => false,
+    });
+    if type_opens_itself || opened.unlisted {
+        contested.extend(seen);
+    }
     contested
 }
 
@@ -938,7 +961,7 @@ fn collect_sig_container_exports(
     access_floor: Option<usize>,
     defs: &mut DefArena,
     exports: &mut Vec<model::SigExport>,
-    auto_open_type_containers: &mut Vec<Vec<String>>,
+    auto_open_type_containers: &mut model::AutoOpenTypeContainers,
 ) {
     let decls: Vec<SigDecl> = decls.collect();
     // Every container shape — a named `module M.N` header, a namespace-direct
@@ -1154,11 +1177,13 @@ fn mark_under_attributed_module(
 fn signature_surface(
     sig: &SigFile,
     qnof: &QualifiedNameOfFile,
+    recovery: &SyntaxRecovery,
     names: &NameTable,
 ) -> SignatureSurface {
     let mut roots = Vec::new();
     let mut auto_open_nested = Vec::new();
-    let mut auto_open_type_containers = Vec::new();
+    let mut auto_open_type_containers = model::AutoOpenTypeContainers::default();
+    let mut opened = contributors::SignatureOpenNames::new(recovery);
     let mut value_paths = Vec::new();
     let mut bare_value_paths: Vec<Vec<String>> = Vec::new();
     let mut namespaces: HashSet<Vec<String>> = HashSet::default();
@@ -1169,6 +1194,13 @@ fn signature_surface(
         match fragment.kind() {
             ModuleOrNamespaceKind::NamedModule => {
                 if let Some(path) = header_long_id_path(&fragment) {
+                    // One that is spelled `[<AutoOpen>]` is opened with the
+                    // namespace anyway ([`model::SigRoot::auto_open`]).
+                    if may_open_itself(fragment.attributes()) == MayOpenItself::IfRenamed {
+                        let around = path[..path.len() - 1].to_vec();
+                        auto_open_type_containers.if_renamed.push(around);
+                    }
+                    opened.add(&path, fragment.attributes(), fragment.sig_decls());
                     // A `module internal M` header restricts nothing sema
                     // can see (one project = one assembly; FCS-probed).
                     // `module private M` exports with its **parent** as the
@@ -1202,10 +1234,14 @@ fn signature_surface(
                     .map(|li| li.idents().map(|t| id_text(&t).to_string()).collect())
                     .unwrap_or_default();
                 namespaces.insert(ns.clone());
+                opened.add(&ns, fragment.attributes(), fragment.sig_decls());
                 for decl in fragment.sig_decls() {
                     match decl {
                         SigDecl::NestedModule(nm) => {
                             let Some(li) = nm.long_id() else { continue };
+                            if may_open_itself(nm.attributes()) == MayOpenItself::IfRenamed {
+                                auto_open_type_containers.if_renamed.push(ns.clone());
+                            }
                             let mut path = ns.clone();
                             path.extend(li.idents().map(|t| id_text(&t).to_string()));
                             // A namespace-direct module is the module *root*
@@ -1260,7 +1296,7 @@ fn signature_surface(
                             // cannot list: the namespace hides behind the
                             // barrier, as an `[<AutoOpen>]` type's does.
                             if types.defns().any(|defn| sig_has_unnamed_case(&defn)) {
-                                auto_open_type_containers.push(ns.clone());
+                                auto_open_type_containers.certain.push(ns.clone());
                             }
                             for defn in types.defns() {
                                 if let Some(ident) = sig_type_slot_name(&defn) {
@@ -1316,14 +1352,14 @@ fn signature_surface(
                                     bare_value_paths.push(path.clone());
                                     value_paths.push(path);
                                 }
-                                None => auto_open_type_containers.push(ns.clone()),
+                                None => auto_open_type_containers.certain.push(ns.clone()),
                             }
                         }
                         // A `val` cannot sit directly under a namespace (FCS
                         // rejects it); if one parses, nothing here lists
                         // the name it would bring, so the namespace is
                         // treated as publishing names it cannot list.
-                        SigDecl::Val(_) => auto_open_type_containers.push(ns.clone()),
+                        SigDecl::Val(_) => auto_open_type_containers.certain.push(ns.clone()),
                         // An `open`, a directive, and a module abbreviation
                         // (file-local) put nothing in the namespace.
                         SigDecl::Open(_) | SigDecl::HashDirective(_) | SigDecl::ModuleAbbrev(_) => {
@@ -1346,6 +1382,7 @@ fn signature_surface(
                     .map(str::to_string)
                     .collect();
                 if !path.is_empty() {
+                    opened.add(&path, fragment.attributes(), fragment.sig_decls());
                     // The implicit module is the container of the
                     // headerless signature's decls, so its Stage-2 surface
                     // collects under it — addressable cross-file even
@@ -1409,6 +1446,7 @@ fn signature_surface(
         namespaces,
         namespace_slot_type_names,
         namespace_unexported_names,
+        opened,
         attribute_spellings,
     });
     SignatureSurface {
@@ -1936,7 +1974,7 @@ fn signature_slot(
     preceding: &ProjectItems,
     assemblies: &AssemblyEnv,
 ) -> ResolvedFile {
-    let surface = signature_surface(sig, &pf.qnof, assemblies.names());
+    let surface = signature_surface(sig, &pf.qnof, &pf.recovery, assemblies.names());
     let mut rf = ResolvedFile::signature_slot(
         preceding.next_base(),
         surface.screen,
@@ -3158,6 +3196,7 @@ mod signature_surface_tests {
         ] {
             let parsed = parse_sig(src);
             assert!(parsed.errors.is_empty(), "{label}: {:?}", parsed.errors);
+            let recovery = SyntaxRecovery::of(&parsed);
             let sig = SigFile::cast(parsed.root).expect("signature file");
             let qnof = crate::qualified_names(
                 &[SourceFile::Sig(sig.clone())],
@@ -3166,9 +3205,13 @@ mod signature_surface_tests {
             .pop()
             .expect("one qnof");
             let env = AssemblyEnv::default();
-            let surface = signature_surface(&sig, &qnof, env.names());
+            let surface = signature_surface(&sig, &qnof, &recovery, env.names());
             assert!(
-                surface.screen.auto_open_type_containers.contains(&expected),
+                surface
+                    .screen
+                    .auto_open_type_containers
+                    .certain
+                    .contains(&expected),
                 "{label}: {expected:?} missing from {:?}",
                 surface.screen.auto_open_type_containers
             );

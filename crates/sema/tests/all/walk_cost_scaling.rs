@@ -841,6 +841,102 @@ fn nested_modules_resolve_in_linear_memory_in_their_depth() {
     );
 }
 
+/// The [`signature_modules_probe_child`] entry's path, for
+/// [`run_case`](stack_probe::run_case).
+const SIGNATURE_MODULES_CHILD: &str = "walk_cost_scaling::signature_modules_probe_child";
+
+/// The variable a [`signature_modules_probe_child`] reads its count from.
+const SIGNATURE_MODULES_CASE_VAR: &str = "BORZOI_SEMA_SIGNATURE_MODULES_CASE";
+
+/// A project whose signature declares `count` modules side by side, and whose
+/// program opens them all.
+fn signature_modules_project(count: usize) -> Vec<ProjectFile> {
+    let (mut signature, mut source) = (String::from("module N\n"), String::from("module N\n"));
+    let mut program = String::from("module App\n");
+    for i in 0..count {
+        signature.push_str(&format!("module M{i} =\n"));
+        source.push_str(&format!("module M{i} =\n"));
+        for name in ["first", "second", "third", "fourth"] {
+            signature.push_str(&format!("    val {name}{i}: int\n"));
+            source.push_str(&format!("    let {name}{i} = 1\n"));
+        }
+        program.push_str(&format!("open N.M{i}\n"));
+    }
+    let texts = [
+        (Kind::Sig, "/probe/N.fsi", signature),
+        (Kind::Impl, "/probe/N.fs", source),
+        (Kind::Impl, "/probe/App.fs", program),
+    ];
+    let parsed: Vec<_> = texts
+        .iter()
+        .map(|(kind, _, src)| parse_kind(*kind, src))
+        .collect();
+    let files: Vec<SourceFile> = texts
+        .iter()
+        .zip(&parsed)
+        .map(|((kind, _, _), parsed)| {
+            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+            let root = parsed.root.clone();
+            match kind {
+                Kind::Impl => SourceFile::Impl(ImplFile::cast(root).expect("a source file")),
+                Kind::Sig => SourceFile::Sig(SigFile::cast(root).expect("a signature file")),
+            }
+        })
+        .collect();
+    let paths: Vec<PathBuf> = texts
+        .iter()
+        .map(|(_, path, _)| PathBuf::from(path))
+        .collect();
+    let names = qualified_names(&files, &paths);
+    files
+        .into_iter()
+        .zip(names)
+        .zip(&parsed)
+        .map(|((file, name), parsed)| ProjectFile::new(file, name, SyntaxRecovery::of(parsed)))
+        .collect()
+}
+
+/// Child entry: the most that resolving [`signature_modules_project`] holds.
+#[test]
+#[ignore = "child-process entry for walk_cost_scaling's signature probe"]
+fn signature_modules_probe_child() {
+    let Some(case) = stack_probe::requested_case(SIGNATURE_MODULES_CASE_VAR) else {
+        return;
+    };
+    let files = signature_modules_project(case.parse().expect("a count"));
+    let env = AssemblyEnv::default();
+    let base = alloc_limit::live_bytes();
+    alloc_limit::reset_peak();
+    let resolved = resolve_project_files(&files, &env);
+    let peak = alloc_limit::peak_bytes().saturating_sub(base);
+    drop(resolved);
+    stack_probe::report(&peak.to_string());
+}
+
+/// An `open` of one of a signature's modules hides that module's names. If it
+/// hid the whole signature's, `n` of them would write `n` times `n` marks.
+#[test]
+fn opens_of_a_signatures_modules_resolve_in_linear_memory() {
+    let peak = |count: usize| -> usize {
+        match stack_probe::run_case(
+            SIGNATURE_MODULES_CHILD,
+            SIGNATURE_MODULES_CASE_VAR,
+            &count.to_string(),
+        ) {
+            stack_probe::Outcome::Survived(facts) => facts.parse().expect("a byte count"),
+            stack_probe::Outcome::Overflowed => panic!("{count} modules overflowed the stack"),
+        }
+    };
+    let (short, long) = (60, 60 * FACTOR);
+    let (at_short, at_long) = (peak(short), peak(long));
+    let ratio = at_long as f64 / at_short as f64;
+    println!("peak {at_short} B with {short} modules -> {at_long} B with {long} ({ratio:.1}x)");
+    assert!(
+        ratio <= MAX_MEMORY_RATIO,
+        "{at_short} B with {short} modules and {at_long} B with {long} ({ratio:.1}x)"
+    );
+}
+
 /// The most the allocations a nested shape's body costs resolution may grow
 /// from [`MODULE_NEST`]` / `[`FACTOR`] enclosing modules to [`MODULE_NEST`].
 /// Like the bytes a walk holds, how many allocations it makes is the same on
