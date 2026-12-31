@@ -1,3 +1,40 @@
+# 2502-oracle, round 3: Codex round 2's findings
+
+**Commit:** `8bc7fe02c` on `claude/fcs-dump-assembly-name-2502` (replaces `65dae5eef`).
+
+The accessor's comment now says what it promises: the name the evaluation gives, and none where a sign says the build may name the assembly otherwise.
+
+1. **A replaced `@(IntermediateAssembly)` (P1): fixed, in your small form.**
+   - The evaluation's read set (`ParsedProject::read_set`) lists every file it read.
+   - Each one read as text and outside the .NET install (the project, `Directory.Build.*`, packages' `.props`/`.targets`) is read again.
+   - If it mentions `IntermediateAssembly` in any case, other than as `@(IntermediateAssembly…)`, there's no name.
+   - A new fixture builds for real: `Directory.Build.targets` with a target that removes `@(IntermediateAssembly)` and includes `$(IntermediateOutputPath)Friend.dll`. fsc's `-o:` names `Friend`, and the loader skips the project.
+   - Undo check: with the scan off, that fixture fails.
+   - A unit test covers the item, `Remove`, a task's `ItemName`, and the allowed references.
+2. **A discarded inner build (P2): fixed.** No name when `inner_build_discarded` is set, before any property is read.
+3. **The XML-doc check (P3): fixed.** A new case in `project_check_records`:
+   - F# compiles a library with `InternalsVisibleTo("App")` and an `internal` module.
+   - Both oracles check `module A` using it. With `assemblyName: "App"` there's no error; untold (FCS then names it `A`) there is one.
+   - Undo check: `xmldoc-batch` ignoring the name fails it.
+
+**Nothing is skipped:**
+- **The six corpus projects:** `resolution` gives 6 comparable, 0 skipped and 0 divergences, and `project_corpus.txt` is rewritten unchanged.
+- **The friend projects**, built outside the corpus cache against nuget.org, and checked with `resolve_real_project_diff`, which panics where there's no name:
+  - `WoofWare.Expect.Test`: named. 169 in-project matches, 324 assembly matches, 0 divergences.
+  - `WoofWare.PawPrint.Test`: named. 20,576 and 30,600 matches.
+    - It has 270 divergences. Run without the name, it has 268, plus FCS errors in 124 places, because its tests use the library's internals.
+    - The sample shows only FCS naming a declaration at `Assembly.fs:701..701` where we name an entity of the library. That's present without the name too, and I haven't looked into it. The 2 extra ones with the name are presumably friend internals, which `2502` is for.
+  - `WoofWare.Incremental.Test`: doesn't build here. Its library fails with FS0842 under this SDK, so it isn't measured.
+
+**Checks**, all passing:
+- `cargo fmt --check` and workspace clippy;
+- strict rustdoc for `borzoi` (two private links fixed);
+- `cargo test -p borzoi-corpus-diff --features surface-reference`: 105, 50 and 6;
+- `cargo test -p borzoi`: 1,267 and 825. That run was before the clippy and doc fixes, which touched only a test's `canonicalize` call and two doc links; `project_check_records::` passes again after them;
+- `project-corpus-gate.sh resolution`.
+
+---
+
 # 2502-oracle, round 2: Codex round 1's findings
 
 **Commit:** `65dae5eef` on `claude/fcs-dump-assembly-name-2502` (replaces `e419c20b9`).
