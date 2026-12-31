@@ -88,8 +88,10 @@ check was repeated.
   from a run alone.
 - `borzoi`: 1,262 and 823 pass. `borzoi-corpus-diff` (105 and 47) and
   `borzoi-oracle-harness` pass.
-- **Left to CI:** the `sema` and `lsp` sweeps and the whole-project gate. Neither
-  has run on this branch.
+- The whole-project gate's first step (`resolution`): passes on this commit, and
+  its manifest doesn't move.
+- **Left to CI:** the `sema` and `lsp` sweeps and the gate's other steps. None has
+  run on this branch.
 
 ## Not checked
 
@@ -97,6 +99,11 @@ check was repeated.
 - `cst`, `msbuild`, `nuget` and `print` tests: nothing they use changed.
 
 ## For whoever merges
+
+**If `claude/library-active-patterns-108` lands first,** its test
+`the_reader_counts_what_each_pattern_takes` expects three rows for functions that
+share a compiled name to be unmatched. This change gives them their F# names, so
+those rows go. I'll rebase this branch and take them out when that happens.
 
 This branch, `claude/library-active-patterns-108` and
 `claude/renamed-members-2197` each add the same `library-members` request to
